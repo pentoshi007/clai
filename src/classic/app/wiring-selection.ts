@@ -1,8 +1,17 @@
 import { notify } from "../../ui-core/notify.js";
 import type { MouseEvent } from "../input/key-event.js";
-import { cellAtTranscriptPointer } from "../feed/transcript-selection.js";
+import { cellAtTranscriptPointer, confineToTableCell } from "../feed/transcript-selection.js";
 import { WHEEL_SCROLL_ROWS } from "./wiring-feed-scroll.js";
 import type { WiringHost } from "./wiring-types.js";
+
+function pointerCell(host: WiringHost, clamp: boolean): WiringHost["selectionPointerCell"] {
+  const window = host.selectionWindow;
+  if (!window) return undefined;
+  const cell = cellAtTranscriptPointer(window, host.selectionPointerX, host.selectionPointerY, host.selectionGeometry, clamp);
+  const pressed = host.selectionPointerCell;
+  const document = host.selectionDocumentValue;
+  return cell && pressed && document ? confineToTableCell(document, pressed, cell) : cell;
+}
 
 function stopAutoScroll(host: WiringHost): void {
   if (!host.selectionAutoScrollTimer) return;
@@ -26,13 +35,7 @@ function updateAutoScroll(host: WiringHost): void {
   if (relativeY <= 0) host.scrollFeed(WHEEL_SCROLL_ROWS);
   else if (relativeY >= window.viewportRows) host.scrollFeed(-WHEEL_SCROLL_ROWS);
   else return;
-  const cell = cellAtTranscriptPointer(
-    window,
-    host.selectionPointerX,
-    host.selectionPointerY,
-    host.selectionGeometry,
-    true,
-  );
+  const cell = pointerCell(host, true);
   if (!cell) return;
   host.services.selection.dragCellTo("transcript", host.selectionPointerCell, cell, {
     x: host.selectionPointerX,
@@ -94,13 +97,7 @@ function handleTranscriptSelection(host: WiringHost, event: MouseEvent): void {
   }
   host.selectionPointerX = event.x;
   host.selectionPointerY = event.y;
-  const cell = cellAtTranscriptPointer(
-    window,
-    event.x,
-    event.y,
-    host.selectionGeometry,
-    host.selectionPointerCell !== undefined,
-  );
+  const cell = pointerCell(host, host.selectionPointerCell !== undefined);
   if (event.release) {
     releaseTranscriptSelection(host, cell);
     return;

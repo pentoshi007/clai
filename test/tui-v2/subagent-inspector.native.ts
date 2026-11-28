@@ -118,12 +118,12 @@ try {
   assert.equal(inspector.kind, "pager");
   assert.equal(inspector.kind === "pager" && inspector.source?.path, `memory://subagent/${first.id}`);
   const elapsedFrame = await settle();
-  assert.match(elapsedFrame, /Elapsed 3m/);
+  assert.match(elapsedFrame, /elapsed 3m/);
   clockOffset += 60_000;
   const livePagerFrame = await settle(() => new Promise((resolve) => setTimeout(resolve, 1100)));
-  assert.match(livePagerFrame, /Elapsed 4m/);
+  assert.match(livePagerFrame, /elapsed 4m/);
   await waitForFrame(/FIRST LIVE FINDING/, () => workers.get(first.id)!.emit({ kind: "assistant", text: "FIRST LIVE FINDING" }));
-  const activityFrame = await waitForFrame(/✓ Explored/, () => {
+  const activityFrame = await waitForFrame(/● Explored +│/, () => {
     const worker = workers.get(first.id)!;
     worker.emit({ kind: "tool", text: 'Calling fs.read: {"path":"src/agent/subagents/worker.ts","offset":81,"limit":80}' });
     worker.emit({ kind: "tool", text: "Success: PRIVATE_FILE_BODY_MUST_NOT_APPEAR" });
@@ -132,35 +132,38 @@ try {
   assert.doesNotMatch(activityFrame, /PRIVATE_FILE_BODY_MUST_NOT_APPEAR|offset=|limit=|fs\.read/);
   assertColor("Explored", "success");
   assertColor("src/agent/subagents/worker.ts", "inputBorder");
-  assertColor("✓", "success");
-  assertColor("Activity", "magenta");
-  const shellFrame = await waitForFrame(/✓ Shell/, () => {
+  assertColor("●", "success");
+  assertColor("•", "magenta");
+  const shellFrame = await waitForFrame(/└ SHELL-OUTPUT-LINE/, () => {
     const worker = workers.get(first.id)!;
     worker.emit({ kind: "tool", text: 'Calling shell.exec: {"command":"npm run test --coverage --reporter=json --outputFile=/tmp/clai/coverage/coverage-final.json --watch=false --passWithNoTests"}' });
-    worker.emit({ kind: "tool", text: "Success: PRIVATE_SHELL_OUTPUT" });
+    worker.emit({ kind: "tool", text: "Success: SHELL-OUTPUT-LINE" });
   });
   assertColor("Shell", "success");
   assertColor("npm run test", "inputBorder");
-  const shellRows = shellFrame.split("\n").filter(line => line.includes("✓ Shell"));
+  assertColor("SHELL-OUTPUT-LINE", "toolOutput");
+  const shellRows = shellFrame.split("\n").filter(line => line.includes("● Shell"));
   assert.equal(shellRows.length, 1);
   assert.match(shellRows[0]!, /…/);
-  assert.doesNotMatch(shellFrame, /PRIVATE_SHELL_OUTPUT|--passWithNoTests/);
+  assert.doesNotMatch(shellFrame, /--passWithNoTests/);
   await waitForFrame(/--passWithNoTests/, () => setup.mockInput.pressKey("r"));
   assertColor("Explored", "success");
   assertColor("✓", "success");
   assertColor("--passWithNoTests", "inputBorder");
   await settle(() => setup.mockInput.pressKey("f"));
-  const failedFrame = await waitForFrame(/Notice: Retrying request/, () => {
+  const failedFrame = await waitForFrame(/• Retrying request/, () => {
     const worker = workers.get(first.id)!;
     worker.emit({ kind: "tool", text: 'Calling web.fetch: {"url":"https://example.test"}' });
-    worker.emit({ kind: "tool", text: "Error: PRIVATE_ERROR_BODY" });
+    worker.emit({ kind: "tool", text: "Error: fetch failed: offline" });
     worker.emit({ kind: "notice", text: "Retrying request" });
   });
   assertColor("Opened", "diffDel");
-  assertColor("✗", "diffDel");
-  assertColor("Failed", "diffDel");
-  assertColor("Notice:", "activity");
-  assert.doesNotMatch(failedFrame, /PRIVATE_ERROR_BODY/);
+  assertColor("●", "diffDel");
+  assertColor("failed", "diffDel");
+  assertColor("fetch failed: offline", "diffDel");
+  assertColor("Retrying request", "muted");
+  assert.match(failedFrame, /● Opened https:\/\/example\.test · failed/);
+  assert.match(failedFrame, /└ fetch failed: offline/);
   if (process.env.CLAI_SUBAGENT_CAPTURE_PATH) await writeFile(process.env.CLAI_SUBAGENT_CAPTURE_PATH, activityFrame);
   await settle(() => setup.mockInput.pressEscape());
   assert.equal(services.overlay.getState().kind, "picker");
@@ -173,7 +176,7 @@ try {
   await waitForFrame(/Stopped by parent/, () => manager.stop(second.id));
   assert.equal(manager.get(second.id)?.status, "stopped");
   const stoppedFrame = await settle();
-  const finalDuration = stoppedFrame.match(/Duration ([\w.]+)/)?.[0];
+  const finalDuration = stoppedFrame.match(/duration ([\w.]+)/)?.[0];
   assert.ok(finalDuration);
   clockOffset += 60_000;
   assert.ok((await settle()).includes(finalDuration));
@@ -196,7 +199,7 @@ try {
   const deliveredFrame = await settle();
   assert.doesNotMatch(deliveredFrame, /Subagents:/);
   await settle(async () => { finishMain(); await main; });
-  console.log("Native subagent inspector passed: styled usage without outputs, child switching, Escape, final status, delivered-results bar removal, and uninterrupted main turn");
+  console.log("Native subagent inspector passed: classic tool calls with result previews, child switching, Escape, final status, delivered-results bar removal, and uninterrupted main turn");
 } finally {
   await act(async () => {
     finishMain?.();

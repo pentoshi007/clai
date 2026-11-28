@@ -5,7 +5,7 @@ import { jobsKey, JOBS_INITIAL_STATE } from "./jobs-panel.js";
 import { keysInitialState, keysKey } from "./keys-panel.js";
 import {
   pagerPaintOptions,
-  pagerSubagentPaint,
+  pagerSubagentView,
   pagerKey,
   pagerViewModel,
   PAGER_INITIAL_STATE,
@@ -408,9 +408,9 @@ export class PanelController {
   private pagerView(body: string, overlay: OverlayState): PagerViewModel {
     const format = this.snapshot.pager.format;
     const paint = pagerPaintOptions(overlay, undefined, this.snapshot.pagerPageOffset);
-    const subagentPaint = pagerSubagentPaint(overlay);
+    const subagent = pagerSubagentView(overlay, body);
     const style = overlay.kind === "pager" ? overlay.source : undefined;
-    return pagerViewModel(body, this.deps.columns(), this.deps.rows(), format, Boolean(subagentPaint), undefined, paint, subagentPaint, style);
+    return pagerViewModel(body, this.deps.columns(), this.deps.rows(), format, false, undefined, subagent ? undefined : paint, subagent, style);
   }
 
   private apply(effects: readonly PanelEffect[]): void {

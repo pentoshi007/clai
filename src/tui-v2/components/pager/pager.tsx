@@ -12,7 +12,6 @@ import type { ArtifactPagerSource } from "../../../ui-core/rendering/artifact-pa
 import { fitOneLine, padChromeRow, PAGER_HELP_FULL, PAGER_HELP_MED, PAGER_HELP_MIN, PAGER_HELP_SHORT } from "../../../ui-core/rendering/pager-chrome.js";
 import { preparePagerDisplay, type PagerMarkdownMode } from "../../rendering/pager-markdown.js";
 import { subagentAnsiPaint } from "../../rendering/subagent-ansi.js";
-import { subagentBodySpans } from "../../../ui-core/rendering/subagent-presentation.js";
 import { extractFsReadFileBody, stripPagerLineGutters } from "../../../ui-core/rendering/pager-source.js";
 import { sanitizeDisplayText } from "../../../ui-core/rendering/sanitize-display.js";
 import { pagerCommandColor, pagerRegionsForPage, type PagerBodyRegions } from "../../../ui-core/rendering/pager-regions.js";
@@ -64,18 +63,17 @@ function usePagerLayout(props: PagerProps, doc: PagerDocument, cols: number, mod
     return preparePagerDisplay({ body: clean, width: cols, mode: raw ? "plain" : "force", defaultFg: theme.foreground,
       theme, colorMode, quotePrefix: source?.quotePrefix, literalQuotes: source?.literalQuotes,
       lineChangeColors: source?.lineChangeColors, diffLines: source?.diffLines,
-      subagentPaint: isSubagent ? subagentAnsiPaint(theme, colorMode) : undefined });
+      subagent: isSubagent ? { feed: source?.subagentFeed?.(doc.body), paint: subagentAnsiPaint(theme, colorMode) } : undefined });
   }, [doc.body, cols, raw, isSubagent, theme, source, colorMode]);
   const lines = useMemo(() => display.lines.map(line => line.plain), [display]);
   const useDiffGutters = raw && Boolean(highlightPath) && cols >= 16;
   const searchLines = useMemo(() => useDiffGutters ? lines.map(line => parseDiffLine(line)?.code ?? line) : lines, [lines, useDiffGutters]);
-  const subagentSpans = useMemo(() => isSubagent && display.mode === "plain" ? subagentBodySpans(lines) : undefined, [isSubagent, display, lines]);
   const tone = source?.commandTone?.() ?? regions?.inputTone;
   const rows = useMemo(() => buildPagerRows({ display, lines, contentCols: cols, useDiffGutters, isSubagent,
     highlightPath: raw ? highlightPath ?? "" : "", wrapRows: true,
     regions: raw ? pagerRegionsForPage(source?.regions ? source.regions() : regions, doc.page?.offset) : undefined,
   }), [display, lines, cols, useDiffGutters, isSubagent, highlightPath, raw, source, regions, doc.page?.offset, tone]);
-  return { rows, display, lines, searchLines, subagentSpans, isSubagent, tone, path: raw && highlightPath ? highlightPath : props.title };
+  return { rows, display, lines, searchLines, isSubagent, tone, path: raw && highlightPath ? highlightPath : props.title };
 }
 
 function usePagerView(props: PagerProps) {
@@ -221,13 +219,12 @@ function renderRow(v: View, row: PagerRow): ReactNode {
   const search = pagerRowSearch(find.grouped.get(row.index), offset, row.textLength ?? row.line.length);
   const markdown = row.kind === "markdown";
   const styled = markdown ? layout.display.lines[row.index]?.styled : undefined;
-  const spans = layout.subagentSpans?.[row.index];
   return <box key={row.key} style={{ height: 1, flexShrink: 0, width: "100%" }}>
     <PagerLine id={pagerRowId(row)} line={row.line} index={row.index} theme={theme} matches={search.matches} activeMatchIndex={search.active}
       hasQuery={find.active} highlightPath={markdown ? "" : layout.path} spans={row.spans}
       styled={styled && new StyledText(slicePagerSpans(styled.chunks, offset, row.line.length))} markdownMode={markdown}
       diffGutters={row.kind === "plain" || row.kind === "subagent" ? false : undefined} subagent={layout.isSubagent}
-      subagentSpans={spans && slicePagerSpans(spans, offset, row.line.length)} tone={row.tone} />
+      tone={row.tone} />
   </box>;
 }
 
@@ -236,7 +233,7 @@ function PagerContent({ v }: { v: View }): ReactNode {
   const { start, end } = pagerRowWindow(layout.rows.length, viewport.top, viewport.height);
   const command = v.source?.commandText?.();
   const rows = useMemo(() => layout.rows.slice(start, end).map(row => renderRow(v, row)),
-    [layout.rows, start, end, layout.display, layout.path, layout.subagentSpans, v.find.grouped, theme]);
+    [layout.rows, start, end, layout.display, layout.path, v.find.grouped, theme]);
   return <scrollbox ref={v.scroll} viewportCulling scrollY scrollX={false} stickyScroll={v.doc.following} stickyStart="bottom"
     scrollbarOptions={HIDDEN_SCROLLBARS} verticalScrollbarOptions={HIDDEN_SCROLLBARS} horizontalScrollbarOptions={HIDDEN_SCROLLBARS}
     style={{ flexGrow: 1, flexShrink: 1, width: "100%", minHeight: 1, backgroundColor: theme.background, paddingLeft: geometry.padding, paddingRight: geometry.padding }}

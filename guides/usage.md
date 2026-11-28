@@ -68,6 +68,7 @@ clai can assist with reconnaissance, enumeration, scoped testing, and reporting 
 - `/set` manages up to 10 credentials per provider, including disabled keys and the active key. Applicable authentication, quota, rate-limit, and server failures can trigger rotation.
 - `/fallback on` enables cross-provider fallback; it is off by default. `/freeonly on` filters fallback using clai's provider categories. Check the selected model and account's billing terms when controlling spending.
 - `/effort` configures reasoning where supported. Qoder uses the selected effort, including `xhigh`, and displays thinking when returned by the model.
+- `/effort ultra` requests the highest effort the current model supports (its advertised ceiling, or the highest level that works when support is unknown) and turns orchestration on even if it was off. It costs noticeably more tokens. Choosing another level switches ultra off and turns off the orchestration it enabled; orchestration you enabled yourself stays on.
 - Cline discovers context and output limits and reasoning controls from live catalogs, including new models. `/context` shows the input budget; `/effort` offers the published levels or an on/off toggle. See [Cline setup and discovery](../PROVIDERS.md#cline).
 - `/usage` shows reported token and cache usage across main turns, subagents, and auxiliary requests. Supported account providers also expose quota or subscription information. Token totals are not a billing invoice.
 

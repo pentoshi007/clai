@@ -1,3 +1,4 @@
+import chalk from "chalk";
 import { Box, Text, renderToString } from "ink";
 import { render } from "ink-testing-library";
 import { type ComponentProps, type ReactNode } from "react";
@@ -6,6 +7,7 @@ import { LiveTail } from "../../../src/classic/feed/LiveTail.js";
 import type { FeedBlock } from "../../../src/classic/feed/feed-blocks.js";
 import { classicTranscriptDocument, selectionSpanForRow } from "../../../src/classic/feed/transcript-selection.js";
 import { planTranscriptWindow } from "../../../src/classic/feed/transcript-window.js";
+import { paintStyledRanges, sampleMarks } from "../../../src/classic/render/ansi-ranges.js";
 import type { SelectionState } from "../../../src/ui-core/controllers/selection-controller.js";
 
 type Props = ComponentProps<typeof LiveTail>;
@@ -17,11 +19,11 @@ function referenceRows(props: Props): ReactNode {
       const span = props.document && props.selection
         ? selectionSpanForRow(row, props.document, props.selection)
         : undefined;
-      const text = span?.text ?? (row.line === "" ? " " : row.line);
-      if (!span) return <Text key={row.key} wrap="truncate">{text}</Text>;
-      return <Text key={row.key} wrap="truncate">
-        {text.slice(0, span.start)}<Text inverse>{text.slice(span.start, span.end)}</Text>{text.slice(span.end)}
-      </Text>;
+      const marks = sampleMarks(chalk.inverse);
+      const text = span
+        ? paintStyledRanges(row.line, marks ? [{ start: span.start, end: span.end, marks }] : [])
+        : row.line === "" ? " " : row.line;
+      return <Text key={row.key} wrap="truncate">{text}</Text>;
     })}
     {Array.from({ length: filler }, (_, index) => <Text key={`filler-${index}`} wrap="truncate"> </Text>)}
   </Box>;

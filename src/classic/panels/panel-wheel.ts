@@ -1,7 +1,7 @@
 import type { BackgroundJob } from "../../app/ports/jobs-port.js";
 import { jobsKey } from "./jobs-panel.js";
 import { keysKey } from "./keys-panel.js";
-import { pagerPaintOptions, pagerKey, pagerSubagentPaint, pagerViewModel } from "./pager-panel.js";
+import { pagerPaintOptions, pagerKey, pagerSubagentView, pagerViewModel } from "./pager-panel.js";
 import type { PanelEffect } from "./panel-effect.js";
 import type { PanelSnapshot } from "./panel-controller.js";
 import { pickerKey } from "./picker-panel.js";
@@ -45,16 +45,16 @@ export function panelWheelMove(
 
   switch (snapshot.overlay.kind) {
     case "pager": {
-      const subagentPaint = pagerSubagentPaint(snapshot.overlay);
+      const subagent = pagerSubagentView(snapshot.overlay, snapshot.pagerBody);
       const view = pagerViewModel(
         snapshot.pagerBody,
         deps.columns,
         rows,
         snapshot.pager.format,
-        Boolean(subagentPaint),
+        false,
         undefined,
-        pagerPaintOptions(snapshot.overlay, undefined, snapshot.pagerPageOffset),
-        subagentPaint,
+        subagent ? undefined : pagerPaintOptions(snapshot.overlay, undefined, snapshot.pagerPageOffset),
+        subagent,
         snapshot.overlay.source,
       );
       const moved = run(snapshot.pager, (state) =>

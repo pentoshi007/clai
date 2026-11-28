@@ -158,6 +158,7 @@ export async function applySessionResume(
     setThinking({
       enabled: storedThinking.enabled,
       effort: storedThinking.effort,
+      ultra: storedThinking.ultra === true,
     });
   }
   services.session.loadHistory(record.messages, {

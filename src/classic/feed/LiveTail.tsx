@@ -1,3 +1,4 @@
+import chalk from "chalk";
 import { Box, Text } from "ink";
 import { memo, type ReactNode } from "react";
 import type { TranscriptWindow } from "./transcript-window.js";
@@ -7,6 +8,7 @@ import { selectionSpanForRow } from "./transcript-selection.js";
 import { layoutWidth } from "../render/measure.js";
 import type { InkTheme } from "../render/ink-theme.js";
 import { paintFeedRow, type FeedHighlight } from "./feed-search.js";
+import { paintStyledRanges, sampleMarks, type StyleMarks } from "../render/ansi-ranges.js";
 
 export const LiveTail = memo(function LiveTail(props: {
   readonly window: TranscriptWindow;
@@ -19,26 +21,20 @@ export const LiveTail = memo(function LiveTail(props: {
 }): ReactNode {
   const { ink, highlight } = props;
   const filler = Math.max(0, props.rows - props.window.height);
-  const lines: ReactNode[] = props.window.rows.map((row) => {
+  let marks: StyleMarks | undefined;
+  const lines: string[] = props.window.rows.map((row) => {
     const span = props.document && props.selection
       ? selectionSpanForRow(row, props.document, props.selection)
       : undefined;
-    if (!span) {
-      const line = ink && highlight ? paintFeedRow(ink, row.line, row.key, highlight) : row.line;
-      return line === "" ? " " : line;
+    if (span) {
+      marks ??= sampleMarks(ink?.inverse ?? chalk.inverse);
+      return paintStyledRanges(row.line, marks ? [{ start: span.start, end: span.end, marks }] : []);
     }
-    return (
-      <Text key={row.key}>
-        {span.text.slice(0, span.start)}
-        <Text inverse>{span.text.slice(span.start, span.end)}</Text>
-        {span.text.slice(span.end)}
-      </Text>
-    );
+    const line = ink && highlight ? paintFeedRow(ink, row.line, row.key, highlight) : row.line;
+    return line === "" ? " " : line;
   });
   for (let index = 0; index < filler; index += 1) lines.push(" ");
-  const content = lines.every((line) => typeof line === "string")
-    ? lines.join("\n")
-    : lines.flatMap((line, index) => index === 0 ? [line] : ["\n", line]);
+  const content = lines.join("\n");
   const columns = props.columns;
   const fits = columns !== undefined && props.window.rows.every((row) => layoutWidth(row.line) <= columns);
   let rendered: ReactNode = null;

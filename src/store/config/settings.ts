@@ -48,9 +48,11 @@ export function hasExplicitConfigKey(key: keyof ClaiConfig): boolean {
 
 export function setThinking(patch: Partial<ReasoningPreference>): ClaiConfig {
   const current = getConfig().thinking;
+  const ultra = patch.ultra ?? current.ultra;
   const next: ReasoningPreference = {
     enabled: patch.enabled ?? current.enabled,
     effort: patch.effort ?? current.effort,
+    ...(ultra ? { ultra: true } : {}),
   };
   return updateConfig({ thinking: next });
 }

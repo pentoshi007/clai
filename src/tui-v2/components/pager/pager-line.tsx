@@ -15,7 +15,6 @@ import {
   type SyntaxSpan,
 } from "../../../ui-core/rendering/syntax-highlight.js";
 import type { PagerDisplayLine } from "../../rendering/pager-markdown.js";
-import type { SubagentSpan } from "../../../ui-core/rendering/subagent-presentation.js";
 import { pagerCommandColor, type PagerCommandTone } from "../../../ui-core/rendering/pager-regions.js";
 
 export function baseLineFg(line: string, theme: Theme): string {
@@ -92,7 +91,6 @@ function PagerLineImpl(props: {
   markdownMode?: boolean | undefined;
   diffGutters?: boolean | undefined;
   subagent?: boolean | undefined;
-  subagentSpans?: readonly SubagentSpan[] | undefined;
   tone?: PagerCommandTone | undefined;
 }): ReactNode {
   const {
@@ -112,24 +110,6 @@ function PagerLineImpl(props: {
     hasQuery &&
     activeMatchIndex >= 0 &&
     matches[activeMatchIndex]?.line === index;
-
-  const subagentSpans = hasQuery ? undefined : props.subagentSpans;
-  if (subagentSpans) {
-    return (
-      <text
-        id={rowId ?? `pager-line-${index}`}
-        selectable
-        wrapMode="word"
-        style={{ width: "100%", bg: theme.background }}
-      >
-        {subagentSpans.map((span, i) => (
-          <span key={i} style={{ fg: theme[span.fg], attributes: span.bold ? TextAttributes.BOLD : 0 }}>
-            {span.text}
-          </span>
-        ))}
-      </text>
-    );
-  }
 
   if (markdownMode) {
     const body = line.length > 0 ? line : " ";

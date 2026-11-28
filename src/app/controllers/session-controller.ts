@@ -183,6 +183,7 @@ export class SessionController implements Disposable {
   private policy: SessionPolicy;
   private subagentsValue: SubagentManager;
   private readonly subagentDelivery: SessionSubagents;
+  private ultraOrchestration = false;
   private unsettledTurns = 0;
   private readonly disposables = new CompositeDisposable();
   private readonly turnEndListeners = new Set<TurnEndListener>();
@@ -853,6 +854,24 @@ export class SessionController implements Disposable {
   }
 
   setOrchestrationEnabled(enabled: boolean): void {
+    this.ultraOrchestration = false;
+    this.applyOrchestration(enabled);
+  }
+
+  setUltraOrchestration(active: boolean): boolean {
+    if (active) {
+      if (this.subagentsValue.enabled) return false;
+      this.applyOrchestration(true);
+      this.ultraOrchestration = true;
+      return true;
+    }
+    if (!this.ultraOrchestration) return false;
+    this.ultraOrchestration = false;
+    this.applyOrchestration(false);
+    return true;
+  }
+
+  private applyOrchestration(enabled: boolean): void {
     if (!enabled) this.subagentDelivery.deactivate();
     this.subagentsValue.setEnabled(enabled);
     if (enabled) this.subagentDelivery.activate();
@@ -864,10 +883,13 @@ export class SessionController implements Disposable {
   }
 
   private createSubagents(): SubagentManager {
-    return new SubagentManager(this.sessionIdValue, {
+    const manager = new SubagentManager(this.sessionIdValue, {
       ...(this.deps.noHistory ? {} : { store: createSubagentStore() }),
       onOperationUsage: (snapshot, subagentId) => this.recordAuxiliaryOperation(snapshot, subagentId),
     });
+    this.ultraOrchestration = getConfig().thinking.ultra === true;
+    if (this.ultraOrchestration) manager.setEnabled(true);
+    return manager;
   }
 
   private recordAuxiliaryOperation(snapshot: OperationUsageSnapshot, subagentId: string): void {

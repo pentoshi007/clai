@@ -5,7 +5,7 @@ import { ConfirmPanel } from "./ConfirmPanel.js";
 import { JobsPanel } from "./JobsPanel.js";
 import { KeysPanel } from "./KeysPanel.js";
 import { PagerPanel } from "./PagerPanel.js";
-import { pagerPaintOptions, pagerSubagentPaint, pagerViewModel } from "./pager-panel.js";
+import { pagerPaintOptions, pagerSubagentView, pagerViewModel } from "./pager-panel.js";
 import { pagerCommandColor } from "../../ui-core/rendering/pager-regions.js";
 import type { PanelController, PanelSnapshot } from "./panel-controller.js";
 import { PickerPanel } from "./PickerPanel.js";
@@ -31,7 +31,6 @@ export function usePanelSnapshot(controller: PanelController): PanelSnapshot {
 export function PanelHost(props: PanelHostProps): ReactNode {
   const snapshot = usePanelSnapshot(props.controller);
   const shared = { ink: props.ink, columns: props.columns, rows: props.rows };
-  const subagent = snapshot.overlay.kind === "pager" && (snapshot.overlay.source?.path.startsWith("memory://subagent/") ?? false);
   if (props.rows <= 0) return null;
   const overlay = snapshot.overlay;
 
@@ -41,15 +40,16 @@ export function PanelHost(props: PanelHostProps): ReactNode {
     case "pager": {
       const commandTone = overlay.source?.commandTone?.() ?? overlay.regions?.inputTone;
       const title = commandTone ? props.ink.fg(pagerCommandColor(commandTone), overlay.title) : overlay.title;
+      const subagent = pagerSubagentView(overlay, snapshot.pagerBody, props.ink);
       const view = pagerViewModel(
         snapshot.pagerBody,
         props.columns,
         props.rows,
         snapshot.pager.format,
-        subagent,
+        false,
         props.ink,
         subagent ? undefined : pagerPaintOptions(overlay, props.ink, snapshot.pagerPageOffset),
-        pagerSubagentPaint(overlay, props.ink),
+        subagent,
         overlay.source,
       );
       return (
@@ -60,7 +60,6 @@ export function PanelHost(props: PanelHostProps): ReactNode {
           searchLines={view.searchLines}
           state={snapshot.pager}
           live={snapshot.pagerLive}
-          subagent={subagent}
         />
       );
     }

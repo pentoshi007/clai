@@ -18,7 +18,7 @@ function columns(text: string): number {
 }
 
 
-function clipToColumns(text: string, maxCols: number): string {
+export function clipToColumns(text: string, maxCols: number): string {
   if (maxCols <= 0) return "";
   if (columns(text) <= maxCols) return text;
   let out = "";

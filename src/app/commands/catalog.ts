@@ -82,12 +82,12 @@ export const slashCommands: SlashCommand[] = [
   },
   {
     command: "/effort",
-    usage: "[on|off|none|minimal|low|medium|high|xhigh|max]",
+    usage: "[on|off|none|minimal|low|medium|high|xhigh|max|ultra]",
     description: "toggle thinking/effort (interactive picker if no arg)",
   },
   {
     command: "/reasoning",
-    usage: "[on|off|none|minimal|low|medium|high|xhigh|max]",
+    usage: "[on|off|none|minimal|low|medium|high|xhigh|max|ultra]",
     description: "alias for /effort",
   },
   {

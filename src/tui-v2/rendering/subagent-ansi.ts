@@ -2,7 +2,7 @@ import { Chalk } from "chalk";
 import type { ColorMode } from "../../app/ports/terminal-port.js";
 import { CHALK_LEVEL } from "../../ui-core/rendering/markdown.js";
 import type { Theme } from "../../ui-core/rendering/theme.js";
-import type { SubagentSpan } from "../../ui-core/rendering/subagent-presentation.js";
+import type { SubagentSpan } from "../../ui-core/rendering/subagent-feed.js";
 
 export function subagentAnsiPaint(
   theme: Theme,

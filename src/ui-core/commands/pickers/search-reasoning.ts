@@ -21,6 +21,10 @@ const REASONING_DESCRIPTIONS: Record<string, string> = {
   max: "highest supported depth (falls back if rejected)",
 };
 
+const ULTRA_DESCRIPTION = "highest effort this model supports + orchestration · costs more";
+const EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
+const EFFORT_USAGE = "usage: /effort [on|off|minimal|low|medium|high|xhigh|max|ultra]";
+
 export function handleSearch(services: AppServices, invocation: CommandInvocation): void {
   const args = invocation.args.trim();
   if (args) {
@@ -122,11 +126,12 @@ export function handleReasoning(services: AppServices, invocation: CommandInvoca
   const provider = services.session.getState().provider ?? getConfig().defaultProvider;
   const model = services.session.getState().model ?? "";
   const effective = effectiveThinkingEffort(provider, model, current);
-  const activeEffort = effective === "none" ? "off" : effective ?? "off";
-  const options: PickerOption[] = reasoningOptionValues(provider, model).map((value) => ({
+  const activeEffort = current.enabled && current.ultra ? "ultra" : effective === "none" ? "off" : effective ?? "off";
+  const values = reasoningOptionValues(provider, model);
+  const options: PickerOption[] = [...values, ...(values.some((value) => EFFORT_LEVELS.includes(value)) ? ["ultra"] : [])].map((value) => ({
     value,
     label: value,
-    description: value === "on" ? "enable reasoning" : REASONING_DESCRIPTIONS[value] ?? "",
+    description: value === "on" ? "enable reasoning" : value === "ultra" ? ULTRA_DESCRIPTION : REASONING_DESCRIPTIONS[value] ?? "",
     active: value === "on" ? current.enabled : value === activeEffort,
   }));
   if (options.length === 0) {
@@ -211,29 +216,66 @@ function reasoningPickerTitle(provider: ProviderId, model: string): string {
 
 function applyReasoning(services: AppServices, value: string): void {
   const lower = value.toLowerCase();
+  if (lower === "ultra") {
+    applyUltra(services);
+    return;
+  }
   if (/^(on|enable|true)$/.test(lower)) {
     clearRouteReasoningRejection(services);
-    setThinking({ enabled: true });
+    const leftUltra = leaveUltra(services, { enabled: true });
     persistSessionThinking(services);
-    services.session.notice("info", `thinking → ${getConfig().thinking.effort}`);
+    services.session.notice("info", `thinking → ${getConfig().thinking.effort}${leftUltra}`);
     return;
   }
   if (["off", "none", "disable", "false"].includes(lower)) {
-    setThinking({ enabled: false });
+    const leftUltra = leaveUltra(services, { enabled: false });
     persistSessionThinking(services);
-    services.session.notice("info", "thinking → off");
+    services.session.notice("info", `thinking → off${leftUltra}`);
     return;
   }
-  if (["minimal", "low", "medium", "high", "xhigh", "max"].includes(lower)) {
+  if (EFFORT_LEVELS.includes(lower)) {
     const effort = lower as ReasoningEffort;
     clearRouteReasoningRejection(services);
-    setThinking({ enabled: true, effort });
+    const leftUltra = leaveUltra(services, { enabled: true, effort });
     persistSessionThinking(services);
-    services.session.notice("info", `thinking → ${effort}`);
+    services.session.notice("info", `thinking → ${effort}${leftUltra}`);
     warnUnacceptedEffort(services, effort);
     return;
   }
-  services.session.notice("warn", "usage: /effort [on|off|minimal|low|medium|high|xhigh|max]");
+  services.session.notice("warn", EFFORT_USAGE);
+}
+
+function applyUltra(services: AppServices): void {
+  const provider = services.session.getState().provider ?? getConfig().defaultProvider;
+  const model = services.session.getState().model ?? "";
+  clearRouteReasoningRejection(services);
+  setThinking({ enabled: true, effort: "max", ultra: true });
+  const orchestration = services.session.subagents.enabled;
+  services.session.setUltraOrchestration(true);
+  persistSessionThinking(services);
+  const resolved = model ? effectiveThinkingEffort(provider, model, getConfig().thinking) : undefined;
+  const effort = resolved && resolved !== "none" && hasKnownEffortCeiling(provider, model)
+    ? resolved
+    : "highest that works";
+  services.session.notice(
+    "info",
+    `thinking → ultra · ${effort}${model ? ` for ${provider}/${model}` : ""} · orchestration ${orchestration ? "stays on" : "on"}`,
+  );
+  services.session.notice(
+    "warn",
+    "Ultra uses the deepest reasoning and lets the agent run subagents in parallel, so turns cost noticeably more tokens. Pick another level to switch it off.",
+  );
+}
+
+function leaveUltra(services: AppServices, patch: { enabled: boolean; effort?: ReasoningEffort }): string {
+  const wasUltra = getConfig().thinking.ultra === true;
+  setThinking({ ...patch, ultra: false });
+  if (!wasUltra) return "";
+  return services.session.setUltraOrchestration(false) ? " · ultra off, orchestration off" : " · ultra off";
+}
+
+function hasKnownEffortCeiling(provider: ProviderId, model: string): boolean {
+  return (displayReasoningEfforts(provider, model)?.length ?? 0) > 0 || hasMainEffortKnowledge(provider, model);
 }
 
 function persistSessionThinking(services: AppServices): void {

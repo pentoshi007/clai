@@ -243,7 +243,7 @@ describe("shared orchestration commands", () => {
     f.workers.get(first.id)!.emit({ kind: "tool", text: "Success: paused output" });
     await flush();
     expect(f.panels.getSnapshot().pagerBody).toContain("✓ Shell inspect paused activity");
-    expect(f.panels.getSnapshot().pagerBody).not.toContain("paused output");
+    expect(f.panels.getSnapshot().pagerBody).toContain("✓ Shell inspect paused activity\n  └ paused output");
     expect(f.manager.get(first.id)?.events.some(event => event.text === "Success: paused output")).toBe(true);
     expect(f.panels.getSnapshot().pager).toMatchObject({
       follow: false,

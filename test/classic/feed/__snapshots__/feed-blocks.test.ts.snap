@@ -166,7 +166,7 @@ exports[`golden fixtures > renders the scripted turn at 40c truecolor ascii 1`] 
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and[39m
   [38;2;74;222;128m   offset[39m
 ── tool closed
 [38;2;74;222;128m*[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m - [39m[38;2;74;222;128m0.8s[39m
@@ -234,7 +234,7 @@ exports[`golden fixtures > renders the scripted turn at 40c truecolor unicode 1`
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and[39m
   [38;2;74;222;128m   offset[39m
 ── tool closed
 [38;2;74;222;128m●[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m · [39m[38;2;74;222;128m0.8s[39m
@@ -433,7 +433,7 @@ exports[`golden fixtures > renders the scripted turn at 48c truecolor ascii 1`] 
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
 ── tool closed
 [38;2;74;222;128m*[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m - [39m[38;2;74;222;128m0.8s[39m
 [38;2;125;211;252m  \\ [39m[38;2;125;211;252mPASS src/routes/users.test.ts[39m
@@ -499,7 +499,7 @@ exports[`golden fixtures > renders the scripted turn at 48c truecolor unicode 1`
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
 ── tool closed
 [38;2;74;222;128m●[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m · [39m[38;2;74;222;128m0.8s[39m
 [38;2;125;211;252m  └ [39m[38;2;125;211;252mPASS src/routes/users.test.ts[39m
@@ -689,7 +689,7 @@ exports[`golden fixtures > renders the scripted turn at 68c truecolor ascii 1`] 
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
 ── tool closed
 [38;2;74;222;128m*[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m - [39m[38;2;74;222;128m0.8s[39m
 [38;2;125;211;252m  \\ [39m[38;2;125;211;252mPASS src/routes/users.test.ts[39m
@@ -752,7 +752,7 @@ exports[`golden fixtures > renders the scripted turn at 68c truecolor unicode 1`
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
 ── tool closed
 [38;2;74;222;128m●[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m · [39m[38;2;74;222;128m0.8s[39m
 [38;2;125;211;252m  └ [39m[38;2;125;211;252mPASS src/routes/users.test.ts[39m
@@ -938,7 +938,7 @@ exports[`golden fixtures > renders the scripted turn at 80c truecolor ascii 1`] 
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
 ── tool closed
 [38;2;74;222;128m*[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m - [39m[38;2;74;222;128m0.8s[39m
 [38;2;125;211;252m  \\ [39m[38;2;125;211;252mPASS src/routes/users.test.ts[39m
@@ -1000,7 +1000,7 @@ exports[`golden fixtures > renders the scripted turn at 80c truecolor unicode 1`
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
 ── tool closed
 [38;2;74;222;128m●[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m · [39m[38;2;74;222;128m0.8s[39m
 [38;2;125;211;252m  └ [39m[38;2;125;211;252mPASS src/routes/users.test.ts[39m
@@ -1183,7 +1183,7 @@ exports[`golden fixtures > renders the scripted turn at 96c truecolor ascii 1`] 
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
 ── tool closed
 [38;2;74;222;128m*[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m - [39m[38;2;74;222;128m0.8s[39m
 [38;2;125;211;252m  \\ [39m[38;2;125;211;252mPASS src/routes/users.test.ts[39m
@@ -1244,7 +1244,7 @@ exports[`golden fixtures > renders the scripted turn at 96c truecolor unicode 1`
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
 ── tool closed
 [38;2;74;222;128m●[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m · [39m[38;2;74;222;128m0.8s[39m
 [38;2;125;211;252m  └ [39m[38;2;125;211;252mPASS src/routes/users.test.ts[39m
@@ -1427,7 +1427,7 @@ exports[`golden fixtures > renders the scripted turn at 120c truecolor ascii 1`]
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
 ── tool closed
 [38;2;74;222;128m*[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m - [39m[38;2;74;222;128m0.8s[39m
 [38;2;125;211;252m  \\ [39m[38;2;125;211;252mPASS src/routes/users.test.ts[39m
@@ -1488,7 +1488,7 @@ exports[`golden fixtures > renders the scripted turn at 120c truecolor unicode 1
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
 ── tool closed
 [38;2;74;222;128m●[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m · [39m[38;2;74;222;128m0.8s[39m
 [38;2;125;211;252m  └ [39m[38;2;125;211;252mPASS src/routes/users.test.ts[39m
@@ -1671,7 +1671,7 @@ exports[`golden fixtures > renders the scripted turn at 200c truecolor ascii 1`]
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
 ── tool closed
 [38;2;74;222;128m*[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m - [39m[38;2;74;222;128m0.8s[39m
 [38;2;125;211;252m  \\ [39m[38;2;125;211;252mPASS src/routes/users.test.ts[39m
@@ -1732,7 +1732,7 @@ exports[`golden fixtures > renders the scripted turn at 200c truecolor unicode 1
 
   [38;2;74;222;128mThe change touches three files:[39m
 
-  [38;2;74;222;128m[36m1.[39m[38;2;74;222;128m [36msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
+  [38;2;74;222;128m[38;2;17;168;205m1.[39m[38;2;74;222;128m [38;2;17;168;205msrc/db/users.ts[39m[38;2;74;222;128m — add limit and offset[39m
 ── tool closed
 [38;2;74;222;128m●[39m [38;2;74;222;128m[1mShell[22m[39m [38;2;46;235;255mnpm test -- --run[39m[38;2;110;124;145m · [39m[38;2;74;222;128m0.8s[39m
 [38;2;125;211;252m  └ [39m[38;2;125;211;252mPASS src/routes/users.test.ts[39m

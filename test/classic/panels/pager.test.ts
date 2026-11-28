@@ -7,7 +7,8 @@ import {
 import { displayWidth, stripAnsi } from "../../../src/classic/render/measure.js";
 import { syntaxColor } from "../../../src/ui-core/rendering/file-diff-view.js";
 import { createInkTheme } from "../../../src/classic/render/ink-theme.js";
-import { styleSubagentBody } from "../../../src/ui-core/rendering/subagent-presentation.js";
+import { buildSubagentFeed, subagentFeedEntries, subagentFeedText, type SubagentSpan } from "../../../src/ui-core/rendering/subagent-feed.js";
+import type { SubagentRun } from "../../../src/agent/subagents/types.js";
 import {
   pagerKey,
   pagerLines,
@@ -42,37 +43,47 @@ function press(state: PagerPanelState, chord: string, text?: string, rows = 8) {
 }
 
 describe("pager rows", () => {
-  it.each(["raw", "formatted"] as const)("keeps styled input colors on explicitly wrapped ANSI rows in %s mode", (format) => {
-    const command = `→ Shell npm run test --coverage --reporter=json --outputFile=${"long-path/".repeat(14)}final.json`;
-    const styled = styleSubagentBody(command, (span) => colorInk.style(span.text, span));
-    const lines = pagerLines(styled, 40, 20, format, true);
+  it.each(["raw", "formatted"] as const)("keeps styled input colors on wrapped ANSI rows across the full body width in %s mode", (format) => {
+    const command = colorInk.style(`→ Shell npm run test --coverage --reporter=json --outputFile=${"long-path/".repeat(14)}final.json`, { fg: "inputBorder" });
+    const lines = pagerLines(command, 40, 20, format, true);
     expect(lines.length).toBeGreaterThan(2);
     const input = colorInk.style("x", { fg: "inputBorder" });
     const opener = input.slice(0, input.indexOf("x"));
     for (const line of lines) {
       expect(line).toContain(opener);
-      expect(displayWidth(line)).toBeLessThanOrEqual(panelBodyWidth(40) - 2);
+      expect(displayWidth(line)).toBeLessThanOrEqual(panelBodyWidth(40));
     }
+    if (format === "raw") expect(Math.max(...lines.map(displayWidth))).toBe(panelBodyWidth(40));
     expect(stripAnsi(lines.join(""))).toContain("final.json");
   });
 
-  it.each(["raw", "formatted"] as const)("colors subagent activity in %s mode without changing copy text", (format) => {
-    const source = "## Activity\n✓ Explored\n  └ Read src/index.ts\n✗ Opened https://example.test\nNotice: Retrying";
-    const lines = pagerLines(source, 100, 20, format);
-    const input = { ink: colorInk, columns: 100, rows: 20, title: "Agent", lines, state: { ...PAGER_INITIAL_STATE, format } };
-    const frame = pagerView({ ...input, subagent: true });
-    const body = frame.body.join("\n");
-    expect(body).toContain(colorInk.style("Explored", { fg: "success", bold: true }));
-    expect(body).toContain(colorInk.style("src/index.ts", { fg: "inputBorder" }));
-    expect(body).toContain(colorInk.fg("success", "✓ "));
-    expect(body).toContain(colorInk.fg("diffDel", "✗ "));
-    expect(body).toContain(colorInk.fg("activity", "Notice: Retrying"));
-    expect(stripAnsi(body)).toBe(stripAnsi(pagerView(input).body.join("\n")));
-    expect(pagerView({ ...input, ink, subagent: true }).body.join("\n")).not.toContain("\x1b[38;");
+  it("renders subagent feeds like the classic transcript when formatted and as plain text when raw", () => {
+    const run: SubagentRun = {
+      id: "agent", parentSessionId: "parent", title: "Agent", prompt: "Inspect", cwd: "/repo",
+      provider: "openai", model: "test", attempt: 1, status: "completed", createdAt: 1, updatedAt: 1,
+      events: [
+        { sequence: 1, timestamp: 1, kind: "tool", text: 'Calling fs.read: {"path":"src/index.ts"}' },
+        { sequence: 2, timestamp: 1, kind: "tool", text: "Success: 1: body" },
+        { sequence: 3, timestamp: 1, kind: "tool", text: 'Calling web.fetch: {"url":"https://example.test"}' },
+        { sequence: 4, timestamp: 1, kind: "tool", text: "Error: offline" },
+      ],
+    };
+    const feed = buildSubagentFeed(run, subagentFeedEntries(run), 1);
+    const body = subagentFeedText(feed);
+    const subagent = { feed, paint: (span: SubagentSpan) => colorInk.style(span.text, span) };
+    const formatted = pagerLines(body, 100, 20, "formatted", false, colorInk, undefined, subagent).join("\n");
+    expect(formatted).toContain(colorInk.style("Explored", { fg: "success", bold: true }));
+    expect(formatted).toContain(colorInk.style("src/index.ts", { fg: "inputBorder" }));
+    expect(formatted).toContain(colorInk.style("Opened", { fg: "diffDel", bold: true }));
+    expect(stripAnsi(formatted)).toContain("● Opened https://example.test · failed\n  └ offline");
+    const raw = pagerLines(body, 100, 20, "raw", false, colorInk, undefined, subagent);
+    expect(raw.map((line) => stripAnsi(line).trim())).toEqual(body.split("\n").map((line) => line.trim()));
+    expect(raw.join("\n")).toContain(colorInk.style("✗ Opened", { fg: "diffDel", bold: true }));
+    expect(raw.join("\n")).toContain(colorInk.style("  └ offline", { fg: "diffDel" }));
   });
 
   it("renders lines without number gutter", () => {
-    expect(render(PAGER_INITIAL_STATE).rows[1]).toMatch(/^│ ▎ line 1/);
+    expect(render(PAGER_INITIAL_STATE).rows[1]).toMatch(/^│ line 1/);
     const short = pagerView({
       ink,
       columns: 80,
@@ -81,8 +92,8 @@ describe("pager rows", () => {
       lines: pagerLines("a\nb", 80, 20, PAGER_INITIAL_STATE.format),
       state: PAGER_INITIAL_STATE,
     });
-    expect(rowsOf(panelFrameRows(short).rows)[1]).toContain("▎ a");
-    expect(rowsOf(panelFrameRows(short).rows)[1]).not.toMatch(/\s1▎/);
+    expect(rowsOf(panelFrameRows(short).rows)[1]).toMatch(/^│ a /);
+    expect(rowsOf(panelFrameRows(short).rows).join("\n")).not.toContain("▎");
   });
 
   it("matches Codex diff signs and row fills while preserving code syntax colors", () => {
@@ -115,11 +126,12 @@ describe("pager rows", () => {
     expect(lines.join("\n")).toContain(ansi256Ink.band("X", 1, { bg: "diffDelBg" }).split("X")[0]!);
   });
 
-  it("marks the caret row and counts position over total", () => {
+  it("shows no position marker and counts the last visible row over total", () => {
     const { frame, rows } = render({ ...PAGER_INITIAL_STATE, caret: 2, top: 0 });
-    expect(frame.counter).toBe("3/12");
-    expect(rows[3]).toContain("▎ line 3");
-    expect(rows[1]).not.toContain("▎");
+    expect(frame.counter).toBe("6/12");
+    expect(rows[3]).toMatch(/^│ line 3/);
+    expect(rows.join("\n")).not.toContain("▎");
+    expect(render({ ...PAGER_INITIAL_STATE, caret: 11, top: 6 }).frame.counter).toBe("12/12");
   });
 
   it("carries the format tag and the follow tag", () => {
@@ -270,21 +282,23 @@ describe("pager source normalization and width", () => {
 });
 
 describe("pager keys", () => {
-  it("moves by line, page, and to the ends", () => {
-    expect(press(PAGER_INITIAL_STATE, "j").state.caret).toBe(1);
-    expect(press(PAGER_INITIAL_STATE, "down").state.caret).toBe(1);
-    expect(press(PAGER_INITIAL_STATE, "pagedown").state.caret).toBe(6);
-    expect(press(PAGER_INITIAL_STATE, "shift+g").state.caret).toBe(11);
-    expect(press({ ...PAGER_INITIAL_STATE, caret: 5 }, "g").state.caret).toBe(0);
-    expect(press(PAGER_INITIAL_STATE, "ctrl+d").state.caret).toBe(11);
-    expect(press({ ...PAGER_INITIAL_STATE, caret: 5 }, "ctrl+u").state.caret).toBe(0);
+  it("scrolls the view by line, page, and to the ends", () => {
+    expect(press(PAGER_INITIAL_STATE, "j").state.top).toBe(1);
+    expect(press(PAGER_INITIAL_STATE, "down").state.top).toBe(1);
+    expect(press({ ...PAGER_INITIAL_STATE, top: 3, caret: 3 }, "k").state.top).toBe(2);
+    expect(press(PAGER_INITIAL_STATE, "pagedown").state.top).toBe(6);
+    expect(press(PAGER_INITIAL_STATE, "shift+g").state).toMatchObject({ top: 6, caret: 11 });
+    expect(press({ ...PAGER_INITIAL_STATE, top: 5, caret: 5 }, "g").state).toMatchObject({ top: 0, caret: 0 });
+    expect(press(PAGER_INITIAL_STATE, "ctrl+d").state).toMatchObject({ top: 6, caret: 11 });
+    expect(press({ ...PAGER_INITIAL_STATE, top: 5, caret: 5 }, "ctrl+u").state).toMatchObject({ top: 0, caret: 0 });
   });
 
-  it("keeps the caret inside the window", () => {
+  it("tracks the leading edge row so paging prefetch sees the travel direction", () => {
     let state = PAGER_INITIAL_STATE;
     for (let i = 0; i < 11; i += 1) state = press(state, "j").state;
-    expect(state.caret).toBe(11);
-    expect(state.top).toBe(11 - 6 + 1);
+    expect(state).toMatchObject({ top: 6, caret: 11 });
+    state = press(state, "k").state;
+    expect(state).toMatchObject({ top: 5, caret: 5 });
   });
 
   it("runs a find and steps matches with n and N", () => {

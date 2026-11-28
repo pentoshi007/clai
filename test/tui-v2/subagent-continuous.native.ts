@@ -32,7 +32,7 @@ const writer = new SubagentManager("continuous-parent", {
       }
       if (index === 0) {
         emit({ kind: "tool", text: `Calling shell.exec: ${JSON.stringify({ command })}` });
-        emit({ kind: "tool", text: "Success: PRIVATE_TOOL_BODY_MUST_NOT_APPEAR" });
+        emit({ kind: "tool", text: "Success: SHELL-PREVIEW-LINE" });
         emit({ kind: "assistant", text: `TAB-EVIDENCE-START\n${"\t".repeat(20)}TABTAIL-PRESERVED` });
       }
     }
@@ -65,7 +65,8 @@ try {
     assert.ok(entireBody.includes("ACROSS-TRANSCRIPT LATE"), "late saved history must remain available");
     assert.ok(entireBody.includes("✓ Explored\n  └ Read docs/section-0.md"), "saved calls must use semantic tool formatting");
     assert.ok(entireBody.includes(`${"\t".repeat(20)}TABTAIL-PRESERVED`), "source body must preserve the original tabs for copying");
-    assert.ok(!/PRIVATE_TOOL_BODY_MUST_NOT_APPEAR|Calling fs\.read:|Success:|### Attempt/.test(entireBody), "saved evidence bodies and protocol must remain collapsed");
+    assert.ok(entireBody.includes("  └ SHELL-PREVIEW-LINE"), "saved command results must show their output preview");
+    assert.ok(!/PRIVATE_TOOL_BODY_MUST_NOT_APPEAR|Calling fs\.read:|Success:|### Attempt/.test(entireBody), "saved read bodies and protocol must remain collapsed");
     assert.ok((await source.readPage(0)).body === entireBody, "continuous reads must expose the complete body");
     const setup = await testRender(createElement(ServicesProvider, { services, children: createElement(App) }), {
       width, height: 35, kittyKeyboard: true, useMouse: true, useThread: false,
@@ -129,12 +130,13 @@ try {
       assertColor("Shell", "success");
       assertColor("WRAPPED-COMMAND-END", "inputBorder");
       assertVirtualized();
-      const formatted = await waitFor(/✓ Shell/, () => setup.mockInput.pressKey("f"));
+      const formatted = await waitFor(/● Shell/, () => setup.mockInput.pressKey("f"));
       assert.match(formatted, /ACROSS-TRANSCRIPT EARLY/);
+      assert.match(formatted, /└ SHELL-PREVIEW-LINE/);
       assert.doesNotMatch(formatted, /page \d+\/\d+|WRAPPED-COMMAND-END/);
       assertColor("Shell", "success");
       assertColor("inspect", "inputBorder");
-      assert.equal(formatted.split("\n").filter(row => row.includes("✓ Shell")).length, 1);
+      assert.equal(formatted.split("\n").filter(row => row.includes("● Shell")).length, 1);
       assertVirtualized();
       await waitFor(/WRAPPED-COMMAND-END/, () => setup.mockInput.pressKey("r"));
       await settle(() => setup.mockInput.pressKey("r", { ctrl: true }));
@@ -216,8 +218,8 @@ try {
           ];
           const assertNoToolGaps = (frame: string, first: string, last: string): void => {
             const rows = frame.split("\n");
-            const start = rows.findIndex((row) => row.includes(first));
-            const end = rows.findIndex((row) => row.includes(last));
+            const start = rows.findLastIndex((row) => row.includes(first));
+            const end = rows.findIndex((row, index) => index >= start && row.includes(last));
             assert.ok(start >= 0 && end > start, `tool range ${first} to ${last} must remain visible`);
             for (const row of rows.slice(start, end + 1)) {
               assert.ok(row.replace(/[│┃]/g, "").trim().length > 0, `unexpected blank tool row: ${frame}`);
@@ -241,31 +243,31 @@ try {
             assertColor("Shell", "activity");
             assertColor("**literal**", "inputBorder");
             await settle(() => setup.mockInput.pressKey("f"));
-            const formattedCommand = await waitFor(/→ Shell/, () => setup.mockInput.pressKey("\x1b[F"));
+            const formattedCommand = await waitFor(/● Shell .*· running/, () => setup.mockInput.pressKey("\x1b[F"));
             assert.match(formattedCommand, /\*\*literal\*\* `argument` <br> # heading/);
-            const commandRows = formattedCommand.split("\n").filter(row => row.includes("→ Shell"));
+            const commandRows = formattedCommand.split("\n").filter(row => /● Shell .*· running/.test(row));
             assert.equal(commandRows.length, 1);
             assert.match(commandRows[0]!, /…/);
-            assertNoToolGaps(formattedCommand, "LIVE-TOOL-START", "In progress");
+            assertNoToolGaps(formattedCommand, "· running", "waiting for output");
             assertColor("**literal**", "inputBorder");
-            const completedCommand = await waitFor(/^(?![\s\S]*In progress)[\s\S]*✓ Shell/, () => liveWorker!.emit({ kind: "tool", text: "Success: PRIVATE_LIVE_TOOL_BODY" }));
-            assert.doesNotMatch(completedCommand, /In progress|PRIVATE_LIVE_TOOL_BODY/);
+            const completedCommand = await waitFor(new RegExp(`└ LIVE-SHELL-OUTPUT-${toolWidth}`), () => liveWorker!.emit({ kind: "tool", text: `Success: LIVE-SHELL-OUTPUT-${toolWidth}` }));
+            assert.doesNotMatch(completedCommand, /· running|waiting for output/);
             assertColor("Shell", "success");
-            assertNoToolGaps(completedCommand, "LIVE-TOOL-START", "✓ Shell");
-            const pendingRead = await waitFor(/→ Explored/, () => liveWorker!.emit({ kind: "tool", text: `Calling fs.read: ${JSON.stringify({ files: readFiles })}` }));
-            assertNoToolGaps(pendingRead, "→ Explored", "In progress");
+            assertColor(`LIVE-SHELL-OUTPUT-${toolWidth}`, "toolOutput");
+            const pendingRead = await waitFor(/● Explored · running/, () => liveWorker!.emit({ kind: "tool", text: `Calling fs.read: ${JSON.stringify({ files: readFiles })}` }));
+            assertNoToolGaps(pendingRead, "● Explored · running", "SECOND-READ.md");
             assertColor("Explored", "activity");
             assertColor("FIRST-READ.md", "inputBorder");
             assertColor("SECOND-READ.md", "inputBorder");
             const activityRows = pendingRead.split("\n");
-            const readRows = activityRows.slice(activityRows.findLastIndex(row => row.includes("→ Explored"))).filter(row => /Read docs\//.test(row));
+            const readRows = activityRows.slice(activityRows.findLastIndex(row => row.includes("● Explored"))).filter(row => /Read docs\//.test(row));
             assert.equal(readRows.length, 2);
             assert.ok(readRows.every(row => row.includes("…")));
-            const completedRead = await waitFor(/^(?![\s\S]*In progress)[\s\S]*✗ Explored/, () => liveWorker!.emit({ kind: "tool", text: `Success: ${readFiles.map((file, index) => formatFsReadSection({ index: index + 1, total: 2, path: file.path, ok: index === 0, body: "PRIVATE_LIVE_TOOL_BODY" })).join("\n\n")}` }));
+            const completedRead = await waitFor(/● Explored · failed(?![\s\S]*· running)/, () => liveWorker!.emit({ kind: "tool", text: `Success: ${readFiles.map((file, index) => formatFsReadSection({ index: index + 1, total: 2, path: file.path, ok: index === 0, body: "PRIVATE_LIVE_TOOL_BODY" })).join("\n\n")}` }));
             assert.match(completedRead, /└ Read docs\/FIRST-READ.md/);
-            assert.match(completedRead, /Read ✗ docs\/SECOND-READ.md/);
-            assert.doesNotMatch(completedRead, /In progress|PRIVATE_LIVE_TOOL_BODY|offset=|limit=|file [12]\/2:/);
-            assertNoToolGaps(completedRead, "✗ Explored", "SECOND-READ.md");
+            assert.match(completedRead, /Read docs\/SECOND-READ.md/);
+            assert.doesNotMatch(completedRead, /· running|PRIVATE_LIVE_TOOL_BODY|offset=|limit=|file [12]\/2:/);
+            assertNoToolGaps(completedRead, "● Explored · failed", "SECOND-READ.md");
             assertColor("Explored", "diffDel");
             assertColor("SECOND-READ.md", "diffDel");
             await settle(() => setup.mockInput.pressKey("r"));
