@@ -17,7 +17,7 @@ describe("confirmation preview", () => {
     expect(preview.reasonLines.join(" ")).toContain("active folder");
     expect(preview.promptLines).toHaveLength(6);
     expect(preview.promptLines[0]).toContain("node <<'NODE'");
-    expect(preview.promptLines.at(-1)).toContain("ctrl+o view full");
+    expect(preview.promptLines.at(-1)).toContain("ctrl+O view full");
     expect(preview.hiddenPromptRows).toBeGreaterThan(390);
     expect(request.prompt).toContain("console.log(399)");
   });
@@ -25,7 +25,7 @@ describe("confirmation preview", () => {
   it("bounds wrapped single-line commands and preserves code indentation", () => {
     const preview = confirmationPreview({ kind: "tool", prompt: "x".repeat(10000), review: request.review }, 36, 4);
     expect(preview.promptLines).toHaveLength(4);
-    expect(preview.promptLines.at(-1)).toContain("ctrl+o");
+    expect(preview.promptLines.at(-1)).toContain("ctrl+O");
     expect(wrapConfirmationText("Run script:\n    nested_call();", 76)).toEqual(["Run script:", "    nested_call();"]);
   });
 

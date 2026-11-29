@@ -1,4 +1,4 @@
-import { CliRenderer, type Renderable } from "@opentui/core";
+import { CliRenderer, RGBA, TextBufferRenderable, type Renderable } from "@opentui/core";
 import { anchorTableSelection, tableSelectionFocus } from "../components/transcript/table-cell-selection.js";
 
 export interface CellPoint {
@@ -12,6 +12,28 @@ export function inclusiveSelectionFocus(anchor: CellPoint, focus: CellPoint): Ce
 }
 
 let patched = false;
+let selectionBg = RGBA.fromHex("#2563EB");
+let selectionFg = RGBA.fromHex("#FFFFFF");
+
+/**
+ * Without explicit colors OpenTUI paints a selection by swapping each cell's
+ * foreground and background. The transcript sits on the terminal's own
+ * background, so the swapped foreground becomes the terminal's default text
+ * color, which can match the text being selected (green on green). Text
+ * without its own selection colors therefore uses these fixed ones.
+ */
+export function setDefaultSelectionColors(bg: string, fg: string): void {
+  selectionBg = RGBA.fromHex(bg);
+  selectionFg = RGBA.fromHex(fg);
+}
+
+type SelectionColorSlots = { _selectionBg?: RGBA | undefined; _selectionFg?: RGBA | undefined };
+
+function fillSelectionColors(node: SelectionColorSlots): void {
+  if (node._selectionBg !== undefined || node._selectionFg !== undefined) return;
+  node._selectionBg = selectionBg;
+  node._selectionFg = selectionFg;
+}
 const selectionPress = new WeakMap<NonNullable<ReturnType<CliRenderer["getSelection"]>>, CellPoint>();
 
 function mousePosition(renderer: CliRenderer): CellPoint {
@@ -21,6 +43,18 @@ function mousePosition(renderer: CliRenderer): CellPoint {
 export function patchOpenTuiSelection(): void {
   if (patched) return;
   patched = true;
+
+  const textProto = TextBufferRenderable.prototype as unknown as {
+    onSelectionChanged(this: SelectionColorSlots, selection: unknown): boolean;
+    updateLocalSelection(this: SelectionColorSlots, selection: unknown): boolean;
+  };
+  for (const method of ["onSelectionChanged", "updateLocalSelection"] as const) {
+    const original = textProto[method];
+    textProto[method] = function (selection) {
+      fillSelectionColors(this);
+      return original.call(this, selection);
+    };
+  }
 
   const proto = CliRenderer.prototype as unknown as {
     startSelection: CliRenderer["startSelection"];

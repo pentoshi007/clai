@@ -187,8 +187,9 @@ describe("buildFeedBlocks", () => {
     const diff = buildFeedBlocks(state, view).find((block) => block.kind === "diff")!;
     const addRow = diff.lines.find((line) => stripAnsi(line).includes("limit = 25"))!;
     const delRow = diff.lines.find((line) => stripAnsi(line).includes("findMany();"))!;
-    expect(stripAnsi(addRow)).toMatch(/2 \+ /);
-    expect(stripAnsi(delRow)).toMatch(/2 - /);
+    expect(stripAnsi(addRow)).toMatch(/2 +const/);
+    expect(stripAnsi(delRow)).toMatch(/2 +const/);
+    expect(stripAnsi(addRow)).not.toMatch(/\d [+-] /);
     expect(addRow).toContain(view.ink.hex("#569CD6", "const"));
     expect(delRow).toContain(view.ink.hex("#569CD6", "const"));
     expect(addRow).toContain(view.ink.band("X", 1, { bg: "diffAddBg" }).split("X")[0]!);
@@ -334,7 +335,7 @@ describe("block builders", () => {
     expect(lines).toHaveLength(1);
     expect(stripAnsi(lines[0]!)).toContain("Reasoning");
     expect(stripAnsi(lines[0]!)).toContain("+ click to expand");
-    expect(stripAnsi(lines[0]!)).toContain("Ctrl+T");
+    expect(stripAnsi(lines[0]!)).toContain("ctrl+T");
   });
 
   it("expands thinking when the global toggle is on", () => {

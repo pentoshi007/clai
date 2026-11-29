@@ -113,7 +113,7 @@ describe("statusRowText", () => {
   it("shows the mode, model, and exit hint", () => {
     expect(
       statusRowText({ mode: "agent", model: "gpt-oss", running: false, columns: 80 }),
-    ).toBe("AGENT · gpt-oss · ctrl+c twice to exit");
+    ).toBe("AGENT · gpt-oss · ctrl+C twice to exit");
   });
 
   it("reports a missing model", () => {
@@ -251,22 +251,22 @@ describe("ClassicApp", () => {
     try {
       const row = (lastFrame() ?? "")
         .split("\n")
-        .find((line) => line.includes("Tasks active . cntrl+H to expand"));
+        .find((line) => line.includes("Tasks active . ctrl+H to expand"));
       expect(row).toBeDefined();
       const plain = row?.replace(/\x1b\[[0-9;]*m/g, "") ?? "";
       const cwd = relativizeHome(wiring.getSnapshot().cwd, homedir());
       expect(plain.indexOf(cwd)).toBeLessThan(plain.indexOf("main"));
       expect(plain.indexOf("main")).toBeLessThan(
-        plain.indexOf("Tasks active . cntrl+H to expand"),
+        plain.indexOf("Tasks active . ctrl+H to expand"),
       );
       expect(plain.slice(plain.indexOf("main") + 4)).toMatch(
-        /^   Tasks active \. cntrl\+H to expand/,
+        /^   Tasks active \. ctrl\+H to expand/,
       );
       expect(plain).not.toContain("plan active");
 
       wiring.setPlanVisible(true);
       await new Promise((resolve) => setTimeout(resolve, 60));
-      expect(lastFrame()).not.toContain("Tasks active . cntrl+H to expand");
+      expect(lastFrame()).not.toContain("Tasks active . ctrl+H to expand");
     } finally {
       unmount();
       wiring.dispose();
@@ -284,7 +284,7 @@ describe("ClassicApp", () => {
       }),
     );
     for (const line of (lastFrame() ?? "").split("\n")) {
-      expect(line.replace(/\x1b\[[0-9;]*m/g, "").length).toBeLessThanOrEqual(99);
+      expect(line.replace(/\x1b\[[0-9;]*m/g, "").length).toBeLessThanOrEqual(100);
     }
     unmount();
     wiring.dispose();

@@ -21,10 +21,10 @@ export function appendDisclosure(
 ): void {
   const text = options.label ?? outputToggleLabel(expanded);
   const hidden = !expanded && options.hidden ? ` (${options.hidden} lines)` : "";
-  const hint = `${hidden} ${ctx.glyphs.separator} ${options.chord ?? "Ctrl+O"}`;
+  const hint = `${hidden} ${ctx.glyphs.separator} ${options.chord ?? "ctrl+O"}`;
   const head = options.inline ? lines.pop() ?? "" : "";
   const headBudget = Math.max(1, ctx.width - layoutWidth(text + hint) - 3);
-  const prefix = options.inline ? `${clipToWidth(head, headBudget, ctx.glyphs.ellipsis)} ${ctx.glyphs.separator} ` : "";
+  const prefix = options.inline ? `${clipToWidth(head, headBudget, ctx.glyphs.ellipsis)}${ctx.ink.fg("hint", ` ${ctx.glyphs.separator} `)}` : "";
   const column = options.inline ? layoutWidth(prefix) : Math.min(options.indent ?? 4, Math.max(0, ctx.width - 11));
   const label = clipToWidth(text, Math.max(0, ctx.width - column), ctx.glyphs.ellipsis);
   const suffix = clipToWidth(hint, Math.max(0, ctx.width - column - layoutWidth(label)), "");

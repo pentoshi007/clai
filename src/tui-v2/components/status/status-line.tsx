@@ -1,9 +1,6 @@
 /** @jsxImportSource @opentui/react */
 
-import { memo, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { transcriptScrollPort } from "../transcript/transcript-scroll-port.js";
-import { jumpToLatestLabel } from "../../../ui-core/rendering/jump-to-latest.js";
-import { JumpToLatest } from "./jump-to-latest.js";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { countRender } from "../../perf/render-counters.js";
 import {
   TextAttributes,
@@ -19,7 +16,7 @@ import type {
 } from "../../../app/controllers/session-controller.js";
 import type { ResponderRuntimeState } from "../../../app/controllers/session-responder.js";
 import type { Mode } from "../../../types.js";
-import { modeBadgeToken, type Theme } from "../../../ui-core/rendering/theme.js";
+import { colorHex, modeBadgeToken, type Theme } from "../../../ui-core/rendering/theme.js";
 import { ContextLimitChip } from "./context-limit-chip.js";
 import type { ContextUsageSnapshot } from "../../../llm/token-usage.js";
 import type { StatusDensity } from "../../../ui-core/rendering/context-limit.js";
@@ -36,13 +33,13 @@ import {
   modeIndicatorPresentation,
   responderStatusText,
   statusDensityForWidth,
-  tasksToggleLabel,
   type IdleHintId,
   type ModeIndicatorPresentation,
   type StatusHint,
 } from "../../../ui-core/rendering/status-segments.js";
 
 import { useSessionState } from "../../../ui-core/react/use-session-state.js";
+import { bgColor } from "../../rendering/terminal-color.js";
 
 export interface StatusLineProps {
   readonly session: SessionController;
@@ -52,14 +49,13 @@ export interface StatusLineProps {
   readonly width: number;
   readonly hasActivePlan: boolean;
   readonly planVisible: boolean;
+  /** Hides the cwd and git branch while the tasks pane is not on screen. */
+  readonly hideLocation?: boolean | undefined;
   readonly thinkingExpanded?: boolean | undefined;
   readonly outputExpanded?: boolean | undefined;
   readonly onToggleThinking?: (() => void) | undefined;
   readonly onToggleOutput?: (() => void) | undefined;
   readonly onTogglePlan?: (() => void) | undefined;
-  readonly onJumpTop?: (() => void) | undefined;
-  readonly onJumpBottom?: (() => void) | undefined;
-  readonly allowJumpToLatest?: boolean;
   readonly onCutDraft?: (() => void) | undefined;
   readonly onClearDraft?: (() => void) | undefined;
   readonly onOpenCommands?: (() => void) | undefined;
@@ -125,7 +121,7 @@ function CwdViewport(props: {
         minWidth: 0,
         height: 1,
         flexShrink: 1,
-        backgroundColor: theme.background,
+        backgroundColor: bgColor(theme.background),
       }}
     >
       <text
@@ -155,14 +151,15 @@ function sep(theme: Theme): ReactNode {
 function ClickableHint(props: {
   readonly id?: string | undefined;
   readonly short: string;
-  readonly expand?: string | undefined;
+  /** Action named after the key (`ctrl+T:thinking`), drawn dimmer than the key. */
+  readonly label?: string | undefined;
   readonly active: boolean;
   readonly theme: Theme;
   readonly onClick?: (() => void) | undefined;
   readonly accent?: boolean | undefined;
 }): ReactNode {
-  const { short, expand, active, theme, onClick, accent = false } = props;
-  const full = expand ?? short;
+  // Hover only highlights the hint; its text never changes.
+  const { short, label, active, theme, onClick, accent = false } = props;
   const [hovered, setHovered] = useState(false);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -215,16 +212,31 @@ function ClickableHint(props: {
         flexDirection: "row",
         alignItems: "center",
         flexShrink: 0,
-        backgroundColor: bg,
+        backgroundColor: bgColor(bg),
         paddingLeft: 1,
         paddingRight: 1,
       }}
     >
-      <text
-        selectable={false}
-        content={shown ? full : short}
-        style={{ fg, bg, attributes }}
-      />
+      {label !== undefined && !accent ? (
+        <>
+          <text
+            selectable={false}
+            content={short}
+            style={{ fg: shown ? theme.white : active ? theme.cyan : theme.toolText, bg: bgColor(bg), attributes }}
+          />
+          <text
+            selectable={false}
+            content={`:${label}`}
+            style={{ fg: shown ? theme.white : active ? theme.cyan : theme.hint, bg: bgColor(bg) }}
+          />
+        </>
+      ) : (
+        <text
+          selectable={false}
+          content={short}
+          style={{ fg, bg: bgColor(bg), attributes }}
+        />
+      )}
     </box>
   );
 }
@@ -242,14 +254,14 @@ function ModeBadge(props: {
       <text
         selectable={false}
         content="▐"
-        style={{ fg: bg, bg: theme.background, flexShrink: 0 }}
+        style={{ fg: colorHex(bg), bg: bgColor(theme.background), flexShrink: 0 }}
       />
       <text
         selectable={false}
         content={`${label} `}
         style={{
           fg: theme.white,
-          bg,
+          bg: bgColor(bg),
           attributes: TextAttributes.BOLD,
           flexShrink: 0,
         }}
@@ -268,13 +280,12 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
     width,
     hasActivePlan,
     planVisible,
+    hideLocation = false,
     thinkingExpanded = false,
     outputExpanded = false,
     onToggleThinking,
     onToggleOutput,
     onTogglePlan,
-    onJumpTop,
-    onJumpBottom,
     onCutDraft,
     onClearDraft,
     onOpenCommands,
@@ -325,26 +336,9 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
 
   const queued = state.queued.length;
   const density = statusDensityForWidth(width);
-  const awayFromLatest = useSyncExternalStore(
-    transcriptScrollPort.onMetrics,
-    () => transcriptScrollPort.metrics.linesBelow > 0 || Boolean(transcriptScrollPort.metrics.hasNewerContent),
-    () => false,
-  );
-  const jumpLabel = jumpToLatestLabel(width >= 100 ? 20 : 10, true);
-  const showJump = awayFromLatest && props.allowJumpToLatest !== false && onJumpBottom !== undefined;
-  const jumpControl = showJump ? (
-    <box id="status-jump-slot" style={{ flexDirection: "row", flexGrow: 1, flexShrink: 1, minWidth: renderColumns(jumpLabel), justifyContent: "center" }}>
-      <JumpToLatest label={jumpLabel} theme={theme} onJump={() => {
-        onJumpBottom();
-        onFocusComposer?.();
-      }} />
-    </box>
-  ) : null;
-  const cwdWidth = cwdViewportWidth(
-    Math.max(0, width - (showJump ? renderColumns(jumpLabel) + 2 : 0)),
-    density,
-    renderColumns(cwdDisplay),
-  );
+  const cwdWidth = hideLocation
+    ? 0
+    : cwdViewportWidth(width, density, renderColumns(cwdDisplay));
   const busy = state.running || state.compacting;
   const showTasks = hasActivePlan && !planVisible && density !== "xs";
 
@@ -396,7 +390,7 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
           height: 1,
           alignItems: "center",
           justifyContent: "space-between",
-          backgroundColor: theme.background,
+          backgroundColor: bgColor(theme.background),
           paddingRight: 1,
         }}
       >
@@ -440,8 +434,8 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
               {sep(theme)}
               <ClickableHint
                 id="status-tasks-toggle"
-                short={tasksToggleLabel(planVisible, density)}
-                expand="Tasks"
+                short="ctrl+H"
+                label="tasks"
                 active={planVisible}
                 theme={theme}
                 onClick={onTogglePlan}
@@ -466,14 +460,13 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
             flexGrow: 1,
             flexShrink: 1,
             flexBasis: 0,
-            minWidth: showJump ? renderColumns(jumpLabel) + contextGap : 0,
+            minWidth: 0,
             overflow: "hidden",
             justifyContent: "flex-end",
             paddingRight: contextGap,
           }}
         >
-          {jumpControl}
-          <box style={{ flexDirection: "row", flexShrink: 1, minWidth: 0, maxWidth: showJump ? "50%" : "100%", overflow: "hidden", justifyContent: "flex-end" }}>
+                    <box style={{ flexDirection: "row", flexShrink: 1, minWidth: 0, maxWidth: "100%", overflow: "hidden", justifyContent: "flex-end" }}>
             {cwdWidth > 0 ? (
               <CwdViewport
                 content={cwdDisplay}
@@ -481,7 +474,7 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
                 theme={theme}
               />
             ) : null}
-            {gitBranch ? (
+            {gitBranch && !hideLocation ? (
               <text
                 selectable={false}
                 id="status-git-branch"
@@ -524,7 +517,7 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
         height: 1,
         alignItems: "center",
         justifyContent: "space-between",
-        backgroundColor: theme.background,
+        backgroundColor: bgColor(theme.background),
         paddingRight: 1,
       }}
     >
@@ -556,7 +549,6 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
             {sep(theme)}
             <ClickableHint
               short="/"
-              expand="/ commands"
               active={false}
               theme={theme}
               onClick={onOpenCommands}
@@ -567,8 +559,8 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
           <>
             {sep(theme)}
             <ClickableHint
-              short="^X"
-              expand="cut draft (copy + clear)"
+              short="ctrl+X"
+              label="cut"
               active={false}
               theme={theme}
               onClick={onCutDraft}
@@ -579,8 +571,8 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
           <>
             {sep(theme)}
             <ClickableHint
-              short="^Q"
-              expand="clear draft"
+              short="ctrl+Q"
+              label="clear"
               active={false}
               theme={theme}
               onClick={onClearDraft}
@@ -591,8 +583,8 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
           <>
             {sep(theme)}
             <ClickableHint
-              short="^T"
-              expand={thinkingExpanded ? "hide thinking" : "show thinking"}
+              short="ctrl+T"
+              label="thinking"
               active={thinkingExpanded}
               theme={theme}
               onClick={onToggleThinking}
@@ -603,8 +595,8 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
           <>
             {sep(theme)}
             <ClickableHint
-              short="^O"
-              expand={outputExpanded ? "hide output" : "show output"}
+              short="ctrl+O"
+              label="output"
               active={outputExpanded}
               theme={theme}
               onClick={onToggleOutput}
@@ -617,8 +609,8 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
             {sep(theme)}
             <ClickableHint
               id="status-tasks-toggle"
-              short={tasksToggleLabel(planVisible, density)}
-              expand="Tasks"
+              short="ctrl+H"
+              label="tasks"
               active={planVisible}
               theme={theme}
               onClick={onTogglePlan}
@@ -644,14 +636,13 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
           flexGrow: 1,
           flexShrink: 1,
           flexBasis: 0,
-          minWidth: showJump ? renderColumns(jumpLabel) + contextGap : 0,
+          minWidth: 0,
           overflow: "hidden",
           justifyContent: "flex-end",
           paddingRight: contextGap,
         }}
       >
-        {jumpControl}
-        <box style={{ flexDirection: "row", flexShrink: 1, minWidth: 0, maxWidth: showJump ? "50%" : "100%", overflow: "hidden", justifyContent: "flex-end" }}>
+                <box style={{ flexDirection: "row", flexShrink: 1, minWidth: 0, maxWidth: "100%", overflow: "hidden", justifyContent: "flex-end" }}>
           {cwdWidth > 0 ? (
             <CwdViewport
               content={cwdDisplay}
@@ -659,7 +650,7 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
               theme={theme}
             />
           ) : null}
-          {gitBranch ? (
+          {gitBranch && !hideLocation ? (
             <text
               selectable={false}
               id="status-git-branch"

@@ -1,10 +1,39 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
+import { relative, sep } from "node:path";
 import { isValidSubagentParentId, restoreSubagentRun, sanitizeSubagentRun, sanitizeSubagentText, SUBAGENT_LIMITS } from "../../store/subagents.js";
 import { subagentReportStatus } from "./report.js";
 import { resolveSubagentModelChain, subagentModelChainBlocked } from "./model-chain.js";
-import type { SubagentAssignment, SubagentCheckpoint, SubagentEvent, SubagentFollowup, SubagentRun, SubagentStore, SubagentWorker } from "./types.js";
+import type { SubagentAssignment, SubagentCheckpoint, SubagentEvent, SubagentFollowup, SubagentIntegration, SubagentRun, SubagentSibling, SubagentStore, SubagentToolAuthorizer, SubagentWorker, SubagentWorkspace } from "./types.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
+import { scopeContains, scopesOverlap, scopeWithin } from "./scope.js";
+import {
+  integrateSubagentWorkspace,
+  prepareSubagentWorkspace,
+  removeSubagentWorkspace,
+  sweepSubagentWorktrees,
+  workspaceAvailable,
+} from "./workspace.js";
+
+export interface SubagentWorkspaceOps {
+  readonly prepare: typeof prepareSubagentWorkspace;
+  readonly integrate: typeof integrateSubagentWorkspace;
+  readonly remove: typeof removeSubagentWorkspace;
+  readonly available: typeof workspaceAvailable;
+  readonly sweep?: typeof sweepSubagentWorktrees | undefined;
+}
+
+const DEFAULT_WORKSPACE_OPS: SubagentWorkspaceOps = {
+  prepare: prepareSubagentWorkspace,
+  integrate: integrateSubagentWorkspace,
+  remove: removeSubagentWorkspace,
+  available: workspaceAvailable,
+  sweep: sweepSubagentWorktrees,
+};
+
+const FINAL_INTEGRATIONS: ReadonlySet<SubagentIntegration["status"]> = new Set(["applied", "none", "discarded", "direct"]);
+const PENDING_INTEGRATIONS: ReadonlySet<SubagentIntegration["status"]> = new Set(["held", "conflict"]);
+const modeOf = (run: Pick<SubagentAssignment, "mode">): "research" | "implement" => run.mode ?? "research";
 
 type Child = {
   run: SubagentRun;
@@ -16,12 +45,13 @@ type Child = {
   activity: SubagentEvent[];
   assistantActivity?: SubagentEvent | undefined;
   assistantText?: string | undefined;
+  touched?: Set<string> | undefined;
 };
 type Waiter = { check: () => void; reject: (error: Error) => void };
 const terminal = (status: SubagentRun["status"]): boolean => status !== "running" && status !== "stopping";
-const defaultWorker: SubagentWorker = async (input) => (await import("./worker.js")).runReadOnlySubagent(input);
+const defaultWorker: SubagentWorker = async (input) => (await import("./worker.js")).runSubagent(input);
 const inFlight = new Map<AbortController, string>();
-const fingerprint = (parentSessionId: string, assignment: SubagentAssignment): string => createHash("sha256").update(JSON.stringify([parentSessionId, assignment.prompt, assignment.context ?? "", assignment.cwd, assignment.provider, assignment.model])).digest("hex");
+const fingerprint = (parentSessionId: string, assignment: SubagentAssignment): string => createHash("sha256").update(JSON.stringify([parentSessionId, assignment.prompt, assignment.context ?? "", assignment.cwd, assignment.provider, assignment.model, modeOf(assignment), assignment.scope ?? []])).digest("hex");
 
 export class SubagentManager {
   private active = false;
@@ -37,6 +67,9 @@ export class SubagentManager {
   private readonly worker: SubagentWorker;
   private readonly store: SubagentStore | undefined;
   private readonly onOperationUsage: ((snapshot: OperationUsageSnapshot, subagentId: string) => void) | undefined;
+  private readonly authorize: SubagentToolAuthorizer | undefined;
+  private readonly workspaces: SubagentWorkspaceOps;
+  private integrationQueue: Promise<unknown> = Promise.resolve();
 
   constructor(
     readonly parentSessionId: string,
@@ -44,12 +77,16 @@ export class SubagentManager {
       worker?: SubagentWorker;
       store?: SubagentStore;
       onOperationUsage?: (snapshot: OperationUsageSnapshot, subagentId: string) => void;
+      authorize?: SubagentToolAuthorizer;
+      workspaces?: SubagentWorkspaceOps;
     } = {},
   ) {
     if (!isValidSubagentParentId(parentSessionId)) throw new Error("Invalid parent session ID");
     this.worker = options.worker ?? defaultWorker;
     this.store = options.store;
     this.onOperationUsage = options.onOperationUsage;
+    this.authorize = options.authorize;
+    this.workspaces = options.workspaces ?? DEFAULT_WORKSPACE_OPS;
     if (this.store) {
       try {
         const restored = [...(this.store.loadAttempts?.(parentSessionId) ?? []), ...this.store.load(parentSessionId)];
@@ -67,6 +104,18 @@ export class SubagentManager {
       } catch {
       }
     }
+    this.reclaimWorkspaces();
+  }
+
+  private reclaimWorkspaces(): void {
+    const keep = new Set<string>();
+    for (const child of this.children.values()) {
+      const workspace = child.run.workspace;
+      if (!workspace || workspace.isolation !== "worktree") continue;
+      if (child.run.integration && FINAL_INTEGRATIONS.has(child.run.integration.status)) void this.workspaces.remove(workspace).catch(() => undefined);
+      else keep.add(workspace.checkout);
+    }
+    void this.workspaces.sweep?.(keep).catch(() => undefined);
   }
 
   get enabled(): boolean {
@@ -82,12 +131,23 @@ export class SubagentManager {
   }
 
   private assignment(value: SubagentAssignment): SubagentAssignment {
+    const mode = modeOf(value);
+    if (mode !== "research" && mode !== "implement") throw new Error("mode must be research or implement");
+    const scope = value.scope;
+    if (mode === "implement" && (!Array.isArray(scope) || !scope.length || scope.length > 32 ||
+        scope.some((entry) => typeof entry !== "string" || !entry.trim() || entry.length > 4096))) {
+      throw new Error("Implementation subagents require a scope of 1 to 32 owned paths");
+    }
+    if (mode === "research" && scope !== undefined) throw new Error("scope applies only to implementation subagents");
     for (const [name, maximum] of [["title", SUBAGENT_LIMITS.title], ["prompt", SUBAGENT_LIMITS.prompt], ["context", SUBAGENT_LIMITS.context], ["cwd", 4096], ["provider", 128], ["model", 256]] as const) {
       const text = value[name];
       if (name === "context" && (text === undefined || text === "")) continue;
       if (typeof text !== "string" || (name !== "context" && !sanitizeSubagentText(text).trim()) || text.length > maximum) throw new Error(`${name} must be a non-empty string of at most ${maximum} characters`);
     }
-    return Object.freeze({ title: value.title, prompt: value.prompt, context: value.context, cwd: value.cwd, provider: value.provider, model: value.model });
+    return Object.freeze({
+      title: value.title, prompt: value.prompt, context: value.context, cwd: value.cwd, provider: value.provider, model: value.model,
+      ...(mode === "implement" ? { mode, scope: Object.freeze([...scope!]) } : {}),
+    });
   }
 
   private assertAvailable(): void {
@@ -105,6 +165,38 @@ export class SubagentManager {
 
   private assertCapacity(additional: number): void {
     if (this.activeCount() + additional > 3) throw new Error("At most three subagents may run concurrently");
+  }
+
+  private holdsScope(child: Child): boolean {
+    if (modeOf(child.run) !== "implement") return false;
+    if (child.controller) return true;
+    const integration = child.run.integration;
+    return Boolean(child.run.workspace?.isolation === "worktree" && (!integration || PENDING_INTEGRATIONS.has(integration.status)));
+  }
+
+  private assertScopeAvailable(assignment: SubagentAssignment, self?: string): void {
+    if (modeOf(assignment) !== "implement") return;
+    for (const other of this.children.values()) {
+      if (other.run.id === self || !this.holdsScope(other)) continue;
+      const overlap = scopesOverlap(assignment.scope!, other.run.scope ?? []);
+      if (!overlap) continue;
+      throw new Error(other.controller
+        ? `Scope overlaps running subagent "${other.run.title}" (${other.run.id}) at ${overlap}. Give each implementation child a disjoint scope.`
+        : `Scope overlaps subagent "${other.run.title}" (${other.run.id}) whose changes await integration at ${overlap}. Apply or discard them with subagent.integrate first.`);
+    }
+  }
+
+  ownerOf(path: string): SubagentRun | undefined {
+    for (const child of this.children.values()) {
+      if (child.controller && modeOf(child.run) === "implement" && scopeContains(child.run.scope ?? [], path)) return this.snapshot(child.run);
+    }
+    return undefined;
+  }
+
+  private siblings(self: string): readonly SubagentSibling[] {
+    return [...this.children.values()]
+      .filter((child) => child.run.id !== self && child.controller)
+      .map((child) => ({ id: child.run.id, title: child.run.title, mode: modeOf(child.run), scope: child.run.scope ?? [] }));
   }
 
   private assertLaunchModels(): void {
@@ -127,6 +219,7 @@ export class SubagentManager {
     const assignment = this.assignment(value);
     this.assertUnique(assignment);
     this.assertCapacity(1);
+    this.assertScopeAvailable(assignment);
     return this.startAssigned(assignment);
   }
 
@@ -219,6 +312,7 @@ export class SubagentManager {
     const followup = this.followup(value);
     this.assertUnique(child.assignment);
     this.assertCapacity(1);
+    this.assertScopeAvailable(child.assignment, id);
     this.assertLaunchModels();
     const previous = child.run;
     const now = Date.now();
@@ -228,7 +322,8 @@ export class SubagentManager {
     const events = [...previous.events, { kind: "notice" as const, text: summary, timestamp: Date.now(), sequence: (previous.events.at(-1)?.sequence ?? 0) + 1 }];
     if (followup) events.push({ kind: "notice", text: `Parent follow-up for attempt ${previous.attempt + 1}:\n${JSON.stringify(followup)}`, timestamp: Date.now(), sequence: events.at(-1)!.sequence + 1 });
     if (followup && child.checkpoint) child.checkpoint = { ...child.checkpoint, pendingFollowup: followup };
-    child.run = { ...previous, ...child.assignment, followup: followup ? Object.freeze({ ...previous.followup, ...followup }) : previous.followup, attempt: previous.attempt + 1, status: "running", recovery: child.checkpoint ? "exact" : previous.events.length || previous.report || previous.lastKnownSummary ? "history" : "fresh", report: undefined, resultAcknowledged: false, deliveredReportChars: 0, error: undefined, startedAt: now, updatedAt: now, events: this.boundEvents(events) };
+    child.run = { ...previous, ...child.assignment, followup: followup ? Object.freeze({ ...previous.followup, ...followup }) : previous.followup, attempt: previous.attempt + 1, status: "running", recovery: child.checkpoint ? "exact" : previous.events.length || previous.report || previous.lastKnownSummary ? "history" : "fresh", report: undefined, resultAcknowledged: false, deliveredReportChars: 0, error: undefined, startedAt: now, updatedAt: now, events: this.boundEvents(events),
+      workspace: previous.integration && FINAL_INTEGRATIONS.has(previous.integration.status) ? undefined : previous.workspace, integration: undefined };
     this.launch(child, followup);
     return this.snapshot(child.run);
   }
@@ -301,19 +396,28 @@ export class SubagentManager {
       }
       this.changed(child);
     };
-    void Promise.resolve().then(() => {
+    const implement = modeOf(child.run) === "implement";
+    if (implement && child.run.workspace?.isolation !== "worktree") child.touched ??= new Set();
+    void Promise.resolve().then(async () => {
       controller.signal.throwIfAborted();
+      const workspace = implement ? await this.ensureWorkspace(child, controller, emit) : undefined;
       return this.workerContext.run(true, () => this.worker({
-        run: inputRun, signal: controller.signal, emit, followup,
+        run: workspace ? this.snapshot(child.run) : inputRun, signal: controller.signal, emit, followup,
         modelChain,
         noteRoute,
+        ...(workspace ? {
+          workspace,
+          authorize: this.authorize,
+          siblings: () => this.siblings(inputRun.id),
+          recordMutation: (path: string) => { (child.touched ??= new Set()).add(path); },
+        } : {}),
         recordOperationUsage: (snapshot) => {
           if (!this.disposed) this.onOperationUsage?.(snapshot, inputRun.id);
         },
         checkpoint: child.checkpoint ? structuredClone(child.checkpoint) : undefined,
         saveSummary: (report) => {
           if (this.disposed || this.children.get(child.run.id) !== child || child.controller !== controller || controller.signal.aborted) return;
-          const status = subagentReportStatus(report);
+          const status = subagentReportStatus(report, modeOf(child.run));
           if (!status) throw new Error("Worker returned an invalid summary");
           child.run = this.snapshot({ ...child.run, lastKnownSummary: { attempt: child.run.attempt, status, report } });
           this.changed(child, true);
@@ -328,12 +432,86 @@ export class SubagentManager {
         },
       }));
     }).then(
-      (report) => this.settle(child, controller, report),
-      (error: unknown) => this.settle(child, controller, undefined, error),
+      async (report) => this.settle(child, controller, report, undefined, implement ? await this.finishWorkspace(child, controller, report) : undefined),
+      async (error: unknown) => this.settle(child, controller, undefined, error, implement ? await this.finishWorkspace(child, controller) : undefined),
     );
   }
 
-  private settle(child: Child, controller: AbortController, report?: string, error?: unknown): void {
+  private serialize<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.integrationQueue.then(task, task);
+    this.integrationQueue = next.catch(() => undefined);
+    return next;
+  }
+
+  private async ensureWorkspace(child: Child, controller: AbortController, emit: Parameters<SubagentWorker>[0]["emit"]): Promise<SubagentWorkspace> {
+    const existing = child.run.workspace;
+    if (existing && await this.workspaces.available(existing)) return existing;
+    const workspace = await this.workspaces.prepare({ id: child.run.id, cwd: child.run.cwd, signal: controller.signal });
+    const current = this.children.get(child.run.id) === child && child.controller === controller && !controller.signal.aborted && !this.disposed;
+    const contained = scopeWithin(child.run.scope ?? [], workspace.source);
+    if (!current || !contained) {
+      if (workspace.isolation === "worktree") await this.workspaces.remove(workspace).catch(() => undefined);
+      controller.signal.throwIfAborted();
+      throw new Error(contained ? "Subagent workspace preparation was superseded" : `Scope must stay inside the project root ${workspace.source}`);
+    }
+    if (workspace.isolation === "shared") child.touched ??= new Set();
+    child.run = this.snapshot({ ...child.run, workspace, updatedAt: Date.now() });
+    this.changed(child, true);
+    emit({ kind: "notice", text: workspace.isolation === "worktree"
+      ? `Isolated worktree ready at ${workspace.checkout}; changes merge back into ${workspace.source} when the assignment completes.`
+      : `Working directly in ${workspace.source} (not a git repository); scope ownership prevents overlapping edits.` });
+    return workspace;
+  }
+
+  private async finishWorkspace(child: Child, controller: AbortController, report?: string): Promise<SubagentIntegration | undefined> {
+    const workspace = child.run.workspace;
+    if (!workspace) return undefined;
+    if (workspace.isolation === "shared") {
+      return Object.freeze({ status: "direct", files: Object.freeze([...(child.touched ?? [])].sort().map((path) => ({
+        path: relative(workspace.source, path).split(sep).join("/") || path, change: "modified" as const,
+      }))) });
+    }
+    const completed = typeof report === "string" && !controller.signal.aborted && subagentReportStatus(report, "implement") === "completed";
+    return this.serialize(async () => {
+      try {
+        const integration = await this.workspaces.integrate(workspace, { label: `subagent:${child.run.title}`, hold: !completed });
+        if (integration.status === "applied" || integration.status === "none") void this.workspaces.remove(workspace).catch(() => undefined);
+        return integration;
+      } catch (error) {
+        return Object.freeze({ status: "failed" as const, files: Object.freeze([]),
+          detail: sanitizeSubagentText(error instanceof Error ? error.message : String(error)).slice(0, 1024) });
+      }
+    });
+  }
+
+  async integrate(id: string, action: "apply" | "discard"): Promise<SubagentRun> {
+    if (this.disposed) throw new Error("Subagent manager is disposed");
+    const child = this.child(id);
+    if (child.controller) throw new Error("Wait for the subagent to settle before integrating its changes");
+    const workspace = child.run.workspace;
+    if (!workspace || workspace.isolation !== "worktree") throw new Error("This subagent has no isolated changes to integrate");
+    const previous = child.run.integration;
+    if (previous && FINAL_INTEGRATIONS.has(previous.status)) throw new Error(`Its changes were already ${previous.status}`);
+    const run = child.run;
+    const integration = await this.serialize(async (): Promise<SubagentIntegration> => {
+      if (action === "discard") {
+        await this.workspaces.remove(workspace);
+        return Object.freeze({ status: "discarded", files: previous?.files ?? Object.freeze([]) });
+      }
+      const result = await this.workspaces.integrate(workspace, { label: `subagent:${run.title}`, force: true });
+      if (result.status === "applied" || result.status === "none") await this.workspaces.remove(workspace).catch(() => undefined);
+      return result;
+    });
+    if (this.children.get(id) !== child || child.run.attempt !== run.attempt) throw new Error("Subagent changed while integrating");
+    child.run = this.snapshot({ ...child.run, integration, updatedAt: Date.now() });
+    const key = `${id}:${child.run.attempt}`;
+    this.settledAttempts.set(key, this.snapshot(child.run));
+    if (this.results.has(key)) this.results.set(key, this.snapshot(child.run));
+    this.changed(child, true);
+    return this.snapshot(child.run);
+  }
+
+  private settle(child: Child, controller: AbortController, report?: string, error?: unknown, integration?: SubagentIntegration): void {
     inFlight.delete(controller);
     if (child.controller !== controller) return;
     child.controller = undefined;
@@ -341,12 +519,12 @@ export class SubagentManager {
     this.finishAssistantActivity(child);
     const stopped = controller.signal.aborted;
     const failed = !stopped && (error !== undefined || typeof report !== "string" || !report.trim());
-    const status = typeof report === "string" ? subagentReportStatus(report) : undefined;
+    const status = typeof report === "string" ? subagentReportStatus(report, modeOf(child.run)) : undefined;
     const oversized = typeof report === "string" && Buffer.byteLength(report) > SUBAGENT_LIMITS.report;
     const invalidReport = !failed && typeof report === "string" && /^Status:/i.test(report.trimStart()) && !status;
     try {
       child.run = this.snapshot({
-        ...child.run, updatedAt: Date.now(), status: stopped ? "stopped" : failed || invalidReport || oversized ? "error" : status ?? "completed",
+        ...child.run, ...(integration ? { integration } : {}), updatedAt: Date.now(), status: stopped ? "stopped" : failed || invalidReport || oversized ? "error" : status ?? "completed",
         report: stopped || failed || invalidReport || oversized ? undefined : report,
         lastKnownSummary: stopped || failed || invalidReport || oversized ? child.run.lastKnownSummary
           : { attempt: child.run.attempt, status: status ?? "completed", report: report! },
@@ -492,6 +670,7 @@ export class SubagentManager {
 
   purge(): void {
     for (const child of this.children.values()) {
+      if (child.run.workspace?.isolation === "worktree") void this.workspaces.remove(child.run.workspace).catch(() => undefined);
       child.controller?.abort(new Error("Subagent history purged"));
       child.checkpoint = undefined;
       clearTimeout(child.persistenceTimer);

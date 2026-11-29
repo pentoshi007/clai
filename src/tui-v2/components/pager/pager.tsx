@@ -6,7 +6,7 @@ import { StyledText, TextAttributes, type ScrollBoxRenderable } from "@opentui/c
 import { useTerminalDimensionsContext } from "../../hooks/terminal-dimensions.js";
 import { overlaySize } from "../../../ui-core/layout/overlay-size.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
-import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import { chordFromKeyEvent } from "../../input/chord-from-opentui-key.js";
 import type { ArtifactPagerSource } from "../../../ui-core/rendering/artifact-pager-source.js";
 import { fitOneLine, padChromeRow, PAGER_HELP_FULL, PAGER_HELP_MED, PAGER_HELP_MIN, PAGER_HELP_SHORT } from "../../../ui-core/rendering/pager-chrome.js";
@@ -20,6 +20,7 @@ import { buildPagerRows, pagerRowId, pagerRowSearch, pagerRowWindow, slicePagerS
 import { usePagerDocument, type PagerDocument } from "./pager-document.js";
 import { usePagerViewport } from "./pager-viewport.js";
 import { usePagerFind } from "./pager-find.js";
+import { bgColor } from "../../rendering/terminal-color.js";
 
 export interface PagerProps {
   readonly services: AppServices;
@@ -198,13 +199,13 @@ function PagerHeader({ v }: { v: View }): ReactNode {
     const status = find.active ? find.label || "no matches" : "type to search";
     const hint = fitOneLine([`${status} · ↑↓ prev/next · enter done · esc clear`, status], Math.max(8, Math.floor(cols * 0.35)));
     return <box style={{ flexDirection: "row", width: "100%", height: 1, minWidth: 0 }}>
-      <text selectable={false} content=" ^R " style={{ fg: theme.background, bg: theme.cyan, attributes: TextAttributes.BOLD, height: 1 }} />
+      <text selectable={false} content=" ctrl+R " style={{ fg: colorHex(theme.background), bg: theme.cyan, attributes: TextAttributes.BOLD, height: 1 }} />
       <text selectable={false} content=" " style={{ height: 1 }} />
       <input focused value={find.query} onInput={find.change} onSubmit={find.submit} textColor={theme.foreground} backgroundColor={theme.rowB} style={{ flexGrow: 1, minWidth: 0 }} />
       <text selectable={false} content={hint} style={{ fg: theme.muted, flexShrink: 0, height: 1 }} />
     </box>;
   }
-  const hints = find.active ? [`find:${find.query.trim()} ${find.label}`, `find:${find.label}`, "find"] : [PAGER_HELP_FULL, PAGER_HELP_MED, PAGER_HELP_SHORT, PAGER_HELP_MIN, "^r:search · q:close"];
+  const hints = find.active ? [`find:${find.query.trim()} ${find.label}`, `find:${find.label}`, "find"] : [PAGER_HELP_FULL, PAGER_HELP_MED, PAGER_HELP_SHORT, PAGER_HELP_MIN, "ctrl+R:search · q:close"];
   const left = fitOneLine(hints, Math.max(8, Math.floor(cols * 0.65)));
   const page = v.doc.page;
   const partial = page && (page.offset > 0 || page.nextOffset < page.totalBytes);
@@ -236,10 +237,10 @@ function PagerContent({ v }: { v: View }): ReactNode {
     [layout.rows, start, end, layout.display, layout.path, v.find.grouped, theme]);
   return <scrollbox ref={v.scroll} viewportCulling scrollY scrollX={false} stickyScroll={v.doc.following} stickyStart="bottom"
     scrollbarOptions={HIDDEN_SCROLLBARS} verticalScrollbarOptions={HIDDEN_SCROLLBARS} horizontalScrollbarOptions={HIDDEN_SCROLLBARS}
-    style={{ flexGrow: 1, flexShrink: 1, width: "100%", minHeight: 1, backgroundColor: theme.background, paddingLeft: geometry.padding, paddingRight: geometry.padding }}
+    style={{ flexGrow: 1, flexShrink: 1, width: "100%", minHeight: 1, backgroundColor: bgColor(theme.background), paddingLeft: geometry.padding, paddingRight: geometry.padding }}
     onMouseScroll={event => viewport.wheel(event.scroll?.direction)}>
     {command ? <text id="pager-command" selectable wrapMode="word" content={`command: ${sanitizeDisplayText(command)}\n`}
-      style={{ width: "100%", flexShrink: 0, fg: theme[pagerCommandColor(layout.tone ?? "running")], bg: theme.background }} /> : null}
+      style={{ width: "100%", flexShrink: 0, fg: colorHex(theme[pagerCommandColor(layout.tone ?? "running")]), bg: bgColor(theme.background) }} /> : null}
     <box key="before" style={{ height: start, flexShrink: 0 }} />{rows}<box key="after" style={{ height: layout.rows.length - end, flexShrink: 0 }} />
   </scrollbox>;
 }

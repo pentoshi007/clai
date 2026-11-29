@@ -13,7 +13,7 @@ function moveFeed(host: WiringHost, delta: number): boolean {
   }
   if (delta > 0 && !host.scrollToastShown) {
     host.scrollToastShown = true;
-    notify(host.services, "transcript is already at the top · Ctrl+R to search", {
+    notify(host.services, "transcript is already at the top · ctrl+R to search", {
       key: "transcript-scroll",
       durationMs: 3200,
     });
@@ -40,7 +40,7 @@ export function showTranscriptTopHint(host: WiringHost): void {
   host.schedulePaint();
   notify(
     host.services,
-    "transcript top · Ctrl+D returns to the latest response",
+    "transcript top · ctrl+D returns to the latest response",
     { key: "transcript-top", durationMs: 2200 },
   );
 }

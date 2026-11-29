@@ -48,8 +48,8 @@ export function CompactedRow(props: {
   const wrapWidth = Math.max(
     20,
     contentWidth != null
-      ? Math.max(20, contentWidth - 4)
-      : Math.max(40, termWidth - 10),
+      ? Math.max(20, contentWidth - 2)
+      : Math.max(40, termWidth - 8),
   );
   const fullSummary = item.streaming
     ? item.summary
@@ -163,50 +163,29 @@ export function CompactedRow(props: {
             flexShrink: 1,
           }}
         >
-          <text
-            selectable
-            style={{
-              fg: theme.white,
-              bg: theme.chipTeal,
-              attributes: TextAttributes.BOLD,
-            }}
-          >
-            {item.streaming ? " STREAMING MARKDOWN " : " SUMMARY "}
-          </text>
           {preview.length === 0 && item.streaming ? (
             <text selectable style={{ fg: theme.muted }}>
-              │ Building compacted memory…
+              Building compacted memory…
             </text>
           ) : null}
           {preview.map((content, i) => (
             <Fragment key={`l-${i}`}>
               {showLiveGap && i === PREVIEW_LINES ? (
-                <text selectable style={{ width: "100%" }}>
-                  <span style={{ fg: theme.muted }}>{"│ "}</span>
-                  <span style={{ fg: theme.muted, attributes: TextAttributes.DIM }}>
-                    {`··· ${hidden} streaming lines omitted ···`}
-                  </span>
+                <text selectable style={{ width: "100%", fg: theme.muted, attributes: TextAttributes.DIM }}>
+                  {`··· ${hidden} streaming lines omitted ···`}
                 </text>
               ) : null}
-              <box style={{ flexDirection: "row", width: "100%" }}>
-                <text selectable style={{ fg: theme.muted, flexShrink: 0 }}>
-                  {"│ "}
-                </text>
-                <text
-                  content={content ?? " "}
-                  selectable
-                  wrapMode="none"
-                  style={{ width: "100%", flexGrow: 1 }}
-                />
-              </box>
+              <text
+                content={content ?? " "}
+                selectable
+                wrapMode="none"
+                style={{ width: "100%" }}
+              />
             </Fragment>
           ))}
           {!item.streaming && hidden > 0 ? (
-            <text selectable style={{ width: "100%" }}>
-              <span style={{ fg: theme.muted }}>{"│ "}</span>
-              <span style={{ fg: theme.muted, attributes: TextAttributes.DIM }}>
-                {`··· ${hidden} more lines ···`}
-              </span>
+            <text selectable style={{ width: "100%", fg: theme.muted, attributes: TextAttributes.DIM }}>
+              {`··· ${hidden} more lines ···`}
             </text>
           ) : null}
           {item.error ? (
@@ -233,7 +212,7 @@ export function CompactedRow(props: {
             ? "rendering bounded top + live tail · click for current memory"
             : item.error
               ? "original context retained · no compacted memory was applied"
-              : "click or Ctrl+O to open full memory in pager"}
+              : "click or ctrl+O to open full memory in pager"}
         </text>
       </box>
     </box>

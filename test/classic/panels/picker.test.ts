@@ -97,10 +97,10 @@ describe("picker panel rows", () => {
     const request: PickerRequest = {
       ...MODELS,
       historyStyle: true,
-      rowAction: { chord: "ctrl+d", hint: "^D delete" },
+      rowAction: { chord: "ctrl+d", hint: "ctrl+D delete" },
     };
     const { rows } = render(request);
-    expect(rows[rows.length - 1]).toContain("^D delete");
+    expect(rows[rows.length - 1]).toContain("ctrl+D delete");
     expect(rows[rows.length - 1]).toContain("⏎ resume");
   });
 });
@@ -141,7 +141,7 @@ describe("picker panel keys", () => {
     const harness = createHarness();
     const onRowAction = vi.fn();
     harness.overlay.openPicker(
-      { ...MODELS, rowAction: { chord: "ctrl+d", hint: "^D delete" } },
+      { ...MODELS, rowAction: { chord: "ctrl+d", hint: "ctrl+D delete" } },
       vi.fn(),
       onRowAction,
     );

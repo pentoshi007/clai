@@ -113,7 +113,7 @@ describe("blocking overlays", () => {
     expect(calls).toEqual([
       "overlay.cancelBlockingPrompt",
       "session.cancelAll",
-      "notify:Ctrl+C again to exit",
+      "notify:ctrl+C again to exit",
     ]);
   });
 
@@ -227,7 +227,7 @@ describe("base regions", () => {
     ["macOS", "\x04"],
     ["Linux", "\x04"],
     ["Windows Terminal", "\x1b[100;5u"],
-  ])("routes Ctrl+D from the composer to transcript bottom on %s", (_platform, bytes) => {
+  ])("routes ctrl+D from the composer to transcript bottom on %s", (_platform, bytes) => {
     const { calls, router } = build();
     feed(router, bytes);
     expect(calls).toEqual(["action:transcript.bottom"]);

@@ -6,6 +6,8 @@ import type {
 import { EFFORT_SCALE } from "./reasoning-controls.js";
 import {
   displayReasoningEfforts,
+  effectiveThinkingEffort,
+  isReasoningUnsupported,
   learnedRouteEfforts,
 } from "./capabilities.js";
 import { resolveBuiltInProfile } from "./provider-profiles.js";
@@ -48,4 +50,13 @@ export function withLowestReasoning(
   model: string,
 ): CompletionRequest {
   return { ...request, thinking: lowestReasoningPreference(provider, model) };
+}
+
+export function highestReasoningPreference(
+  provider: ProviderId,
+  model: string,
+): ReasoningPreference {
+  if (isReasoningUnsupported(provider, model)) return { enabled: false, effort: "none" };
+  const effort = effectiveThinkingEffort(provider, model, { enabled: true, effort: "max" });
+  return { enabled: true, effort: effort && effort !== "none" ? effort : "max" };
 }

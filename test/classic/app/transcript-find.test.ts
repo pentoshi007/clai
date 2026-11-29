@@ -156,7 +156,7 @@ describe("Classic transcript find", () => {
     await vi.waitFor(() => expect(h!.wiring.composer.text).toBe("xn"));
     expect(active()).toBe(4);
     send("\x12");
-    await waitForFrame("^R prev");
+    await waitForFrame("ctrl+R prev");
     expect(h!.wiring.find.getSnapshot().query).toBe("needle");
   });
 

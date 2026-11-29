@@ -60,6 +60,18 @@ function sourceLines(change: FileChange, expanded: boolean): DiffLine[] {
   return change.previewHunks.flatMap((hunk) => hunk.lines);
 }
 
+/** Indexes into `sourceLines` where a new, non-adjacent preview hunk begins. */
+function hunkStarts(change: FileChange, expanded: boolean): ReadonlySet<number> {
+  if (expanded && change.afterText !== undefined && change.truncated) return new Set();
+  const starts = new Set<number>();
+  let index = 0;
+  for (const [hunkIndex, hunk] of change.previewHunks.entries()) {
+    if (hunkIndex > 0) starts.add(index);
+    index += hunk.lines.length;
+  }
+  return starts;
+}
+
 function codeText(ctx: BlockContext, spans: readonly SyntaxSpan[]): string {
   return spans.map((span) => ctx.ink.hex(syntaxColor(span.kind, ctx.ink.theme), span.text)).join("");
 }
@@ -72,10 +84,13 @@ function diffRows(ctx: BlockContext, change: FileChange, expanded: boolean): str
   const carry = emptyCarry();
   const rows: string[] = [];
   const shown = expanded ? source : source.slice(0, DIFF_PREVIEW_LINES);
-  for (const line of shown) {
+  const gaps = hunkStarts(change, expanded);
+  for (const [lineIndex, line] of shown.entries()) {
+    if (gaps.has(lineIndex)) {
+      rows.push(clipRow(ctx, `${" ".repeat(DIFF_INDENT + width + 3)}${ctx.ink.fg("hint", ctx.ink.unicode ? "⋯" : "...")}`));
+    }
     const number = line.op === "del" ? line.oldLine : line.newLine ?? line.oldLine;
     const gutter = number === undefined ? " ".repeat(width) : String(number).padStart(width, " ");
-    const marker = line.op === "add" ? "+" : line.op === "del" ? "-" : " ";
     const token = line.op === "add" ? "diffAdd" : line.op === "del" ? "diffDel" : "diffGutter";
     const text = expandTabs(sanitizeDisplayText(line.text), DIFF_TAB_WIDTH);
     const spans = highlightLineForPath(text, change.path, carry);
@@ -83,7 +98,7 @@ function diffRows(ctx: BlockContext, change: FileChange, expanded: boolean): str
     const codeWidth = Math.max(1, ctx.width - DIFF_INDENT - width - 3);
     const chunks = expanded ? wrapAnsiLine(code, codeWidth) : [clipToWidth(code, codeWidth, ctx.glyphs.ellipsis)];
     for (const [index, chunk] of chunks.entries()) {
-      const prefix = index === 0 ? `${gutter} ${marker} ` : " ".repeat(width + 3);
+      const prefix = index === 0 ? `${gutter}   ` : " ".repeat(width + 3);
       const body = `${" ".repeat(DIFF_INDENT)}${ctx.ink.fg(token, prefix)}${chunk}`;
       const wash = line.op === "add" ? "diffAddBg" : line.op === "del" ? "diffDelBg" : undefined;
       rows.push(trimTrailingSpaces(sealStyle(ctx.ink.washColor && wash ? ctx.ink.band(body, ctx.width, { bg: wash }) : body)));

@@ -16,8 +16,6 @@ import { publishTranscriptScrollMetrics } from "../../src/tui-v2/components/tran
 async function verify(width: number, planVisible: boolean): Promise<void> {
   let finish: (() => void) | undefined;
   let active: Promise<void> | undefined;
-  let jumps = 0;
-  let focused = 0;
   const services = createCompositionRoot({
     noHistory: true,
     agent: {
@@ -63,8 +61,6 @@ async function verify(width: number, planVisible: boolean): Promise<void> {
     width,
     hasActivePlan: true,
     planVisible,
-    onJumpBottom: () => { jumps += 1; publishTranscriptScrollMetrics({ linesAbove: 240, linesBelow: 0 }); },
-    onFocusComposer: () => { focused += 1; },
   })), { width, height: 5, useThread: false, useMouse: true });
   const settle = async (action: () => unknown = () => undefined): Promise<void> => {
     await act(async () => { await action(); });
@@ -90,22 +86,11 @@ async function verify(width: number, planVisible: boolean): Promise<void> {
     return { row, contextLeft: context.index };
   };
   const assertSpacing = (): void => {
-    const { row, contextLeft } = assertFooterSpacing();
-    const target = button();
-    assert.ok(target, "older content exposes the jump control");
-    assert.ok(target.x >= 0 && target.x + target.width <= width, row);
-    assert.ok(target.x + target.width <= contextLeft - 3, `jump control stays clear of context: ${JSON.stringify({ width, x: target.x, jumpWidth: target.width, contextLeft, row })}`);
+    const { row } = assertFooterSpacing();
+    assert.equal(button(), undefined, `the status line never hosts the jump control: ${row}`);
+    assert.doesNotMatch(row, /\[↓ (?:Latest|Jump to latest)\]/, row);
     if (width < 120) return;
-    const before = Array.from(row).slice(0, target.x).join("");
-    assert.equal(before.includes("Tasks"), !planVisible, row);
-    assert.match(before, /2(?: queued|q)/, row);
-    const slot = setup.renderer.root.findDescendantById("status-jump-slot");
-    assert.ok(slot, "the jump control owns a centering slot");
-    const leftGap = target.x - slot.x;
-    const rightGap = slot.x + slot.width - target.x - target.width;
-    assert.ok(leftGap >= (width >= 160 ? 2 : 1), `jump control needs breathing room after Tasks/queue: ${JSON.stringify({ width, leftGap, rightGap, row })}`);
-    assert.ok(Math.abs(leftGap - rightGap) <= 2, `jump control must be centered in the empty gap: ${JSON.stringify({ width, leftGap, rightGap, row })}`);
-    if (width === 160) console.log(JSON.stringify({ running: services.session.getState().running, width, leftGap, rightGap, row }));
+    assert.match(row, /2(?: queued|q)/, row);
   };
   const branchMounted = async (): Promise<void> => {
     for (let attempt = 0; attempt < 400; attempt += 1) {
@@ -124,13 +109,7 @@ async function verify(width: number, planVisible: boolean): Promise<void> {
     await settle(() => { active = services.session.submit("Keep the spacing test running"); });
     assert.equal(services.session.getState().running, true);
     assertSpacing();
-    const target = button()!;
-    await settle(() => setup.mockMouse.click(target.x + 1, target.y));
-    assert.equal(jumps, 1, JSON.stringify({ width, x: target.x, y: target.y, frame: setup.captureCharFrame() }));
-    assert.equal(button(), undefined);
-    assert.doesNotMatch(setup.captureCharFrame(), /\[↓ (?:Latest|Jump to latest)\]/);
     assertFooterSpacing();
-    assert.equal(focused, 1);
     assert.deepEqual(services.session.getState().queued, queued);
   } finally {
     await act(async () => {

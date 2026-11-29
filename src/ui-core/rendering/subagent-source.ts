@@ -21,8 +21,35 @@ import { formatFsReadSection, parseFsReadSections } from "../../tools/fs/read-se
 
 export const isLiveSubagentRun = (run: SubagentRun): boolean => run.status === "running" || run.status === "stopping";
 
+export function subagentAwaitsIntegration(run: SubagentRun): boolean {
+  if (run.mode !== "implement" || isLiveSubagentRun(run) || run.workspace?.isolation !== "worktree") return false;
+  return !run.integration || run.integration.status === "held" || run.integration.status === "conflict";
+}
+
+export function subagentRunTags(run: SubagentRun): readonly string[] {
+  if (run.mode !== "implement") return [];
+  const integration = run.integration;
+  const count = (value: number, noun: string): string => `${value} ${noun}${value === 1 ? "" : "s"}`;
+  if (isLiveSubagentRun(run)) return ["implement", run.workspace?.isolation === "worktree" ? "isolated" : run.workspace ? "in place" : "preparing"];
+  if (subagentAwaitsIntegration(run)) {
+    return ["implement", integration?.status === "conflict" ? `conflict in ${count(integration.conflicts?.length ?? 0, "file")}` : "changes held", "/subagents apply|discard"];
+  }
+  if (!integration) return ["implement"];
+  const files = count(integration.files.length, "file");
+  const label = {
+    applied: integration.markers?.length ? `merged ${files} · ${count(integration.markers.length, "conflict marker file")}` : `merged ${files}`,
+    none: "no changes",
+    discarded: "discarded",
+    direct: `edited ${files} in place`,
+    failed: "integration failed",
+    held: "changes held",
+    conflict: "conflict",
+  }[integration.status];
+  return ["implement", label];
+}
+
 export function subagentsBarVisible(runs: readonly SubagentRun[]): boolean {
-  return runs.some((run) => isLiveSubagentRun(run) || !run.resultAcknowledged);
+  return runs.some((run) => isLiveSubagentRun(run) || !run.resultAcknowledged || subagentAwaitsIntegration(run));
 }
 
 export function orderSubagentRuns(runs: readonly SubagentRun[]): readonly SubagentRun[] {

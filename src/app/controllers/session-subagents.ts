@@ -75,7 +75,7 @@ export class SessionSubagents {
     }
     const pending = manager.pendingResults();
     const result = await this.deps.runTurn(
-      "Subagent results arrived while the model was idle. Review the delivered read-only evidence, resolve any remaining dependencies, and report the outcome. Do not repeat completed research or stop healthy children.",
+      "Subagent results arrived while the model was idle. Review the delivered evidence and any integrated or held changes, resolve remaining dependencies, and report the outcome. Do not repeat completed work or stop healthy children.",
     );
     if (generation !== this.generation) return;
     this.wakeRequested = result.status === "completed" && manager.pendingResults().some(

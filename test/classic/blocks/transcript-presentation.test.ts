@@ -40,9 +40,9 @@ describe("classic transcript presentation", () => {
         const label = streaming ? "Thinking" : "Reasoning";
         expect(rows[0]).toContain(ctx.ink.style(`• ${label}`, { fg: "thinking", bold: true }));
         expect(stripAnsi(rows[0]!)).toContain(expanded ? "click to collapse" : "click to expand");
-        expect(stripAnsi(rows[0]!)).toContain("Ctrl+T");
+        expect(stripAnsi(rows[0]!)).toContain("ctrl+T");
         expect(ctx.disclosures).toEqual([expect.objectContaining({ lineIndex: 0 })]);
-        expect(rows.slice(1).map(stripAnsi).join("\n")).not.toMatch(/click to|Ctrl\+T/);
+        expect(rows.slice(1).map(stripAnsi).join("\n")).not.toMatch(/click to|ctrl\+T/);
         expect(rows.every((row) => displayWidth(row) <= ctx.width)).toBe(true);
         if (!expanded) expect(rows).toHaveLength(1);
         if (expanded) expect(rows.length).toBeGreaterThan(1);
@@ -89,7 +89,7 @@ describe("classic live reasoning", () => {
     expect(text).toContain("5.0s");
     expect(text).toContain("~30 tokens");
     expect(text).toContain("+ click to expand");
-    expect(text).toContain("Ctrl+T");
+    expect(text).toContain("ctrl+T");
   });
 
   it.each([
@@ -107,13 +107,13 @@ describe("classic live reasoning", () => {
     expect(live).toHaveLength(expanded ? 5 : 1);
     if (expanded) expect(live.at(-1)).toContain("LIVE_LAST");
     expect(live[0]).toContain(expanded ? "click to collapse" : "click to expand");
-    expect(live[0]).toContain("Ctrl+T");
+    expect(live[0]).toContain("ctrl+T");
     expect(ctx.disclosures).toEqual([expect.objectContaining({ lineIndex: 0 })]);
     ctx.disclosures.length = 0;
     const completed = buildThinkingLines(context, { ...item, content, streaming: false });
     expect(completed).toHaveLength(expanded ? 5 : 1);
     expect(completed[0]).toContain(expanded ? "click to collapse" : "click to expand");
-    expect(completed[0]).toContain("Ctrl+T");
+    expect(completed[0]).toContain("ctrl+T");
     expect(ctx.disclosures).toEqual([expect.objectContaining({ lineIndex: 0 })]);
     expect(state.itemOverrides.get(item.id)).toBe(override);
     expect(state.expandThinkingGlobal).toBe(global);

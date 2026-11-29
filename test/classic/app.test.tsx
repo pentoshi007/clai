@@ -65,7 +65,7 @@ describe("ClassicApp shell", () => {
     const frame = lastFrame() ?? "";
     expect(frame).toContain("clai");
     expect(frame).toContain("classic");
-    expect(frame).toContain("Ctrl+C twice to exit");
+    expect(frame).toContain("ctrl+C twice to exit");
     expect(frame).toContain(services.session.getState().mode);
     unmount();
     cleanup();

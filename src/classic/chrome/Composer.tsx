@@ -23,33 +23,51 @@ export interface ComposerProps {
   readonly onLayout?: ((view: ComposerPointerView | undefined) => void) | undefined;
 }
 
+interface ComposerBorder {
+  readonly topLeft: string;
+  readonly topRight: string;
+  readonly bottomLeft: string;
+  readonly bottomRight: string;
+  readonly rule: string;
+  readonly vertical: string;
+}
+
+/** Heavy frame, the same one the OpenTUI composer draws. */
+const HEAVY_BORDER: ComposerBorder = { topLeft: "┏", topRight: "┓", bottomLeft: "┗", bottomRight: "┛", rule: "━", vertical: "┃" };
+
+function composerBorder(ink: InkTheme): ComposerBorder {
+  if (ink.unicode) return HEAVY_BORDER;
+  const g = ink.glyphs;
+  return { topLeft: g.boxTopLeft, topRight: g.boxTopRight, bottomLeft: g.boxBottomLeft, bottomRight: g.boxBottomRight, rule: g.rule, vertical: g.boxVertical };
+}
+
 export function composerTopBorder(ink: InkTheme, frame: ComposerFrame): string {
-  const glyphs = ink.glyphs;
+  const glyphs = composerBorder(ink);
   const inner = Math.max(0, frame.width - 2);
   const paint = (text: string): string => ink.hex(frame.borderColor, text);
-  if (inner === 0) return paint(`${glyphs.boxTopLeft}${glyphs.boxTopRight}`);
+  if (inner === 0) return paint(`${glyphs.topLeft}${glyphs.topRight}`);
   const meta = clipToWidth(frame.meta, Math.max(0, inner - 4), "");
   if (meta === "") {
     return paint(
-      `${glyphs.boxTopLeft}${glyphs.rule.repeat(inner)}${glyphs.boxTopRight}`,
+      `${glyphs.topLeft}${glyphs.rule.repeat(inner)}${glyphs.topRight}`,
     );
   }
   const title = ` ${meta} `;
   const leftRules = Math.max(1, inner - layoutWidth(title) - 1);
   const rightRules = Math.max(1, inner - layoutWidth(title) - leftRules);
   return (
-    paint(glyphs.boxTopLeft + glyphs.rule.repeat(leftRules)) +
+    paint(glyphs.topLeft + glyphs.rule.repeat(leftRules)) +
     ink.fg("muted", title) +
-    paint(glyphs.rule.repeat(rightRules) + glyphs.boxTopRight)
+    paint(glyphs.rule.repeat(rightRules) + glyphs.topRight)
   );
 }
 
 function bottomBorder(ink: InkTheme, frame: ComposerFrame): string {
-  const glyphs = ink.glyphs;
+  const glyphs = composerBorder(ink);
   const inner = Math.max(0, frame.width - 2);
   return ink.hex(
     frame.borderColor,
-    `${glyphs.boxBottomLeft}${glyphs.rule.repeat(inner)}${glyphs.boxBottomRight}`,
+    `${glyphs.bottomLeft}${glyphs.rule.repeat(inner)}${glyphs.bottomRight}`,
   );
 }
 
@@ -76,7 +94,7 @@ export const Composer = memo(function Composer(props: ComposerProps): ReactNode 
   });
 
   const glyphs = ink.glyphs;
-  const vertical = ink.hex(frame.borderColor, glyphs.boxVertical);
+  const vertical = ink.hex(frame.borderColor, composerBorder(ink).vertical);
 
   return (
     <Box flexDirection="column" width={frame.width} flexShrink={0}>
@@ -89,7 +107,7 @@ export const Composer = memo(function Composer(props: ComposerProps): ReactNode 
           index === 0 ? ink.fg(frame.markColor, `${frame.mark} `) : "  ";
         const text = padToWidth(row, frame.textWidth);
         const clipMark = ink.dim(clipped ? glyphs.clip : " ");
-        const inner = padToWidth(`${mark}${text}${clipMark}`, frame.width - 2);
+        const inner = padToWidth(` ${mark}${text}${clipMark}`, frame.width - 2);
         return (
           <Text key={`composer-row-${index}`} wrap="truncate">
             {`${vertical}${inner}${vertical}`}

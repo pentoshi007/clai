@@ -148,8 +148,8 @@ export function planView(input: PlanViewInput): PanelFrameInput {
     borderColor: "border",
     counter: `${progress.done}/${progress.total} done`,
     hints: [
-      "^H hide",
-      "^P detail",
+      "ctrl+H hide",
+      "ctrl+P detail",
       ...(window.clippedAbove || window.clippedBelow
         ? [`${ink.glyphs.scrollUp}${ink.glyphs.scrollDown} task`]
         : []),

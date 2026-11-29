@@ -157,7 +157,7 @@ export async function handleHistory(services: AppServices, invocation?: CommandI
       twoLine: true,
       historyStyle: true,
       searchDescription: true,
-      rowAction: { chord: "ctrl+x", hint: "^x:delete" },
+      rowAction: { chord: "ctrl+x", hint: "ctrl+X:delete" },
       options,
     },
     (value) => {

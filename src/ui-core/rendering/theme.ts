@@ -1,9 +1,19 @@
-
 import type { Mode } from "../../types.js";
 import type { ThemeHint } from "../bootstrap/capabilities.js";
 
+export interface TerminalColor {
+  readonly hex: string;
+  readonly role: "background";
+}
+
+export type ThemeColor = string | TerminalColor;
+
+export const colorHex = (color: ThemeColor): string => typeof color === "string" ? color : color.hex;
+
+const terminalBackground = (hex: string): TerminalColor => Object.freeze({ hex, role: "background" });
+
 export interface Theme {
-  readonly background: string;
+  readonly background: TerminalColor;
   readonly foreground: string;
   readonly muted: string;
   readonly accent: string;
@@ -31,6 +41,10 @@ export interface Theme {
   readonly chipIndigo: string;
   readonly prompt: string;
   readonly thinking: string;
+  /** The "current" marker in pickers: the "type to filter" magenta. */
+  readonly current: string;
+  /** The same marker on the teal selected row, lifted so it stays crisp there. */
+  readonly currentSelected: string;
   readonly thinkingDim: string;
   readonly thinkingBg: string;
   readonly inputBorder: string;
@@ -62,18 +76,18 @@ export interface Theme {
 }
 
 const DARK_THEME: Theme = {
-  background: "#0b0e14",
-  foreground: "#F8FAFC",
-  muted: "#94A3B8",
+  background: terminalBackground("#000000"),
+  foreground: "#F4F4F5",
+  muted: "#A1A1AA",
   accent: "#5cc8ff",
   border: "#22D3EE",
-  statusBackground: "#11151c",
+  statusBackground: "#141417",
   selection: "#2563EB",
-  rowA: "#1E293B",
-  rowB: "#0F172A",
-  chip: "#334155",
+  rowA: "#1F1F23",
+  rowB: "#111113",
+  chip: "#3F3F46",
   mode: "#B45309",
-  success: "#4ADE80",
+  success: "#5FD75F",
   successBg: "#166534",
   failedBg: "#991B1B",
   magenta: "#FF55FF",
@@ -81,7 +95,7 @@ const DARK_THEME: Theme = {
   aqua: "#2EEBFF",
   aquaLight: "#67E8F9",
   white: "#FFFFFF",
-  response: "#4ADE80",
+  response: "#5FD75F",
   activity: "#FACC15",
   activityBg: "#854D0E",
   spinner: "#E879F9",
@@ -90,20 +104,22 @@ const DARK_THEME: Theme = {
   chipIndigo: "#3730A3",
   prompt: "#B45309",
   thinking: "#A78BFA",
+  current: "#FF55FF",
+  currentSelected: "#FFC2FF",
   thinkingDim: "#8B79C4",
-  thinkingBg: "#171225",
+  thinkingBg: "#140F1C",
   inputBorder: "#2EEBFF",
   userBorder: "#f5b351",
   toolBorder: "#3B82F6",
   toolOutput: "#7DD3FC",
-  toolText: "#B4BECB",
-  hint: "#6E7C91",
-  userBg: "#1A202C",
+  toolText: "#BABAC2",
+  hint: "#71717A",
+  userBg: "#1C1C20",
   modalBorder: "#22D3EE",
-  diffAdd: "#4ADE80",
+  diffAdd: "#5FD75F",
   diffDel: "#F87171",
-  diffGutter: "#64748B",
-  diffAddBg: "#213A2B",
+  diffGutter: "#6B6B74",
+  diffAddBg: "#163A16",
   diffDelBg: "#4A221D",
   synKeyword: "#569CD6",
   synString: "#CE9178",
@@ -117,11 +133,11 @@ const DARK_THEME: Theme = {
   searchMatch: "#6B4F12",
   searchMatchText: "#FEF3C7",
   searchActive: "#FACC15",
-  searchActiveText: "#0B0E14",
+  searchActiveText: "#000000",
 };
 
 const LIGHT_THEME: Theme = {
-  background: "#fdfdfd",
+  background: terminalBackground("#fdfdfd"),
   foreground: "#1c1f24",
   muted: "#6b7280",
   accent: "#0969da",
@@ -149,6 +165,8 @@ const LIGHT_THEME: Theme = {
   chipIndigo: "#4338ca",
   prompt: "#b45309",
   thinking: "#7c3aed",
+  current: "#D946EF",
+  currentSelected: "#FFD6FF",
   thinkingDim: "#9a72e0",
   thinkingBg: "#F5F0FF",
   inputBorder: "#06B6D4",

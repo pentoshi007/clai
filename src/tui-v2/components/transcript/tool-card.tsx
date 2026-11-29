@@ -6,7 +6,7 @@ import { useTerminalDimensionsContext } from "../../hooks/terminal-dimensions.js
 import type { OutputSpool } from "../../../app/events/event-buffer.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
 import type { ToolItem } from "../../../ui-core/state/transcript-types.js";
-import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import {
   batchSummaryLine,
   batchToolStatus,
@@ -150,11 +150,11 @@ function BatchSubCard(props: {
   let footerHint: string | undefined;
   if (presented.hasBody) {
     if (expanded) {
-      footerHint = "expanded · Ctrl+O to collapse";
+      footerHint = "expanded · ctrl+O to collapse";
     } else if (presented.hiddenAboveCount > 0) {
-      footerHint = `+${presented.hiddenAboveCount} more · click for full · Ctrl+O to expand`;
+      footerHint = `+${presented.hiddenAboveCount} more · click for full · ctrl+O to expand`;
     } else {
-      footerHint = "click for full · Ctrl+O to expand";
+      footerHint = "click for full · ctrl+O to expand";
     }
   }
 
@@ -413,7 +413,7 @@ export function ToolCard(props: {
   const hasOutputBranch = !isBatch && !isBatchLive && !isFileDiff &&
     (lines.length > 0 || Boolean(mdPreview?.length));
   const argumentStem = hasOutputBranch ? "\n│".repeat((boundedArgs?.split("\n").length ?? 1) - 1) : "";
-  const statusFg = theme[STATUS_COLOR[item.status]];
+  const statusFg = colorHex(theme[STATUS_COLOR[item.status]]);
   const highlight = statusFg;
   const statusBadgeBg =
     item.status === "ok"
@@ -497,19 +497,19 @@ export function ToolCard(props: {
   } else if (item.status !== "running" && hasBody) {
     if (expanded) {
       footerHint = isBatch
-        ? "sub-calls expanded · click batch or sub-tool for pager · Ctrl+O collapses"
-        : "expanded · Ctrl+O to collapse";
+        ? "sub-calls expanded · click batch or sub-tool for pager · ctrl+O collapses"
+        : "expanded · ctrl+O to collapse";
     } else if (isBatch) {
       footerHint =
-        "click batch = all output · click sub-tool = that call · Ctrl+O expands all";
+        "click batch = all output · click sub-tool = that call · ctrl+O expands all";
     } else {
-      footerHint = "click for full · Ctrl+O to expand";
+      footerHint = "click for full · ctrl+O to expand";
     }
   } else if (isBatchLive) {
     footerHint =
-      "live nested sub-tools · outputs appear as each call finishes · Ctrl+O expands further";
+      "live nested sub-tools · outputs appear as each call finishes · ctrl+O expands further";
   } else if (item.status === "running" && hasBody && !expanded) {
-    footerHint = "click for full · Ctrl+O to expand";
+    footerHint = "click for full · ctrl+O to expand";
   }
 
   const detailContent = !item.pending && detail

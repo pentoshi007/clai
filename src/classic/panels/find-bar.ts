@@ -33,8 +33,8 @@ export function findBarView(input: FindBarInput): PanelFrameInput {
   const counter = matchCounterLabel(find.query, input.matchCount, input.activeIndex);
   const arrows = `${ink.glyphs.scrollUp}${ink.glyphs.scrollDown}`;
   const hints = find.editing
-    ? [`${arrows} prev/next`, "^R prev", `${ink.glyphs.enter} done`, "esc clear"]
-    : ["n next", "N prev", "^R edit", "esc clear"];
+    ? [`${arrows} prev/next`, "ctrl+R prev", `${ink.glyphs.enter} done`, "esc clear"]
+    : ["n next", "N prev", "ctrl+R edit", "esc clear"];
   return {
     ink,
     columns: input.columns,

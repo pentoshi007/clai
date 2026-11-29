@@ -105,8 +105,8 @@ describe("pager rows", () => {
     expect(lines.join("\n")).toContain(colorInk.fg("diffAdd", "│ "));
     expect(lines.join("\n")).toContain(colorInk.fg("diffDel", "│ "));
     expect(lines.join("\n")).toContain(colorInk.hex(syntaxColor("keyword", colorInk.theme), "const"));
-    expect(stripAnsi(lines.join("\n"))).toContain("+ const added = 1");
-    expect(stripAnsi(lines.join("\n"))).toContain("- const removed = 1");
+    expect(stripAnsi(lines.join("\n"))).toContain("│ const added = 1");
+    expect(stripAnsi(lines.join("\n"))).toContain("│ const removed = 1");
     const addBackground = colorInk.band("X", 1, { bg: "diffAddBg" }).split("X")[0]!;
     const delBackground = colorInk.band("X", 1, { bg: "diffDelBg" }).split("X")[0]!;
     expect(lines.join("\n")).toContain(addBackground);
@@ -120,8 +120,8 @@ describe("pager rows", () => {
       path: "example.ts",
       ink: ansi256Ink,
     });
-    expect(stripAnsi(lines.join("\n"))).toContain("+ const added = 1");
-    expect(stripAnsi(lines.join("\n"))).toContain("- const removed = 1");
+    expect(stripAnsi(lines.join("\n"))).toContain("│ const added = 1");
+    expect(stripAnsi(lines.join("\n"))).toContain("│ const removed = 1");
     expect(lines.join("\n")).toContain(ansi256Ink.band("X", 1, { bg: "diffAddBg" }).split("X")[0]!);
     expect(lines.join("\n")).toContain(ansi256Ink.band("X", 1, { bg: "diffDelBg" }).split("X")[0]!);
   });

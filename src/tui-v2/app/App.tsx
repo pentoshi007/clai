@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { countRender } from "../perf/render-counters.js";
-import { useKeyboard, useTerminalDimensions } from "@opentui/react";
+import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { TerminalDimensionsContext } from "../hooks/terminal-dimensions.js";
 import type { MouseEvent, ScrollBoxRenderable } from "@opentui/core";
 import {
@@ -68,13 +68,21 @@ import {
   focusAfterPlanSuppression,
 } from "./layout-widths.js";
 import { consumePagerEscape } from "../components/pager/pager-escape-port.js";
+import { bgColor } from "../rendering/terminal-color.js";
+import { setDefaultSelectionColors } from "../bootstrap/patch-opentui-selection.js";
+import { JumpToLatestOverlay } from "../components/status/jump-to-latest.js";
 
 
 export function App(): ReactNode {
   countRender("App");
   const { width, height } = useTerminalDimensions();
+  const renderer = useRenderer();
   const services = useServices();
   const theme = useTheme();
+  useEffect(() => {
+    renderer.setBackgroundColor(bgColor(theme.background));
+  }, [renderer, theme.background]);
+  setDefaultSelectionColors(theme.selection, theme.white);
   const [focusContext, setFocusContext] = useState(services.focus.activeContext());
   const [planVisibility, setPlanVisibility] = useState<boolean | "auto">("auto");
   const plan = usePlan(services.plan);
@@ -385,7 +393,7 @@ export function App(): ReactNode {
     if (services.overlay.isOpen()) return;
     setPlanVisibility(false);
     services.focus.focusRegion("composer");
-    notify(services, "Tasks hidden · ^H", { key: "tasks", durationMs: 1400 });
+    notify(services, "Tasks hidden · ctrl+H", { key: "tasks", durationMs: 1400 });
   }, [services]);
 
   const overlayRestTop = Math.max(1, Math.floor(height * 0.08));
@@ -467,7 +475,7 @@ export function App(): ReactNode {
       (outcome) => { if (!outcome.ok) failed(); },
       failed,
     );
-    notify(services, active ? "Cancelling work · Ctrl+C again to exit" : "Ctrl+C again to exit", {
+    notify(services, active ? "Cancelling work · ctrl+C again to exit" : "ctrl+C again to exit", {
       key: "interrupt",
       level: active ? "warn" : "info",
       durationMs: 2200,
@@ -555,7 +563,7 @@ export function App(): ReactNode {
   const toggleThinking = useCallback((): void => {
     services.transcript.toggleThinkingGlobal();
     const on = services.transcript.getState().expandThinkingGlobal;
-    notify(services, on ? "Thinking expanded · ^T" : "Thinking collapsed · ^T", {
+    notify(services, on ? "Thinking expanded · ctrl+T" : "Thinking collapsed · ctrl+T", {
       key: "thinking",
       durationMs: 1500,
     });
@@ -576,7 +584,7 @@ export function App(): ReactNode {
   const toggleOutput = useCallback((): void => {
     services.transcript.toggleOutputGlobal();
     const on = services.transcript.getState().expandOutputGlobal;
-    notify(services, on ? "Tool output expanded · ^O" : "Tool output collapsed · ^O", {
+    notify(services, on ? "Tool output expanded · ctrl+O" : "Tool output collapsed · ctrl+O", {
       key: "output",
       durationMs: 1500,
     });
@@ -584,12 +592,12 @@ export function App(): ReactNode {
 
   const jumpChatTop = useCallback((): void => {
     transcriptScrollPort.scrollToTop();
-    notify(services, "Chat · top · ^U", { key: "scroll", durationMs: 1200 });
+    notify(services, "Chat · top · ctrl+U", { key: "scroll", durationMs: 1200 });
   }, [services]);
 
   const jumpChatBottom = useCallback((): void => {
     transcriptScrollPort.scrollToBottom();
-    notify(services, "Chat · end · ^D", { key: "scroll", durationMs: 1200 });
+    notify(services, "Chat · end · ctrl+D", { key: "scroll", durationMs: 1200 });
   }, [services]);
 
   function openShortcutsPager(): void {
@@ -616,7 +624,7 @@ export function App(): ReactNode {
     }
     notify(
       services,
-      next ? "Tasks shown · ^H" : "Tasks hidden · ^H",
+      next ? "Tasks shown · ctrl+H" : "Tasks hidden · ctrl+H",
       { key: "tasks", durationMs: 1400 },
     );
   }, [planPresent, services]);
@@ -652,7 +660,7 @@ export function App(): ReactNode {
         width: "100%",
         height: "100%",
         flexDirection: "column",
-        backgroundColor: theme.background,
+        backgroundColor: bgColor(theme.background),
         position: "relative",
       }}
       onMouseScroll={onAppWheel}
@@ -678,17 +686,28 @@ export function App(): ReactNode {
               flexGrow: splitPlanW > 0 || overlayPlanW > 0 ? 0 : 1,
               flexShrink: 1,
               flexDirection: "column",
-              backgroundColor: theme.background,
+              backgroundColor: bgColor(theme.background),
               paddingRight: planChatGap > 0 ? planChatGap : 0,
             }}
           >
-            <TranscriptView
-              services={services}
-              theme={theme}
-              focused={focusContext === "transcript" && overlay.kind === "none"}
-              contentWidth={transcriptContentWidth}
-              scrollRef={transcriptScrollRef}
-            />
+            <box style={{ flexGrow: 1, flexShrink: 1, flexDirection: "column", width: "100%", position: "relative" }}>
+              <TranscriptView
+                services={services}
+                theme={theme}
+                focused={focusContext === "transcript" && overlay.kind === "none"}
+                contentWidth={transcriptContentWidth}
+                scrollRef={transcriptScrollRef}
+              />
+              <JumpToLatestOverlay
+                theme={theme}
+                width={transcriptContentWidth}
+                enabled={overlay.kind === "none" && !contextLimitEditing}
+                onJump={() => {
+                  jumpChatBottom();
+                  focusComposer();
+                }}
+              />
+            </box>
             <QueuePanel
               services={services}
               theme={theme}
@@ -748,14 +767,12 @@ export function App(): ReactNode {
           width={contentInnerWidth}
           hasActivePlan={hasPlan}
           planVisible={planRendered}
+          hideLocation={!planRendered}
           thinkingExpanded={thinkingExpanded}
           outputExpanded={outputExpanded}
           onToggleThinking={toggleThinking}
           onToggleOutput={toggleOutput}
           onTogglePlan={toggleTasksPane}
-          onJumpTop={jumpChatTop}
-          onJumpBottom={jumpChatBottom}
-          allowJumpToLatest={overlay.kind === "none" && !contextLimitEditing}
           onCutDraft={composerActionPort.cut}
           onClearDraft={composerActionPort.clear}
           onOpenCommands={composerActionPort.openCommands}

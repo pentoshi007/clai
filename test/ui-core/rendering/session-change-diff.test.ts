@@ -84,19 +84,20 @@ describe("session change diffs", () => {
     const rows = render(`# Session changes\n\n> +2 -1  files\n\n${ts}\n${py}`);
     const plain = rows.map((row) => stripVTControlCharacters(row).trimEnd());
     expect(plain).toContain("  │ edit · /repo/a.ts");
-    expect(plain).toContain("1 │ - let a = 1;");
-    expect(plain).toContain("1 │ + const a = 1;");
-    expect(plain).toContain("1 │ + def main():");
-    const added = rows[plain.indexOf("1 │ + const a = 1;")]!;
-    const removed = rows[plain.indexOf("1 │ - let a = 1;")]!;
+    expect(plain).toContain("1 │ let a = 1;");
+    expect(plain).toContain("1 │ const a = 1;");
+    expect(plain).toContain("1 │ def main():");
+    const added = rows[plain.indexOf("1 │ const a = 1;")]!;
+    const removed = rows[plain.indexOf("1 │ let a = 1;")]!;
     expect(added.startsWith(openSeq(theme.diffAddBg, true))).toBe(true);
     expect(removed.startsWith(openSeq(theme.diffDelBg, true))).toBe(true);
     expect(added).toContain(`${openSeq(syntaxColor("keyword", theme))}const`);
     expect(added).toContain(`${openSeq(theme.diffAdd)}│ `);
     expect(stripVTControlCharacters(added).length).toBe(78);
-    const python = rows[plain.indexOf("1 │ + def main():")]!;
+    const python = rows[plain.indexOf("1 │ def main():")]!;
     expect(python).toContain(`${openSeq(syntaxColor("keyword", theme))}def`);
-    expect(rows[plain.indexOf("  │ edit · /repo/a.ts")]).toContain(`${openSeq(theme.muted)}edit · /repo/a.ts`);
+    expect(rows[plain.indexOf("  │ edit · /repo/a.ts")]).toContain(`${openSeq(theme.muted)}edit · `);
+    expect(rows[plain.indexOf("  │ edit · /repo/a.ts")]).toContain(`${openSeq(theme.inputBorder)}/repo/a.ts`);
     expect(rows.find((row) => stripVTControlCharacters(row).startsWith("+2 -1"))).toContain(`${openSeq(theme.success)}+2`);
   });
 
@@ -104,8 +105,8 @@ describe("session change diffs", () => {
     const text = sessionChangeDiff(buildFileChange({ path: "/repo/a.ts", before: "let a = 1;\n", after: "const a = 1;\n", kind: "edit" }));
     const rows = render(text, 80, "256");
     const plain = rows.map((row) => stripVTControlCharacters(row).trimEnd());
-    const added = rows[plain.indexOf("1 │ + const a = 1;")]!;
-    const removed = rows[plain.indexOf("1 │ - let a = 1;")]!;
+    const added = rows[plain.indexOf("1 │ const a = 1;")]!;
+    const removed = rows[plain.indexOf("1 │ let a = 1;")]!;
     const addWash = nearestAnsi256(theme.diffAddBg, true);
     const delWash = nearestAnsi256(theme.diffDelBg, true);
     expect([addWash, delWash]).not.toContain(nearestAnsi256(theme.diffAddBg));
@@ -119,14 +120,14 @@ describe("session change diffs", () => {
     const change = buildFileChange({ path: "/repo/a.ts", before: "", after: `const long = "${"x".repeat(90)}";\n`, kind: "create" });
     const plain = render(sessionChangeDiff(change), 40, "none");
     expect(plain.join("")).not.toContain("\u001b[");
-    expect(plain[1]).toMatch(/^1 │ \+ const long/);
-    expect(plain[2]).toMatch(/^ {2}│ {3}"x/);
-    expect(plain.slice(1).map((row) => row.replace(/^[\d ]* │ [+ ] /, "")).join("")).toBe(`const long = "${"x".repeat(90)}";`);
+    expect(plain[1]).toMatch(/^1 │ const long/);
+    expect(plain[2]).toMatch(/^ {2}│ "x/);
+    expect(plain.slice(1).map((row) => row.replace(/^[\d ]* │ /, "")).join("")).toBe(`const long = "${"x".repeat(90)}";`);
   });
 
   it("leaves bodies without the diff flag to the ordinary markdown rules", () => {
     const rows = renderMarkdownLines("  1 │ + <br>value", { width: 60, stripOuterIndent: true, theme, colorMode: "none" });
     expect(rows.join("\n")).not.toContain("<br>");
-    expect(render("  1 │ + <br>value", 60, "none")).toEqual(["  1 │ + <br>value"]);
+    expect(render("  1 │ + <br>value", 60, "none")).toEqual(["  1 │ <br>value"]);
   });
 });

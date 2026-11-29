@@ -208,7 +208,7 @@ export async function handleNew(services: AppServices): Promise<void> {
 export function handleThink(services: AppServices): void {
   services.transcript.toggleThinkingGlobal();
   const on = services.transcript.getState().expandThinkingGlobal;
-  flash(services, on ? "Thinking expanded · ^T" : "Thinking collapsed · ^T", {
+  flash(services, on ? "Thinking expanded · ctrl+T" : "Thinking collapsed · ctrl+T", {
     key: "thinking",
   });
 }

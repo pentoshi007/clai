@@ -5,7 +5,6 @@ import { ClassicApp } from "../../../src/classic/app/ClassicApp.js";
 import { ServicesProvider } from "../../../src/ui-core/react/providers.js";
 import { keyEvent, type MouseEvent } from "../../../src/classic/input/key-event.js";
 import { createHarness, type Harness } from "./harness.js";
-import { horizontalPadding, innerShellWidth } from "../../../src/classic/render/shell-width.js";
 
 let h: Harness | undefined;
 let ui: ReturnType<typeof render> | undefined;
@@ -96,16 +95,12 @@ describe("composer pointer state boundaries", () => {
 });
 
 describe("classic transcript and composer alignment", () => {
-  it.each([24, 28, 40, 80, 120])("spans the transcript shell without an extra inset at %i columns", async (columns) => {
+  it.each([24, 28, 40, 80, 120])("spans the full terminal width like the OpenTUI composer at %i columns", async (columns) => {
     await setup("draft", columns, 52);
-    const tops = ui!.lastFrame()!.split("\n").filter((line) => line.includes("╭"));
-    expect(tops).toHaveLength(2);
-    const card = tops[0]!;
-    const composer = tops[1]!;
-    expect(composer.indexOf("╭")).toBe(horizontalPadding(columns));
-    expect(composer.lastIndexOf("╮")).toBe(columns - horizontalPadding(columns) - 1);
-    expect(composer.indexOf("╭")).toBeLessThan(card.indexOf("╭"));
-    expect(h!.wiring.composerPointerView!.layout.width).toBe(innerShellWidth(columns) - 5);
+    const composer = ui!.lastFrame()!.split("\n").find((line) => line.includes("┏"))!;
+    expect(composer.indexOf("┏")).toBe(0);
+    expect(composer.lastIndexOf("┓")).toBe(columns - 1);
+    expect(h!.wiring.composerPointerView!.layout.width).toBe(columns - 6);
     const point = textPoint("draft", 2);
     click(point.x, point.y);
     expect(h!.wiring.composer.getSnapshot().state.cursor).toBe(2);

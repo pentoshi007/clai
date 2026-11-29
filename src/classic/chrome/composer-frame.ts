@@ -34,7 +34,11 @@ export interface ComposerFrame {
   readonly showDirectory: boolean;
 }
 
-export const COMPOSER_CHROME_COLS = 5;
+/** Border + inner padding on both sides plus the `❯ ` mark, matching the OpenTUI composer. */
+export const COMPOSER_CHROME_COLS = 6;
+
+/** Screen column where composer text starts: border, padding, then the `❯ ` mark. */
+export const COMPOSER_TEXT_LEFT = 4;
 
 const PLACEHOLDER: Record<Mode, string> = {
   ask: "Ask anything...",

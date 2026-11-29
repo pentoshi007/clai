@@ -172,7 +172,7 @@ export function useTranscriptSelection(
     }
     if (!services.selection.handleAction(action, "transcript")) return false;
     if (action === "selection.select-all") {
-      services.toast.info("Transcript selected · Ctrl+Shift+C to copy", {
+      services.toast.info("Transcript selected · ctrl+Shift+C to copy", {
         key: "selection",
         durationMs: 1800,
       });

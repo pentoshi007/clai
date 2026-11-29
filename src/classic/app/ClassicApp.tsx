@@ -17,7 +17,7 @@ import { goalVisible } from "../chrome/goal-row.js";
 import { StatusBar } from "../chrome/StatusBar.js";
 import { ToastRow } from "../chrome/ToastRow.js";
 import { toastRowsWanted } from "../chrome/toast-rows.js";
-import { composerFrame, composerTextRowsWanted } from "../chrome/composer-frame.js";
+import { COMPOSER_TEXT_LEFT, composerFrame, composerTextRowsWanted } from "../chrome/composer-frame.js";
 import { responderVisible } from "../chrome/responder-row.js";
 import { subagentsVisible } from "../chrome/subagents-row.js";
 import { allocateChrome, type ChromeDemand } from "../chrome/row-budget.js";
@@ -32,11 +32,12 @@ import { completionOverlayRows } from "../panels/completion-rows.js";
 import { overlaySize } from "../../ui-core/layout/overlay-size.js";
 import { createClassicAppWiring, overlayDemandContext, type ClassicAppWiring } from "./app-wiring.js";
 import { introInputFor, useFeed } from "./use-feed.js";
+import { stickyPromptBlock, stickyPromptLine } from "../feed/sticky-prompt.js";
 import { FindBar } from "../panels/FindBar.js";
 import { FIND_BAR_ROWS } from "../panels/find-bar.js";
 import { feedHighlight } from "../feed/feed-search.js";
 
-const EXIT_HINT = "ctrl+c twice to exit";
+const EXIT_HINT = "ctrl+C twice to exit";
 
 export function statusRowText(input: {
   readonly mode: Mode;
@@ -80,8 +81,8 @@ export function ClassicApp(
         ? { kind: "transcript-search" as const, rowsWanted: FIND_BAR_ROWS, minRows: FIND_BAR_ROWS }
         : undefined;
   const composerTextRows = useMemo(
-    () => composerTextRowsWanted({ columns: shellWidth, text: composer.state.text }),
-    [shellWidth, composer.state.text],
+    () => composerTextRowsWanted({ columns, text: composer.state.text }),
+    [columns, composer.state.text],
   );
   const demand: ChromeDemand = {
     rows,
@@ -112,6 +113,7 @@ export function ClassicApp(
       cfg.permissions,
       cfg.thinking.enabled,
       cfg.thinking.effort,
+      cfg.thinking.ultra,
     ],
   );
   const feed = useFeed({
@@ -136,7 +138,7 @@ export function ClassicApp(
     () => (find.open && findMatches.length > 0 ? feedHighlight(findMatches, findActive) : undefined),
     [find.open, findMatches, findActive],
   );
-  const standaloneLabel = providedWiring === undefined ? "clai classic · Ctrl+C twice to exit" : undefined;
+  const standaloneLabel = providedWiring === undefined ? "clai classic · ctrl+C twice to exit" : undefined;
   const phase = wiring.contextLimitEditingValue ? "suspended" : session.running ? "running" : "idle";
   const metaLabel = formatComposerMeta(
     session.provider ?? cfg.defaultProvider,
@@ -149,14 +151,15 @@ export function ClassicApp(
     ),
   );
   const frame = useMemo(
-    () => composerFrame({ columns: shellWidth, allocatedRows: layout.composer, text: composer.state.text, mode: session.mode, phase, unicode: feed.ink.unicode, metaLabel }),
-    [shellWidth, layout.composer, composer.state.text, session.mode, phase, feed.ink.unicode, metaLabel],
+    () => composerFrame({ columns, allocatedRows: layout.composer, text: composer.state.text, mode: session.mode, phase, unicode: feed.ink.unicode, metaLabel }),
+    [columns, layout.composer, composer.state.text, session.mode, phase, feed.ink.unicode, metaLabel],
   );
   const blinkOn = Math.floor(snapshot.animationTick / 2) % 2 === 0;
   const frameWithBlink = useMemo(() => ({ ...frame, showCaret: frame.showCaret && blinkOn }), [frame, blinkOn]);
   const statusInput: StatusViewInput = {
     ink: feed.ink,
-    columns: shellWidth,
+    // Full terminal width, like the composer above it and the OpenTUI status line.
+    columns,
     allocatedRows: layout.status,
     mode: session.mode,
     contextChip: session.contextChip,
@@ -178,7 +181,7 @@ export function ClassicApp(
     outputExpanded: snapshot.transcript.expandOutputGlobal,
   };
   const chipColumns = expanded ? undefined : contextLimitChipColumns(statusInput);
-  const chipLeft = chipColumns === undefined ? undefined : shellPadding + chipColumns.left;
+  const chipLeft = chipColumns?.left;
   const chipWidth = chipColumns?.width ?? 0;
   const statusTop = (standaloneLabel === undefined ? 0 : 1) + layout.total - layout.status;
   useEffect(() => {
@@ -198,6 +201,15 @@ export function ClassicApp(
   );
   useEffect(() => wiring.setComposerTextWidth(frame.textWidth), [wiring, frame.textWidth]);
   const composerTop = statusTop - layout.composer + (frame.showDirectory ? 2 : 0) + 1;
+  const stickyBlock = expanded ? undefined : stickyPromptBlock(feed.window, feed.blocks);
+  const stickyItem = stickyBlock ? feed.context.state.byId.get(stickyBlock.itemId) : undefined;
+  const stickyLine = stickyItem?.kind === "user" ? stickyPromptLine(feed.ink, stickyItem.text, shellWidth) : undefined;
+  const stickyTop = (standaloneLabel === undefined ? 0 : 1) + layout.toast;
+  const stickyKey = stickyLine !== undefined ? stickyBlock?.key : undefined;
+  useEffect(() => {
+    wiring.stickyPromptHitRegion = stickyKey === undefined ? undefined : { left: shellPadding, top: stickyTop, width: shellWidth, blockKey: stickyKey };
+    return () => { wiring.stickyPromptHitRegion = undefined; };
+  }, [wiring, stickyKey, shellPadding, stickyTop, shellWidth]);
   const directoryView = composerDirectoryView({
     ink: feed.ink,
     columns: shellWidth,
@@ -217,9 +229,9 @@ export function ClassicApp(
     return () => { wiring.jumpToLatestHitRegion = undefined; };
   }, [wiring, jumpLeft, jumpTop, jumpWidth]);
   useEffect(() => {
-    wiring.composerPointerGeometry = expanded ? undefined : { left: shellPadding + 3, top: composerTop };
+    wiring.composerPointerGeometry = expanded ? undefined : { left: COMPOSER_TEXT_LEFT, top: composerTop };
     return () => { wiring.composerPointerGeometry = undefined; };
-  }, [wiring, expanded, shellPadding, composerTop]);
+  }, [wiring, expanded, composerTop]);
 
   const panelSlot = panelContext ? (
     <PanelHost controller={wiring.panels} ink={feed.ink} columns={expanded ? expandedSize.width : shellWidth} rows={expanded ? expandedSize.height : layout.overlay} jobs={snapshot.jobs} now={snapshot.now} />
@@ -233,7 +245,7 @@ export function ClassicApp(
 
   return <Box width={columns} paddingX={shellPadding} flexDirection="column">
     {standaloneLabel === undefined ? null : <Text wrap="truncate">{standaloneLabel}</Text>}
-    <Chrome layout={layout} columns={shellWidth} liveTail={<LiveTail window={feed.window} rows={layout.liveTail} columns={shellWidth} document={selectionDocument} selection={selection} ink={feed.ink} highlight={highlight} />} slots={{
+    <Chrome layout={layout} columns={shellWidth} liveTail={<LiveTail window={feed.window} rows={layout.liveTail} columns={shellWidth} document={selectionDocument} selection={selection} ink={feed.ink} highlight={highlight} sticky={stickyLine} />} slots={{
       plan: plan && snapshot.planVisible ? <PlanPanel ink={feed.ink} columns={shellWidth} rows={layout.plan} plan={plan} state={panel.plan} focused={services.focus.activeContext() === "plan"} /> : undefined,
       overlay: panelSlot,
       queue: snapshot.queueVisible ? <QueuePanel ink={feed.ink} columns={shellWidth} allocatedRows={layout.queue} queued={session.queued} selected={snapshot.queueSelected} /> : undefined,
@@ -248,11 +260,11 @@ export function ClassicApp(
             {directoryView.line}
           </Text>
         ) : null}
-        <Box width={shellWidth}>
+        <Box width={columns} marginLeft={-shellPadding}>
           <Composer ink={feed.ink} frame={frameWithBlink} state={composer.state} accentSpans={composer.mentionSpans} onLayout={wiring.observeComposer} />
         </Box>
       </Box>,
-      status: <StatusBar {...statusInput} />,
+      status: <Box width={columns} marginLeft={-shellPadding}><StatusBar {...statusInput} /></Box>,
     }} />
   </Box>;
 }

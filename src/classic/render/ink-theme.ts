@@ -3,14 +3,12 @@ import chalk from "chalk";
 import type { ColorMode } from "../../app/ports/terminal-port.js";
 import type { ThemeHint } from "../../ui-core/bootstrap/capabilities.js";
 import type { Theme } from "../../ui-core/rendering/theme.js";
-import { themeFor } from "../../ui-core/rendering/theme.js";
+import { colorHex, themeFor } from "../../ui-core/rendering/theme.js";
 import { type Glyphs, glyphsFor } from "./glyphs.js";
 import { nearestAnsi16, nearestAnsi256 } from "../../ui-core/rendering/ansi-palette.js";
 import { padToWidth, reopenAfterResets, sealStyle } from "./ansi-text.js";
 
-export type ThemeToken = {
-  [K in keyof Theme]: Theme[K] extends string ? K : never;
-}[keyof Theme];
+export type ThemeToken = keyof Theme;
 
 const CHALK_LEVEL: Record<ColorMode, 0 | 1 | 2 | 3> = {
   none: 0,
@@ -73,6 +71,7 @@ export function createInkTheme(input: InkThemeInput): InkTheme {
 
   const background = (chain: ChalkInstance, token: ThemeToken): ChalkInstance => {
     const color = theme[token];
+    if (typeof color !== "string") return chain;
     if (level === 3) return chain.bgHex(color);
     if (level === 2) return chain.bgAnsi256(nearestAnsi256(color, HUE_TOKENS.has(token)));
     const name = nearestAnsi16(color, true);
@@ -83,7 +82,7 @@ export function createInkTheme(input: InkThemeInput): InkTheme {
     if (text.length === 0) return text;
     let chain = paint;
     if (colored && spec.bg) chain = background(chain, spec.bg);
-    if (colored && spec.fg) chain = foreground(chain, theme[spec.fg]);
+    if (colored && spec.fg) chain = foreground(chain, colorHex(theme[spec.fg]));
     if (spec.bold) chain = chain.bold;
     if (spec.dim) chain = chain.dim;
     if (spec.italic && italicOk) chain = chain.italic;
@@ -113,7 +112,10 @@ export function createInkTheme(input: InkThemeInput): InkTheme {
     richColor,
     washColor: input.colorMode === "truecolor" || input.colorMode === "256",
     glyphs: glyphsFor(input.unicode),
-    inkColor: (token) => (colored ? theme[token] : undefined),
+    inkColor: (token) => {
+      const color = theme[token];
+      return colored && typeof color === "string" ? color : undefined;
+    },
     style,
     fg: (token, text) => style(text, { fg: token }),
     hex: (color, text) =>

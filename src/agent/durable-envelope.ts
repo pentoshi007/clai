@@ -91,6 +91,7 @@ export interface EnvelopeSubagentState {
   readonly attempt: number;
   readonly result: "running" | "read" | "unread" | "none";
   readonly digest?: string | undefined;
+  readonly changes?: string | undefined;
 }
 
 export interface DurableEnvelopeInput {
@@ -210,7 +211,8 @@ function subagentLines(
     ...(omitted ? [`- ${omitted}`] : []),
     ...shown.map((run) => {
       const digest = run.digest ? ` — ${clip(run.digest, SUBAGENT_DIGEST_CHARS)}` : "";
-      return `- [${run.id}] ${clip(run.title, 90)} (${run.status}, attempt ${run.attempt}${SUBAGENT_RESULT_NOTE[run.result]})${digest}`;
+      const changes = run.changes ? ` · ${clip(run.changes, 160)}` : "";
+      return `- [${run.id}] ${clip(run.title, 90)} (${run.status}, attempt ${run.attempt}${SUBAGENT_RESULT_NOTE[run.result]})${changes}${digest}`;
     }),
   );
 }

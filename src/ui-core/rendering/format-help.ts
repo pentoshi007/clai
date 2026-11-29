@@ -80,7 +80,7 @@ export function formatCommandHelpMarkdown(
     "# Commands",
     "",
     "Type a command in the composer, or open the completion menu with `/`.",
-    "Also: **Ctrl+G** opens this help · **`/shortcuts`** lists keyboard chords.",
+    "Also: **ctrl+G** opens this help · **`/shortcuts`** lists keyboard chords.",
     "",
   ];
 
@@ -98,7 +98,7 @@ export function formatCommandHelpMarkdown(
 
   out.push("---");
   out.push("");
-  out.push("Tip: `q` / `Esc` closes · `↑↓` scroll · `^r` search this page.");
+  out.push("Tip: `q` / `Esc` closes · `↑↓` scroll · `ctrl+R` search this page.");
 
   return out.join("\n");
 }

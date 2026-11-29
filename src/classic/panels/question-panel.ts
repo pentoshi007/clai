@@ -109,7 +109,7 @@ function questionBody(input: QuestionViewInput): string[] {
 
 function questionHints(input: QuestionViewInput): string[] {
   const { ink, request, state } = input;
-  if (state.editing) return [`${ink.glyphs.enter} save`, "^U clear", "esc back"];
+  if (state.editing) return [`${ink.glyphs.enter} save`, "ctrl+U clear", "esc back"];
   const question = currentQuestion(request, state);
   const last = state.index + 1 >= request.questions.length;
   return [

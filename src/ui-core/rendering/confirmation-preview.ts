@@ -42,7 +42,7 @@ export function confirmationPreview(
   if (truncated && promptCap > 0) {
     const more = `… ${hiddenPromptRows} more line${hiddenPromptRows === 1 ? "" : "s"}`;
     promptLines.push(request.review
-      ? fitOneLine([`${more} · ctrl+o view full`, "… ctrl+o view full", "… ^O full", "…"], columns)
+      ? fitOneLine([`${more} · ctrl+O view full`, "… ctrl+O view full", "… ctrl+O full", "…"], columns)
       : fitOneLine([more, "…"], columns));
   }
   return { reasonLines, promptLines, hiddenPromptRows };

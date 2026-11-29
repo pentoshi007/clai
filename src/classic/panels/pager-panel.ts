@@ -433,10 +433,10 @@ export function pagerView(input: PagerViewInput): PanelFrameInput {
         "esc cancel",
       ]
     : hasSearchQuery(state.query)
-      ? [`find: ${state.query}`, ...(counter ? [counter] : []), "n/N next/prev", "^R edit", "esc clear", "q"]
+      ? [`find: ${state.query}`, ...(counter ? [counter] : []), "n/N next/prev", "ctrl+R edit", "esc clear", "q"]
       : [
           `${ink.glyphs.scrollUp}${ink.glyphs.scrollDown} jk`,
-          "^R find",
+          "ctrl+R find",
           "f fmt",
           "r raw",
           ...(input.live === true ? ["l follow"] : []),

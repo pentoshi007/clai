@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { TextAttributes } from "@opentui/core";
-import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import { fitOneLine } from "../../../ui-core/rendering/pager-chrome.js";
 import { matchCounterLabel } from "../../../ui-core/state/text-search.js";
 
@@ -18,14 +18,14 @@ export interface SearchBarProps {
 }
 
 const EDITING_HINTS = [
-  "↑ prev  ·  ↓ next  ·  ^R prev  ·  enter done  ·  esc clear",
+  "↑ prev  ·  ↓ next  ·  ctrl+R prev  ·  enter done  ·  esc clear",
   "↑↓ prev/next  ·  enter done  ·  esc clear",
   "↑↓  ·  enter  ·  esc",
 ];
 
 const BROWSING_HINTS = [
-  "n next  ·  N prev  ·  ^R edit  ·  esc clear",
-  "n/N  ·  ^R edit  ·  esc",
+  "n next  ·  N prev  ·  ctrl+R edit  ·  esc clear",
+  "n/N  ·  ctrl+R edit  ·  esc",
   "n/N  ·  esc",
 ];
 
@@ -55,8 +55,8 @@ export function SearchBar(props: SearchBarProps): ReactNode {
     >
       <text
         selectable={false}
-        content={editing ? " ^R find " : " find "}
-        style={{ fg: theme.background, bg: theme.cyan, attributes: TextAttributes.BOLD, flexShrink: 0 }}
+        content={editing ? " ctrl+R find " : " find "}
+        style={{ fg: colorHex(theme.background), bg: theme.cyan, attributes: TextAttributes.BOLD, flexShrink: 0 }}
       />
       <text selectable={false} content=" " style={{ flexShrink: 0 }} />
       {editing ? (

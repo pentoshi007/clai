@@ -82,21 +82,21 @@ function harness(options: HarnessOptions = {}) {
   };
 }
 
-describe("Ctrl+C ladder", () => {
+describe("ctrl+C ladder", () => {
   it.each([
     { running: true }, { interruptibleWork: true }, { runningJobs: 2 },
     { pendingNotifications: 1 }, { compacting: true },
   ])("cancels all owned work on the first press: %j", (options) => {
     const h = harness(options);
     h.ladder.interrupt();
-    expect(h.calls).toEqual(["cancelAll", "notify(warn):Cancelling work · Ctrl+C again to exit"]);
+    expect(h.calls).toEqual(["cancelAll", "notify(warn):Cancelling work · ctrl+C again to exit"]);
     expect(h.ladder.quitArmed).toBe(true);
   });
 
   it("arms then exits when idle", () => {
     const h = harness();
     h.ladder.interrupt();
-    expect(h.calls).toEqual(["cancelAll", "notify(info):Ctrl+C again to exit"]);
+    expect(h.calls).toEqual(["cancelAll", "notify(info):ctrl+C again to exit"]);
     h.ladder.interrupt();
     expect(h.calls.at(-1)).toBe("requestExit");
   });
@@ -114,7 +114,7 @@ describe("Ctrl+C ladder", () => {
   it("dismisses a blocking prompt before cancelling work", () => {
     const h = harness({ blockingPrompt: true });
     h.ladder.interrupt();
-    expect(h.calls).toEqual(["dismissPrompt", "cancelAll", "notify(warn):Cancelling work · Ctrl+C again to exit"]);
+    expect(h.calls).toEqual(["dismissPrompt", "cancelAll", "notify(warn):Cancelling work · ctrl+C again to exit"]);
   });
 
   it("exits on the second press without waiting for cancellation to settle", () => {

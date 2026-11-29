@@ -1,3 +1,4 @@
+import { ultraGlow } from "./picker-accents.js";
 import chalk from "chalk";
 import { homedir } from "node:os";
 import { sep } from "node:path";
@@ -7,13 +8,13 @@ import { renderWordmark, wordmarkWidth } from "./wordmark.js";
 import { DEFAULT_PERMISSION_MODE, permissionModeLabel } from "../../safety/permission-mode.js";
 import { CARD_BORDER_HEX, CARD_INSET_COLUMNS } from "./card-style.js";
 import { middleClipText, terminalWidth } from "./text-width.js";
-import { modeBadgeToken, themeFor, type Theme } from "./theme.js";
+import { colorHex, modeBadgeToken, themeFor, type Theme } from "./theme.js";
 
 const cardBorder = (text: string): string => chalk.hex(CARD_BORDER_HEX)(text);
 
 const SGR = /\x1b\[[0-9;]*m/g;
 
-const CHIP_BG = "#334155";
+const CHIP_BG = "#3F3F46";
 const CHIP_TEXT = "#FFFFFF";
 
 const PERMISSION_BG: Record<string, string> = {
@@ -31,6 +32,7 @@ export interface IntroHeaderOptions {
   permissions: string;
   workdir: string;
   variant?: string | undefined;
+  ultra?: boolean | undefined;
   paintBorder?: ((text: string) => string) | undefined;
   theme?: Theme | undefined;
 }
@@ -53,6 +55,17 @@ function fitCell(content: string, width: number, align: "left" | "center" = "lef
   if (align === "left") return content + " ".repeat(total);
   const left = Math.floor(total / 2);
   return " ".repeat(left) + content + " ".repeat(total - left);
+}
+
+const ULTRA_MARK = "✦ ultra · ";
+
+function paintUltra(theme: Theme): (text: string) => string {
+  return (text) => {
+    const split = text.startsWith(ULTRA_MARK) ? ULTRA_MARK.length : Math.min(text.length, ULTRA_MARK.length);
+    const glow = ultraGlow(text.slice(0, split).replace(/ · $/, ""), theme).map((segment) => chalk.hex(segment.fg).bold(segment.text)).join("");
+    const separator = text.slice(0, split).endsWith(" · ") ? chalk.hex(theme.muted)(" · ") : "";
+    return `${glow}${separator}${chalk.hex(theme.activity).bold(text.slice(split))}`;
+  };
 }
 
 function effortOf(variant: string | undefined): string | undefined {
@@ -78,6 +91,7 @@ interface CardModel {
   readonly rawPermissions: string;
   readonly permissions: string;
   readonly effort: string | undefined;
+  readonly ultra: boolean;
   readonly cwd: string;
   readonly theme: Theme;
   readonly paintBorder: (text: string) => string;
@@ -93,7 +107,8 @@ function resolveCard(opts: IntroHeaderOptions): CardModel {
     model: opts.model || "gpt-4",
     rawPermissions,
     permissions: permissionModeLabel(rawPermissions),
-    effort: effortOf(opts.variant),
+    effort: opts.ultra ? `${ULTRA_MARK}${effortOf(opts.variant) ?? "highest available"}` : effortOf(opts.variant),
+    ultra: opts.ultra === true,
     cwd: opts.workdir,
     theme: opts.theme ?? themeFor("dark"),
     paintBorder: opts.paintBorder ?? cardBorder,
@@ -102,7 +117,7 @@ function resolveCard(opts: IntroHeaderOptions): CardModel {
 
 function modeBadge(card: CardModel): string {
   const bg = card.theme[modeBadgeToken(card.mode)];
-  return chalk.bgHex(bg).hex(CHIP_TEXT).bold(` ${card.mode.toUpperCase()} MODE `);
+  return chalk.bgHex(colorHex(bg)).hex(CHIP_TEXT).bold(` ${card.mode.toUpperCase()} MODE `);
 }
 
 function permissionBadge(card: CardModel, withLabel: boolean): string {
@@ -126,7 +141,7 @@ function infoRows(card: CardModel, width: number): string[] {
     ["model", "model", card.model, chalk.hex(t.cyan)],
     ["provider", "prov", card.provider, chalk.hex(t.success)],
   ];
-  if (card.effort) rows.push(["effort", "eff", card.effort, chalk.hex(t.magenta)]);
+  if (card.effort) rows.push(["effort", "eff", card.effort, card.ultra ? paintUltra(t) : chalk.hex(t.magenta)]);
   rows.push(["version", "ver", card.version, chalk.hex(t.foreground)]);
 
   const useShort = width < 30;

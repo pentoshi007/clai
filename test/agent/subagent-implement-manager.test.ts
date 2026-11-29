@@ -1,0 +1,126 @@
+import { join, resolve } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SubagentManager, type SubagentWorkspaceOps } from "../../src/agent/subagents/manager.js";
+import { normalizeScope } from "../../src/agent/subagents/scope.js";
+import type { SubagentAssignment, SubagentIntegration, SubagentWorkerInput, SubagentWorkspace } from "../../src/agent/subagents/types.js";
+
+const cwd = resolve("/repo");
+const REPORT = `Status: complete
+## Summary
+Implemented the assigned change inside the owned scope and verified it.
+## Changes
+- src/auth/login.ts: validates the session token.
+## Verification
+npx tsc --noEmit passed.
+## Handoff
+None.`;
+
+const implement = (title: string, ...scope: string[]): SubagentAssignment => ({
+  title, prompt: `Fix ${title}`, cwd, provider: "openai", model: "test", mode: "implement", scope: normalizeScope(scope, cwd),
+});
+
+function harness(integration: SubagentIntegration = { status: "applied", files: [{ path: "src/auth/login.ts", change: "modified" }] }) {
+  const work: { input: SubagentWorkerInput; resolve: (report: string) => void; reject: (error: Error) => void }[] = [];
+  const ops = {
+    prepare: vi.fn(async ({ id }: { id: string }): Promise<SubagentWorkspace> => ({
+      isolation: "worktree", source: cwd, checkout: join("/data/worktrees", id), cwd: join("/data/worktrees", id), base: "a".repeat(40),
+    })),
+    integrate: vi.fn(async (_workspace: SubagentWorkspace, options: { hold?: boolean; force?: boolean }): Promise<SubagentIntegration> =>
+      options.hold ? { status: "held", files: integration.files } : options.force ? { status: "applied", files: integration.files } : integration),
+    remove: vi.fn(async () => undefined),
+    available: vi.fn(async () => true),
+  } satisfies SubagentWorkspaceOps;
+  const manager = new SubagentManager("parent", {
+    workspaces: ops,
+    worker: (input) => new Promise<string>((resolvePromise, reject) => {
+      work.push({ input, resolve: resolvePromise, reject });
+      pending.push(() => reject(new Error("cleanup")));
+    }),
+  });
+  manager.setEnabled(true);
+  managers.push(manager);
+  return { manager, work, ops };
+}
+
+const managers: SubagentManager[] = [];
+const pending: (() => void)[] = [];
+const settle = async () => { for (let index = 0; index < 12; index += 1) await Promise.resolve(); await new Promise((done) => setTimeout(done, 0)); };
+
+afterEach(async () => {
+  for (const manager of managers.splice(0)) manager.dispose();
+  for (const release of pending.splice(0)) release();
+  await settle();
+});
+
+describe("implementation subagents in the manager", () => {
+  it("requires a scope and rejects overlapping live ownership", () => {
+    const { manager } = harness();
+    expect(() => manager.start({ ...implement("auth", "src/auth"), scope: undefined })).toThrow(/require a scope/);
+    manager.start(implement("auth", "src/auth"));
+    expect(() => manager.start(implement("login", "src/auth/login.ts"))).toThrow(/overlaps running subagent "auth"/);
+    expect(manager.start(implement("db", "src/db")).mode).toBe("implement");
+  });
+
+  it("reports ownership of live scopes to block the parent's edits", async () => {
+    const { manager, work } = harness();
+    const run = manager.start(implement("auth", "src/auth"));
+    expect(manager.ownerOf(join(cwd, "src/auth/login.ts"))?.id).toBe(run.id);
+    expect(manager.ownerOf(join(cwd, "src/db/index.ts"))).toBeUndefined();
+    await settle();
+    work[0]!.resolve(REPORT);
+    await manager.wait(run.id);
+    expect(manager.ownerOf(join(cwd, "src/auth/login.ts"))).toBeUndefined();
+  });
+
+  it("prepares an isolated workspace, passes siblings, and integrates a completed child", async () => {
+    const { manager, work, ops } = harness();
+    const first = manager.start(implement("auth", "src/auth"));
+    manager.start(implement("db", "src/db"));
+    await settle();
+    expect(ops.prepare).toHaveBeenCalledTimes(2);
+    expect(work[0]!.input.workspace?.isolation).toBe("worktree");
+    expect(work[0]!.input.siblings?.().map((sibling) => sibling.title)).toEqual(["db"]);
+    work[0]!.resolve(REPORT);
+    const settled = await manager.wait(first.id);
+    expect(settled).toMatchObject({ status: "completed", integration: { status: "applied" } });
+    expect(ops.integrate).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ hold: false }));
+    await settle();
+    expect(ops.remove).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds changes from failed children until the parent applies or discards them", async () => {
+    const { manager, work, ops } = harness();
+    const run = manager.start(implement("auth", "src/auth"));
+    await settle();
+    work[0]!.reject(new Error("provider failed"));
+    const failed = await manager.wait(run.id);
+    expect(failed).toMatchObject({ status: "error", integration: { status: "held" } });
+    expect(ops.remove).not.toHaveBeenCalled();
+    expect(() => manager.start(implement("again", "src/auth/session.ts"))).toThrow(/await integration/);
+    const applied = await manager.integrate(run.id, "apply");
+    expect(applied.integration?.status).toBe("applied");
+    expect(ops.integrate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ force: true }));
+    expect(ops.remove).toHaveBeenCalledTimes(1);
+    await expect(manager.integrate(run.id, "discard")).rejects.toThrow(/already applied/);
+    expect(manager.start(implement("again", "src/auth/session.ts")).status).toBe("running");
+  });
+
+  it("keeps conflicting changes for review and discards them on request", async () => {
+    const { manager, work, ops } = harness({ status: "conflict", files: [{ path: "src/auth/login.ts", change: "modified" }], conflicts: ["src/auth/login.ts"] });
+    const run = manager.start(implement("auth", "src/auth"));
+    await settle();
+    work[0]!.resolve(REPORT);
+    expect((await manager.wait(run.id)).integration).toMatchObject({ status: "conflict", conflicts: ["src/auth/login.ts"] });
+    const discarded = await manager.integrate(run.id, "discard");
+    expect(discarded.integration?.status).toBe("discarded");
+    expect(ops.remove).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps research children free of workspaces", async () => {
+    const { manager, ops } = harness();
+    manager.start({ title: "Research", prompt: "Read", cwd, provider: "openai", model: "test" });
+    await settle();
+    expect(ops.prepare).not.toHaveBeenCalled();
+    expect(() => manager.start({ title: "Bad", prompt: "Read more", cwd, provider: "openai", model: "test", scope: ["/repo/src"] })).toThrow(/only to implementation/);
+  });
+});

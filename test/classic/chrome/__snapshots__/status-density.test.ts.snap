@@ -44,13 +44,13 @@ exports[`status rows > width=48 · compacting fits and matches its golden 1`] = 
 
 exports[`status rows > width=48 · idle fits and matches its golden 1`] = `
 [
-  " AGENT  · ^N newline                      24.1k",
+  " AGENT  · ctrl+N:newline                  24.1k",
 ]
 `;
 
 exports[`status rows > width=48 · queued fits and matches its golden 1`] = `
 [
-  " AGENT  · ^X cut · ^Q clear · ^N newline  24.1k",
+  " AGENT  · ctrl+X:cut · ctrl+Q:clear · 2q  24.1k",
 ]
 `;
 
@@ -74,13 +74,13 @@ exports[`status rows > width=68 · compacting fits and matches its golden 1`] = 
 
 exports[`status rows > width=68 · idle fits and matches its golden 1`] = `
 [
-  " AGENT  · ^N newline · ^L limit                          24.1k/128k",
+  " AGENT  · ctrl+N:newline · ctrl+L:ctx limit              24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=68 · queued fits and matches its golden 1`] = `
 [
-  " AGENT  · ^X cut · ^Q clear · ^N newline · 2 queued      24.1k/128k",
+  " AGENT  · ctrl+X:cut · ctrl+Q:clear · 2 queued           24.1k/128k",
 ]
 `;
 
@@ -104,13 +104,13 @@ exports[`status rows > width=96 · compacting fits and matches its golden 1`] = 
 
 exports[`status rows > width=96 · idle fits and matches its golden 1`] = `
 [
-  " AGENT  · ^N newline · ^L limit                                                      24.1k/128k",
+  " AGENT  · ctrl+N:newline · ctrl+L:ctx limit                                          24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=96 · queued fits and matches its golden 1`] = `
 [
-  " AGENT  · ^X cut · ^Q clear · ^N newline · 2 queued · ^L limit                       24.1k/128k",
+  " AGENT  · ctrl+X:cut · ctrl+Q:clear · 2 queued · ctrl+N:newline · ctrl+L:ctx limit   24.1k/128k",
 ]
 `;
 
@@ -134,13 +134,13 @@ exports[`status rows > width=120 · compacting fits and matches its golden 1`] =
 
 exports[`status rows > width=120 · idle fits and matches its golden 1`] = `
 [
-  " AGENT  · ^N newline · ^L limit                                                                              24.1k/128k",
+  " AGENT  · ctrl+N:newline · ctrl+L:ctx limit                                                                  24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=120 · queued fits and matches its golden 1`] = `
 [
-  " AGENT  · ^X cut · ^Q clear · ^N newline · 2 queued · ^L limit                                               24.1k/128k",
+  " AGENT  · ctrl+X:cut · ctrl+Q:clear · 2 queued · ctrl+N:newline · ctrl+L:ctx limit                           24.1k/128k",
 ]
 `;
 

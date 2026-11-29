@@ -20,7 +20,7 @@ describe("OpenTUI thinking presentation", () => {
         content,
       }),
     ).toEqual({
-      heading: "✦ Thought for 3.0s · 10 tokens · click or Ctrl+T to view",
+      heading: "✦ Thought for 3.0s · 10 tokens · click or ctrl+T to view",
       borderTitle: undefined,
       layout: "line",
       showBody: false,

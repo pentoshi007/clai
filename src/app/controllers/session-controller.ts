@@ -46,6 +46,8 @@ import { summarizeCarriedWork } from "../../agent/durable-envelope.js";
 import { detectPackageManager } from "../../agent/workspace-orient.js";
 import { createSubagentStore } from "../../store/subagents.js";
 import { SessionSubagents } from "./session-subagents.js";
+import type { SubagentRun } from "../../agent/subagents/types.js";
+import { subagentAwaitsIntegration } from "../../ui-core/rendering/subagent-source.js";
 import { previousTurnSignal } from "./turn-continuation.js";
 import type { PreviousTurnSignal } from "../../agent/continue-orient.js";
 import { buildTurnRequest, type TurnRequestInput } from "./session-turn-request.js";
@@ -74,6 +76,11 @@ import type { PersistencePort } from "../ports/persistence-port.js";
 import { mergeCancelAllResult } from "./cancel-all-result.js";
 import { withSessionAffinity } from "../../llm/session-affinity.js";
 import type { ConfirmationPort } from "../ports/confirm-port.js";
+import { confirmToolExecution } from "../../agent/confirm-port.js";
+import { createPromptMutex } from "../../agent/turn/tool-call-preparation.js";
+import { isPentestToolCall } from "../../safety/classifier.js";
+import { DEFAULT_PERMISSION_MODE } from "../../safety/permission-mode.js";
+import type { ToolCall } from "../../types.js";
 import type { SecretPort } from "../ports/secret-port.js";
 import type { QuestionPort } from "../ports/question-port.js";
 import { TurnController, type TurnResult } from "./turn-controller.js";
@@ -121,6 +128,8 @@ export interface SubagentsRuntimeState {
   readonly settled: number;
   readonly total: number;
   readonly pendingDelivery: number;
+  readonly implementing: number;
+  readonly awaitingIntegration: number;
 }
 
 export interface SessionState {
@@ -434,6 +443,8 @@ export class SessionController implements Disposable {
       pendingDelivery: subagentRuns.filter(
         (run) => run.status !== "running" && run.status !== "stopping" && !run.resultAcknowledged,
       ).length,
+      implementing: subagentRuns.filter((run) => run.mode === "implement" && (run.status === "running" || run.status === "stopping")).length,
+      awaitingIntegration: subagentRuns.filter(subagentAwaitsIntegration).length,
     };
     return {
       sessionId: this.sessionIdValue,
@@ -877,6 +888,12 @@ export class SessionController implements Disposable {
     if (enabled) this.subagentDelivery.activate();
   }
 
+  async integrateSubagent(id: string, action: "apply" | "discard"): Promise<SubagentRun> {
+    const run = await this.subagentsValue.integrate(id, action);
+    this.notifyState();
+    return run;
+  }
+
   restartSubagent(id: string): void {
     this.subagentsValue.restart(id);
     this.subagentDelivery.activate();
@@ -886,10 +903,27 @@ export class SessionController implements Disposable {
     const manager = new SubagentManager(this.sessionIdValue, {
       ...(this.deps.noHistory ? {} : { store: createSubagentStore() }),
       onOperationUsage: (snapshot, subagentId) => this.recordAuxiliaryOperation(snapshot, subagentId),
+      authorize: (call, decision) => this.authorizeSubagentTool(call, decision.reason),
     });
     this.ultraOrchestration = getConfig().thinking.ultra === true;
     if (this.ultraOrchestration) manager.setEnabled(true);
     return manager;
+  }
+
+  private async authorizeSubagentTool(call: ToolCall, reason: string): Promise<boolean> {
+    const config = getConfig();
+    if (isPentestToolCall(call) && !config.pentestAuthorized && !this.policy.pentestAuthorized.value) return false;
+    const confirm = this.deps.confirm;
+    if (!confirm) {
+      const mode = config.permissions ?? DEFAULT_PERMISSION_MODE;
+      return mode === "full-access" || mode === "allow-all";
+    }
+    const release = await (this.policy.promptMutex ??= createPromptMutex()).acquire();
+    try {
+      return await confirmToolExecution(call, false, this.policy, confirm, { reason: `Requested by an implementation subagent: ${reason}` });
+    } finally {
+      release();
+    }
   }
 
   private recordAuxiliaryOperation(snapshot: OperationUsageSnapshot, subagentId: string): void {

@@ -42,12 +42,13 @@ for (const width of [100, 140]) {
     assert.equal(toggleRow - firstRow, 5, "a collapsed prompt keeps five text rows plus its disclosure");
     assert.equal(frame[toggleRow]!.indexOf("+ click"), frame[firstRow]!.indexOf("prompt line 1"), "disclosure aligns with the prompt text column");
     assert.match(frame[toggleRow]!, /\(\d+ more lines\)/);
-    const cardLeft = frame[firstRow]!.indexOf("│");
-    for (let row = firstRow + 1; row <= toggleRow; row += 1) {
-      assert.equal(frame[row]!.indexOf("│"), cardLeft, "continuation rows share the card border");
+    const textLeft = frame[firstRow]!.indexOf("prompt line 1");
+    for (let row = firstRow + 1; row < toggleRow; row += 1) {
+      assert.equal(frame[row]!.search(/\S/), textLeft, "continuation rows share the prompt text column");
     }
 
-    const cardRight = frame[firstRow - 1]!.indexOf("╮");
+    const prompt = setup.renderer.root.findDescendantById(userItemId)!;
+    const cardRight = prompt.x + prompt.width - 1;
     const queueTop = frame.findIndex(line => line.includes("╭─ queued"));
     assert.equal(frame[queueTop]!.indexOf("╮"), cardRight, "queue panel matches the transcript width");
     const composerRow = frame.findIndex(line => line.includes("┏"));

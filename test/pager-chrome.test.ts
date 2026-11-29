@@ -12,10 +12,10 @@ import { renderColumns } from "../src/ui-core/rendering/text-width.js";
 
 describe("pager help hints", () => {
   it.each([PAGER_HELP_FULL, PAGER_HELP_MED, PAGER_HELP_SHORT])(
-    "advertises ^u:top and ^d:bottom instead of home/end",
+    "advertises ctrl+U:top and ctrl+D:bottom instead of home/end",
     (hint) => {
-      expect(hint).toContain("^u:top");
-      expect(hint).toContain("^d:bottom");
+      expect(hint).toContain("ctrl+U:top");
+      expect(hint).toContain("ctrl+D:bottom");
       expect(hint).not.toContain("home/end");
     },
   );
@@ -24,7 +24,7 @@ describe("pager help hints", () => {
 describe("padChromeRow", () => {
   it("returns exactly width columns", () => {
     const row = padChromeRow(
-      "↑↓:scroll  ·  ^r:search  ·  n/N:next  ·  c:copy  ·  q/esc:close  ·  find:npm 1/2",
+      "↑↓:scroll  ·  ctrl+R:search  ·  n/N:next  ·  c:copy  ·  q/esc:close  ·  find:npm 1/2",
       "11 lines · top",
       80,
     );

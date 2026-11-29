@@ -4,7 +4,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { useKeyboard, usePaste } from "@opentui/react";
 import { TextAttributes, decodePasteBytes } from "@opentui/core";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
-import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import type { QuestionRequest } from "../../../app/ports/question-port.js";
 import {
   currentQuestion,
@@ -30,7 +30,7 @@ export interface QuestionModalProps {
 }
 
 function hintLine(request: QuestionRequest, state: QuestionFlowState, width: number): string {
-  if (state.editing) return fitOneLine(["enter save  ·  ctrl+u clear  ·  esc back", "enter · esc"], width);
+  if (state.editing) return fitOneLine(["enter save  ·  ctrl+U clear  ·  esc back", "enter · esc"], width);
   const question = currentQuestion(request, state);
   const last = state.index + 1 >= request.questions.length;
   const parts = [
@@ -125,7 +125,7 @@ export function QuestionModal(props: QuestionModalProps): ReactNode {
       }}
     >
       <box style={{ flexDirection: "row", width: "100%", height: 1, flexShrink: 0, overflow: "hidden" }}>
-        <text wrapMode="none" style={{ fg: theme.background, bg: theme.accent, attributes: TextAttributes.BOLD, height: 1 }}>
+        <text wrapMode="none" style={{ fg: colorHex(theme.background), bg: theme.accent, attributes: TextAttributes.BOLD, height: 1 }}>
           {` ${(question.header ?? "Question").toUpperCase()}${counter} `}
         </text>
       </box>

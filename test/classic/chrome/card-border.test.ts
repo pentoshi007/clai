@@ -27,7 +27,7 @@ describe("classic composer card border", () => {
       expect(card).toContain(`${color}╭`);
       for (const phase of ["idle", "running", "suspended"] as const) {
         const frame = composerFrame({ columns: 78, allocatedRows: 3, text: "", mode: "agent", phase, unicode: true });
-        expect(composerTopBorder(ink, frame)).toContain(`${color}╭`);
+        expect(composerTopBorder(ink, frame)).toContain(`${color}┏`);
         expect(frame.borderColor).toBe("#2EEBFF");
       }
     }

@@ -2,17 +2,19 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useKeyboard } from "@opentui/react";
-import type { ScrollBoxRenderable } from "@opentui/core";
+import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
 import { useTerminalDimensionsContext } from "../../hooks/terminal-dimensions.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import { chordFromKeyEvent } from "../../input/chord-from-opentui-key.js";
 import { activeIndex, filterPickerOptions } from "../../../ui-core/rendering/picker-filter.js";
 import { pickerToneColor } from "../../../ui-core/rendering/picker-style.js";
+import { hasUltraEffect, splitCurrentMarker, ultraGlow } from "../../../ui-core/rendering/picker-accents.js";
 import { layoutPickerOptions, pickerItemAtRow, pickerScrollTop, pickerWindow } from "../../../ui-core/rendering/picker-layout.js";
 import { centerChromeRow, fitOneLine } from "../../../ui-core/rendering/pager-chrome.js";
 import { overlaySize } from "../../../ui-core/layout/overlay-size.js";
 import type { PickerRequest } from "../../../ui-core/controllers/overlay-controller.js";
+import { bgColor } from "../../rendering/terminal-color.js";
 
 export interface PickerProps {
   readonly services: AppServices;
@@ -224,7 +226,7 @@ export function Picker(props: PickerProps): ReactNode {
         scrollbarOptions={HIDDEN_SCROLLBARS}
         verticalScrollbarOptions={HIDDEN_SCROLLBARS}
         horizontalScrollbarOptions={HIDDEN_SCROLLBARS}
-        style={{ flexGrow: 1, flexShrink: 1, minHeight: 1, width: "100%", backgroundColor: theme.background }}
+        style={{ flexGrow: 1, flexShrink: 1, minHeight: 1, width: "100%", backgroundColor: bgColor(theme.background) }}
       >
         {filtered.length === 0 ? <text content="no matches" style={{ fg: theme.muted, height: 1 }} /> : null}
         <box key="before" style={{ height: window.before, flexShrink: 0 }} />
@@ -232,7 +234,7 @@ export function Picker(props: PickerProps): ReactNode {
           const focused = index === selected;
           const option = filtered[index]!;
           const firstLine = lineIndex === 0;
-          const bg = focused ? theme.chipTeal : index % 2 === 1 ? theme.rowB : theme.background;
+          const bg = bgColor(focused ? theme.chipTeal : index % 2 === 1 ? theme.rowB : theme.background);
           const gutter = innerW >= 3 ? (focused && firstLine ? "❯ " : " ") : "";
           const icon = firstLine && option.icon && line.text.startsWith(option.icon) ? option.icon : undefined;
           const body = icon ? line.text.slice(icon.length) : line.text;
@@ -244,6 +246,17 @@ export function Picker(props: PickerProps): ReactNode {
             : undefined;
           const inlineHead = inlineTail ? body.slice(0, body.length - inlineTail.length) : body;
           const inlineTailFg = focused ? theme.white : theme.muted;
+          const ultra = firstLine && hasUltraEffect(option);
+          const parts = firstLine && !line.description ? splitCurrentMarker(inlineHead, option) : { label: inlineHead, current: "", rest: "" };
+          const head = ultra || parts.current
+            ? <>
+                {ultra ? ultraGlow(parts.label, theme).map((segment, position) => (
+                  <span key={position} style={{ fg: segment.fg, bg, attributes: TextAttributes.BOLD }}>{segment.text}</span>
+                )) : parts.label}
+                {parts.current ? <span style={{ fg: focused ? theme.currentSelected : theme.current, bg }}>{parts.current}</span> : null}
+                {parts.rest}
+              </>
+            : inlineHead;
           return (
             <box
               key={`${option.value}:${lineIndex}`}
@@ -265,8 +278,9 @@ export function Picker(props: PickerProps): ReactNode {
               {line.padding ? null : (
                 <text selectable={false} wrapMode="none" style={{ fg: bodyFg, bg, height: 1, flexShrink: 0 }}>
                   {gutter ? <span style={{ fg: focused ? theme.white : theme.muted, bg }}>{gutter}</span> : null}
-                  {icon ? <span style={{ fg: focused ? theme.white : pickerToneColor(option.tone, theme), bg }}>{icon}</span> : null}
-                  {inlineTail ? <>{inlineHead}<span style={{ fg: inlineTailFg, bg }}>{inlineTail}</span></> : body}
+                  {icon ? <span style={{ fg: ultra ? theme.aqua : focused ? theme.white : pickerToneColor(option.tone, theme), bg }}>{icon}</span> : null}
+                  {head}
+                  {inlineTail ? <span style={{ fg: inlineTailFg, bg }}>{inlineTail}</span> : null}
                 </text>
               )}
             </box>

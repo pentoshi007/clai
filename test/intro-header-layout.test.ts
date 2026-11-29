@@ -16,6 +16,24 @@ const options = {
   variant: "high",
 };
 
+
+/** SGR foreground codes that defer to the terminal palette (30-37, 90-97), skipping 38;5/38;2 operands. */
+function paletteCodes(text: string): number[] {
+  const found: number[] = [];
+  for (const match of text.matchAll(/\x1b\[([0-9;]*)m/g)) {
+    const params = match[1]!.split(";").map(Number);
+    for (let index = 0; index < params.length; index += 1) {
+      const code = params[index]!;
+      if (code === 38 || code === 48) {
+        index += params[index + 1] === 2 ? 4 : 2;
+        continue;
+      }
+      if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) found.push(code);
+    }
+  }
+  return found;
+}
+
 describe("intro header layout", () => {
   it.each([24, 25, 32, 44, 59, 60, 71, 72, 79, 80, 81, 96, 120, 121, 144, 200])(
     "centers every card row with equal outer margins at %s columns",
@@ -38,7 +56,7 @@ describe("intro header layout", () => {
     try {
       const lines = renderIntroHeaderLines({ ...options, width: 120 });
       const joined = lines.join("\n");
-      expect(joined).not.toMatch(/\x1b\[(?:[0-9;]*;)?(?:3[0-7]|9[0-7])m/);
+      expect(paletteCodes(joined)).toEqual([]);
       const workdir = lines.find((line) => stripAnsi(line).includes("~/project"))!;
       expect(workdir).toMatch(/\x1b\[38;2;[0-9;]+m~\/project/);
       const tagline = lines.find((line) => stripAnsi(line).includes("AI coding & security agent"))!;

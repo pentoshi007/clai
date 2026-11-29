@@ -16,7 +16,7 @@ const sha256 = (value: string): string => createHash("sha256").update(value).dig
 describe("token overhead contracts", () => {
   it("locks the retained tool catalog, arguments, flags and validation constraints", () => {
     expect(sha256(JSON.stringify(getToolDefinitions())))
-      .toBe("71d246ce322c530f170aa02fb0ca3503b114643d2b81b99d6543ac9e2b030e87");
+      .toBe("e1f9697484b93f3539d8028439665e7b2f6c21e0386acc2bb2ce5421c9dbb593");
   });
 
   it("keeps the complete catalog when compact mode is requested", () => {

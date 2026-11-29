@@ -23,8 +23,8 @@ describe("classic queue context indicator", () => {
       for (const queueVisible of [false, true]) {
         const row = composerDirectoryRow({ ...base, columns, planVisible, queueVisible });
         const text = stripAnsi(row);
-        expect(text).toMatch(/(?:cntrl\+H to (?:expand|hide)|\^H tasks) · 2(?: queued|q)/);
-        expect(text).toContain("Ctrl+Z");
+        expect(text).toMatch(/(?:ctrl\+H to (?:expand|hide)|ctrl\+H tasks) · 2(?: queued|q)/);
+        expect(text).toContain("ctrl+Z");
         expect(text.includes("hidden")).toBe(!queueVisible);
         expect(displayWidth(row)).toBeLessThanOrEqual(columns);
       }
@@ -45,33 +45,33 @@ describe("classic queue context indicator", () => {
 
   it("preserves the original collapsed task hint when the queue is empty and visible", () => {
     const row = composerDirectoryRow({ ...base, columns: 120, queued: 0 });
-    expect(stripAnsi(row)).toContain("Tasks active . cntrl+H to expand");
-    expect(stripAnsi(row)).not.toContain("Ctrl+Z");
+    expect(stripAnsi(row)).toContain("Tasks active . ctrl+H to expand");
+    expect(stripAnsi(row)).not.toContain("ctrl+Z");
   });
 
   it("shows hidden state and a recovery shortcut for an empty queue", () => {
     const row = stripAnsi(composerDirectoryRow({ ...base, columns: 120, queued: 0, queueVisible: false }));
     expect(row).toContain("Queue hidden");
-    expect(row).toContain("Ctrl+Z to show");
+    expect(row).toContain("ctrl+Z to show");
   });
 
   it("shows queue status without inventing an active tasks section", () => {
     const row = stripAnsi(composerDirectoryRow({ ...base, columns: 120, hasActivePlan: false }));
     expect(row).toContain("2 queued");
-    expect(row).toContain("Ctrl+Z to hide");
-    expect(row).not.toMatch(/tasks|cntrl\+H|\^H/);
+    expect(row).toContain("ctrl+Z to hide");
+    expect(row).not.toMatch(/tasks|ctrl\+H/);
   });
 
   it("shows a discoverable toggle in the queue header without losing its actions", () => {
     const rows = queueRows({ ink, columns: 200, allocatedRows: 3, queued: ["one", "two"], selected: 0 });
-    expect(stripAnsi(rows[0]!)).toContain("Ctrl+Z hide");
-    for (const action of ["^Y/^V select", "^S send", "^] edit", "^_ drop"]) expect(stripAnsi(rows[0]!)).toContain(action);
+    expect(stripAnsi(rows[0]!)).toContain("ctrl+Z:hide");
+    for (const action of ["ctrl+Y/V:select", "ctrl+S:send", "ctrl+]:edit", "ctrl+_:drop"]) expect(stripAnsi(rows[0]!)).toContain(action);
   });
 
   it("places the lower-status queue segment after tasks and indicates hidden state", () => {
     for (const queueVisible of [false, true]) {
       const row = stripAnsi(statusRows(status(2, queueVisible))[0]!);
-      expect(row).toMatch(/\^H tasks · 2 queued/);
+      expect(row).toMatch(/ctrl\+H:tasks · 2 queued/);
       expect(row.includes("hidden")).toBe(!queueVisible);
     }
   });

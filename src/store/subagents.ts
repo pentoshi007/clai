@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { escapeSubagentActivityText, formatSubagentActivityHeader } from "../agent/subagents/activity-framing.js";
-import type { SubagentEvent, SubagentRun, SubagentStore } from "../agent/subagents/types.js";
+import type { SubagentEvent, SubagentIntegration, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
 import { redactSecrets } from "../llm/provider.js";
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
 import { getHistoryDir } from "./paths.js";
@@ -27,6 +27,63 @@ export function isValidSubagentParentId(value: unknown): value is string {
   if (typeof value !== "string" || !value || value.length > 256) return false;
   // Generated session IDs can contain sk- across the timestamp/entropy boundary.
   return /^(?:sess-)?[a-z0-9]{8,11}-[a-z0-9]{0,6}$/.test(value) || sanitizeSubagentText(value) === value;
+}
+
+const INTEGRATION_STATUSES = ["applied", "held", "conflict", "discarded", "none", "direct", "failed"];
+const MAX_INTEGRATION_FILES = 512;
+const MAX_PATCH_CHARS = 16_000;
+const pathText = (value: unknown): value is string => typeof value === "string" && !!value.trim() && value.length <= 4096 && !value.includes("\0");
+const pathList = (value: unknown, maximum: number): value is readonly string[] => Array.isArray(value) && value.length <= maximum && value.every(pathText);
+
+function validWorkspace(value: unknown): value is SubagentWorkspace {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const workspace = value as SubagentWorkspace;
+  return (workspace.isolation === "worktree" || workspace.isolation === "shared")
+    && pathText(workspace.source) && pathText(workspace.checkout) && pathText(workspace.cwd)
+    && (workspace.base === undefined || (typeof workspace.base === "string" && /^[0-9a-f]{40,64}$/.test(workspace.base)))
+    && (workspace.linked === undefined || pathList(workspace.linked, 256));
+}
+
+function validIntegration(value: unknown): value is SubagentIntegration {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const integration = value as SubagentIntegration;
+  return INTEGRATION_STATUSES.includes(integration.status)
+    && Array.isArray(integration.files) && integration.files.length <= MAX_INTEGRATION_FILES
+    && integration.files.every((file) => file && pathText(file.path) && ["added", "modified", "deleted"].includes(file.change)
+      && (file.additions === undefined || Number.isSafeInteger(file.additions)) && (file.deletions === undefined || Number.isSafeInteger(file.deletions)))
+    && (integration.conflicts === undefined || pathList(integration.conflicts, MAX_INTEGRATION_FILES))
+    && (integration.markers === undefined || pathList(integration.markers, MAX_INTEGRATION_FILES))
+    && (integration.patch === undefined || (typeof integration.patch === "string" && integration.patch.length <= MAX_PATCH_CHARS))
+    && (integration.patchTruncated === undefined || typeof integration.patchTruncated === "boolean")
+    && (integration.detail === undefined || (typeof integration.detail === "string" && integration.detail.length <= 4096));
+}
+
+function sanitizeWorkspace(workspace: SubagentWorkspace | undefined): SubagentWorkspace | undefined {
+  if (!workspace || !validWorkspace(workspace)) return undefined;
+  return Object.freeze({
+    isolation: workspace.isolation, source: workspace.source, checkout: workspace.checkout, cwd: workspace.cwd,
+    ...(workspace.base ? { base: workspace.base } : {}),
+    ...(workspace.linked ? { linked: Object.freeze([...workspace.linked]) } : {}),
+  });
+}
+
+function sanitizeIntegration(integration: SubagentIntegration | undefined): SubagentIntegration | undefined {
+  if (!integration) return undefined;
+  const files = integration.files.slice(0, MAX_INTEGRATION_FILES).map((file) => Object.freeze({
+    path: sanitizeDisplayText(file.path).slice(0, 4096), change: file.change,
+    ...(file.additions !== undefined ? { additions: file.additions } : {}),
+    ...(file.deletions !== undefined ? { deletions: file.deletions } : {}),
+  }));
+  const list = (value: readonly string[] | undefined) => value === undefined ? undefined : Object.freeze(value.slice(0, MAX_INTEGRATION_FILES).map((path) => sanitizeDisplayText(path).slice(0, 4096)));
+  const patch = integration.patch === undefined ? undefined : sanitizeSubagentText(integration.patch).slice(0, MAX_PATCH_CHARS);
+  return Object.freeze({
+    status: integration.status, files: Object.freeze(files),
+    ...(integration.conflicts ? { conflicts: list(integration.conflicts) } : {}),
+    ...(integration.markers ? { markers: list(integration.markers) } : {}),
+    ...(patch ? { patch } : {}),
+    ...(integration.patchTruncated ? { patchTruncated: true } : {}),
+    ...(integration.detail ? { detail: sanitizeSubagentText(integration.detail).slice(0, 4096) } : {}),
+  });
 }
 
 export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
@@ -62,6 +119,9 @@ export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
     resultAcknowledged: run.resultAcknowledged,
     deliveredReportChars: run.deliveredReportChars === undefined ? undefined : Math.min(run.deliveredReportChars, (report ?? lastKnownSummary?.report ?? "").length),
     error: run.error === undefined ? undefined : clean(run.error, 4096),
+    ...(run.mode === "implement" ? { mode: "implement" as const, scope: Object.freeze([...(run.scope ?? [])]) } : {}),
+    ...(run.workspace ? { workspace: sanitizeWorkspace(run.workspace) } : {}),
+    ...(run.integration ? { integration: sanitizeIntegration(run.integration) } : {}),
   };
   let remaining = SUBAGENT_LIMITS.chars - [base.title, base.prompt, base.context, base.followup?.prompt, base.followup?.context, base.cwd, base.provider, base.model, base.error, base.id, base.parentSessionId].reduce<number>((sum, value) => sum + (value?.length ?? 0), 0);
   const events: SubagentEvent[] = [];
@@ -106,6 +166,10 @@ function validRun(value: unknown, parentSessionId: string): value is SubagentRun
     && (run.resultAcknowledged === undefined || typeof run.resultAcknowledged === "boolean")
     && (run.deliveredReportChars === undefined || (Number.isSafeInteger(run.deliveredReportChars) && run.deliveredReportChars >= 0 &&
       run.deliveredReportChars <= (run.report ?? run.lastKnownSummary?.report ?? "").length))
+    && (run.mode === undefined || run.mode === "research" || (run.mode === "implement" && pathList(run.scope, 32) && run.scope.length > 0))
+    && (run.mode === "implement" || run.scope === undefined)
+    && (run.workspace === undefined || validWorkspace(run.workspace))
+    && (run.integration === undefined || validIntegration(run.integration))
     && Array.isArray(run.events) && run.events.length <= SUBAGENT_LIMITS.events
     && run.events.every((event) => event && ["assistant", "tool", "notice"].includes(event.kind)
       && Number.isSafeInteger(event.sequence) && event.sequence >= 0 && Number.isFinite(event.timestamp)
@@ -124,6 +188,9 @@ export function restoreSubagentRun(value: unknown, parentSessionId: string): Sub
     resultAcknowledged: value.resultAcknowledged,
     deliveredReportChars: value.deliveredReportChars,
     recovery: value.events.length || value.report || value.lastKnownSummary ? "history" : "fresh",
+    ...(value.mode === "implement" ? { mode: "implement" as const, scope: value.scope } : {}),
+    ...(value.workspace ? { workspace: value.workspace } : {}),
+    ...(value.integration ? { integration: value.integration } : {}),
   };
   if (run.status !== "running" && run.status !== "stopping") return sanitizeSubagentRun(run);
   return sanitizeSubagentRun({

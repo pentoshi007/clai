@@ -35,8 +35,6 @@ export function UserMessage(props: {
   return (
     <box
       id={item.id}
-      border
-      borderStyle="rounded"
       style={{
         flexDirection: "row",
         width: "100%",
@@ -44,7 +42,6 @@ export function UserMessage(props: {
         marginBottom: 1,
         paddingLeft: 1,
         paddingRight: 1,
-        borderColor: theme.userBorder,
         backgroundColor: theme.statusBackground,
       }}
       onMouseDown={click.onMouseDown}
@@ -54,7 +51,7 @@ export function UserMessage(props: {
         <text
           selectable={false}
           content={USER_BADGE}
-          style={{ fg: theme.white, bg: theme.prompt, attributes: TextAttributes.BOLD }}
+          style={{ fg: theme.foreground, bg: theme.chip, attributes: TextAttributes.BOLD }}
         />
         <text selectable={false} content=" " />
       </box>

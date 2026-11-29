@@ -631,7 +631,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
       if (editor.plainText.length === 0) {
         key.preventDefault();
         transcriptScrollPort.scrollToTop();
-        notify(services, "Chat · top · ^U", { key: "scroll", durationMs: 1200 });
+        notify(services, "Chat · top · ctrl+U", { key: "scroll", durationMs: 1200 });
       }
       return;
     }
@@ -644,7 +644,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
       key.preventDefault();
       if (editor.plainText.length > 0) {
         draftActions.clear(editor);
-        notify(services, "Draft cleared · ^Q", { key: "draft", durationMs: 1400 });
+        notify(services, "Draft cleared · ctrl+Q", { key: "draft", durationMs: 1400 });
       }
       return;
     }

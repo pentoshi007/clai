@@ -9,13 +9,14 @@ import {
   type PagerLineSegment,
   type PagerMatch,
 } from "../../../ui-core/state/pager-search.js";
-import { parseModalDiffLine, syntaxColor } from "../../../ui-core/rendering/file-diff-view.js";
+import { diffHeaderColor, diffHeaderSegments, parseModalDiffLine, syntaxColor } from "../../../ui-core/rendering/file-diff-view.js";
 import {
   highlightLineForPath,
   type SyntaxSpan,
 } from "../../../ui-core/rendering/syntax-highlight.js";
 import type { PagerDisplayLine } from "../../rendering/pager-markdown.js";
 import { pagerCommandColor, type PagerCommandTone } from "../../../ui-core/rendering/pager-regions.js";
+import { bgColor } from "../../rendering/terminal-color.js";
 
 export function baseLineFg(line: string, theme: Theme): string {
   const t = line.trim();
@@ -121,7 +122,7 @@ function PagerLineImpl(props: {
           content={styledWithMatches(styled, segmentPagerLine(body, index, matches, activeMatchIndex), theme)}
           selectable
           wrapMode="word"
-          style={{ width: "100%", bg: theme.background }}
+          style={{ width: "100%", bg: bgColor(theme.background) }}
         />
       );
     }
@@ -132,7 +133,7 @@ function PagerLineImpl(props: {
           content={styled}
           selectable
           wrapMode="word"
-          style={{ width: "100%", bg: theme.background }}
+          style={{ width: "100%", bg: bgColor(theme.background) }}
         />
       );
     }
@@ -142,7 +143,7 @@ function PagerLineImpl(props: {
           id={rowId ?? `pager-line-${index}`}
           selectable
           wrapMode="word"
-          style={{ width: "100%", fg: theme.foreground, bg: theme.background }}
+          style={{ width: "100%", fg: theme.foreground, bg: bgColor(theme.background) }}
         >
           {segmentPagerLine(body, index, matches, activeMatchIndex).map((segment, i) => (
             <span key={i} style={matchStyle(segment.kind, theme) ?? { fg: theme.foreground }}>
@@ -158,7 +159,7 @@ function PagerLineImpl(props: {
         content={body}
         selectable
         wrapMode="word"
-        style={{ width: "100%", fg: theme.foreground, bg: theme.background }}
+        style={{ width: "100%", fg: theme.foreground, bg: bgColor(theme.background) }}
       />
     );
   }
@@ -190,6 +191,8 @@ function PagerLineImpl(props: {
         : isActiveLine
           ? theme.rowA
           : undefined;
+    const toneFg = parsed.tone === "add" ? theme.diffAdd : parsed.tone === "del" ? theme.diffDel : undefined;
+    const header = parsed.tone === "header";
 
     return (
       <box
@@ -199,12 +202,12 @@ function PagerLineImpl(props: {
           width: "100%",
           height: 1,
           flexShrink: 0,
-          backgroundColor: bg ?? theme.background,
+          backgroundColor: bgColor(bg ?? theme.background),
         }}
       >
         <text selectable={false} style={{ height: 1, flexShrink: 0 }}>
-          <span style={{ fg: theme.diffGutter }}>{parsed.gutter}</span>
-          <span style={{ fg: theme.diffGutter }}>{" │ "}</span>
+          <span style={{ fg: toneFg ?? theme.diffGutter, attributes: toneFg ? TextAttributes.NONE : TextAttributes.DIM }}>{parsed.gutter}</span>
+          <span style={{ fg: toneFg ?? theme.diffGutter }}>{" │ "}</span>
         </text>
         <box
           style={{
@@ -222,6 +225,18 @@ function PagerLineImpl(props: {
               ? overlayPagerSegments([{ text: parsed.code }], segs).map((piece, i) => (
                   <span key={i} style={matchStyle(piece.kind, theme) ?? { fg: theme.muted }}>
                     {piece.text}
+                  </span>
+                ))
+              : header
+              ? diffHeaderSegments(parsed.code).map((piece, i) => (
+                  <span
+                    key={i}
+                    style={{
+                      fg: diffHeaderColor(piece.role, theme),
+                      attributes: piece.role === "muted" ? TextAttributes.NONE : TextAttributes.BOLD,
+                    }}
+                  >
+                    {piece.text || (i === 0 ? " " : "")}
                   </span>
                 ))
               : spans.map((sp, i) => (
@@ -254,7 +269,7 @@ function PagerLineImpl(props: {
           selectable
           style={{
             width: "100%",
-            bg: isActiveLine ? theme.rowA : theme.background,
+            bg: bgColor(isActiveLine ? theme.rowA : theme.background),
           }}
         >
           {codeSpans.map((sp, i) => (
@@ -273,7 +288,7 @@ function PagerLineImpl(props: {
         style={{
           width: "100%",
           fg: baseFg,
-          bg: isActiveLine ? theme.rowA : theme.background,
+          bg: bgColor(isActiveLine ? theme.rowA : theme.background),
         }}
       >
         {line || " "}
@@ -287,7 +302,7 @@ function PagerLineImpl(props: {
       <text
         id={rowId ?? `pager-line-${index}`}
         selectable
-        style={{ width: "100%", bg: isActiveLine ? theme.rowA : theme.background }}
+        style={{ width: "100%", bg: bgColor(isActiveLine ? theme.rowA : theme.background) }}
       >
         {syntaxMatchSpans(codeSpans, segments, theme)}
       </text>
@@ -301,7 +316,7 @@ function PagerLineImpl(props: {
       style={{
         width: "100%",
         fg: baseFg,
-        bg: isActiveLine ? theme.rowA : theme.background,
+        bg: bgColor(isActiveLine ? theme.rowA : theme.background),
       }}
     >
       {segments.map((seg, i) => (

@@ -10,7 +10,7 @@ import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-r
 import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
 import { ServicesProvider } from "../../src/ui-core/react/providers.js";
 import { openToolOutputPager } from "../../src/ui-core/rendering/open-tool-output.js";
-import { themeFor } from "../../src/ui-core/rendering/theme.js";
+import { colorHex, themeFor } from "../../src/ui-core/rendering/theme.js";
 import { asToolCallId } from "../../src/app/events/app-event.js";
 
 const directory = mkdtempSync(join(tmpdir(), "clai-pager-colors-"));
@@ -90,7 +90,7 @@ try {
       await settle(() => setup.mockInput.typeText("SOURCE_ANSWER"));
       await settle(() => setup.mockInput.pressEnter());
       const hit = await waitFor("SOURCE_ANSWER");
-      assert.notDeepEqual(hit.bg.toInts(), color(theme.background), "the search match is highlighted");
+      assert.notDeepEqual(hit.bg.toInts(), color(colorHex(theme.background)), "the search match is highlighted");
       const matchedKeyword = bodySpans().find((span) => span.text.trim() === "export");
       assert.ok(matchedKeyword, setup.captureCharFrame());
       assert.deepEqual(matchedKeyword.fg.toInts(), color(theme.synKeyword), "keywords on the matching line keep their colour");

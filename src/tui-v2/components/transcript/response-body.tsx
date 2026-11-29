@@ -6,6 +6,7 @@ import type { TableColumn, TableGridRow } from "../../../ui-core/rendering/markd
 import { styleAnsiLine, styledLinesWeight, type StyledLine, type StyledMarkdownOptions } from "../../rendering/styled-markdown.js";
 import { registerCellFragment, registerTableRow } from "./table-cell-selection.js";
 import { StyledTextBlock } from "./styled-text-block.js";
+import type { ThemeColor } from "../../../ui-core/rendering/theme.js";
 
 export type ResponsePart = StyledLine | TableGridRow;
 
@@ -47,7 +48,7 @@ function GridRow({ row, foreground }: { row: TableGridRow; foreground: string })
 }
 
 export function ResponseBody({ parts, foreground, background }: {
-  parts: ResponsePart[]; foreground: string; background: string;
+  parts: ResponsePart[]; foreground: string; background: ThemeColor;
 }): ReactNode {
   return useMemo(() => {
     const blocks: ReactNode[] = [];

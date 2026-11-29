@@ -116,7 +116,7 @@ export class PasteRegistry {
     const chars = text.length;
     const entry: PastePlaceholderEntry = {
       id,
-      token: `[${pasteChipLabel(lines, chars)} #${id} · Ctrl+E]`,
+      token: `[${pasteChipLabel(lines, chars)} #${id} · ctrl+E]`,
       text,
       lines,
       chars,
@@ -147,7 +147,7 @@ export class PasteRegistry {
   expand(value: string): string {
     const replacements = new Map([...this.entries.values()].map((entry) => [entry.token, entry.text]));
     return value.replace(
-      /\[(?:Image \d+|File \d+: [^\]\r\n]+|(?:\d+ (?:lines|chars) pasted|pasted) #\d+ · Ctrl\+E)\]/g,
+      /\[(?:Image \d+|File \d+: [^\]\r\n]+|(?:\d+ (?:lines|chars) pasted|pasted) #\d+ · ctrl\+E)\]/g,
       (token) => replacements.get(token) ?? token,
     );
   }

@@ -4,9 +4,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useKeyboard } from "@opentui/react";
 import { TextAttributes, type InputRenderable, type KeyEvent } from "@opentui/core";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
-import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import { chordFromKeyEvent } from "../../input/chord-from-opentui-key.js";
 import type { ScopeEditorRequest } from "../../../ui-core/controllers/overlay-controller.js";
+import { bgColor } from "../../rendering/terminal-color.js";
 
 export interface ScopeModalProps {
   readonly services: AppServices;
@@ -171,7 +172,7 @@ export function ScopeModal(props: ScopeModalProps): ReactNode {
       <box style={{ flexDirection: "row", width: "100%" }}>
         <text
           style={{
-            fg: theme.background,
+            fg: colorHex(theme.background),
             bg: ACCENT,
             attributes: TextAttributes.BOLD,
           }}
@@ -216,9 +217,9 @@ export function ScopeModal(props: ScopeModalProps): ReactNode {
               updateRowText(row.id, el?.plainText ?? "");
               setFocusIdx(index);
             }}
-            backgroundColor={theme.background}
+            backgroundColor={bgColor(theme.background)}
             textColor={theme.foreground}
-            focusedBackgroundColor={theme.background}
+            focusedBackgroundColor={bgColor(theme.background)}
             focusedTextColor={theme.foreground}
             cursorColor={ACCENT}
             style={{ flexGrow: 1, minWidth: 20 }}
@@ -241,7 +242,7 @@ export function ScopeModal(props: ScopeModalProps): ReactNode {
         <text
           content=" + add "
           style={{
-            fg: theme.background,
+            fg: colorHex(theme.background),
             bg: theme.chip,
             attributes: TextAttributes.BOLD,
           }}
@@ -251,7 +252,7 @@ export function ScopeModal(props: ScopeModalProps): ReactNode {
         <text
           content=" Save "
           style={{
-            fg: theme.background,
+            fg: colorHex(theme.background),
             bg: theme.success,
             attributes: TextAttributes.BOLD,
           }}
@@ -276,7 +277,7 @@ export function ScopeModal(props: ScopeModalProps): ReactNode {
       </box>
 
       <text
-        content="enter:save  ·  ^a / +:add  ·  ✕:remove row  ·  clear all:disable  ·  esc:cancel"
+        content="enter:save  ·  ctrl+A / +:add  ·  ✕:remove row  ·  clear all:disable  ·  esc:cancel"
         style={{ fg: theme.muted, attributes: TextAttributes.DIM }}
       />
     </box>

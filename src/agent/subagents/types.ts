@@ -1,4 +1,5 @@
 import type { ChatMessage, ProviderId, ToolCall } from "../../types.js";
+import type { RiskDecision } from "../../safety/classifier.js";
 import type { SubagentModelRoute } from "./model-chain.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 
@@ -11,8 +12,42 @@ export interface SubagentEvent {
   readonly timestamp: number;
 }
 
+export type SubagentMode = "research" | "implement";
+
+export type SubagentStrategy = "peer" | "tiered";
+
+export interface SubagentWorkspace {
+  readonly isolation: "worktree" | "shared";
+  readonly source: string;
+  readonly checkout: string;
+  readonly cwd: string;
+  readonly base?: string | undefined;
+  readonly linked?: readonly string[] | undefined;
+}
+
+export interface SubagentFileChange {
+  readonly path: string;
+  readonly change: "added" | "modified" | "deleted";
+  readonly additions?: number | undefined;
+  readonly deletions?: number | undefined;
+}
+
+export interface SubagentIntegration {
+  readonly status: "applied" | "held" | "conflict" | "discarded" | "none" | "direct" | "failed";
+  readonly files: readonly SubagentFileChange[];
+  readonly conflicts?: readonly string[] | undefined;
+  readonly markers?: readonly string[] | undefined;
+  readonly patch?: string | undefined;
+  readonly patchTruncated?: boolean | undefined;
+  readonly detail?: string | undefined;
+}
+
+export type SubagentToolAuthorizer = (call: ToolCall, decision: RiskDecision) => Promise<boolean>;
+
 export interface SubagentAssignment {
   readonly title: string;
+  readonly mode?: SubagentMode | undefined;
+  readonly scope?: readonly string[] | undefined;
   readonly prompt: string;
   readonly context?: string | undefined;
   readonly cwd: string;
@@ -38,6 +73,8 @@ export interface SubagentRun extends SubagentAssignment {
   readonly error?: string | undefined;
   readonly recovery?: "exact" | "history" | "fresh" | undefined;
   readonly followup?: SubagentFollowup | undefined;
+  readonly workspace?: SubagentWorkspace | undefined;
+  readonly integration?: SubagentIntegration | undefined;
 }
 
 export interface SubagentSummary {
@@ -76,11 +113,22 @@ export interface SubagentWorkerInput {
   readonly modelChain?: readonly SubagentModelRoute[] | undefined;
   readonly noteRoute?: ((route: SubagentModelRoute) => void) | undefined;
   readonly recordOperationUsage?: ((snapshot: OperationUsageSnapshot) => void) | undefined;
+  readonly workspace?: SubagentWorkspace | undefined;
+  readonly authorize?: SubagentToolAuthorizer | undefined;
+  readonly siblings?: (() => readonly SubagentSibling[]) | undefined;
+  readonly recordMutation?: ((path: string) => void) | undefined;
   readonly emit: (event: {
     kind: SubagentEvent["kind"];
     text: string;
     append?: boolean;
   }) => void;
+}
+
+export interface SubagentSibling {
+  readonly id: string;
+  readonly title: string;
+  readonly mode: SubagentMode;
+  readonly scope: readonly string[];
 }
 
 export type SubagentWorker = (input: SubagentWorkerInput) => Promise<string>;

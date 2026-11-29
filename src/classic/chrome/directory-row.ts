@@ -41,7 +41,7 @@ function contextHints(input: ComposerDirectoryViewInput, compact: boolean): stri
   let tasks = "";
   if (input.hasActivePlan && (!input.planVisible || queued !== "")) {
     const action = input.planVisible ? "hide" : "expand";
-    const label = compact ? "^H tasks" : `Tasks active . cntrl+H to ${action}`;
+    const label = compact ? "ctrl+H tasks" : `Tasks active . ctrl+H to ${action}`;
     tasks = ink.fg("inputBorder", label);
   }
   const queue = ink.fg(input.queueVisible ? "activity" : "muted", queued);
@@ -74,7 +74,7 @@ export function composerDirectoryView(input: ComposerDirectoryViewInput & {
   const prefixWidth = Math.max(0, left - 1);
   const prefix = clipToWidth(composerDirectoryRow({ ...input, columns: prefixWidth }), prefixWidth, "");
   return {
-    line: padToWidth(prefix, left) + input.ink.style(label, { fg: "inputBorder", bold: true }) + " ".repeat(trailing),
+    line: padToWidth(prefix, left) + input.ink.style(label, { fg: "white", bg: "chip", bold: true }) + " ".repeat(trailing),
     jump: { left, width },
   };
 }

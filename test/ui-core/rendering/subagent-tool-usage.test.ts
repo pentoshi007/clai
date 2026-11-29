@@ -119,7 +119,7 @@ describe("activity results", () => {
   });
 
   it("preserves generic completion and failure status for orphan results", () => {
-    expect(formatSubagentRun(snapshot(["Success: RESULT"]))).toContain("✓ Read-only tool\n  └ RESULT");
+    expect(formatSubagentRun(snapshot(["Success: RESULT"]))).toContain("✓ Tool\n  └ RESULT");
     expect(formatSubagentRun(snapshot(["Error: FAILURE"]))).toContain("✗ Tool\n  └ FAILURE");
     const denied = formatSubagentRun(snapshot(["Error: Tool denied: PRIVATE_RESULT_BODY"]));
     expect(denied).toContain("✗ Tool\n  Denied");

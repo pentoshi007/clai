@@ -16,6 +16,7 @@ import { chordFromKeyEvent } from "../../input/chord-from-opentui-key.js";
 import { useSessionState } from "../../../ui-core/react/use-session-state.js";
 import { responderStatusText } from "../../../ui-core/rendering/status-segments.js";
 import { createJobTailPagerSource } from "../../../ui-core/rendering/job-tail-source.js";
+import { bgColor } from "../../rendering/terminal-color.js";
 
 export interface JobsPanelProps {
   readonly services: AppServices;
@@ -188,7 +189,7 @@ export const JobsPanel = memo(function JobsPanel(props: JobsPanelProps): ReactNo
         width: "82%",
         height: "80%",
         borderColor: theme.border,
-        backgroundColor: theme.background,
+        backgroundColor: bgColor(theme.background),
         paddingLeft: 1,
         paddingRight: 1,
       }}
@@ -490,7 +491,7 @@ export const ResponderPanel = memo(function ResponderPanel(props: ResponderPanel
         : null}
       {!collapsed && hidden > 0 ? (
         <text
-          content={`  +${hidden} more · Ctrl+J for output and actions`}
+          content={`  +${hidden} more · ctrl+J for output and actions`}
           wrapMode="none"
           style={{ width: "100%", height: 1, fg: theme.muted }}
         />

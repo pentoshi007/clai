@@ -133,6 +133,7 @@ export function handleReasoning(services: AppServices, invocation: CommandInvoca
     label: value,
     description: value === "on" ? "enable reasoning" : value === "ultra" ? ULTRA_DESCRIPTION : REASONING_DESCRIPTIONS[value] ?? "",
     active: value === "on" ? current.enabled : value === activeEffort,
+    ...(value === "ultra" ? { icon: "✦", effect: "ultra" as const } : {}),
   }));
   if (options.length === 0) {
     services.session.notice("info", `${provider}/${model} uses reasoning without adjustable effort controls`);

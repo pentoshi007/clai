@@ -129,7 +129,7 @@ describe("status rows", () => {
     const idle = plainText(statusRows(base(120))[0]!);
     const busy = plainText(statusRows(base(120, { running: true, activity: "thinking" }))[0]!);
     expect(idle).not.toContain("/ commands");
-    expect(idle).not.toContain("^T thinking");
+    expect(idle).not.toContain("ctrl+T:thinking");
     expect(busy).toContain("esc: cancel");
     expect(busy).not.toContain("/ commands");
   });
@@ -167,15 +167,15 @@ describe("status rows", () => {
   });
 
   it("adds the draft hints only when a draft exists", () => {
-    expect(plainText(statusRows(base(120))[0]!)).not.toContain("^X cut");
+    expect(plainText(statusRows(base(120))[0]!)).not.toContain("ctrl+X:cut");
     const drafted = plainText(statusRows(base(120, { hasDraft: true }))[0]!);
-    expect(drafted).toContain("^X cut");
-    expect(drafted).not.toContain("^X clear");
+    expect(drafted).toContain("ctrl+X:cut");
+    expect(drafted).not.toContain("ctrl+X:clear");
   });
 
   it("shows the tasks hint only when a plan exists or is visible", () => {
     expect(plainText(statusRows(base(120))[0]!)).not.toContain("tasks");
-    expect(plainText(statusRows(base(120, { hasActivePlan: true }))[0]!)).toContain("^H tasks");
+    expect(plainText(statusRows(base(120, { hasActivePlan: true }))[0]!)).toContain("ctrl+H:tasks");
   });
 
   it("never shows scroll badges in the status row", () => {
@@ -268,7 +268,7 @@ describe("queue panel", () => {
 
   it("falls back to ascii hints without unicode", () => {
     const rows = queueRows({ ink: ascii, columns: 100, allocatedRows: 3, queued, selected: 0 });
-    expect(plainText(rows[0]!)).toContain("ctrl+s send");
+    expect(plainText(rows[0]!)).toContain("ctrl+S:send");
   });
 
   it("stays inside the width at every column count", () => {
@@ -296,7 +296,7 @@ describe("responder strip", () => {
       responderRow({ ink, columns: 120, state: state({ mode: "listening", running: 1, delivered: 2 }) }),
     );
     expect(row).toContain("Responder: listening · 1 running · 2 delivered");
-    expect(row).toContain("^J jobs");
+    expect(row).toContain("ctrl+J jobs");
   });
 
   it("compacts below 68 columns", () => {
@@ -339,7 +339,7 @@ describe("footer generation metrics", () => {
         generation: { outputTokens: 123, durationMs: 2_000 },
       })[0]!);
       expect(row).toContain("61.5 tps");
-      expect(row).not.toMatch(/ctx|⇧⇥|S-tab|tok\/s/i);
+      expect(row.replace("ctrl+L:ctx limit", "")).not.toMatch(/ctx|⇧⇥|S-tab|tok\/s/i);
       expect(displayWidth(row)).toBeLessThanOrEqual(columns);
     }
   });

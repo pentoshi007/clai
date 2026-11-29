@@ -46,7 +46,22 @@ Evaluation reuses the conversation's prompt cache. The evaluator request repeats
 
 ## Subagents and background work
 
-`/orchestrator` controls delegation and subagent model choices; delegation is off by default, and `/orchestrator on` enables it. `/subagents` shows assignments and lets you stop or restart an investigation. Retained findings and delivery state help the parent reuse completed research after compaction or resuming a session.
+`/orchestrator` controls delegation, subagent models and strategy; delegation is off by default, and `/orchestrator on` enables it. `/subagents` shows assignments and lets you stop or restart one. Retained findings and delivery state help the parent reuse completed work after compaction or resuming a session.
+
+The main agent launches two kinds of child, at most three at a time:
+
+- **Research** children are read-only and run at the lowest reasoning effort.
+- **Implement** children investigate, edit and verify a task end to end at the highest effort the model supports. Each one owns an exclusive scope of files, directories or globs: live scopes cannot overlap, a child's writes outside its scope are rejected, and the main agent cannot edit a running child's scope. Children get their own short system prompt and only coding tools (read, search, web, shell, file edits); they never see plans, tasks, MCP or subagent tools.
+
+In a git repository each implement child works in its own worktree under clai's data directory, created from the current working tree including uncommitted and untracked files. Dependency directories such as `node_modules` and `.venv` are linked rather than copied, and ignored `.env` files are copied. When the child completes, its changes are merged into your working tree with a three-way merge that respects line-ending and filter attributes; your git index, branches and commits are never touched. If your tree changed the same lines, or the child stopped or failed, the changes are held: the main agent, or you with `/subagents apply <id>` or `/subagents discard <id>`, decides. Applying writes conflict markers where both sides changed. Worktrees are removed as soon as their changes are merged, discarded or empty; held worktrees older than seven days are swept automatically. Outside git, implement children edit the project in place and rely on scope ownership.
+
+`/orchestrator strategy` picks how work is split:
+
+- **auto** (default) chooses **peer** when subagents run the same model as the main agent, recognising the same model across providers and naming styles, and **tiered** otherwise.
+- **peer**: children take whole tasks, doing their own research and fixes, and the main agent works one task itself instead of re-reading what they found.
+- **tiered**: cheaper research children gather evidence, the main agent decides each fix and writes a detailed specification, and implement children apply it while the main agent reviews.
+
+Each child keeps its own prompt-cache key and an unchanging prompt prefix, so children do not disturb each other's or the main agent's cache.
 
 The agent can keep development servers and long commands running as background jobs. Use `/jobs` to inspect them and `/output` to browse output. Conversation-owned interactive terminals support SSH, Python/Metasploit REPLs, debuggers, and database consoles across model turns.
 

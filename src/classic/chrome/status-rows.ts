@@ -21,13 +21,23 @@ import type { InkTheme, ThemeToken } from "../render/ink-theme.js";
 import { modeBadgeToken } from "../../ui-core/rendering/theme.js";
 import type { StatusRowsWanted } from "./row-budget.js";
 
-const HINT_LABELS: Readonly<Record<IdleHintId, string>> = {
-  commands: "/ commands",
-  "cut-draft": "^X cut",
-  "clear-draft": "^Q clear",
-  thinking: "^T thinking",
-  output: "^O output",
+interface KeyHint {
+  readonly key: string;
+  readonly action: string;
+}
+
+const HINT_LABELS: Readonly<Record<IdleHintId, KeyHint>> = {
+  commands: { key: "/", action: "commands" },
+  "cut-draft": { key: "ctrl+X", action: "cut" },
+  "clear-draft": { key: "ctrl+Q", action: "clear" },
+  thinking: { key: "ctrl+T", action: "thinking" },
+  output: { key: "ctrl+O", action: "output" },
 };
+
+/** `ctrl+N:newline` with the key in a stronger shade than its action. */
+function paintKeyHint(ink: InkTheme, hint: KeyHint, active: boolean): string {
+  return `${ink.fg(active ? "inputBorder" : "toolText", hint.key)}${ink.fg(active ? "inputBorder" : "hint", `:${hint.action}`)}`;
+}
 
 
 export const STATUS_INSET_COLUMNS = 0;
@@ -131,35 +141,23 @@ export function fitSegments(
 
 function idleSegments(input: StatusViewInput, density: StatusDensity): string[] {
   const { ink } = input;
-  const baseHints = idleHintIds(density, input.hasDraft).map((id) => HINT_LABELS[id]);
-  const hints: Array<{ label: string; token: ThemeToken }> = [];
-  hints.push(
-    ...baseHints.map((label) => {
-      let token: ThemeToken = "muted";
-      if (label === HINT_LABELS.thinking && input.thinkingExpanded) token = "inputBorder";
-      else if (label === HINT_LABELS.output && input.outputExpanded) token = "inputBorder";
-      return { label, token };
-    }),
-  );
-  if (density !== "xs") {
-    const thinkingIdx = hints.findIndex((h) => h.label === HINT_LABELS.thinking);
-    const entry = { label: "^N newline", token: "muted" as ThemeToken };
-    if (thinkingIdx >= 0) hints.splice(thinkingIdx, 0, entry);
-    else hints.push(entry);
-  }
+  const texts = idleHintIds(density, input.hasDraft).map((id) => {
+    const active = (id === "thinking" && input.thinkingExpanded) || (id === "output" && input.outputExpanded);
+    return paintKeyHint(ink, HINT_LABELS[id], active === true);
+  });
   if (input.hasActivePlan || input.planVisible) {
-    const hLabel = `^H ${tasksToggleLabel(input.planVisible, density).toLowerCase()}`;
-    const token: ThemeToken = input.planVisible ? "inputBorder" : "muted";
-    hints.push({ label: hLabel, token });
+    texts.push(paintKeyHint(ink, { key: "ctrl+H", action: tasksToggleLabel(input.planVisible, "lg").toLowerCase() }, input.planVisible));
   }
+  // Queue state outranks the static hints after it, which drop first when the row is narrow.
   const queued =
     input.queued > 0 ? (density === "sm" ? `${input.queued}q` : `${input.queued} queued`) : "";
   const hidden = queued !== "" && input.queueVisible === false ? " (hidden)" : "";
-  hints.push({ label: `${queued}${hidden}`, token: "mode" });
+  if (queued !== "") texts.push(ink.fg("mode", `${queued}${hidden}`));
+  if (density !== "xs") texts.push(paintKeyHint(ink, { key: "ctrl+N", action: "newline" }, false));
   if (density !== "xs" && density !== "sm") {
-    hints.push({ label: "^L limit", token: "muted" });
+    texts.push(paintKeyHint(ink, { key: "ctrl+L", action: "ctx limit" }, false));
   }
-  return hints.map((h) => ink.fg(h.token, h.label));
+  return texts;
 }
 
 function busySegments(input: StatusViewInput, density: StatusDensity, leftBudget: number): string[] {

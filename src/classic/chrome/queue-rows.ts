@@ -11,8 +11,7 @@ export interface QueueViewInput {
   readonly selected: number;
 }
 
-const HINTS = ["Ctrl+Z hide", "^Y/^V select", "^S send", "^] edit", "^_ drop"];
-const ASCII_HINTS = ["Ctrl+Z hide", "ctrl+y/v select", "ctrl+s send", "ctrl+] edit", "ctrl+_ drop"];
+const HINTS = ["ctrl+Z:hide", "ctrl+Y/V:select", "ctrl+S:send", "ctrl+]:edit", "ctrl+_:drop"];
 
 export function queueStatusLabel(count: number, visible: boolean, compact = false): string {
   if (count === 0 && visible) return "";
@@ -21,7 +20,7 @@ export function queueStatusLabel(count: number, visible: boolean, compact = fals
   const queued = count > 0 ? `${count}${units}` : "Queue";
   const state = `${queued}${visible ? "" : hidden}`;
   const action = visible ? "hide" : "show";
-  return compact ? `${state} Ctrl+Z` : `${state} . Ctrl+Z to ${action}`;
+  return compact ? `${state} ctrl+Z` : `${state} . ctrl+Z to ${action}`;
 }
 
 export function queueRowsWanted(count: number): number {
@@ -34,7 +33,7 @@ export function queueRows(input: QueueViewInput): readonly string[] {
   if (input.queued.length === 0 || granted < 2) return [];
 
   const width = Math.max(1, Math.floor(input.columns));
-  const hints = ink.unicode ? HINTS : ASCII_HINTS;
+  const hints = HINTS;
   const header = clipToWidth(
     ink.fg(
       "activity",

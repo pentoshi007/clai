@@ -1,4 +1,5 @@
 import type { PickerOption } from "./picker-filter.js";
+import { PICKER_CURRENT_SUFFIX } from "./picker-accents.js";
 import { wrapPagerLine } from "./pager-chrome.js";
 import { renderColumns } from "./text-width.js";
 
@@ -37,7 +38,7 @@ export function layoutPickerOptions(
     } else {
       const iconPrefix = option.icon ? `${option.icon} ` : "";
       const descriptionPad = " ".repeat(renderColumns(iconPrefix));
-      const label = `${iconPrefix}${option.label}${option.active ? " · current" : ""}`;
+      const label = `${iconPrefix}${option.label}${option.active ? PICKER_CURRENT_SUFFIX : ""}`;
       const wrap = (text: string, description: boolean): PickerLine[] =>
         text.replace(/\r\n?/g, "\n").split("\n").flatMap((line) => {
           const pad = description ? descriptionPad : "";

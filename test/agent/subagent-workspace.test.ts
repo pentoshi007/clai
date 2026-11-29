@@ -1,0 +1,141 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  integrateSubagentWorkspace,
+  prepareSubagentWorkspace,
+  removeSubagentWorkspace,
+  rewriteWorkspaceCommand,
+  sourcePath,
+  workspacePath,
+} from "../../src/agent/subagents/workspace.js";
+import type { SubagentWorkspace } from "../../src/agent/subagents/types.js";
+
+const hasGit = (() => {
+  try {
+    execFileSync("git", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+describe.skipIf(!hasGit)("subagent git workspaces", () => {
+  let root: string;
+  let repo: string;
+  let previousDataDir: string | undefined;
+  const created: SubagentWorkspace[] = [];
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "clai-workspace-")));
+    repo = join(root, "repo");
+    mkdirSync(join(repo, "node_modules", "dep"), { recursive: true });
+    previousDataDir = process.env.CLAI_DATA_DIR;
+    process.env.CLAI_DATA_DIR = join(root, "data");
+    git(root, "init", "-q", repo);
+    git(repo, "config", "user.email", "test@example.com");
+    git(repo, "config", "user.name", "Test");
+    git(repo, "config", "core.autocrlf", "false");
+    writeFileSync(join(repo, ".gitignore"), "node_modules/\n");
+    writeFileSync(join(repo, "a.txt"), "one\ntwo\nthree\nfour\nfive\n");
+    writeFileSync(join(repo, "b.txt"), "committed\n");
+    writeFileSync(join(repo, "node_modules", "dep", "index.js"), "module.exports = 1;\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "init");
+    writeFileSync(join(repo, "b.txt"), "uncommitted\n");
+    writeFileSync(join(repo, "c.txt"), "untracked\n");
+    git(repo, "add", "b.txt");
+  });
+
+  afterEach(async () => {
+    for (const workspace of created.splice(0)) await removeSubagentWorkspace(workspace);
+    if (previousDataDir === undefined) delete process.env.CLAI_DATA_DIR;
+    else process.env.CLAI_DATA_DIR = previousDataDir;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const prepare = async (id: string): Promise<SubagentWorkspace> => {
+    const workspace = await prepareSubagentWorkspace({ id, cwd: repo });
+    created.push(workspace);
+    return workspace;
+  };
+
+  it("snapshots the working tree, links dependencies, and leaves the user's index untouched", async () => {
+    const stagedBefore = git(repo, "diff", "--cached", "--name-only");
+    const workspace = await prepare("snapshot-1");
+    expect(workspace.isolation).toBe("worktree");
+    expect(workspace.checkout.startsWith(join(root, "data"))).toBe(true);
+    expect(readFileSync(join(workspace.checkout, "b.txt"), "utf8")).toBe("uncommitted\n");
+    expect(readFileSync(join(workspace.checkout, "c.txt"), "utf8")).toBe("untracked\n");
+    expect(lstatSync(join(workspace.checkout, "node_modules")).isSymbolicLink()).toBe(true);
+    expect(workspace.linked).toEqual(["node_modules"]);
+    expect(git(repo, "diff", "--cached", "--name-only")).toBe(stagedBefore);
+    expect(git(repo, "status", "--porcelain")).toContain("?? c.txt");
+  });
+
+  it("maps main-tree paths and commands into the checkout", async () => {
+    const workspace = await prepare("mapping-1");
+    expect(workspacePath(workspace, join(repo, "src/x.ts"))).toBe(join(workspace.checkout, "src/x.ts"));
+    expect(workspacePath(workspace, "src/x.ts")).toBe(join(workspace.checkout, "src/x.ts"));
+    expect(sourcePath(workspace, join(workspace.checkout, "a.txt"))).toBe(join(repo, "a.txt"));
+    expect(sourcePath(workspace, join(root, "elsewhere"))).toBeUndefined();
+    expect(rewriteWorkspaceCommand(workspace, `cd ${repo} && cat "${repo}/a.txt" ${repo}-other`))
+      .toBe(`cd ${workspace.checkout} && cat "${workspace.checkout}/a.txt" ${repo}-other`);
+  });
+
+  it("merges non-overlapping edits, additions and deletions into the main tree", async () => {
+    const workspace = await prepare("merge-1");
+    writeFileSync(join(workspace.checkout, "a.txt"), "ONE\ntwo\nthree\nfour\nfive\n");
+    writeFileSync(join(workspace.checkout, "d.txt"), "added by child\n");
+    rmSync(join(workspace.checkout, "c.txt"));
+    writeFileSync(join(repo, "a.txt"), "one\ntwo\nthree\nfour\nFIVE\n");
+    const result = await integrateSubagentWorkspace(workspace, { label: "subagent:test" });
+    expect(result.status).toBe("applied");
+    expect(result.files.map((file) => `${file.change}:${file.path}`).sort()).toEqual(["added:d.txt", "deleted:c.txt", "modified:a.txt"]);
+    expect(result.patch).toContain("+ONE");
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("ONE\ntwo\nthree\nfour\nFIVE\n");
+    expect(readFileSync(join(repo, "d.txt"), "utf8")).toBe("added by child\n");
+    expect(existsSync(join(repo, "c.txt"))).toBe(false);
+    expect(existsSync(join(repo, "node_modules", "dep", "index.js"))).toBe(true);
+  });
+
+  it("holds conflicting edits without touching the main tree, then writes markers on forced apply", async () => {
+    const workspace = await prepare("conflict-1");
+    writeFileSync(join(workspace.checkout, "a.txt"), "one\nchild\nthree\nfour\nfive\n");
+    writeFileSync(join(repo, "a.txt"), "one\nmain\nthree\nfour\nfive\n");
+    const held = await integrateSubagentWorkspace(workspace, { label: "subagent:test" });
+    expect(held.status).toBe("conflict");
+    expect(held.conflicts).toEqual(["a.txt"]);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\nmain\nthree\nfour\nfive\n");
+    const forced = await integrateSubagentWorkspace(workspace, { label: "subagent:test", force: true });
+    expect(forced.status).toBe("applied");
+    expect(forced.markers).toEqual(["a.txt"]);
+    const merged = readFileSync(join(repo, "a.txt"), "utf8");
+    expect(merged).toContain("<<<<<<< main");
+    expect(merged).toContain(">>>>>>> subagent:test");
+  });
+
+  it("reports held or empty changes and removes the checkout and its registration", async () => {
+    const workspace = await prepare("hold-1");
+    expect((await integrateSubagentWorkspace(workspace, { label: "x", hold: true })).status).toBe("none");
+    writeFileSync(join(workspace.checkout, "e.txt"), "pending\n");
+    expect((await integrateSubagentWorkspace(workspace, { label: "x", hold: true })).status).toBe("held");
+    expect(existsSync(join(repo, "e.txt"))).toBe(false);
+    await removeSubagentWorkspace(workspace);
+    expect(existsSync(workspace.checkout)).toBe(false);
+    expect(git(repo, "worktree", "list")).not.toContain(workspace.checkout);
+    expect(existsSync(join(repo, "node_modules", "dep", "index.js"))).toBe(true);
+  });
+
+  it("works in place outside git repositories", async () => {
+    const plain = join(root, "plain");
+    mkdirSync(plain);
+    const workspace = await prepareSubagentWorkspace({ id: "plain-1", cwd: plain });
+    expect(workspace).toMatchObject({ isolation: "shared", source: plain, checkout: plain, cwd: plain });
+    expect((await integrateSubagentWorkspace(workspace, { label: "x" })).status).toBe("direct");
+  });
+});

@@ -104,7 +104,7 @@ describe("classic multiline text editor panel", () => {
     state = type("line two", state);
     const { frame, rows } = render(state);
     expect(frame.counter).toBe("ln 2/2 · col 9");
-    expect(frame.hints?.[0]).toBe("^S add server");
+    expect(frame.hints?.[0]).toBe("ctrl+S add server");
     expect(frame.hints).toContain("arrows move");
     expect(rows.join("\n")).toContain("line one");
     expect(rows.join("\n")).toContain("line two");

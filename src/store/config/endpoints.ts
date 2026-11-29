@@ -70,6 +70,7 @@ export interface ClaiConfig {
   defaultMode: Mode;
   providerModels: Partial<Record<ProviderId, string>>;
   subagentModels?: SubagentModelConfig | undefined;
+  subagentStrategy?: "auto" | "peer" | "tiered" | undefined;
   allowAlwaysTools: string[];
   pentestAuthorized: boolean;
   sandboxRoots: string[];

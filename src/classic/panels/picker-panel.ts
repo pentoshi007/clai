@@ -13,6 +13,7 @@ import {
   type PickerLine,
 } from "../../ui-core/rendering/picker-layout.js";
 import { pickerToneColor } from "../../ui-core/rendering/picker-style.js";
+import { hasUltraEffect, splitCurrentMarker, ultraGlow } from "../../ui-core/rendering/picker-accents.js";
 import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-frame.js";
 import { handled, unhandled, type PanelKeyResult } from "./panel-effect.js";
 
@@ -167,9 +168,16 @@ function pickerLine(
     ? option.description
     : "";
   const head = text.slice(0, text.length - tail.length);
-  const paintedIcon = icon ? ink.hex(pickerToneColor(option?.tone, ink.theme), icon) : "";
+  const ultra = offset === 0 && hasUltraEffect(option);
+  const parts = offset === 0 ? splitCurrentMarker(head, option) : { label: head, current: "", rest: "" };
+  const paintedIcon = icon ? ink.hex(ultra ? ink.theme.aqua : pickerToneColor(option?.tone, ink.theme), icon) : "";
+  const paintedLabel = ultra
+    ? ultraGlow(parts.label, ink.theme).map((segment) => ink.bold(ink.hex(segment.fg, segment.text))).join("")
+    : ink.fg("foreground", parts.label);
+  const paintedCurrent = parts.current ? ink.fg("current", parts.current) : "";
+  const paintedRest = parts.rest ? ink.fg("foreground", parts.rest) : "";
   const paintedTail = tail ? ink.fg("muted", tail) : "";
-  return `${marker}${paintedIcon}${ink.fg("foreground", head)}${paintedTail}`;
+  return `${marker}${paintedIcon}${paintedLabel}${paintedCurrent}${paintedRest}${paintedTail}`;
 }
 
 export function pickerView(input: PickerViewInput): PickerView {

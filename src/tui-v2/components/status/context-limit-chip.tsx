@@ -10,6 +10,7 @@ import type { SessionController } from "../../../app/controllers/session-control
 import type { ContextUsageSnapshot } from "../../../llm/token-usage.js";
 import { parseContextLimitInput } from "../../../ui-core/rendering/context-limit.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { bgColor } from "../../rendering/terminal-color.js";
 
 export function ContextLimitChip(props: {
   chip: string;
@@ -92,7 +93,7 @@ export function ContextLimitChip(props: {
   if (editing) {
     return (
       <box style={{ flexDirection: "row", alignItems: "center", flexShrink: 0 }}>
-        <text content="limit " style={{ fg: theme.muted }} />
+        <text content="ctx limit " style={{ fg: theme.muted }} />
         <input
           ref={(input: InputRenderable | null) => {
             inputRef.current = input;
@@ -128,7 +129,7 @@ export function ContextLimitChip(props: {
   }
 
   const shown = hovered || clickExpanded;
-  const label = shown ? "edit limit" : chip;
+  const label = shown ? "set ctx limit" : chip;
   return (
     <box
       onMouseDown={(event) => {
@@ -147,7 +148,7 @@ export function ContextLimitChip(props: {
       style={{
         flexDirection: "row",
         flexShrink: 0,
-        backgroundColor: shown ? theme.selection : theme.background,
+        backgroundColor: bgColor(shown ? theme.selection : theme.background),
         paddingLeft: 0,
         paddingRight: 0,
       }}

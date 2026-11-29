@@ -115,7 +115,7 @@ describe("feed world remapping (03-RENDER-MODEL §10)", () => {
     harness = createHarness();
     act("transcript.scroll-up");
     const messages = harness.toastTexts().join(" ");
-    expect(messages).toContain("Ctrl+R");
+    expect(messages).toContain("ctrl+R");
   });
 
   it("emits the scrollback hint only once", () => {
@@ -126,14 +126,14 @@ describe("feed world remapping (03-RENDER-MODEL §10)", () => {
     act("transcript.page-down");
     const hints = harness
       .toastTexts()
-      .filter((text) => text.includes("Ctrl+R"));
+      .filter((text) => text.includes("ctrl+R"));
     expect(hints).toHaveLength(1);
   });
 
   it("points transcript.top at search and history instead of scrolling", () => {
     harness = createHarness();
     act("transcript.top");
-    expect(harness.toastTexts().join(" ")).toContain("Ctrl+D");
+    expect(harness.toastTexts().join(" ")).toContain("ctrl+D");
   });
 
   it("treats transcript.bottom as a no-op because classic follows the tail", () => {
@@ -162,7 +162,7 @@ describe("feed world remapping (03-RENDER-MODEL §10)", () => {
     expect(harness.services.focus.activeContext()).toBe("composer");
   });
 
-  it("opens transcript find with Ctrl+R from every focus region", () => {
+  it("opens transcript find with ctrl+R from every focus region", () => {
     for (const region of ["composer", "transcript", "plan"] as const) {
       harness?.dispose();
       harness = createHarness();
@@ -379,7 +379,7 @@ describe("feed world remapping (03-RENDER-MODEL §10)", () => {
     await vi.waitFor(() =>
       expect(harness!.wiring.getSnapshot().liveOffset).toBeGreaterThan(0),
     );
-    expect(harness.toastTexts().join(" ")).not.toContain("Ctrl+R");
+    expect(harness.toastTexts().join(" ")).not.toContain("ctrl+R");
     harness.wiring.scrollFeed(-Number.MAX_SAFE_INTEGER);
     await vi.waitFor(() =>
       expect(harness!.wiring.getSnapshot().liveOffset).toBe(0),

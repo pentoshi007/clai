@@ -4,11 +4,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useKeyboard } from "@opentui/react";
 import { TextAttributes, type InputRenderable, type KeyEvent } from "@opentui/core";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
-import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import { chordFromKeyEvent } from "../../input/chord-from-opentui-key.js";
 import type { KeysEditorRequest } from "../../../ui-core/controllers/overlay-controller.js";
 import { MAX_PROVIDER_KEYS } from "../../../llm/key-rotation.js";
 import { buildKeysPickerAnswer, buildKeysSaveRows, keysAddAtCapacity } from "./keys-modal-pick.js";
+import { bgColor } from "../../rendering/terminal-color.js";
 
 export interface KeysModalProps {
   readonly services: AppServices;
@@ -265,7 +266,7 @@ export function KeysModal(props: KeysModalProps): ReactNode {
   const showActiveToggle = existingCount > 1;
   const pickerInstruction = itemLabel === "model" ? "choose models from the catalogue" : `sign in to add an ${itemLabel}`;
   const pickerAddLabel = itemLabel === "model" ? "add from models" : `add ${itemLabel}`;
-  const pickerShortcuts = `↑↓:select  ·  enter / ^a:${pickerAddLabel}  ·  space:active  ·  d:disable  ·  ^x:remove`;
+  const pickerShortcuts = `↑↓:select  ·  enter / ctrl+A:${pickerAddLabel}  ·  space:active  ·  d:disable  ·  ctrl+X:remove`;
 
   return (
     <box
@@ -285,7 +286,7 @@ export function KeysModal(props: KeysModalProps): ReactNode {
       <box style={{ flexDirection: "row", width: "100%" }}>
         <text
           style={{
-            fg: theme.background,
+            fg: colorHex(theme.background),
             bg: ACCENT,
             attributes: TextAttributes.BOLD,
           }}
@@ -365,9 +366,9 @@ export function KeysModal(props: KeysModalProps): ReactNode {
                   updateRowText(row.id, el?.plainText ?? "");
                   setFocusIdx(index);
                 }}
-                backgroundColor={theme.background}
+                backgroundColor={bgColor(theme.background)}
                 textColor={row.disabled ? theme.muted : theme.foreground}
-                focusedBackgroundColor={theme.background}
+                focusedBackgroundColor={bgColor(theme.background)}
                 focusedTextColor={row.disabled ? theme.muted : theme.foreground}
                 cursorColor={ACCENT}
                 style={{ flexGrow: 1, minWidth: 20 }}
@@ -377,7 +378,7 @@ export function KeysModal(props: KeysModalProps): ReactNode {
               <text
                 content=" ↻ "
                 style={{
-                  fg: theme.background,
+                  fg: colorHex(theme.background),
                   bg: ACCENT,
                   attributes: TextAttributes.BOLD,
                   flexShrink: 0,
@@ -404,7 +405,7 @@ export function KeysModal(props: KeysModalProps): ReactNode {
         <text
           content={request.addViaPicker ? ` + ${pickerAddLabel} ` : " + add "}
           style={{
-            fg: theme.background,
+            fg: colorHex(theme.background),
             bg: ACCENT,
             attributes: TextAttributes.BOLD,
           }}
@@ -414,7 +415,7 @@ export function KeysModal(props: KeysModalProps): ReactNode {
         <text
           content=" Save "
           style={{
-            fg: theme.background,
+            fg: colorHex(theme.background),
             bg: theme.success,
             attributes: TextAttributes.BOLD,
           }}
@@ -439,7 +440,7 @@ export function KeysModal(props: KeysModalProps): ReactNode {
       </box>
 
       <text
-        content={`${request.addViaPicker ? pickerShortcuts : "enter:save  ·  ^a / +:add"}  ·  ^enter:save${request.refreshable ? "  ·  r / ↻:refresh" : ""}${showActiveToggle ? "  ·  ★:set active" : ""}  ·  ^d / ○:disable  ·  ^r:reset all  ·  esc:cancel${typedCount ? `  ·  ${typedCount} new/edited` : ""}`}
+        content={`${request.addViaPicker ? pickerShortcuts : "enter:save  ·  ctrl+A / +:add"}  ·  ctrl+enter:save${request.refreshable ? "  ·  r / ↻:refresh" : ""}${showActiveToggle ? "  ·  ★:set active" : ""}  ·  ctrl+D / ○:disable  ·  ctrl+R:reset all  ·  esc:cancel${typedCount ? `  ·  ${typedCount} new/edited` : ""}`}
         style={{ fg: theme.muted, attributes: TextAttributes.DIM }}
       />
     </box>

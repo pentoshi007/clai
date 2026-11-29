@@ -90,10 +90,10 @@ function editor(): TextareaRenderable {
 
 try {
   await waitFor(`END_${total - 1}`);
-  assert.equal(services.focus.activeContext(), "composer", "Ctrl+R starts from the composer");
+  assert.equal(services.focus.activeContext(), "composer", "ctrl+R starts from the composer");
 
   await send("\x12");
-  await waitFor("^R find");
+  await waitFor("ctrl+R find");
   assert.equal(services.focus.activeContext(), "transcript-search");
   await settle(() => setup.mockInput.typeText("needle"));
   let frame = await waitFor("5/5");
@@ -112,7 +112,7 @@ try {
 
   await send("\x12");
   frame = await waitFor("2/5");
-  assert.ok(frame.includes("prompt thirty"), "Ctrl+R reveals matches in prompts outside the mounted window");
+  assert.ok(frame.includes("prompt thirty"), "ctrl+R reveals matches in prompts outside the mounted window");
   assertActive("prompt thirty");
 
   await send("\x1b[A");
@@ -129,7 +129,7 @@ try {
 
   await send("\r");
   frame = await waitFor(" find ");
-  assert.ok(!frame.includes("^R find"), "Enter leaves the editor");
+  assert.ok(!frame.includes("ctrl+R find"), "Enter leaves the editor");
   assert.equal(services.focus.activeContext(), "transcript");
 
   await send("n");
@@ -147,7 +147,7 @@ try {
   await send("\x11");
 
   await send("\x12");
-  await waitFor("^R find");
+  await waitFor("ctrl+R find");
   await send("\x1b");
   frame = await settle();
   assert.ok(!frame.includes(" find "), "Escape closes and clears the search");

@@ -15,6 +15,7 @@ import { TextEditorModal } from "../modal/text-editor-modal.js";
 import { QuestionModal } from "../modal/question-modal.js";
 import { Pager } from "../pager/pager.js";
 import { JobsPanel } from "../jobs/jobs-panel.js";
+import { bgColor } from "../../rendering/terminal-color.js";
 
 export interface OverlayHostProps {
   readonly services: AppServices;
@@ -123,7 +124,7 @@ function OverlayHostImpl(props: OverlayHostProps): ReactNode {
         width,
         height,
         zIndex: 100,
-        backgroundColor: theme.background,
+        backgroundColor: bgColor(theme.background),
         alignItems: "center",
         justifyContent: "center",
       }}

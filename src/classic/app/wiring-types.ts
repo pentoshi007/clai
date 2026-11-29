@@ -108,6 +108,7 @@ export interface WiringHost {
   composerPointerView: ComposerPointerView | undefined;
   composerPointerGeometry: ComposerPointerGeometry | undefined;
   jumpToLatestHitRegion: { readonly left: number; readonly top: number; readonly width: number } | undefined;
+  stickyPromptHitRegion: { readonly left: number; readonly top: number; readonly width: number; readonly blockKey: string } | undefined;
   branchRefreshTimer: ReturnType<typeof setInterval> | undefined;
   branchRefreshRequest: number;
   lastPaintAt: number;

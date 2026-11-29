@@ -30,7 +30,7 @@ describe("jump-to-latest chrome", () => {
     const text = stripAnsi(composerDirectoryView({ ...base, columns: 120, showJumpToLatest: true }).line);
     expect(text.indexOf("Tasks active")).toBeLessThan(text.indexOf("2 queued"));
     expect(text.indexOf("2 queued")).toBeLessThan(text.indexOf("Jump to latest"));
-    expect(text).toContain("Ctrl+Z");
+    expect(text).toContain("ctrl+Z");
   });
 
   it("keeps ASCII and narrow labels portable", () => {

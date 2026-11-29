@@ -125,7 +125,7 @@ describe("large paste", () => {
   it("shows a single bounded chip token in the draft", () => {
     const { composer } = controller();
     composer.paste(BIG);
-    expect(composer.text).toBe("[500 lines pasted #1 · Ctrl+E]");
+    expect(composer.text).toBe("[500 lines pasted #1 · ctrl+E]");
     expect(layoutEditor(composer.getSnapshot().state, 40).rows).toHaveLength(1);
     expect(composer.getSnapshot().pastes).toHaveLength(1);
   });
@@ -166,7 +166,7 @@ describe("large paste", () => {
     composer.paste(BIG);
     composer.insertText(" ");
     composer.paste(BIG);
-    expect(composer.text).toBe("[500 lines pasted #1 · Ctrl+E] [500 lines pasted #2 · Ctrl+E]");
+    expect(composer.text).toBe("[500 lines pasted #1 · ctrl+E] [500 lines pasted #2 · ctrl+E]");
     expect(composer.getSnapshot().pastes).toHaveLength(2);
     expect(composer.expand(composer.text)).toBe(`${BIG} ${BIG}`);
   });
@@ -185,7 +185,7 @@ describe("large paste", () => {
     composer.paste(BIG);
     composer.handleAction("editor.cut-draft");
     await vi.waitFor(() =>
-      expect(onToast).toHaveBeenCalledWith("Draft cut to clipboard · ^X"),
+      expect(onToast).toHaveBeenCalledWith("Draft cut to clipboard · ctrl+X"),
     );
     expect(board.written).toEqual([BIG]);
     expect(composer.text).toBe("");
@@ -217,7 +217,7 @@ describe("large paste", () => {
     composer.insertText("abc");
     expect(composer.handleAction("editor.clear")).toBe(true);
     expect(composer.text).toBe("");
-    expect(onToast).toHaveBeenCalledWith("Draft cleared · ^Q");
+    expect(onToast).toHaveBeenCalledWith("Draft cleared · ctrl+Q");
   });
 });
 
@@ -317,7 +317,7 @@ describe("classic attachment paste", () => {
 
 describe("composer frame under a paste", () => {
   it("asks for one row for a placeholder and many for raw text", () => {
-    expect(composerTextRowsWanted({ columns: 80, text: "[500 lines pasted #1 · Ctrl+E]" })).toBe(1);
+    expect(composerTextRowsWanted({ columns: 80, text: "[500 lines pasted #1 · ctrl+E]" })).toBe(1);
     expect(composerTextRowsWanted({ columns: 80, text: BIG })).toBe(500);
   });
 
@@ -334,7 +334,7 @@ describe("composer frame under a paste", () => {
     expect(frame.textRows).toBe(2);
     expect(frame.showDirectory).toBe(true);
     expect(frame.width).toBe(80);
-    expect(frame.textWidth).toBe(75);
+    expect(frame.textWidth).toBe(74);
   });
 
   it("locks the caret and the placeholder while input is suspended", () => {

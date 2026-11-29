@@ -3,6 +3,7 @@ import type { SubagentEvent, SubagentRun, SubagentStatus } from "../../agent/sub
 import { redactSecrets } from "../../llm/provider.js";
 import { parseFsReadSections } from "../../tools/fs/read-sections.js";
 import { subagentDurationLabel } from "./duration.js";
+import { displayScope } from "../../agent/subagents/scope.js";
 import { clipToColumns, wrapPagerLine } from "./pager-chrome.js";
 import { renderMarkdownLines } from "./render-markdown-lines.js";
 import { sanitizeDisplayText } from "./sanitize-display.js";
@@ -50,6 +51,8 @@ export interface SubagentFeed {
   readonly cwd: string;
   readonly id: string;
   readonly recovery: string | undefined;
+  readonly mode?: string | undefined;
+  readonly integration?: string | undefined;
   readonly prompt: string;
   readonly context: string | undefined;
   readonly entries: readonly SubagentFeedEntry[];
@@ -202,7 +205,7 @@ function settledReads(reads: readonly SubagentReadTarget[] | undefined, result: 
 }
 
 function standaloneTool(result: ToolResult): SubagentFeedTool {
-  const label = result.reads ? "Explored" : result.status === "ok" ? "Read-only tool" : "Tool";
+  const label = result.reads ? "Explored" : "Tool";
   return { kind: "tool", label, input: "", reads: result.reads, status: result.status, preview: result.preview, lines: result.lines };
 }
 
@@ -253,16 +256,41 @@ export function subagentFeedEntries(run: SubagentRun, events: readonly SubagentE
   return entries;
 }
 
+const INTEGRATION_LABEL: Readonly<Record<NonNullable<SubagentRun["integration"]>["status"], string>> = {
+  applied: "merged into the main workspace",
+  held: "changes held · /subagents apply|discard",
+  conflict: "conflicts with the main workspace · /subagents apply|discard",
+  discarded: "changes discarded",
+  none: "no file changes",
+  direct: "edited the main workspace in place",
+  failed: "integration failed",
+};
+
+function integrationLabel(run: SubagentRun): string | undefined {
+  const integration = run.integration;
+  if (!integration) {
+    return run.mode === "implement" && run.workspace?.isolation === "worktree" && run.status !== "running" && run.status !== "stopping"
+      ? INTEGRATION_LABEL.held : undefined;
+  }
+  const files = integration.files.length ? ` · ${integration.files.length} file${integration.files.length === 1 ? "" : "s"}` : "";
+  const conflicts = integration.conflicts?.length ? ` · conflicts: ${integration.conflicts.join(", ")}` : "";
+  const markers = integration.markers?.length ? ` · markers in ${integration.markers.join(", ")}` : "";
+  return `${INTEGRATION_LABEL[integration.status]}${files}${conflicts}${markers}`;
+}
+
 export function buildSubagentFeed(run: SubagentRun, entries: readonly SubagentFeedEntry[], now = Date.now()): SubagentFeed {
   const duration = subagentDurationLabel(run, now);
+  const isolated = run.workspace?.isolation === "worktree";
   return {
     title: run.title,
     status: run.status,
     summary: `${run.status} · attempt ${run.attempt} · ${run.activeProvider ?? run.provider}/${run.activeModel ?? run.model}`,
     duration: duration ? `${duration[0]!.toUpperCase()}${duration.slice(1)}` : "",
-    cwd: run.cwd,
+    cwd: isolated ? `${run.workspace!.checkout} (isolated worktree of ${run.workspace!.source})` : run.cwd,
     id: run.id,
     recovery: run.recovery ? RECOVERY_LABEL[run.recovery] : undefined,
+    mode: run.mode === "implement" ? `implement · scope ${displayScope(run.scope ?? [], run.workspace?.source ?? run.cwd).join(", ")}` : undefined,
+    integration: integrationLabel(run),
     prompt: run.prompt,
     context: run.context || undefined,
     entries,
@@ -320,6 +348,8 @@ function subagentFeedLines(feed: SubagentFeed): SubagentFeedLine[] {
     [{ text: feed.status, fg: tone, bold: true }, { text: feed.summary.slice(feed.status.length), fg: "muted" }],
     ...(feed.duration ? [[{ text: feed.duration, fg: "muted" as const }]] : []),
     field("Workspace: ", feed.cwd),
+    ...(feed.mode ? [field("Mode: ", feed.mode)] : []),
+    ...(feed.integration ? [field("Integration: ", feed.integration)] : []),
     field("Agent: ", feed.id),
     ...(feed.recovery ? [field("Recovery: ", feed.recovery)] : []),
     [],
@@ -446,6 +476,8 @@ export function renderSubagentFeed(feed: SubagentFeed, appearance: SubagentFeedA
     ...(feed.duration ? [{ text: ` · ${feed.duration.toLowerCase()}`, fg: "muted" as const }] : []),
   ]);
   out.row([{ text: "  Workspace ", fg: "hint" }, { text: feed.cwd, fg: "muted" }]);
+  if (feed.mode) out.row([{ text: "  Mode ", fg: "hint" }, { text: feed.mode, fg: "muted" }]);
+  if (feed.integration) out.row([{ text: "  Integration ", fg: "hint" }, { text: feed.integration, fg: /held|conflict|failed/.test(feed.integration) ? "activity" : "muted" }]);
   if (feed.recovery) out.row([{ text: "  Recovery ", fg: "hint" }, { text: feed.recovery, fg: "muted" }]);
   out.gap();
   out.wrapped(feed.prompt, { text: "› ", fg: "userBorder" }, "foreground");

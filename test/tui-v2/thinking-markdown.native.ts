@@ -158,7 +158,7 @@ try {
   assertStyle("ROW_00", TextAttributes.BOLD);
   await render({ expanded: false });
   assert.ok(!setup.captureCharFrame().includes("ROW_00"));
-  assert.ok(setup.captureCharFrame().includes("click or Ctrl+T to view"));
+  assert.ok(setup.captureCharFrame().includes("click or ctrl+T to view"));
   await render({ expanded: true });
   assertStyle("ROW_00", TextAttributes.BOLD);
 } finally {

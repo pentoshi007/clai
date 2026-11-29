@@ -59,7 +59,7 @@ export function tasksToggleLabel(
   density: StatusDensity | boolean = "lg",
 ): string {
   const d: StatusDensity = typeof density === "boolean" ? (density ? "sm" : "lg") : density;
-  if (d === "xs") return "^H";
+  if (d === "xs") return "ctrl+H";
   return "Tasks";
 }
 

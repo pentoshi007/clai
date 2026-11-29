@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { useKeyboard } from "@opentui/react";
 import { TextAttributes } from "@opentui/core";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
-import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import { chordFromKeyEvent } from "../../input/chord-from-opentui-key.js";
 import type { ConfirmRequest } from "../../../ui-core/controllers/overlay-controller.js";
 import { confirmationPreview } from "../../../ui-core/rendering/confirmation-preview.js";
@@ -79,7 +79,7 @@ export function ConfirmModal(props: ConfirmModalProps): ReactNode {
           ? theme.queued
           : theme.cyan;
 
-  const reviewHint = request.review ? "  ·  ctrl+o view operation" : "";
+  const reviewHint = request.review ? "  ·  ctrl+O view operation" : "";
   const hint =
     request.kind === "reset"
       ? "r confirm  ·  esc cancel"
@@ -98,9 +98,9 @@ export function ConfirmModal(props: ConfirmModalProps): ReactNode {
     ? "r confirm · esc cancel"
     : request.kind === "plan"
       ? "i/d/s/p · esc dismiss"
-      : `y/n${request.viewPath ? " · v file" : ""}${request.review ? " · ^O full" : ""} · esc deny`;
+      : `y/n${request.viewPath ? " · v file" : ""}${request.review ? " · ctrl+O full" : ""} · esc deny`;
   const keys = request.kind === "reset" ? "r" : request.kind === "plan" ? "i/d/s/p"
-    : `y/n${request.viewPath ? "/v" : ""}${request.review ? "/^O" : ""}`;
+    : `y/n${request.viewPath ? "/v" : ""}${request.review ? "/ctrl+O" : ""}`;
   const actionHint = fitOneLine([hint, compactHint, `${keys} · esc`], Math.max(1, contentWidth - 2));
 
   return (
@@ -126,7 +126,7 @@ export function ConfirmModal(props: ConfirmModalProps): ReactNode {
         <text
           wrapMode="none"
           style={{
-            fg: theme.background,
+            fg: colorHex(theme.background),
             bg: accent,
             attributes: TextAttributes.BOLD,
             height: 1,

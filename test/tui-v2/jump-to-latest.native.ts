@@ -42,20 +42,23 @@ for (const width of [40, 52, 68, 80, 120]) {
   const button = () => setup.renderer.root.findDescendantById("jump-to-latest");
   const assertNavigation = () => {
     const target = button()!;
-    assert.ok(target.x >= 0 && target.x + target.width <= width, setup.captureCharFrame());
-    const row = setup.captureCharFrame().split("\n")[target.y]!;
-    assert.match(row, /AGENT/, "metadata does not displace the mode badge");
-    assert.match(row, /\b0(?:\/\d[\d,.]*[km]?)?\s*$/, "metadata does not displace the numeric context chip");
-    assert.doesNotMatch(row, /\bctx\b/);
-    if (width >= 80) {
-      assert.match(row.slice(0, target.x), /2(?: queued|q)/, "the jump control follows the queue hint");
-    }
+    const frame = setup.captureCharFrame();
+    assert.ok(target.x >= 0 && target.x + target.width <= width, frame);
+    const rows = frame.split("\n");
+    const composerTop = rows.findIndex((row) => row.includes("┏"));
+    assert.ok(composerTop > 0, frame);
+    assert.ok(target.y < composerTop, `the jump control floats above the composer: ${JSON.stringify({ y: target.y, composerTop })}`);
+    const leftGap = target.x;
+    const rightGap = width - target.x - target.width;
+    assert.ok(Math.abs(leftGap - rightGap) <= 1, `the jump control is centered over the transcript: ${JSON.stringify({ width, leftGap, rightGap })}`);
+    const status = rows.findLast((row) => row.includes("AGENT")) ?? "";
+    assert.match(status, /AGENT/, "the status line keeps the mode badge");
+    assert.doesNotMatch(status, /\[↓ (?:Latest|Jump to latest)\]/, "the status line no longer hosts the jump control");
     return target;
   };
   try {
     await settle();
     await act(async () => { await setup.waitForFrame(frame => frame.includes("END_239")); });
-    await act(async () => { await setup.waitFor(() => setup.renderer.root.findDescendantById("status-git-branch") !== undefined); });
     assert.equal(button(), undefined, "the latest view has no jump button");
     await settle(() => transcriptScrollPort.scrollToTop());
     await act(async () => { await setup.waitFor(() => button() !== undefined); });

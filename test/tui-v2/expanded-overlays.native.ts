@@ -115,7 +115,7 @@ try {
       assert.equal(overlay.kind, "picker");
       if (overlay.kind === "picker") {
         assertPickerTitle(overlay.request.title, size.width - 2);
-        assert.deepEqual(overlay.request.options.map((option) => option.value), ["on", "off", "models"]);
+        assert.deepEqual(overlay.request.options.map((option) => option.value), ["on", "off", "models", "strategy"]);
       }
       const border = picker.split("\n").findIndex((row) => row.includes("╭"));
       assert.equal(border, size.marginY, picker);
@@ -177,14 +177,14 @@ try {
   await settle(() => services.overlay.openPager("Searchable", "alpha line\nbeta line\ngamma line", undefined, undefined, "plain"));
   assert.equal(services.focus.activeContext(), "pager");
   const searchBarFrame = await settle(() => setup.mockInput.pressKey("r", { ctrl: true }));
-  assert.match(searchBarFrame, /\^R/, "ctrl+r must open the pager search bar while the pager overlay is active");
+  assert.match(searchBarFrame, /ctrl\+R/, "ctrl+r must open the pager search bar while the pager overlay is active");
   assert.equal(services.focus.activeContext(), "pager", "transcript search must not steal ctrl+r from the pager");
   for (const char of "beta") await settle(() => setup.mockInput.pressKey(char), 5);
   const afterSubmit = await settle(() => setup.mockInput.pressEnter());
-  assert.doesNotMatch(afterSubmit, / \^R /, "submitting the query closes the pager search bar");
+  assert.doesNotMatch(afterSubmit, / ctrl\+R /, "submitting the query closes the pager search bar");
   await settle(() => setup.mockInput.pressKey("r", { ctrl: true }));
   const afterEscape = await settle(() => setup.mockInput.pressEscape());
-  assert.doesNotMatch(afterEscape, / \^R /, "escape closes the pager search bar");
+  assert.doesNotMatch(afterEscape, / ctrl\+R /, "escape closes the pager search bar");
   await settle(() => setup.mockInput.pressEscape());
   assert.equal(services.overlay.getState().kind, "none");
   for (const title of ["History", "Models · openai · live", "Providers", "Reasoning effort"]) {
@@ -292,7 +292,7 @@ try {
     review: { title: "Review operation", body: "sudo complete command --with-args" },
   });
   const secretPromptFrame = await settle();
-  assert.match(secretPromptFrame, /ctrl\+o view operation/, "secret prompt must advertise the review shortcut");
+  assert.match(secretPromptFrame, /ctrl\+O view operation/, "secret prompt must advertise the review shortcut");
   await settle(() => setup.mockInput.pressKey("v"));
   await settle(() => setup.mockInput.pressKey("a"));
   await settle(() => setup.mockInput.pressKey("u"));
@@ -314,7 +314,7 @@ try {
     review: { title: "Review operation", body: "complete command confirmation" },
   });
   const confirmPromptFrame = await settle();
-  assert.match(confirmPromptFrame, /ctrl\+o view operation/, "confirm prompt must advertise the review shortcut");
+  assert.match(confirmPromptFrame, /ctrl\+O view operation/, "confirm prompt must advertise the review shortcut");
   const confirmReviewFrame = await settle(() => setup.mockInput.pressKey("o", { ctrl: true }));
   assert.equal(services.overlay.getState().kind, "pager");
   assert.match(confirmReviewFrame, /complete command confirmation/);

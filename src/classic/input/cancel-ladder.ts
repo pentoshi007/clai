@@ -65,7 +65,7 @@ export class CancelLadder {
     );
     this.deps.notify({
       level: active ? "warn" : "info",
-      text: active ? "Cancelling work · Ctrl+C again to exit" : "Ctrl+C again to exit",
+      text: active ? "Cancelling work · ctrl+C again to exit" : "ctrl+C again to exit",
       key: "interrupt",
       durationMs: 2200,
     });

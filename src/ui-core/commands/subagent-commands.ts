@@ -1,12 +1,15 @@
 import type { CommandInvocation } from "../../app/commands/command.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
-import { getSubagentModelChain } from "../../store/config.js";
+import { getConfig, getSubagentModelChain, updateConfig } from "../../store/config.js";
+import { resolveSubagentStrategy, subagentStrategySetting, type SubagentStrategySetting } from "../../agent/subagents/strategy.js";
 import { openSubagentModelEditor } from "./subagent-models-editor.js";
 import type { PickerOption, PickerOptionTone } from "../rendering/picker-filter.js";
 import {
   createSubagentPagerSource,
   formatSubagentRun,
   isLiveSubagentRun,
+  subagentAwaitsIntegration,
+  subagentRunTags,
   watchSubagents,
 } from "../rendering/subagent-source.js";
 import { subagentDurationLabel } from "../rendering/duration.js";
@@ -23,14 +26,59 @@ export const SUBAGENT_STATUS_ICON: Record<string, { icon: string; tone: PickerOp
 type OrchestrationManager = AppServices["session"]["subagents"];
 
 const ORCHESTRATION_EFFECT = {
-  on: "the main agent may delegate independent read-only research; /subagents inspects live output",
+  on: "the main agent may delegate independent research and isolated implementation work; /subagents inspects live output",
   off: "subagent tools are disabled; active children stop and new starts or restarts are blocked",
 } as const;
 
 const orchestrationNotice = (enabled: boolean): string =>
   `Orchestration ${enabled ? "on" : "off"} · ${ORCHESTRATION_EFFECT[enabled ? "on" : "off"]}`;
 
-const orchestrationOptions = (enabled: boolean): PickerOption[] => {
+const STRATEGY_DESCRIPTION: Record<SubagentStrategySetting, string> = {
+  auto: "peer when subagents run your model, tiered when they run a different one",
+  peer: "children research, fix and verify whole tasks; the main agent takes one task itself",
+  tiered: "children research, the main agent specifies fixes, children implement them",
+};
+
+const STRATEGY_REASON = {
+  override: "set manually",
+  inherited: "subagents follow the session model",
+  "same-model": "subagent model matches the main model",
+  "different-model": "subagent model differs from the main model",
+} as const;
+
+function strategySummary(services: AppServices): string {
+  const state = services.session.getState();
+  const config = getConfig();
+  const provider = state.provider ?? config.defaultProvider;
+  const model = state.model ?? config.providerModels[provider] ?? config.defaultModel;
+  const resolved = resolveSubagentStrategy({ provider, model }, config);
+  return `${resolved.setting === "auto" ? "auto → " : ""}${resolved.strategy} · ${STRATEGY_REASON[resolved.reason]}`;
+}
+
+function applyStrategy(services: AppServices, value: SubagentStrategySetting): void {
+  updateConfig({ subagentStrategy: value === "auto" ? undefined : value });
+  services.session.notice("info", `Orchestration strategy ${value} · ${strategySummary(services)}`);
+}
+
+function openStrategyPicker(services: AppServices): void {
+  const current = subagentStrategySetting();
+  services.overlay.openPicker(
+    {
+      title: "Orchestration strategy",
+      twoLine: true,
+      options: (["auto", "peer", "tiered"] as const).map((value) => ({
+        value, label: value[0]!.toUpperCase() + value.slice(1), active: current === value,
+        icon: current === value ? "●" : "○", tone: current === value ? "success" as const : "muted" as const, description: STRATEGY_DESCRIPTION[value],
+      })),
+    },
+    (value) => {
+      services.overlay.close();
+      applyStrategy(services, value as SubagentStrategySetting);
+    },
+  );
+}
+
+const orchestrationOptions = (enabled: boolean, services: AppServices): PickerOption[] => {
   const chain = getSubagentModelChain();
   return [
     {
@@ -39,7 +87,7 @@ const orchestrationOptions = (enabled: boolean): PickerOption[] => {
       icon: "●",
       tone: "success",
       active: enabled,
-      description: "let the main agent delegate independent read-only research",
+      description: "let the main agent delegate research and isolated implementation",
     },
     {
       value: "off",
@@ -57,6 +105,13 @@ const orchestrationOptions = (enabled: boolean): PickerOption[] => {
       description: chain?.entries.length
         ? `${chain.entries[chain.activeIndex]?.provider ?? chain.entries[0]!.provider}/${chain.entries[chain.activeIndex]?.model ?? chain.entries[0]!.model} · ${chain.entries.length - 1} fallback${chain.entries.length === 2 ? "" : "s"}`
         : "not set · subagents follow the session route",
+    },
+    {
+      value: "strategy",
+      label: "Strategy…",
+      icon: "◇",
+      tone: "accent",
+      description: strategySummary(services),
     },
   ];
 };
@@ -98,7 +153,15 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
     return;
   }
   if (action === "status") {
-    services.session.notice("info", orchestrationNotice(manager.enabled));
+    services.session.notice("info", `${orchestrationNotice(manager.enabled)} · strategy ${strategySummary(services)}`);
+    return;
+  }
+  const strategy = /^strategy(?:\s+(\S+))?$/.exec(action);
+  if (strategy) {
+    const value = strategy[1];
+    if (value === undefined) openStrategyPicker(services);
+    else if (value === "auto" || value === "peer" || value === "tiered") applyStrategy(services, value);
+    else services.session.notice("warn", "usage: /orchestrator strategy [auto|peer|tiered]");
     return;
   }
   if (action === "models") {
@@ -106,7 +169,7 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
     return;
   }
   if (action !== "") {
-    services.session.notice("warn", "usage: /orchestrator [on|off|status|models]");
+    services.session.notice("warn", "usage: /orchestrator [on|off|status|models|strategy [auto|peer|tiered]]");
     return;
   }
   services.overlay.openPicker(
@@ -114,11 +177,12 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
       title: `Orchestration · ${manager.enabled ? "on" : "off"}`,
       twoLine: true,
       searchDescription: true,
-      options: orchestrationOptions(manager.enabled),
+      options: orchestrationOptions(manager.enabled, services),
     },
     (value) => {
       services.overlay.close();
       if (value === "models") void openSubagentModelEditor(services);
+      else if (value === "strategy") openStrategyPicker(services);
       else applyOrchestration(services, manager, value === "on");
     },
   );
@@ -127,9 +191,23 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
 export function handleSubagents(services: AppServices, invocation: CommandInvocation): void {
   const manager = services.session.subagents;
   const args = invocation.args.trim().split(/\s+/).filter(Boolean);
+  if (args[0] === "apply" || args[0] === "discard") {
+    const action = args[0];
+    const id = args[1];
+    if (args.length !== 2 || !id) {
+      services.session.notice("warn", "usage: /subagents apply|discard id");
+      return;
+    }
+    void services.session.integrateSubagent(id, action).then(
+      (run) => services.session.notice(run.integration?.status === "applied" && !run.integration.markers?.length ? "info" : "warn",
+        `${run.title} · ${subagentRunTags(run).slice(1).join(" · ") || run.integration?.status || action}`),
+      (error: unknown) => services.session.notice("warn", error instanceof Error ? error.message : String(error)),
+    );
+    return;
+  }
   if (args[0] === "stop" || args[0] === "restart") {
     if (args.length !== 2) {
-      services.session.notice("warn", "usage: /subagents [id|stop id|restart id]");
+      services.session.notice("warn", "usage: /subagents [id|stop id|restart id|apply id|discard id]");
       return;
     }
     try {
@@ -147,7 +225,7 @@ export function handleSubagents(services: AppServices, invocation: CommandInvoca
     return;
   }
   if (args.length > 1) {
-    services.session.notice("warn", "usage: /subagents [id|stop id|restart id]");
+    services.session.notice("warn", "usage: /subagents [id|stop id|restart id|apply id|discard id]");
     return;
   }
 
@@ -163,7 +241,7 @@ export function handleSubagents(services: AppServices, invocation: CommandInvoca
         icon: status.icon,
         tone: status.tone,
         label: run.title,
-        description: [run.status, subagentDurationLabel(run, Date.now()), run.id, `attempt ${run.attempt}`, `${run.activeProvider ?? run.provider}/${run.activeModel ?? run.model}`].filter(Boolean).join(" · "),
+        description: [run.status, ...subagentRunTags(run), subagentDurationLabel(run, Date.now()), run.id, `attempt ${run.attempt}`, `${run.activeProvider ?? run.provider}/${run.activeModel ?? run.model}`].filter(Boolean).join(" · "),
       };
     }),
   ];
