@@ -8,6 +8,7 @@ import type { MouseEvent, ScrollBoxRenderable } from "@opentui/core";
 import {
   COMPOSER_MAX_HEIGHT,
   MIN_CHAT_ROWS,
+  SINGLE_MAX_COLS,
   computeLayout,
 } from "../../ui-core/layout/compute-layout.js";
 import { ComposerEditor } from "../composer/composer-editor.js";
@@ -213,6 +214,9 @@ export function App(): ReactNode {
   const splitTasks = splitPlanW > 0;
   const planPaneWidth = splitPlanW || widthBudget.overlayPlanWidth;
   const planRendered = splitTasks || widthBudget.showPlanOverlay;
+  // Location and branch use the tasks pane's auto-show width rule (wider than
+  // SINGLE_MAX_COLS), independent of whether a plan or the pane exists.
+  const showLocation = terminalWidth > SINGLE_MAX_COLS;
 
   useEffect(() => {
     const fallback = focusAfterPlanSuppression(focusContext, planRendered);
@@ -767,7 +771,7 @@ export function App(): ReactNode {
           width={contentInnerWidth}
           hasActivePlan={hasPlan}
           planVisible={planRendered}
-          hideLocation={!planRendered}
+          hideLocation={!showLocation}
           thinkingExpanded={thinkingExpanded}
           outputExpanded={outputExpanded}
           onToggleThinking={toggleThinking}
