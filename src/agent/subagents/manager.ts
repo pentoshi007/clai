@@ -7,6 +7,7 @@ import { resolveSubagentModelChain, subagentModelChainBlocked } from "./model-ch
 import type { SubagentAssignment, SubagentCheckpoint, SubagentEvent, SubagentFollowup, SubagentIntegration, SubagentRun, SubagentSibling, SubagentStore, SubagentToolAuthorizer, SubagentWorker, SubagentWorkspace } from "./types.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import { scopeContains, scopesOverlap, scopeWithin } from "./scope.js";
+import { isSubagentContextLimit } from "./context-limit.js";
 import {
   integrateSubagentWorkspace,
   prepareSubagentWorkspace,
@@ -38,13 +39,12 @@ const modeOf = (run: Pick<SubagentAssignment, "mode">): "research" | "implement"
 type Child = {
   run: SubagentRun;
   assignment: SubagentAssignment;
-  assistantSequence?: number | undefined;
+  liveSequence?: number | undefined;
   controller?: AbortController | undefined;
   persistenceTimer?: ReturnType<typeof setTimeout> | undefined;
   checkpoint?: SubagentCheckpoint | undefined;
   activity: SubagentEvent[];
-  assistantActivity?: SubagentEvent | undefined;
-  assistantText?: string | undefined;
+  liveActivity?: SubagentEvent | undefined;
   touched?: Set<string> | undefined;
 };
 type Waiter = { check: () => void; reject: (error: Error) => void };
@@ -297,6 +297,16 @@ export class SubagentManager {
     return child;
   }
 
+  setContextLimit(id: string, limit: number | undefined): SubagentRun {
+    const child = this.child(id);
+    if (limit !== undefined && !isSubagentContextLimit(limit)) throw new Error("Context limit is below the minimum");
+    if (child.run.contextLimitTokens === limit) return this.snapshot(child.run);
+    const { contextLimitTokens: _previous, ...rest } = child.run;
+    child.run = this.snapshot({ ...rest, ...(limit === undefined ? {} : { contextLimitTokens: limit }), updatedAt: Date.now() });
+    this.changed(child, true);
+    return child.run;
+  }
+
   stop(id: string): void {
     const child = this.child(id);
     if (!child.controller || child.run.status !== "running") return;
@@ -350,8 +360,8 @@ export class SubagentManager {
 
   private launch(child: Child, followup?: SubagentFollowup): void {
     const controller = new AbortController();
-    child.assistantSequence = undefined;
-    child.assistantText = undefined;
+    child.liveSequence = undefined;
+    child.liveActivity = undefined;
     child.controller = controller;
     inFlight.set(controller, fingerprint(this.parentSessionId, child.assignment));
     const inputRun = this.snapshot(child.run);
@@ -366,34 +376,9 @@ export class SubagentManager {
     const emit: Parameters<SubagentWorker>[0]["emit"] = (event) => {
       if (this.disposed || this.children.get(child.run.id) !== child || child.controller !== controller || controller.signal.aborted) return;
       if (!["assistant", "tool", "notice"].includes(event.kind) || typeof event.text !== "string") throw new Error("Invalid subagent event");
-      const events = [...child.run.events];
-      const previous = events.at(-1);
-      const now = Date.now();
-      if (event.kind === "assistant") child.assistantText = event.append && child.assistantText !== undefined
-        ? child.assistantText + event.text : event.text;
-      const eventText = event.kind === "assistant" ? child.assistantText! : event.text;
-      const assistantIndex = event.kind === "assistant" && event.append && child.assistantSequence !== undefined
-        ? events.findIndex((entry) => entry.sequence === child.assistantSequence) : -1;
-      if (assistantIndex >= 0) {
-        const assistant = events[assistantIndex]!;
-        events[assistantIndex] = { ...assistant, text: eventText.slice(0, SUBAGENT_LIMITS.chars), timestamp: now };
-      } else {
-        const sequence = (previous?.sequence ?? 0) + 1;
-        events.push({ sequence, kind: event.kind, text: eventText.slice(0, SUBAGENT_LIMITS.chars), timestamp: now });
-        if (event.kind === "assistant") child.assistantSequence = sequence;
-      }
-      child.run = { ...child.run, updatedAt: now, events: this.boundEvents(events) };
-      if (event.kind === "assistant") {
-        if (event.append && child.assistantActivity) {
-          child.assistantActivity = { ...child.assistantActivity, text: eventText, timestamp: now };
-        } else {
-          this.finishAssistantActivity(child);
-          child.assistantActivity = { sequence: child.assistantSequence!, kind: "assistant", text: eventText, timestamp: now };
-        }
-      } else {
-        this.finishAssistantActivity(child);
-        child.activity.push({ sequence: events.at(-1)!.sequence, kind: event.kind, text: event.text, timestamp: now });
-      }
+      if (event.live !== undefined && !["delta", "commit", "drop"].includes(event.live)) throw new Error("Invalid subagent event");
+      if (event.live === "delta" && event.kind !== "assistant") throw new Error("Invalid subagent event");
+      child.run = { ...child.run, updatedAt: Date.now(), events: this.boundEvents(this.applyEvent(child, event)) };
       this.changed(child);
     };
     const implement = modeOf(child.run) === "implement";
@@ -405,6 +390,13 @@ export class SubagentManager {
         run: workspace ? this.snapshot(child.run) : inputRun, signal: controller.signal, emit, followup,
         modelChain,
         noteRoute,
+        contextLimitTokens: () => this.children.get(inputRun.id)?.run.contextLimitTokens,
+        noteContextTokens: (tokens) => {
+          if (this.disposed || this.children.get(child.run.id) !== child || child.controller !== controller || controller.signal.aborted) return;
+          if (child.run.contextTokens === tokens) return;
+          child.run = { ...child.run, contextTokens: tokens };
+          this.changed(child);
+        },
         ...(workspace ? {
           workspace,
           authorize: this.authorize,
@@ -516,7 +508,7 @@ export class SubagentManager {
     if (child.controller !== controller) return;
     child.controller = undefined;
     if (this.children.get(child.run.id) !== child) return;
-    this.finishAssistantActivity(child);
+    this.settleLive(child);
     const stopped = controller.signal.aborted;
     const failed = !stopped && (error !== undefined || typeof report !== "string" || !report.trim());
     const status = typeof report === "string" ? subagentReportStatus(report, modeOf(child.run)) : undefined;
@@ -645,10 +637,38 @@ export class SubagentManager {
     }
   }
 
-  private finishAssistantActivity(child: Child): void {
-    if (!child.assistantActivity) return;
-    child.activity.push(child.assistantActivity);
-    child.assistantActivity = undefined;
+  private settleLive(child: Child): void {
+    if (child.liveActivity) child.activity.push(child.liveActivity);
+    child.liveActivity = undefined;
+    child.liveSequence = undefined;
+  }
+
+  private applyEvent(child: Child, event: Parameters<Parameters<SubagentWorker>[0]["emit"]>[0]): SubagentEvent[] {
+    const events = [...child.run.events];
+    const timestamp = Date.now();
+    const liveIndex = child.liveSequence === undefined ? -1 : events.findIndex((entry) => entry.sequence === child.liveSequence);
+    if (event.live === "drop") {
+      if (liveIndex >= 0) events.splice(liveIndex, 1);
+      child.liveSequence = undefined;
+      child.liveActivity = undefined;
+      return events;
+    }
+    const text = event.text.slice(0, SUBAGENT_LIMITS.chars);
+    const sequence = liveIndex >= 0 && event.live ? child.liveSequence! : (events.at(-1)?.sequence ?? 0) + 1;
+    const entry: SubagentEvent = { sequence, kind: event.kind, text, timestamp };
+    if (liveIndex >= 0 && event.live) events[liveIndex] = entry;
+    else events.push(entry);
+    if (event.live === "delta") {
+      child.liveSequence = sequence;
+      child.liveActivity = { ...entry, text: event.text };
+      return events;
+    }
+    if (event.live === "commit") {
+      child.liveSequence = undefined;
+      child.liveActivity = undefined;
+    }
+    child.activity.push({ ...entry, text: event.text });
+    return events;
   }
 
   dispose(): void {
@@ -656,7 +676,7 @@ export class SubagentManager {
     this.active = false;
     for (const child of this.children.values()) {
       this.stop(child.run.id);
-      this.finishAssistantActivity(child);
+      this.settleLive(child);
       this.flush(child);
     }
     this.disposed = true;

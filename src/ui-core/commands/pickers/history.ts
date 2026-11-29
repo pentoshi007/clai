@@ -54,7 +54,8 @@ export async function handleHistory(services: AppServices, invocation?: CommandI
   const otherSessions = sessions.filter((session) => session.id !== currentId);
   const historyIds = new Set(sessions.map((session) => session.id));
   const runtimeOnly = runtimes.filter(
-    (runtime) => runtime.sessionId !== currentId && !historyIds.has(runtime.sessionId),
+    (runtime) => runtime.sessionId !== currentId && !historyIds.has(runtime.sessionId) &&
+      !(runtime.empty && !runtime.attached),
   );
   const liveVisualCount = conversationItemCount(services.transcript.getState());
   const options: PickerOption[] = [

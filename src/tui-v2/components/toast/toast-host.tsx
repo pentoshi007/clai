@@ -244,7 +244,7 @@ function ToastHostImpl(props: ToastHostProps): ReactNode {
 
   if (compact) {
     const size = overlaySize(termWidth, termHeight);
-    if (!size.marginY) return null;
+    if (!size.marginTop) return null;
     const item = items.at(-1)!;
     return (
       <text

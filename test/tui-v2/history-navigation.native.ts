@@ -158,11 +158,11 @@ try {
   await settle(() => setup.mockInput.pressKey("END"));
   assertSelected(199, "end");
   await settle(() => setup.mockInput.pressArrow("down"));
-  assertSelected(0, "wrap down");
-  await settle(() => setup.mockInput.pressArrow("up"));
-  assertSelected(199, "wrap up");
+  assertSelected(199, "down at the oldest session stays put");
   await settle(() => setup.mockInput.pressKey("HOME"));
   assertSelected(0, "home");
+  await settle(() => setup.mockInput.pressArrow("up"));
+  assertSelected(0, "up at the newest session stays put");
   await settle(() => setup.mockInput.pressKey("\x1b[6~"));
   check(picker().scrollTop > 0 && selectedIndex() > 0, "page down must move within the history picker");
   await settle(() => setup.mockInput.pressKey("\x1b[5~"));

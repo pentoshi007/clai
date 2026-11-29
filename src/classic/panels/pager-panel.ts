@@ -20,6 +20,7 @@ import { expandTabs, padStartToWidth, sealStyle } from "../render/ansi-text.js";
 import type { InkTheme } from "../render/ink-theme.js";
 import { isPrintable } from "./picker-panel.js";
 import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-frame.js";
+import { pagerContextEditorHint, pagerContextKey, pagerContextOpen, pagerContextStatus, type PagerContextEditState } from "./pager-context-limit.js";
 import { handled, unhandled, type PanelKeyResult } from "./panel-effect.js";
 import { diffPagerLines } from "./pager-diff.js";
 import { regionPagerLines } from "./pager-region-paint.js";
@@ -35,7 +36,7 @@ export interface PagerSubagentView {
   readonly paint: SubagentSpanPaint;
 }
 
-export interface PagerPanelState {
+export interface PagerPanelState extends PagerContextEditState {
   readonly caret: number;
   readonly top: number;
   readonly format: PagerFormat;
@@ -286,6 +287,7 @@ export interface PagerKeyInput {
   readonly rows: number;
   readonly live: boolean;
   readonly body: string;
+  readonly contextLimit?: number | undefined;
 }
 
 export function pagerKey(input: PagerKeyInput): PanelKeyResult<PagerPanelState> {
@@ -326,6 +328,11 @@ export function pagerKey(input: PagerKeyInput): PanelKeyResult<PagerPanelState> 
       : nearestPagerMatch(matches, state.caret);
     return focusMatch({ ...state, draft }, matches, index);
   };
+
+  if (state.contextEditing) return pagerContextKey(state, chord, input.text);
+  if (chord === "ctrl+l" && input.contextLimit !== undefined && !state.finding) {
+    return handled(pagerContextOpen(state, input.contextLimit));
+  }
 
   if (state.finding) {
     if (chord === "enter") {
@@ -397,6 +404,7 @@ export interface PagerViewInput {
   readonly searchLines?: readonly string[] | undefined;
   readonly state: PagerPanelState;
   readonly live?: boolean | undefined;
+  readonly contextChip?: string | undefined;
 }
 
 export function pagerView(input: PagerViewInput): PanelFrameInput {
@@ -424,7 +432,9 @@ export function pagerView(input: PagerViewInput): PanelFrameInput {
   if (state.follow) tags.push("follow");
 
   const counter = matchCounterLabel(query, matches.length, state.matchIndex);
-  const hints = state.finding
+  const hints = state.contextEditing
+    ? [pagerContextEditorHint(ink, state, input.columns)]
+    : state.finding
     ? [
         `find: ${state.draft}${ink.glyphs.caret}`,
         ...(counter ? [counter] : []),
@@ -453,6 +463,7 @@ export function pagerView(input: PagerViewInput): PanelFrameInput {
     counter: count === 0 ? undefined : `${Math.min(top + Math.max(1, height), count)}/${count}`,
     tags,
     hints,
+    ...(input.contextChip && !state.contextEditing ? { status: pagerContextStatus(ink, input.contextChip) } : {}),
     body,
   };
 }

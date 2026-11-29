@@ -24,7 +24,10 @@ export interface CancelAllOutcome {
 }
 
 export interface CancelCoordinatorSession {
-  readonly subagents?: { list(): readonly { readonly status: string }[] };
+  readonly subagents?: {
+    list(): readonly { readonly id: string; readonly status: string }[];
+    stop?(id: string): void;
+  };
   getState(): {
     readonly running: boolean;
     readonly compacting: boolean;
@@ -85,6 +88,18 @@ export class CancelCoordinator {
       snap.interruptible ||
       goalInterruptible(this.deps.session.getState())
     );
+  }
+
+  runningSubagents(): number {
+    return this.deps.session.subagents?.list().filter((run) => run.status === "running").length ?? 0;
+  }
+
+  stopSubagents(): number {
+    const manager = this.deps.session.subagents;
+    if (!manager?.stop) return 0;
+    const running = manager.list().filter((run) => run.status === "running");
+    for (const run of running) manager.stop(run.id);
+    return running.length;
   }
 
   hasForegroundWork(): boolean {

@@ -5,6 +5,7 @@ import { ConfirmPanel } from "./ConfirmPanel.js";
 import { JobsPanel } from "./JobsPanel.js";
 import { KeysPanel } from "./KeysPanel.js";
 import { PagerPanel } from "./PagerPanel.js";
+import { pagerContextChip } from "./pager-context-limit.js";
 import { pagerPaintOptions, pagerSubagentView, pagerViewModel } from "./pager-panel.js";
 import { pagerCommandColor } from "../../ui-core/rendering/pager-regions.js";
 import type { PanelController, PanelSnapshot } from "./panel-controller.js";
@@ -60,6 +61,7 @@ export function PanelHost(props: PanelHostProps): ReactNode {
           searchLines={view.searchLines}
           state={snapshot.pager}
           live={snapshot.pagerLive}
+          contextChip={pagerContextChip(overlay.source)}
         />
       );
     }

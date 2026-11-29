@@ -31,6 +31,7 @@ export function UserMessage(props: {
   const click = useClickWithoutDrag(() => onOpen(item.text));
   const collapsible = lines.length > USER_PROMPT_COLLAPSE_ROWS;
   const visibleLines = collapsible && !expanded && !revealed ? lines.slice(0, USER_PROMPT_KEPT_ROWS) : lines;
+  const badgeTop = Math.round((visibleLines.length - 1) / 2);
 
   return (
     <box
@@ -47,7 +48,7 @@ export function UserMessage(props: {
       onMouseDown={click.onMouseDown}
       onMouseUp={click.onMouseUp}
     >
-      <box style={{ flexDirection: "row", flexShrink: 0, height: 1 }}>
+      <box style={{ flexDirection: "row", flexShrink: 0, height: 1, marginTop: badgeTop }}>
         <text
           selectable={false}
           content={USER_BADGE}

@@ -26,7 +26,7 @@ describe('config store', () => {
     const config = getConfig();
 
     expect(config.defaultProvider).toBeTruthy();
-    expect(config.defaultMode).toMatch(/^(ask|agent)$/);
+    expect(config).not.toHaveProperty("defaultMode");
     expect(Array.isArray(config.sandboxRoots)).toBe(true);
     expect(typeof config.pentestAuthorized).toBe('boolean');
     expect(typeof config.providerFallback).toBe('boolean');

@@ -1,13 +1,12 @@
 import { realpath, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { resolveToolDialect } from "../../llm/capability/tool-dialect.js";
-import { effectiveContextWindowTokens, modelMaxOutputTokens } from "../../llm/context-windows.js";
+import { modelMaxOutputTokens } from "../../llm/context-windows.js";
 import { highestReasoningPreference, lowestReasoningPreference } from "../../llm/lowest-reasoning.js";
 import { FS_EDIT_DISCIPLINE } from "../../prompts/index.js";
 import { streamWithProvider } from "../../llm/router.js";
 import { markStreamEmittedBytes } from "../../llm/stream-progress.js";
 import { withSessionAffinity } from "../../llm/session-affinity.js";
-import { customContextLimit } from "../../store/context-limits.js";
 import { SUBAGENT_LIMITS } from "../../store/subagents.js";
 import { runToolCall } from "../../tools/registry.js";
 import type { ChatMessage, NativeToolCall, ProviderId, ReasoningPreference, ToolCall, ToolDefinition, ToolResult } from "../../types.js";
@@ -16,6 +15,7 @@ import { looksLikeTruncatedToolCall, parseAllToolCalls } from "../tool-call-pars
 import { boundedOutput, executeReadOnlyCall, prepareReadOnlyCall, READ_ONLY_TOOLS, READ_ONLY_TOOL_NAMES } from "./read-only-tools.js";
 import { executeImplementCall, IMPLEMENT_TOOL_NAMES, IMPLEMENT_TOOLS, prepareImplementCall, type ImplementCallContext } from "./implement-tools.js";
 import { displayScope } from "./scope.js";
+import { subagentContextLimit } from "./context-limit.js";
 import { boundFsReadOutput, isFsReadMultiOutput } from "../../tools/fs/read-sections.js";
 import { subagentReportStatus } from "./report.js";
 import { retireRejectedReasoningReplay } from "../../llm/routing/attempt-request.js";
@@ -192,21 +192,23 @@ async function runAttempt(input: SubagentWorkerInput, signal: AbortSignal): Prom
       if (pending) pending = { ...pending, native };
     }
     activeRouteIndex = index;
-    contextLimit = effectiveContextWindowTokens(
-      route.provider,
-      route.model,
-      customContextLimit(route.provider, route.model),
-    );
+    applyBudget(route);
+    noteRoute?.(route);
+  };
+  const applyBudget = (route: SubagentModelRoute): void => {
+    contextLimit = subagentContextLimit(route.provider, route.model, input.contextLimitTokens?.());
     outputLimit = modelMaxOutputTokens(route.provider, route.model) ?? RESERVED_OUTPUT_TOKENS;
     compactionReserve = Math.min(4096, outputLimit, Math.floor(contextLimit / 8));
     contextMargin = Math.min(2048, Math.floor(contextLimit / 16));
     schemaTokens = native ? estimateToolSchemaTokens(tools) : 0;
     researchLimit = contextLimit - 2 * compactionReserve - contextMargin * 2;
-    noteRoute?.(route);
   };
   prepareRoute(candidates[0]!, 0);
   const estimate = (): number => estimateMessagesTokens(messages) + schemaTokens;
-  const save = (finished = false): void => saveCheckpoint?.({ messages, nativeTools: native, reportReason, pending, pendingFollowup, finished, modelOnlyRounds, repeatedEvidence: [...repeatedEvidence] });
+  const save = (finished = false): void => {
+    saveCheckpoint?.({ messages, nativeTools: native, reportReason, pending, pendingFollowup, finished, modelOnlyRounds, repeatedEvidence: [...repeatedEvidence] });
+    input.noteContextTokens?.(estimate());
+  };
   const repair = (): void => {
     modelOnlyRounds += 1;
     save();
@@ -232,6 +234,7 @@ async function runAttempt(input: SubagentWorkerInput, signal: AbortSignal): Prom
   save();
   for (;;) {
     signal.throwIfAborted();
+    applyBudget(candidates[activeRouteIndex]!);
     if (pending) {
       let novelEvidence = false;
       while (pending.next < pending.calls.length) {
@@ -312,6 +315,7 @@ async function runAttempt(input: SubagentWorkerInput, signal: AbortSignal): Prom
         const maxTokens = Math.min(outputLimit, responseLimit - inputTokens);
         let streamedBytes = 0;
         let responseOpen = true;
+        const live = liveReply(emit, Boolean(reportReason));
         try {
           const value = await settleOperation(signal, () => streamWithProvider({
             provider: route.provider, model: route.model, messages: messages.slice(), maxTokens, signal,
@@ -323,6 +327,7 @@ async function runAttempt(input: SubagentWorkerInput, signal: AbortSignal): Prom
             if (signal.aborted || !responseOpen) return;
             streamedBytes += Buffer.byteLength(text);
             if (streamedBytes > MAX_RESPONSE_BYTES) throw new Error("Incomplete report: response exceeds the transport safety limit");
+            live.push(text);
           }, {
             allowProviderFallback: false, adoptFallback: false, maxRetries: 0, retryRateLimits: false,
             onStatus: (text) => { if (!signal.aborted && responseOpen) emit({ kind: "notice", text: boundedOutput(text) }); },
@@ -337,9 +342,11 @@ async function runAttempt(input: SubagentWorkerInput, signal: AbortSignal): Prom
           if (Buffer.byteLength(value.text) > MAX_RESPONSE_BYTES || Buffer.byteLength(JSON.stringify([value.toolCalls, value.reasoningArtifacts, value.reasoningBlock])) > MAX_RESPONSE_BYTES) throw new Error("Incomplete report: response exceeds the transport safety limit");
           return { value, streamedBytes };
         } catch (error) {
+          live.drop();
           throw markStreamEmittedBytes(error, streamedBytes);
         } finally {
           responseOpen = false;
+          live.close();
         }
       },
     }))).value;
@@ -347,7 +354,9 @@ async function runAttempt(input: SubagentWorkerInput, signal: AbortSignal): Prom
     if (completion.text) {
       const internalReport = (reportReason && subagentReportStatus(completion.text, profile.mode) !== "completed") ||
         /^Status: partial\b/i.test(completion.text.trimStart()) || completion.finishReason === "length";
-      emit({ kind: internalReport ? "notice" : "assistant", text: completion.text, append: false });
+      emit({ kind: internalReport ? "notice" : "assistant", text: completion.text, live: "commit" });
+    } else {
+      emit({ kind: "assistant", text: "", live: "drop" });
     }
     if (completion.finishReason === "length") {
       messages.push({ role: "assistant", content: completion.text });
@@ -402,6 +411,52 @@ async function runAttempt(input: SubagentWorkerInput, signal: AbortSignal): Prom
       save();
     }
   }
+}
+
+const LIVE_REPLY_INTERVAL_MS = 80;
+
+const LIVE_REPLY_PROBE_CHARS = 24;
+
+function liveReplyVisibility(text: string, checkpoint: boolean): "pending" | "visible" | "hidden" {
+  const head = text.trimStart();
+  const newline = head.indexOf("\n");
+  if (newline < 0 && head.length < LIVE_REPLY_PROBE_CHARS) return "pending";
+  const first = newline < 0 ? head : head.slice(0, newline);
+  if (/^Status:\s*partial\b/i.test(first)) return "hidden";
+  if (checkpoint && !/^Status:\s*complete\b/i.test(first)) return "hidden";
+  return "visible";
+}
+
+function liveReply(emit: SubagentWorkerInput["emit"], checkpoint: boolean): { push(text: string): void; drop(): void; close(): void } {
+  let text = "";
+  let shown = "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let open = true;
+  let visibility: ReturnType<typeof liveReplyVisibility> = "pending";
+  const show = (): void => {
+    timer = undefined;
+    if (!open || text === shown) return;
+    shown = text;
+    emit({ kind: "assistant", text, live: "delta" });
+  };
+  return {
+    push(delta) {
+      if (!open || !delta || visibility === "hidden") return;
+      text += delta;
+      if (visibility === "pending") visibility = liveReplyVisibility(text, checkpoint);
+      if (visibility !== "visible") return;
+      timer ??= setTimeout(show, shown ? LIVE_REPLY_INTERVAL_MS : 0);
+    },
+    drop() {
+      if (shown) emit({ kind: "assistant", text: "", live: "drop" });
+      shown = "";
+    },
+    close() {
+      open = false;
+      clearTimeout(timer);
+      timer = undefined;
+    },
+  };
 }
 
 export const runSubagent: SubagentWorker = async (input) => {

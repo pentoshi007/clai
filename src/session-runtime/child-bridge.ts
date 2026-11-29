@@ -70,6 +70,7 @@ export interface RuntimeChildStatus {
   readonly cwd: string;
   readonly busy: boolean;
   readonly active: boolean;
+  readonly empty?: boolean | undefined;
   readonly title?: string | undefined;
 }
 
@@ -136,6 +137,7 @@ export class RuntimeChildBridge {
       cwd: status.cwd.slice(0, 4096),
       busy: status.busy,
       active: status.active,
+      ...(status.empty ? { empty: true } : {}),
       ...(title ? { title } : {}),
     };
     const key = JSON.stringify([
@@ -143,6 +145,7 @@ export class RuntimeChildBridge {
       normalized.cwd,
       normalized.busy,
       normalized.active,
+      normalized.empty === true,
       normalized.title ?? null,
     ]);
     this.latestStatus = normalized;
@@ -161,6 +164,7 @@ export class RuntimeChildBridge {
         cwd: normalized.cwd,
         busy: normalized.busy,
         active: normalized.active,
+        ...(normalized.empty ? { empty: true } : {}),
         ...(normalized.title ? { title: normalized.title } : {}),
       })
     ) {

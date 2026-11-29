@@ -21,6 +21,8 @@ import { usePagerDocument, type PagerDocument } from "./pager-document.js";
 import { usePagerViewport } from "./pager-viewport.js";
 import { usePagerFind } from "./pager-find.js";
 import { bgColor } from "../../rendering/terminal-color.js";
+import { ContextLimitChip } from "../status/context-limit-chip.js";
+import { usePagerContextLimit } from "./pager-context-limit.js";
 
 export interface PagerProps {
   readonly services: AppServices;
@@ -94,13 +96,14 @@ function usePagerView(props: PagerProps) {
     timer.current = setTimeout(() => setStatus(undefined), 1800);
   }
   const find = usePagerFind(layout.searchLines, layout.rows, doc, viewport, flash);
+  const contextLimit = usePagerContextLimit(props.source);
   const changeMode = (next: ViewMode): void => {
     setMode(next);
     find.select(-1);
     flash(next === "formatted" ? "view: formatted (markdown)" : "view: raw");
     queueMicrotask(() => scroll.current?.scrollTo(0));
   };
-  return { ...props, geometry, layout, doc, viewport, scroll, find, mode, changeMode, status, flash };
+  return { ...props, geometry, layout, doc, viewport, scroll, find, mode, changeMode, status, flash, contextLimit };
 }
 type View = ReturnType<typeof usePagerView>;
 
@@ -141,10 +144,11 @@ function toggleFollow(v: View): void {
 
 function usePagerKeys(v: View): void {
   useKeyboard(key => {
-    if (key.defaultPrevented || key.eventType === "release") return;
+    if (key.defaultPrevented || key.eventType === "release" || v.contextLimit.editing) return;
     const chord = chordFromKeyEvent(key);
     const action = v.services.router.resolve(chord, "pager");
-    if (v.find.open) {
+    if (chord === "ctrl+l" && !v.find.open && v.contextLimit.usage) v.contextLimit.open();
+    else if (v.find.open) {
       if (chord === "escape") v.find.clear();
       else if (action === "pager.search" || chord === "up") v.find.step(-1);
       else if (chord === "down") v.find.step(1);
@@ -245,6 +249,25 @@ function PagerContent({ v }: { v: View }): ReactNode {
   </scrollbox>;
 }
 
+const CONTEXT_CHIP_GAP = 3;
+
+function PagerFooter({ v, bar }: { v: View; bar: Record<string, unknown> }): ReactNode {
+  const { theme, geometry, contextLimit } = v;
+  const usage = contextLimit.usage;
+  const chipColumns = usage ? contextLimit.width + CONTEXT_CHIP_GAP : 0;
+  const showChip = usage !== undefined && (contextLimit.editing || chipColumns + 12 <= geometry.cols);
+  const textColumns = Math.max(1, geometry.cols - (showChip ? chipColumns : 0));
+  return <box style={{ ...bar, flexDirection: "row" }}>
+    <text selectable={false} content={padChromeRow(footerHint(v), scrollPosition(v), textColumns)} wrapMode="none"
+      style={{ fg: v.doc.error ? theme.mode : theme.muted, height: 1, flexGrow: 1, flexShrink: 1, minWidth: 0 }} />
+    {showChip ? <>
+      <text selectable={false} content={" ".repeat(CONTEXT_CHIP_GAP)} style={{ height: 1, flexShrink: 0 }} />
+      <ContextLimitChip chip={contextLimit.chip} theme={theme} limit={usage.limit} onChange={contextLimit.set} background={theme.rowB}
+        openRequest={contextLimit.openRequest} onEditingStart={contextLimit.editingStarted} onEditingDone={contextLimit.editingDone} />
+    </> : null}
+  </box>;
+}
+
 export function Pager(props: PagerProps): ReactNode {
   const v = usePagerView(props);
   usePagerKeys(v);
@@ -252,10 +275,9 @@ export function Pager(props: PagerProps): ReactNode {
   const bar = { width: "100%", height: 1, flexShrink: 0, backgroundColor: theme.rowB, paddingLeft: geometry.padding, paddingRight: geometry.padding } as const;
   const title = ` ${fitOneLine([sanitizeDisplayText(v.title)], Math.max(1, geometry.size.width - 4))} `;
   return <box border={geometry.border} borderStyle="rounded" title={title} titleAlignment="left" titleColor={theme.cyan}
-    style={{ flexDirection: "column", ...geometry.size, borderColor: theme.border, backgroundColor: theme.statusBackground }}>
+    style={{ flexDirection: "column", width: geometry.size.width, height: geometry.size.height, marginTop: geometry.size.marginTop, borderColor: theme.border, backgroundColor: theme.statusBackground }}>
     {geometry.innerH >= 3 ? <box style={bar}><PagerHeader v={v} /></box> : null}
     <PagerContent v={v} />
-    {geometry.innerH >= 2 ? <box style={bar}><text selectable={false} content={padChromeRow(footerHint(v), scrollPosition(v), geometry.cols)}
-      style={{ fg: v.doc.error ? theme.mode : theme.muted, height: 1, width: "100%" }} /></box> : null}
+    {geometry.innerH >= 2 ? <PagerFooter v={v} bar={bar} /> : null}
   </box>;
 }

@@ -31,6 +31,14 @@ export interface LayoutModel {
 
 export const COMPACT_MAX_COLS = 79;
 export const SINGLE_MAX_COLS = 119;
+
+/**
+ * Whether the footer shows the cwd and git branch. Both frontends follow the
+ * tasks pane's auto-show width rule, whether or not a plan exists.
+ */
+export function footerShowsLocation(terminalColumns: number): boolean {
+  return terminalColumns > SINGLE_MAX_COLS;
+}
 export const MIN_ROWS_FOR_STANDARD = 20;
 export const PLAN_MIN_WIDTH = 33;
 export const PLAN_MAX_WIDTH = 48;

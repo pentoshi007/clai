@@ -94,6 +94,23 @@ export function pickerItemAtRow(items: readonly PickerItemLayout[], row: number)
   return Math.min(low, items.length - 1);
 }
 
+export function pickerItemFullyVisible(item: PickerItemLayout | undefined, top: number, capacity: number): boolean {
+  if (!item) return false;
+  if (item.height > capacity) return item.top < top + capacity && item.top + item.height > top;
+  return item.top >= top && item.top + item.height <= top + capacity;
+}
+
+export function pickerSelectionAfterScroll(
+  items: readonly PickerItemLayout[],
+  selected: number,
+  top: number,
+  capacity: number,
+): number {
+  if (!items.length || pickerItemFullyVisible(items[selected], top, capacity)) return selected;
+  const first = Math.max(0, pickerItemAtRow(items, top));
+  return pickerItemFullyVisible(items[first], top, capacity) || first + 1 >= items.length ? first : first + 1;
+}
+
 export function pickerWindow(
   items: readonly PickerItemLayout[],
   top: number,
@@ -121,4 +138,16 @@ export function pickerWindow(
     }
   }
   return { before, after: total - end, rows };
+}
+
+export function pickerCursorStep(
+  request: { readonly historyStyle?: boolean | undefined },
+  index: number,
+  delta: number,
+  count: number,
+): number {
+  if (count <= 0) return 0;
+  const next = index + delta;
+  if (request.historyStyle === true) return Math.max(0, Math.min(count - 1, next));
+  return ((next % count) + count) % count;
 }

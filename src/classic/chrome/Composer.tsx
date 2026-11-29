@@ -1,5 +1,12 @@
 import { Box, Text } from "ink";
 import { memo, useEffect, useMemo, type ReactNode } from "react";
+import type { Mode } from "../../types.js";
+import {
+  COMPOSER_MODE_GUTTER_COLUMNS,
+  modeBadgeParts,
+  modeGutterPadding,
+} from "../../ui-core/composer/composer-gutter.js";
+import { modeBadgeToken } from "../../ui-core/rendering/theme.js";
 import type { ComposerPointerView } from "./composer-pointer.js";
 import { clipToWidth, padToWidth } from "../render/ansi-text.js";
 import type { InkTheme } from "../render/ink-theme.js";
@@ -62,6 +69,19 @@ export function composerTopBorder(ink: InkTheme, frame: ComposerFrame): string {
   );
 }
 
+/**
+ * Mode pill that leads the first composer row, padded to the fixed gutter.
+ * Without color or block glyphs the cap is dropped and the plate pads both sides.
+ */
+export function composerModeGutter(ink: InkTheme, mode: Mode): string {
+  const token = modeBadgeToken(mode);
+  const { cap, plate } = modeBadgeParts(mode, ink.unicode && ink.inkColor(token) !== undefined);
+  const badge = cap === "" ? ink.plate(token, plate) : `${ink.fg(token, cap)}${ink.plate(token, plate)}`;
+  return `${badge}${modeGutterPadding(mode)}`;
+}
+
+const BLANK_GUTTER = " ".repeat(COMPOSER_MODE_GUTTER_COLUMNS);
+
 function bottomBorder(ink: InkTheme, frame: ComposerFrame): string {
   const glyphs = composerBorder(ink);
   const inner = Math.max(0, frame.width - 2);
@@ -95,6 +115,7 @@ export const Composer = memo(function Composer(props: ComposerProps): ReactNode 
 
   const glyphs = ink.glyphs;
   const vertical = ink.hex(frame.borderColor, composerBorder(ink).vertical);
+  const badgeGutter = composerModeGutter(ink, frame.mode);
 
   return (
     <Box flexDirection="column" width={frame.width} flexShrink={0}>
@@ -103,11 +124,12 @@ export const Composer = memo(function Composer(props: ComposerProps): ReactNode 
         const clipped =
           (index === 0 && rendered.clippedAbove) ||
           (index === rendered.rows.length - 1 && rendered.clippedBelow);
-        const mark =
-          index === 0 ? ink.fg(frame.markColor, `${frame.mark} `) : "  ";
+        // Wrapped rows hang under the text, so the badge and mark lead only the first.
+        const lead =
+          index === 0 ? `${badgeGutter}${ink.fg(frame.markColor, `${frame.mark} `)}` : `${BLANK_GUTTER}  `;
         const text = padToWidth(row, frame.textWidth);
         const clipMark = ink.dim(clipped ? glyphs.clip : " ");
-        const inner = padToWidth(` ${mark}${text}${clipMark}`, frame.width - 2);
+        const inner = padToWidth(` ${lead}${text}${clipMark}`, frame.width - 2);
         return (
           <Text key={`composer-row-${index}`} wrap="truncate">
             {`${vertical}${inner}${vertical}`}

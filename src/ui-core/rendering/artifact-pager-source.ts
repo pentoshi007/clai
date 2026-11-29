@@ -35,6 +35,18 @@ export interface ArtifactPagerSource {
   commandText?(): string | undefined;
   regions?(): PagerBodyRegions | undefined;
   subagentFeed?(body: string): SubagentFeed | undefined;
+  readonly contextLimit?: PagerContextLimit | undefined;
+}
+
+export interface PagerContextUsage {
+  readonly tokens: number;
+  readonly limit: number;
+  readonly custom: boolean;
+}
+
+export interface PagerContextLimit {
+  usage(): PagerContextUsage | undefined;
+  set(limit: number | undefined): void;
 }
 
 export interface ArtifactByteView {

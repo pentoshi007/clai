@@ -222,10 +222,9 @@ describe("/clear resets the session while retaining user prompts", () => {
     expect(run.mock.calls[0]![0].history ?? []).toEqual([]);
     expect(JSON.stringify(run.mock.calls[0]![0])).not.toContain("First saved prompt");
     const restored = new SessionPromptStore(services.session.sessionId);
+    expect(await restored.count()).toBe(3);
     expect((await restored.namingWindow()).prompts).toEqual([
-      { number: 1, preview: "First saved prompt" },
-      { number: 2, preview: "Prompt submitted during clear" },
-      { number: 3, preview: "Only this new request reaches the agent" },
+      { number: 1, preview: "Only this new request reaches the agent" },
     ]);
   });
 

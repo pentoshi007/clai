@@ -148,21 +148,21 @@ describe("command parity (V2-080)", () => {
 
     expect(await services.commands.dispatch({ name: "plan", args: "" })).toBe(true);
     expect(services.session.getState().mode).toBe("plan");
-    expect(getConfig().defaultMode).toBe("plan");
+    expect(getConfig()).not.toHaveProperty("defaultMode");
 
     expect(await services.commands.dispatch({ name: "plan", args: "off" })).toBe(true);
     expect(services.session.getState().mode).toBe("agent");
-    expect(getConfig().defaultMode).toBe("agent");
+    expect(getConfig()).not.toHaveProperty("defaultMode");
   });
 
-  it("/ask and /agent switch mode and persist the default", async () => {
+  it("/ask and /agent switch mode for this session only", async () => {
     const services = buildServices();
     await services.commands.dispatch({ name: "ask", args: "" });
     expect(services.session.getState().mode).toBe("ask");
-    expect(getConfig().defaultMode).toBe("ask");
+    expect(getConfig()).not.toHaveProperty("defaultMode");
     await services.commands.dispatch({ name: "agent", args: "" });
     expect(services.session.getState().mode).toBe("agent");
-    expect(getConfig().defaultMode).toBe("agent");
+    expect(getConfig()).not.toHaveProperty("defaultMode");
   });
 
   it("/clear resets transcript and history and abandons the session id", async () => {

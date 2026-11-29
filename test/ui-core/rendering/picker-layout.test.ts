@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { layoutPickerOptions, pickerItemAtRow, pickerScrollTop, pickerWindow } from "../../../src/ui-core/rendering/picker-layout.js";
+import { layoutPickerOptions, pickerItemAtRow, pickerScrollTop, pickerSelectionAfterScroll, pickerWindow } from "../../../src/ui-core/rendering/picker-layout.js";
 import { overlaySize } from "../../../src/ui-core/layout/overlay-size.js";
 import { renderColumns } from "../../../src/ui-core/rendering/text-width.js";
 
@@ -7,11 +7,11 @@ describe("expanded overlay geometry", () => {
   it.each([[120, 40], [80, 24], [32, 10], [8, 4], [1, 1]])("fits %i by %i with only a small cell margin", (columns, rows) => {
     const size = overlaySize(columns, rows);
     expect(size.width + size.marginX * 2).toBe(columns);
-    expect(size.height + size.marginY * 2).toBe(rows);
+    expect(size.height + size.marginTop).toBe(rows);
     expect(size.width).toBeGreaterThan(0);
     expect(size.height).toBeGreaterThan(0);
-    expect(size.marginX).toBeLessThanOrEqual(2);
-    expect(size.marginY).toBeLessThanOrEqual(1);
+    expect(size.marginX).toBeLessThanOrEqual(1);
+    expect(size.marginTop).toBeLessThanOrEqual(1);
   });
 });
 
@@ -105,5 +105,28 @@ describe("wrapped picker options", () => {
     expect(pickerScrollTop(items, 1, 5, 0)).toBe(1);
     expect(pickerScrollTop(items, 2, 5, 1)).toBe(3);
     expect(pickerScrollTop(items, 1, 5, 3)).toBe(2);
+  });
+});
+
+describe("selection after paging", () => {
+  const items = layoutPickerOptions(Array.from({ length: 40 }, (_, index) => ({
+    value: String(index), label: `Session ${index}`, description: "details",
+  })), 40, true);
+
+  it.each([7, 8, 9, 10, 11])("never keeps a half-visible selection in a %i-row viewport", (capacity) => {
+    let selected = 0;
+    let top = 0;
+    for (const delta of [capacity, capacity, -capacity, -capacity]) {
+      top = Math.max(0, top + delta);
+      selected = pickerSelectionAfterScroll(items, selected, top, capacity);
+      const item = items[selected]!;
+      expect(item.top).toBeGreaterThanOrEqual(top);
+      expect(item.top + item.height).toBeLessThanOrEqual(top + capacity);
+    }
+    expect(selected).toBe(0);
+  });
+
+  it("keeps a selection that is still fully visible", () => {
+    expect(pickerSelectionAfterScroll(items, 3, 2, 10)).toBe(3);
   });
 });

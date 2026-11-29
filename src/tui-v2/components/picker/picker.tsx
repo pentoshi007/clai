@@ -10,7 +10,7 @@ import { chordFromKeyEvent } from "../../input/chord-from-opentui-key.js";
 import { activeIndex, filterPickerOptions } from "../../../ui-core/rendering/picker-filter.js";
 import { pickerToneColor } from "../../../ui-core/rendering/picker-style.js";
 import { hasUltraEffect, splitCurrentMarker, ultraGlow } from "../../../ui-core/rendering/picker-accents.js";
-import { layoutPickerOptions, pickerItemAtRow, pickerScrollTop, pickerWindow } from "../../../ui-core/rendering/picker-layout.js";
+import { layoutPickerOptions, pickerCursorStep, pickerScrollTop, pickerSelectionAfterScroll, pickerWindow } from "../../../ui-core/rendering/picker-layout.js";
 import { centerChromeRow, fitOneLine } from "../../../ui-core/rendering/pager-chrome.js";
 import { overlaySize } from "../../../ui-core/layout/overlay-size.js";
 import type { PickerRequest } from "../../../ui-core/controllers/overlay-controller.js";
@@ -110,7 +110,7 @@ export function Picker(props: PickerProps): ReactNode {
     if (["up", "down", "tab", "shift+tab"].includes(chord)) {
       key.preventDefault();
       const backwards = chord === "up" || chord === "shift+tab";
-      const next = filtered.length === 0 ? 0 : (index + (backwards ? -1 : 1) + filtered.length) % filtered.length;
+      const next = pickerCursorStep(request, index, backwards ? -1 : 1, filtered.length);
       selectIndex(next);
       const sb = scrollRef.current;
       const item = items[next];
@@ -131,10 +131,8 @@ export function Picker(props: PickerProps): ReactNode {
       const delta = direction * distance;
       sb?.scrollBy(delta);
       if (sb) {
-        const item = items[index];
-        if (!item || item.top + item.height <= sb.scrollTop || item.top >= sb.scrollTop + sb.viewport.height) {
-          selectIndex(Math.max(0, pickerItemAtRow(items, sb.scrollTop)));
-        }
+        const next = pickerSelectionAfterScroll(items, index, sb.scrollTop, sb.viewport.height);
+        if (next !== index) selectIndex(next);
       }
       return;
     }
@@ -191,6 +189,7 @@ export function Picker(props: PickerProps): ReactNode {
       flexDirection: "column",
       width: size.width,
       height: size.height,
+      marginTop: size.marginTop,
       border,
       borderStyle: "rounded",
       borderColor: theme.modalBorder,

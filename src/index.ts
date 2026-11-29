@@ -11,7 +11,6 @@ import {
   getConfig,
   getConfigPath,
   getProviderModel,
-  setDefaultMode,
   setProviderModel,
   updateConfig,
 } from "./store/config.js";
@@ -153,7 +152,7 @@ async function oneShot(
   const config = getConfig();
   const provider = resolveProvider(options.provider);
   const activeProvider = provider ?? config.defaultProvider;
-  const mode = options.mode ?? config.defaultMode;
+  const mode = options.mode ?? "agent";
   const model = options.model ?? getProviderModel(activeProvider);
   const prompt =
     promptFromArgs ||
@@ -446,17 +445,6 @@ async function main(): Promise<void> {
       const config = getConfig();
       setProviderModel(config.defaultProvider, model);
       console.log(`model=${model}`);
-    });
-
-  program
-    .command("mode")
-    .description("set default mode")
-    .argument("<mode>", "ask, agent, or plan")
-    .action((mode: string) => {
-      if (mode !== "ask" && mode !== "agent" && mode !== "plan")
-        throw new Error("Mode must be ask, agent, or plan");
-      setDefaultMode(mode as Mode);
-      console.log(`mode=${mode}`);
     });
 
   program

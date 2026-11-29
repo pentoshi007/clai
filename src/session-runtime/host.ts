@@ -208,6 +208,7 @@ function childFrame(value: unknown): RuntimeChildFrame | undefined {
     frame.cwd.length <= 4096 &&
     typeof frame.busy === "boolean" &&
     (frame.active === undefined || typeof frame.active === "boolean") &&
+    (frame.empty === undefined || typeof frame.empty === "boolean") &&
     (frame.title === undefined ||
       (typeof frame.title === "string" && frame.title.length <= 256))
   ) {
@@ -260,6 +261,9 @@ export class SessionRuntimeHost {
   private busy = true;
   private active = true;
   private attached = false;
+  private everAttached = false;
+  private keptDetached = false;
+  private empty = false;
   private phase: RuntimeMetadata["phase"] = "starting";
   private error: string | undefined;
   private lease: RuntimeLease | undefined;
@@ -533,6 +537,8 @@ export class SessionRuntimeHost {
     client.terminalOptions = auth.terminal ?? runtimeTerminalOptions("auto", {});
     this.setInputOwner(client);
     this.attached = true;
+    this.everAttached = true;
+    this.keptDetached = false;
     this.cancelIdleTimer();
     await this.writeMetadataNow();
     if (rest.length > 0) this.queueInput(rest, this.payload.independentViews ? client : undefined);
@@ -721,16 +727,19 @@ export class SessionRuntimeHost {
     const nextCwd = frame.cwd || this.cwd;
     const nextTitle = frame.title?.trim() || undefined;
     const nextActive = frame.active ?? frame.busy;
+    const nextEmpty = frame.empty === true;
     changed ||=
       nextCwd !== this.cwd ||
       nextTitle !== this.title ||
       frame.busy !== this.busy ||
-      nextActive !== this.active;
+      nextActive !== this.active ||
+      nextEmpty !== this.empty;
     if (!changed) return;
     this.cwd = nextCwd;
     this.title = nextTitle;
     this.busy = frame.busy;
     this.active = nextActive;
+    this.empty = nextEmpty;
     this.queueMetadata();
     this.scheduleIdleTimer();
   }
@@ -925,6 +934,7 @@ export class SessionRuntimeHost {
   private refreshAttachment(): void {
     const attached = [...this.clients.values()].filter((client) => client.terminal && !client.terminal.destroyed);
     this.attached = attached.length > 0;
+    this.everAttached ||= this.attached;
     if (!this.client?.terminal || this.client.terminal.destroyed || !this.clients.has(this.client.id)) {
       this.setInputOwner(attached.at(-1));
     }
@@ -970,6 +980,7 @@ export class SessionRuntimeHost {
     reason: Extract<RuntimeHostFrame, { type: "detached" }>["reason"],
     client = this.client,
   ): void {
+    if (reason === "minimise" || reason === "requested") this.keptDetached = true;
     client?.channel?.send({
       type: "detached",
       reason,
@@ -997,6 +1008,10 @@ export class SessionRuntimeHost {
   private scheduleIdleTimer(): void {
     this.cancelIdleTimer();
     if (this.closing || this.attached || this.active) return;
+    if (this.empty && this.everAttached && !this.keptDetached) {
+      this.requestGracefulStop();
+      return;
+    }
     this.idleTimer = setTimeout(
       () => this.requestGracefulStop(),
       this.payload.idleTimeoutMs,
@@ -1052,6 +1067,7 @@ export class SessionRuntimeHost {
       busy: this.busy,
       active: this.active,
       attached: this.attached,
+      ...(this.empty ? { empty: true } : {}),
       ...(this.payload.independentViews ? { independentViews: true } : {}),
       ...(this.error ? { error: this.error } : {}),
     };

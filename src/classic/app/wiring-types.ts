@@ -105,6 +105,7 @@ export interface WiringHost {
   contextLimitEditingValue: boolean;
   contextLimitDraftValue: string;
   contextLimitHitRegion: ContextLimitHitRegion | undefined;
+  pagerContextHitRegion: ContextLimitHitRegion | undefined;
   composerPointerView: ComposerPointerView | undefined;
   composerPointerGeometry: ComposerPointerGeometry | undefined;
   jumpToLatestHitRegion: { readonly left: number; readonly top: number; readonly width: number } | undefined;

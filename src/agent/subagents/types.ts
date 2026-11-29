@@ -58,6 +58,8 @@ export interface SubagentAssignment {
 export interface SubagentRun extends SubagentAssignment {
   readonly activeProvider?: ProviderId | undefined;
   readonly activeModel?: string | undefined;
+  readonly contextLimitTokens?: number | undefined;
+  readonly contextTokens?: number | undefined;
   readonly id: string;
   readonly parentSessionId: string;
   readonly attempt: number;
@@ -103,6 +105,8 @@ export interface SubagentCheckpoint {
   } | undefined;
 }
 
+export type SubagentLiveStep = "delta" | "commit" | "drop";
+
 export interface SubagentWorkerInput {
   readonly run: SubagentRun;
   readonly signal: AbortSignal;
@@ -112,6 +116,8 @@ export interface SubagentWorkerInput {
   readonly saveSummary?: ((report: string) => void) | undefined;
   readonly modelChain?: readonly SubagentModelRoute[] | undefined;
   readonly noteRoute?: ((route: SubagentModelRoute) => void) | undefined;
+  readonly contextLimitTokens?: (() => number | undefined) | undefined;
+  readonly noteContextTokens?: ((tokens: number) => void) | undefined;
   readonly recordOperationUsage?: ((snapshot: OperationUsageSnapshot) => void) | undefined;
   readonly workspace?: SubagentWorkspace | undefined;
   readonly authorize?: SubagentToolAuthorizer | undefined;
@@ -120,7 +126,7 @@ export interface SubagentWorkerInput {
   readonly emit: (event: {
     kind: SubagentEvent["kind"];
     text: string;
-    append?: boolean;
+    live?: SubagentLiveStep | undefined;
   }) => void;
 }
 

@@ -1,3 +1,4 @@
+import { COMPOSER_CHROME_COLUMNS } from "../../../src/ui-core/composer/composer-gutter.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { render } from "ink-testing-library";
@@ -100,7 +101,7 @@ describe("classic transcript and composer alignment", () => {
     const composer = ui!.lastFrame()!.split("\n").find((line) => line.includes("┏"))!;
     expect(composer.indexOf("┏")).toBe(0);
     expect(composer.lastIndexOf("┓")).toBe(columns - 1);
-    expect(h!.wiring.composerPointerView!.layout.width).toBe(columns - 6);
+    expect(h!.wiring.composerPointerView!.layout.width).toBe(columns - COMPOSER_CHROME_COLUMNS);
     const point = textPoint("draft", 2);
     click(point.x, point.y);
     expect(h!.wiring.composer.getSnapshot().state.cursor).toBe(2);

@@ -19,6 +19,7 @@ export interface RuntimeMetadata {
   readonly busy: boolean;
   readonly active?: boolean | undefined;
   readonly attached: boolean;
+  readonly empty?: boolean | undefined;
   readonly independentViews?: boolean | undefined;
   readonly error?: string | undefined;
 }
@@ -33,6 +34,7 @@ export interface RuntimeView {
   readonly busy: boolean;
   readonly active?: boolean | undefined;
   readonly attached: boolean;
+  readonly empty?: boolean | undefined;
 }
 
 export interface RuntimeLaunchSpec {
@@ -107,6 +109,7 @@ export type RuntimeChildFrame =
       readonly cwd: string;
       readonly busy: boolean;
       readonly active?: boolean | undefined;
+      readonly empty?: boolean | undefined;
       readonly title?: string | undefined;
     }
   | { readonly type: "minimise"; readonly clientId?: string | undefined }

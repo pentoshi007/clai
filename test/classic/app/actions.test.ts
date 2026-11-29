@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ACTION_IDS, type ActionId } from "../../../src/ui-core/actions/action-id.js";
 import { defaultKeymap } from "../../../src/ui-core/actions/keymap.js";
 import { createHarness, type Harness } from "./harness.js";
+import { getConfig } from "../../../src/store/config.js";
 
 let harness: Harness | undefined;
 
@@ -127,10 +128,11 @@ describe("classic action reachability", () => {
     expect(escape).toHaveBeenCalledTimes(1);
   });
 
-  it("cycles mode and reports it once", () => {
+  it("cycles mode for this session only and reports it once", () => {
     harness = createHarness();
     harness.wiring.actions.handle("app.cycle-mode", "shift+tab", keyFor());
     expect(harness.services.session.getState().mode).not.toBe("agent");
+    expect(getConfig()).not.toHaveProperty("defaultMode");
     expect(harness.toastTexts().some((text) => text.startsWith("Mode ·"))).toBe(true);
   });
 

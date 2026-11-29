@@ -107,14 +107,14 @@ function spec(
 }
 
 describe("classic command parity (W12)", () => {
-  spec(["ask", "agent"], "/ask and /agent switch mode and persist the default", async () => {
+  spec(["ask", "agent"], "/ask and /agent switch mode for this session only", async () => {
     const { services } = open();
     await run(services, "ask");
     expect(services.session.getState().mode).toBe("ask");
-    expect(getConfig().defaultMode).toBe("ask");
+    expect(getConfig()).not.toHaveProperty("defaultMode");
     await run(services, "agent");
     expect(services.session.getState().mode).toBe("agent");
-    expect(getConfig().defaultMode).toBe("agent");
+    expect(getConfig()).not.toHaveProperty("defaultMode");
   });
 
   spec(["settings"], "/settings keeps preferences open while applying changes", async () => {
@@ -388,13 +388,13 @@ describe("classic command parity (W12)", () => {
     const { services } = open();
     await run(services, "plan");
     expect(services.session.getState().mode).toBe("plan");
-    expect(getConfig().defaultMode).toBe("plan");
+    expect(getConfig()).not.toHaveProperty("defaultMode");
     await run(services, "plan", "off");
     expect(services.session.getState().mode).toBe("agent");
     await run(services, "view-plan");
     await vi.waitFor(() => expect(noticed(services, "no active plan yet")).toBe(true));
     expect(services.session.getState().mode).toBe("agent");
-    expect(getConfig().defaultMode).toBe("agent");
+    expect(getConfig()).not.toHaveProperty("defaultMode");
     expect(services.overlay.getState().kind).toBe("none");
   });
 
@@ -419,7 +419,7 @@ describe("classic command parity (W12)", () => {
       expect(overlay.title).toContain("Classic plan");
       expect(overlay.body).toContain("Display existing work");
       expect(services.session.getState().mode).toBe("ask");
-      expect(getConfig().defaultMode).toBe("ask");
+      expect(getConfig()).not.toHaveProperty("defaultMode");
     } finally {
       current.mockRestore();
     }

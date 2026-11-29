@@ -20,6 +20,14 @@ export function armedCancelHint(): string {
   return "esc again to cancel";
 }
 
+export function stopSubagentsHint(): string {
+  return "esc: stop subagents";
+}
+
+export function subagentsStoppedNotice(count: number): string {
+  return `Stopped ${count} subagent${count === 1 ? "" : "s"}`;
+}
+
 export type IdleHintId =
   | "commands"
   | "thinking"

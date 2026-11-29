@@ -119,20 +119,22 @@ describe("classic queue visibility", () => {
     try {
       await vi.waitFor(() => expect(ui.lastFrame()).toContain("QUEUED_BETA"));
       const visibleRows = h.wiring.feedViewportRows;
-      const taskQueueRow = (): string => ui.lastFrame()!.split("\n").find((row) => row.includes("ctrl+Z") && /ctrl\+H/.test(row))!;
-      expect(taskQueueRow()).toMatch(/ctrl\+H.*2(?: queued|q).*ctrl\+Z/);
+      const statusRow = (): string => ui.lastFrame()!.split("\n").at(-1)!;
+      expect(statusRow()).toContain("ctrl+H:tasks");
+      expect(statusRow()).not.toContain("queued");
+      expect(ui.lastFrame()).toMatch(/2 queued · ctrl\+Z:hide/);
       toggle(h);
       await vi.waitFor(() => expect(ui.lastFrame()).not.toContain("QUEUED_ALPHA"));
       expect(ui.lastFrame()).not.toContain("QUEUED_BETA");
-      expect(taskQueueRow()).toMatch(/ctrl\+H.*2(?: queued|q).*hidden.*ctrl\+Z/);
-      await vi.waitFor(() => expect(h.wiring.feedViewportRows).toBe(visibleRows + 3));
+      expect(ui.lastFrame()).toMatch(/2 queued \(hidden\)( · ctrl\+Z:show)?/);
+      await vi.waitFor(() => expect(h.wiring.feedViewportRows).toBe(visibleRows + 2));
       expect(h.services.session.getState().queued).toEqual(["QUEUED_ALPHA", "QUEUED_BETA"]);
       toggle(h);
       await vi.waitFor(() => expect(ui.lastFrame()).toContain("QUEUED_BETA"));
-      expect(taskQueueRow()).not.toContain("hidden");
+      expect(ui.lastFrame()).not.toContain("(hidden)");
       h.wiring.togglePlan();
       await vi.waitFor(() => expect(ui.lastFrame()).toContain("Keep working"));
-      expect(taskQueueRow()).toMatch(/ctrl\+H.*2(?: queued|q).*ctrl\+Z/);
+      expect(statusRow()).toContain("ctrl+H:tasks");
     } finally {
       ui.unmount();
       ui.cleanup();
@@ -174,10 +176,10 @@ it("keeps queued submission and automatic draining active while hidden during a 
   }));
   try {
     await vi.waitFor(() => expect(ui.lastFrame()).toContain("QUEUED_DURING_RUNNING"));
-    expect(ui.lastFrame()).toMatch(/ctrl\+H to expand · 1 queued . ctrl\+Z to hide/);
+    expect(ui.lastFrame()).toMatch(/1 queued · ctrl\+Z:hide/);
     toggle(h);
     await vi.waitFor(() => expect(ui.lastFrame()).not.toContain("QUEUED_DURING_RUNNING"));
-    expect(ui.lastFrame()).toMatch(/ctrl\+H to expand · 1 queued \(hidden\) . ctrl\+Z to show/);
+    expect(ui.lastFrame()).toMatch(/1 queued \(hidden\) · ctrl\+Z:show/);
     expect(h.services.session.getState().queued).toEqual(["QUEUED_DURING_RUNNING"]);
     expect(h.services.session.getState().running).toBe(true);
     finish?.();
@@ -186,7 +188,7 @@ it("keeps queued submission and automatic draining active while hidden during a 
       expect(h.services.session.getState().running).toBe(false);
       expect(h.services.session.getState().queued).toHaveLength(0);
     });
-    await vi.waitFor(() => expect(ui.lastFrame()).toContain("Queue hidden . ctrl+Z to show"));
+    await vi.waitFor(() => expect(ui.lastFrame()).not.toContain("queued (hidden)"));
     expect(h.wiring.getSnapshot().queueVisible).toBe(false);
   } finally {
     finish?.();

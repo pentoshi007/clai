@@ -10,6 +10,7 @@ import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
 import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-root.js";
 import { themeFor } from "../../src/ui-core/rendering/theme.js";
 import { StatusLine } from "../../src/tui-v2/components/status/status-line.js";
+import { CONTEXT_EDIT_ICON } from "../../src/ui-core/rendering/context-limit.js";
 import { ComposerInputBox } from "../../src/tui-v2/components/composer/composer-input-box.js";
 import { publishTranscriptScrollMetrics } from "../../src/tui-v2/components/transcript/transcript-scroll-port.js";
 
@@ -42,6 +43,8 @@ async function verify(width: number, planVisible: boolean): Promise<void> {
     boxRef: composerRef,
     editorRef: createRef<TextareaRenderable>(),
     focused: false,
+    mode: "agent",
+    placeholder: "",
     width,
     boxHeight: 3,
     metaShown: "",
@@ -55,7 +58,6 @@ async function verify(width: number, planVisible: boolean): Promise<void> {
     onKeyDown: noop,
   }), createElement(StatusLine, {
     session: services.session,
-    mode: "agent",
     theme,
     activity: "checking status spacing",
     width,
@@ -71,15 +73,18 @@ async function verify(width: number, planVisible: boolean): Promise<void> {
     const composer = composerRef.current;
     assert.ok(composer, "the composer is mounted");
     const row = setup.captureCharFrame().split("\n")[composer.y + composer.height]!;
-    assert.match(row, /AGENT/, row);
+    assert.doesNotMatch(row, /AGENT/, `the mode badge lives in the composer: ${row}`);
     if (planVisible) assert.equal(setup.renderer.root.findDescendantById("status-tasks-toggle"), undefined, row);
     assert.doesNotMatch(row, /\bctx\b/);
-    const context = /\b\d[\d,.]*[km]?(?:\/\d[\d,.]*[km]?)?\s*$/.exec(row);
+    const context = new RegExp(`${CONTEXT_EDIT_ICON} \\d[\\d,.]*[km]?(?:/\\d[\\d,.]*[km]?)?\\s*$`).exec(row);
     assert.ok(context, row);
     assert.equal(context.index + context[0].trimEnd().length, composer.x + composer.width - 1, `context stays inside the composer border: ${row}`);
     const beforeContext = row.slice(0, context.index);
     const branchStart = beforeContext.indexOf("\ue0a0");
-    if (branchStart >= 0 && beforeContext.slice(branchStart + 1).trim() !== "") {
+    const locationLeads = branchStart >= 0 && !/│|ctrl\+|queued|\dq\b|esc/.test(beforeContext.slice(0, branchStart));
+    if (locationLeads) {
+      assert.match(row.slice(composer.x, composer.x + 3), /^ {2}\S/, `an idle footer leads with the location under the badge: ${row}`);
+    } else if (branchStart >= 0 && beforeContext.slice(branchStart + 1).trim() !== "") {
       const gap = beforeContext.match(/ +$/)?.[0].length ?? 0;
       assert.equal(gap, 3, `location/branch and context have a three-column gap: ${row}`);
     }

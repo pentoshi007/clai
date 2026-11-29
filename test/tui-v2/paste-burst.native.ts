@@ -78,7 +78,8 @@ const composerLines = (): string[] =>
     .captureCharFrame()
     .split("\n")
     .filter((line) => line.includes("┃"))
-    .map((line) => line.replace(/[┃❯]/g, "").trim())
+    // Drop the frame, the prompt mark and the mode badge that leads the first row.
+    .map((line) => line.replace(/[┃❯]/g, "").replace(/▐[A-Z]+/, "").trim())
     .filter((line) => line.length > 0);
 
 function composerEditor(): TextareaRenderable {

@@ -194,6 +194,10 @@ export function handleMouse(host: WiringHost, event: MouseEvent): void {
     host.startContextLimitEditing();
     return;
   }
+  if (host.panels.isOpen() && contextLimitChipPressed(host.pagerContextHitRegion, event)) {
+    host.panels.handleKey("ctrl+l");
+    return;
+  }
   handleTranscriptMouse(host, event);
 }
 

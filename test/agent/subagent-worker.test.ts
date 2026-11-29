@@ -80,6 +80,14 @@ describe("isolated read-only subagent worker", () => {
     await rm(temporary, { recursive: true, force: true });
   });
 
+  it("sizes its budget from the subagent's own context limit", async () => {
+    const limit = vi.fn(() => 60_000);
+    vi.mocked(streamWithProvider).mockResolvedValue(completion());
+    await runSubagent({ ...input, contextLimitTokens: limit });
+    expect(vi.mocked(effectiveContextWindowTokens).mock.calls).toContainEqual(["openai", "gpt-4.1", 60_000]);
+    expect(limit.mock.calls.length).toBeGreaterThan(1);
+  });
+
   it("keeps its system, tools, and sent history stable, preserving native ids and reasoning", async () => {
     const requests: CompletionRequest[] = [];
     const snapshots: CompletionRequest["messages"][] = [];
@@ -115,8 +123,8 @@ describe("isolated read-only subagent worker", () => {
     expect(requests[1]!.messages[2]).toMatchObject({ role: "assistant", toolCalls: [{ id: "native-42" }], reasoningBlock, reasoningArtifacts });
     expect(requests[1]!.messages[3]).toMatchObject({ role: "tool", toolCallId: "native-42", ok: true });
     expect(runToolCall).toHaveBeenCalledWith(expect.objectContaining({ name: "fs.read", args: expect.objectContaining({ path: expect.stringContaining(join("src", "example.ts")), maxBytes: 12_000 }) }), expect.objectContaining({ signal: expect.any(AbortSignal) }));
-    expect(input.emit).toHaveBeenCalledWith({ kind: "assistant", text: "Inspecting export", append: false });
-    expect(input.emit).toHaveBeenCalledWith({ kind: "assistant", text: REPORT, append: false });
+    expect(input.emit).toHaveBeenCalledWith({ kind: "assistant", text: "Inspecting export", live: "commit" });
+    expect(input.emit).toHaveBeenCalledWith({ kind: "assistant", text: REPORT, live: "commit" });
     expect(vi.mocked(input.emit).mock.calls.filter(([event]) => event.kind === "assistant")).toHaveLength(2);
     expect(await readFile(join(cwd, "src/example.ts"), "utf8")).toBe("export const answer = 42;\n");
   });
@@ -776,6 +784,42 @@ describe("isolated read-only subagent worker", () => {
     }
   });
 
+  it("streams the final report live while it is generated and commits it in place", async () => {
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
+    vi.mocked(streamWithProvider).mockImplementation(async (_request, onToken) => {
+      const half = Math.floor(REPORT.length / 2);
+      onToken(REPORT.slice(0, half));
+      await pause();
+      onToken(REPORT.slice(half));
+      await pause();
+      return completion(REPORT);
+    });
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    const assistant = vi.mocked(input.emit).mock.calls.map(([event]) => event).filter((event) => event.kind === "assistant");
+    const deltas = assistant.filter((event) => event.live === "delta");
+    expect(deltas.length).toBeGreaterThanOrEqual(2);
+    expect(deltas[0]!.text.length).toBeLessThan(REPORT.length);
+    expect(deltas.at(-1)!.text).toBe(REPORT);
+    expect(assistant.at(-1)).toEqual({ kind: "assistant", text: REPORT, live: "commit" });
+  });
+
+  it("never streams a partial checkpoint as a visible reply", async () => {
+    const partial = REPORT.replace("Status: complete", "Status: partial");
+    let round = 0;
+    vi.mocked(streamWithProvider).mockImplementation(async (_request, onToken) => {
+      const text = ++round === 1 ? partial : REPORT;
+      onToken(text.slice(0, 40));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      onToken(text.slice(40));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return completion(text);
+    });
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    const deltas = vi.mocked(input.emit).mock.calls.map(([event]) => event).filter((event) => event.live === "delta");
+    expect(deltas.length).toBeGreaterThan(0);
+    expect(deltas.every((event) => !event.text.includes("Status: partial"))).toBe(true);
+  });
+
   it("keeps streamed compaction and spontaneous partial reports internal", async () => {
     vi.mocked(effectiveContextWindowTokens).mockReturnValue(16_384);
     vi.mocked(runToolCall).mockResolvedValue({ ok: true, output: "x".repeat(12_000) });
@@ -801,8 +845,8 @@ describe("isolated read-only subagent worker", () => {
     });
     await expect(runSubagent(input)).resolves.toBe(REPORT);
     expect(compacted).toBe(true);
-    expect(vi.mocked(input.emit).mock.calls.filter(([event]) => event.kind === "assistant")).toEqual([
-      [{ kind: "assistant", text: REPORT, append: false }],
+    expect(vi.mocked(input.emit).mock.calls.filter(([event]) => event.kind === "assistant" && event.live !== "drop")).toEqual([
+      [{ kind: "assistant", text: REPORT, live: "commit" }],
     ]);
     const resumed = vi.mocked(streamWithProvider).mock.calls.at(-1)![0];
     expect(resumed.messages[2]!.content).toContain(partial);
@@ -816,7 +860,7 @@ describe("isolated read-only subagent worker", () => {
     await expect(runSubagent(input)).resolves.toBe(REPORT);
     expect(runToolCall).toHaveBeenCalledOnce();
     expect(vi.mocked(input.emit).mock.calls.filter(([event]) => event.kind === "assistant")).toEqual([
-      [{ kind: "assistant", text: REPORT, append: false }],
+      [{ kind: "assistant", text: REPORT, live: "commit" }],
     ]);
   });
 
@@ -880,7 +924,7 @@ describe("isolated read-only subagent worker", () => {
     await expect(runSubagent(input)).resolves.toBe(report);
     expect(streamWithProvider).toHaveBeenCalledOnce();
     expect(checkpoint?.finished).toBe(true);
-    expect(input.emit).toHaveBeenCalledWith({ kind: "assistant", text: report, append: false });
+    expect(input.emit).toHaveBeenCalledWith({ kind: "assistant", text: report, live: "commit" });
   });
 
   it.each([true, false])("bounds unsafe provider output without publishing it: streamed=%s", async (streamed) => {
@@ -902,7 +946,7 @@ describe("isolated read-only subagent worker", () => {
       return completion(text);
     });
     await expect(runSubagent(input)).resolves.toBe(text);
-    expect(input.emit).toHaveBeenCalledWith({ kind: "assistant", text, append: false });
+    expect(input.emit).toHaveBeenCalledWith({ kind: "assistant", text, live: "commit" });
     expect(checkpoint?.finished).toBe(true);
   });
 

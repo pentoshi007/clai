@@ -1,4 +1,3 @@
-import { setDefaultMode } from "../../store/config.js";
 import type { ActionId } from "../../ui-core/actions/action-id.js";
 import type { OverlayContext } from "../../ui-core/controllers/focus-controller.js";
 import { modeSwitchSummary, nextMode } from "../../ui-core/actions/mode-cycle.js";
@@ -212,7 +211,6 @@ export class ClassicActionHandlers {
       case "app.cycle-mode": {
         const mode = nextMode(services.session.getState().mode);
         services.session.setMode(mode);
-        setDefaultMode(mode);
         notify(services, `Mode · ${mode.toUpperCase()} — ${modeSwitchSummary(mode)} · ⇧⇥`, {
           key: "mode",
           level: "success",

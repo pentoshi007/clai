@@ -1,16 +1,12 @@
 import { defaultModels, sanitizeProviderModel } from "../../llm/provider.js";
 import type { ExaSearchType, SearchProviderId } from "../../tools/web/types.js";
-import type { Mode, ProviderId, ReasoningPreference } from "../../types.js";
+import type { ProviderId, ReasoningPreference } from "../../types.js";
 import { ClaiConfig, findCustomProviderDefSync, getConfig, store, updateConfig } from "./endpoints.js";
 import { readFileSync } from "node:fs";
 
 export function setDefaultProvider(provider: ProviderId): ClaiConfig {
   const model = getProviderModel(provider);
   return updateConfig({ defaultProvider: provider, defaultModel: model });
-}
-
-export function setDefaultMode(mode: Mode): ClaiConfig {
-  return updateConfig({ defaultMode: mode });
 }
 
 export function setProviderModel(

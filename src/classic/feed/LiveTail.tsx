@@ -20,6 +20,7 @@ export const LiveTail = memo(function LiveTail(props: {
   readonly highlight?: FeedHighlight | undefined;
   /** Pre-painted prompt row pinned over the top transcript row while its turn is scrolled. */
   readonly sticky?: string | undefined;
+  readonly footer?: string | undefined;
 }): ReactNode {
   const { ink, highlight } = props;
   const filler = Math.max(0, props.rows - props.window.height);
@@ -37,10 +38,12 @@ export const LiveTail = memo(function LiveTail(props: {
   });
   if (props.sticky !== undefined && lines.length > 0) lines[0] = props.sticky;
   for (let index = 0; index < filler; index += 1) lines.push(" ");
+  if (props.footer !== undefined && props.rows > 0) lines[props.rows - 1] = props.footer;
   const content = lines.join("\n");
   const columns = props.columns;
   const fits = columns !== undefined && props.window.rows.every((row) => layoutWidth(row.line) <= columns)
-    && (props.sticky === undefined || layoutWidth(props.sticky) <= columns);
+    && (props.sticky === undefined || layoutWidth(props.sticky) <= columns)
+    && (props.footer === undefined || layoutWidth(props.footer) <= columns);
   let rendered: ReactNode = null;
   if (lines.length > 0) {
     rendered = fits

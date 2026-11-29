@@ -546,14 +546,14 @@ describe("SubagentManager", () => {
     expect(manager.restart(retained.at(-1)!.id).attempt).toBe(2);
   });
 
-  it("merges assistant deltas before redaction and bounds activity without truncating reports", async () => {
+  it("redacts the whole live reply and bounds activity without truncating reports", async () => {
     const { manager, work } = controlled();
     manager.setEnabled(true);
     const run = manager.start({ ...assignment, title: "\x1b[31mTitle\x1b[0m", context: "api_key=privatevalue" });
     await tick();
     const emit = work[0]!.input.emit;
-    emit({ kind: "assistant", text: "sk-first", append: true });
-    emit({ kind: "assistant", text: "second", append: true });
+    emit({ kind: "assistant", text: "sk-first", live: "delta" });
+    emit({ kind: "assistant", text: "sk-firstsecond", live: "delta" });
     expect(manager.get(run.id)?.events.at(-1)?.text).toBe("sk-••••••");
     expect(manager.get(run.id)?.title).toBe("Title");
     expect(manager.get(run.id)?.context).toBe("api_key=[redacted]");
@@ -667,10 +667,10 @@ describe("SubagentManager", () => {
     manager.setEnabled(true);
     const run = manager.start(assignment);
     await tick();
-    work[0]!.input.emit({ kind: "assistant", text: '{"api_key":"private', append: true });
+    work[0]!.input.emit({ kind: "assistant", text: '{"api_key":"private', live: "delta" });
     await vi.advanceTimersByTimeAsync(400);
     work[0]!.input.emit({ kind: "tool", text: "Reading file" });
-    work[0]!.input.emit({ kind: "assistant", text: 'continuation"}', append: true });
+    work[0]!.input.emit({ kind: "assistant", text: '{"api_key":"privatecontinuation"}', live: "delta" });
     await vi.advanceTimersByTimeAsync(400);
     expect(manager.get(run.id)?.events.find((event) => event.kind === "assistant")?.text).toBe('{"api_key":[redacted]}');
     expect(snapshots.join("\n")).not.toMatch(/private|continuation/);
@@ -678,18 +678,20 @@ describe("SubagentManager", () => {
     expect((await manager.wait(run.id)).status).toBe("completed");
   });
 
-  it("does not expose a secret continuation after its assistant event is evicted", async () => {
+  it("does not expose a secret continuation after its live reply is evicted", async () => {
     const { manager, work } = controlled();
     manager.setEnabled(true);
     const run = manager.start(assignment);
     await tick();
-    work[0]!.input.emit({ kind: "assistant", text: "sk-private", append: true });
+    work[0]!.input.emit({ kind: "assistant", text: "sk-private", live: "delta" });
     for (let index = 0; index < 100; index++) work[0]!.input.emit({ kind: "notice", text: String(index) });
-    work[0]!.input.emit({ kind: "assistant", text: "continuation", append: true });
-    expect(JSON.stringify(manager.get(run.id))).not.toContain("continuation");
-    work[0]!.input.emit({ kind: "assistant", text: "New assistant message" });
-    work[0]!.input.emit({ kind: "assistant", text: " continues", append: true });
+    work[0]!.input.emit({ kind: "assistant", text: "sk-privatecontinuation", live: "delta" });
+    expect(JSON.stringify(manager.get(run.id))).not.toMatch(/private|continuation/);
+    work[0]!.input.emit({ kind: "assistant", text: "sk-privatecontinuation", live: "commit" });
+    work[0]!.input.emit({ kind: "assistant", text: "New assistant message", live: "delta" });
+    work[0]!.input.emit({ kind: "assistant", text: "New assistant message continues", live: "delta" });
     expect(manager.get(run.id)?.events.at(-1)?.text).toBe("New assistant message continues");
+    expect(manager.get(run.id)?.events.filter((event) => event.text.startsWith("New assistant")).length).toBe(1);
   });
 
   it("allows empty context, rejects invisible required text, and isolates invalid restored records", async () => {

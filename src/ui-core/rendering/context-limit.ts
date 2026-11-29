@@ -19,16 +19,31 @@ export function formatContextK(n: number): string {
   return `${m.toFixed(1).replace(/\.0$/, "")}M`;
 }
 
+/**
+ * Leads the footer context chip so it reads as editable (click or ctrl+L):
+ * Nerd Font `nf-fa-pencil` (U+F040). Like the Powerline branch icon beside
+ * it, it needs a patched terminal font. It must stay in the BMP: astral
+ * icons (e.g. Material `nf-md-*`) are measured as two cells by both layout
+ * engines but drawn in one, which shifts the chip off the composer edge.
+ */
+export const CONTEXT_EDIT_ICON = "\uf040";
+
+/** Icon plus the space that separates it from the value. */
+export function contextEditPrefix(unicode = true): string {
+  return unicode ? `${CONTEXT_EDIT_ICON} ` : "";
+}
+
 export function contextChipForDensity(
   usage: ContextUsageSnapshot | undefined,
   _density: StatusDensity,
 ): string | undefined {
   if (!usage) return undefined;
-  const approx = !usage.exact && usage.contextTokens > 0 ? "~" : "";
-  const used = `${approx}${formatContextK(usage.contextTokens)}`;
-  return usage.contextLimit > 0
-    ? `${used}/${formatContextK(usage.contextLimit)}`
-    : used;
+  return contextChipLabel(usage.contextTokens, usage.contextLimit);
+}
+
+export function contextChipLabel(tokens: number, limit: number): string {
+  const used = formatContextK(tokens);
+  return limit > 0 ? `${used}/${formatContextK(limit)}` : used;
 }
 
 export function parseContextLimitInput(value: string): number | undefined | null {

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { statusRows, type StatusViewInput } from "../../src/classic/chrome/status-rows.js";
+import { composerModeGutter } from "../../src/classic/chrome/Composer.js";
+import {
+  COMPOSER_MODE_GUTTER_COLUMNS,
+  modeBadgeParts,
+  modeGutterPadding,
+} from "../../src/ui-core/composer/composer-gutter.js";
+import { displayWidth } from "../../src/classic/render/measure.js";
 import { createInkTheme } from "../../src/classic/render/ink-theme.js";
 import { renderIntroHeaderLines } from "../../src/ui-core/rendering/intro-header.js";
 import { modeBadgeToken, themeFor } from "../../src/ui-core/rendering/theme.js";
@@ -13,26 +19,6 @@ const ink = createInkTheme({ themeHint: "dark", colorMode: "truecolor", unicode:
 function backgroundSequence(hex: string): string {
   const [r, g, b] = [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
   return `\x1b[48;2;${r};${g};${b}m`;
-}
-
-function statusInput(mode: Mode): StatusViewInput {
-  return {
-    ink,
-    columns: 120,
-    allocatedRows: 1,
-    mode,
-    contextChip: "ctx 0/250k 0%",
-    contextUsage: undefined,
-    running: false,
-    compacting: false,
-    activity: undefined,
-    cancelArmed: false,
-    tick: 0,
-    hasDraft: false,
-    queued: 0,
-    planVisible: false,
-    hasActivePlan: false,
-  };
 }
 
 function introBadgeLine(mode: Mode): string {
@@ -62,10 +48,17 @@ describe("mode badge colors", () => {
     }
   });
 
-  it.each(MODES)("paints the %s badge on the intro card like the status bar below the composer", (mode) => {
+  it.each(MODES)("paints the %s badge on the intro card like the composer gutter", (mode) => {
     const expected = backgroundSequence(theme[modeBadgeToken(mode)]);
-    const statusRow = statusRows(statusInput(mode)).join("\n");
-    expect(statusRow).toContain(expected);
+    expect(composerModeGutter(ink, mode)).toContain(expected);
     expect(introBadgeLine(mode)).toContain(expected);
+  });
+
+  it.each(MODES)("fills the same fixed gutter for %s so switching modes never moves the prompt mark", (mode) => {
+    expect(displayWidth(composerModeGutter(ink, mode))).toBe(COMPOSER_MODE_GUTTER_COLUMNS);
+    const ascii = createInkTheme({ themeHint: "dark", colorMode: "none", unicode: false });
+    expect(displayWidth(composerModeGutter(ascii, mode))).toBe(COMPOSER_MODE_GUTTER_COLUMNS);
+    const { cap, plate } = modeBadgeParts(mode);
+    expect(cap.length + plate.length + modeGutterPadding(mode).length).toBe(COMPOSER_MODE_GUTTER_COLUMNS);
   });
 });

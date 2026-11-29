@@ -63,17 +63,15 @@ describe("status line hints and Esc semantics", () => {
     expect(statusLine).toContain('overflow: "hidden"');
   });
 
-  it("renders the context chip in both busy and idle branches", () => {
+  it("renders the context chip once, outside the busy/idle segment choice", () => {
     const statusLine = readFileSync(STATUS_LINE, "utf8");
     const busyStart = statusLine.indexOf("if (busy) {");
-    const idleStart = statusLine.indexOf("\n\n  return (", busyStart);
+    const returnStart = statusLine.indexOf("\n  return (", busyStart);
 
     expect(busyStart).toBeGreaterThanOrEqual(0);
-    expect(idleStart).toBeGreaterThan(busyStart);
-    expect(statusLine.slice(busyStart, idleStart)).toContain(
-      "<ContextLimitChip",
-    );
-    expect(statusLine.slice(idleStart)).toContain("<ContextLimitChip");
+    expect(returnStart).toBeGreaterThan(busyStart);
+    expect(statusLine.split("<ContextLimitChip").length - 1).toBe(1);
+    expect(statusLine.slice(returnStart)).toContain("<ContextLimitChip");
   });
 
   it("never accepts or renders MCP live state in the status line", () => {

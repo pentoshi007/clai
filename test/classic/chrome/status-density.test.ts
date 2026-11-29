@@ -11,6 +11,8 @@ import {
   type StatusViewInput,
 } from "../../../src/classic/chrome/status-rows.js";
 import { allocateChrome } from "../../../src/classic/chrome/row-budget.js";
+import { CONTEXT_EDIT_ICON } from "../../../src/ui-core/rendering/context-limit.js";
+import { renderColumns } from "../../../src/ui-core/rendering/text-width.js";
 import { plainText } from "../../../src/classic/render/ansi-text.js";
 import { createInkTheme } from "../../../src/classic/render/ink-theme.js";
 import { displayWidth } from "../../../src/classic/render/measure.js";
@@ -36,7 +38,6 @@ function base(columns: number, overrides: Partial<StatusViewInput> = {}): Status
     ink,
     columns,
     allocatedRows: 1,
-    mode: "agent",
     contextChip: "ctx 24.1k/128k",
     contextUsage: usage(24_100, 128_000),
     running: false,
@@ -45,7 +46,6 @@ function base(columns: number, overrides: Partial<StatusViewInput> = {}): Status
     cancelArmed: false,
     tick: 0,
     hasDraft: false,
-    queued: 0,
     planVisible: false,
     hasActivePlan: false,
     ...overrides,
@@ -65,7 +65,7 @@ const STATES: readonly {
     name: "armed-cancel",
     overrides: { running: true, activity: "responding", cancelArmed: true },
   },
-  { name: "queued", overrides: { queued: 2, hasDraft: true } },
+  { name: "draft", overrides: { hasDraft: true } },
   { name: "compacting", overrides: { compacting: true } },
 ];
 
@@ -83,15 +83,61 @@ describe("status rows", () => {
     }
   }
 
-  it("keeps exactly one row at every width, badge left and context inside the right border", () => {
+  it("keeps exactly one row at every width with the editable context inside the right border", () => {
     for (const width of WIDTHS) {
       const rows = statusRows(base(width));
       expect(rows).toHaveLength(1);
       const row = plainText(rows[0]!);
-      expect(row.trim().startsWith("AGENT")).toBe(true);
-      expect(row.trimEnd().endsWith(width < 68 ? "24.1k" : "24.1k/128k")).toBe(true);
+      expect(row).not.toContain("AGENT");
+      expect(row).not.toMatch(/ctrl\+N|ctrl\+L|newline|ctx limit/);
+      expect(row.trimEnd().endsWith(`${CONTEXT_EDIT_ICON} ${width < 68 ? "24.1k" : "24.1k/128k"}`)).toBe(true);
     }
   });
+
+  it("starts the hints under the composer's mode badge", () => {
+    const row = plainText(statusRows(base(120, { hasDraft: true }))[0]!);
+    expect(row.startsWith("  ctrl+X:cut")).toBe(true);
+    const busy = plainText(statusRows(base(120, { running: true, activity: "responding" }))[0]!);
+    expect(busy).toMatch(/^ {2}\S/);
+  });
+
+  it("places cwd and branch between the hints and the metrics like OpenTUI", () => {
+    const row = plainText(statusRows(base(140, { hasDraft: true, cwd: "~/repo/clai", branch: "main", showLocation: true }))[0]!);
+    expect(row).toMatch(new RegExp(`ctrl\\+Q:clear +~/repo/clai \ue0a0 main {3}${CONTEXT_EDIT_ICON} 24\\.1k/128k$`));
+    const hidden = plainText(statusRows(base(100, { hasDraft: true, cwd: "~/repo/clai", branch: "main", showLocation: false }))[0]!);
+    expect(hidden).not.toContain("~/repo/clai");
+  });
+
+  it.each([48, 100, 140])("leads with cwd and branch while the footer is idle and empty at %i columns", (columns) => {
+    const location = { cwd: "~/repo/clai", branch: "main", showLocation: columns > 119 };
+    const idle = plainText(statusRows(base(columns, location))[0]!);
+    expect(idle).toMatch(/^ {2}~\/repo\/clai \ue0a0 main +\S/);
+    const typing = plainText(statusRows(base(columns, { ...location, hasDraft: true }))[0]!);
+    expect(typing.startsWith("  ctrl+X:cut")).toBe(true);
+    const running = plainText(statusRows(base(columns, { ...location, running: true, activity: "x" }))[0]!);
+    expect(running).toMatch(/^ {2}⠋/);
+  });
+
+  it("clips the branch before the path and never overflows", () => {
+    const long = { cwd: "~/a/very/deep/project/path/that/keeps/going", branch: "feature/".repeat(12), showLocation: true };
+    for (const width of [48, 68, 96, 120, 160]) {
+      const row = statusRows(base(width, { ...long, running: true, activity: "shell.exec npm test" }))[0]!;
+      expect(displayWidth(row)).toBeLessThanOrEqual(width);
+    }
+  });
+
+  it("keeps the tasks toggle visible while busy", () => {
+    const row = plainText(statusRows(base(120, { running: true, activity: "x", hasActivePlan: true }))[0]!);
+    expect(row).toMatch(/esc: cancel · ctrl\+H:tasks/);
+  });
+
+  it("keeps the edit icon a single BMP column so the chip stays flush with the composer border", () => {
+    expect(CONTEXT_EDIT_ICON).toHaveLength(1);
+    expect(displayWidth(CONTEXT_EDIT_ICON)).toBe(1);
+    expect(renderColumns(CONTEXT_EDIT_ICON)).toBe(1);
+  });
+
+
 
   it("renders context editing inline without the legacy percentage chip", () => {
     const editing = statusRows(

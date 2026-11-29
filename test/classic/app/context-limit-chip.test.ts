@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { render } from "ink-testing-library";
 import { afterEach, describe, expect, it } from "vitest";
+import { CONTEXT_EDIT_ICON } from "../../../src/ui-core/rendering/context-limit.js";
 import { clearModelCatalogFacts, registerModelCatalogFacts } from "../../../src/llm/capabilities.js";
 import { ClassicApp } from "../../../src/classic/app/ClassicApp.js";
 import { ServicesProvider } from "../../../src/ui-core/react/providers.js";
@@ -48,7 +49,7 @@ describe("Classic context chip", () => {
     const composerRight = frame.findLast((line) => line.includes("┓"))!.lastIndexOf("┓");
     expect(region.left + region.width).toBe(composerRight);
     expect(frame[region.top]?.trimEnd().length).toBe(composerRight);
-    expect(frame[region.top]?.slice(region.left, region.left + region.width)).toMatch(/^0(?:\/250k)?$/);
+    expect(frame[region.top]?.slice(region.left, region.left + region.width)).toMatch(new RegExp(`^${CONTEXT_EDIT_ICON} 0(?:/250k)?$`));
     h.wiring.handleMouse(mouse(region.left, region.top));
     expect(h.wiring.contextLimitEditingValue).toBe(true);
     expect(h.wiring.contextLimitDraftValue).toBe("200000");

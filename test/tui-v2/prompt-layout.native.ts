@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { testRender } from "@opentui/react/test-utils";
 import { App } from "../../src/tui-v2/app/App.js";
+import { UserMessage } from "../../src/tui-v2/components/transcript/user-message.js";
+import { TerminalDimensionsContext } from "../../src/tui-v2/hooks/terminal-dimensions.js";
+import { themeFor } from "../../src/ui-core/rendering/theme.js";
 import { ServicesProvider } from "../../src/ui-core/react/providers.js";
 import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-root.js";
 import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
@@ -44,8 +47,11 @@ for (const width of [100, 140]) {
     assert.match(frame[toggleRow]!, /\(\d+ more lines\)/);
     const textLeft = frame[firstRow]!.indexOf("prompt line 1");
     for (let row = firstRow + 1; row < toggleRow; row += 1) {
+      if (frame[row]!.includes("YOU")) continue;
       assert.equal(frame[row]!.search(/\S/), textLeft, "continuation rows share the prompt text column");
     }
+    const badgeRow = frame.findIndex(line => line.includes("YOU"));
+    assert.equal(badgeRow - firstRow, 2, "the badge sits at the vertical centre of the collapsed prompt");
 
     const prompt = setup.renderer.root.findDescendantById(userItemId)!;
     const cardRight = prompt.x + prompt.width - 1;
@@ -74,4 +80,30 @@ for (const width of [100, 140]) {
     await setup.renderer.idle();
   }
 }
-console.log("Native prompt layout passed: aligned collapsible prompt, direct pager, transcript-width queue beside a full-height tasks pane");
+async function cardLayout(text: string): Promise<{ height: number; badgeRow: number }> {
+  const setup = await testRender(createElement(TerminalDimensionsContext.Provider, {
+    value: { width: 80, height: 8 },
+    children: createElement(UserMessage, {
+      item: { kind: "user", id: "card", text, done: true },
+      theme: themeFor("dark"),
+      onOpen() {},
+      contentWidth: 60,
+    }),
+  }), { width: 80, height: 8, useThread: false });
+  try {
+    await act(async () => { await setup.flush(); });
+    const card = setup.renderer.root.findDescendantById("card")!;
+    const frame = setup.captureSpans();
+    const badgeRow = frame.lines.findIndex(line => line.spans.some(span => span.text.includes("YOU")));
+    return { height: card.height, badgeRow: badgeRow - card.y };
+  } finally {
+    await act(async () => { setup.renderer.destroy(); });
+    await setup.renderer.idle();
+  }
+}
+
+assert.deepEqual(await cardLayout("one line prompt"), { height: 1, badgeRow: 0 }, "a single-line prompt keeps the badge on its only row");
+assert.deepEqual(await cardLayout("first line\nsecond line"), { height: 2, badgeRow: 1 }, "a two-line prompt centres the badge on the lower middle row");
+assert.deepEqual(await cardLayout("first\nsecond\nthird"), { height: 3, badgeRow: 1 }, "a three-line prompt centres the badge");
+assert.deepEqual(await cardLayout("first\nsecond\nthird\nfourth"), { height: 4, badgeRow: 2 }, "a four-line prompt centres the badge on the lower middle row");
+console.log("Native prompt layout passed: aligned collapsible prompt, direct pager, transcript-width queue beside a full-height tasks pane, vertically centred badge");

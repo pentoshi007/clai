@@ -5,6 +5,7 @@ import {
   pickerInitialState,
   pickerKey,
   pickerView,
+  pickerWheel,
 } from "../../../src/classic/panels/picker-panel.js";
 import { createHarness, ink, rowsOf } from "./harness.js";
 import { renderColumns } from "../../../src/ui-core/rendering/text-width.js";
@@ -199,5 +200,84 @@ describe("picker adjustment controls", () => {
     harness.press("left");
     expect(adjust).toHaveBeenCalledWith("gpt-oss-20b", -1);
     harness.panels.dispose();
+  });
+});
+
+describe("picker selection window", () => {
+  const history: PickerRequest = {
+    title: "History",
+    historyStyle: true,
+    options: Array.from({ length: 20 }, (_, index) => ({ value: `s${index}`, label: `session ${index}`, description: `prompt ${index}` })),
+  };
+  const rows = 14;
+  const press = (state: ReturnType<typeof pickerInitialState>, chord: string) =>
+    pickerKey({ request: history, state, chord, rows, columns: 80 }).state;
+
+  it("moves the highlight through a still window and scrolls only past its edge", () => {
+    let state = pickerInitialState(history);
+    const first = press(state, "down");
+    expect(first).toMatchObject({ cursor: 1, top: 0 });
+    state = first;
+    let scrolledAt = -1;
+    for (let step = 2; step < 20 && scrolledAt < 0; step += 1) {
+      state = press(state, "down");
+      if (state.top > 0) scrolledAt = step;
+    }
+    expect(scrolledAt).toBeGreaterThan(2);
+    const top = state.top;
+    const back = press(state, "up");
+    expect(back.top).toBe(top);
+    expect(back.cursor).toBe(state.cursor - 1);
+  });
+
+  const wheel = (state: ReturnType<typeof pickerInitialState>, delta: number) =>
+    pickerWheel({ request: history, state, rows, columns: 80, delta });
+  const view = (state: ReturnType<typeof pickerInitialState>) =>
+    pickerView({ ink, columns: 80, rows, request: history, state });
+  const selectedRow = (state: ReturnType<typeof pickerInitialState>) =>
+    view(state).frame.body.findIndex((row) => row.includes("❯"));
+
+  it("scrolls the list under the wheel without moving or wrapping the selection", () => {
+    let state = press(press(pickerInitialState(history), "down"), "down");
+    const start = selectedRow(state);
+    state = wheel(state, 2);
+    expect(state.cursor).toBe(2);
+    expect(view(state).top).toBe(2);
+    expect(selectedRow(state)).toBe(start - 2);
+    state = wheel(state, 6);
+    expect(selectedRow(state)).toBe(-1);
+    state = wheel(state, -8);
+    expect(selectedRow(state)).toBe(start);
+    state = pickerInitialState(history);
+    for (let tick = 0; tick < 100; tick += 1) state = wheel(state, 3);
+    expect(state.cursor).toBe(0);
+    const bottom = view(state).top;
+    expect(wheel(state, 3)).toBe(state);
+    expect(view(wheel(state, -100)).top).toBe(0);
+    expect(bottom).toBeGreaterThan(0);
+  });
+
+  it("stops at the newest and oldest history entries instead of wrapping", () => {
+    const newest = pickerInitialState(history);
+    expect(press(newest, "up").cursor).toBe(0);
+    expect(press(newest, "shift+tab").cursor).toBe(0);
+    const oldest = press(newest, "end");
+    expect(oldest.cursor).toBe(19);
+    expect(press(oldest, "down").cursor).toBe(19);
+    expect(press(oldest, "tab").cursor).toBe(19);
+  });
+
+  it("keeps wrapping for ordinary pickers", () => {
+    const state = pickerInitialState(MODELS);
+    expect(pickerKey({ request: MODELS, state: { ...state, cursor: 0 }, chord: "up", rows: 8 }).state.cursor).toBe(2);
+    expect(pickerKey({ request: MODELS, state: { ...state, cursor: 2 }, chord: "down", rows: 8 }).state.cursor).toBe(0);
+  });
+
+  it("brings a scrolled-away selection back into view on the next arrow key", () => {
+    let state = pickerInitialState(history);
+    for (let tick = 0; tick < 10; tick += 1) state = wheel(state, 3);
+    state = press(state, "down");
+    expect(state.cursor).toBe(1);
+    expect(selectedRow(state)).toBeGreaterThanOrEqual(0);
   });
 });

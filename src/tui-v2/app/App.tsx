@@ -8,8 +8,8 @@ import type { MouseEvent, ScrollBoxRenderable } from "@opentui/core";
 import {
   COMPOSER_MAX_HEIGHT,
   MIN_CHAT_ROWS,
-  SINGLE_MAX_COLS,
   computeLayout,
+  footerShowsLocation,
 } from "../../ui-core/layout/compute-layout.js";
 import { ComposerEditor } from "../composer/composer-editor.js";
 import { maxComposerTextRows } from "../../ui-core/composer/composer-height.js";
@@ -54,14 +54,13 @@ import { composerActionPort } from "../../ui-core/composer/composer-action-port.
 import { useHasDraft } from "../../ui-core/react/use-has-draft.js";
 import { formatShortcutsReference } from "../../ui-core/actions/format-shortcuts.js";
 import { formatCommandHelpMarkdown } from "../../ui-core/rendering/format-help.js";
-import { armedCancelHint } from "../../ui-core/rendering/status-segments.js";
+import { armedCancelHint, subagentsStoppedNotice } from "../../ui-core/rendering/status-segments.js";
 import {
   CTRL_C_QUIT_WINDOW_MS,
   ESC_CANCEL_WINDOW_MS,
   ESC_SAME_PRESS_MS,
 } from "../../ui-core/actions/cancel-timing.js";
 import { notify, notifyWarn } from "../../ui-core/notify.js";
-import { setDefaultMode } from "../../store/config.js";
 import { maybeShowUpdateToast } from "../../ui-core/commands/startup-update.js";
 import { modeSwitchSummary, nextMode } from "../../ui-core/actions/mode-cycle.js";
 import {
@@ -185,7 +184,6 @@ export function App(): ReactNode {
   });
 
   const sessionRunning = useSessionField(services.session, (state) => state.running);
-  const sessionMode = useSessionField(services.session, (state) => state.mode);
   const transcriptScrollRef = useRef<ScrollBoxRenderable>(null);
   const completionRows = Math.max(6, Math.min(12, Math.floor(height / 3)));
   const requestedSplitPlanWidth =
@@ -214,9 +212,7 @@ export function App(): ReactNode {
   const splitTasks = splitPlanW > 0;
   const planPaneWidth = splitPlanW || widthBudget.overlayPlanWidth;
   const planRendered = splitTasks || widthBudget.showPlanOverlay;
-  // Location and branch use the tasks pane's auto-show width rule (wider than
-  // SINGLE_MAX_COLS), independent of whether a plan or the pane exists.
-  const showLocation = terminalWidth > SINGLE_MAX_COLS;
+  const showLocation = footerShowsLocation(terminalWidth);
 
   useEffect(() => {
     const fallback = focusAfterPlanSuppression(focusContext, planRendered);
@@ -496,6 +492,12 @@ export function App(): ReactNode {
     });
   }, [services]);
 
+  const stopSubagents = useCallback((): void => {
+    clearEscapeCancellation();
+    const stopped = services.cancel.stopSubagents();
+    if (stopped > 0) notify(services, subagentsStoppedNotice(stopped), { key: "escape-subagents", durationMs: 2400 });
+  }, [services]);
+
   function handleEscapeCancellation(dismissed: boolean): void {
     const now = Date.now();
     if (
@@ -512,6 +514,7 @@ export function App(): ReactNode {
       dismissed,
       doublePress,
       hasForegroundWork: services.cancel.hasForegroundWork(),
+      hasRunningSubagents: services.cancel.runningSubagents() > 0,
     });
 
     if (action === "dismiss") {
@@ -525,6 +528,11 @@ export function App(): ReactNode {
 
     if (action === "cancel-foreground") {
       stopMainAgent();
+      return;
+    }
+
+    if (action === "stop-subagents") {
+      stopSubagents();
       return;
     }
 
@@ -577,7 +585,6 @@ export function App(): ReactNode {
     const current = services.session.getState().mode;
     const target = nextMode(current);
     services.session.setMode(target);
-    setDefaultMode(target);
     notify(
       services,
       `Mode · ${target.toUpperCase()} — ${modeSwitchSummary(target)} · ⇧⇥`,
@@ -765,7 +772,6 @@ export function App(): ReactNode {
 
         <StatusLine
           session={services.session}
-          mode={sessionMode}
           theme={theme}
           activity={runningStatus}
           width={contentInnerWidth}
@@ -783,6 +789,7 @@ export function App(): ReactNode {
           hasDraft={hasDraft}
           cancelArmed={escapeCancelArmed}
           onRequestCancel={stopMainAgent}
+          onStopSubagents={stopSubagents}
           onContextLimitEditingStart={startContextLimitEditing}
           onFocusComposer={focusComposer}
         />

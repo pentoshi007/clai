@@ -72,7 +72,7 @@ describe("Classic expanded overlays", () => {
       const size = overlaySize(columns, rows);
       if (columns >= 24) {
         const top = frame.split("\n").findIndex((line) => line.includes("Orchestration"));
-        expect(top).toBe(size.marginY);
+        expect(top).toBe(size.marginTop);
         expect(frame.split("\n").filter((line) => line.includes("│")).length).toBe(size.height - 2);
       }
       services.overlay.selectPicker("on");

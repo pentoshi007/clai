@@ -7,7 +7,10 @@ import {
   DEFAULT_ARTIFACT_PAGE_BYTES,
   type ArtifactPage,
   type ArtifactPagerSource,
+  type PagerContextLimit,
+  type PagerContextUsage,
 } from "./artifact-pager-source.js";
+import { subagentContextLimit } from "../../agent/subagents/context-limit.js";
 import { subagentDurationLabel } from "./duration.js";
 import {
   buildSubagentFeed,
@@ -238,8 +241,35 @@ class SubagentActivityHistory {
   }
 }
 
+export function subagentContextUsage(run: SubagentRun): PagerContextUsage {
+  const provider = run.activeProvider ?? run.provider;
+  const model = run.activeModel ?? run.model;
+  return {
+    tokens: run.contextTokens ?? 0,
+    limit: subagentContextLimit(provider, model, run.contextLimitTokens),
+    custom: run.contextLimitTokens !== undefined,
+  };
+}
+
+function subagentContextLimitControl(
+  manager: Pick<SubagentManager, "get"> & Partial<Pick<SubagentManager, "setContextLimit">>,
+  id: string,
+): PagerContextLimit | undefined {
+  const setContextLimit = manager.setContextLimit?.bind(manager);
+  if (!setContextLimit) return undefined;
+  return {
+    usage() {
+      const run = manager.get(id);
+      return run ? subagentContextUsage(run) : undefined;
+    },
+    set(limit) {
+      setContextLimit(id, limit);
+    },
+  };
+}
+
 export function createSubagentPagerSource(
-  manager: Pick<SubagentManager, "get" | "subscribe"> & Partial<Pick<SubagentManager, "activityPath">>,
+  manager: Pick<SubagentManager, "get" | "subscribe"> & Partial<Pick<SubagentManager, "activityPath" | "setContextLimit">>,
   id: string,
   pageBytes = DEFAULT_ARTIFACT_PAGE_BYTES,
 ): ArtifactPagerSource {
@@ -300,6 +330,7 @@ export function createSubagentPagerSource(
     layout: "continuous",
     readPage,
     readTail: readPage,
+    contextLimit: subagentContextLimitControl(manager, id),
     async readAll() {
       await active();
       return text;

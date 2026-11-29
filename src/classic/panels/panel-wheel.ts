@@ -4,7 +4,7 @@ import { keysKey } from "./keys-panel.js";
 import { pagerPaintOptions, pagerKey, pagerSubagentView, pagerViewModel } from "./pager-panel.js";
 import type { PanelEffect } from "./panel-effect.js";
 import type { PanelSnapshot } from "./panel-controller.js";
-import { pickerKey } from "./picker-panel.js";
+import { pickerWheel } from "./picker-panel.js";
 import { promptActionsKey, promptLines } from "./prompt-actions-panel.js";
 import { scopeKey } from "./scope-panel.js";
 
@@ -71,9 +71,14 @@ export function panelWheelMove(
       return moved ? { patch: { pager: moved.state }, effects: moved.effects } : undefined;
     }
     case "picker": {
-      const request = snapshot.overlay.request;
-      const moved = run(snapshot.picker, (state) => pickerKey({ request, state, chord, rows, columns: deps.columns }));
-      return moved ? { patch: { picker: moved.state }, effects: moved.effects } : undefined;
+      const picker = pickerWheel({
+        request: snapshot.overlay.request,
+        state: snapshot.picker,
+        rows,
+        columns: deps.columns,
+        delta: direction * steps,
+      });
+      return picker === snapshot.picker ? undefined : { patch: { picker }, effects: [] };
     }
     case "jobs": {
       const moved = run(snapshot.jobs, (state) => jobsKey({ state, chord, jobs: deps.jobs, rows }));

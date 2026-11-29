@@ -220,8 +220,9 @@ describe("ClassicApp", () => {
     expect(layout).toBeDefined();
     // The full-height allocator intentionally fills the terminal exactly.
     expect(layout.total).toBe(24);
-    // Single status row under the composer carries the mode badge…
-    expect(rows.at(-1)).toContain("ASK");
+    // The mode badge leads the composer's first row; the status row under it does not repeat it.
+    expect(rows.find((row) => row.includes("┃"))).toMatch(/┃ .*ASK.*❯/);
+    expect(rows.at(-1)).not.toContain("ASK");
     // …while the model rides on the composer's top border meta.
     expect(lastFrame()).toContain("llama-3.3-70b");
     unmount();
@@ -229,7 +230,7 @@ describe("ClassicApp", () => {
     services.dispose();
   });
 
-  it("places the collapsed active-task hint directly after directory and branch", async () => {
+  it("puts the tasks hint left and cwd + branch right in the status row, like OpenTUI", async () => {
     const services = buildServices();
     const wiring = buildWiring(services, 140);
     wiring.branchValue = "main";
@@ -249,24 +250,17 @@ describe("ClassicApp", () => {
     );
 
     try {
-      const row = (lastFrame() ?? "")
-        .split("\n")
-        .find((line) => line.includes("Tasks active . ctrl+H to expand"));
-      expect(row).toBeDefined();
-      const plain = row?.replace(/\x1b\[[0-9;]*m/g, "") ?? "";
+      const status = (lastFrame() ?? "").split("\n").at(-1)!.replace(/\x1b\[[0-9;]*m/g, "");
       const cwd = relativizeHome(wiring.getSnapshot().cwd, homedir());
-      expect(plain.indexOf(cwd)).toBeLessThan(plain.indexOf("main"));
-      expect(plain.indexOf("main")).toBeLessThan(
-        plain.indexOf("Tasks active . ctrl+H to expand"),
-      );
-      expect(plain.slice(plain.indexOf("main") + 4)).toMatch(
-        /^   Tasks active \. ctrl\+H to expand/,
-      );
-      expect(plain).not.toContain("plan active");
+      expect(status).toContain("ctrl+H:tasks");
+      expect(status.indexOf("ctrl+H:tasks")).toBeLessThan(status.indexOf(cwd.slice(0, 8)));
+      expect(status.indexOf(cwd.slice(0, 8))).toBeLessThan(status.indexOf("\ue0a0 main"));
+      expect(status).not.toContain("Tasks active");
 
       wiring.setPlanVisible(true);
       await new Promise((resolve) => setTimeout(resolve, 60));
-      expect(lastFrame()).not.toContain("Tasks active . ctrl+H to expand");
+      // The open pane keeps the toggle, highlighted, so ctrl+H stays discoverable.
+      expect((lastFrame() ?? "").split("\n").at(-1)).toContain("ctrl+H:tasks");
     } finally {
       unmount();
       wiring.dispose();

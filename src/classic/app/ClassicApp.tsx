@@ -1,14 +1,16 @@
 import { Box, Text } from "ink";
+import { homedir } from "node:os";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Mode } from "../../types.js";
 import { getConfig } from "../../store/config.js";
-import { effectiveThinkingEffort } from "../../llm/capabilities.js";
-import { formatComposerMeta } from "../../ui-core/composer/composer-meta.js";
+import { composerEffortLabel, formatComposerMeta } from "../../ui-core/composer/composer-meta.js";
 import { useServices } from "../../ui-core/react/providers.js";
 import { clipSegment, modeIndicatorPresentation } from "../../ui-core/rendering/status-segments.js";
 import { Chrome } from "../chrome/Chrome.js";
 import { Composer } from "../chrome/Composer.js";
-import { composerDirectoryView } from "../chrome/directory-row.js";
+import { jumpToLatestOverlay } from "../chrome/jump-to-latest-row.js";
+import { QueueHiddenStrip } from "../chrome/QueueHiddenStrip.js";
+import { queueHiddenVisible } from "../chrome/queue-hidden-row.js";
 import { QueuePanel } from "../chrome/QueuePanel.js";
 import { ResponderStrip } from "../chrome/ResponderStrip.js";
 import { SubagentsStrip } from "../chrome/SubagentsStrip.js";
@@ -21,15 +23,17 @@ import { COMPOSER_TEXT_LEFT, composerFrame, composerTextRowsWanted } from "../ch
 import { responderVisible } from "../chrome/responder-row.js";
 import { subagentsVisible } from "../chrome/subagents-row.js";
 import { allocateChrome, type ChromeDemand } from "../chrome/row-budget.js";
-import { contextLimitChipColumns, statusRowsWanted, type StatusViewInput } from "../chrome/status-rows.js";
+import { contextLimitChipColumns, relativizeHome, statusRowsWanted, type StatusViewInput } from "../chrome/status-rows.js";
 import { innerShellWidth, horizontalPadding } from "../render/shell-width.js";
 import { LiveTail } from "../feed/LiveTail.js";
 import { CompletionPanel } from "../panels/CompletionPanel.js";
 import { PanelHost } from "../panels/panel-host.js";
+import { pagerContextChipColumns } from "../panels/pager-context-limit.js";
 import { PlanPanel } from "../panels/PlanPanel.js";
 import { planBodyRowsWanted } from "../panels/plan-panel.js";
 import { completionOverlayRows } from "../panels/completion-rows.js";
 import { overlaySize } from "../../ui-core/layout/overlay-size.js";
+import { footerShowsLocation } from "../../ui-core/layout/compute-layout.js";
 import { createClassicAppWiring, overlayDemandContext, type ClassicAppWiring } from "./app-wiring.js";
 import { introInputFor, useFeed } from "./use-feed.js";
 import { stickyPromptBlock, stickyPromptLine, stickyScrollDirection, type StickyScrollState } from "../feed/sticky-prompt.js";
@@ -92,6 +96,7 @@ export function ClassicApp(
     statusRowsWanted: statusRowsWanted(),
     toastCount: toastRowsWanted(snapshot.toasts, shellWidth),
     queueCount: snapshot.queueVisible ? session.queued.length : 0,
+    queueHidden: queueHiddenVisible({ queued: session.queued.length, queueVisible: snapshot.queueVisible }),
     responderVisible: responderVisible(session.responder),
     subagentsVisible: subagentsVisible(session.subagents),
     goalVisible: goalVisible(session.goal),
@@ -145,7 +150,7 @@ export function ClassicApp(
     session.provider ?? cfg.defaultProvider,
     session.model ?? cfg.defaultModel,
     cfg.permissions,
-    effectiveThinkingEffort(
+    composerEffortLabel(
       session.provider ?? cfg.defaultProvider,
       session.model ?? cfg.defaultModel,
       cfg.thinking,
@@ -162,7 +167,6 @@ export function ClassicApp(
     // Full terminal width, like the composer above it and the OpenTUI status line.
     columns,
     allocatedRows: layout.status,
-    mode: session.mode,
     contextChip: session.contextChip,
     contextUsage: session.contextUsage,
     generation: session.generation,
@@ -172,14 +176,16 @@ export function ClassicApp(
     compacting: session.compacting,
     activity: snapshot.transcript.runningStatus,
     cancelArmed: snapshot.cancelArmed,
+    runningSubagents: session.subagents.running,
     tick: snapshot.tick + snapshot.animationTick,
     hasDraft: composer.state.text.length > 0,
-    queued: session.queued.length,
-    queueVisible: snapshot.queueVisible,
     planVisible: snapshot.planVisible,
     hasActivePlan: plan !== undefined,
     thinkingExpanded: snapshot.transcript.expandThinkingGlobal,
     outputExpanded: snapshot.transcript.expandOutputGlobal,
+    cwd: relativizeHome(snapshot.cwd, homedir()),
+    branch: snapshot.branch,
+    showLocation: footerShowsLocation(columns),
   };
   const chipColumns = expanded ? undefined : contextLimitChipColumns(statusInput);
   const chipLeft = chipColumns?.left;
@@ -201,7 +207,7 @@ export function ClassicApp(
     [wiring, shellPadding, standaloneLabel, layout.toast],
   );
   useEffect(() => wiring.setComposerTextWidth(frame.textWidth), [wiring, frame.textWidth]);
-  const composerTop = statusTop - layout.composer + (frame.showDirectory ? 2 : 0) + 1;
+  const composerTop = statusTop - layout.composer + 1;
   const stickyDirection = useRef<StickyScrollState>({ scrollAbove: 0, totalRows: 0, up: false, moves: 0 });
   stickyDirection.current = stickyScrollDirection(stickyDirection.current, feed.window);
   const stickyMoves = stickyDirection.current.moves;
@@ -218,24 +224,29 @@ export function ClassicApp(
     wiring.stickyPromptHitRegion = stickyKey === undefined ? undefined : { left: shellPadding, top: stickyTop, width: shellWidth, blockKey: stickyKey };
     return () => { wiring.stickyPromptHitRegion = undefined; };
   }, [wiring, stickyKey, shellPadding, stickyTop, shellWidth]);
-  const directoryView = composerDirectoryView({
-    ink: feed.ink,
-    columns: shellWidth,
-    cwd: snapshot.cwd,
-    branch: snapshot.branch,
-    hasActivePlan: plan !== undefined,
-    planVisible: snapshot.planVisible,
-    queued: session.queued.length,
-    queueVisible: snapshot.queueVisible,
-    showJumpToLatest: !expanded && !wiring.contextLimitEditingValue && feed.window.offset > 0,
-  });
-  const jumpLeft = frame.showDirectory && directoryView.jump ? shellPadding + directoryView.jump.left : undefined;
-  const jumpWidth = directoryView.jump?.width ?? 0;
-  const jumpTop = statusTop - layout.composer + 1;
+  const jumpVisible = !expanded && !wiring.contextLimitEditingValue && feed.window.offset > 0 && layout.liveTail > 0;
+  const jump = jumpVisible
+    ? jumpToLatestOverlay({ ink: feed.ink, columns: shellWidth, row: feed.window.rows[layout.liveTail - 1]?.line ?? "" })
+    : undefined;
+  const jumpLeft = jump ? shellPadding + jump.left : undefined;
+  const jumpWidth = jump?.width ?? 0;
+  const jumpTop = stickyTop + layout.liveTail - 1;
   useEffect(() => {
     wiring.jumpToLatestHitRegion = jumpLeft === undefined ? undefined : { left: jumpLeft, top: jumpTop, width: jumpWidth };
     return () => { wiring.jumpToLatestHitRegion = undefined; };
   }, [wiring, jumpLeft, jumpTop, jumpWidth]);
+  const pagerChip = panel.overlay.kind === "pager" && !panel.pager.contextEditing
+    ? pagerContextChipColumns(feed.ink, expandedSize.width, expandedSize.height, panel.overlay.source)
+    : undefined;
+  const pagerChipLeft = pagerChip ? expandedSize.marginX + pagerChip.left : undefined;
+  const pagerChipWidth = pagerChip?.width ?? 0;
+  const pagerChipTop = expandedSize.marginTop + expandedSize.height - 1;
+  useEffect(() => {
+    wiring.pagerContextHitRegion = pagerChipLeft === undefined
+      ? undefined
+      : { left: pagerChipLeft, top: pagerChipTop, width: pagerChipWidth };
+    return () => { wiring.pagerContextHitRegion = undefined; };
+  }, [wiring, pagerChipLeft, pagerChipTop, pagerChipWidth]);
   useEffect(() => {
     wiring.composerPointerGeometry = expanded ? undefined : { left: COMPOSER_TEXT_LEFT, top: composerTop };
     return () => { wiring.composerPointerGeometry = undefined; };
@@ -249,25 +260,21 @@ export function ClassicApp(
     <FindBar ink={feed.ink} columns={shellWidth} rows={layout.overlay} find={find} matchCount={findMatches.length} activeIndex={findActive} />
   ) : undefined;
 
-  if (expanded) return <Box width={columns} height={rows} paddingX={expandedSize.marginX} paddingY={expandedSize.marginY}>{panelSlot}</Box>;
+  if (expanded) return <Box width={columns} height={rows} paddingX={expandedSize.marginX} paddingTop={expandedSize.marginTop}>{panelSlot}</Box>;
 
   return <Box width={columns} paddingX={shellPadding} flexDirection="column">
     {standaloneLabel === undefined ? null : <Text wrap="truncate">{standaloneLabel}</Text>}
-    <Chrome layout={layout} columns={shellWidth} liveTail={<LiveTail window={feed.window} rows={layout.liveTail} columns={shellWidth} document={selectionDocument} selection={selection} ink={feed.ink} highlight={highlight} sticky={stickyLine} />} slots={{
+    <Chrome layout={layout} columns={shellWidth} liveTail={<LiveTail window={feed.window} rows={layout.liveTail} columns={shellWidth} document={selectionDocument} selection={selection} ink={feed.ink} highlight={highlight} sticky={stickyLine} footer={jump?.line} />} slots={{
       plan: plan && snapshot.planVisible ? <PlanPanel ink={feed.ink} columns={shellWidth} rows={layout.plan} plan={plan} state={panel.plan} focused={services.focus.activeContext() === "plan"} /> : undefined,
       overlay: panelSlot,
-      queue: snapshot.queueVisible ? <QueuePanel ink={feed.ink} columns={shellWidth} allocatedRows={layout.queue} queued={session.queued} selected={snapshot.queueSelected} /> : undefined,
+      queue: snapshot.queueVisible
+        ? <QueuePanel ink={feed.ink} columns={shellWidth} allocatedRows={layout.queue} queued={session.queued} selected={snapshot.queueSelected} />
+        : <QueueHiddenStrip ink={feed.ink} columns={shellWidth} queued={session.queued.length} queueVisible={snapshot.queueVisible} />,
       responder: <ResponderStrip ink={feed.ink} columns={shellWidth} state={session.responder} />,
       subagents: <SubagentsStrip ink={feed.ink} columns={shellWidth} state={session.subagents} />,
       goal: <GoalStrip ink={feed.ink} columns={shellWidth} goal={session.goal} now={snapshot.now} running={session.running} />,
       toast: <ToastRow ink={feed.ink} columns={shellWidth} allocatedRows={layout.toast} toasts={snapshot.toasts} />,
       composer: <Box flexDirection="column" flexShrink={0} width={shellWidth}>
-        {frame.showDirectory ? <Text wrap="truncate"> </Text> : null}
-        {frame.showDirectory ? (
-          <Text wrap="truncate">
-            {directoryView.line}
-          </Text>
-        ) : null}
         <Box width={columns} marginLeft={-shellPadding}>
           <Composer ink={feed.ink} frame={frameWithBlink} state={composer.state} accentSpans={composer.mentionSpans} onLayout={wiring.observeComposer} />
         </Box>

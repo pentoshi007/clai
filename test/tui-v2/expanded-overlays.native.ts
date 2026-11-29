@@ -97,8 +97,8 @@ const assertBoundedPicker = (): void => {
   const nodes = box.content.getChildren().reduce((sum, child) => sum + countNodes(child), 0);
   assert.ok(nodes <= 2 * (box.viewport.height + 4) + 2, `${nodes} native nodes for ${box.viewport.height} visible rows`);
 };
-const assertNoticeOutsidePane = async (height: number, marginY: number): Promise<void> => {
-  const pane = (frame: string): string => frame.split("\n").slice(marginY, height - marginY).join("\n");
+const assertNoticeOutsidePane = async (marginTop: number): Promise<void> => {
+  const pane = (frame: string): string => frame.split("\n").slice(marginTop).join("\n");
   const before = pane(setup.captureCharFrame());
   const after = await settle(() => services.toast.info("Background status update ".repeat(20), { key: "overlay-notice" }));
   assert.equal(pane(after), before, "notifications must not cover the picker or pager body");
@@ -118,7 +118,7 @@ try {
         assert.deepEqual(overlay.request.options.map((option) => option.value), ["on", "off", "models", "strategy"]);
       }
       const border = picker.split("\n").findIndex((row) => row.includes("╭"));
-      assert.equal(border, size.marginY, picker);
+      assert.equal(border, size.marginTop, picker);
       assert.equal(picker.split("\n")[border]!.indexOf("╭"), size.marginX, picker);
       assert.equal(picker.split("\n").filter((row) => row.includes("│")).length, size.height - 2, picker);
     }
@@ -141,7 +141,7 @@ try {
       options,
     }, (value) => { selected = value; services.overlay.close(); }));
     if (height! >= 10) assertPickerTitle("Complete command", size.width - 2);
-    await assertNoticeOutsidePane(height!, size.marginY);
+    await assertNoticeOutsidePane(size.marginTop);
     const lines = layoutPickerOptions(options, size.width - 2, true)[0]!.lines;
     const frames = [setup.captureCharFrame()];
     assertBoundedPicker();
@@ -155,7 +155,7 @@ try {
     assert.equal(selected, "full");
     const command = `curl --request GET https://example.test/${"complete-path/".repeat(20)}?final=END`;
     const pager = await settle(() => services.overlay.openPager("Output", command, undefined, undefined, "plain"));
-    await assertNoticeOutsidePane(height!, size.marginY);
+    await assertNoticeOutsidePane(size.marginTop);
     const commandLines = wrapPagerLine(command, Math.max(1, size.width - 4), { preserveWhitespace: true });
     const pagerFrames = [pager];
     for (let i = 0; i <= commandLines.length && !commandLines.every((line) => pagerFrames.some((frame) => frame.includes(line))); i++) {

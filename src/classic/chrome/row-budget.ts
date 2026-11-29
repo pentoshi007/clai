@@ -3,8 +3,6 @@ import type { OverlayContext } from "../../ui-core/controllers/focus-controller.
 
 export const COMPOSER_MAX_TEXT_ROWS = COMPOSER_MAX_HEIGHT;
 export const COMPOSER_BORDER_ROWS = 2;
-export const COMPOSER_DIR_ROWS = 1;
-export const COMPOSER_GAP_ROWS = 1;
 export const OVERLAY_MIN_ROWS = 5;
 export const MAX_TOAST_ROWS = 2;
 export const QUEUE_MAX_ROWS = 5;
@@ -27,6 +25,7 @@ export interface ChromeDemand {
   readonly statusRowsWanted: StatusRowsWanted;
   readonly toastCount: number;
   readonly queueCount: number;
+  readonly queueHidden?: boolean | undefined;
   readonly responderVisible: boolean;
   readonly subagentsVisible?: boolean | undefined;
   readonly goalVisible?: boolean | undefined;
@@ -67,16 +66,8 @@ export function allocateChrome(demand: ChromeDemand): ChromeLayout {
   let budget = rows;
 
   const composerCap = Math.min(COMPOSER_MAX_TEXT_ROWS, Math.floor(rows * 0.4));
-  const composerBox =
-    COMPOSER_DIR_ROWS +
-    COMPOSER_BORDER_ROWS +
-    clamp(whole(demand.composerTextRows), 1, composerCap);
-  let composer =
-    composerBox + COMPOSER_GAP_ROWS + 2 <= budget
-      ? composerBox + COMPOSER_GAP_ROWS
-      : composerBox;
-  if (composer > budget)
-    composer = Math.min(COMPOSER_GAP_ROWS + COMPOSER_DIR_ROWS + COMPOSER_BORDER_ROWS + 1, budget);
+  let composer = COMPOSER_BORDER_ROWS + clamp(whole(demand.composerTextRows), 1, composerCap);
+  if (composer > budget) composer = Math.min(COMPOSER_BORDER_ROWS + 1, budget);
   budget -= composer;
 
   let status = Math.min(1, budget);
@@ -92,7 +83,9 @@ export function allocateChrome(demand: ChromeDemand): ChromeLayout {
   budget -= toast;
 
   const queueCount = whole(demand.queueCount);
-  const queue = queueCount > 0 ? Math.min(queueCount + 1, QUEUE_MAX_ROWS, budget) : 0;
+  const queue = queueCount > 0
+    ? Math.min(queueCount + 1, QUEUE_MAX_ROWS, budget)
+    : demand.queueHidden ? Math.min(1, budget) : 0;
   budget -= queue;
 
   const responder = demand.responderVisible ? Math.min(1, budget) : 0;

@@ -10,6 +10,7 @@ export interface PanelFrameInput {
   readonly counter?: string | undefined;
   readonly tags?: readonly string[] | undefined;
   readonly hints?: readonly string[] | undefined;
+  readonly status?: string | undefined;
   readonly borderColor?: ThemeToken | undefined;
   readonly body: readonly string[];
 }
@@ -26,6 +27,22 @@ export function panelBodyHeight(rows: number): number {
 
 export function panelBodyWidth(columns: number): number {
   return Math.max(1, Math.floor(columns) < 5 ? Math.floor(columns) : Math.floor(columns) - 4);
+}
+
+function statusBody(status: string | undefined, width: number): string {
+  return status && layoutWidth(status) + 16 <= width ? ` ${status} ` : "";
+}
+
+export function panelStatusColumns(
+  columns: number,
+  rows: number,
+  status: string | undefined,
+): { readonly left: number; readonly width: number } | undefined {
+  const width = Math.max(1, Math.floor(columns));
+  if (width < 5 || rows < 3) return undefined;
+  const body = statusBody(status, width);
+  if (body === "") return undefined;
+  return { left: width - layoutWidth(body), width: layoutWidth(status ?? "") };
 }
 
 export function panelFrameRows(input: PanelFrameInput): PanelFrameRows {
@@ -59,14 +76,16 @@ export function panelFrameRows(input: PanelFrameInput): PanelFrameRows {
     width,
   ));
 
+  const status = statusBody(input.status, width);
+  const statusWidth = layoutWidth(status);
   const hintText = (input.hints ?? []).join(` ${glyphs.separator} `);
-  const hintBudget = Math.max(0, width - 5);
+  const hintBudget = Math.max(0, width - 5 - statusWidth);
   const hintBody =
     hintText === "" || width < 4
       ? ""
       : ` ${clipToWidth(hintText, hintBudget, glyphs.ellipsis)} `;
-  const bottomFill = Math.max(0, width - 2 - layoutWidth(hintBody));
-  const bottom = `${paint(glyphs.boxBottomLeft)}${ink.fg("muted", hintBody)}${paint(`${glyphs.rule.repeat(bottomFill)}${glyphs.boxBottomRight}`)}`;
+  const bottomFill = Math.max(0, width - 2 - layoutWidth(hintBody) - statusWidth);
+  const bottom = `${paint(glyphs.boxBottomLeft)}${ink.fg("muted", hintBody)}${paint(glyphs.rule.repeat(bottomFill))}${status}${paint(glyphs.boxBottomRight)}`;
 
   const side = paint(glyphs.boxVertical);
   const body: string[] = [];

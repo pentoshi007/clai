@@ -14,12 +14,9 @@ import { renderColumns } from "../../../ui-core/rendering/text-width.js";
 import type {
   SessionController,
 } from "../../../app/controllers/session-controller.js";
-import type { ResponderRuntimeState } from "../../../app/controllers/session-responder.js";
-import type { Mode } from "../../../types.js";
-import { colorHex, modeBadgeToken, type Theme } from "../../../ui-core/rendering/theme.js";
+import type { Theme } from "../../../ui-core/rendering/theme.js";
 import { ContextLimitChip } from "./context-limit-chip.js";
 import type { ContextUsageSnapshot } from "../../../llm/token-usage.js";
-import type { StatusDensity } from "../../../ui-core/rendering/context-limit.js";
 import { footerMetrics } from "../../../ui-core/rendering/footer-metrics.js";
 
 import {
@@ -30,12 +27,8 @@ import {
   cwdViewportWidth,
   formatActivity,
   idleHintIds,
-  modeIndicatorPresentation,
-  responderStatusText,
   statusDensityForWidth,
-  type IdleHintId,
-  type ModeIndicatorPresentation,
-  type StatusHint,
+  stopSubagentsHint,
 } from "../../../ui-core/rendering/status-segments.js";
 
 import { useSessionState } from "../../../ui-core/react/use-session-state.js";
@@ -43,7 +36,6 @@ import { bgColor } from "../../rendering/terminal-color.js";
 
 export interface StatusLineProps {
   readonly session: SessionController;
-  readonly mode: Mode;
   readonly theme: Theme;
   readonly activity: string | undefined;
   readonly width: number;
@@ -62,6 +54,7 @@ export interface StatusLineProps {
   readonly hasDraft?: boolean | undefined;
   readonly cancelArmed?: boolean | undefined;
   readonly onRequestCancel?: (() => void) | undefined;
+  readonly onStopSubagents?: (() => void) | undefined;
   readonly onContextLimitEditingStart?: (() => void) | undefined;
   readonly onFocusComposer?: (() => void) | undefined;
 }
@@ -242,30 +235,21 @@ function ClickableHint(props: {
 }
 
 
-function ModeBadge(props: {
-  mode: Mode;
-  theme: Theme;
-}): ReactNode {
-  const { mode, theme } = props;
-  const label = modeIndicatorPresentation(mode).label;
-  const bg = theme[modeBadgeToken(mode)];
+interface Segment {
+  readonly key: string;
+  readonly node: ReactNode;
+}
+
+/** Left-hand segments, each preceded by a separator except the first. */
+function SegmentRow(props: { readonly segments: readonly Segment[]; readonly theme: Theme }): ReactNode {
   return (
     <>
-      <text
-        selectable={false}
-        content="▐"
-        style={{ fg: colorHex(bg), bg: bgColor(theme.background), flexShrink: 0 }}
-      />
-      <text
-        selectable={false}
-        content={`${label} `}
-        style={{
-          fg: theme.white,
-          bg: bgColor(bg),
-          attributes: TextAttributes.BOLD,
-          flexShrink: 0,
-        }}
-      />
+      {props.segments.map(({ key, node }, index) => (
+        <box key={key} style={{ flexDirection: "row", alignItems: "center", flexShrink: 0 }}>
+          {index > 0 ? sep(props.theme) : null}
+          {node}
+        </box>
+      ))}
     </>
   );
 }
@@ -274,7 +258,6 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
   countRender("StatusLine");
   const {
     session,
-    mode,
     theme,
     activity,
     width,
@@ -292,6 +275,7 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
     hasDraft = false,
     cancelArmed = false,
     onRequestCancel,
+    onStopSubagents,
     onContextLimitEditingStart,
     onFocusComposer,
   } = props;
@@ -336,9 +320,6 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
 
   const queued = state.queued.length;
   const density = statusDensityForWidth(width);
-  const cwdWidth = hideLocation
-    ? 0
-    : cwdViewportWidth(width, density, renderColumns(cwdDisplay));
   const busy = state.running || state.compacting;
   const showTasks = hasActivePlan && !planVisible && density !== "xs";
 
@@ -366,148 +347,109 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
   };
   const { context: ctxChip, rate: rateLabel } = footerMetrics(contextUsage, state.generation, width);
   const contextGap = ctxChip || rateLabel ? 3 : 0;
-  const idleHints = idleHintIds(density, hasDraft);
+
+  const segments: Segment[] = [];
+  const push = (key: string, node: ReactNode): void => {
+    segments.push({ key, node });
+  };
+  const hint = (key: string, short: string, label: string, active: boolean, onClick?: () => void, id?: string): void =>
+    push(key, <ClickableHint id={id} short={short} label={label} active={active} theme={theme} onClick={onClick} />);
 
   if (busy) {
+    // The mode badge moved into the composer, so the activity gets its columns.
     const activityMax =
-      density === "xs"
-        ? 0
-        : density === "sm"
-          ? Math.max(8, width - 40)
-          : Math.max(12, width - 52);
+      density === "xs" ? 0 : density === "sm" ? Math.max(8, width - 32) : Math.max(12, width - 44);
     const activityText =
-      density === "xs"
-        ? undefined
-        : state.compacting
-          ? "compacting"
-          : formatActivity(activity, activityMax);
-
-    return (
-      <box
-        style={{
-          flexDirection: "row",
-          width: "100%",
-          height: 1,
-          alignItems: "center",
-          justifyContent: "space-between",
-          backgroundColor: bgColor(theme.background),
-          paddingRight: 1,
-        }}
-      >
-        <box
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            flexShrink: 1,
-            minWidth: 0,
-            overflow: "hidden",
-          }}
-        >
-          <ModeBadge mode={mode} theme={theme} />
-          {sep(theme)}
+      density === "xs" ? undefined : state.compacting ? "compacting" : formatActivity(activity, activityMax);
+    push(
+      "activity",
+      // Inset like a hint chip's padding so every first segment starts in the same column.
+      <box style={{ flexDirection: "row", paddingLeft: 1, flexShrink: 1, minWidth: 0 }}>
+        <text selectable={false} content={SPINNER_FRAMES[frame] ?? ""} style={{ fg: theme.spinner, flexShrink: 0 }} />
+        {activityText ? (
           <text
             selectable={false}
-            content={`${SPINNER_FRAMES[frame]} `}
-            style={{ fg: theme.spinner, flexShrink: 0 }}
-          />
-          {activityText ? (
-            <text
-              selectable={false}
-              content={clip(activityText, activityMax)}
-              style={{ fg: theme.activity, flexShrink: 1 }}
-            />
-          ) : null}
-          {cancelArmed || (density !== "xs" && !state.compacting) ? (
-            <>
-              {sep(theme)}
-              <ClickableHint
-                short={cancelArmed ? armedCancelHint() : busyCancelHint(density).short}
-                active={cancelArmed}
-                theme={theme}
-                accent
-                onClick={onRequestCancel}
-              />
-            </>
-          ) : null}
-          {showTasks ? (
-            <>
-              {sep(theme)}
-              <ClickableHint
-                id="status-tasks-toggle"
-                short="ctrl+H"
-                label="tasks"
-                active={planVisible}
-                theme={theme}
-                onClick={onTogglePlan}
-              />
-            </>
-          ) : null}
-          {queued > 0 && density !== "xs" ? (
-            <>
-              {sep(theme)}
-              <text
-                selectable={false}
-                content={`${queued}q`}
-                style={{ fg: theme.mode, flexShrink: 0 }}
-              />
-            </>
-          ) : null}
-        </box>
-        <box
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            flexGrow: 1,
-            flexShrink: 1,
-            flexBasis: 0,
-            minWidth: 0,
-            overflow: "hidden",
-            justifyContent: "flex-end",
-            paddingRight: contextGap,
-          }}
-        >
-                    <box style={{ flexDirection: "row", flexShrink: 1, minWidth: 0, maxWidth: "100%", overflow: "hidden", justifyContent: "flex-end" }}>
-            {cwdWidth > 0 ? (
-              <CwdViewport
-                content={cwdDisplay}
-                width={cwdWidth}
-                theme={theme}
-              />
-            ) : null}
-            {gitBranch && !hideLocation ? (
-              <text
-                selectable={false}
-                id="status-git-branch"
-                content={` \ue0a0 ${gitBranch}`}
-                wrapMode="none"
-                style={{ fg: theme.userBorder, flexShrink: 1, minWidth: 0, height: 1 }}
-              />
-            ) : null}
-          </box>
-        </box>
-        {rateLabel ? (
-          <text
-            id="status-generation-rate"
-            selectable={false}
-            content={ctxChip ? `${rateLabel} · ` : rateLabel}
-            style={{ fg: theme.muted, flexShrink: 0 }}
+            content={` ${clip(activityText, activityMax)}`}
+            style={{ fg: theme.activity, flexShrink: 1 }}
           />
         ) : null}
-        {ctxChip ? (
-          <ContextLimitChip
-            chip={ctxChip}
-            theme={theme}
-            exact={contextUsage.exact}
-            usage={contextUsage}
-            session={session}
-            onEditingStart={onContextLimitEditingStart}
-            onEditingDone={onFocusComposer}
-          />
-        ) : null}
-      </box>
+      </box>,
+    );
+    if (cancelArmed || (density !== "xs" && !state.compacting)) {
+      push(
+        "cancel",
+        <ClickableHint
+          short={cancelArmed ? armedCancelHint() : busyCancelHint(density).short}
+          active={cancelArmed}
+          theme={theme}
+          accent
+          onClick={onRequestCancel}
+        />,
+      );
+    }
+  } else {
+    if (cancelArmed) {
+      push(
+        "cancel",
+        <ClickableHint short={armedCancelHint()} active theme={theme} accent onClick={onRequestCancel} />,
+      );
+    } else if (state.subagents.running > 0) {
+      push(
+        "stop-subagents",
+        <ClickableHint id="status-stop-subagents" short={stopSubagentsHint()} active={false} theme={theme} accent onClick={onStopSubagents} />,
+      );
+    }
+    for (const id of idleHintIds(density, hasDraft)) {
+      if (id === "commands") push(id, <ClickableHint short="/" active={false} theme={theme} onClick={onOpenCommands} />);
+      if (id === "cut-draft") hint(id, "ctrl+X", "cut", false, onCutDraft);
+      if (id === "clear-draft") hint(id, "ctrl+Q", "clear", false, onClearDraft);
+      if (id === "thinking") hint(id, "ctrl+T", "thinking", thinkingExpanded, onToggleThinking);
+      if (id === "output") hint(id, "ctrl+O", "output", outputExpanded, onToggleOutput);
+    }
+  }
+  if (showTasks) hint("tasks", "ctrl+H", "tasks", planVisible, onTogglePlan, "status-tasks-toggle");
+  if (queued > 0 && density !== "xs") {
+    push(
+      "queued",
+      <text
+        selectable={false}
+        content={busy || density === "sm" ? `${queued}q` : `${queued} queued`}
+        style={{ fg: theme.mode, flexShrink: 0 }}
+      />,
     );
   }
 
+  // An idle, empty footer would leave the left bare, so the location leads it
+  // there (at any width); once activity or hints appear it yields and moves
+  // right, where wide terminals keep it.
+  const locationLeads = segments.length === 0;
+  const showLocation = locationLeads || !hideLocation;
+  const cwdWidth = showLocation ? cwdViewportWidth(width, density, renderColumns(cwdDisplay)) : 0;
+  const location = showLocation ? (
+    <box
+      style={{
+        flexDirection: "row",
+        flexShrink: 1,
+        minWidth: 0,
+        maxWidth: "100%",
+        overflow: "hidden",
+        justifyContent: locationLeads ? "flex-start" : "flex-end",
+        // Lines the path up with a hint chip's text, under the composer's mode badge.
+        paddingLeft: locationLeads ? 1 : 0,
+      }}
+    >
+      {cwdWidth > 0 ? <CwdViewport content={cwdDisplay} width={cwdWidth} theme={theme} /> : null}
+      {gitBranch ? (
+        <text
+          selectable={false}
+          id="status-git-branch"
+          content={`${cwdWidth > 0 ? " " : ""}\ue0a0 ${gitBranch}`}
+          wrapMode="none"
+          style={{ fg: theme.userBorder, flexShrink: 1, minWidth: 0, height: 1 }}
+        />
+      ) : null}
+    </box>
+  ) : null;
 
   return (
     <box
@@ -518,6 +460,7 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
         alignItems: "center",
         justifyContent: "space-between",
         backgroundColor: bgColor(theme.background),
+        paddingLeft: 1,
         paddingRight: 1,
       }}
     >
@@ -530,104 +473,7 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
           overflow: "hidden",
         }}
       >
-        <ModeBadge mode={mode} theme={theme} />
-        {cancelArmed ? (
-          <>
-            {sep(theme)}
-            <ClickableHint
-              short={armedCancelHint()}
-              active
-              theme={theme}
-              accent
-              onClick={onRequestCancel}
-            />
-          </>
-        ) : null}
-
-        {idleHints.includes("commands") ? (
-          <>
-            {sep(theme)}
-            <ClickableHint
-              short="/"
-              active={false}
-              theme={theme}
-              onClick={onOpenCommands}
-            />
-          </>
-        ) : null}
-        {idleHints.includes("cut-draft") ? (
-          <>
-            {sep(theme)}
-            <ClickableHint
-              short="ctrl+X"
-              label="cut"
-              active={false}
-              theme={theme}
-              onClick={onCutDraft}
-            />
-          </>
-        ) : null}
-        {idleHints.includes("clear-draft") ? (
-          <>
-            {sep(theme)}
-            <ClickableHint
-              short="ctrl+Q"
-              label="clear"
-              active={false}
-              theme={theme}
-              onClick={onClearDraft}
-            />
-          </>
-        ) : null}
-        {idleHints.includes("thinking") ? (
-          <>
-            {sep(theme)}
-            <ClickableHint
-              short="ctrl+T"
-              label="thinking"
-              active={thinkingExpanded}
-              theme={theme}
-              onClick={onToggleThinking}
-            />
-          </>
-        ) : null}
-        {idleHints.includes("output") ? (
-          <>
-            {sep(theme)}
-            <ClickableHint
-              short="ctrl+O"
-              label="output"
-              active={outputExpanded}
-              theme={theme}
-              onClick={onToggleOutput}
-            />
-          </>
-        ) : null}
-
-        {showTasks ? (
-          <>
-            {sep(theme)}
-            <ClickableHint
-              id="status-tasks-toggle"
-              short="ctrl+H"
-              label="tasks"
-              active={planVisible}
-              theme={theme}
-              onClick={onTogglePlan}
-            />
-          </>
-        ) : null}
-
-        {queued > 0 && density !== "xs" ? (
-          <>
-            {sep(theme)}
-            <text
-              selectable={false}
-              content={density === "sm" ? `${queued}q` : `${queued} queued`}
-              style={{ fg: theme.mode, flexShrink: 0 }}
-            />
-          </>
-        ) : null}
+        {locationLeads ? location : <SegmentRow segments={segments} theme={theme} />}
       </box>
       <box
         style={{
@@ -642,24 +488,7 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
           paddingRight: contextGap,
         }}
       >
-                <box style={{ flexDirection: "row", flexShrink: 1, minWidth: 0, maxWidth: "100%", overflow: "hidden", justifyContent: "flex-end" }}>
-          {cwdWidth > 0 ? (
-            <CwdViewport
-              content={cwdDisplay}
-              width={cwdWidth}
-              theme={theme}
-            />
-          ) : null}
-          {gitBranch && !hideLocation ? (
-            <text
-              selectable={false}
-              id="status-git-branch"
-              content={` \ue0a0 ${gitBranch}`}
-              wrapMode="none"
-              style={{ fg: theme.userBorder, flexShrink: 1, minWidth: 0, height: 1 }}
-            />
-          ) : null}
-        </box>
+        {locationLeads ? null : location}
       </box>
       {rateLabel ? (
         <text
@@ -673,9 +502,8 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
         <ContextLimitChip
           chip={ctxChip}
           theme={theme}
-          exact={contextUsage.exact}
-          usage={contextUsage}
-          session={session}
+          limit={contextUsage.contextLimit}
+          onChange={(limit) => session.setContextLimitTokens(limit)}
           onEditingStart={onContextLimitEditingStart}
           onEditingDone={onFocusComposer}
         />

@@ -129,5 +129,6 @@ export async function listLiveSessionRuntimes(): Promise<RuntimeView[]> {
     busy: record.busy,
     ...(record.active !== undefined ? { active: record.active } : {}),
     attached: record.attached,
+    ...(record.empty ? { empty: true } : {}),
   }));
 }

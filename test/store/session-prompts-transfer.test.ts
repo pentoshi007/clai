@@ -35,7 +35,8 @@ describe("prompt journal handoff", () => {
       expect((await pager.readPage(0)).body).toContain("Implement Unicode support 日本語");
       const restored = new SessionPromptStore(target.sessionId);
       expect(await createSavedPromptReader(restored).readOlder()).toBe(content);
-      expect(await restored.namingWindow()).toEqual(await source.namingWindow());
+      expect(await restored.namingWindow()).toEqual({ count: 0, prompts: [] });
+      expect((await source.namingWindow()).count).toBe(1);
       if (process.platform !== "win32") {
         expect((await fs.stat(dirname(target.path))).mode & 0o777).toBe(0o700);
         expect((await fs.stat(target.path)).mode & 0o777).toBe(0o600);
@@ -51,11 +52,8 @@ describe("prompt journal handoff", () => {
     const inherited = target.inheritFrom(source);
     const appended = target.append({ content: "New session prompt" });
     await Promise.all([first, second, inherited, appended]);
-    expect((await target.namingWindow()).prompts).toEqual([
-      { number: 1, preview: "First pending prompt" },
-      { number: 2, preview: "Second pending prompt" },
-      { number: 3, preview: "New session prompt" },
-    ]);
+    expect(await target.count()).toBe(3);
+    expect(await target.namingWindow()).toEqual({ count: 1, prompts: [{ number: 1, preview: "New session prompt" }] });
     expect(await source.count()).toBe(2);
   });
 
@@ -92,6 +90,25 @@ describe("prompt journal handoff", () => {
     expect(await fs.readdir(dirname(dirname(source.path)))).toEqual(directories);
     await target.inheritFrom(source);
     expect(await target.count()).toBe(1);
+  });
+
+  it("names a cleared session only from prompts sent after the handoff, across repeated handoffs", async () => {
+    const first = store("first");
+    const second = store("second");
+    const third = store("third");
+    await first.append({ content: "When is the exam" });
+    await second.inheritFrom(first);
+    await second.append({ content: "Audit my website" });
+    await third.inheritFrom(second);
+    expect(await third.namingWindow()).toEqual({ count: 0, prompts: [] });
+    await third.append({ content: "Write release notes" });
+    expect(await second.namingWindow()).toEqual({ count: 1, prompts: [{ number: 1, preview: "Audit my website" }] });
+    expect(await new SessionPromptStore(third.sessionId).namingWindow()).toEqual({
+      count: 1,
+      prompts: [{ number: 1, preview: "Write release notes" }],
+    });
+    expect(await createSavedPromptReader(third).readOlder()).toBe("Write release notes");
+    expect(await third.count()).toBe(3);
   });
 
   it("does not replace an existing destination journal", async () => {

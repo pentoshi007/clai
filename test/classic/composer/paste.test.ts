@@ -1,3 +1,4 @@
+import { COMPOSER_CHROME_COLUMNS } from "../../../src/ui-core/composer/composer-gutter.js";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -330,11 +331,10 @@ describe("composer frame under a paste", () => {
       phase: "idle",
       unicode: true,
     });
-    // 6 granted rows = 1 gap + 1 directory + 2 border + 2 text.
-    expect(frame.textRows).toBe(2);
-    expect(frame.showDirectory).toBe(true);
+    expect(frame.textRows).toBe(4);
     expect(frame.width).toBe(80);
-    expect(frame.textWidth).toBe(74);
+    // Border, padding, mode gutter, prompt mark and clip column.
+    expect(frame.textWidth).toBe(80 - COMPOSER_CHROME_COLUMNS);
   });
 
   it("locks the caret and the placeholder while input is suspended", () => {

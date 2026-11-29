@@ -1,4 +1,5 @@
 import type { RunTurnHandlers } from "../../../src/app/ports/agent-port.js";
+import { CONTEXT_EDIT_ICON } from "../../../src/ui-core/rendering/context-limit.js";
 import { createTurnOutcome } from "../../../src/agent/turn-outcome.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { createElement } from "react";
@@ -18,6 +19,14 @@ afterEach(() => {
   harness = undefined;
 });
 
+/** The status row is last, directly under the composer whose first row carries the mode badge. */
+function expectFooterLast(frame: readonly string[], rows: number): void {
+  const plain = frame.map((row) => row.replace(/\x1b\[[0-9;]*m/g, ""));
+  expect(plain[rows - 1]).toContain(`${CONTEXT_EDIT_ICON} `);
+  expect(plain[rows - 2]).toMatch(/^┗━+┛$/);
+  expect(plain.some((row) => /┃ [▐ ]AGENT +❯/.test(row))).toBe(true);
+}
+
 it.each([[40, 12], [80, 24], [120, 40], [160, 50]])("keeps classic footer on the last row at %i×%i", async (columns, rows) => {
   harness = createHarness({ columns, rows });
   ui = render(createElement(ServicesProvider, {
@@ -26,13 +35,13 @@ it.each([[40, 12], [80, 24], [120, 40], [160, 50]])("keeps classic footer on the
   await vi.waitFor(() => {
     const frame = ui!.lastFrame()!.split("\n");
     expect(frame).toHaveLength(rows);
-    expect(frame[rows - 1]).toMatch(/AGENT/);
+    expectFooterLast(frame, rows);
   });
   harness.wiring.composer.setText("draft line\n".repeat(8));
   await vi.waitFor(() => {
     const frame = ui!.lastFrame()!.split("\n");
     expect(frame).toHaveLength(rows);
-    expect(frame[rows - 1]).toMatch(/AGENT/);
+    expectFooterLast(frame, rows);
   });
 });
 

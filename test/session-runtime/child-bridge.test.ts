@@ -133,6 +133,13 @@ describe("runtime child bridge", () => {
     active?.destroy();
     await vi.waitFor(() => expect(statuses).toHaveLength(3), { timeout: 2_000 });
     expect(statuses[2]).toEqual(statuses[1]);
+
+    bridge.report({ ...initial, busy: false, active: false, empty: true });
+    await vi.waitFor(() => expect(statuses).toHaveLength(4));
+    expect(statuses[3]).toMatchObject({ busy: false, active: false, empty: true });
+    bridge.report({ ...initial, busy: false, active: false, empty: false });
+    await vi.waitFor(() => expect(statuses).toHaveLength(5));
+    expect(statuses[4]).not.toHaveProperty("empty");
   });
 });
 

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { escapeSubagentActivityText, formatSubagentActivityHeader } from "../agent/subagents/activity-framing.js";
+import { isSubagentContextLimit } from "../agent/subagents/context-limit.js";
 import type { SubagentEvent, SubagentIntegration, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
 import { redactSecrets } from "../llm/provider.js";
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
@@ -114,6 +115,8 @@ export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
       ? undefined
       : clean(run.activeProvider, 128) as SubagentRun["activeProvider"],
     activeModel: run.activeModel === undefined ? undefined : clean(run.activeModel, 256),
+    ...(isSubagentContextLimit(run.contextLimitTokens) ? { contextLimitTokens: run.contextLimitTokens } : {}),
+    ...(validTokenCount(run.contextTokens) ? { contextTokens: run.contextTokens } : {}),
     report,
     lastKnownSummary,
     resultAcknowledged: run.resultAcknowledged,
@@ -132,6 +135,10 @@ export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
     events.unshift(Object.freeze({ sequence: event.sequence, kind: event.kind, timestamp: event.timestamp, text }));
   }
   return Object.freeze({ ...base, events: Object.freeze(events) });
+}
+
+function validTokenCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function validRun(value: unknown, parentSessionId: string): value is SubagentRun {
@@ -161,6 +168,8 @@ function validRun(value: unknown, parentSessionId: string): value is SubagentRun
     && bounded(run.cwd, 4096) && !!run.cwd.trim() && bounded(run.provider, 128) && !!run.provider.trim() && bounded(run.model, 256) && !!run.model.trim()
     && (run.activeProvider === undefined || (bounded(run.activeProvider, 128) && !!run.activeProvider.trim()))
     && (run.activeModel === undefined || (bounded(run.activeModel, 256) && !!run.activeModel.trim()))
+    && (run.contextLimitTokens === undefined || isSubagentContextLimit(run.contextLimitTokens))
+    && (run.contextTokens === undefined || validTokenCount(run.contextTokens))
     && (run.report === undefined || (bounded(run.report, SUBAGENT_LIMITS.report) && Buffer.byteLength(run.report) <= SUBAGENT_LIMITS.report))
     && (run.error === undefined || bounded(run.error, 4096))
     && (run.resultAcknowledged === undefined || typeof run.resultAcknowledged === "boolean")
@@ -182,6 +191,8 @@ export function restoreSubagentRun(value: unknown, parentSessionId: string): Sub
     id: value.id, parentSessionId, title: value.title, prompt: value.prompt, context: value.context, followup: value.followup,
     cwd: value.cwd, provider: value.provider, model: value.model,
     activeProvider: value.activeProvider, activeModel: value.activeModel, attempt: value.attempt,
+    ...(value.contextLimitTokens === undefined ? {} : { contextLimitTokens: value.contextLimitTokens }),
+    ...(value.contextTokens === undefined ? {} : { contextTokens: value.contextTokens }),
     status: value.status, createdAt: value.createdAt, startedAt: value.startedAt, updatedAt: value.updatedAt,
     events: value.events.map(({ sequence, kind, text, timestamp }) => ({ sequence, kind, text, timestamp })),
     report: value.report, error: value.error, lastKnownSummary: value.lastKnownSummary,
