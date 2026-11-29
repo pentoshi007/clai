@@ -53,6 +53,7 @@ import { ToolOutputBranch } from "./tool-output-branch.js";
 import { parseFsReadSections } from "../../../tools/fs/read-sections.js";
 import { middleClipText, renderColumns } from "../../../ui-core/rendering/text-width.js";
 import { ToolStatusBall } from "./tool-status-ball.js";
+import { subagentCallRows, type SubagentCallRow, type SubagentCallTone } from "../../../ui-core/rendering/subagent-call-rows.js";
 import { useServices } from "../../../ui-core/react/providers.js";
 
 const MARKDOWN_PREVIEWS = new ObjectRenderCache<ToolItem, StyledLine[]>(24 * 1024 * 1024);
@@ -281,6 +282,45 @@ function ArgsPathRows(props: {
   );
 }
 
+const SUBAGENT_TONE: Readonly<Record<SubagentCallTone, keyof Theme>> = {
+  id: "inputBorder",
+  title: "toolOutput",
+  meta: "muted",
+  ok: "success",
+  active: "activity",
+  failed: "diffDel",
+};
+
+function SubagentRows(props: {
+  rows: readonly SubagentCallRow[];
+  theme: Theme;
+  contentWidth: number;
+}): ReactNode {
+  const { rows, theme, contentWidth } = props;
+  return (
+    <box style={{ flexDirection: "column", width: "100%", flexShrink: 0 }}>
+      {rows.map((row, index) => {
+        let budget = Math.max(0, contentWidth - renderColumns(`${row.label}: `));
+        const spans: ReactNode[] = [];
+        for (const [at, segment] of row.segments.entries()) {
+          if (budget <= 0) break;
+          const sep = at === 0 ? "" : " · ";
+          const text = middleClipText(segment.text, Math.max(1, budget - sep.length));
+          budget -= renderColumns(sep + text);
+          if (sep) spans.push(<span key={`s${at}`} style={{ fg: theme.muted }}>{sep}</span>);
+          spans.push(<span key={at} style={{ fg: colorHex(theme[SUBAGENT_TONE[segment.tone]]) }}>{text}</span>);
+        }
+        return (
+          <text key={index} selectable wrapMode="none" style={{ height: 1, width: "100%", flexShrink: 0 }}>
+            <span style={{ fg: theme.muted }}>{`${row.label}: `}</span>
+            {spans}
+          </text>
+        );
+      })}
+    </box>
+  );
+}
+
 export function ToolCard(props: {
   item: ToolItem;
   theme: Theme;
@@ -308,7 +348,7 @@ export function ToolCard(props: {
   const statusText = toolStatusText(statusLabel);
   const isFsRead = item.name === "fs.read";
   const isImageTool = item.name === "image.view" || item.name === "image.ocr";
-  const isPagerOnly = isFsRead || item.name === "image.view";
+  const isPathPagerOnly = isFsRead || item.name === "image.view";
   const fsReadArgs = useMemo(() => isFsRead ? presentFsReadArgs(item.argsDisplay) : undefined, [isFsRead, item.argsDisplay]);
   const imageArgs = useMemo(() => isImageTool ? presentImageArgs(item.argsDisplay) : undefined, [isImageTool, item.argsDisplay]);
   const [now, setNow] = useState(() => Date.now());
@@ -319,6 +359,11 @@ export function ToolCard(props: {
   }, [item.status]);
   const elapsedLabel = toolElapsedLabel(item, now);
   const tail = spool.tail(item.toolCallId);
+  const agentRows = useMemo(
+    () => item.status === "blocked" ? undefined : subagentCallRows(item.name, tail),
+    [item.status, item.name, tail],
+  );
+  const isPagerOnly = isPathPagerOnly || agentRows !== undefined;
   const fsReadSections = useMemo(() => fsReadArgs?.files ? parseFsReadSections(tail) : [], [fsReadArgs, tail]);
   const pathArgsRows = useMemo((): readonly ArgsPathRow[] | undefined => {
     if (fsReadArgs) {
@@ -651,7 +696,9 @@ export function ToolCard(props: {
         ) : null}
       </box>
 
-      {pathArgsRows ? (
+      {agentRows ? (
+        <SubagentRows rows={agentRows} theme={theme} contentWidth={cardInnerWidth} />
+      ) : pathArgsRows ? (
         <ArgsPathRows rows={pathArgsRows} theme={theme} contentWidth={cardInnerWidth} />
       ) : argsDisplay && argsLabel ? (
         <box

@@ -69,12 +69,11 @@ export function composerDirectoryView(input: ComposerDirectoryViewInput & {
   const label = jumpToLatestLabel(Math.min(columns, Math.max(3, Math.floor(columns / 3))), input.ink.unicode);
   if (!label) return { line: composerDirectoryRow(input), jump: undefined };
   const width = layoutWidth(label);
-  const trailing = columns > width ? STATUS_INSET_COLUMNS : 0;
-  const left = columns - width - trailing;
+  const left = Math.max(0, Math.floor((columns - width) / 2));
   const prefixWidth = Math.max(0, left - 1);
   const prefix = clipToWidth(composerDirectoryRow({ ...input, columns: prefixWidth }), prefixWidth, "");
   return {
-    line: padToWidth(prefix, left) + input.ink.style(label, { fg: "white", bg: "chip", bold: true }) + " ".repeat(trailing),
+    line: padToWidth(prefix, left) + input.ink.style(label, { fg: "white", bg: "chip", bold: true }),
     jump: { left, width },
   };
 }

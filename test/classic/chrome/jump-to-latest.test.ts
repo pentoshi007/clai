@@ -26,11 +26,11 @@ describe("jump-to-latest chrome", () => {
     expect(target.left + target.width).toBeLessThanOrEqual(columns);
   });
 
-  it("places the control to the right of task and queue hints", () => {
-    const text = stripAnsi(composerDirectoryView({ ...base, columns: 120, showJumpToLatest: true }).line);
-    expect(text.indexOf("Tasks active")).toBeLessThan(text.indexOf("2 queued"));
-    expect(text.indexOf("2 queued")).toBeLessThan(text.indexOf("Jump to latest"));
-    expect(text).toContain("ctrl+Z");
+  it.each([40, 80, 120])("centers the control in %i columns", (columns) => {
+    const view = composerDirectoryView({ ...base, columns, showJumpToLatest: true });
+    const { left, width } = view.jump!;
+    expect(Math.abs(left - (columns - left - width))).toBeLessThanOrEqual(1);
+    expect(stripAnsi(view.line)).toMatch(/Latest|latest/);
   });
 
   it("keeps ASCII and narrow labels portable", () => {

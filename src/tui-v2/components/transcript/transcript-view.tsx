@@ -56,6 +56,7 @@ import {
 import { notify } from "../../../ui-core/notify.js";
 import { IntroCard } from "./intro-card.js";
 import { StickyPrompt } from "./sticky-prompt.js";
+import { createStickyVisibility, type StickyPhase } from "../../../ui-core/rendering/sticky-visibility.js";
 import {
   EMPTY_SCROLL_METRICS,
   publishTranscriptScrollMetrics,
@@ -677,9 +678,37 @@ function TranscriptViewImpl(props: TranscriptViewProps): ReactNode {
     return undefined;
   }
 
+  const latestPromptId = useMemo(() => {
+    for (let index = state.order.length - 1; index >= 0; index -= 1) {
+      const id = state.order[index]!;
+      if (state.byId.get(id)?.kind === "user") return id;
+    }
+    return undefined;
+  }, [state.order, state.byId]);
   const [stickyPromptId, setStickyPromptId] = useState<string | undefined>(undefined);
+  const [stickyPhase, setStickyPhase] = useState<StickyPhase>("hidden");
+  const stickyVisibility = useMemo(() => createStickyVisibility(setStickyPhase), []);
+  useEffect(() => () => stickyVisibility.dispose(), [stickyVisibility]);
+  const stickyScroll = useRef<{ top: number; height: number; up: boolean }>({ top: 0, height: 0, up: false });
   const refreshStickyPrompt = useRef<() => void>(() => undefined);
-  refreshStickyPrompt.current = () => setStickyPromptId(computeStickyPromptId());
+  refreshStickyPrompt.current = () => {
+    const sb = scrollRef.current;
+    const candidate = computeStickyPromptId();
+    if (!sb) return setStickyPromptId(candidate);
+    // Direction only counts when the user moved the viewport, not when content
+    // was added or measured above it.
+    const last = stickyScroll.current;
+    const height = sb.scrollHeight;
+    const moved = height === last.height && sb.scrollTop !== last.top;
+    const up = moved ? sb.scrollTop < last.top : last.up;
+    stickyScroll.current = { top: sb.scrollTop, height, up };
+    if (moved) stickyVisibility.poke();
+    // In the latest turn the prompt is pinned only while scrolling back up
+    // through it; between earlier prompts it stays in either direction.
+    const atEnd = mountWindow.newerCount === 0 && sb.scrollTop >= maxScrollTop(sb);
+    const latest = candidate !== undefined && candidate === latestPromptId;
+    setStickyPromptId(latest && (atEnd || !up) ? undefined : candidate);
+  };
   useLayoutEffect(() => refreshStickyPrompt.current(), [mountedItems, paneWidth]);
   useEffect(() => {
     const sb = scrollRef.current;
@@ -1155,8 +1184,10 @@ function TranscriptViewImpl(props: TranscriptViewProps): ReactNode {
           </box>
         ) : null}
       </scrollbox>
-      {stickyPrompt?.kind === "user" ? (
+      {stickyPrompt?.kind === "user" && stickyPhase !== "hidden" ? (
         <StickyPrompt
+          fading={stickyPhase === "fading"}
+          onHover={(over) => stickyVisibility.hold(over)}
           text={stickyPrompt.text}
           theme={theme}
           width={paneWidth}

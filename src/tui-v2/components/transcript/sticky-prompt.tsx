@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/react */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { TextAttributes, type MouseEvent } from "@opentui/core";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import { renderColumns } from "../../../ui-core/rendering/text-width.js";
@@ -29,9 +29,20 @@ export function StickyPrompt(props: {
   readonly theme: Theme;
   readonly width: number;
   readonly onJump: () => void;
+  /** Dimmed for the short moment before it hides after scrolling stops. */
+  readonly fading?: boolean | undefined;
+  readonly onHover?: ((over: boolean) => void) | undefined;
 }): ReactNode {
-  const { text, theme, width, onJump } = props;
+  const { text, theme, width, onJump, fading = false, onHover } = props;
   const [hovered, setHovered] = useState(false);
+  const hover = (over: boolean): void => {
+    setHovered(over);
+    onHover?.(over);
+  };
+  const release = useRef(onHover);
+  release.current = onHover;
+  useEffect(() => () => release.current?.(false), []);
+  const dim = fading && !hovered;
   const budget = Math.max(1, width - renderColumns(BADGE) - 3);
   const swallow = (event: MouseEvent): void => {
     event.preventDefault();
@@ -45,8 +56,8 @@ export function StickyPrompt(props: {
         if (event.button === 0) onJump();
       }}
       onMouseUp={swallow}
-      onMouseOver={() => setHovered(true)}
-      onMouseOut={() => setHovered(false)}
+      onMouseOver={() => hover(true)}
+      onMouseOut={() => hover(false)}
       style={{
         position: "absolute",
         top: 0,
@@ -63,14 +74,14 @@ export function StickyPrompt(props: {
       <text
         selectable={false}
         content={BADGE}
-        style={{ fg: theme.foreground, bg: theme.chip, attributes: TextAttributes.BOLD }}
+        style={{ fg: dim ? theme.muted : theme.foreground, bg: theme.chip, attributes: dim ? TextAttributes.DIM : TextAttributes.BOLD }}
       />
       <text selectable={false} content=" " />
       <text
         selectable={false}
         wrapMode="none"
         content={stickyPromptLine(text, budget)}
-        style={{ fg: hovered ? theme.white : theme.foreground, flexShrink: 1 }}
+        style={{ fg: hovered ? theme.white : dim ? theme.muted : theme.foreground, attributes: dim ? TextAttributes.DIM : TextAttributes.NONE, flexShrink: 1 }}
       />
     </box>
   );

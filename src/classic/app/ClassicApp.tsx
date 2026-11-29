@@ -1,5 +1,5 @@
 import { Box, Text } from "ink";
-import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Mode } from "../../types.js";
 import { getConfig } from "../../store/config.js";
 import { effectiveThinkingEffort } from "../../llm/capabilities.js";
@@ -32,7 +32,8 @@ import { completionOverlayRows } from "../panels/completion-rows.js";
 import { overlaySize } from "../../ui-core/layout/overlay-size.js";
 import { createClassicAppWiring, overlayDemandContext, type ClassicAppWiring } from "./app-wiring.js";
 import { introInputFor, useFeed } from "./use-feed.js";
-import { stickyPromptBlock, stickyPromptLine } from "../feed/sticky-prompt.js";
+import { stickyPromptBlock, stickyPromptLine, stickyScrollDirection, type StickyScrollState } from "../feed/sticky-prompt.js";
+import { createStickyVisibility, type StickyPhase } from "../../ui-core/rendering/sticky-visibility.js";
 import { FindBar } from "../panels/FindBar.js";
 import { FIND_BAR_ROWS } from "../panels/find-bar.js";
 import { feedHighlight } from "../feed/feed-search.js";
@@ -201,9 +202,16 @@ export function ClassicApp(
   );
   useEffect(() => wiring.setComposerTextWidth(frame.textWidth), [wiring, frame.textWidth]);
   const composerTop = statusTop - layout.composer + (frame.showDirectory ? 2 : 0) + 1;
-  const stickyBlock = expanded ? undefined : stickyPromptBlock(feed.window, feed.blocks);
+  const stickyDirection = useRef<StickyScrollState>({ scrollAbove: 0, totalRows: 0, up: false, moves: 0 });
+  stickyDirection.current = stickyScrollDirection(stickyDirection.current, feed.window);
+  const stickyMoves = stickyDirection.current.moves;
+  const [stickyPhase, setStickyPhase] = useState<StickyPhase>("hidden");
+  const stickyVisibility = useMemo(() => createStickyVisibility(setStickyPhase), []);
+  useEffect(() => () => stickyVisibility.dispose(), [stickyVisibility]);
+  useEffect(() => { if (stickyMoves > 0) stickyVisibility.poke(); }, [stickyVisibility, stickyMoves]);
+  const stickyBlock = expanded || stickyPhase === "hidden" ? undefined : stickyPromptBlock(feed.window, feed.blocks, stickyDirection.current.up);
   const stickyItem = stickyBlock ? feed.context.state.byId.get(stickyBlock.itemId) : undefined;
-  const stickyLine = stickyItem?.kind === "user" ? stickyPromptLine(feed.ink, stickyItem.text, shellWidth) : undefined;
+  const stickyLine = stickyItem?.kind === "user" ? stickyPromptLine(feed.ink, stickyItem.text, shellWidth, stickyPhase === "fading") : undefined;
   const stickyTop = (standaloneLabel === undefined ? 0 : 1) + layout.toast;
   const stickyKey = stickyLine !== undefined ? stickyBlock?.key : undefined;
   useEffect(() => {

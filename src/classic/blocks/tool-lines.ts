@@ -6,6 +6,7 @@ import { pendingArgumentsText } from "../../ui-core/rendering/pending-arguments.
 import { restoredTerminalArgs } from "../../agent/parser/terminal-args.js";
 import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js";
 import { parseFsReadSections } from "../../tools/fs/read-sections.js";
+import { subagentCallRows, type SubagentCallTone } from "../../ui-core/rendering/subagent-call-rows.js";
 import { clipToWidth } from "../render/ansi-text.js";
 import type { ThemeToken } from "../render/ink-theme.js";
 import { layoutWidth } from "../render/measure.js";
@@ -84,10 +85,37 @@ function readHeaderLines(ctx: BlockContext, item: ToolItem, expanded: boolean): 
   return lines;
 }
 
+const SUBAGENT_TONE: Readonly<Record<SubagentCallTone, ThemeToken>> = {
+  id: "inputBorder",
+  title: "toolOutput",
+  meta: "hint",
+  ok: "success",
+  active: "activity",
+  failed: "diffDel",
+};
+
+function subagentRows(ctx: BlockContext, item: ToolItem) {
+  return item.status === "blocked" ? undefined : subagentCallRows(item.name, ctx.spool.tail(item.toolCallId));
+}
+
+function subagentHeaderLines(ctx: BlockContext, item: ToolItem, rows: NonNullable<ReturnType<typeof subagentRows>>): string[] {
+  const lines = [headline(ctx, item)];
+  const width = Math.max(1, ctx.width - 4);
+  const dot = ctx.ink.fg("hint", separator(ctx));
+  for (const [index, row] of rows.entries()) {
+    const value = row.segments.map((segment) => ctx.ink.fg(SUBAGENT_TONE[segment.tone], segment.text)).join(dot);
+    const body = clipToWidth(`${ctx.ink.fg("hint", row.label)} ${value}`, width, ctx.glyphs.ellipsis);
+    lines.push(clipRow(ctx, `${index === 0 ? `  ${ctx.glyphs.bodyBranch} ` : "    "}${body}`));
+  }
+  return lines;
+}
+
 export function toolHeaderLines(ctx: BlockContext, item: ToolItem): string[] {
   if (item.pending) return [headline(ctx, item)];
   const expanded = isItemExpanded(ctx.state, item);
   if (item.name === "fs.read") return readHeaderLines(ctx, item, expanded);
+  const agentRows = subagentRows(ctx, item);
+  if (agentRows) return subagentHeaderLines(ctx, item, agentRows);
   const input = inputSource(item);
   const first = input.split("\n", 1)[0]?.trim() ?? "";
   const multiline = input.includes("\n");
@@ -116,7 +144,7 @@ export function buildToolBodyLines(ctx: BlockContext, item: ToolItem, options: T
   const expanded = isItemExpanded(ctx.state, item);
   const failed = item.status === "failed" || item.status === "blocked";
   const source = logicalOutputLines(bodySource(ctx, item), item.name);
-  const hiddenRead = item.name === "fs.read" && !expanded && !failed;
+  const hiddenRead = !expanded && !failed && (item.name === "fs.read" || subagentRows(ctx, item) !== undefined);
   const lines = hiddenRead ? [] : outputBodyRows(ctx, source, expanded, { maxLines: options.maxRows ?? OUTPUT_PREVIEW_LINES });
   const spoolState = ctx.spool.state(item.toolCallId);
   const notice = ctx.spool.notice?.(item.toolCallId);
