@@ -1,5 +1,27 @@
 # Changelog
 
+## v5.10.1 — 2026-11-30
+
+### REA
+
+- Preflight tool arguments against each tool's closed schema before dispatch, so missing, unknown or mistyped keys fail locally with the accepted signature instead of a provider round-trip.
+- Keep optional argument names in the tool index and preserve signatures for native-query and `open_binary` tools when the catalog exceeds the index budget.
+- Mark engine-dependent tools with `@ids` routes and report per-engine operation coverage from `binary_session`.
+- Turn `capability_unavailable`, `unsupported_provider`, `target_unavailable` and undeclared-operation errors into recovery hints naming the rejecting provider, its supported architectures and the next call to make.
+- Render the provider's error message in failure summaries instead of the raw JSON prefix.
+
+### Memory
+
+- Budget the managed REA Node heap and Ghidra headless heap from available RAM, with `CLAI_REA_NODE_HEAP_MIB` and the existing Ghidra variables as overrides.
+- Run managed REA calls sequentially instead of up to eight concurrent analyses.
+- Decode JSON-RPC frames with incremental block accumulation, making large replies linear in frame size: a 10 MiB frame dropped from 252 MiB to 56 MiB peak and from 2.9 s to 10 ms.
+- Ghidra analysis of the same workload dropped from 1,145 MiB to 885 MiB with identical evidence.
+
+### Docs and tests
+
+- Document the REA tool index, `@ids` routes, local rejection and memory overrides in `REA.md`.
+- Add regression coverage for argument preflight, memory budgets and JSON-RPC framing.
+
 ## v5.10.0 — 2026-11-30
 
 ### Subagents
