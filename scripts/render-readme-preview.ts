@@ -8,7 +8,7 @@ import type { HistoryRecord } from "../src/store/history.js";
 import type { TranscriptItem } from "../src/app/ports/transcript-item.js";
 
 const COLUMNS = 112;
-const ROWS = 63;
+const ROWS = 57;
 const CELL_WIDTH = 8.4;
 const LINE_HEIGHT = 18;
 const PADDING = 16;
@@ -109,8 +109,8 @@ const record: HistoryRecord = {
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
   cwd: project,
-  provider: "anthropic",
-  model: "claude-sonnet-4-5",
+  provider: "sarvam",
+  model: "deepseekv4.1-flash-1017",
   messages: [
     { role: "user", content: prompt },
     { role: "assistant", content: "Added GET /health." },
