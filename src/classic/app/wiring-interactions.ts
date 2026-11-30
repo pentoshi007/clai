@@ -121,6 +121,9 @@ export function handleContextLimitPaste(host: WiringHost, text: string): void {
 
 export function toggleQueueVisible(host: WiringHost): void {
   host.queueVisibleValue = !host.queueVisibleValue;
+  if (host.services.session.getState().queued.length === 0) {
+    notify(host.services, host.queueVisibleValue ? "Queue shown" : "Queue hidden · ctrl+Z to show", { key: "queue-visibility", durationMs: 1400 });
+  }
   host.schedulePaint(true);
 }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { testRender } from "@opentui/react/test-utils";
+import { RGBA } from "@opentui/core";
 import { App } from "../../src/tui-v2/app/App.js";
 import { UserMessage } from "../../src/tui-v2/components/transcript/user-message.js";
 import { TerminalDimensionsContext } from "../../src/tui-v2/hooks/terminal-dimensions.js";
@@ -47,11 +48,9 @@ for (const width of [100, 140]) {
     assert.match(frame[toggleRow]!, /\(\d+ more lines\)/);
     const textLeft = frame[firstRow]!.indexOf("prompt line 1");
     for (let row = firstRow + 1; row < toggleRow; row += 1) {
-      if (frame[row]!.includes("YOU")) continue;
       assert.equal(frame[row]!.search(/\S/), textLeft, "continuation rows share the prompt text column");
     }
-    const badgeRow = frame.findIndex(line => line.includes("YOU"));
-    assert.equal(badgeRow - firstRow, 2, "the badge sits at the vertical centre of the collapsed prompt");
+    assert.equal(frame[firstRow]!.indexOf("› "), textLeft - 2, "the classic prompt mark leads the first row");
 
     const prompt = setup.renderer.root.findDescendantById(userItemId)!;
     const cardRight = prompt.x + prompt.width - 1;
@@ -80,7 +79,7 @@ for (const width of [100, 140]) {
     await setup.renderer.idle();
   }
 }
-async function cardLayout(text: string): Promise<{ height: number; badgeRow: number }> {
+async function cardLayout(text: string): Promise<{ height: number; rows: readonly string[]; background: boolean }> {
   const setup = await testRender(createElement(TerminalDimensionsContext.Provider, {
     value: { width: 80, height: 8 },
     children: createElement(UserMessage, {
@@ -94,16 +93,19 @@ async function cardLayout(text: string): Promise<{ height: number; badgeRow: num
     await act(async () => { await setup.flush(); });
     const card = setup.renderer.root.findDescendantById("card")!;
     const frame = setup.captureSpans();
-    const badgeRow = frame.lines.findIndex(line => line.spans.some(span => span.text.includes("YOU")));
-    return { height: card.height, badgeRow: badgeRow - card.y };
+    const userBg = RGBA.fromHex(themeFor("dark").userBg).toInts().join();
+    const rows = Array.from({ length: card.height }, (_, offset) =>
+      frame.lines[card.y + offset]!.spans.map(span => span.text).join("").slice(card.x, card.x + card.width).trimEnd());
+    const background = Array.from({ length: card.height }, (_, offset) => frame.lines[card.y + offset]!.spans)
+      .every(spans => spans.every(span => span.bg.toInts().join() === userBg));
+    return { height: card.height, rows, background };
   } finally {
     await act(async () => { setup.renderer.destroy(); });
     await setup.renderer.idle();
   }
 }
 
-assert.deepEqual(await cardLayout("one line prompt"), { height: 1, badgeRow: 0 }, "a single-line prompt keeps the badge on its only row");
-assert.deepEqual(await cardLayout("first line\nsecond line"), { height: 2, badgeRow: 1 }, "a two-line prompt centres the badge on the lower middle row");
-assert.deepEqual(await cardLayout("first\nsecond\nthird"), { height: 3, badgeRow: 1 }, "a three-line prompt centres the badge");
-assert.deepEqual(await cardLayout("first\nsecond\nthird\nfourth"), { height: 4, badgeRow: 2 }, "a four-line prompt centres the badge on the lower middle row");
-console.log("Native prompt layout passed: aligned collapsible prompt, direct pager, transcript-width queue beside a full-height tasks pane, vertically centred badge");
+assert.deepEqual(await cardLayout("one line prompt"), { height: 1, rows: [" › one line prompt"], background: true }, "a single-line prompt matches the classic row");
+assert.deepEqual(await cardLayout("first line\nsecond line"), { height: 2, rows: [" › first line", "   second line"], background: true }, "continuation rows indent under the text like classic");
+assert.deepEqual(await cardLayout("first\nsecond\nthird"), { height: 3, rows: [" › first", "   second", "   third"], background: true }, "the mark appears only on the first row");
+console.log("Native prompt layout passed: aligned collapsible prompt, direct pager, transcript-width queue beside a full-height tasks pane, classic prompt mark");

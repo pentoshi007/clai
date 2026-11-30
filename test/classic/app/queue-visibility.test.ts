@@ -59,6 +59,22 @@ describe("classic queue visibility", () => {
     }
   });
 
+  it("confirms the toggle with a notice when the queue is empty", async () => {
+    const h = withQueue([], 80);
+    const latest = (): string | undefined => h.services.toast.getToasts().at(-1)?.message;
+    toggle(h);
+    await vi.waitFor(() => expect(latest()).toBe("Queue hidden · ctrl+Z to show"));
+    toggle(h);
+    await vi.waitFor(() => expect(latest()).toBe("Queue shown"));
+  });
+
+  it("relies on the queued strip instead of a notice when prompts are queued", () => {
+    const h = withQueue(["QUEUED_ALPHA"], 80);
+    toggle(h);
+    expect(h.wiring.queueVisibleValue).toBe(false);
+    expect(h.services.toast.getToasts().some((item) => item.message.startsWith("Queue"))).toBe(false);
+  });
+
   it("does not toggle while editing the context limit", () => {
     const h = withQueue(["queued"]);
     h.wiring.startContextLimitEditing();

@@ -11,7 +11,8 @@ import { useClickWithoutDrag } from "./use-click-without-drag.js";
 
 const USER_PROMPT_COLLAPSE_ROWS = 6;
 const USER_PROMPT_KEPT_ROWS = USER_PROMPT_COLLAPSE_ROWS - 1;
-const USER_BADGE = " YOU ";
+const USER_MARK = "› ";
+const USER_CHROME_COLS = 2 + USER_MARK.length;
 
 export function UserMessage(props: {
   item: UserItem;
@@ -25,13 +26,12 @@ export function UserMessage(props: {
   const { width: termWidth } = useTerminalDimensionsContext();
   const wrapBudget = Math.max(20, contentWidth ?? Math.max(40, termWidth - 8));
   const lines = useMemo(
-    () => wrapUserPrompt(item.text.trimEnd(), wrapBudget),
+    () => wrapUserPrompt(item.text.trimEnd(), wrapBudget, USER_CHROME_COLS),
     [item.text, wrapBudget],
   );
   const click = useClickWithoutDrag(() => onOpen(item.text));
   const collapsible = lines.length > USER_PROMPT_COLLAPSE_ROWS;
   const visibleLines = collapsible && !expanded && !revealed ? lines.slice(0, USER_PROMPT_KEPT_ROWS) : lines;
-  const badgeTop = Math.round((visibleLines.length - 1) / 2);
 
   return (
     <box
@@ -43,19 +43,16 @@ export function UserMessage(props: {
         marginBottom: 1,
         paddingLeft: 1,
         paddingRight: 1,
-        backgroundColor: theme.statusBackground,
+        backgroundColor: theme.userBg,
       }}
       onMouseDown={click.onMouseDown}
       onMouseUp={click.onMouseUp}
     >
-      <box style={{ flexDirection: "row", flexShrink: 0, height: 1, marginTop: badgeTop }}>
-        <text
-          selectable={false}
-          content={USER_BADGE}
-          style={{ fg: theme.foreground, bg: theme.chip, attributes: TextAttributes.BOLD }}
-        />
-        <text selectable={false} content=" " />
-      </box>
+      <text
+        selectable={false}
+        content={USER_MARK}
+        style={{ flexShrink: 0, width: USER_MARK.length, height: 1, fg: theme.userBorder }}
+      />
       <box style={{ flexDirection: "column", flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
         {visibleLines.map((line, index) => (
           <LinkableText key={index} text={line} theme={theme} selectable wrapMode="none" />

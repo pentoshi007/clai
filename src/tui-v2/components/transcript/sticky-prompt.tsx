@@ -5,7 +5,7 @@ import { TextAttributes, type MouseEvent } from "@opentui/core";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import { renderColumns } from "../../../ui-core/rendering/text-width.js";
 
-const BADGE = " YOU ";
+const MARK = "› ";
 
 /** One line of prompt text: whitespace and newlines collapse, then it is clipped to `width` columns. */
 export function stickyPromptLine(text: string, width: number): string {
@@ -43,7 +43,7 @@ export function StickyPrompt(props: {
   release.current = onHover;
   useEffect(() => () => release.current?.(false), []);
   const dim = fading && !hovered;
-  const budget = Math.max(1, width - renderColumns(BADGE) - 3);
+  const budget = Math.max(1, width - renderColumns(MARK) - 2);
   const swallow = (event: MouseEvent): void => {
     event.preventDefault();
     event.stopPropagation();
@@ -68,15 +68,14 @@ export function StickyPrompt(props: {
         flexDirection: "row",
         paddingLeft: 1,
         paddingRight: 1,
-        backgroundColor: hovered ? theme.chip : theme.statusBackground,
+        backgroundColor: hovered ? theme.chip : theme.userBg,
       }}
     >
       <text
         selectable={false}
-        content={BADGE}
-        style={{ fg: dim ? theme.muted : theme.foreground, bg: theme.chip, attributes: dim ? TextAttributes.DIM : TextAttributes.BOLD }}
+        content={MARK}
+        style={{ fg: dim ? theme.muted : theme.userBorder, flexShrink: 0, attributes: dim ? TextAttributes.DIM : TextAttributes.NONE }}
       />
-      <text selectable={false} content=" " />
       <text
         selectable={false}
         wrapMode="none"

@@ -84,8 +84,8 @@ export async function runComposerSpike(): Promise<SpikeResult> {
       setup.captureCharFrame().includes("ask anything"),
     );
     const promptFrame = setup.captureCharFrame();
-    const promptY = promptFrame.split("\n").findIndex((line) => line.includes("YOU"));
-    const promptX = promptY < 0 ? -1 : promptFrame.split("\n")[promptY]!.indexOf("YOU");
+    const promptY = promptFrame.split("\n").findIndex((line) => line.includes("› hello world"));
+    const promptX = promptY < 0 ? -1 : promptFrame.split("\n")[promptY]!.indexOf("hello world");
     if (promptX >= 0 && promptY >= 0) await setup.mockMouse.click(promptX, promptY);
     await setup.flush();
     check(result, "clicking a user prompt opens its action modal", setup.captureCharFrame().includes(" C COPY "));
