@@ -1,5 +1,27 @@
 # Changelog
 
+## v5.10.0 — 2026-11-30
+
+### Subagents
+
+- Add write-capable (implement) subagents with scoped workspaces, model identity, strategy selection and integration tracking.
+- Track subagent context limits across Classic and OpenTUI, and surface hidden queue items with a dedicated strip/row and jump-to-latest.
+- Compact subagent tool cards to child id, title, mode, status and report headline instead of the raw evidence banner and JSON.
+- Improve the cancellation ladder and subagent cancel handling.
+
+### Interface
+
+- Pin the current turn's prompt to the top of the transcript while it is scrolled out of view, with click-to-jump back in both interfaces; fade it after a short scroll idle and pause the countdown on hover.
+- Replace the `YOU` badge with the classic `›` prompt mark in sticky and user prompts, and confirm empty-queue toggles with a toast.
+- Refine the composer gutter, placeholder, effort label and status density, and show location and branch whenever the terminal is wide enough.
+- Drop diff +/- markers in favour of tinted rows and tone-coloured gutters, expand tabs to four columns, separate hunks with ⋯, and move the single-file pager header into its border title.
+- Paint the OpenTUI background with the theme colour, simplify the compaction block and plain prompt row, and read ctrl+X everywhere including toasts.
+
+### Docs and tests
+
+- Refresh the OpenTUI README preview asset and its generator.
+- Expand coverage for subagent context limits, queue visibility and prompt layout, and stabilize the pending-tools cycle test timeout.
+
 ## v5.8.1 — 2026-11-28
 
 ### Memory
