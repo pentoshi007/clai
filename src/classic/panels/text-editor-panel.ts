@@ -153,10 +153,10 @@ export function textEditorView(input: TextEditorViewInput): PanelFrameInput {
     borderColor: "modalBorder",
     counter: `ln ${caret.line + 1}/${lines} · col ${caret.column + 1}`,
     hints: [
-      `^S ${request.submitLabel ?? "save"}`,
+      `ctrl+S ${request.submitLabel ?? "save"}`,
       `${ink.glyphs.enter} newline`,
       "arrows move",
-      "^R clear",
+      "ctrl+R clear",
       "esc cancel",
     ],
     body: [...prompt.slice(0, 2), ...rendered.rows],

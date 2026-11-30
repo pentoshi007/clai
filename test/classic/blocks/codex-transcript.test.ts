@@ -71,8 +71,8 @@ describe("Codex-style classic transcript", () => {
     const change = buildFileChange({ path: "src/app.ts", kind: "edit", before: "const old = 1;", after: "const next = 2;" });
     const rows = buildDiffLines(ctx, { ...item, name: "fs.edit", fileChanges: [change] }).map(stripAnsi);
     expect(rows[0]).toBe("● Edited src/app.ts (+1 -1)");
-    expect(rows[1]).toMatch(/^\s+1 - const old = 1;/);
-    expect(rows[2]).toMatch(/^\s+1 \+ const next = 2;/);
+    expect(rows[1]).toMatch(/^\s+1 {3}const old = 1;/);
+    expect(rows[2]).toMatch(/^\s+1 {3}const next = 2;/);
     expect(rows.join("\n")).not.toContain("│");
   });
 

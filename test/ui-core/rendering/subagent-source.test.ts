@@ -248,7 +248,7 @@ describe("durable subagent presentation", () => {
     const archived = run([
       { kind: "assistant", text: "Earliest investigation update" },
       { kind: "tool", text: 'Calling shell.exec: {"command":"pdftotext documentation.pdf -"}' },
-      { kind: "tool", text: "Success: PRIVATE_PDF_CONTENT\n".repeat(5000) },
+      { kind: "tool", text: `Success: ${"PDF_CONTENT_LINE\n".repeat(5000)}` },
       ...Array.from({ length: 140 }, (_, index) => ({ kind: "assistant" as const, text: `Evidence ${index}: ${"documentation detail ".repeat(40)}` })),
       { kind: "assistant", text: report },
     ], { status: "completed", report, recovery: "exact" });
@@ -267,7 +267,9 @@ describe("durable subagent presentation", () => {
       expect(page.body).toContain("completed · attempt 1 · openai/test");
       expect(page.body).toContain("saved conversation checkpoint");
       expect(page.body.match(/All documentation was inspected/g)).toHaveLength(1);
-      expect(page.body).not.toMatch(/PRIVATE_PDF_CONTENT|Calling |Success:|### Attempt/);
+      expect(page.body).toContain("✓ Shell pdftotext documentation.pdf -\n  └ PDF_CONTENT_LINE\n    PDF_CONTENT_LINE\n    PDF_CONTENT_LINE\n    … +4997 lines");
+      expect(page.body.match(/PDF_CONTENT_LINE/g)).toHaveLength(3);
+      expect(page.body).not.toMatch(/Calling |Success:|### Attempt/);
       expect(page.totalBytes).toBeGreaterThan(64 * 1024);
       expect(page.pageCount).toBe(1);
       expect(page.nextOffset).toBe(page.totalBytes);

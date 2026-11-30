@@ -20,6 +20,14 @@ export function armedCancelHint(): string {
   return "esc again to cancel";
 }
 
+export function stopSubagentsHint(): string {
+  return "esc: stop subagents";
+}
+
+export function subagentsStoppedNotice(count: number): string {
+  return `Stopped ${count} subagent${count === 1 ? "" : "s"}`;
+}
+
 export type IdleHintId =
   | "commands"
   | "thinking"
@@ -59,7 +67,7 @@ export function tasksToggleLabel(
   density: StatusDensity | boolean = "lg",
 ): string {
   const d: StatusDensity = typeof density === "boolean" ? (density ? "sm" : "lg") : density;
-  if (d === "xs") return "^H";
+  if (d === "xs") return "ctrl+H";
   return "Tasks";
 }
 

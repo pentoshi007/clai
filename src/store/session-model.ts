@@ -78,7 +78,7 @@ function sanitizeThinking(
   if (typeof value.effort !== "string") return undefined;
   const effort = value.effort.trim() as ReasoningEffort;
   if (!THINKING_EFFORTS.includes(effort)) return undefined;
-  return { enabled: value.enabled, effort };
+  return { enabled: value.enabled, effort, ...(value.ultra === true ? { ultra: true } : {}) };
 }
 
 function sanitizeBinding(value: unknown): SessionModelBinding {

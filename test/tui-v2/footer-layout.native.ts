@@ -6,6 +6,7 @@ import { ServicesProvider } from "../../src/ui-core/react/providers.js";
 import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-root.js";
 import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
 import { composerActionPort } from "../../src/ui-core/composer/composer-action-port.js";
+import { CONTEXT_EDIT_ICON } from "../../src/ui-core/rendering/context-limit.js";
 import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
 import type { RunTurnHandlers } from "../../src/app/ports/agent-port.js";
 
@@ -30,12 +31,20 @@ async function settle(action: () => void): Promise<void> {
   await act(async () => { action(); await new Promise(resolve => setTimeout(resolve, 30)); });
   await act(async () => { await setup.flush(); });
 }
+/** The footer holds the last row, directly under the composer that carries the mode badge. */
+function assertFooterLast(height: number): void {
+  const rows = setup.captureCharFrame().split("\n");
+  assert.match(rows[height - 1]!, new RegExp(`${CONTEXT_EDIT_ICON} \\d`), rows[height - 1]);
+  assert.match(rows[height - 2]!, /^┗━+┛\s*$/, rows[height - 2]);
+  assert.ok(rows.some((row) => /┃ ▐AGENT +❯/.test(row)), "the composer leads with the mode badge");
+}
+
 try {
   for (const [width, height] of [[120, 40], [80, 24], [40, 12], [160, 50], [80, 16], [120, 40]] as const) {
     await settle(() => setup.resize(width, height));
-    assert.match(setup.captureCharFrame().split("\n")[height - 1]!, /AGENT/);
+    assertFooterLast(height);
     await settle(() => composerActionPort.insert("draft line\n".repeat(8)));
-    assert.match(setup.captureCharFrame().split("\n")[height - 1]!, /AGENT/);
+    assertFooterLast(height);
     await settle(() => composerActionPort.clear());
   }
   await settle(() => setup.mockInput.pressKey("\x1b[Z"));

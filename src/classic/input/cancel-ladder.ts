@@ -4,6 +4,7 @@ import {
   ESC_CANCEL_WINDOW_MS,
   ESC_SAME_PRESS_MS,
 } from "./terminal-sequences.js";
+import { subagentsStoppedNotice } from "../../ui-core/rendering/status-segments.js";
 
 export interface CancelLadderNotice {
   readonly level: "info" | "warn";
@@ -65,7 +66,7 @@ export class CancelLadder {
     );
     this.deps.notify({
       level: active ? "warn" : "info",
-      text: active ? "Cancelling work · Ctrl+C again to exit" : "Ctrl+C again to exit",
+      text: active ? "Cancelling work · ctrl+C again to exit" : "ctrl+C again to exit",
       key: "interrupt",
       durationMs: 2200,
     });
@@ -123,6 +124,16 @@ export class CancelLadder {
         text: "Closed · Esc",
         key: "escape-dismiss",
         durationMs: 1000,
+      });
+      return;
+    }
+    const stopped = this.deps.coordinator.stopSubagents();
+    if (stopped > 0) {
+      this.deps.notify({
+        level: "info",
+        text: subagentsStoppedNotice(stopped),
+        key: "escape-subagents",
+        durationMs: 2400,
       });
     }
   }

@@ -19,7 +19,7 @@ function build(options: FakeOptions = {}) {
   let interruptible = options.interruptibleWork === true;
   const coordinator = new CancelCoordinator({
     session: {
-      subagents: { list: () => (options.subagents ?? []).map((status) => ({ status })) },
+      subagents: { list: () => (options.subagents ?? []).map((status, index) => ({ id: `child-${index}`, status })) },
       getState: () => ({
         running,
         compacting: options.compacting === true,

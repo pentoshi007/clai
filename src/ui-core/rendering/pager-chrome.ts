@@ -2,12 +2,12 @@
 import { renderColumns } from "./text-width.js";
 
 export const PAGER_HELP_FULL =
-  "↑↓:scroll  ·  pg↑↓  ·  ^u:top  ·  ^d:bottom  ·  ^r:search  ·  q/esc:close";
+  "↑↓:scroll  ·  pg↑↓  ·  ctrl+U:top  ·  ctrl+D:bottom  ·  ctrl+R:search  ·  q/esc:close";
 export const PAGER_HELP_MED =
-  "↑↓:scroll  ·  ^u:top  ·  ^d:bottom  ·  ^r:search  ·  q/esc:close";
+  "↑↓:scroll  ·  ctrl+U:top  ·  ctrl+D:bottom  ·  ctrl+R:search  ·  q/esc:close";
 export const PAGER_HELP_SHORT =
-  "↑↓ · ^u:top · ^d:bottom · ^r:search · q:close";
-export const PAGER_HELP_MIN = "^r:search  ·  q/esc:close";
+  "↑↓ · ctrl+U:top · ctrl+D:bottom · ctrl+R:search · q:close";
+export const PAGER_HELP_MIN = "ctrl+R:search  ·  q/esc:close";
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, {
   granularity: "grapheme",
@@ -18,7 +18,7 @@ function columns(text: string): number {
 }
 
 
-function clipToColumns(text: string, maxCols: number): string {
+export function clipToColumns(text: string, maxCols: number): string {
   if (maxCols <= 0) return "";
   if (columns(text) <= maxCols) return text;
   let out = "";

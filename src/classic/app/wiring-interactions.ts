@@ -17,6 +17,7 @@ import { handleDisclosureMouse } from "./wiring-disclosure.js";
 import { handleCodeCopyMouse } from "./wiring-code-copy.js";
 import { handleComposerMouse } from "./wiring-composer-pointer.js";
 import { handleJumpToLatestMouse } from "./wiring-jump-to-latest.js";
+import { handleStickyPromptMouse } from "./wiring-sticky-prompt.js";
 import type { AnimationDemand, WiringHost } from "./wiring-types.js";
 import { sessionSnapshot } from "./wiring-lifecycle.js";
 
@@ -120,6 +121,9 @@ export function handleContextLimitPaste(host: WiringHost, text: string): void {
 
 export function toggleQueueVisible(host: WiringHost): void {
   host.queueVisibleValue = !host.queueVisibleValue;
+  if (host.services.session.getState().queued.length === 0) {
+    notify(host.services, host.queueVisibleValue ? "Queue shown" : "Queue hidden · ctrl+Z to show", { key: "queue-visibility", durationMs: 1400 });
+  }
   host.schedulePaint(true);
 }
 
@@ -188,9 +192,13 @@ export function handleMouse(host: WiringHost, event: MouseEvent): void {
     handleTranscriptMouse(host, event);
     return;
   }
-  if (handleJumpToLatestMouse(host, event) || handleDisclosureMouse(host, event) || handleCodeCopyMouse(host, event) || handleComposerMouse(host, event)) return;
+  if (handleJumpToLatestMouse(host, event) || handleStickyPromptMouse(host, event) || handleDisclosureMouse(host, event) || handleCodeCopyMouse(host, event) || handleComposerMouse(host, event)) return;
   if (!host.panels.isOpen() && contextLimitChipPressed(host.contextLimitHitRegion, event)) {
     host.startContextLimitEditing();
+    return;
+  }
+  if (host.panels.isOpen() && contextLimitChipPressed(host.pagerContextHitRegion, event)) {
+    host.panels.handleKey("ctrl+l");
     return;
   }
   handleTranscriptMouse(host, event);
@@ -290,7 +298,7 @@ export function toggleThinking(host: WiringHost): void {
   const state = host.services.transcript.getState();
   notify(
     host.services,
-    state.expandThinkingGlobal ? "Thinking expanded · ^T" : "Thinking collapsed · ^T",
+    state.expandThinkingGlobal ? "Thinking expanded · ctrl+T" : "Thinking collapsed · ctrl+T",
     { key: "thinking", durationMs: 1800 },
   );
   const latest = [...transcriptItems(state)].reverse().find((item) => item.kind === "thinking");
@@ -306,7 +314,7 @@ export async function toggleOutput(host: WiringHost): Promise<void> {
     const inv = host.services.commands.parse("/output", "composer");
     if (inv) void host.services.commands.dispatch(inv);
     else
-      notify(host.services, "No output to expand · ^O", {
+      notify(host.services, "No output to expand · ctrl+O", {
         key: "output",
         durationMs: 1800,
       });
@@ -314,7 +322,7 @@ export async function toggleOutput(host: WiringHost): Promise<void> {
   }
   host.services.transcript.setOutputGlobal(!state.expandOutputGlobal);
   const expanded = host.services.transcript.getState().expandOutputGlobal;
-  notify(host.services, expanded ? "Output expanded · ^O" : "Output collapsed · ^O", {
+  notify(host.services, expanded ? "Output expanded · ctrl+O" : "Output collapsed · ctrl+O", {
     key: "output",
     durationMs: 1800,
   });

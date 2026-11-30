@@ -93,9 +93,11 @@ export class ClassicAppWiring implements WiringHost {
   contextLimitEditingValue = false;
   contextLimitDraftValue = "";
   contextLimitHitRegion: WiringHost["contextLimitHitRegion"] = undefined;
+  pagerContextHitRegion: WiringHost["pagerContextHitRegion"] = undefined;
   composerPointerView: WiringHost["composerPointerView"] = undefined;
   composerPointerGeometry: WiringHost["composerPointerGeometry"] = undefined;
   jumpToLatestHitRegion: WiringHost["jumpToLatestHitRegion"] = undefined;
+  stickyPromptHitRegion: WiringHost["stickyPromptHitRegion"] = undefined;
   observeComposer = (view: WiringHost["composerPointerView"]): void => { this.composerPointerView = view; };
   branchRefreshTimer: ReturnType<typeof setInterval> | undefined;
   branchRefreshRequest = 0;

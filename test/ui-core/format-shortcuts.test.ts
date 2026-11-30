@@ -7,7 +7,7 @@ import { buildDefaultCommandRegistry } from "../../src/app/commands/registry.js"
 
 describe("formatShortcutsReference", () => {
   it("humanizes common chords", () => {
-    expect(humanizeChord("ctrl+u")).toBe("Ctrl+U");
+    expect(humanizeChord("ctrl+u")).toBe("ctrl+U");
     expect(humanizeChord("shift+enter")).toBe("Shift+Enter");
     expect(humanizeChord("meta+backspace")).toBe("Cmd/Meta+Backspace");
   });
@@ -20,14 +20,14 @@ describe("formatShortcutsReference", () => {
     expect(body).toMatch(/## Transcript/);
     expect(body).toMatch(/## Pager/);
     expect(body).toContain("| Keys | Action |");
-    expect(body).toMatch(/Ctrl\+C/);
-    expect(body).toMatch(/Ctrl\+X/);
+    expect(body).toMatch(/ctrl\+C/);
+    expect(body).toMatch(/ctrl\+X/);
     expect(body).toContain("Alt/Option+E");
-    expect(body).toContain("Ctrl+E");
+    expect(body).toContain("ctrl+E");
     expect(body).toContain("Expand the shortened paste nearest the cursor");
-    expect(body).toMatch(/Ctrl\+T/);
-    expect(body).toMatch(/Ctrl\+O/);
-    expect(body).toMatch(/Ctrl\+D/);
+    expect(body).toMatch(/ctrl\+T/);
+    expect(body).toMatch(/ctrl\+O/);
+    expect(body).toMatch(/ctrl\+D/);
     // Word + full-line kill guidance for Option vs Cmd/Ctrl
     expect(body).toMatch(/Delete previous word/i);
     expect(body).toMatch(/Delete the whole line/i);

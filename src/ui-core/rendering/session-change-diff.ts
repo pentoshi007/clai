@@ -1,4 +1,5 @@
 import { buildModalLines, type DiffOp, type FileChange } from "../../tools/file-diff.js";
+import { DIFF_TAB_WIDTH, expandTabs } from "./file-diff-view.js";
 
 const CONTEXT_LINES = 3;
 
@@ -71,7 +72,7 @@ function formatSessionChangeDiff(change: FileChange): string {
     for (const row of group) {
       const mark = row.op === "add" ? "+" : row.op === "del" ? "−" : " ";
       const number = row.line === undefined ? blank : String(row.line).padStart(width, " ");
-      out.push(`${number} │ ${mark} ${row.text}`);
+      out.push(`${number} │ ${mark} ${expandTabs(row.text, DIFF_TAB_WIDTH)}`);
     }
   });
   const hidden = change.stats.added + change.stats.removed - shown;

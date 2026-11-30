@@ -181,7 +181,7 @@ export class ComposerController {
       case "editor.clear":
         if (this.snapshot.state.text.length === 0) return false;
         this.clear();
-        this.deps.onToast("Draft cleared · ^Q");
+        this.deps.onToast("Draft cleared · ctrl+Q");
         return true;
       case "editor.cut-draft":
         if (this.snapshot.state.text.trim().length === 0) {

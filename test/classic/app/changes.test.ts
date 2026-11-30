@@ -62,10 +62,10 @@ describe("Classic session changes", () => {
       expect(pager.kind === "pager" && pager.source?.diffLines).toBe(true);
       h.wiring.handleData("\x1b[F");
       await expect.poll(frame).toContain("edit · /repo/src/answer.ts");
-      await expect.poll(frame).toContain("7 - const v6 = 6;");
-      await expect.poll(frame).toContain("7 + const answer = 42;");
+      await expect.poll(frame).toContain("7 const v6 = 6;");
+      await expect.poll(frame).toContain("7 const answer = 42;");
       await expect.poll(frame).toContain("create · /repo/tools/run.py");
-      await expect.poll(frame).toContain("1 + def run():");
+      await expect.poll(frame).toContain("1 def run():");
       expect(frame()).not.toContain("diff not kept");
     } finally { view.unmount(); h.dispose(); }
   });
@@ -90,7 +90,7 @@ describe("Classic session changes", () => {
       expect(Buffer.byteLength(body)).toBeGreaterThan(256 * 1024);
       await expect.poll(() => h.wiring.panels.getSnapshot().pagerBody).toBe(body);
       h.wiring.handleData("\x1b[F");
-      await expect.poll(frame).toContain("60 + export const FILE_99_LINE_59 = 59;");
+      await expect.poll(frame).toContain("60 export const FILE_99_LINE_59 = 59;");
       h.wiring.handleData("\x1b[H");
       await expect.poll(frame).toContain("Total · +7200 -0 · 120 files");
     } finally { view.unmount(); h.dispose(); }

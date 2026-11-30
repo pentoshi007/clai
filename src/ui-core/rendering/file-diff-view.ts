@@ -30,6 +30,12 @@ export type DiffLineTone = "context" | "add" | "del" | "gap" | "header";
  */
 export const DIFF_CARD_CHROME_COLS = 7;
 
+/** Tabs in diff code always render at this width, in every UI and pager. */
+export const DIFF_TAB_WIDTH = 4;
+
+/** Marker drawn between two preview hunks that are not adjacent in the file. */
+export const DIFF_HUNK_GAP = "⋯";
+
 export function diffCardMaxLineChars(paneWidth: number, gutterChars: number): number {
   return Math.max(8, paneWidth - gutterChars - DIFF_CARD_CHROME_COLS);
 }
@@ -219,8 +225,20 @@ export function presentFileChangePreview(
   const width = gutterWidth(change);
   let used = 0;
 
-  for (const hunk of change.previewHunks) {
+  for (const [hunkIndex, hunk] of change.previewHunks.entries()) {
     if (used >= maxRows) break;
+    if (hunkIndex > 0) {
+      rows.push({
+        tone: "gap",
+        gutter: " ".repeat(width),
+        prefix: " ",
+        text: DIFF_HUNK_GAP,
+        displayText: DIFF_HUNK_GAP,
+        spans: [{ kind: "plain", text: DIFF_HUNK_GAP }],
+      });
+      used += 1;
+      if (used >= maxRows) break;
+    }
     for (const dl of hunk.lines) {
       if (used >= maxRows) break;
       const text = expandTabs(dl.text, tabWidth);
@@ -326,13 +344,14 @@ export function buildModalPagerRows(
   );
   const carry = emptyCarry();
   const rows: ModalPagerRow[] = [];
+  const title = `${change.kind} · ${relativeDisplayPath(change.path)}`;
 
   rows.push({
     gutter: " ".repeat(width),
-    body: `${change.kind} · ${change.path}`,
+    body: title,
     tone: "header",
-    spans: [{ kind: "plain", text: `${change.kind} · ${change.path}` }],
-    code: `${change.kind} · ${change.path}`,
+    spans: [{ kind: "plain", text: title }],
+    code: title,
   });
   rows.push({
     gutter: " ".repeat(width),
@@ -365,24 +384,37 @@ export function buildModalPagerRows(
           ? String(l.lineNo).padStart(width, " ")
           : " ".repeat(width);
     const p = l.op === "add" ? "+" : l.op === "del" ? "−" : " ";
+    const text = expandTabs(l.text, DIFF_TAB_WIDTH);
     const spans =
       idx < maxHl
-        ? highlightLineForPath(l.text, change.path, carry)
-        : ([{ kind: "plain" as const, text: l.text }] as SyntaxSpan[]);
+        ? highlightLineForPath(text, change.path, carry)
+        : ([{ kind: "plain" as const, text }] as SyntaxSpan[]);
     rows.push({
       gutter: num,
-      body: `${p} ${l.text}`,
+      body: `${p} ${text}`,
       tone: l.op,
       spans,
-      code: l.text,
+      code: text,
     });
     idx += 1;
   }
   return rows;
 }
 
-export function formatModalPlainText(change: FileChange): string {
-  const rows = buildModalPagerRows(change);
+/** Pager title for one file's diff: "fs.edit · src/a.ts · +3 −1". */
+export function fileChangePagerTitle(toolName: string, change: FileChange): string {
+  return `${toolName} · ${relativeDisplayPath(change.path)} · +${change.stats.added} −${change.stats.removed}`;
+}
+
+/** Rows buildModalPagerRows puts above the code: kind · path, the +/− counts, and a spacer. */
+const MODAL_HEADER_ROWS = 3;
+
+export function formatModalPlainText(
+  change: FileChange,
+  options: { header?: boolean } = {},
+): string {
+  const all = buildModalPagerRows(change);
+  const rows = options.header === false ? all.slice(MODAL_HEADER_ROWS) : all;
   return rows
     .map((r) => {
       if (r.tone === "header") {
@@ -420,4 +452,37 @@ export function collapsedFileChangesLabel(changes: readonly FileChange[]): strin
   if (changes.length === 1) return collapsedFileChangeLabel(changes[0]!);
   const first = relativeDisplayPath(changes[0]!.path);
   return `files  ${changes.length}  ·  ${first}…`;
+}
+
+export type DiffHeaderRole = "muted" | "path" | "add" | "del";
+
+export interface DiffHeaderSegment {
+  readonly text: string;
+  readonly role: DiffHeaderRole;
+}
+
+const HEADER_TITLE = /^((?:create|edit|overwrite|append|delete) · )(.+)$/;
+const HEADER_STATS = /^(\+\d+)( )([−-]\d+)( lines?)$/;
+
+/** Splits a pager diff header row into styled pieces: the path stands out and the +/− counts carry the diff colours. */
+export function diffHeaderSegments(code: string): DiffHeaderSegment[] {
+  const title = HEADER_TITLE.exec(code);
+  if (title) return [{ text: title[1]!, role: "muted" }, { text: title[2]!, role: "path" }];
+  const stats = HEADER_STATS.exec(code);
+  if (stats) {
+    return [
+      { text: stats[1]!, role: "add" },
+      { text: stats[2]!, role: "muted" },
+      { text: stats[3]!, role: "del" },
+      { text: stats[4]!, role: "muted" },
+    ];
+  }
+  return [{ text: code, role: "muted" }];
+}
+
+export function diffHeaderColor(role: DiffHeaderRole, theme: Theme): string {
+  if (role === "path") return theme.inputBorder;
+  if (role === "add") return theme.diffAdd;
+  if (role === "del") return theme.diffDel;
+  return theme.muted;
 }

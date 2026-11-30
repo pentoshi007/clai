@@ -2,6 +2,7 @@
 import { RGBA, StyledText, TextAttributes } from "@opentui/core";
 import type { TextChunk } from "@opentui/core";
 import { copyString } from "../../os/copy-string.js";
+import { ANSI_SGR_RGB } from "../../ui-core/rendering/ansi-palette.js";
 
 const SGR_ATTRIBUTES: Readonly<Record<number, readonly [number, boolean]>> = {
   1: [TextAttributes.BOLD, true],
@@ -13,44 +14,6 @@ const SGR_ATTRIBUTES: Readonly<Record<number, readonly [number, boolean]>> = {
   23: [TextAttributes.ITALIC, false],
   24: [TextAttributes.UNDERLINE, false],
   29: [TextAttributes.STRIKETHROUGH, false],
-};
-
-const BASIC_FG: Record<number, [number, number, number]> = {
-  30: [0, 0, 0],
-  31: [205, 49, 49],
-  32: [13, 188, 121],
-  33: [229, 229, 16],
-  34: [36, 114, 200],
-  35: [188, 63, 188],
-  36: [17, 168, 205],
-  37: [229, 229, 229],
-  90: [102, 102, 102],
-  91: [241, 76, 76],
-  92: [35, 209, 139],
-  93: [245, 245, 67],
-  94: [59, 142, 234],
-  95: [214, 112, 214],
-  96: [41, 184, 219],
-  97: [255, 255, 255],
-};
-
-const BASIC_BG: Record<number, [number, number, number]> = {
-  40: [0, 0, 0],
-  41: [205, 49, 49],
-  42: [13, 188, 121],
-  43: [229, 229, 16],
-  44: [36, 114, 200],
-  45: [188, 63, 188],
-  46: [17, 168, 205],
-  47: [229, 229, 229],
-  100: [102, 102, 102],
-  101: [241, 76, 76],
-  102: [35, 209, 139],
-  103: [245, 245, 67],
-  104: [59, 142, 234],
-  105: [214, 112, 214],
-  106: [41, 184, 219],
-  107: [255, 255, 255],
 };
 
 function rgb(r: number, g: number, b: number): RGBA {
@@ -205,15 +168,15 @@ function applySgr(parts: number[], sink: SgrSink): void {
       i++;
       continue;
     }
-    if (BASIC_FG[code]) {
-      const [r, g, b] = BASIC_FG[code]!;
-      sink.setFg(rgb(r, g, b));
+    const foreground = ANSI_SGR_RGB[code];
+    if (foreground) {
+      sink.setFg(rgb(...foreground));
       i++;
       continue;
     }
-    if (BASIC_BG[code]) {
-      const [r, g, b] = BASIC_BG[code]!;
-      sink.setBg(rgb(r, g, b));
+    const background = (code >= 40 && code <= 47) || (code >= 100 && code <= 107) ? ANSI_SGR_RGB[code - 10] : undefined;
+    if (background) {
+      sink.setBg(rgb(...background));
       i++;
       continue;
     }

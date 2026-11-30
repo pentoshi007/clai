@@ -32,6 +32,7 @@ export function IntroCard(props: IntroCardProps): ReactNode {
   const provider = session.provider ?? cfg.defaultProvider;
   const model = session.model ?? getProviderModel(provider);
   const variant = effectiveThinkingEffort(provider, model, cfg.thinking) ?? "off";
+  const ultra = cfg.thinking.enabled && cfg.thinking.ultra === true;
 
   const lines = useMemo(
     () =>
@@ -44,6 +45,7 @@ export function IntroCard(props: IntroCardProps): ReactNode {
         permissions,
         workdir,
         variant,
+        ultra,
         theme,
       }).map((line) => ansiToStyledText(line.length === 0 ? " " : line)),
     [
@@ -56,6 +58,7 @@ export function IntroCard(props: IntroCardProps): ReactNode {
       permissions,
       workdir,
       variant,
+      ultra,
     ],
   );
 

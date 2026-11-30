@@ -151,13 +151,13 @@ describe("degradation golden table for rows 1-10", () => {
     [1, { composer: 1, status: 0, liveTail: 0, total: 1, degraded: true }],
     [2, { composer: 2, status: 0, liveTail: 0, total: 2, degraded: true }],
     [3, { composer: 3, status: 0, liveTail: 0, total: 3, degraded: true }],
-    [4, { composer: 4, status: 0, liveTail: 0, total: 4, degraded: true }],
-    [5, { composer: 5, status: 0, liveTail: 0, total: 5, degraded: true }],
-    [6, { composer: 5, status: 1, liveTail: 0, total: 6, degraded: true }],
-    [7, { composer: 5, status: 1, liveTail: 1, total: 7, degraded: false }],
-    [8, { composer: 6, status: 1, liveTail: 1, total: 8, degraded: false }],
-    [9, { composer: 7, status: 1, liveTail: 1, total: 9, degraded: false }],
-    [10, { composer: 8, status: 1, liveTail: 1, total: 10, degraded: false }],
+    [4, { composer: 3, status: 1, liveTail: 0, total: 4, degraded: true }],
+    [5, { composer: 4, status: 1, liveTail: 0, total: 5, degraded: true }],
+    [6, { composer: 4, status: 1, liveTail: 1, total: 6, degraded: false }],
+    [7, { composer: 4, status: 1, liveTail: 2, total: 7, degraded: false }],
+    [8, { composer: 5, status: 1, liveTail: 2, total: 8, degraded: false }],
+    [9, { composer: 5, status: 1, liveTail: 3, total: 9, degraded: false }],
+    [10, { composer: 6, status: 1, liveTail: 3, total: 10, degraded: false }],
   ];
 
   for (const [rows, expected] of golden) {
@@ -180,7 +180,7 @@ describe("priority order", () => {
     );
     expect(layout.composer).toBeGreaterThanOrEqual(3);
     expect(layout.status).toBeGreaterThanOrEqual(1);
-    expect(layout.overlay).toBe(6);
+    expect(layout.overlay).toBe(7);
     expect(layout.degraded).toBe(true);
   });
 
@@ -189,7 +189,7 @@ describe("priority order", () => {
       demand({ rows: 8, overlay: { kind: "pager", rowsWanted: 40 } }),
     );
     expect(layout.status).toBe(1);
-    expect(layout.overlay).toBe(2);
+    expect(layout.overlay).toBe(4);
   });
 
   it("allocates one row to each visible strip", () => {
@@ -212,14 +212,14 @@ describe("priority order", () => {
 
   it("marks degraded when the status cannot reach its density", () => {
     const layout = allocateChrome(
-      demand({ rows: 7, statusRowsWanted: 3, composerTextRows: 3 }),
+      demand({ rows: 6, statusRowsWanted: 3, composerTextRows: 3 }),
     );
     expect(layout.status).toBeLessThan(3);
     expect(layout.degraded).toBe(true);
   });
 
   it("marks degraded when a visible plan gets nothing", () => {
-    const layout = allocateChrome(demand({ rows: 5, planVisible: true, planRowsWanted: 4 }));
+    const layout = allocateChrome(demand({ rows: 4, planVisible: true, planRowsWanted: 4 }));
     expect(layout.plan).toBe(0);
     expect(layout.degraded).toBe(true);
   });
@@ -229,17 +229,22 @@ describe("priority order", () => {
     expect(layout.queue).toBe(QUEUE_MAX_ROWS);
   });
 
+  it("gives a hidden non-empty queue a single strip row above the composer", () => {
+    expect(allocateChrome(demand({ rows: 24, queueHidden: true })).queue).toBe(1);
+    expect(allocateChrome(demand({ rows: 24 })).queue).toBe(0);
+  });
+
   it("caps toasts at two rows", () => {
     expect(allocateChrome(demand({ rows: 40, toastCount: 5 })).toast).toBe(MAX_TOAST_ROWS);
   });
 
   it("gives the composer at most 40 per cent of the screen", () => {
     const layout = allocateChrome(demand({ rows: 50, composerTextRows: 40 }));
-    expect(layout.composer).toBe(4 + 18);
+    expect(layout.composer).toBe(2 + 18);
   });
 
   it("clamps the composer to the 18-row text cap", () => {
     const layout = allocateChrome(demand({ rows: 200, composerTextRows: 100 }));
-    expect(layout.composer).toBe(22);
+    expect(layout.composer).toBe(20);
   });
 });

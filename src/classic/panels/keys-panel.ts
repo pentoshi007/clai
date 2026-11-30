@@ -247,9 +247,9 @@ export function keysView(input: KeysViewInput): PanelFrameInput {
       ...(input.request.refreshable ? ["r refresh"] : []),
       "space set active",
       "d disable",
-      "^D remove",
-      "^S save",
-      "^R reset",
+      "ctrl+D remove",
+      "ctrl+S save",
+      "ctrl+R reset",
     ],
     body,
   };

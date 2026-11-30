@@ -180,7 +180,7 @@ export function renderAllThinking(): string {
 }
 
 export function renderThinkingHiddenNotice(): string {
-  return chalk.dim("  ▸ thinking collapsed — Ctrl+T to expand");
+  return chalk.dim("  ▸ thinking collapsed — ctrl+T to expand");
 }
 
 export function renderThinkingSummary(content: string): string {

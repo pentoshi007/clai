@@ -64,7 +64,7 @@ export async function handleOutput(
     services.transcript.toggleOutputGlobal();
     const on = services.transcript.getState().expandOutputGlobal;
     services.toast.show(
-      on ? "Tool output expanded · ^O" : "Tool output collapsed · ^O",
+      on ? "Tool output expanded · ctrl+O" : "Tool output collapsed · ctrl+O",
       { key: "output", durationMs: 1500 },
     );
     return;

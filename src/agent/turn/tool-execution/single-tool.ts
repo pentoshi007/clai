@@ -48,7 +48,7 @@ import { createToolWatchdog } from "../../turn/tool-watchdog.js";
 import { scopeTargetForToolCall } from "../../../safety/classifier.js";
 import { engagementActionsForToolCall } from "../../../safety/engagement-policy.js";
 import type { SingleToolDeps } from "./deps.js";
-import { isSubagentTool, runSubagentTool } from "../../subagents/tools.js";
+import { isSubagentTool, runSubagentTool, subagentWriteOwner } from "../../subagents/tools.js";
 
 const safeScopeTargetForToolCall = (call: ToolCall): string | undefined => {
   try {
@@ -124,9 +124,19 @@ export const runSingleTool = async (
       provider: deps.provider(),
       model: deps.model(),
       cwd: getActiveProjectRoot() ?? safeCwd(),
+      mode: deps.options?.mode ?? "agent",
     }, parentSignal);
     emitVisibleSyntheticReceipt(result, result.output);
     return { ok: result.ok, call, result, contextOutput: result.output };
+  }
+
+  const owner = subagentWriteOwner(deps.session.subagents, call);
+  if (owner) {
+    const reason = `Blocked: ${call.name} targets files owned by running implementation subagent "${owner.title}" (${owner.id}). Leave its scope alone until it settles; wait for its result or stop it if the assignment is no longer needed.`;
+    deps.writeToolBlocked(toolEventId, call.name, reason);
+    const result = { ok: false, output: reason, exitCode: 1 };
+    deps.emitToolResult(toolEventId, result, reason);
+    return { ok: false, call, result, contextOutput: reason };
   }
 
   if (

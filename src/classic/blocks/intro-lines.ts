@@ -12,6 +12,7 @@ export interface IntroBlockInput {
   readonly permissions: string;
   readonly workdir: string;
   readonly variant?: string | undefined;
+  readonly ultra?: boolean | undefined;
 }
 
 export function buildIntroLines(ctx: BlockContext, input: IntroBlockInput): string[] {
@@ -24,6 +25,7 @@ export function buildIntroLines(ctx: BlockContext, input: IntroBlockInput): stri
     permissions: input.permissions,
     workdir: input.workdir,
     variant: input.variant,
+    ultra: input.ultra,
     paintBorder: (text) => ctx.ink.hex(CARD_BORDER_HEX, text),
     theme: ctx.ink.theme,
   });

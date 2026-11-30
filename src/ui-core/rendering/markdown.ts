@@ -17,6 +17,7 @@ import { flatMarkdownPart, layoutTableBlock, renderInlineMarkdown, renderTableBl
 import { matchTableHeader, parseTableRow, type TableHeader } from "./markdown/table-syntax.js";
 import { splitMarkdownBreaks } from "./markdown/markup.js";
 import { splitBoldLines } from "./markdown/bold-lines.js";
+import { tone } from "./markdown/tones.js";
 
 import { terminalWidth } from "./text-width.js";
 import { wrapPagerLine } from "./pager-chrome.js";
@@ -201,8 +202,8 @@ function wrapMarkdownLine(
     const task = marker.length === 1 ? /^\[([ xX])\](?:[ \t]+(.*)|$)/.exec(list[3]!) : null;
     const checked = task?.[1]?.toLowerCase() === "x";
     const bullet = task
-      ? (checked ? paint.green("☑") : paint.dim("☐"))
-      : paint.cyan(marker.length === 1 ? "•" : marker);
+      ? (checked ? tone(paint, "green")("☑") : paint.dim("☐"))
+      : tone(paint, "cyan")(marker.length === 1 ? "•" : marker);
     const indent = list[1]!.replaceAll("\t", "    ").slice(0, Math.max(0, wrapWidth - marker.length - 3));
     const prefix = `${indent}${bullet} `;
     const prefixLength = terminalWidth(prefix);
@@ -220,7 +221,7 @@ function wrapMarkdownLine(
   if (heading) {
     const level = heading[1]!.length;
     const body = (heading[2] ?? "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").trim();
-    const style = level <= 2 ? paint.bold.magenta : level === 3 ? paint.bold.cyan : paint.bold;
+    const style = level <= 2 ? tone(paint, "magenta").bold : level === 3 ? tone(paint, "cyan").bold : paint.bold;
     return wrapAnsiLine(paintChangeCounts(style(renderInlineMarkdown(body, paint)), context), wrapWidth);
   }
 

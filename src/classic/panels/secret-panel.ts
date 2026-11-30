@@ -140,7 +140,7 @@ export function secretView(input: SecretViewInput): PanelFrameInput {
     borderColor: "magenta",
     hints: [
       `${ink.glyphs.enter} submit`,
-      ...(input.request.review ? ["ctrl+o view operation"] : []),
+      ...(input.request.review ? ["ctrl+O view operation"] : []),
       "esc cancel",
     ],
     body: secretBody(input),

@@ -120,6 +120,16 @@ const subagentResult = (run: SubagentRun): EnvelopeSubagentState["result"] => {
   return run.resultAcknowledged ? "read" : "unread";
 };
 
+const subagentChanges = (run: SubagentRun): string | undefined => {
+  if (run.mode !== "implement" || run.status === "running" || run.status === "stopping") return undefined;
+  const integration = run.integration;
+  if (!integration) return run.workspace?.isolation === "worktree" ? "changes held; resolve with subagent.integrate" : undefined;
+  const files = integration.files.length ? ` (${integration.files.map((file) => file.path).slice(0, 4).join(", ")}${integration.files.length > 4 ? ", …" : ""})` : "";
+  if (integration.status === "held" || integration.status === "conflict") return `changes ${integration.status}${files}; resolve with subagent.integrate`;
+  if (integration.status === "applied" && integration.markers?.length) return `changes applied with conflict markers in ${integration.markers.join(", ")}`;
+  return `changes ${integration.status}${files}`;
+};
+
 const envelopeSubagent = (run: SubagentRun): EnvelopeSubagentState => {
   const result = subagentResult(run);
   const digest =
@@ -131,6 +141,7 @@ const envelopeSubagent = (run: SubagentRun): EnvelopeSubagentState => {
     attempt: run.attempt,
     result,
     ...(digest ? { digest } : {}),
+    ...(subagentChanges(run) ? { changes: subagentChanges(run) } : {}),
   };
 };
 

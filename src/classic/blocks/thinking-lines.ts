@@ -6,7 +6,7 @@ import {
   type MarkdownStreamCache,
 } from "../../ui-core/rendering/streaming-markdown.js";
 import { isItemExpanded, type ThinkingItem } from "../../ui-core/state/transcript-types.js";
-import { clipRow, joinMeta, type BlockContext } from "./block-context.js";
+import { clipRow, separator, type BlockContext } from "./block-context.js";
 import { appendDisclosure } from "./disclosure-lines.js";
 import { outputBodyRows } from "./output-lines.js";
 
@@ -32,13 +32,11 @@ export function renderThinkingLines(ctx: BlockContext, item: ThinkingItem): Thin
   const mark = ctx.ink.unicode ? "•" : "*";
   const title = ctx.ink.style(`${mark} ${item.streaming ? "Thinking" : "Reasoning"}`, { fg: "thinking", bold: true });
   const tokens = thinkingTokenLabel(content);
-  const head = joinMeta(ctx, [
-    title,
-    elapsed ? ctx.ink.fg("userBorder", elapsed) : undefined,
-    tokens ? ctx.ink.fg("userBorder", tokens) : undefined,
-  ]);
+  // Timing, token count and separators share the grey of the disclosure hint.
+  const meta = [elapsed, tokens].filter((part): part is string => Boolean(part));
+  const head = meta.length > 0 ? `${title}${ctx.ink.fg("hint", `${separator(ctx)}${meta.join(separator(ctx))}`)}` : title;
   const lines = [clipRow(ctx, head)];
-  appendDisclosure(ctx, lines, expanded, { chord: "Ctrl+T", inline: true });
+  appendDisclosure(ctx, lines, expanded, { chord: "ctrl+T", inline: true });
   if (!expanded) return { lines, cache: EMPTY_MARKDOWN_STREAM_CACHE };
   const rendered = renderStreamingMarkdown({
     text: content,

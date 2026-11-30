@@ -1,7 +1,9 @@
 import type { SubagentManager } from "./subagents/manager.js";
+import type { PromptMutex } from "./turn/tool-call-preparation.js";
 
 export interface SessionPolicy {
   subagents?: SubagentManager;
+  promptMutex?: PromptMutex;
   allow: Set<string>;
   pentestAuthorized: { value: boolean };
   sessionId: string;

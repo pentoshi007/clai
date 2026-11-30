@@ -3,6 +3,7 @@ import { terminalWidth } from "../text-width.js";
 import { stripAnsiSequences } from "../sanitize-display.js";
 import { backtickRunEnd, matchCodeSpan } from "./code-spans.js";
 import { splitMarkdownBreaks } from "./markup.js";
+import { tone } from "./tones.js";
 import type { TableHeader } from "./table-syntax.js";
 
 const ESCAPABLE = /[!-/:-@\x5b-\x60{-~]/;
@@ -26,7 +27,7 @@ export function renderInlineMarkdown(
       if (span) {
         const content = span.content;
         const padded = content.startsWith(" ") && content.endsWith(" ") && /[^ ]/.test(content);
-        out += paint.cyan(padded ? content.slice(1, -1) : content);
+        out += tone(paint, "cyan")(padded ? content.slice(1, -1) : content);
       } else out += text.slice(i, openEnd);
       i = span?.end ?? openEnd;
       continue;
@@ -116,7 +117,7 @@ export function renderInlineMarkdown(
         if (urlEnd > close + 2) {
           const label = text.slice(i + 1, close);
           const url = text.slice(close + 2, urlEnd);
-          out += paint.cyan.underline(label) + paint.dim(`(${url})`);
+          out += tone(paint, "cyan").underline(label) + paint.dim(`(${url})`);
           i = urlEnd + 1;
           continue;
         }
@@ -199,7 +200,7 @@ function renderCell(text: string, paint: ChalkInstance): CellLine[] {
     const trimmed = part.trim();
     const list = /^(?<marker>[-*+]|\d+[.)])[ \t]+(?<content>.*)$/.exec(trimmed)?.groups;
     const rendered = list
-      ? `${paint.cyan(list.marker!.length === 1 ? "•" : list.marker!)} ${renderInlineMarkdown(list.content!, paint)}`
+      ? `${tone(paint, "cyan")(list.marker!.length === 1 ? "•" : list.marker!)} ${renderInlineMarkdown(list.content!, paint)}`
       : renderInlineMarkdown(trimmed, paint);
     return cellLine(rendered.replaceAll("\t", "    "));
   });

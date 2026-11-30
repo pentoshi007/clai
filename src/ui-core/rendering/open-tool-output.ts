@@ -11,7 +11,7 @@ import { asToolCallId } from "../../app/events/app-event.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import type { ToolItem } from "../state/transcript-types.js";
 import type { FileChange } from "../../tools/file-diff.js";
-import { formatModalPlainText } from "./file-diff-view.js";
+import { fileChangePagerTitle, formatModalPlainText } from "./file-diff-view.js";
 import { defaultPagerMarkdownMode } from "./pager-view-policy.js";
 import { extractFsReadFileBody, stripPagerLineGutters } from "./pager-source.js";
 import { pagerCommandTone, type PagerBodyRegions } from "./pager-regions.js";
@@ -194,6 +194,7 @@ interface ResolvedFileChangeBody {
 
 async function resolveFileChangeBody(
   change: FileChange,
+  options: { header?: boolean } = {},
 ): Promise<ResolvedFileChangeBody> {
   let full: FileChange = change;
   if (!change.afterText && change.snapshotPath) {
@@ -218,7 +219,7 @@ async function resolveFileChangeBody(
       }
     } catch {}
   }
-  const body = formatModalPlainText(full);
+  const body = formatModalPlainText(full, options);
   if (!exceedsInlinePagerBudget(body)) return { change: full, body };
   const paged = await pageTextBody(body, full.path);
   return { change: full, ...paged };
@@ -251,11 +252,11 @@ export async function openToolOutputPager(
         : undefined);
 
     if (fileChange && options.bodyOverride === undefined) {
-      const resolved = await resolveFileChangeBody(fileChange);
+      const resolved = await resolveFileChangeBody(fileChange, { header: false });
       const fullChange = resolved.change;
       const title =
         options.titleOverride ??
-        item.name;
+        fileChangePagerTitle(item.name, fullChange);
       const mdMode = defaultPagerMarkdownMode({
         kind: "file-change",
         fileChange: fullChange,

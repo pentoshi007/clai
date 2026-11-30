@@ -4,9 +4,9 @@ import type { RunTurnHandlers } from "../../src/app/ports/agent-port.js";
 import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
 import * as subagentStore from "../../src/store/subagents.js";
 import type { SubagentStore } from "../../src/agent/subagents/types.js";
-import { runReadOnlySubagent } from "../../src/agent/subagents/worker.js";
+import { runSubagent } from "../../src/agent/subagents/worker.js";
 
-vi.mock("../../src/agent/subagents/worker.js", () => ({ runReadOnlySubagent: vi.fn() }));
+vi.mock("../../src/agent/subagents/worker.js", () => ({ runSubagent: vi.fn() }));
 
 const sessions: SessionController[] = [];
 afterEach(() => {
@@ -52,7 +52,7 @@ function stubStore() {
 describe("session-owned orchestration", () => {
   it("cancelAll stops running children without disabling orchestration or changing completed reports", async () => {
     const signals: AbortSignal[] = [];
-    vi.mocked(runReadOnlySubagent).mockImplementation(async ({ run, signal }) => {
+    vi.mocked(runSubagent).mockImplementation(async ({ run, signal }) => {
       if (run.prompt === "completed") return "saved report";
       signals.push(signal);
       return new Promise<string>((resolve) => {

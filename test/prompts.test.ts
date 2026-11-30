@@ -133,7 +133,7 @@ describe("prompt rendering", () => {
     expect(prompt).toMatch(/appropriate depth and technicality/i);
     expect(prompt).toMatch(/not mandatory phases, step counts, or completion gates/i);
     expect(prompt).toMatch(/never the whole conversation or parent system, project, or skill boilerplate/i);
-    expect(prompt).toMatch(/standalone read-only system/i);
+    expect(prompt).toMatch(/own standalone system prompt and tool set/i);
     expect(prompt).toMatch(/Reuse gathered evidence when relevant to avoid needless reads/i);
     expect(prompt).toMatch(/do not assume calls are deduplicated at runtime/i);
   });

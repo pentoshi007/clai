@@ -111,7 +111,7 @@ describe.each(["dark", "light"] as const)("classic tool colors in the %s theme",
     const rows = buildToolBodyLines(ctx, item);
     const disclosure = rows.find((line) => stripAnsi(line).includes("7 lines"))!;
     expect(disclosure).toContain(ctx.ink.fg("hint", "+ click to expand"));
-    expect(disclosure).toContain(ctx.ink.fg("hint", " (7 lines) · Ctrl+O"));
+    expect(disclosure).toContain(ctx.ink.fg("hint", " (7 lines) · ctrl+O"));
     expect(rows.join("\n")).toContain(ctx.ink.fg("toolOutput", "OUTPUT_0"));
     expect(rows.join("\n")).toContain(ctx.ink.fg("toolOutput", "OUTPUT_2"));
     expect(stripAnsi(rows.join("\n"))).not.toContain("OUTPUT_9");

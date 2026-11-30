@@ -1,0 +1,127 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import type { CompletionRequest, CompletionResult, NativeToolCall } from "../../src/types.js";
+import type { SubagentRun, SubagentWorkerInput, SubagentWorkspace } from "../../src/agent/subagents/types.js";
+
+vi.mock("../../src/llm/router.js", () => ({ streamWithProvider: vi.fn() }));
+vi.mock("../../src/tools/registry.js", () => ({ runToolCall: vi.fn() }));
+vi.mock("../../src/llm/capability/tool-dialect.js", () => ({ resolveToolDialect: vi.fn(() => "openai") }));
+vi.mock("../../src/store/context-limits.js", () => ({ customContextLimit: vi.fn(() => undefined) }));
+vi.mock("../../src/llm/context-windows.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../src/llm/context-windows.js")>(),
+  effectiveContextWindowTokens: vi.fn(() => 128_000), modelMaxOutputTokens: vi.fn(() => 4096),
+}));
+
+import { streamWithProvider } from "../../src/llm/router.js";
+import { runToolCall } from "../../src/tools/registry.js";
+import { resolveToolDialect } from "../../src/llm/capability/tool-dialect.js";
+import { effectiveContextWindowTokens } from "../../src/llm/context-windows.js";
+import { highestReasoningPreference } from "../../src/llm/lowest-reasoning.js";
+import { runSubagent } from "../../src/agent/subagents/worker.js";
+import { normalizeScope } from "../../src/agent/subagents/scope.js";
+
+const REPORT = `Status: complete
+## Summary
+Renamed the answer export and updated its only caller inside the owned scope.
+## Changes
+- src/example.ts: exports the new constant name.
+## Verification
+Ran npx tsc --noEmit: passed.
+## Handoff
+None.`;
+
+const completion = (text: string, toolCalls?: NativeToolCall[]): CompletionResult =>
+  ({ provider: "openai", model: "gpt-4.1", text, toolCalls, finishReason: toolCalls ? "tool_calls" : "stop" });
+
+describe("implementation subagent worker", () => {
+  let temporary: string;
+  let cwd: string;
+  let input: SubagentWorkerInput;
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    vi.mocked(resolveToolDialect).mockReturnValue("openai");
+    vi.mocked(effectiveContextWindowTokens).mockReturnValue(128_000);
+    vi.mocked(runToolCall).mockResolvedValue({ ok: true, output: "Wrote file" });
+    temporary = await realpath(await mkdtemp(join(tmpdir(), "subagent-implement-")));
+    cwd = join(temporary, "workspace");
+    await mkdir(join(cwd, "src"), { recursive: true });
+    await writeFile(join(cwd, "src/example.ts"), "export const answer = 42;\n");
+    const workspace: SubagentWorkspace = { isolation: "shared", source: cwd, checkout: cwd, cwd };
+    const run: SubagentRun = {
+      id: "child-impl", parentSessionId: "parent", attempt: 1, title: "Rename export",
+      prompt: "Rename answer to ANSWER", cwd, mode: "implement", scope: normalizeScope(["src/example.ts"], cwd),
+      provider: "openai", model: "gpt-4.1", status: "running", createdAt: 1, updatedAt: 1, events: [],
+    };
+    input = {
+      run, workspace, signal: new AbortController().signal, emit: vi.fn(),
+      authorize: vi.fn(async () => true),
+      siblings: () => [{ id: "other", title: "Database layer", mode: "implement", scope: normalizeScope(["src/db"], cwd) }],
+    };
+  });
+
+  afterEach(async () => {
+    await rm(temporary, { recursive: true, force: true });
+  });
+
+  it("uses a lean, cache-stable prefix with coding tools only and maximum reasoning", async () => {
+    const requests: CompletionRequest[] = [];
+    vi.mocked(streamWithProvider).mockImplementation(async (request) => {
+      requests.push(structuredClone(request));
+      return requests.length === 1
+        ? completion("Editing", [{ id: "w1", name: "fs.write", args: { path: "src/example.ts", content: "export const ANSWER = 42;\n" } }])
+        : completion(REPORT);
+    });
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    const names = requests[0]!.tools!.map((tool) => tool.name);
+    expect(names).toEqual(expect.arrayContaining(["fs.read", "fs.edit", "fs.write", "fs.delete", "shell.exec", "web.search"]));
+    expect(names.some((name) => /^(?:plan|task|subagent|mcp|terminal|job|turn|user|agent|creds|rea)\./.test(name))).toBe(false);
+    const system = requests[0]!.messages[0]!.content;
+    expect(system).toMatch(/^You are an isolated implementation subagent/);
+    expect(system).not.toMatch(/ACTIVE PLAN|ORCHESTRATION|# TOOLS|BACKGROUND \/ LONG-RUNNING/);
+    expect(requests[0]).toMatchObject({ purpose: "turn", thinking: highestReasoningPreference("openai", "gpt-4.1") });
+    expect(requests[1]!.messages.slice(0, requests[0]!.messages.length)).toEqual(requests[0]!.messages);
+    expect(requests[1]!.tools).toEqual(requests[0]!.tools);
+    const assignment = JSON.parse(requests[0]!.messages[1]!.content);
+    expect(assignment).toMatchObject({ cwd, mainRoot: cwd, isolation: "shared", scope: ["src/example.ts"], concurrent: [{ title: "Database layer", scope: ["src/db"] }] });
+    expect(vi.mocked(runToolCall)).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "fs.write", args: expect.objectContaining({ path: join(cwd, "src/example.ts") }) }),
+      expect.anything(),
+    );
+  });
+
+  it("rejects writes outside the owned scope without executing them", async () => {
+    const requests: CompletionRequest[] = [];
+    vi.mocked(streamWithProvider).mockImplementation(async (request) => {
+      requests.push(structuredClone(request));
+      return requests.length === 1
+        ? completion("Editing", [{ id: "w1", name: "fs.write", args: { path: "src/db/index.ts", content: "x" } }])
+        : completion(REPORT);
+    });
+    await runSubagent(input);
+    expect(vi.mocked(runToolCall)).not.toHaveBeenCalled();
+    const result = requests[1]!.messages.find((message) => message.role === "tool");
+    expect(result?.content).toMatch(/outside your owned scope[\s\S]*Database layer/);
+  });
+
+  it("asks the session policy before gated calls and reports denials", async () => {
+    vi.mocked(input.authorize!).mockResolvedValue(false);
+    const requests: CompletionRequest[] = [];
+    vi.mocked(streamWithProvider).mockImplementation(async (request) => {
+      requests.push(structuredClone(request));
+      return requests.length === 1
+        ? completion("Editing", [{ id: "w1", name: "fs.write", args: { path: "src/example.ts", content: "x" } }])
+        : completion(REPORT);
+    });
+    await runSubagent(input);
+    expect(input.authorize).toHaveBeenCalledWith(expect.objectContaining({ name: "fs.write" }), expect.objectContaining({ level: "confirm" }));
+    expect(vi.mocked(runToolCall)).not.toHaveBeenCalled();
+    expect(requests[1]!.messages.find((message) => message.role === "tool")?.content).toMatch(/Denied by the session permission policy/);
+  });
+
+  it("requires a prepared workspace and scope", async () => {
+    await expect(runSubagent({ ...input, workspace: undefined })).rejects.toThrow(/prepared workspace/);
+  });
+});

@@ -7,7 +7,7 @@ export const TOOL_BALL_WIDTH = 1;
 export const TOOL_BALL_INTERVAL_MS = 600;
 
 type RGB = readonly [number, number, number];
-const CYCLE: readonly RGB[] = [[240, 82, 78], [64, 204, 123], [250, 204, 21]];
+const CYCLE: readonly RGB[] = [[240, 82, 78], [95, 215, 95], [250, 204, 21]];
 const COLOR_LEVEL = { none: 0, "16": 1, "256": 2, truecolor: 3 } as const;
 
 export function toolBallColorIndex(now: number): number {

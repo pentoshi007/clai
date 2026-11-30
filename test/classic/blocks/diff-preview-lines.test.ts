@@ -39,7 +39,7 @@ describe("classic Codex diff previews", () => {
   it.each([24, 40, 80, 120])("bounds each multi-file preview and lists omitted files at %i columns", (columns) => {
     const changes = Array.from({ length: 15 }, (_, file) => change(30, file));
     const { body, rows, item, ctx } = fixture(changes, columns);
-    expect(body.filter((line) => /\d+ \+ /.test(line))).toHaveLength(36);
+    expect(body.filter((line) => /\d+ {3}const ROW_/.test(line))).toHaveLength(36);
     expect(body.join("\n")).toContain("more files");
     expect(body.join("\n")).not.toContain("file-14.ts");
     for (const row of rows) expect(displayWidth(row)).toBeLessThanOrEqual(ctx.width);

@@ -8,6 +8,7 @@ export interface PickerOption {
   readonly active?: boolean | undefined;
   readonly icon?: string | undefined;
   readonly tone?: PickerOptionTone | undefined;
+  readonly effect?: "ultra" | undefined;
 }
 
 export interface PickerFilterOptions {

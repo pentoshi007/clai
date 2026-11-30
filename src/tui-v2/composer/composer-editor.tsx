@@ -13,7 +13,6 @@ import { shouldStoreInPromptHistory } from "../../ui-core/composer/input-history
 import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js";
 import { formatAttachmentReference } from "../../ui/mentions.js";
 import { getConfig, getProviderModel } from "../../store/config.js";
-import { effectiveThinkingEffort } from "../../llm/capabilities.js";
 import type { AppServices } from "../../ui-core/bootstrap/composition-root.js";
 import type { Theme } from "../../ui-core/rendering/theme.js";
 import { chordFromKeyEvent } from "../input/chord-from-opentui-key.js";
@@ -51,6 +50,9 @@ import { normalizePasteLineBreaks } from "../../ui-core/input/paste-text.js";
 import { notify } from "../../ui-core/notify.js";
 import { CompletionMenuView } from "../components/completion/completion-menu.js";
 import { ComposerInputBox } from "../components/composer/composer-input-box.js";
+import { COMPOSER_CHROME_COLUMNS } from "../../ui-core/composer/composer-gutter.js";
+import { composerPlaceholder } from "../../ui-core/composer/composer-placeholder.js";
+import { resolveNewlineHint } from "../../ui-core/composer/newline-hint.js";
 import { PastePreview } from "../components/composer/paste-chip.js";
 import { pasteAtPoint } from "./paste-hit-test.js";
 import { expandComposerPaste, retainComposerText } from "./expand-paste.js";
@@ -59,7 +61,7 @@ import { paintDraftMentions } from "./composer-highlight.js";
 import { skillNamesSnapshot } from "../../skills/registry.js";
 import { useOverlayState } from "../../ui-core/react/use-overlay.js";
 import { useSessionState } from "../../ui-core/react/use-session-state.js";
-import { clipComposerMeta, formatComposerMeta } from "../../ui-core/composer/composer-meta.js";
+import { clipComposerMeta, composerEffortLabel, formatComposerMeta } from "../../ui-core/composer/composer-meta.js";
 import { transcriptScrollPort } from "../components/transcript/transcript-scroll-port.js";
 import { consumePlanSuggestionInput } from "../../ui-core/plan/plan-lifecycle.js";
 import {
@@ -147,7 +149,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
     activeProvider,
     activeModel,
     cfg.permissions,
-    effectiveThinkingEffort(activeProvider, activeModel, cfg.thinking),
+    composerEffortLabel(activeProvider, activeModel, cfg.thinking),
   );
 
   const shouldOwnKeyboard =
@@ -330,7 +332,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
       return;
     }
     syncMentions();
-    const wrapWidth = Math.max(10, props.width - 6);
+    const wrapWidth = Math.max(10, props.width - COMPOSER_CHROME_COLUMNS);
     const estimatedRows = countComposerVisualLines(editor.plainText, wrapWidth, props.height);
     const nextRows = measureComposerLines(editor, estimatedRows);
     setContentRows((current) => (current === nextRows ? current : nextRows));
@@ -631,7 +633,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
       if (editor.plainText.length === 0) {
         key.preventDefault();
         transcriptScrollPort.scrollToTop();
-        notify(services, "Chat · top · ^U", { key: "scroll", durationMs: 1200 });
+        notify(services, "Chat · top · ctrl+U", { key: "scroll", durationMs: 1200 });
       }
       return;
     }
@@ -644,7 +646,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
       key.preventDefault();
       if (editor.plainText.length > 0) {
         draftActions.clear(editor);
-        notify(services, "Draft cleared · ^Q", { key: "draft", durationMs: 1400 });
+        notify(services, "Draft cleared · ctrl+Q", { key: "draft", durationMs: 1400 });
       }
       return;
     }
@@ -800,7 +802,12 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
         boxRef={boxRef}
         editorRef={editorRef}
         focused={shouldOwnKeyboard}
-        running={props.running}
+        mode={session.mode}
+        placeholder={composerPlaceholder({
+          phase: props.inputSuspended ? "suspended" : props.running ? "running" : "idle",
+          width: inputWidth - COMPOSER_CHROME_COLUMNS,
+          newlineLabel: resolveNewlineHint(services.capabilities).label,
+        })}
         width={inputWidth}
         boxHeight={boxHeight}
         metaShown={metaShown}

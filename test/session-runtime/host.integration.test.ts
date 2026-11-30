@@ -198,7 +198,93 @@ describe("session runtime host integration", () => {
     ]);
     expect(await readRuntimeMetadata(sessionId)).toBeUndefined();
   }, 30_000);
+
+  it("stops an empty session as soon as its last terminal goes away instead of idling detached", async () => {
+    const capability = await probePtyCapability();
+    const bun = findBunExecutable();
+    if (!capability.available && !bun) return;
+    const sessionId = `runtime-empty-${Date.now()}`;
+    const payload = {
+      version: RUNTIME_PROTOCOL_VERSION,
+      sessionId,
+      cwd: process.cwd(),
+      launch: { file: process.execPath, args: ["-e", EMPTY_CHILD_SCRIPT] },
+      columns: 100,
+      rows: 30,
+      idleTimeoutMs: 600_000,
+    } as const;
+    let running: Promise<void>;
+    let host: ReturnType<typeof spawn> | undefined;
+    if (bun) {
+      const entry = fileURLToPath(new URL("../../src/index.ts", import.meta.url));
+      host = spawn(bun, [entry], {
+        cwd: process.cwd(),
+        env: { ...process.env, [RUNTIME_HOST_ENV]: encodeRuntimeHostPayload(payload) },
+        stdio: "ignore",
+      });
+      const spawned = host;
+      running = new Promise((resolve, reject) => {
+        spawned.once("error", reject);
+        spawned.once("exit", () => resolve());
+      });
+    } else {
+      running = new SessionRuntimeHost(payload).run();
+    }
+    try {
+      const metadata = await waitFor(async () => {
+        const value = await readRuntimeMetadata(sessionId);
+        return value?.empty && (await probeRuntime(value)) ? value : undefined;
+      });
+      expect(metadata.attached).toBe(false);
+      expect(await probeRuntime(metadata)).toBe(true);
+
+      const control = await channel(metadata.socketPath, metadata.token, "client-control", "viewer");
+      const terminal = await channel(metadata.socketPath, metadata.token, "client-terminal", "viewer");
+      let output = terminal.rest.toString("utf8");
+      terminal.socket.on("data", (chunk) => { output += chunk.toString("utf8"); });
+      terminal.socket.resume();
+      await waitFor(async () => (output.includes("empty-ready") ? true : undefined));
+      await waitFor(async () => ((await readRuntimeMetadata(sessionId))?.attached ? true : undefined));
+
+      const closedAt = Date.now();
+      terminal.socket.destroy();
+      control.socket.destroy();
+      await Promise.race([
+        running,
+        new Promise<void>((_resolve, reject) => {
+          setTimeout(() => { void readRuntimeMetadata(sessionId).then((value) => reject(new Error(`empty runtime host kept running detached: ${JSON.stringify(value)}`))); }, RUNTIME_EXIT_TIMEOUT_MS).unref?.();
+        }),
+      ]);
+      expect(Date.now() - closedAt).toBeLessThan(RUNTIME_EXIT_TIMEOUT_MS);
+      expect(await readRuntimeMetadata(sessionId)).toBeUndefined();
+    } finally {
+      if (host && host.exitCode === null && host.signalCode === null) host.kill("SIGKILL");
+    }
+  }, 30_000);
 });
+
+const EMPTY_CHILD_SCRIPT = String.raw`
+const net = require("node:net");
+const socket = net.connect(process.env.CLAI_RUNTIME_SOCKET, () => {
+  socket.write(JSON.stringify({version:1,type:"auth",role:"child",token:process.env.CLAI_RUNTIME_TOKEN}) + "\n");
+});
+let buffer = "";
+socket.on("data", chunk => {
+  buffer += chunk.toString("utf8");
+  for (;;) {
+    const newline = buffer.indexOf("\n");
+    if (newline < 0) break;
+    const frame = JSON.parse(buffer.slice(0, newline));
+    buffer = buffer.slice(newline + 1);
+    if (frame.type === "ack") {
+      socket.write(JSON.stringify({type:"status",sessionId:process.env.CLAI_RUNTIME_SESSION_ID,cwd:process.cwd(),busy:false,active:false,empty:true}) + "\n");
+    }
+    if (frame.type === "shutdown") process.exit(0);
+  }
+});
+process.stdout.write("empty-ready\r\n");
+setInterval(() => undefined, 1000);
+`;
 
 const COMMAND_CHILD_SCRIPT = (rebindId: string): string => String.raw`
 const net = require("node:net");

@@ -14,13 +14,13 @@ export const slashCommands: SlashCommand[] = [
   { command: "/settings", description: "configure preferences, including automatic tool-output saving" },
   {
     command: "/orchestrator",
-    usage: "[on|off|status|models]",
-    description: "show delegation status, configure subagent models, or turn subagents on/off",
+    usage: "[on|off|status|models|strategy [auto|peer|tiered]]",
+    description: "show delegation status, configure subagent models and strategy, or turn subagents on/off",
   },
   {
     command: "/subagents",
-    usage: "[id|stop id|restart id]",
-    description: "inspect live subagents or stop/restart an assignment",
+    usage: "[id|stop id|restart id|apply id|discard id]",
+    description: "inspect subagents, stop/restart an assignment, or apply/discard held implementation changes",
   },
   {
     command: "/rea",
@@ -82,12 +82,12 @@ export const slashCommands: SlashCommand[] = [
   },
   {
     command: "/effort",
-    usage: "[on|off|none|minimal|low|medium|high|xhigh|max]",
+    usage: "[on|off|none|minimal|low|medium|high|xhigh|max|ultra]",
     description: "toggle thinking/effort (interactive picker if no arg)",
   },
   {
     command: "/reasoning",
-    usage: "[on|off|none|minimal|low|medium|high|xhigh|max]",
+    usage: "[on|off|none|minimal|low|medium|high|xhigh|max|ultra]",
     description: "alias for /effort",
   },
   {
@@ -123,7 +123,7 @@ export const slashCommands: SlashCommand[] = [
   {
     command: "/output",
     usage: "[last|<id>|list]",
-    description: "open tool output (Ctrl+O)",
+    description: "open tool output (ctrl+O)",
   },
   {
     command: "/jobs",

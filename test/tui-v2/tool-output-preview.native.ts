@@ -85,7 +85,7 @@ for (const width of [120, 80, 40]) {
           }
         }
         if (!testCase.body) assert.ok(!frame.includes("└─ "), frame);
-        assert.equal(frame.includes("Ctrl+O"), Boolean(testCase.body) && (item.status !== "running" || !expanded), frame);
+        assert.equal(frame.includes("ctrl+O"), Boolean(testCase.body) && (item.status !== "running" || !expanded), frame);
         if (testCase.name !== "tool.batch" && testCase.body) {
           const title = item.name === "shell.exec" ? "Shell" : item.name;
           const headerRow = frameRows.findIndex(row => row.includes(title));

@@ -6,7 +6,7 @@ import { fixOwnerSync, handlePermissionError } from "../../os/permissions.js";
 import { DEFAULT_EXA_SEARCH_TYPE } from "../../tools/web/types.js";
 import type { ExaSearchType, SearchProviderId } from "../../tools/web/types.js";
 import { providerIds } from "../../types.js";
-import type { Mode, ProviderId, ReasoningPreference } from "../../types.js";
+import type { ProviderId, ReasoningPreference } from "../../types.js";
 import Conf from "conf";
 import { statSync } from "node:fs";
 import { dirname } from "node:path";
@@ -67,9 +67,9 @@ export interface LearnedRouteEntry {
 export interface ClaiConfig {
   defaultProvider: ProviderId;
   defaultModel: string;
-  defaultMode: Mode;
   providerModels: Partial<Record<ProviderId, string>>;
   subagentModels?: SubagentModelConfig | undefined;
+  subagentStrategy?: "auto" | "peer" | "tiered" | undefined;
   allowAlwaysTools: string[];
   pentestAuthorized: boolean;
   sandboxRoots: string[];
@@ -116,7 +116,6 @@ export interface ClaiConfig {
 const defaults: ClaiConfig = {
   defaultProvider: "free",
   defaultModel: defaultModels.free,
-  defaultMode: "ask",
   providerModels: {},
   allowAlwaysTools: [],
   pentestAuthorized: false,

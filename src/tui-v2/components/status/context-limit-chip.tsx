@@ -6,26 +6,27 @@ import {
   type InputRenderable,
   type KeyEvent,
 } from "@opentui/core";
-import type { SessionController } from "../../../app/controllers/session-controller.js";
-import type { ContextUsageSnapshot } from "../../../llm/token-usage.js";
-import { parseContextLimitInput } from "../../../ui-core/rendering/context-limit.js";
+import { contextEditPrefix, parseContextLimitInput } from "../../../ui-core/rendering/context-limit.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { bgColor } from "../../rendering/terminal-color.js";
 
 export function ContextLimitChip(props: {
   chip: string;
   theme: Theme;
-  exact: boolean;
-  usage: ContextUsageSnapshot;
-  session: SessionController;
+  limit: number;
+  onChange: (limit: number | undefined) => void;
+  openRequest?: number | undefined;
+  background?: string | undefined;
   onEditingStart?: (() => void) | undefined;
   onEditingDone?: (() => void) | undefined;
 }): ReactNode {
   const {
     chip,
     theme,
-    exact,
-    usage,
-    session,
+    limit: currentLimit,
+    onChange,
+    openRequest,
+    background = theme.background,
     onEditingStart,
     onEditingDone,
   } = props;
@@ -56,10 +57,14 @@ export function ContextLimitChip(props: {
     [],
   );
 
+  useEffect(() => {
+    if (openRequest !== undefined && openRequest > 0 && !editingRef.current) open();
+  }, [openRequest]);
+
   const open = (): void => {
     editingRef.current = true;
     onEditingStart?.();
-    setValue(usage.contextLimit > 0 ? String(usage.contextLimit) : "");
+    setValue(currentLimit > 0 ? String(currentLimit) : "");
     setEditing(true);
     setClickExpanded(false);
     setHovered(false);
@@ -67,13 +72,13 @@ export function ContextLimitChip(props: {
   const submit = (): void => {
     const limit = parseContextLimitInput(value);
     if (limit === null) return;
-    session.setContextLimitTokens(limit);
+    onChange(limit);
     editingRef.current = false;
     setEditing(false);
     onEditingDone?.();
   };
   const reset = (): void => {
-    session.setContextLimitTokens(undefined);
+    onChange(undefined);
     setValue("");
     editingRef.current = false;
     setEditing(false);
@@ -92,7 +97,7 @@ export function ContextLimitChip(props: {
   if (editing) {
     return (
       <box style={{ flexDirection: "row", alignItems: "center", flexShrink: 0 }}>
-        <text content="limit " style={{ fg: theme.muted }} />
+        <text content="ctx limit " style={{ fg: theme.muted }} />
         <input
           ref={(input: InputRenderable | null) => {
             inputRef.current = input;
@@ -128,7 +133,7 @@ export function ContextLimitChip(props: {
   }
 
   const shown = hovered || clickExpanded;
-  const label = shown ? "edit limit" : chip;
+  const label = shown ? "set ctx limit" : chip;
   return (
     <box
       onMouseDown={(event) => {
@@ -147,11 +152,14 @@ export function ContextLimitChip(props: {
       style={{
         flexDirection: "row",
         flexShrink: 0,
-        backgroundColor: shown ? theme.selection : theme.background,
+        backgroundColor: bgColor(shown ? theme.selection : background),
         paddingLeft: 0,
         paddingRight: 0,
       }}
     >
+      {shown ? null : (
+        <text selectable={false} content={contextEditPrefix()} style={{ fg: theme.aqua }} />
+      )}
       <text
         selectable={false}
         content={label}

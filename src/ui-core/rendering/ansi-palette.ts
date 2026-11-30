@@ -16,6 +16,27 @@ export type AnsiColorName =
   | "cyanBright"
   | "whiteBright";
 
+export type AnsiRgb = readonly [number, number, number];
+
+export const ANSI_SGR_RGB: Readonly<Record<number, AnsiRgb>> = {
+  30: [0, 0, 0],
+  31: [205, 49, 49],
+  32: [95, 215, 95],
+  33: [229, 229, 16],
+  34: [36, 114, 200],
+  35: [188, 63, 188],
+  36: [17, 168, 205],
+  37: [229, 229, 229],
+  90: [102, 102, 102],
+  91: [241, 76, 76],
+  92: [135, 255, 135],
+  93: [245, 245, 67],
+  94: [59, 142, 234],
+  95: [214, 112, 214],
+  96: [41, 184, 219],
+  97: [255, 255, 255],
+};
+
 interface Rgb {
   readonly r: number;
   readonly g: number;

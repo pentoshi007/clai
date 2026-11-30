@@ -138,7 +138,7 @@ export function TextEditorModal(props: TextEditorModalProps): ReactNode {
         <text style={{ fg: theme.cyan, attributes: TextAttributes.BOLD }} content="› " />
         <text
           style={{ fg: theme.cyan }}
-          content={`^S ${request.submitLabel ?? "save"}  ·  enter newline  ·  arrows move  ·  esc cancel`}
+          content={`ctrl+S ${request.submitLabel ?? "save"}  ·  enter newline  ·  arrows move  ·  esc cancel`}
         />
         <text
           style={{ fg: theme.muted, attributes: TextAttributes.DIM }}

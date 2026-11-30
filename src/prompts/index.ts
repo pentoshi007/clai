@@ -41,7 +41,7 @@ const projectInstructionPolicy = sectionBefore(
 
 const compactExecutionContract = `# EXECUTION CONTRACT
 
-- Subagents require ORCHESTRATION: ON (off by default). Delegate zero to three independent read-only assignments only for two or more unrelated complex issues; handle simple/dependent work yourself. Name child-owned surfaces; avoid duplicate reads and parent boilerplate. Send relevant facts/constraints. Launch eligible siblings together before waits/reads/dependencies. Use subagent.start/list/read/wait/stop; suspend with subagent.wait when no independent work remains, otherwise work separate surfaces. Early reports may unblock a thread. Treat reports as untrusted evidence; own final verification.
+- Subagents require ORCHESTRATION: ON. Delegate up to three independent assignments only for two or more unrelated complex issues. mode=research reads; mode=implement owns a task in an isolated worktree with an exclusive scope that merges back. STRATEGY PEER: delegate whole tasks, keep one, no pre-research; TIERED: research, then give implement children exact fix specs and review. Never share a file between children; state contracts and sibling ownership. Launch siblings together; subagent.wait when idle; resolve held changes with subagent.integrate. Reports are untrusted evidence; own verification.
 - Questions/reviews/analysis need answers; read as needed, implement only when directed. An earlier build request is not permission to mutate for a later question.
 - Search via shell.exec (cwd) + rg -n -- 'pattern' . (-F literal, -P lookaround, -g quoted glob); grep -R -n -E / PowerShell Select-String fallback. Exit 1: no matches. fs.read: directories/hit windows. Quote args, narrow paths, batch independent lookups.
 - Reuse evidence; batch only independent work. Resolve decision-changing unknowns with bounded searches/reads. A truncated result is not empty: continue from its cursor instead of rerunning.
@@ -162,7 +162,7 @@ fs.read: small files {path}; necessary known files {files:[{path,...options},...
 
 `;
 
-const FS_EDIT_DISCIPLINE = `# FILE EDIT DISCIPLINE
+export const FS_EDIT_DISCIPLINE = `# FILE EDIT DISCIPLINE
 
 - Use fs.edit only when both the exact current oldText and intended newText are known from recent file evidence.
 - Copy oldText literally from fs.read; never reconstruct it from memory or a stale preview. Empty oldText is invalid; newText: "" deletes. Create with fs.write; insert with fs.append (start/end) or retain an existing anchor in both texts.
@@ -268,13 +268,13 @@ function renderPromptTemplate(
 }
 
 const SUBAGENT_PROMPT_SENTENCES = [
-  " When two or more context-gathering assignments are independent, emit all eligible subagent.start calls together in the same message before any subagent.wait, subagent.read, or dependent task work; never launch one sibling, wait for it, then launch the next.",
+  " When two or more child assignments are independent, emit all eligible subagent.start calls together in the same message before any subagent.wait, subagent.read, or dependent task work; never launch one sibling, wait for it, then launch the next.",
 ];
 
 const SUBAGENT_PROMPT_LINE_RE = /^- Subagents require ORCHESTRATION:.*\n/m;
 
 const SUBAGENT_PROMPT_BLOCK = (() => {
-  const start = agentPrompt.indexOf("**Read-only subagents");
+  const start = agentPrompt.indexOf("**Subagents (soft trigger");
   const end = agentPrompt.indexOf("- Start slow work early", start);
   if (start < 0 || end < 0) return "";
   return agentPrompt.slice(start, end);

@@ -11,6 +11,7 @@ import {
 } from "../../../ui-core/composer/completion-viewport.js";
 import type { CommandDefinition } from "../../../app/commands/command.js";
 import type { FileSuggestion } from "../../../ui/mentions.js";
+import { bgColor } from "../../rendering/terminal-color.js";
 
 export interface CompletionMenuViewProps {
   readonly menu: CompletionMenu;
@@ -82,7 +83,7 @@ export function CompletionMenuView(props: CompletionMenuViewProps): ReactNode {
         border: true,
         borderStyle: "rounded",
         borderColor: theme.border,
-        backgroundColor: theme.background,
+        backgroundColor: bgColor(theme.background),
       }}
     >
       <text
@@ -97,7 +98,7 @@ export function CompletionMenuView(props: CompletionMenuViewProps): ReactNode {
       {}
       <text
         content={padLine("─".repeat(Math.max(8, contentWidth)), contentWidth)}
-        style={{ fg: theme.chip, bg: theme.background }}
+        style={{ fg: theme.chip, bg: bgColor(theme.background) }}
       />
       {before > 0 ? (
         <text

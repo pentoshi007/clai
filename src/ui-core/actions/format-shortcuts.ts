@@ -123,7 +123,7 @@ export function humanizeChord(chord: string): string {
     .split("+")
     .map((part) => {
       const p = part.toLowerCase();
-      if (p === "ctrl") return "Ctrl";
+      if (p === "ctrl") return "ctrl";
       if (p === "alt") return "Alt/Option";
       if (p === "shift") return "Shift";
       if (p === "meta") return "Cmd/Meta";
@@ -168,24 +168,24 @@ const COMPOSER_TEXTAREA_NOTES: readonly { chord: string; label: string }[] = [
     label: "Delete the whole line",
   },
   {
-    chord: "Ctrl+U",
+    chord: "ctrl+U",
     label:
-      "Delete the whole line (macOS Cmd+Backspace often arrives as Ctrl+U). Empty draft → jump chat to top",
+      "Delete the whole line (macOS Cmd+Backspace often arrives as ctrl+U). Empty draft → jump chat to top",
   },
   {
-    chord: "Ctrl+A / End",
-    label: "Line start / line end (Ctrl+E also moves to line end when no paste is folded)",
+    chord: "ctrl+A / End",
+    label: "Line start / line end (ctrl+E also moves to line end when no paste is folded)",
   },
   {
-    chord: "Ctrl+K",
+    chord: "ctrl+K",
     label: "Delete to end of line (readline)",
   },
   {
-    chord: "Ctrl+W",
+    chord: "ctrl+W",
     label: "Delete word backward",
   },
   {
-    chord: "Double Ctrl+C",
+    chord: "Double ctrl+C",
     label: "Quit clai (first press aborts a running turn)",
   },
   {
@@ -220,13 +220,13 @@ export function formatShortcutsReference(
   const out: string[] = [
     "# Keyboard shortcuts",
     "",
-    "Chords are **terminal-dependent**. On macOS, **Cmd+Backspace** often arrives as **Ctrl+U** (line delete in the composer — not chat scroll while typing).",
+    "Chords are **terminal-dependent**. On macOS, **Cmd+Backspace** often arrives as **ctrl+U** (line delete in the composer — not chat scroll while typing).",
     "",
     "If a terminal clears or scrambles the screen behind the app (for example Cmd+K or Cmd+R in some macOS terminals, which the app cannot see), press **F5** or run `/redraw` to repaint it.",
     "",
-    "Status chips under the input are clickable: `^T` · `^O` · `^U` · `^D` · `^X` · `^Q`.",
+    "Status chips under the input are clickable: `ctrl+T` · `ctrl+O` · `ctrl+U` · `ctrl+D` · `ctrl+X` · `ctrl+Q`.",
     "",
-    "Classic only: `Ctrl+Z` (Control, not Command, on macOS) shows or hides queued-message blocks without removing queued messages. The count and visibility appear beside the tasks hint above the composer. `Alt+Q` remains a compatibility alias.",
+    "Classic only: `ctrl+Z` (Control, not Command, on macOS) shows or hides queued-message blocks without removing queued messages. The count and visibility appear beside the tasks hint above the composer. `Alt+Q` remains a compatibility alias.",
     "",
   ];
 

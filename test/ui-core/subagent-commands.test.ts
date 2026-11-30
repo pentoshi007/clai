@@ -39,7 +39,10 @@ function fixture() {
   const lifecycle = {
     setOrchestrationEnabled: vi.fn((enabled: boolean) => current.setEnabled(enabled)),
     restartSubagent: vi.fn((id: string) => { current.restart(id); }),
-  } satisfies Pick<AppServices["session"], "setOrchestrationEnabled" | "restartSubagent">;
+    integrateSubagent: vi.fn(async (id: string, action: "apply" | "discard") => ({
+      ...current.get(id)!, status: "completed" as const, mode: "implement" as const, integration: { status: action === "apply" ? "applied" as const : "discarded" as const, files: [] },
+    })),
+  } satisfies Pick<AppServices["session"], "setOrchestrationEnabled" | "restartSubagent" | "integrateSubagent">;
   const services = {
     commands,
     overlay: harness.overlay,
@@ -146,8 +149,8 @@ describe("shared orchestration commands", () => {
   it("lists /orchestrator with model fallback configuration", () => {
     const command = buildDefaultCommandRegistry().get("orchestrator");
     expect(command?.name).toBe("orchestrator");
-    expect(command?.description).toBe("show delegation status, configure subagent models, or turn subagents on/off");
-    expect(command?.usage).toBe("[on|off|status|models]");
+    expect(command?.description).toBe("show delegation status, configure subagent models and strategy, or turn subagents on/off");
+    expect(command?.usage).toBe("[on|off|status|models|strategy [auto|peer|tiered]]");
   });
 
   it.each(["orchestration", "orchestrator", "orchastrator"])("/%s opens an orchestration picker whose toggle selection changes delegation", async (command) => {
@@ -159,7 +162,7 @@ describe("shared orchestration commands", () => {
     expect(state.kind).toBe("picker");
     if (state.kind !== "picker") throw new Error("expected picker");
     expect(state.request.title).toBe("Orchestration · on");
-    expect(state.request.options.map((option) => option.value)).toEqual(["on", "off", "models"]);
+    expect(state.request.options.map((option) => option.value)).toEqual(["on", "off", "models", "strategy"]);
     expect(state.request.options.every((option) => option.description)).toBe(true);
     expect(state.request.options.find((option) => option.value === "on")?.active).toBe(true);
     f.overlay.selectPicker("off");
@@ -243,7 +246,7 @@ describe("shared orchestration commands", () => {
     f.workers.get(first.id)!.emit({ kind: "tool", text: "Success: paused output" });
     await flush();
     expect(f.panels.getSnapshot().pagerBody).toContain("✓ Shell inspect paused activity");
-    expect(f.panels.getSnapshot().pagerBody).not.toContain("paused output");
+    expect(f.panels.getSnapshot().pagerBody).toContain("✓ Shell inspect paused activity\n  └ paused output");
     expect(f.manager.get(first.id)?.events.some(event => event.text === "Success: paused output")).toBe(true);
     expect(f.panels.getSnapshot().pager).toMatchObject({
       follow: false,
@@ -325,5 +328,31 @@ describe("shared orchestration commands", () => {
     await flush();
     expect(changed).toHaveBeenCalledTimes(1);
     expect(source.isGrowing!()).toBe(false);
+  });
+
+  it("sets the orchestration strategy and reports how auto resolves", async () => {
+    const { getConfig } = await import("../../src/store/config.js");
+    const f = fixture();
+    await f.dispatch("/orchestrator strategy tiered");
+    expect(getConfig().subagentStrategy).toBe("tiered");
+    expect(f.notice).toHaveBeenLastCalledWith("info", expect.stringContaining("strategy tiered · tiered · set manually"));
+    await f.dispatch("/orchestrator strategy auto");
+    expect(getConfig().subagentStrategy).toBeUndefined();
+    await f.dispatch("/orchestrator strategy fast");
+    expect(f.notice).toHaveBeenLastCalledWith("warn", "usage: /orchestrator strategy [auto|peer|tiered]");
+  });
+
+  it("applies or discards held implementation changes from /subagents", async () => {
+    const f = fixture();
+    const run = f.manager.start(assignment);
+    await f.dispatch(`/subagents apply ${run.id}`);
+    await flush();
+    expect(f.integrateSubagent).toHaveBeenCalledWith(run.id, "apply");
+    expect(f.notice).toHaveBeenLastCalledWith("info", expect.stringContaining("merged 0 files"));
+    await f.dispatch(`/subagents discard ${run.id}`);
+    await flush();
+    expect(f.integrateSubagent).toHaveBeenLastCalledWith(run.id, "discard");
+    await f.dispatch("/subagents apply");
+    expect(f.notice).toHaveBeenLastCalledWith("warn", "usage: /subagents apply|discard id");
   });
 });

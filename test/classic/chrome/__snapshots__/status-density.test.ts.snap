@@ -2,150 +2,150 @@
 
 exports[`status rows > width=40 · armed-cancel fits and matches its golden 1`] = `
 [
-  " AGENT                            24.1k",
+  "  ⠋ · esc again to cancel        24.1k",
 ]
 `;
 
 exports[`status rows > width=40 · compacting fits and matches its golden 1`] = `
 [
-  " AGENT                            24.1k",
+  "  ⠋                              24.1k",
+]
+`;
+
+exports[`status rows > width=40 · draft fits and matches its golden 1`] = `
+[
+  "                                 24.1k",
 ]
 `;
 
 exports[`status rows > width=40 · idle fits and matches its golden 1`] = `
 [
-  " AGENT                            24.1k",
-]
-`;
-
-exports[`status rows > width=40 · queued fits and matches its golden 1`] = `
-[
-  " AGENT                            24.1k",
+  "                                 24.1k",
 ]
 `;
 
 exports[`status rows > width=40 · running fits and matches its golden 1`] = `
 [
-  " AGENT                            24.1k",
+  "  ⠋                              24.1k",
 ]
 `;
 
 exports[`status rows > width=48 · armed-cancel fits and matches its golden 1`] = `
 [
-  " AGENT  · ⠋ responding                    24.1k",
+  "  ⠋ responding · esc again to cancel     24.1k",
 ]
 `;
 
 exports[`status rows > width=48 · compacting fits and matches its golden 1`] = `
 [
-  " AGENT  · ⠋ compacting · esc: cancel      24.1k",
+  "  ⠋ compacting                           24.1k",
+]
+`;
+
+exports[`status rows > width=48 · draft fits and matches its golden 1`] = `
+[
+  "  ctrl+X:cut · ctrl+Q:clear              24.1k",
 ]
 `;
 
 exports[`status rows > width=48 · idle fits and matches its golden 1`] = `
 [
-  " AGENT  · ^N newline                      24.1k",
-]
-`;
-
-exports[`status rows > width=48 · queued fits and matches its golden 1`] = `
-[
-  " AGENT  · ^X cut · ^Q clear · ^N newline  24.1k",
+  "                                         24.1k",
 ]
 `;
 
 exports[`status rows > width=48 · running fits and matches its golden 1`] = `
 [
-  " AGENT  · ⠋ shell.exec · esc: cancel      24.1k",
+  "  ⠋ shell.exec · esc: cancel             24.1k",
 ]
 `;
 
 exports[`status rows > width=68 · armed-cancel fits and matches its golden 1`] = `
 [
-  " AGENT  · ⠋ responding · esc again to cancel             24.1k/128k",
+  "  ⠋ responding · esc again to cancel                    24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=68 · compacting fits and matches its golden 1`] = `
 [
-  " AGENT  · ⠋ compacting · esc: cancel                     24.1k/128k",
+  "  ⠋ compacting                                          24.1k/128k",
+]
+`;
+
+exports[`status rows > width=68 · draft fits and matches its golden 1`] = `
+[
+  "  ctrl+X:cut · ctrl+Q:clear                             24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=68 · idle fits and matches its golden 1`] = `
 [
-  " AGENT  · ^N newline · ^L limit                          24.1k/128k",
-]
-`;
-
-exports[`status rows > width=68 · queued fits and matches its golden 1`] = `
-[
-  " AGENT  · ^X cut · ^Q clear · ^N newline · 2 queued      24.1k/128k",
+  "                                                        24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=68 · running fits and matches its golden 1`] = `
 [
-  " AGENT  · ⠋ shell.exec · esc: cancel                     24.1k/128k",
+  "  ⠋ shell.exec npm test · esc: cancel                   24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=96 · armed-cancel fits and matches its golden 1`] = `
 [
-  " AGENT  · ⠋ responding · esc again to cancel                                         24.1k/128k",
+  "  ⠋ responding · esc again to cancel                                                24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=96 · compacting fits and matches its golden 1`] = `
 [
-  " AGENT  · ⠋ compacting · esc: cancel                                                 24.1k/128k",
+  "  ⠋ compacting                                                                      24.1k/128k",
+]
+`;
+
+exports[`status rows > width=96 · draft fits and matches its golden 1`] = `
+[
+  "  ctrl+X:cut · ctrl+Q:clear                                                         24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=96 · idle fits and matches its golden 1`] = `
 [
-  " AGENT  · ^N newline · ^L limit                                                      24.1k/128k",
-]
-`;
-
-exports[`status rows > width=96 · queued fits and matches its golden 1`] = `
-[
-  " AGENT  · ^X cut · ^Q clear · ^N newline · 2 queued · ^L limit                       24.1k/128k",
+  "                                                                                    24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=96 · running fits and matches its golden 1`] = `
 [
-  " AGENT  · ⠋ shell.exec npm test · esc: cancel                                        24.1k/128k",
+  "  ⠋ shell.exec npm test · esc: cancel                                               24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=120 · armed-cancel fits and matches its golden 1`] = `
 [
-  " AGENT  · ⠋ responding · esc again to cancel                                                                 24.1k/128k",
+  "  ⠋ responding · esc again to cancel                                                                        24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=120 · compacting fits and matches its golden 1`] = `
 [
-  " AGENT  · ⠋ compacting · esc: cancel                                                                         24.1k/128k",
+  "  ⠋ compacting                                                                                              24.1k/128k",
+]
+`;
+
+exports[`status rows > width=120 · draft fits and matches its golden 1`] = `
+[
+  "  ctrl+X:cut · ctrl+Q:clear                                                                                 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=120 · idle fits and matches its golden 1`] = `
 [
-  " AGENT  · ^N newline · ^L limit                                                                              24.1k/128k",
-]
-`;
-
-exports[`status rows > width=120 · queued fits and matches its golden 1`] = `
-[
-  " AGENT  · ^X cut · ^Q clear · ^N newline · 2 queued · ^L limit                                               24.1k/128k",
+  "                                                                                                            24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=120 · running fits and matches its golden 1`] = `
 [
-  " AGENT  · ⠋ shell.exec npm test · esc: cancel                                                                24.1k/128k",
+  "  ⠋ shell.exec npm test · esc: cancel                                                                       24.1k/128k",
 ]
 `;

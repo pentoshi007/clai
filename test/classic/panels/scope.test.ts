@@ -35,9 +35,9 @@ describe("scope rows", () => {
     expect(render().frame.hints).toEqual([
       "▲▼",
       "⏎ edit",
-      "^D remove",
-      "^S save",
-      "^R clear",
+      "ctrl+D remove",
+      "ctrl+S save",
+      "ctrl+R clear",
       "esc",
     ]);
   });

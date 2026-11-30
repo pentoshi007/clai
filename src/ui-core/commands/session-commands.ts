@@ -1,7 +1,7 @@
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { setDefaultMode, getConfig, getProviderModel } from "../../store/config.js";
+import { getConfig, getProviderModel } from "../../store/config.js";
 import { seedSessionModel } from "../../store/session-model.js";
 import { resetResponsesWireStatesForTesting } from "../../llm/wire/responses-first.js";
 import {
@@ -65,7 +65,6 @@ function flash(
 
 export function handleMode(services: AppServices, mode: Mode): void {
   services.session.setMode(mode);
-  setDefaultMode(mode);
   flash(services, `Mode · ${mode}`, { key: "mode", level: "success" });
 }
 
@@ -208,7 +207,7 @@ export async function handleNew(services: AppServices): Promise<void> {
 export function handleThink(services: AppServices): void {
   services.transcript.toggleThinkingGlobal();
   const on = services.transcript.getState().expandThinkingGlobal;
-  flash(services, on ? "Thinking expanded · ^T" : "Thinking collapsed · ^T", {
+  flash(services, on ? "Thinking expanded · ctrl+T" : "Thinking collapsed · ctrl+T", {
     key: "thinking",
   });
 }

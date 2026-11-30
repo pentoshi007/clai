@@ -224,7 +224,7 @@ export async function startTuiV2(
         },
         (error: unknown) => services.session.notice("warn", error instanceof Error ? error.message : String(error)),
       );
-      services.session.notice("info", "Cancelling work · Ctrl+C again to exit");
+      services.session.notice("info", "Cancelling work · ctrl+C again to exit");
     },
     onError: (error) => {
       console.error(

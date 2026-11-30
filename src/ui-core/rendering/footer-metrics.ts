@@ -1,13 +1,19 @@
 import { generationTokensPerSecond, type GenerationProgress } from "../../llm/generation-metrics.js";
 import type { ContextUsageSnapshot } from "../../llm/token-usage.js";
-import { contextChipForDensity } from "./context-limit.js";
+import { contextChipForDensity, contextEditPrefix } from "./context-limit.js";
 import { statusDensityForWidth } from "./status-segments.js";
 import { renderColumns } from "./text-width.js";
 
+/**
+ * Right-hand footer metrics. `context` is the bare value; callers draw it
+ * after `contextEditPrefix()`, whose columns are reserved here so the chip
+ * and the rate drop out together when space runs short.
+ */
 export function footerMetrics(
   usage: ContextUsageSnapshot,
   generation: GenerationProgress | undefined,
   columns: number,
+  unicode = true,
 ): { readonly context: string | undefined; readonly rate: string | undefined } {
   const density = statusDensityForWidth(columns);
   const chip = contextChipForDensity(usage, density);
@@ -15,12 +21,13 @@ export function footerMetrics(
   const speed = generationTokensPerSecond(generation);
   const rate = speed === undefined ? undefined : `${generation?.estimated ? "~" : ""}${speed.toFixed(1)} tps`;
   const available = Math.max(0, Math.floor(columns) - 9);
+  const labelled = context ? `${contextEditPrefix(unicode)}${context}` : undefined;
   if (rate && renderColumns(rate) <= available) {
-    const fitsContext = context && renderColumns(`${rate} · ${context}`) <= available;
+    const fitsContext = labelled && renderColumns(`${rate} · ${labelled}`) <= available;
     return { rate, context: fitsContext ? context : undefined };
   }
   return {
     rate: undefined,
-    context: context && renderColumns(context) <= available ? context : undefined,
+    context: labelled && renderColumns(labelled) <= available ? context : undefined,
   };
 }

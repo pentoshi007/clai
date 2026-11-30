@@ -55,7 +55,7 @@ try {
     assert.match(frame, /Reason:/);
     assert.match(frame, /y approve|y\/n/);
     assert.match(frame, /n deny|esc deny|y\/n/);
-    assert.match(frame, /ctrl\+o|\^O/);
+    assert.match(frame, /ctrl\+O/);
     if (width! >= 80) {
       assert.match(frame, /Auto-allow/);
       assert.match(frame, /Run shell.exec/);
@@ -66,7 +66,7 @@ try {
       const resized = await settle(() => setup.resize(40, 12));
       assert.match(resized, /Reason:/);
       assert.match(resized, /y\/n/);
-      assert.match(resized, /ctrl\+o|\^O/);
+      assert.match(resized, /ctrl\+O/);
       assert.equal(services.overlay.getState().kind, "confirm");
       await settle(() => setup.resize(width!, height!));
     }

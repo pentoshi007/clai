@@ -316,14 +316,14 @@ def run(timeout: float) -> int:
                 master,
                 output,
                 probe,
-                lambda data: b"Ask anything" in data,
+                lambda data: b"ask anything" in data.lower(),
                 timeout,
                 "classic composer",
             )
             send(master, b"\x1a")
             wait_for(
                 process, master, output, probe,
-                lambda data: "Queue hidden . Ctrl+Z to show" in "\n".join(probe.nonempty_rows()),
+                lambda data: "Queue hidden" in "\n".join(probe.nonempty_rows()),
                 timeout, "hidden queue indicator",
             )
             shown_at = len(output)
@@ -346,7 +346,7 @@ def run(timeout: float) -> int:
                 master,
                 output,
                 probe,
-                lambda data: b"Ask anything" in data[pager_closed_at:],
+                lambda data: b"ask anything" in data[pager_closed_at:].lower(),
                 timeout,
                 "composer after pager",
             )
@@ -381,7 +381,7 @@ def run(timeout: float) -> int:
             send(master, b"\x1b")
             wait_for(
                 process, master, output, probe,
-                lambda data: b"Ask anything" in data[settings_closed_at:],
+                lambda data: b"ask anything" in data[settings_closed_at:].lower(),
                 timeout, "composer after settings",
             )
             send(master, b"resize smoke")

@@ -7,72 +7,52 @@ import {
   DEFAULT_ARTIFACT_PAGE_BYTES,
   type ArtifactPage,
   type ArtifactPagerSource,
+  type PagerContextLimit,
+  type PagerContextUsage,
 } from "./artifact-pager-source.js";
+import { subagentContextLimit } from "../../agent/subagents/context-limit.js";
 import { subagentDurationLabel } from "./duration.js";
-import { subagentReadUsage, subagentToolUsage } from "./subagent-tool-usage.js";
+import {
+  buildSubagentFeed,
+  compactSubagentResult,
+  subagentFeedEntries,
+  subagentFeedText,
+  type SubagentFeed,
+  type SubagentFeedEntry,
+} from "./subagent-feed.js";
 import { formatFsReadSection, parseFsReadSections } from "../../tools/fs/read-sections.js";
-
-function assistantText(text: string): string {
-  return text.replace(/```tool\b[^\n]*\n?[\s\S]*?(?:```|$)/gi, "").trim();
-}
-
-function activity(run: SubagentRun, events = run.events): string[] {
-  const lines: string[] = [];
-  let pendingTool: number | undefined;
-  for (const event of events) {
-    if (event.kind === "assistant") {
-      const text = assistantText(event.text);
-      const report = run.report?.trim();
-      const reportBody = report?.replace(/^Status: (?:complete|partial)\b[^\n]*\n?/i, "").trim();
-      const assistantBody = text.replace(/^Status: (?:complete|partial)\b[^\n]*\n?/i, "").trim();
-      const finalReport = report && (text.startsWith(report) || reportBody && assistantBody.startsWith(reportBody));
-      if (text && !finalReport && text !== lines.at(-1)) lines.push(text);
-    } else if (event.kind === "tool") {
-      const call = subagentToolUsage(event.text);
-      const reads = parseFsReadSections(event.text.replace(/^Success:\s*/, ""));
-      if (call) {
-        lines.push(call);
-        pendingTool = lines.length - 1;
-      } else if (reads.length > 0) {
-        if (pendingTool !== undefined) {
-          const display = lines[pendingTool]!.replace(/^→/, reads.every((read) => read.ok) ? "✓" : "✗").split("\n");
-          for (const read of reads) {
-            if (!read.ok && display[read.index]) display[read.index] = display[read.index]!.replace("Read ", "Read ✗ ");
-          }
-          lines[pendingTool] = display.join("\n");
-        } else {
-          lines.push(`${reads.every(read => read.ok) ? "✓" : "✗"} Explored`, ...subagentReadUsage(reads));
-        }
-        pendingTool = undefined;
-      } else if (/^Success:/.test(event.text)) {
-        if (pendingTool !== undefined) lines[pendingTool] = lines[pendingTool]!.replace(/^→/, "✓");
-        else lines.push("✓ Read-only tool completed");
-        pendingTool = undefined;
-      } else if (/^Error:/.test(event.text)) {
-        const denied = /^Error:\s*Tool denied\b/.test(event.text);
-        if (pendingTool !== undefined) lines[pendingTool] = lines[pendingTool]!.replace(/^→/, "✗") + `\n  ${denied ? "Denied" : "Failed"}`;
-        else lines.push(`✗ Tool ${denied ? "denied" : "failed"}`);
-        pendingTool = undefined;
-      }
-    } else {
-      const settlement = /^(completed|partial|stopped|error) · attempt (\d+)(?:\n|$)/.exec(event.text);
-      if (pendingTool !== undefined && (settlement || /^(?:Attempt \d+:|Parent follow-up for attempt \d+:)/.test(event.text))) {
-        lines.push("  No result recorded");
-        pendingTool = undefined;
-      }
-      if (settlement?.[1] === run.status && Number(settlement[2]) === run.attempt) continue;
-      if (run.error && event.text === `Subagent did not complete: ${run.error}`) continue;
-      lines.push(`Notice: ${event.text}`);
-    }
-  }
-  if (pendingTool !== undefined) lines.push(run.status === "running" ? "  In progress" : "  No result recorded");
-  return lines;
-}
 
 export const isLiveSubagentRun = (run: SubagentRun): boolean => run.status === "running" || run.status === "stopping";
 
+export function subagentAwaitsIntegration(run: SubagentRun): boolean {
+  if (run.mode !== "implement" || isLiveSubagentRun(run) || run.workspace?.isolation !== "worktree") return false;
+  return !run.integration || run.integration.status === "held" || run.integration.status === "conflict";
+}
+
+export function subagentRunTags(run: SubagentRun): readonly string[] {
+  if (run.mode !== "implement") return [];
+  const integration = run.integration;
+  const count = (value: number, noun: string): string => `${value} ${noun}${value === 1 ? "" : "s"}`;
+  if (isLiveSubagentRun(run)) return ["implement", run.workspace?.isolation === "worktree" ? "isolated" : run.workspace ? "in place" : "preparing"];
+  if (subagentAwaitsIntegration(run)) {
+    return ["implement", integration?.status === "conflict" ? `conflict in ${count(integration.conflicts?.length ?? 0, "file")}` : "changes held", "/subagents apply|discard"];
+  }
+  if (!integration) return ["implement"];
+  const files = count(integration.files.length, "file");
+  const label = {
+    applied: integration.markers?.length ? `merged ${files} · ${count(integration.markers.length, "conflict marker file")}` : `merged ${files}`,
+    none: "no changes",
+    discarded: "discarded",
+    direct: `edited ${files} in place`,
+    failed: "integration failed",
+    held: "changes held",
+    conflict: "conflict",
+  }[integration.status];
+  return ["implement", label];
+}
+
 export function subagentsBarVisible(runs: readonly SubagentRun[]): boolean {
-  return runs.some((run) => isLiveSubagentRun(run) || !run.resultAcknowledged);
+  return runs.some((run) => isLiveSubagentRun(run) || !run.resultAcknowledged || subagentAwaitsIntegration(run));
 }
 
 export function orderSubagentRuns(runs: readonly SubagentRun[]): readonly SubagentRun[] {
@@ -82,28 +62,7 @@ export function orderSubagentRuns(runs: readonly SubagentRun[]): readonly Subage
 }
 
 export function formatSubagentRun(run: SubagentRun, now = Date.now()): string {
-  return formatSubagentTranscript(run, activity(run), now);
-}
-
-function formatSubagentTranscript(run: SubagentRun, events: readonly string[], now: number): string {
-  const duration = subagentDurationLabel(run, now);
-  return [
-    `# ${run.title}`,
-    `${run.status} · attempt ${run.attempt} · ${run.activeProvider ?? run.provider}/${run.activeModel ?? run.model}`,
-    ...(duration ? [`${duration[0]!.toUpperCase()}${duration.slice(1)}`] : []),
-    `Workspace: ${run.cwd}`,
-    `Agent: ${run.id}`,
-    ...(run.recovery ? [`Recovery: ${run.recovery === "exact" ? "saved conversation checkpoint" : run.recovery === "history" ? "retained evidence; exact checkpoint unavailable" : "fresh investigation"}`] : []),
-    "",
-    "## Assignment",
-    run.prompt,
-    ...(run.context ? ["", "## Context", run.context] : []),
-    "",
-    "## Activity",
-    ...(events.length ? events : [run.status === "running" ? "Waiting for the first update…" : "No activity recorded."]),
-    ...(run.report ? ["", run.status === "partial" ? "## Partial report · investigation unfinished" : "## Report", run.report] : []),
-    ...(run.error ? ["", run.status === "stopped" ? "## Stopped" : "## Error", run.error] : []),
-  ].join("\n");
+  return subagentFeedText(buildSubagentFeed(run, subagentFeedEntries(run), now));
 }
 
 export function watchSubagents(
@@ -146,11 +105,13 @@ export function watchSubagents(
 }
 
 function compactActivityEvent(event: SubagentEvent): SubagentEvent {
-  if (event.kind !== "tool" || !/^Success:/.test(event.text)) return event;
-  const reads = parseFsReadSections(event.text.replace(/^Success:\s*/, ""));
+  const result = event.kind === "tool" ? /^(Success|Error):\s*/.exec(event.text) : null;
+  if (!result) return event;
+  const reads = parseFsReadSections(event.text.slice(result[0].length));
+  if (reads.length === 0) return compactSubagentResult(event);
   return {
     ...event,
-    text: ["Success:", ...reads.map((read) => formatFsReadSection({
+    text: [`${result[1]}:`, ...reads.map((read) => formatFsReadSection({
       ...read,
       body: read.ok ? "" : read.body.split("\n")[0] ?? "read failed",
     }))].join("\n"),
@@ -280,8 +241,35 @@ class SubagentActivityHistory {
   }
 }
 
+export function subagentContextUsage(run: SubagentRun): PagerContextUsage {
+  const provider = run.activeProvider ?? run.provider;
+  const model = run.activeModel ?? run.model;
+  return {
+    tokens: run.contextTokens ?? 0,
+    limit: subagentContextLimit(provider, model, run.contextLimitTokens),
+    custom: run.contextLimitTokens !== undefined,
+  };
+}
+
+function subagentContextLimitControl(
+  manager: Pick<SubagentManager, "get"> & Partial<Pick<SubagentManager, "setContextLimit">>,
+  id: string,
+): PagerContextLimit | undefined {
+  const setContextLimit = manager.setContextLimit?.bind(manager);
+  if (!setContextLimit) return undefined;
+  return {
+    usage() {
+      const run = manager.get(id);
+      return run ? subagentContextUsage(run) : undefined;
+    },
+    set(limit) {
+      setContextLimit(id, limit);
+    },
+  };
+}
+
 export function createSubagentPagerSource(
-  manager: Pick<SubagentManager, "get" | "subscribe"> & Partial<Pick<SubagentManager, "activityPath">>,
+  manager: Pick<SubagentManager, "get" | "subscribe"> & Partial<Pick<SubagentManager, "activityPath" | "setContextLimit">>,
   id: string,
   pageBytes = DEFAULT_ARTIFACT_PAGE_BYTES,
 ): ArtifactPagerSource {
@@ -290,10 +278,12 @@ export function createSubagentPagerSource(
   let disposed = false;
   let text = "";
   let data = Buffer.alloc(0);
+  let feed: SubagentFeed | undefined;
+  let previous: { readonly text: string; readonly feed: SubagentFeed | undefined } | undefined;
   let snapshot: SubagentRun | undefined;
   let duration: string | undefined;
   let historyVersion = -1;
-  let events: readonly string[] = [];
+  let entries: readonly SubagentFeedEntry[] = [];
   let reading: Promise<void> | undefined;
   const watchers = new Set<() => void>();
   const assertOpen = (): void => {
@@ -312,12 +302,14 @@ export function createSubagentPagerSource(
     const nextDuration = run ? subagentDurationLabel(run, now) : undefined;
     if (run === snapshot && history.version === historyVersion && nextDuration === duration) return;
     if (run !== snapshot || history.version !== historyVersion) {
-      events = run ? activity(run, history.merge(run.events)) : [];
+      entries = run ? subagentFeedEntries(run, history.merge(run.events)) : [];
     }
     snapshot = run;
     duration = nextDuration;
     historyVersion = history.version;
-    text = run ? formatSubagentTranscript(run, events, now) : "This subagent is no longer available.";
+    previous = { text, feed };
+    feed = run ? buildSubagentFeed(run, entries, now) : undefined;
+    text = feed ? subagentFeedText(feed) : "This subagent is no longer available.";
     data = Buffer.from(text, "utf8");
   };
   const page = (): ArtifactPage => ({
@@ -338,6 +330,7 @@ export function createSubagentPagerSource(
     layout: "continuous",
     readPage,
     readTail: readPage,
+    contextLimit: subagentContextLimitControl(manager, id),
     async readAll() {
       await active();
       return text;
@@ -348,6 +341,10 @@ export function createSubagentPagerSource(
       const from = reverse && offset === 0 ? data.length : Math.max(0, Math.min(offset, data.length));
       const index = reverse ? data.lastIndexOf(needle, Math.max(0, from - 1)) : data.indexOf(needle, from);
       return index < 0 ? undefined : page();
+    },
+    subagentFeed(body) {
+      if (body === text) return feed;
+      return body === previous?.text ? previous.feed : undefined;
     },
     isGrowing() {
       if (disposed) return false;
@@ -383,9 +380,11 @@ export function createSubagentPagerSource(
       history.dispose();
       text = "";
       data = Buffer.alloc(0);
+      feed = undefined;
+      previous = undefined;
       snapshot = undefined;
       duration = undefined;
-      events = [];
+      entries = [];
     },
   };
 }

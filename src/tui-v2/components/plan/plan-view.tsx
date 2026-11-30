@@ -194,7 +194,7 @@ function PlanViewImpl(props: PlanViewProps): ReactNode {
           <text selectable content="No tasks yet" style={{ fg: theme.foreground, height: 1, attributes: TextAttributes.BOLD, marginTop: 1 }} />
           <text selectable content="Plan a multi-step job," style={{ fg: theme.muted, height: 1, marginTop: 1 }} />
           <text selectable content="then /implement." style={{ fg: theme.muted, height: 1 }} />
-          <text selectable content="Ctrl+H toggle · Ctrl+P detail" style={{ fg: theme.cyan, height: 1, marginTop: 1 }} />
+          <text selectable content="ctrl+H toggle · ctrl+P detail" style={{ fg: theme.cyan, height: 1, marginTop: 1 }} />
         </box>
       )}
     </box>

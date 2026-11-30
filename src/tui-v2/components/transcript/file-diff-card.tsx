@@ -7,6 +7,7 @@ import type { Theme } from "../../../ui-core/rendering/theme.js";
 import {
   clipDiffCardText,
   collapsedFileChangesLabel,
+  DIFF_TAB_WIDTH,
   diffCardMaxLineChars,
   gutterWidth,
   relativeDisplayPath,
@@ -89,7 +90,8 @@ function DiffCodeRow(props: {
   const { gutter, spans, displayText, tone, theme } = props;
   const bg = rowBackground(tone, theme);
   const isGap = tone === "gap" || tone === "header";
-  const gutterFg = theme.diffGutter;
+  const toneFg = tone === "add" ? theme.diffAdd : tone === "del" ? theme.diffDel : undefined;
+  const gutterFg = toneFg ?? theme.diffGutter;
   return (
     <box
       style={{
@@ -101,7 +103,7 @@ function DiffCodeRow(props: {
       }}
     >
       <text selectable={false} style={{ height: 1 }}>
-        <span style={{ fg: gutterFg }}>{gutter}</span>
+        <span style={{ fg: gutterFg, attributes: toneFg ? TextAttributes.NONE : TextAttributes.DIM }}>{gutter}</span>
         <span style={{ fg: gutterFg }}>{" │ "}</span>
       </text>
       <box
@@ -275,7 +277,7 @@ export function FileDiffBody(props: {
       maxFiles,
       maxRowsPerFile: multiFilePreview ? WRITE_MANY_PREVIEW_ROWS : SINGLE_FILE_PREVIEW_ROWS,
       maxLineChars: (change) => diffCardMaxLineChars(paneWidth, gutterWidth(change)),
-      tabWidth: 0,
+      tabWidth: DIFF_TAB_WIDTH,
     });
   }, [changes, diffExpanded, outputExpanded, showPaths, multiFilePreview, maxFiles, paneWidth]);
 

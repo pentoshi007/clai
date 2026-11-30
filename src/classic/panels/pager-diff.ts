@@ -25,12 +25,6 @@ const HIGHLIGHT_LINE_LIMIT = 5_000;
 const MIN_DIFF_WIDTH = 16;
 const BARE_RULE = /^[\d ]{0,8} │\s*$/;
 
-function markFor(parsed: ParsedDiffLine): string {
-  if (parsed.tone === "add") return "+";
-  if (parsed.tone === "del") return "-";
-  return " ";
-}
-
 function washFor(parsed: ParsedDiffLine): ThemeToken | undefined {
   if (parsed.tone === "add") return "diffAddBg";
   if (parsed.tone === "del") return "diffDelBg";
@@ -54,16 +48,13 @@ function paintRow(
   ink: InkTheme,
   parsed: ParsedDiffLine,
   gutter: string,
-  mark: string,
   chunk: string,
   spans: readonly SyntaxSpan[],
   width: number,
 ): string {
   const railTone: ThemeToken = parsed.tone === "add" ? "diffAdd" : parsed.tone === "del" ? "diffDel" : "diffGutter";
-  const rule = `${ink.fg("diffGutter", `${gutter} `)}${ink.fg(railTone, `${ink.glyphs.boxVertical} `)}`;
-  const markTone: ThemeToken = parsed.tone === "add" ? "diffAdd" : parsed.tone === "del" ? "diffDel" : "muted";
-  const head = parsed.tone === "header" ? rule : `${rule}${ink.style(`${mark} `, { fg: markTone, bold: mark.trim() !== "" })}`;
-  const line = `${head}${paintCode(ink, parsed, chunk, spans)}`;
+  const rule = `${ink.fg(railTone, `${gutter} `)}${ink.fg(railTone, `${ink.glyphs.boxVertical} `)}`;
+  const line = `${rule}${paintCode(ink, parsed, chunk, spans)}`;
   const wash = ink.washColor ? washFor(parsed) : undefined;
   return wash ? ink.band(line, width, { bg: wash }) : sealStyle(line);
 }
@@ -80,8 +71,7 @@ function diffRows(
   const rule = unicode ? "│" : "|";
   const code = expandTabs(parsed.code, TAB_WIDTH);
   const header = parsed.tone === "header";
-  const mark = markFor(parsed);
-  const lead = parsed.gutter.length + 3 + (header ? 0 : 2);
+  const lead = parsed.gutter.length + 3;
   const chunks = wrapPagerLine(code, Math.max(1, width - lead), { preserveWhitespace: true });
   const spans = ink && highlight && !header && ink.colorMode !== "none"
     ? highlightLineForPath(code, options.path, carry)
@@ -91,13 +81,12 @@ function diffRows(
   let offset = 0;
   chunks.forEach((chunk, part) => {
     const gutter = part === 0 ? parsed.gutter : blank;
-    const rowMark = part === 0 ? mark : " ";
     const end = offset + chunk.length;
     if (!ink) {
-      rows.push(header ? `${gutter} ${rule} ${chunk}` : `${gutter} ${rule} ${rowMark} ${chunk}`);
+      rows.push(`${gutter} ${rule} ${chunk}`);
     } else {
       const slice = spans ? sliceSpans(spans, offset, end) : [];
-      rows.push(paintRow(ink, parsed, gutter, rowMark, chunk, slice, width));
+      rows.push(paintRow(ink, parsed, gutter, chunk, slice, width));
     }
     offset = end;
   });

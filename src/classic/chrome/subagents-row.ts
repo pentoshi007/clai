@@ -9,21 +9,26 @@ export interface SubagentsViewInput {
 }
 
 export function subagentsVisible(state: SubagentsRuntimeState): boolean {
-  return state.running > 0 || state.pendingDelivery > 0;
+  return state.running > 0 || state.pendingDelivery > 0 || state.awaitingIntegration > 0;
 }
 
 export function subagentsRow(input: SubagentsViewInput): string {
   const { ink, state } = input;
   const active = state.running > 0;
   const bullet = ink.fg(active ? "spinner" : "muted", ink.glyphs.assistantBullet);
-  const summary = ink.fg(
-    active ? "spinner" : "muted",
-    `${state.running} running ${ink.glyphs.separator} ${state.settled} done`,
-  );
+  const parts = [
+    `${state.running} running`,
+    ...(state.implementing > 0 ? [`${state.implementing} implementing`] : []),
+    `${state.settled} done`,
+  ];
+  const summary = ink.fg(active ? "spinner" : "muted", parts.join(` ${ink.glyphs.separator} `));
+  const held = state.awaitingIntegration > 0
+    ? ` ${ink.fg("activity", `${ink.glyphs.separator} ${state.awaitingIntegration} awaiting integration`)}`
+    : "";
   const inspect = ink.fg("muted", `${ink.glyphs.separator} /subagents`);
 
   return clipToWidth(
-    `${bullet} ${summary} ${inspect}`,
+    `${bullet} ${summary}${held} ${inspect}`,
     Math.max(1, Math.floor(input.columns)),
     ink.glyphs.ellipsis,
   );

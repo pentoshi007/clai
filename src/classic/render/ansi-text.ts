@@ -245,6 +245,25 @@ export function clipToWidth(source: string, max: number, suffix = ""): string {
   return `${sealStyle(out)}${suffix}`;
 }
 
+export function sliceFromColumn(source: string, start: number): string {
+  if (start <= 0) return sealStyle(expandTabs(source));
+  let out = "";
+  let used = 0;
+  for (const token of tokenize(expandTabs(source))) {
+    if (token.kind === "escape") {
+      out += token.value;
+      continue;
+    }
+    for (const grapheme of graphemes(token.value)) {
+      const width = layoutWidth(grapheme);
+      if (used >= start) out += grapheme;
+      else if (used + width > start) out += " ".repeat(used + width - start);
+      used += width;
+    }
+  }
+  return sealStyle(out);
+}
+
 export function padToWidth(text: string, width: number): string {
   const deficit = width - layoutWidth(text);
   return deficit > 0 ? `${text}${" ".repeat(deficit)}` : text;

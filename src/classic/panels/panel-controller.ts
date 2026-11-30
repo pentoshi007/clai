@@ -5,13 +5,14 @@ import { jobsKey, JOBS_INITIAL_STATE } from "./jobs-panel.js";
 import { keysInitialState, keysKey } from "./keys-panel.js";
 import {
   pagerPaintOptions,
-  pagerSubagentPaint,
+  pagerSubagentView,
   pagerKey,
   pagerViewModel,
   PAGER_INITIAL_STATE,
   type PagerViewModel,
   resolvePagerMarkdownMode,
 } from "./pager-panel.js";
+import { pagerContextPaste } from "./pager-context-limit.js";
 import type { PanelEffect } from "./panel-effect.js";
 import { applyPanelEffects, openPanelJobTail } from "./panel-effects.js";
 import { planKey } from "./plan-panel.js";
@@ -122,6 +123,10 @@ export class PanelController {
   }
 
   handlePaste(text: string): boolean {
+    if (this.snapshot.overlay.kind === "pager" && this.snapshot.pager.contextEditing) {
+      this.publish({ ...this.snapshot, pager: pagerContextPaste(this.snapshot.pager, text) });
+      return true;
+    }
     if (this.snapshot.overlay.kind === "secret") {
       this.publish({ ...this.snapshot, secret: secretPaste(this.snapshot.secret, text) });
       return true;
@@ -149,7 +154,7 @@ export class PanelController {
   handleEscape(): boolean {
     const { overlay, pager, question } = this.snapshot;
     if (overlay.kind === "question") return question.editing && this.handleKey("escape");
-    if (overlay.kind !== "pager" || (!pager.finding && pager.query === "")) return false;
+    if (overlay.kind !== "pager" || (!pager.finding && !pager.contextEditing && pager.query === "")) return false;
     return this.handleKey("escape");
   }
 
@@ -200,6 +205,7 @@ export class PanelController {
           rows,
           live: snapshot.pagerLive,
           body: snapshot.pagerBody,
+          contextLimit: snapshot.overlay.source?.contextLimit?.usage()?.limit,
         });
         if (!result.handled) return false;
         this.publish({ ...snapshot, pager: result.state });
@@ -408,9 +414,9 @@ export class PanelController {
   private pagerView(body: string, overlay: OverlayState): PagerViewModel {
     const format = this.snapshot.pager.format;
     const paint = pagerPaintOptions(overlay, undefined, this.snapshot.pagerPageOffset);
-    const subagentPaint = pagerSubagentPaint(overlay);
+    const subagent = pagerSubagentView(overlay, body);
     const style = overlay.kind === "pager" ? overlay.source : undefined;
-    return pagerViewModel(body, this.deps.columns(), this.deps.rows(), format, Boolean(subagentPaint), undefined, paint, subagentPaint, style);
+    return pagerViewModel(body, this.deps.columns(), this.deps.rows(), format, false, undefined, subagent ? undefined : paint, subagent, style);
   }
 
   private apply(effects: readonly PanelEffect[]): void {

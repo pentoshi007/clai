@@ -9,7 +9,6 @@ import { PanelHost } from "../../../src/classic/panels/panel-host.js";
 import { pagerViewModel } from "../../../src/classic/panels/pager-panel.js";
 import { FileSubagentStore, SUBAGENT_LIMITS } from "../../../src/store/subagents.js";
 import { createSubagentPagerSource, formatSubagentRun } from "../../../src/ui-core/rendering/subagent-source.js";
-import { createTextPagerSource } from "../../../src/ui-core/rendering/artifact-pager-source.js";
 import { colorInk, createHarness } from "./harness.js";
 import { stripAnsiSequences } from "../../../src/ui-core/rendering/sanitize-display.js";
 import { formatFsReadSection } from "../../../src/tools/fs/read-sections.js";
@@ -32,15 +31,15 @@ it("renders changing elapsed time and a frozen duration in the Classic inspector
   const view = render(<PanelHost controller={harness.panels} ink={colorInk} columns={120} rows={40} jobs={[]} now={0} />);
   try {
     await vi.advanceTimersByTimeAsync(50);
-    expect(view.lastFrame()).toContain("Elapsed 0.0s");
+    expect(view.lastFrame()).toContain("elapsed 0.0s");
     await vi.advanceTimersByTimeAsync(1000);
-    expect(view.lastFrame()).toContain("Elapsed 1.0s");
+    expect(view.lastFrame()).toContain("elapsed 1.0s");
     run = { ...run, status: "completed", updatedAt: 2000 };
     for (const listener of listeners) listener();
     await vi.advanceTimersByTimeAsync(100);
-    expect(view.lastFrame()).toContain("Duration 1.0s");
+    expect(view.lastFrame()).toContain("duration 1.0s");
     await vi.advanceTimersByTimeAsync(5000);
-    expect(view.lastFrame()).toContain("Duration 1.0s");
+    expect(view.lastFrame()).toContain("duration 1.0s");
   } finally {
     view.unmount();
     harness.overlay.dispose();
@@ -62,13 +61,15 @@ it("renders readable subagent activity and one evidence report in Classic", asyn
     report,
   };
   const harness = createHarness({ columns: 120, rows: 46 });
-  const body = formatSubagentRun(run);
-  harness.overlay.openPager(run.title, body, createTextPagerSource(body, `memory://subagent/${run.id}`), undefined, "force");
+  const source = createSubagentPagerSource({ get: () => run, subscribe: () => () => undefined }, run.id);
+  harness.overlay.openPager(run.title, formatSubagentRun(run), source, undefined, "force");
   const view = render(<PanelHost controller={harness.panels} ink={colorInk} columns={120} rows={40} jobs={[]} now={0} />);
   try {
+    await vi.waitFor(() => expect(view.lastFrame()).toContain("\x1b[1mExplored"));
     const frame = view.lastFrame() ?? "";
-    expect(frame).toContain("\x1b[1mExplored");
-    expect(frame).toContain(colorInk.fg("success", "✓ ").replace(/\x1b\[39m(?:\x1b\[0m)?$/, ""));
+    expect(frame).toContain(colorInk.fg("success", "● ").replace(/\x1b\[39m(?:\x1b\[0m)?$/, ""));
+    expect(stripAnsiSequences(frame)).toContain("› Trace the worker and report evidence");
+    expect(stripAnsiSequences(frame)).toContain("◆ Report");
     expect(frame).toContain("src/agent/subagents/worker.ts");
     expect(frame).toContain(colorInk.fg("inputBorder", "src/agent/subagents/worker.ts").replace(/\x1b\[39m(?:\x1b\[0m)?$/, ""));
     expect(frame).not.toMatch(/offset=|limit=|fs\.read/);
@@ -80,6 +81,7 @@ it("renders readable subagent activity and one evidence report in Classic", asyn
     view.unmount();
     harness.overlay.dispose();
     harness.panels.dispose();
+    source.dispose();
   }
 });
 
@@ -149,7 +151,10 @@ it("keeps the complete durable subagent transcript readable and continuously nav
     expect(view.lastFrame()).toContain("Explored");
     expect(view.lastFrame()).not.toContain("PRIVATE_DURABLE_FILE_BODY_MUST_NOT_APPEAR");
     expect(view.lastFrame()!.split("\n").length).toBeLessThanOrEqual(40);
-    const lines = pagerViewModel(complete, 120, 40, "formatted").searchLines;
+    const lines = pagerViewModel(complete, 120, 40, "formatted", false, undefined, undefined, {
+      feed: source.subagentFeed!(complete),
+      paint: (span) => span.text,
+    }).searchLines;
     expect(lines.length).toBeGreaterThan(500);
     expect(harness.press("end")).toBe(true);
     expect(harness.panels.getSnapshot().pager.caret).toBe(lines.length - 1);
@@ -199,7 +204,7 @@ it("keeps the complete durable subagent transcript readable and continuously nav
   }
 }, 15_000);
 
-it.each([80, 120])("keeps live named usage compact, styled and output-free at %i columns in Classic", async (columns) => {
+it.each([80, 120])("renders live tool calls and results like the classic transcript at %i columns", async (columns) => {
   let run: SubagentRun = {
     id: `live-tools-${columns}`, parentSessionId: "parent", title: "Live tool inspection", prompt: "Inspect inputs",
     cwd: "/workspace", provider: "openai", model: "test", attempt: 1, status: "running",
@@ -236,21 +241,24 @@ it.each([80, 120])("keeps live named usage compact, styled and output-free at %i
     emit("assistant", "LIVE-TOOL-START");
     const command = ["printf '%s\\n' '**literal** `argument` <br> # heading | column';", "printf CLASSIC-INPUT-END"].join("\r\n");
     emit("tool", `Calling shell.exec: ${JSON.stringify({ command })}`);
-    const formatted = await waitFor("In progress");
-    expect(formatted).toContain("→ Shell");
+    const formatted = await waitFor("waiting for output");
+    expect(formatted).toContain("• LIVE-TOOL-START");
     expect(formatted).toContain("'**literal** `argument` <br> # heading");
     expect(formatted).not.toContain("CLASSIC-INPUT-END");
-    expect(formatted.split("\n").filter(row => row.includes("→ Shell"))).toHaveLength(1);
-    assertCompact(formatted, "LIVE-TOOL-START", "In progress");
+    expect(formatted.split("\n").filter(row => row.includes("● Shell"))).toHaveLength(1);
+    expect(formatted.split("\n").find(row => row.includes("● Shell"))).toMatch(/· running\s*│$/);
+    assertCompact(formatted, "● Shell", "waiting for output");
     expect(harness.press("r")).toBe(true);
     const raw = await waitFor("→ Shell");
     expect(raw).toContain("…");
     expect(raw).not.toContain("CLASSIC-INPUT-END");
     assertCompact(raw, "LIVE-TOOL-START", "In progress");
-    emit("tool", "Success: PRIVATE_TOOL_BODY");
+    emit("tool", "Success: SHELL_OUTPUT_FIRST\nSHELL_OUTPUT_SECOND\nthree\nfour\nfive");
     const complete = await waitFor("✓ Shell");
-    expect(complete).not.toMatch(/In progress|PRIVATE_TOOL_BODY/);
-    assertCompact(complete, "LIVE-TOOL-START", "✓ Shell");
+    expect(complete).not.toContain("In progress");
+    expect(complete).toContain("  └ SHELL_OUTPUT_FIRST");
+    expect(complete).toContain("    … +2 lines");
+    assertCompact(complete, "LIVE-TOOL-START", "+2 lines");
     const files = [
       { path: `docs/FIRST-READ.md/${"first-section/".repeat(7)}`, offset: 12, limit: 80 },
       { path: `docs/SECOND-READ.md/${"second-section/".repeat(7)}`, offset: 200, limit: 60 },
@@ -264,20 +272,21 @@ it.each([80, 120])("keeps live named usage compact, styled and output-free at %i
       expect(readRows).toHaveLength(2);
       for (const row of readRows) expect(row).toContain("…");
     });
-    const formattedRead = await waitFor("→ Explored");
-    assertCompact(formattedRead, "→ Explored", "In progress");
+    const formattedRead = await waitFor("● Explored · running");
+    assertCompact(formattedRead, "● Explored", "SECOND-READ.md");
     emit("tool", `Success: ${files.map((file, index) => formatFsReadSection({ index: index + 1, total: 2, path: file.path, ok: index === 0, body: "PRIVATE_TOOL_BODY" })).join("\n\n")}`);
-    const completedRead = await waitFor("✗ Explored");
+    const completedRead = await waitFor("● Explored · failed");
     expect(completedRead).toContain("  └ Read docs/FIRST-READ.md");
-    expect(completedRead).toContain("    Read ✗ docs/SECOND-READ.md");
-    expect(completedRead).not.toMatch(/In progress|PRIVATE_TOOL_BODY|offset=|limit=|file [12]\/2:/);
-    assertCompact(completedRead, "✗ Explored", "SECOND-READ.md");
+    expect(completedRead).toContain("    Read docs/SECOND-READ.md");
+    expect(completedRead).not.toMatch(/PRIVATE_TOOL_BODY|offset=|limit=|file [12]\/2:/);
+    assertCompact(completedRead, "● Explored", "SECOND-READ.md");
     emit("tool", 'Calling web.fetch: {"url":"https://example.test"}');
     emit("tool", "Error: Tool denied: PRIVATE_DENIAL_BODY");
-    const denied = await waitFor("Denied");
-    expect(denied).toContain("✗ Opened https://example.test");
+    const denied = await waitFor("● Opened https://example.test · denied");
     expect(denied).not.toContain("PRIVATE_DENIAL_BODY");
-    expect(await source.readAll()).not.toMatch(/PRIVATE_TOOL_BODY|PRIVATE_DENIAL_BODY/);
+    const text = await source.readAll();
+    expect(text).toContain("✗ Opened https://example.test\n  Denied");
+    expect(text).not.toMatch(/PRIVATE_TOOL_BODY|PRIVATE_DENIAL_BODY/);
     expect(run.events.some(event => event.text.includes("CLASSIC-INPUT-END"))).toBe(true);
   } finally {
     view.unmount();

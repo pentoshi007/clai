@@ -10,7 +10,7 @@
 | `agent` | Execute tasks with file, shell, and other tools under the configured permission policy. |
 | `plan` | Gather evidence and prepare a plan. Review it with `/view-plan`, then use `/implement` to approve execution or `/discard` to remove it. |
 
-Switch modes with `/ask`, `/agent`, `/plan`, or `Shift+Tab`. `clai mode <mode>` sets the default for new sessions.
+Switch modes with `/ask`, `/agent`, `/plan`, or `Shift+Tab`. A switch applies to the current session only; every new session starts in agent mode. Start in another mode with `clai --mode <mode>`.
 
 Fresh configurations use **full-access** permissions. `/permissions default` enables the more conservative confirmation policy; `/permissions auto-allow` allows eligible actions automatically while retaining confirmation for out-of-folder or unresolved deletions. Explicitly saved permission choices are preserved. Ask/plan restrictions, OS permissions, engagement scope, and hard safety blocks still apply.
 
@@ -46,7 +46,22 @@ Evaluation reuses the conversation's prompt cache. The evaluator request repeats
 
 ## Subagents and background work
 
-`/orchestrator` controls delegation and subagent model choices; delegation is off by default, and `/orchestrator on` enables it. `/subagents` shows assignments and lets you stop or restart an investigation. Retained findings and delivery state help the parent reuse completed research after compaction or resuming a session.
+`/orchestrator` controls delegation, subagent models and strategy; delegation is off by default, and `/orchestrator on` enables it. `/subagents` shows assignments and lets you stop or restart one. Retained findings and delivery state help the parent reuse completed work after compaction or resuming a session.
+
+The main agent launches two kinds of child, at most three at a time:
+
+- **Research** children are read-only and run at the lowest reasoning effort.
+- **Implement** children investigate, edit and verify a task end to end at the highest effort the model supports. Each one owns an exclusive scope of files, directories or globs: live scopes cannot overlap, a child's writes outside its scope are rejected, and the main agent cannot edit a running child's scope. Children get their own short system prompt and only coding tools (read, search, web, shell, file edits); they never see plans, tasks, MCP or subagent tools.
+
+In a git repository each implement child works in its own worktree under clai's data directory, created from the current working tree including uncommitted and untracked files. Dependency directories such as `node_modules` and `.venv` are linked rather than copied, and ignored `.env` files are copied. When the child completes, its changes are merged into your working tree with a three-way merge that respects line-ending and filter attributes; your git index, branches and commits are never touched. If your tree changed the same lines, or the child stopped or failed, the changes are held: the main agent, or you with `/subagents apply <id>` or `/subagents discard <id>`, decides. Applying writes conflict markers where both sides changed. Worktrees are removed as soon as their changes are merged, discarded or empty; held worktrees older than seven days are swept automatically. Outside git, implement children edit the project in place and rely on scope ownership.
+
+`/orchestrator strategy` picks how work is split:
+
+- **auto** (default) chooses **peer** when subagents run the same model as the main agent, recognising the same model across providers and naming styles, and **tiered** otherwise.
+- **peer**: children take whole tasks, doing their own research and fixes, and the main agent works one task itself instead of re-reading what they found.
+- **tiered**: cheaper research children gather evidence, the main agent decides each fix and writes a detailed specification, and implement children apply it while the main agent reviews.
+
+Each child keeps its own prompt-cache key and an unchanging prompt prefix, so children do not disturb each other's or the main agent's cache.
 
 The agent can keep development servers and long commands running as background jobs. Use `/jobs` to inspect them and `/output` to browse output. Conversation-owned interactive terminals support SSH, Python/Metasploit REPLs, debuggers, and database consoles across model turns.
 
@@ -68,6 +83,7 @@ clai can assist with reconnaissance, enumeration, scoped testing, and reporting 
 - `/set` manages up to 10 credentials per provider, including disabled keys and the active key. Applicable authentication, quota, rate-limit, and server failures can trigger rotation.
 - `/fallback on` enables cross-provider fallback; it is off by default. `/freeonly on` filters fallback using clai's provider categories. Check the selected model and account's billing terms when controlling spending.
 - `/effort` configures reasoning where supported. Qoder uses the selected effort, including `xhigh`, and displays thinking when returned by the model.
+- `/effort ultra` requests the highest effort the current model supports (its advertised ceiling, or the highest level that works when support is unknown) and turns orchestration on even if it was off. It costs noticeably more tokens. Choosing another level switches ultra off and turns off the orchestration it enabled; orchestration you enabled yourself stays on.
 - Cline discovers context and output limits and reasoning controls from live catalogs, including new models. `/context` shows the input budget; `/effort` offers the published levels or an on/off toggle. See [Cline setup and discovery](../PROVIDERS.md#cline).
 - `/usage` shows reported token and cache usage across main turns, subagents, and auxiliary requests. Supported account providers also expose quota or subscription information. Token totals are not a billing invoice.
 

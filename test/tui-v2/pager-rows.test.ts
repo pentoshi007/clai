@@ -1,28 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { buildPagerRows, pagerRowSearch, pagerRowWindow, slicePagerSpans } from "../../src/tui-v2/components/pager/pager-rows.js";
+import { buildPagerRows, pagerRowSearch, pagerRowWindow } from "../../src/tui-v2/components/pager/pager-rows.js";
 import { renderColumns } from "../../src/ui-core/rendering/text-width.js";
-import { subagentBodySpans } from "../../src/ui-core/rendering/subagent-presentation.js";
 import { preparePagerDisplay } from "../../src/tui-v2/rendering/pager-markdown.js";
 import { pagerRegionsForPage } from "../../src/ui-core/rendering/pager-regions.js";
 
 describe("continuous pager rows", () => {
-  it("keeps every wrapped command character and its semantic color", () => {
+  it("keeps every wrapped raw subagent character within the column budget", () => {
     const line = `✓ Shell inspect ${"docs/日本語-🔬/".repeat(60)}report.md --full`;
     const lines = [line];
     const rows = buildPagerRows({
       display: { mode: "plain", lines: lines.map((plain) => ({ plain })) },
       lines, contentCols: 40, useDiffGutters: false, isSubagent: true, highlightPath: "", wrapRows: true,
     });
-    const spans = subagentBodySpans(lines)[0]!;
     expect(rows.length).toBeGreaterThan(20);
     expect(rows.map((row) => row.line).join("")).toBe(line);
     for (const row of rows) {
+      expect(row.kind).toBe("subagent");
       expect(renderColumns(row.line)).toBeLessThanOrEqual(40);
-      const painted = slicePagerSpans(spans, row.textOffset!, row.line.length);
-      expect(painted.map((span) => span.text).join("")).toBe(row.line);
-      if (row.textOffset! > line.indexOf("inspect")) {
-        expect(painted.every((span) => span.fg === "inputBorder")).toBe(true);
-      }
     }
   });
 

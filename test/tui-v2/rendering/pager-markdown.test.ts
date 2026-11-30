@@ -10,6 +10,8 @@ import { formatShortcutsReference } from "../../../src/ui-core/actions/format-sh
 import { formatCommandHelpMarkdown } from "../../../src/ui-core/rendering/format-help.js";
 import { renderMarkdown } from "../../../src/ui-core/rendering/markdown.js";
 import { stripAnsiSequences } from "../../../src/ui-core/rendering/sanitize-display.js";
+import { buildSubagentFeed, subagentFeedEntries, subagentFeedText } from "../../../src/ui-core/rendering/subagent-feed.js";
+import type { SubagentRun } from "../../../src/agent/subagents/types.js";
 import { findPagerMatches } from "../../../src/ui-core/state/pager-search.js";
 
 describe("stripPagerLineGutters", () => {
@@ -131,25 +133,24 @@ describe("preparePagerDisplay", () => {
     ).not.toThrow();
   });
 
-  it("keeps styled subagent tool usage compact when subagentPaint is set", () => {
-    const command = `→ Shell npm run test --coverage --reporter=json --outputFile=${"long-path/".repeat(14)}final.json`;
-    const prep = preparePagerDisplay({
-      body: `# Inspector\n\n## Activity\n${command}`,
-      width: 40,
-      mode: "force",
-      subagentPaint: (span) => `\x1b[38;2;10;200;10m${span.text}\x1b[0m`,
-    });
+  it("renders subagent feeds as compact classic rows painted by the subagent paint", () => {
+    const command = `npm run test --coverage --reporter=json --outputFile=${"long-path/".repeat(14)}final.json`;
+    const run: SubagentRun = {
+      id: "inspector", parentSessionId: "parent", title: "Inspector", prompt: "Run tests", cwd: "/repo",
+      provider: "openai", model: "test", attempt: 1, status: "running", createdAt: 1, updatedAt: 1,
+      events: [{ sequence: 1, timestamp: 1, kind: "tool", text: `Calling shell.exec: ${JSON.stringify({ command })}` }],
+    };
+    const feed = buildSubagentFeed(run, subagentFeedEntries(run), 1);
+    const paint = (span: { text: string }) => `\x1b[38;2;10;200;10m${span.text}\x1b[0m`;
+    const prep = preparePagerDisplay({ body: subagentFeedText(feed), width: 40, mode: "force", subagent: { feed, paint } });
     expect(prep.mode).toBe("markdown");
-    const rows = prep.lines.filter((line) => line.plain.includes("long-path") || line.plain.includes("→"));
+    const rows = prep.lines.filter((line) => line.plain.includes("long-path") || line.plain.includes("Shell"));
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.plain).toMatch(/^→ Shell .*…$/);
-    for (const row of rows) {
-      const chunks = row.styled?.chunks ?? [];
-      expect(
-        chunks.some((chunk) => chunk.text.trim().length > 0 && chunk.fg?.equals(RGBA.fromHex("#0ac80a"))),
-      ).toBe(true);
-    }
-    expect(stripAnsiSequences(prep.lines.map((line) => line.plain).join(""))).not.toContain("final.json");
+    expect(rows[0]?.plain).toMatch(/^● Shell npm .*… · running$/);
+    expect(rows[0]?.styled?.chunks.some((chunk) => chunk.text.trim().length > 0 && chunk.fg?.equals(RGBA.fromHex("#0ac80a")))).toBe(true);
+    expect(prep.lines.map((line) => line.plain).join("")).not.toContain("final.json");
+    const fallback = preparePagerDisplay({ body: "# Inspector", width: 40, mode: "force", subagent: { feed: undefined, paint } });
+    expect(fallback).toEqual({ mode: "plain", lines: [{ plain: "# Inspector" }] });
   });
 
   it("plain mode never uses markdown", () => {

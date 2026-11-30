@@ -6,6 +6,7 @@ export const SEMANTIC_BLOCK_SEPARATOR = "\n\n";
 export interface SemanticBlock {
   readonly id: string;
   readonly text: string;
+  readonly rangeText?: ((start: number, end: number) => string | undefined) | undefined;
 }
 
 export interface SemanticDocument {
@@ -57,7 +58,7 @@ export function normalizeSemanticDocument(document: SemanticDocument): SemanticD
     if (!block.id) throw new Error("semantic blocks require a stable id");
     if (ids.has(block.id)) throw new Error(`duplicate semantic block id: ${block.id}`);
     ids.add(block.id);
-    return { id: block.id, get text() { return block.text; } };
+    return { id: block.id, get text() { return block.text; }, rangeText: block.rangeText };
   });
   return { blocks };
 }
@@ -103,7 +104,8 @@ export function semanticRangeText(document: SemanticDocument, range: SemanticRan
   const startIndex = indexOfBlock(document, start.blockId);
   const endIndex = indexOfBlock(document, end.blockId);
   if (startIndex === endIndex) {
-    return document.blocks[startIndex]!.text.slice(start.offset, end.offset);
+    const block = document.blocks[startIndex]!;
+    return block.rangeText?.(start.offset, end.offset) ?? block.text.slice(start.offset, end.offset);
   }
 
   const parts = [document.blocks[startIndex]!.text.slice(start.offset)];

@@ -55,6 +55,8 @@ import {
 } from "./search-highlight.js";
 import { notify } from "../../../ui-core/notify.js";
 import { IntroCard } from "./intro-card.js";
+import { StickyPrompt } from "./sticky-prompt.js";
+import { createStickyVisibility, type StickyPhase } from "../../../ui-core/rendering/sticky-visibility.js";
 import {
   EMPTY_SCROLL_METRICS,
   publishTranscriptScrollMetrics,
@@ -648,6 +650,101 @@ function TranscriptViewImpl(props: TranscriptViewProps): ReactNode {
     setFollowing(true, { forced: true });
   }
 
+  /**
+   * The prompt of the turn shown at the viewport top, while that prompt's
+   * first row is scrolled above it. Undefined when the reader is at (or
+   * before) a prompt, so nothing shows once the first prompt is in view.
+   */
+  function computeStickyPromptId(): string | undefined {
+    const sb = scrollRef.current;
+    if (!sb || itemCount === 0) return undefined;
+    const top = sb.scrollTop;
+    let candidate: string | undefined;
+    let firstTop: number | undefined;
+    for (const item of mountedItems) {
+      const itemTop = contentTopOf(sb, item.id);
+      if (itemTop === undefined) continue;
+      firstTop ??= itemTop;
+      if (itemTop > top) break;
+      if (item.kind !== "user") continue;
+      if (itemTop === top) return undefined;
+      candidate = item.id;
+    }
+    if (candidate || firstTop === undefined || firstTop >= top) return candidate;
+    for (let index = mountWindow.start - 1; index >= 0; index -= 1) {
+      const id = state.order[index]!;
+      if (state.byId.get(id)?.kind === "user") return id;
+    }
+    return undefined;
+  }
+
+  const latestPromptId = useMemo(() => {
+    for (let index = state.order.length - 1; index >= 0; index -= 1) {
+      const id = state.order[index]!;
+      if (state.byId.get(id)?.kind === "user") return id;
+    }
+    return undefined;
+  }, [state.order, state.byId]);
+  const [stickyPromptId, setStickyPromptId] = useState<string | undefined>(undefined);
+  const [stickyPhase, setStickyPhase] = useState<StickyPhase>("hidden");
+  const stickyVisibility = useMemo(() => createStickyVisibility(setStickyPhase), []);
+  useEffect(() => () => stickyVisibility.dispose(), [stickyVisibility]);
+  const stickyScroll = useRef<{ top: number; height: number; up: boolean }>({ top: 0, height: 0, up: false });
+  const refreshStickyPrompt = useRef<() => void>(() => undefined);
+  refreshStickyPrompt.current = () => {
+    const sb = scrollRef.current;
+    const candidate = computeStickyPromptId();
+    if (!sb) return setStickyPromptId(candidate);
+    // Direction only counts when the user moved the viewport, not when content
+    // was added or measured above it.
+    const last = stickyScroll.current;
+    const height = sb.scrollHeight;
+    const moved = height === last.height && sb.scrollTop !== last.top;
+    const up = moved ? sb.scrollTop < last.top : last.up;
+    stickyScroll.current = { top: sb.scrollTop, height, up };
+    if (moved) stickyVisibility.poke();
+    // In the latest turn the prompt is pinned only while scrolling back up
+    // through it; between earlier prompts it stays in either direction.
+    const atEnd = mountWindow.newerCount === 0 && sb.scrollTop >= maxScrollTop(sb);
+    const latest = candidate !== undefined && candidate === latestPromptId;
+    setStickyPromptId(latest && (atEnd || !up) ? undefined : candidate);
+  };
+  useLayoutEffect(() => refreshStickyPrompt.current(), [mountedItems, paneWidth]);
+  useEffect(() => {
+    const sb = scrollRef.current;
+    if (!sb) return;
+    const refresh = (): void => refreshStickyPrompt.current();
+    sb.verticalScrollBar.on("change", refresh);
+    sb.content.on("resize", refresh);
+    sb.viewport.on("resize", refresh);
+    return () => {
+      sb.verticalScrollBar.off("change", refresh);
+      sb.content.off("resize", refresh);
+      sb.viewport.off("resize", refresh);
+    };
+  }, [scrollRef]);
+
+  function jumpToPrompt(itemId: string): void {
+    transcriptScrollPort.stopWheel();
+    clearNativeSelection();
+    setFollowing(false);
+    const sb = scrollRef.current;
+    if (!sb) return;
+    settleTranscriptLayout(renderer);
+    const top = contentTopOf(sb, itemId);
+    if (top === undefined) {
+      const index = state.order.indexOf(itemId);
+      if (index >= 0) changeWindow(index, { kind: "item", itemId });
+      return;
+    }
+    sb.scrollTo(Math.max(0, Math.min(maxScrollTop(sb), top)));
+    publishScrollRemainder(sb, mountWindow.newerCount > 0);
+    refreshStickyPrompt.current();
+    renderer.requestRender();
+  }
+
+  const stickyPrompt = stickyPromptId ? state.byId.get(stickyPromptId) : undefined;
+
   function jumpToTop(): void {
     transcriptScrollPort.stopWheel();
     clearNativeSelection();
@@ -1028,6 +1125,7 @@ function TranscriptViewImpl(props: TranscriptViewProps): ReactNode {
           onSubmit={acceptSearch}
         />
       ) : null}
+      <box style={{ flexDirection: "column", flexGrow: 1, flexShrink: 1, width: "100%", position: "relative" }}>
       <scrollbox
         ref={scrollRef}
         focused={focused}
@@ -1086,6 +1184,17 @@ function TranscriptViewImpl(props: TranscriptViewProps): ReactNode {
           </box>
         ) : null}
       </scrollbox>
+      {stickyPrompt?.kind === "user" && stickyPhase !== "hidden" ? (
+        <StickyPrompt
+          fading={stickyPhase === "fading"}
+          onHover={(over) => stickyVisibility.hold(over)}
+          text={stickyPrompt.text}
+          theme={theme}
+          width={paneWidth}
+          onJump={() => jumpToPrompt(stickyPrompt.id)}
+        />
+      ) : null}
+      </box>
     </box>
   );
 }

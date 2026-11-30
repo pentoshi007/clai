@@ -53,6 +53,7 @@ export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "
 export interface ReasoningPreference {
   enabled: boolean;
   effort: ReasoningEffort;
+  ultra?: boolean;
 }
 
 export interface ChatImage {

@@ -6,7 +6,7 @@ import { useTerminalDimensionsContext } from "../../hooks/terminal-dimensions.js
 import type { OutputSpool } from "../../../app/events/event-buffer.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
 import type { ToolItem } from "../../../ui-core/state/transcript-types.js";
-import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import {
   batchSummaryLine,
   batchToolStatus,
@@ -53,6 +53,7 @@ import { ToolOutputBranch } from "./tool-output-branch.js";
 import { parseFsReadSections } from "../../../tools/fs/read-sections.js";
 import { middleClipText, renderColumns } from "../../../ui-core/rendering/text-width.js";
 import { ToolStatusBall } from "./tool-status-ball.js";
+import { subagentCallRows, type SubagentCallRow, type SubagentCallTone } from "../../../ui-core/rendering/subagent-call-rows.js";
 import { useServices } from "../../../ui-core/react/providers.js";
 
 const MARKDOWN_PREVIEWS = new ObjectRenderCache<ToolItem, StyledLine[]>(24 * 1024 * 1024);
@@ -150,11 +151,11 @@ function BatchSubCard(props: {
   let footerHint: string | undefined;
   if (presented.hasBody) {
     if (expanded) {
-      footerHint = "expanded · Ctrl+O to collapse";
+      footerHint = "expanded · ctrl+O to collapse";
     } else if (presented.hiddenAboveCount > 0) {
-      footerHint = `+${presented.hiddenAboveCount} more · click for full · Ctrl+O to expand`;
+      footerHint = `+${presented.hiddenAboveCount} more · click for full · ctrl+O to expand`;
     } else {
-      footerHint = "click for full · Ctrl+O to expand";
+      footerHint = "click for full · ctrl+O to expand";
     }
   }
 
@@ -281,6 +282,45 @@ function ArgsPathRows(props: {
   );
 }
 
+const SUBAGENT_TONE: Readonly<Record<SubagentCallTone, keyof Theme>> = {
+  id: "inputBorder",
+  title: "toolOutput",
+  meta: "muted",
+  ok: "success",
+  active: "activity",
+  failed: "diffDel",
+};
+
+function SubagentRows(props: {
+  rows: readonly SubagentCallRow[];
+  theme: Theme;
+  contentWidth: number;
+}): ReactNode {
+  const { rows, theme, contentWidth } = props;
+  return (
+    <box style={{ flexDirection: "column", width: "100%", flexShrink: 0 }}>
+      {rows.map((row, index) => {
+        let budget = Math.max(0, contentWidth - renderColumns(`${row.label}: `));
+        const spans: ReactNode[] = [];
+        for (const [at, segment] of row.segments.entries()) {
+          if (budget <= 0) break;
+          const sep = at === 0 ? "" : " · ";
+          const text = middleClipText(segment.text, Math.max(1, budget - sep.length));
+          budget -= renderColumns(sep + text);
+          if (sep) spans.push(<span key={`s${at}`} style={{ fg: theme.muted }}>{sep}</span>);
+          spans.push(<span key={at} style={{ fg: colorHex(theme[SUBAGENT_TONE[segment.tone]]) }}>{text}</span>);
+        }
+        return (
+          <text key={index} selectable wrapMode="none" style={{ height: 1, width: "100%", flexShrink: 0 }}>
+            <span style={{ fg: theme.muted }}>{`${row.label}: `}</span>
+            {spans}
+          </text>
+        );
+      })}
+    </box>
+  );
+}
+
 export function ToolCard(props: {
   item: ToolItem;
   theme: Theme;
@@ -308,7 +348,7 @@ export function ToolCard(props: {
   const statusText = toolStatusText(statusLabel);
   const isFsRead = item.name === "fs.read";
   const isImageTool = item.name === "image.view" || item.name === "image.ocr";
-  const isPagerOnly = isFsRead || item.name === "image.view";
+  const isPathPagerOnly = isFsRead || item.name === "image.view";
   const fsReadArgs = useMemo(() => isFsRead ? presentFsReadArgs(item.argsDisplay) : undefined, [isFsRead, item.argsDisplay]);
   const imageArgs = useMemo(() => isImageTool ? presentImageArgs(item.argsDisplay) : undefined, [isImageTool, item.argsDisplay]);
   const [now, setNow] = useState(() => Date.now());
@@ -319,6 +359,11 @@ export function ToolCard(props: {
   }, [item.status]);
   const elapsedLabel = toolElapsedLabel(item, now);
   const tail = spool.tail(item.toolCallId);
+  const agentRows = useMemo(
+    () => item.status === "blocked" ? undefined : subagentCallRows(item.name, tail),
+    [item.status, item.name, tail],
+  );
+  const isPagerOnly = isPathPagerOnly || agentRows !== undefined;
   const fsReadSections = useMemo(() => fsReadArgs?.files ? parseFsReadSections(tail) : [], [fsReadArgs, tail]);
   const pathArgsRows = useMemo((): readonly ArgsPathRow[] | undefined => {
     if (fsReadArgs) {
@@ -413,7 +458,7 @@ export function ToolCard(props: {
   const hasOutputBranch = !isBatch && !isBatchLive && !isFileDiff &&
     (lines.length > 0 || Boolean(mdPreview?.length));
   const argumentStem = hasOutputBranch ? "\n│".repeat((boundedArgs?.split("\n").length ?? 1) - 1) : "";
-  const statusFg = theme[STATUS_COLOR[item.status]];
+  const statusFg = colorHex(theme[STATUS_COLOR[item.status]]);
   const highlight = statusFg;
   const statusBadgeBg =
     item.status === "ok"
@@ -497,19 +542,19 @@ export function ToolCard(props: {
   } else if (item.status !== "running" && hasBody) {
     if (expanded) {
       footerHint = isBatch
-        ? "sub-calls expanded · click batch or sub-tool for pager · Ctrl+O collapses"
-        : "expanded · Ctrl+O to collapse";
+        ? "sub-calls expanded · click batch or sub-tool for pager · ctrl+O collapses"
+        : "expanded · ctrl+O to collapse";
     } else if (isBatch) {
       footerHint =
-        "click batch = all output · click sub-tool = that call · Ctrl+O expands all";
+        "click batch = all output · click sub-tool = that call · ctrl+O expands all";
     } else {
-      footerHint = "click for full · Ctrl+O to expand";
+      footerHint = "click for full · ctrl+O to expand";
     }
   } else if (isBatchLive) {
     footerHint =
-      "live nested sub-tools · outputs appear as each call finishes · Ctrl+O expands further";
+      "live nested sub-tools · outputs appear as each call finishes · ctrl+O expands further";
   } else if (item.status === "running" && hasBody && !expanded) {
-    footerHint = "click for full · Ctrl+O to expand";
+    footerHint = "click for full · ctrl+O to expand";
   }
 
   const detailContent = !item.pending && detail
@@ -651,7 +696,9 @@ export function ToolCard(props: {
         ) : null}
       </box>
 
-      {pathArgsRows ? (
+      {agentRows ? (
+        <SubagentRows rows={agentRows} theme={theme} contentWidth={cardInnerWidth} />
+      ) : pathArgsRows ? (
         <ArgsPathRows rows={pathArgsRows} theme={theme} contentWidth={cardInnerWidth} />
       ) : argsDisplay && argsLabel ? (
         <box

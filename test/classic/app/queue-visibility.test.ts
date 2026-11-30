@@ -59,6 +59,22 @@ describe("classic queue visibility", () => {
     }
   });
 
+  it("confirms the toggle with a notice when the queue is empty", async () => {
+    const h = withQueue([], 80);
+    const latest = (): string | undefined => h.services.toast.getToasts().at(-1)?.message;
+    toggle(h);
+    await vi.waitFor(() => expect(latest()).toBe("Queue hidden · ctrl+Z to show"));
+    toggle(h);
+    await vi.waitFor(() => expect(latest()).toBe("Queue shown"));
+  });
+
+  it("relies on the queued strip instead of a notice when prompts are queued", () => {
+    const h = withQueue(["QUEUED_ALPHA"], 80);
+    toggle(h);
+    expect(h.wiring.queueVisibleValue).toBe(false);
+    expect(h.services.toast.getToasts().some((item) => item.message.startsWith("Queue"))).toBe(false);
+  });
+
   it("does not toggle while editing the context limit", () => {
     const h = withQueue(["queued"]);
     h.wiring.startContextLimitEditing();
@@ -119,20 +135,22 @@ describe("classic queue visibility", () => {
     try {
       await vi.waitFor(() => expect(ui.lastFrame()).toContain("QUEUED_BETA"));
       const visibleRows = h.wiring.feedViewportRows;
-      const taskQueueRow = (): string => ui.lastFrame()!.split("\n").find((row) => row.includes("Ctrl+Z") && /cntrl\+H|\^H/.test(row))!;
-      expect(taskQueueRow()).toMatch(/(?:cntrl\+H|\^H).*2(?: queued|q).*Ctrl\+Z/);
+      const statusRow = (): string => ui.lastFrame()!.split("\n").at(-1)!;
+      expect(statusRow()).toContain("ctrl+H:tasks");
+      expect(statusRow()).not.toContain("queued");
+      expect(ui.lastFrame()).toMatch(/2 queued · ctrl\+Z:hide/);
       toggle(h);
       await vi.waitFor(() => expect(ui.lastFrame()).not.toContain("QUEUED_ALPHA"));
       expect(ui.lastFrame()).not.toContain("QUEUED_BETA");
-      expect(taskQueueRow()).toMatch(/(?:cntrl\+H|\^H).*2(?: queued|q).*hidden.*Ctrl\+Z/);
-      await vi.waitFor(() => expect(h.wiring.feedViewportRows).toBe(visibleRows + 3));
+      expect(ui.lastFrame()).toMatch(/2 queued \(hidden\)( · ctrl\+Z:show)?/);
+      await vi.waitFor(() => expect(h.wiring.feedViewportRows).toBe(visibleRows + 2));
       expect(h.services.session.getState().queued).toEqual(["QUEUED_ALPHA", "QUEUED_BETA"]);
       toggle(h);
       await vi.waitFor(() => expect(ui.lastFrame()).toContain("QUEUED_BETA"));
-      expect(taskQueueRow()).not.toContain("hidden");
+      expect(ui.lastFrame()).not.toContain("(hidden)");
       h.wiring.togglePlan();
       await vi.waitFor(() => expect(ui.lastFrame()).toContain("Keep working"));
-      expect(taskQueueRow()).toMatch(/(?:cntrl\+H|\^H).*2(?: queued|q).*Ctrl\+Z/);
+      expect(statusRow()).toContain("ctrl+H:tasks");
     } finally {
       ui.unmount();
       ui.cleanup();
@@ -152,7 +170,7 @@ describe("classic queue visibility", () => {
     const h = withQueue([]);
     expect(h.services.router.resolve("alt+q", "composer")).toBeUndefined();
     expect(h.services.router.resolve("ctrl+z", "composer")).toBeUndefined();
-    expect(formatShortcutsReference()).toMatch(/Classic[^\n]*Ctrl\+Z[^\n]*queued/i);
+    expect(formatShortcutsReference()).toMatch(/Classic[^\n]*ctrl\+Z[^\n]*queued/i);
   });
 });
 
@@ -174,10 +192,10 @@ it("keeps queued submission and automatic draining active while hidden during a 
   }));
   try {
     await vi.waitFor(() => expect(ui.lastFrame()).toContain("QUEUED_DURING_RUNNING"));
-    expect(ui.lastFrame()).toMatch(/cntrl\+H to expand · 1 queued . Ctrl\+Z to hide/);
+    expect(ui.lastFrame()).toMatch(/1 queued · ctrl\+Z:hide/);
     toggle(h);
     await vi.waitFor(() => expect(ui.lastFrame()).not.toContain("QUEUED_DURING_RUNNING"));
-    expect(ui.lastFrame()).toMatch(/cntrl\+H to expand · 1 queued \(hidden\) . Ctrl\+Z to show/);
+    expect(ui.lastFrame()).toMatch(/1 queued \(hidden\) · ctrl\+Z:show/);
     expect(h.services.session.getState().queued).toEqual(["QUEUED_DURING_RUNNING"]);
     expect(h.services.session.getState().running).toBe(true);
     finish?.();
@@ -186,7 +204,7 @@ it("keeps queued submission and automatic draining active while hidden during a 
       expect(h.services.session.getState().running).toBe(false);
       expect(h.services.session.getState().queued).toHaveLength(0);
     });
-    await vi.waitFor(() => expect(ui.lastFrame()).toContain("Queue hidden . Ctrl+Z to show"));
+    await vi.waitFor(() => expect(ui.lastFrame()).not.toContain("queued (hidden)"));
     expect(h.wiring.getSnapshot().queueVisible).toBe(false);
   } finally {
     finish?.();

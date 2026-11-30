@@ -25,13 +25,13 @@ async function editEntry(services: Services, id?: string): Promise<void> {
   if (id && !previous) throw new Error("Credential no longer exists.");
   const title = previous?.title ?? await services.overlay.openTextEditor({
     title: "Credential title",
-    prompt: "Enter a short, nonsecret title. Ctrl+S continues; Esc cancels.",
+    prompt: "Enter a short, nonsecret title. ctrl+S continues; Esc cancels.",
     submitLabel: "continue",
   });
   if (title === undefined) return;
   const content = await services.overlay.openTextEditor({
     title: `Credential · ${title.trim()}`,
-    prompt: "Freeform private text: login details, SSH keys, notes. Ctrl+S saves locally; Esc cancels.",
+    prompt: "Freeform private text: login details, SSH keys, notes. ctrl+S saves locally; Esc cancels.",
     initialValue: previous?.content,
     placeholder: "username, password, host, SSH key, or any multiline text",
     preserveTabs: true,

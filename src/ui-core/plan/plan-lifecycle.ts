@@ -1,5 +1,4 @@
 
-import { setDefaultMode } from "../../store/config.js";
 import { buildPlanRevisionPrompt } from "../../agent/plan-decision.js";
 import { estimateMessagesTokens } from "../../agent/context-manager.js";
 import {
@@ -76,7 +75,6 @@ export function consumePlanSuggestionInput(
   services.session.notice("info", "revising plan from your feedback…");
   if (services.session.getState().mode !== "plan") {
     services.session.setMode("plan");
-    setDefaultMode("plan");
   }
   return {
     modelPrompt: buildPlanRevisionPrompt(feedback, {
@@ -170,7 +168,6 @@ export async function implementPlan(services: AppServices): Promise<void> {
   await compactResearchForImplement(services);
 
   services.session.setMode("agent");
-  setDefaultMode("agent");
   await services.plan.approve();
   services.session.setPlanApproved(true);
   services.session.notice(
@@ -200,7 +197,6 @@ export function beginPlanSuggestion(services: AppServices): void {
   dismissPlanConfirmIfOpen(services, "suggest");
   if (services.session.getState().mode !== "plan") {
     services.session.setMode("plan");
-    setDefaultMode("plan");
   }
   services.session.notice(
     "info",

@@ -29,7 +29,7 @@ describe("tool status ball", () => {
     const colors = [0, 1, 2, 3].map((step) => ball("running", step * TOOL_BALL_INTERVAL_MS));
     expect(colors).toEqual([
       "\x1b[38;2;240;82;78m●\x1b[39m",
-      "\x1b[38;2;64;204;123m●\x1b[39m",
+      "\x1b[38;2;95;215;95m●\x1b[39m",
       "\x1b[38;2;250;204;21m●\x1b[39m",
       "\x1b[38;2;240;82;78m●\x1b[39m",
     ]);
@@ -50,7 +50,7 @@ describe("tool status ball", () => {
   });
 
   it("holds a static colour once the tool completes", () => {
-    expect(ball("ok", 0)).toBe("\x1b[38;2;74;222;128m●\x1b[39m");
+    expect(ball("ok", 0)).toBe("\x1b[38;2;95;215;95m●\x1b[39m");
     expect(ball("failed", 0)).toBe("\x1b[38;2;248;113;113m●\x1b[39m");
     expect(ball("blocked", 0)).toBe("\x1b[38;2;248;113;113m●\x1b[39m");
     for (const status of DONE) expect(ball(status, 10_000)).toBe(ball(status, 0));

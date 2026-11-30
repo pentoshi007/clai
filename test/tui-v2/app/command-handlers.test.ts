@@ -270,7 +270,7 @@ describe("command handlers (V2-072..075)", () => {
     await services.commands.dispatch({ name: "view-plan", args: "" });
     await waitUntil(() => services.overlay.getState().kind === "pager");
     expect(services.session.getState().mode).toBe("ask");
-    expect(getConfig().defaultMode).toBe("ask");
+    expect(getConfig()).not.toHaveProperty("defaultMode");
     const state = services.overlay.getState();
     expect(state.kind).toBe("pager");
     if (state.kind === "pager") {

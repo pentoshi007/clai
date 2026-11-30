@@ -51,8 +51,8 @@ describe("confirm rows", () => {
     expect(frame.title).toBe("⚠ Install engine");
     expect(frame.title).not.toContain("Step limit");
     expect(rows.join("\n")).toContain("y approve");
-    expect(rows.join("\n")).toContain("ctrl+o view full");
-    expect(frame.hints).toEqual(["y/n/ctrl+o", "esc deny"]);
+    expect(rows.join("\n")).toContain("ctrl+O view full");
+    expect(frame.hints).toEqual(["y/n/ctrl+O", "esc deny"]);
   });
 
   it("renders reset with a single confirm key", () => {
@@ -83,7 +83,7 @@ describe("confirm rows", () => {
       expect(rendered.rows).toHaveLength(height);
       const text = rendered.rows.join("\n");
       expect(text).toContain("Reason:");
-      expect(text).toContain("ctrl+o");
+      expect(text).toContain("ctrl+O");
       expect(text).toMatch(/y approve|y\/n/);
       expect(text).toMatch(/n deny|esc deny|y\/n/);
       expect(confirmRowsWanted(request, columns)).toBeLessThanOrEqual(13);
@@ -169,8 +169,8 @@ describe("operation review keys", () => {
     const rendered = render(request);
 
     expect(rendered.rows.join("\n")).toContain("v preview");
-    expect(rendered.rows.join("\n")).toContain("ctrl+o view operation");
-    expect(rendered.frame.hints).toEqual(["y/n/v/ctrl+o", "esc deny"]);
+    expect(rendered.rows.join("\n")).toContain("ctrl+O view operation");
+    expect(rendered.frame.hints).toEqual(["y/n/v/ctrl+O", "esc deny"]);
     expect(confirmKey({ request, chord: "v" }).effects).toEqual([{ kind: "view-file" }]);
     expect(confirmKey({ request, chord: "ctrl+o" }).effects).toEqual([
       { kind: "view-operation" },

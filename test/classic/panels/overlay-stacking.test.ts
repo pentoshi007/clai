@@ -79,12 +79,13 @@ describe("pager over jobs", () => {
 
   it("keeps the pager state per open, not across opens", () => {
     const harness = createHarness();
-    harness.overlay.openPager("one", "a\nb\nc\nd\ne\nf\ng\nh");
+    harness.overlay.openPager("one", Array.from({ length: 80 }, (_, index) => `line ${index}`).join("\n"));
     harness.press("j");
     harness.press("j");
-    expect(harness.panels.getSnapshot().pager.caret).toBe(2);
+    expect(harness.panels.getSnapshot().pager.top).toBe(2);
     harness.overlay.close();
     harness.overlay.openPager("two", "x\ny");
+    expect(harness.panels.getSnapshot().pager.top).toBe(0);
     expect(harness.panels.getSnapshot().pager.caret).toBe(0);
     expect(harness.panels.getSnapshot().pagerBody).toBe("x\ny");
   });
@@ -107,7 +108,7 @@ describe("single blocking overlay", () => {
     });
     harness.press("v");
     expect(harness.press("j")).toBe(true);
-    expect(harness.panels.getSnapshot().pager.caret).toBe(1);
+    expect(harness.overlay.getState().kind).toBe("pager");
   });
 });
 
@@ -134,7 +135,7 @@ describe("pager over operation review", () => {
     expect(harness.focus.activeContext()).toBe("pager");
     harness.press("j");
     harness.press("j");
-    expect(harness.panels.getSnapshot().pager.caret).toBe(2);
+    expect(harness.panels.getSnapshot().pager.top).toBe(2);
     expect(resolved).toBeUndefined();
 
     harness.press("q");

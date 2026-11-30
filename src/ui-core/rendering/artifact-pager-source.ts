@@ -1,5 +1,6 @@
 import { open, stat } from "node:fs/promises";
 import type { PagerBodyRegions, PagerCommandTone } from "./pager-regions.js";
+import type { SubagentFeed } from "./subagent-feed.js";
 
 export const DEFAULT_ARTIFACT_PAGE_BYTES = 64 * 1024;
 export const MAX_FULL_ARTIFACT_EXPORT_BYTES = 16 * 1024 * 1024;
@@ -33,6 +34,19 @@ export interface ArtifactPagerSource {
   commandTone?(): PagerCommandTone;
   commandText?(): string | undefined;
   regions?(): PagerBodyRegions | undefined;
+  subagentFeed?(body: string): SubagentFeed | undefined;
+  readonly contextLimit?: PagerContextLimit | undefined;
+}
+
+export interface PagerContextUsage {
+  readonly tokens: number;
+  readonly limit: number;
+  readonly custom: boolean;
+}
+
+export interface PagerContextLimit {
+  usage(): PagerContextUsage | undefined;
+  set(limit: number | undefined): void;
 }
 
 export interface ArtifactByteView {

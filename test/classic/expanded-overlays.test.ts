@@ -34,7 +34,7 @@ describe("Classic expanded overlays", () => {
       const frame = ui.lastFrame()!;
       expect(frame.split("\n").length).toBeLessThanOrEqual(rows);
       for (const line of frame.split("\n")) expect(renderColumns(line)).toBeLessThanOrEqual(columns);
-      expect(frame).toContain("ctrl+o");
+      expect(frame).toContain("ctrl+O");
       expect(frame).toMatch(/y approve|y\/n/);
       expect(frame).toMatch(/n deny|y\/n/);
       expect(frame).toContain("❯");
@@ -66,13 +66,13 @@ describe("Classic expanded overlays", () => {
     try {
       const frame = ui.lastFrame() ?? "";
       if (columns >= 24) expect(frame).toContain("Orchestration");
-      expect(frame).not.toContain("ctrl+c twice");
+      expect(frame).not.toContain("ctrl+C twice");
       expect(services.session.subagents.enabled).toBe(false);
       for (const line of frame.split("\n")) expect(renderColumns(line)).toBeLessThanOrEqual(columns);
       const size = overlaySize(columns, rows);
       if (columns >= 24) {
         const top = frame.split("\n").findIndex((line) => line.includes("Orchestration"));
-        expect(top).toBe(size.marginY);
+        expect(top).toBe(size.marginTop);
         expect(frame.split("\n").filter((line) => line.includes("│")).length).toBe(size.height - 2);
       }
       services.overlay.selectPicker("on");

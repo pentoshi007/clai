@@ -15,7 +15,7 @@ function badge(item: NoticeItem): { label: string; fg: string; bg: string } {
   if (item.tone === "goal") return { label: " GOAL ", fg: "#FFFFFF", bg: item.level === "info" ? "#7C3AED" : item.level === "warn" ? "#D97706" : "#B91C1C" };
   if (item.level === "warn") return { label: " WARN ", fg: "#FFFFFF", bg: "#D97706" };
   if (item.level === "error") return { label: " ERR  ", fg: "#FFFFFF", bg: "#B91C1C" };
-  return { label: " INFO ", fg: "#FFFFFF", bg: "#334155" };
+  return { label: " INFO ", fg: "#FFFFFF", bg: "#3F3F46" };
 }
 
 function bodyColor(item: NoticeItem, theme: Theme): string {

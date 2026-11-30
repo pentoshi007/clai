@@ -71,7 +71,7 @@ export function resolveThinkingPresentation(input: {
   const thought = input.elapsed ? `Thought for ${input.elapsed}` : "Thought";
   if (!input.expanded) {
     return {
-      heading: `✦ ${thought} · ${tokens} · click or Ctrl+T to view`,
+      heading: `✦ ${thought} · ${tokens} · click or ctrl+T to view`,
       borderTitle: undefined,
       layout: "line",
       showBody: false,

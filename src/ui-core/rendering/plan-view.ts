@@ -332,7 +332,7 @@ export function formatPlanPagerDocument(plan: SessionPlan): string {
     lines.push(`Plan status: **${STATUS_LABEL[plan.status]}**.`);
   }
   lines.push("");
-  lines.push("`q`/`Esc` close · `↑↓` scroll · `^r` search");
+  lines.push("`q`/`Esc` close · `↑↓` scroll · `ctrl+R` search");
 
   return lines.join("\n");
 }

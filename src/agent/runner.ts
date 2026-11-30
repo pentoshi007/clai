@@ -45,6 +45,7 @@ import {
 import { ResponderClaimLedger } from "./turn/responder-claims.js";
 import { buildSystemSections } from "./turn/system-sections.js";
 import { orchestrationContext } from "./subagents/tools.js";
+import { resolveSubagentStrategy } from "./subagents/strategy.js";
 import { createToolRouting, shouldUseCompactSystemPrompt } from "./turn/tool-routing.js";
 import { runSingleTool } from "./turn/tool-execution/single-tool.js";
 import { runTurnRounds } from "./turn/loop/run-rounds.js";
@@ -475,7 +476,11 @@ export async function runAgentTurn(
         getRunningJobs: () => jobManager.getRunningJobs(session.sessionId),
         getRecentJobs: () => jobManager.getRecentJobs(12, session.sessionId),
       });
-    systemSections.push(orchestrationContext(session.subagents?.enabled ?? false));
+    const orchestrating = session.subagents?.enabled ?? false;
+    systemSections.push(orchestrationContext(
+      orchestrating,
+      orchestrating ? resolveSubagentStrategy({ provider: initialProvider, model: initialModel }, config) : undefined,
+    ));
     if (reaContext) systemSections.push(reaContext);
     const composeCurrentSystemPrompt = (native: boolean): string =>
       buildStableSystemContent(native);
@@ -627,7 +632,7 @@ export async function runAgentTurn(
       changeEpoch: () => loopGuard.changeEpoch,
     });
 
-    const promptMutex = createPromptMutex();
+    const promptMutex = (session.promptMutex ??= createPromptMutex());
 
     const mcpAgentToolPorts = buildMcpAgentToolPorts({
       askMode: agentMode === "ask",

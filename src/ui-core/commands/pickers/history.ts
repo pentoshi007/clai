@@ -54,7 +54,8 @@ export async function handleHistory(services: AppServices, invocation?: CommandI
   const otherSessions = sessions.filter((session) => session.id !== currentId);
   const historyIds = new Set(sessions.map((session) => session.id));
   const runtimeOnly = runtimes.filter(
-    (runtime) => runtime.sessionId !== currentId && !historyIds.has(runtime.sessionId),
+    (runtime) => runtime.sessionId !== currentId && !historyIds.has(runtime.sessionId) &&
+      !(runtime.empty && !runtime.attached),
   );
   const liveVisualCount = conversationItemCount(services.transcript.getState());
   const options: PickerOption[] = [
@@ -157,7 +158,7 @@ export async function handleHistory(services: AppServices, invocation?: CommandI
       twoLine: true,
       historyStyle: true,
       searchDescription: true,
-      rowAction: { chord: "ctrl+x", hint: "^x:delete" },
+      rowAction: { chord: "ctrl+x", hint: "ctrl+X:delete" },
       options,
     },
     (value) => {

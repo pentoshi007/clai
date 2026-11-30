@@ -8,7 +8,7 @@ import {
 } from "@opentui/core";
 import { sanitizeDisplayText } from "../../../ui-core/rendering/sanitize-display.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
-import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import {
   chordFromKeyEvent,
   consumeCancellationKeyRepeat,
@@ -181,7 +181,7 @@ export function SecretModal(props: SecretModalProps): ReactNode {
       <box style={{ flexDirection: "row", width: "100%" }}>
         <text
           style={{
-            fg: theme.background,
+            fg: colorHex(theme.background),
             bg: ACCENT,
             attributes: TextAttributes.BOLD,
           }}
@@ -216,7 +216,7 @@ export function SecretModal(props: SecretModalProps): ReactNode {
       <box style={{ flexDirection: "row", width: "100%" }}>
         <text style={{ fg: theme.cyan, attributes: TextAttributes.BOLD }}>› </text>
         <text style={{ fg: theme.cyan }}>
-          {`enter submit${request.review ? "  ·  ctrl+o view operation" : ""}  ·  esc cancel  ·  ctrl+c cancel (again to quit)`}
+          {`enter submit${request.review ? "  ·  ctrl+O view operation" : ""}  ·  esc cancel  ·  ctrl+C cancel (again to quit)`}
         </text>
       </box>
     </box>

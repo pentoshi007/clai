@@ -26,6 +26,10 @@ export function runtimeSessionActive(state: SessionState): boolean {
   );
 }
 
+export function runtimeSessionEmpty(state: SessionState, messages: number): boolean {
+  return messages === 0 && !state.title && !runtimeSessionBusy(state);
+}
+
 export function bindRuntimeChildBridge(
   bridge: RuntimeChildBridge,
   services: AppServices,
@@ -41,6 +45,7 @@ export function bindRuntimeChildBridge(
       cwd: safeCwd(),
       busy: runtimeSessionBusy(state),
       active: runtimeSessionActive(state),
+      empty: runtimeSessionEmpty(state, services.session.messages.length),
       ...(state.title ? { title: state.title } : {}),
     });
   };

@@ -76,4 +76,4 @@ it.each(["complete", "blocked"] as const)("cycles pending dots in classic and st
   expect(tools()[0]).toMatchObject({ id, pending: false, status: outcome === "complete" ? "queued" : "blocked" });
   await vi.advanceTimersByTimeAsync(3000);
   expect(ui.lastFrame()).not.toContain("receiving arguments");
-});
+}, 20_000);

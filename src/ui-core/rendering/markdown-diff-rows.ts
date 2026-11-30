@@ -1,6 +1,6 @@
 import type { ChalkInstance } from "chalk";
 import { nearestAnsi16, nearestAnsi256 } from "./ansi-palette.js";
-import { expandTabs, parseModalDiffLine, sliceSpans, syntaxColor, type ParsedDiffLine } from "./file-diff-view.js";
+import { diffHeaderColor, diffHeaderSegments, expandTabs, parseModalDiffLine, sliceSpans, syntaxColor, type ParsedDiffLine } from "./file-diff-view.js";
 import { wrapPagerLine } from "./pager-chrome.js";
 import { emptyCarry, highlightLineForPath, type HighlightCarry, type SyntaxSpan } from "./syntax-highlight.js";
 import { renderColumns } from "./text-width.js";
@@ -45,7 +45,14 @@ function toneColors(parsed: ParsedDiffLine, theme: Theme): { rail: string; mark:
 }
 
 function paintCode(paint: ChalkInstance, theme: Theme, parsed: ParsedDiffLine, chunk: string, spans: readonly SyntaxSpan[] | undefined): string {
-  if (parsed.tone === "header") return foreground(paint, theme.muted)(chunk);
+  if (parsed.tone === "header") {
+    return diffHeaderSegments(chunk)
+      .map((piece) => {
+        const color = foreground(piece.role === "muted" ? paint : paint.bold, diffHeaderColor(piece.role, theme));
+        return color(piece.text);
+      })
+      .join("");
+  }
   if (!spans?.length) return foreground(paint, theme.foreground)(chunk);
   let out = "";
   for (const span of spans) out += foreground(paint, syntaxColor(span.kind, theme))(span.text);
@@ -68,22 +75,20 @@ export function diffMarkdownRows(
   }
   const header = parsed.tone === "header";
   const code = expandTabs(parsed.code, TAB_WIDTH);
-  const lead = parsed.gutter.length + 3 + (header ? 0 : 2);
+  const lead = parsed.gutter.length + 3;
   const chunks = wrapPagerLine(code, Math.max(1, width - lead), { preserveWhitespace: true });
   const path = !header && paint.level > 0 && state.highlighted < HIGHLIGHT_LINE_LIMIT ? state.path : undefined;
   const spans = path ? highlightLineForPath(code, path, state.carry) : undefined;
   if (spans) state.highlighted += 1;
   const colors = toneColors(parsed, theme);
   const wash = paint.level >= 2 ? colors.wash : undefined;
-  const mark = parsed.tone === "add" ? "+" : parsed.tone === "del" ? "-" : " ";
   const blank = " ".repeat(parsed.gutter.length);
   const rows: string[] = [];
   let offset = 0;
   chunks.forEach((chunk, part) => {
     const gutter = part === 0 ? parsed.gutter : blank;
-    const rowMark = part === 0 ? mark : " ";
-    const rule = `${foreground(paint, theme.diffGutter)(`${gutter} `)}${foreground(paint, colors.rail)("│ ")}`;
-    const marked = header ? rule : `${rule}${rowMark === " " ? "  " : foreground(paint.bold, colors.mark)(`${rowMark} `)}`;
+    const rule = `${foreground(paint, colors.rail)(`${gutter} `)}${foreground(paint, colors.rail)("│ ")}`;
+    const marked = rule;
     const slice = spans ? sliceSpans(spans, offset, offset + chunk.length) : undefined;
     const row = `${marked}${paintCode(paint, theme, parsed, chunk, slice)}`;
     offset += chunk.length;
@@ -91,7 +96,7 @@ export function diffMarkdownRows(
       rows.push(row);
       return;
     }
-    const used = renderColumns(`${gutter} │ ${header ? "" : "  "}${chunk}`);
+    const used = renderColumns(`${gutter} │ ${chunk}`);
     rows.push(background(paint, wash)(`${row}${" ".repeat(Math.max(0, width - used))}`));
   });
   return rows;

@@ -1,4 +1,15 @@
+import { effectiveThinkingEffort } from "../../llm/capabilities.js";
 import { permissionModeLabel } from "../../safety/permission-mode.js";
+import type { ProviderId, ReasoningPreference } from "../../types.js";
+
+export function composerEffortLabel(
+  provider: ProviderId,
+  model: string,
+  thinking: ReasoningPreference | undefined,
+): string | undefined {
+  if (thinking?.enabled && thinking.ultra === true) return "ultra";
+  return effectiveThinkingEffort(provider, model, thinking);
+}
 
 export function formatComposerMeta(
   provider: string | undefined,

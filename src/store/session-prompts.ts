@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, open, rename, rm, stat, truncate } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, open, readFile, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getHistoryDir } from "./paths.js";
@@ -11,6 +11,8 @@ import { formatPromptSection } from "./session-prompts-format.js";
 
 const INDEX_BYTES = 16;
 const MAX_METADATA_BYTES = 8192;
+const JOURNAL_FILES = ["prompts.md", "metadata.jsonl", "offsets.bin"] as const;
+const INHERITED_FILE = "inherited";
 export const MAX_NAMING_PROMPTS = 16;
 export const MAX_NAMING_PROMPT_CHARS = 400;
 
@@ -94,6 +96,7 @@ export class SessionPromptStore {
   private readonly root: string;
   private readonly metadataPath: string;
   private readonly indexPath: string;
+  private readonly inheritedPath: string;
   private pending: Promise<void> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
   private revisionValue = 0;
@@ -103,6 +106,7 @@ export class SessionPromptStore {
     this.path = join(this.root, "prompts.md");
     this.metadataPath = join(this.root, "metadata.jsonl");
     this.indexPath = join(this.root, "offsets.bin");
+    this.inheritedPath = join(this.root, INHERITED_FILE);
   }
 
   get revision(): number {
@@ -141,15 +145,15 @@ export class SessionPromptStore {
       let staged: string | undefined;
       try {
         for (const path of new Set(locks)) releases.push(await acquireStorageWriteLock(path, "prompt journal"));
-        if (await source.count() === 0) return;
+        const inherited = await source.count();
+        if (inherited === 0) return;
         if (await this.count() > 0) throw new Error("destination prompt journal is not empty");
         await mkdir(dirname(this.root), { recursive: true, mode: 0o700 });
         staged = await mkdtemp(join(dirname(this.root), ".prompts-"));
-        for (const file of ["prompts.md", "metadata.jsonl", "offsets.bin"]) {
-          await copyFile(join(source.root, file), join(staged, file));
-        }
+        for (const file of JOURNAL_FILES) await copyFile(join(source.root, file), join(staged, file));
+        await writeFile(join(staged, INHERITED_FILE), `${inherited}\n`, { mode: 0o600 });
         await fixOwner(staged);
-        for (const file of ["prompts.md", "metadata.jsonl", "offsets.bin"]) await fixOwner(join(staged, file));
+        for (const file of [...JOURNAL_FILES, INHERITED_FILE]) await fixOwner(join(staged, file));
         await rename(staged, this.root);
         staged = undefined;
       } finally {
@@ -192,7 +196,9 @@ export class SessionPromptStore {
 
   async namingWindow(): Promise<NamingPromptWindow> {
     await this.idle();
-    const count = await this.count();
+    const total = await this.count();
+    const offset = Math.min(total, await this.inheritedCount());
+    const count = total - offset;
     if (!count) return { count: 0, prompts: [] };
     const recentStart = Math.max(1, count - 7);
     const positions = new Set<number>();
@@ -205,12 +211,22 @@ export class SessionPromptStore {
       const metadata = await open(this.metadataPath, "r");
       try {
         const prompts = await Promise.all([...positions].sort((a, b) => a - b).map(async (number) => {
-          const { entry } = await readEntry(index, metadata, number);
+          const { entry } = await readEntry(index, metadata, offset + number);
           return { number, preview: entry.preview };
         }));
         return { count, prompts };
       } finally { await metadata.close(); }
     } finally { await index.close(); }
+  }
+
+  private async inheritedCount(): Promise<number> {
+    try {
+      const value = Number.parseInt(await readFile(this.inheritedPath, "utf8"), 10);
+      return Number.isSafeInteger(value) && value > 0 ? value : 0;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+      throw error;
+    }
   }
 
   private enqueue(operation: () => Promise<void>): Promise<void> {

@@ -78,7 +78,8 @@ const composerLines = (): string[] =>
     .captureCharFrame()
     .split("\n")
     .filter((line) => line.includes("┃"))
-    .map((line) => line.replace(/[┃❯]/g, "").trim())
+    // Drop the frame, the prompt mark and the mode badge that leads the first row.
+    .map((line) => line.replace(/[┃❯]/g, "").replace(/▐[A-Z]+/, "").trim())
     .filter((line) => line.length > 0);
 
 function composerEditor(): TextareaRenderable {
@@ -158,7 +159,7 @@ try {
   const pasteFrame = setup.captureCharFrame().split("\n");
   const badgeRow = pasteFrame.findIndex((line) => /\d+ lines pasted/.test(line));
   assert.ok(badgeRow >= 0 && pasteFrame[badgeRow]?.includes("┃"), "the paste count belongs inside the composer");
-  assert.match(pasteFrame[badgeRow]!, /\[\d+ lines pasted #\d+ · Ctrl\+E\]/, "the expansion hint is inside the pasted-text brackets before hovering");
+  assert.match(pasteFrame[badgeRow]!, /\[\d+ lines pasted #\d+ · ctrl\+E\]/, "the expansion hint is inside the pasted-text brackets before hovering");
   await settle(() => setup.mockMouse.moveTo(pasteFrame[badgeRow]!.indexOf("[") + 2, badgeRow));
   const hoverFrame = setup.captureCharFrame().split("\n");
   const hint = hoverFrame.find((line) => line.includes("double-click to expand"));
@@ -200,7 +201,7 @@ try {
   await deliver(`\u001b[200~${secondBlock}\u001b[201~`);
   await settle(() => editor.insertText(after));
   const collapsed = editor.plainText;
-  const tokens = collapsed.match(/\[\d+ lines pasted #\d+ · Ctrl\+E\]/g)!;
+  const tokens = collapsed.match(/\[\d+ lines pasted #\d+ · ctrl\+E\]/g)!;
   await deliver("\u0005");
   assert.equal(editor.plainText, `${before}${tokens[0]} between ${secondBlock}${after}`, "Ctrl+E expands only the nearest block");
   await settle(() => editor.insertText("!"));

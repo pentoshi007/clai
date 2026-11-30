@@ -78,7 +78,7 @@ describe("/history row delete", () => {
     if (overlay.kind !== "picker") return;
     expect(overlay.request.rowAction).toEqual({
       chord: "ctrl+x",
-      hint: "^x:delete",
+      hint: "ctrl+X:delete",
     });
   });
 

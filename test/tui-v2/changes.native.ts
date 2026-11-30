@@ -119,17 +119,17 @@ for (const width of [120, 60]) {
     await settle(() => setup.mockInput.pressEnter());
     await waitFor("+1 -1 /repo/src/answer.ts");
     await settle(() => setup.mockInput.pressKey("\x1b[F"));
-    const frame = await waitFor("7 + const answer = 42;");
+    const frame = await waitFor("7 const answer = 42;");
     assert.ok(frame.includes("edit · /repo/src/answer.ts"), frame);
-    assert.ok(frame.includes("7 - const v6 = 6;"), frame);
+    assert.ok(frame.includes("7 const v6 = 6;"), frame);
     assert.ok(frame.includes("create · /repo/tools/run.py"), frame);
-    assert.ok(frame.includes("1 + def run():"), frame);
+    assert.ok(frame.includes("1 def run():"), frame);
     assert.ok(!frame.includes("diff not kept"), frame);
-    const added = spanOn("+ const answer = 42;", "const");
+    const added = spanOn("const answer = 42;", "const");
     assert.deepEqual(added.fg.toInts(), RGBA.fromHex(syntaxColor("keyword", theme)).toInts());
     assert.deepEqual(added.bg.toInts(), RGBA.fromHex(theme.diffAddBg).toInts());
-    assert.deepEqual(spanOn("- const v6 = 6;", "const").bg.toInts(), RGBA.fromHex(theme.diffDelBg).toInts());
-    assert.deepEqual(spanOn("+ def run():", "def").fg.toInts(), RGBA.fromHex(syntaxColor("keyword", theme)).toInts());
+    assert.deepEqual(spanOn("const v6 = 6;", "const").bg.toInts(), RGBA.fromHex(theme.diffDelBg).toInts());
+    assert.deepEqual(spanOn("def run():", "def").fg.toInts(), RGBA.fromHex(syntaxColor("keyword", theme)).toInts());
     assert.ok(spans().some((span) => span.text.includes("+1") && span.fg.toInts().join() === RGBA.fromHex(theme.success).toInts().join()));
   } finally {
     await act(async () => { services.dispose(); setup.renderer.destroy(); });
@@ -169,7 +169,7 @@ for (const width of [120, 60]) {
     const pager = services.overlay.getState();
     assert.equal(pager.kind === "pager" && pager.source?.layout, "continuous");
     await settle(() => setup.mockInput.pressKey("\x1b[F"));
-    const bottom = await waitFor("60 + export const FILE_99_LINE_59 = 59;");
+    const bottom = await waitFor("60 export const FILE_99_LINE_59 = 59;");
     assert.ok(!/page \d+\/\d+/.test(bottom), bottom);
   } finally {
     await act(async () => { services.dispose(); setup.renderer.destroy(); });

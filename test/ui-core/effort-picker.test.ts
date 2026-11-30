@@ -60,7 +60,7 @@ function openEffortPicker(
   services: AppServices,
   provider: string,
   model: string,
-): { title: string; options: readonly PickerOption[] } {
+): { title: string; options: readonly PickerOption[]; ultra: PickerOption | undefined } {
   services.session.setProvider?.(provider as never);
   services.session.setModel?.(model);
   let captured: { title: string; options: readonly PickerOption[] } | undefined;
@@ -75,7 +75,9 @@ function openEffortPicker(
   handleReasoning(services, { name: "effort", args: "" });
   openPicker.mockRestore();
   if (!captured) throw new Error("picker was not opened");
-  return captured;
+  const options = captured.options;
+  const ultra = options.at(-1)?.value === "ultra" ? options.at(-1) : undefined;
+  return { title: captured.title, options: ultra ? options.slice(0, -1) : options, ultra };
 }
 
 describe("/effort offers only what the route accepts", () => {
@@ -240,4 +242,64 @@ it("routes /efforts to the same picker and handler as /effort", () => {
   const registry = buildDefaultCommandRegistry();
   expect(registry.parse("/efforts")).toEqual(registry.parse("/effort"));
   expect(registry.parse("/efforts max")).toEqual(registry.parse("/effort max"));
+});
+
+describe("/effort ultra", () => {
+  it("is offered after the route's own efforts with a cost note", () => {
+    const services = makeServices();
+    const picker = openEffortPicker(services, "tokenrouter", "moonshotai/kimi-k3");
+    expect(picker.ultra).toMatchObject({ value: "ultra", label: "ultra" });
+    expect(picker.ultra?.description).toMatch(/highest effort.*orchestration.*costs more/);
+  });
+
+  it("is not offered when the route has no adjustable effort", () => {
+    const services = makeServices();
+    expect(openEffortPicker(services, "river", "deepseek-ai/DeepSeek-V4.1-Flash").options.some((option) => option.value === "ultra")).toBe(false);
+  });
+
+  it("requests the highest effort, turns orchestration on and restores it when left", () => {
+    const services = makeServices();
+    const notices = vi.spyOn(services.session, "notice");
+    services.session.setProvider?.("ollama" as never);
+    services.session.setModel?.("llama3.1:8b");
+    expect(services.session.subagents.enabled).toBe(false);
+    handleReasoning(services, { name: "effort", args: "ultra" });
+    expect(getConfig().thinking).toMatchObject({ enabled: true, effort: "max", ultra: true });
+    expect(services.session.subagents.enabled).toBe(true);
+    expect(notices.mock.calls.map(([, text]) => text).join("\n")).toMatch(/ultra · highest that works[\s\S]*cost noticeably more/);
+    handleReasoning(services, { name: "effort", args: "high" });
+    expect(getConfig().thinking).toEqual({ enabled: true, effort: "high" });
+    expect(services.session.subagents.enabled).toBe(false);
+    setThinking({ enabled: false, effort: "medium" });
+  });
+
+  it("names the resolved level for routes with a known ceiling", () => {
+    const services = makeServices();
+    const notices = vi.spyOn(services.session, "notice");
+    services.session.setProvider?.("tokenrouter" as never);
+    services.session.setModel?.("moonshotai/kimi-k3");
+    handleReasoning(services, { name: "effort", args: "ultra" });
+    expect(notices.mock.calls[0]?.[1]).toBe("thinking → ultra · max for tokenrouter/moonshotai/kimi-k3 · orchestration on");
+    handleReasoning(services, { name: "effort", args: "off" });
+    expect(getConfig().thinking.ultra).toBeUndefined();
+    setThinking({ enabled: false, effort: "medium" });
+  });
+
+  it("keeps orchestration the user enabled when ultra is switched off", () => {
+    const services = makeServices();
+    services.session.setOrchestrationEnabled(true);
+    handleReasoning(services, { name: "effort", args: "ultra" });
+    handleReasoning(services, { name: "effort", args: "medium" });
+    expect(services.session.subagents.enabled).toBe(true);
+    setThinking({ enabled: false, effort: "medium" });
+  });
+
+  it("enables orchestration for sessions created while ultra is selected", () => {
+    setThinking({ enabled: true, effort: "max", ultra: true });
+    try {
+      expect(makeServices().session.subagents.enabled).toBe(true);
+    } finally {
+      setThinking({ enabled: false, effort: "medium", ultra: false });
+    }
+  });
 });

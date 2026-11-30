@@ -4,6 +4,7 @@ import { asSessionId } from "../../src/app/events/app-event.js";
 import {
   runtimeSessionActive,
   runtimeSessionBusy,
+  runtimeSessionEmpty,
 } from "../../src/session-runtime/binding.js";
 
 function state(overrides: Partial<SessionState> = {}): SessionState {
@@ -69,5 +70,15 @@ describe("runtimeSessionActive", () => {
     { subagents: { enabled: true, running: 1, settled: 0, total: 1, pendingDelivery: 0 } },
   ])("protects live or queued user work", (overrides) => {
     expect(runtimeSessionActive(state(overrides as Partial<SessionState>))).toBe(true);
+  });
+});
+
+describe("runtimeSessionEmpty", () => {
+  it("is true only for an untitled idle session without messages", () => {
+    expect(runtimeSessionEmpty(state(), 0)).toBe(true);
+    expect(runtimeSessionEmpty(state(), 1)).toBe(false);
+    expect(runtimeSessionEmpty(state({ title: "Named" }), 0)).toBe(false);
+    expect(runtimeSessionEmpty(state({ running: true }), 0)).toBe(false);
+    expect(runtimeSessionEmpty(state({ queued: ["next"] }), 0)).toBe(false);
   });
 });

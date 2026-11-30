@@ -62,9 +62,9 @@ describe("keys rows", () => {
       "⏎ edit",
       "space set active",
       "d disable",
-      "^D remove",
-      "^S save",
-      "^R reset",
+      "ctrl+D remove",
+      "ctrl+S save",
+      "ctrl+R reset",
     ]);
   });
 

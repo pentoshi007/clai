@@ -4,13 +4,7 @@ import { renderMarkdownLines } from "../../ui-core/rendering/render-markdown-lin
 import { defaultPagerMarkdownMode } from "../../ui-core/rendering/pager-view-policy.js";
 import { extractFsReadFileBody, stripPagerLineGutters } from "../../ui-core/rendering/pager-source.js";
 import { wrapPagerLine } from "../../ui-core/rendering/pager-chrome.js";
-import {
-  renderSubagentMarkdownLines,
-  styleSubagentBody,
-  subagentBodySpans,
-  type SubagentSpan,
-  type SubagentSpanPaint,
-} from "../../ui-core/rendering/subagent-presentation.js";
+import { paintSubagentFeedLines, renderSubagentFeed, type SubagentFeed, type SubagentSpanPaint } from "../../ui-core/rendering/subagent-feed.js";
 import {
   findPagerMatches,
   nearestPagerMatch,
@@ -26,6 +20,7 @@ import { expandTabs, padStartToWidth, sealStyle } from "../render/ansi-text.js";
 import type { InkTheme } from "../render/ink-theme.js";
 import { isPrintable } from "./picker-panel.js";
 import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-frame.js";
+import { pagerContextEditorHint, pagerContextKey, pagerContextOpen, pagerContextStatus, type PagerContextEditState } from "./pager-context-limit.js";
 import { handled, unhandled, type PanelKeyResult } from "./panel-effect.js";
 import { diffPagerLines } from "./pager-diff.js";
 import { regionPagerLines } from "./pager-region-paint.js";
@@ -36,7 +31,12 @@ export type PagerFormat = "formatted" | "raw";
 export type PagerSourceStyle = Partial<Pick<ArtifactPagerSource, "quotePrefix" | "literalQuotes" | "lineChangeColors" | "diffLines">>;
 export type PagerMarkdownMode = "auto" | "force" | "plain";
 
-export interface PagerPanelState {
+export interface PagerSubagentView {
+  readonly feed: SubagentFeed | undefined;
+  readonly paint: SubagentSpanPaint;
+}
+
+export interface PagerPanelState extends PagerContextEditState {
   readonly caret: number;
   readonly top: number;
   readonly format: PagerFormat;
@@ -83,9 +83,14 @@ function logicalPagerLines(
   width: number,
   format: PagerFormat,
   appearance?: Partial<Pick<InkTheme, "theme" | "colorMode">> & PagerSourceStyle,
-  subagentPaint?: SubagentSpanPaint,
+  subagent?: PagerSubagentView,
 ): readonly string[] {
-  if (format === "formatted") {
+  if (subagent?.feed) {
+    return format === "formatted"
+      ? renderSubagentFeed(subagent.feed, { width, theme: appearance?.theme, colorMode: appearance?.colorMode }, subagent.paint)
+      : paintSubagentFeedLines(subagent.feed, subagent.paint);
+  }
+  if (format === "formatted" && !subagent) {
     const options = {
       width: Math.max(20, width),
       stripOuterIndent: true,
@@ -96,12 +101,10 @@ function logicalPagerLines(
       lineChangeColors: appearance?.lineChangeColors,
       diffLines: appearance?.diffLines,
     };
-    const rendered = subagentPaint
-      ? renderSubagentMarkdownLines(body, options, subagentPaint)
-      : renderMarkdownLines(appearance?.diffLines ? body : formattedPagerBody(body), options);
+    const rendered = renderMarkdownLines(appearance?.diffLines ? body : formattedPagerBody(body), options);
     if (rendered.length > 0) return rendered;
   }
-  return (subagentPaint ? styleSubagentBody(body, subagentPaint) : body).replace(/\r\n?/g, "\n").split("\n");
+  return body.replace(/\r\n?/g, "\n").split("\n");
 }
 
 export interface PagerPaintOptions {
@@ -126,17 +129,17 @@ export function pagerLines(
   ansiBody = false,
   appearance?: Partial<Pick<InkTheme, "theme" | "colorMode">> & PagerSourceStyle,
   paint?: PagerPaintOptions,
-  subagentPaint?: SubagentSpanPaint,
+  subagent?: PagerSubagentView,
 ): readonly string[] {
-  const width = panelBodyWidth(columns);
-  const textWidth = Math.max(1, width - (width >= 3 ? 2 : 0));
-  const logical = logicalPagerLines(body, textWidth, format, appearance, subagentPaint).map((line) => expandTabs(line));
-  if (paint && format === "raw" && !ansiBody) {
+  const textWidth = panelBodyWidth(columns);
+  const logical = logicalPagerLines(body, textWidth, format, appearance, subagent).map((line) => expandTabs(line));
+  const ansi = ansiBody || subagent?.feed !== undefined;
+  if (paint && format === "raw" && !ansi) {
     const painted = rawPaintedLines(logical, textWidth, paint);
     if (painted) return painted.length === 0 ? [" "] : painted;
   }
   const lines = logical.flatMap((line) =>
-    format === "formatted" || ansiBody
+    format === "formatted" || ansi
       ? wrapAnsiLine(line, textWidth)
       : wrapPagerLine(line, textWidth, { preserveWhitespace: true }),
   );
@@ -172,8 +175,7 @@ function regionsKey(regions: PagerBodyRegions | undefined): string {
 const unpaintSubagentSpan: SubagentSpanPaint = (span) => span.text;
 const subagentPaintCache = new WeakMap<InkTheme, SubagentSpanPaint>();
 
-export function pagerSubagentPaint(overlay: OverlayState, ink?: InkTheme): SubagentSpanPaint | undefined {
-  if (overlay.kind !== "pager" || !overlay.source?.path.startsWith("memory://subagent/")) return undefined;
+function subagentPaint(ink: InkTheme | undefined): SubagentSpanPaint {
   if (!ink) return unpaintSubagentSpan;
   let paint = subagentPaintCache.get(ink);
   if (!paint) {
@@ -181,6 +183,11 @@ export function pagerSubagentPaint(overlay: OverlayState, ink?: InkTheme): Subag
     subagentPaintCache.set(ink, paint);
   }
   return paint;
+}
+
+export function pagerSubagentView(overlay: OverlayState, body: string, ink?: InkTheme): PagerSubagentView | undefined {
+  if (overlay.kind !== "pager" || !overlay.source?.path.startsWith("memory://subagent/")) return undefined;
+  return { feed: overlay.source.subagentFeed?.(body), paint: subagentPaint(ink) };
 }
 
 interface PagerCacheEntry {
@@ -193,6 +200,7 @@ interface PagerCacheEntry {
   readonly diffPath: string | undefined;
   readonly diffInk: InkTheme | undefined;
   readonly regions: string;
+  readonly subagentFeed: SubagentFeed | undefined;
   readonly subagentPaint: SubagentSpanPaint | undefined;
   readonly quotePrefix: string | undefined;
   readonly literalQuotes: boolean | undefined;
@@ -203,16 +211,6 @@ interface PagerCacheEntry {
 
 const PAGER_CACHE_SIZE = 4;
 const pagerCache: PagerCacheEntry[] = [];
-const subagentSpansCache = new WeakMap<readonly string[], readonly (readonly SubagentSpan[] | undefined)[]>();
-
-function pagerSubagentSpans(lines: readonly string[]): readonly (readonly SubagentSpan[] | undefined)[] {
-  let spans = subagentSpansCache.get(lines);
-  if (!spans) {
-    spans = subagentBodySpans(lines);
-    subagentSpansCache.set(lines, spans);
-  }
-  return spans;
-}
 
 export function pagerViewModel(
   body: string,
@@ -222,9 +220,11 @@ export function pagerViewModel(
   ansiBody = false,
   appearance?: Pick<InkTheme, "theme" | "colorMode">,
   paint?: PagerPaintOptions,
-  subagentPaint?: SubagentSpanPaint,
+  subagent?: PagerSubagentView,
   style?: PagerSourceStyle,
 ): PagerViewModel {
+  const subagentFeed = subagent?.feed;
+  const subagentPaint = subagent?.paint;
   const quotePrefix = style?.quotePrefix;
   const literalQuotes = style?.literalQuotes;
   const lineChangeColors = style?.lineChangeColors;
@@ -243,6 +243,7 @@ export function pagerViewModel(
       entry.diffPath === diffPath &&
       entry.diffInk === diffInk &&
       entry.regions === regions &&
+      entry.subagentFeed === subagentFeed &&
       entry.subagentPaint === subagentPaint &&
       entry.quotePrefix === quotePrefix &&
       entry.literalQuotes === literalQuotes &&
@@ -258,9 +259,9 @@ export function pagerViewModel(
     return hit.view;
   }
   const markdownAppearance = { ...appearance, quotePrefix, literalQuotes, lineChangeColors, diffLines };
-  const lines = pagerLines(body, columns, rows, format, ansiBody, markdownAppearance, paint, subagentPaint);
+  const lines = pagerLines(body, columns, rows, format, ansiBody, markdownAppearance, paint, subagent);
   const view: PagerViewModel = { lines, searchLines: pagerSearchLines(lines) };
-  pagerCache.unshift({ body, columns, rows, format, ansiBody, appearance, diffPath, diffInk, regions, subagentPaint, quotePrefix, literalQuotes, lineChangeColors, diffLines, view });
+  pagerCache.unshift({ body, columns, rows, format, ansiBody, appearance, diffPath, diffInk, regions, subagentFeed, subagentPaint, quotePrefix, literalQuotes, lineChangeColors, diffLines, view });
   if (pagerCache.length > PAGER_CACHE_SIZE) pagerCache.length = PAGER_CACHE_SIZE;
   return view;
 }
@@ -286,6 +287,7 @@ export interface PagerKeyInput {
   readonly rows: number;
   readonly live: boolean;
   readonly body: string;
+  readonly contextLimit?: number | undefined;
 }
 
 export function pagerKey(input: PagerKeyInput): PanelKeyResult<PagerPanelState> {
@@ -327,6 +329,11 @@ export function pagerKey(input: PagerKeyInput): PanelKeyResult<PagerPanelState> 
     return focusMatch({ ...state, draft }, matches, index);
   };
 
+  if (state.contextEditing) return pagerContextKey(state, chord, input.text);
+  if (chord === "ctrl+l" && input.contextLimit !== undefined && !state.finding) {
+    return handled(pagerContextOpen(state, input.contextLimit));
+  }
+
   if (state.finding) {
     if (chord === "enter") {
       const query = state.draft;
@@ -360,22 +367,19 @@ export function pagerKey(input: PagerKeyInput): PanelKeyResult<PagerPanelState> 
 
   if (chord === "escape" && state.query !== "") return handled({ ...state, query: "", matchIndex: -1 });
 
-  const moveTo = (caret: number): PanelKeyResult<PagerPanelState> => {
-    const next = Math.max(0, Math.min(caret, Math.max(0, count - 1)));
-    return handled({
-      ...state,
-      caret: next,
-      top: clampTop(next, state.top, height, count),
-      follow: false,
-    });
+  const viewTop = clampTop(state.caret, state.top, height, count);
+  const scrollTo = (target: number): PanelKeyResult<PagerPanelState> => {
+    const top = Math.max(0, Math.min(target, Math.max(0, count - height)));
+    const caret = target < viewTop ? top : Math.max(0, Math.min(top + height, count) - 1);
+    return handled({ ...state, caret, top, follow: false });
   };
 
-  if (chord === "up" || chord === "k") return moveTo(state.caret - 1);
-  if (chord === "down" || chord === "j") return moveTo(state.caret + 1);
-  if (chord === "pageup") return moveTo(state.caret - height);
-  if (chord === "pagedown" || chord === "space") return moveTo(state.caret + height);
-  if (chord === "home" || chord === "g" || chord === "ctrl+u") return moveTo(0);
-  if (chord === "end" || chord === "shift+g" || chord === "ctrl+d") return moveTo(count - 1);
+  if (chord === "up" || chord === "k") return scrollTo(viewTop - 1);
+  if (chord === "down" || chord === "j") return scrollTo(viewTop + 1);
+  if (chord === "pageup") return scrollTo(viewTop - height);
+  if (chord === "pagedown" || chord === "space") return scrollTo(viewTop + height);
+  if (chord === "home" || chord === "g" || chord === "ctrl+u") return scrollTo(-1);
+  if (chord === "end" || chord === "shift+g" || chord === "ctrl+d") return scrollTo(count);
   if (chord === "ctrl+r") return handled({ ...state, finding: true, draft: state.query });
 
   if (chord === "n" || chord === "shift+n") {
@@ -400,7 +404,7 @@ export interface PagerViewInput {
   readonly searchLines?: readonly string[] | undefined;
   readonly state: PagerPanelState;
   readonly live?: boolean | undefined;
-  readonly subagent?: boolean | undefined;
+  readonly contextChip?: string | undefined;
 }
 
 export function pagerView(input: PagerViewInput): PanelFrameInput {
@@ -411,28 +415,26 @@ export function pagerView(input: PagerViewInput): PanelFrameInput {
   const query = pagerActiveQuery(state);
   const matches = hasSearchQuery(query) ? findPagerMatches(searchLines, query) : [];
   const top = clampTop(state.caret, state.top, Math.max(1, height), count);
-  const subagentSpans = input.subagent ? pagerSubagentSpans(searchLines) : undefined;
   const body: string[] = [];
   for (let offset = 0; offset < height; offset += 1) {
     const index = top + offset;
     if (index >= count) break;
-    const raw = input.lines[index] ?? "";
+    const styled = input.lines[index] ?? "";
     const plain = searchLines[index] ?? "";
-    const spans = raw.includes("\x1b[") ? undefined : subagentSpans?.[index];
-    const styled = spans ? spans.map((span) => ink.style(span.text, span)).join("") : raw;
     const painted =
       matches.length === 0
         ? sealStyle(styled)
         : paintSearchMatches(ink, styled, segmentPagerLine(plain, index, matches, state.matchIndex));
-    const caret = index === state.caret ? ink.fg("inputBorder", ink.glyphs.caret) : " ";
-    body.push(sealStyle(`${panelBodyWidth(input.columns) >= 3 ? `${caret} ` : ""}${painted}`));
+    body.push(painted);
   }
 
   const tags: string[] = [state.format === "raw" ? "raw" : "md"];
   if (state.follow) tags.push("follow");
 
   const counter = matchCounterLabel(query, matches.length, state.matchIndex);
-  const hints = state.finding
+  const hints = state.contextEditing
+    ? [pagerContextEditorHint(ink, state, input.columns)]
+    : state.finding
     ? [
         `find: ${state.draft}${ink.glyphs.caret}`,
         ...(counter ? [counter] : []),
@@ -441,10 +443,10 @@ export function pagerView(input: PagerViewInput): PanelFrameInput {
         "esc cancel",
       ]
     : hasSearchQuery(state.query)
-      ? [`find: ${state.query}`, ...(counter ? [counter] : []), "n/N next/prev", "^R edit", "esc clear", "q"]
+      ? [`find: ${state.query}`, ...(counter ? [counter] : []), "n/N next/prev", "ctrl+R edit", "esc clear", "q"]
       : [
           `${ink.glyphs.scrollUp}${ink.glyphs.scrollDown} jk`,
-          "^R find",
+          "ctrl+R find",
           "f fmt",
           "r raw",
           ...(input.live === true ? ["l follow"] : []),
@@ -458,9 +460,10 @@ export function pagerView(input: PagerViewInput): PanelFrameInput {
     rows: input.rows,
     title: input.title,
     borderColor: "border",
-    counter: count === 0 ? undefined : `${Math.min(state.caret + 1, count)}/${count}`,
+    counter: count === 0 ? undefined : `${Math.min(top + Math.max(1, height), count)}/${count}`,
     tags,
     hints,
+    ...(input.contextChip && !state.contextEditing ? { status: pagerContextStatus(ink, input.contextChip) } : {}),
     body,
   };
 }

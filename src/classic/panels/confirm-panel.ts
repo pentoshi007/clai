@@ -43,7 +43,7 @@ export function confirmActions(request: ConfirmRequest): readonly ConfirmActionK
         { chord: "n", label: "deny" },
       ];
       const preview = request.viewPath ? [{ chord: "v", label: "preview" }] : [];
-      const review = request.review ? [{ chord: "ctrl+o", label: "view operation" }] : [];
+      const review = request.review ? [{ chord: "ctrl+O", label: "view operation" }] : [];
       return [...keys, ...preview, ...review];
     }
   }
@@ -56,7 +56,7 @@ export function confirmHints(request: ConfirmRequest): readonly string[] {
     case "plan":
       return ["i/d/s/p", "esc dismiss"];
     default: {
-      const keys = ["y/n", ...(request.viewPath ? ["v"] : []), ...(request.review ? ["ctrl+o"] : [])];
+      const keys = ["y/n", ...(request.viewPath ? ["v"] : []), ...(request.review ? ["ctrl+O"] : [])];
       return [keys.join("/"), "esc deny"];
     }
   }

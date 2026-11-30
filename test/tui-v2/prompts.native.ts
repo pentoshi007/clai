@@ -95,7 +95,7 @@ for (const width of [120, 80]) {
     for (let attempt = 0; attempt < 60; attempt++) {
       const frame = await settle();
       const pagerReady = services.overlay.getState().kind === "pager"
-        && frame.includes("Session prompts") && !frame.includes(" ^R ");
+        && frame.includes("Session prompts") && !frame.includes(" ctrl+R ");
       if (pagerReady && frame.includes(text)) return frame;
       await act(async () => { await new Promise<void>((resolve) => setTimeout(resolve, 5)); });
     }

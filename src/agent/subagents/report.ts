@@ -1,13 +1,26 @@
 import { SUBAGENT_LIMITS } from "../../store/subagents.js";
+import type { SubagentMode } from "./types.js";
 
-export function subagentReportStatus(text: string): "completed" | "partial" | undefined {
-  const status = /^Status: (complete|partial)\r?\n/i.exec(text.trimStart())?.[1]?.toLowerCase();
-  if (!status || text.trim().length < 160 || Buffer.byteLength(text) > SUBAGENT_LIMITS.report) return undefined;
-  const sections = new Map(text.split(/^## /m).slice(1).map((section) => {
+export const REPORT_SECTIONS: Readonly<Record<SubagentMode, readonly string[]>> = Object.freeze({
+  research: Object.freeze(["findings", "evidence", "next steps", "coverage gaps"]),
+  implement: Object.freeze(["summary", "changes", "verification", "handoff"]),
+});
+
+const CITATION = /(?:https?:\/\/\S+|[\w./-]+(?:(?::|#L?)|`?\s+lines?\s+)[1-9]\d*\b)/i;
+const CHANGE_REFERENCE = /(?:[\w-]+\/)*[\w-]+\.[\w]+|\bno (?:file )?changes\b/i;
+
+function sections(text: string): Map<string, string> {
+  return new Map(text.split(/^## /m).slice(1).map((section) => {
     const line = section.indexOf("\n");
     return line < 0 ? [section.trim().toLowerCase(), ""] : [section.slice(0, line).trim().toLowerCase(), section.slice(line + 1).trim()];
   }));
-  if (!["findings", "evidence", "next steps", "coverage gaps"].every((heading) => sections.get(heading))) return undefined;
-  if (!/(?:https?:\/\/\S+|[\w./-]+(?:(?::|#L?)|`?\s+lines?\s+)[1-9]\d*\b)/i.test(sections.get("evidence")!)) return undefined;
+}
+
+export function subagentReportStatus(text: string, mode: SubagentMode = "research"): "completed" | "partial" | undefined {
+  const status = /^Status: (complete|partial)\r?\n/i.exec(text.trimStart())?.[1]?.toLowerCase();
+  if (!status || text.trim().length < 160 || Buffer.byteLength(text) > SUBAGENT_LIMITS.report) return undefined;
+  const found = sections(text);
+  if (!REPORT_SECTIONS[mode].every((heading) => found.get(heading))) return undefined;
+  if (mode === "research" ? !CITATION.test(found.get("evidence")!) : !CHANGE_REFERENCE.test(found.get("changes")!)) return undefined;
   return status === "complete" ? "completed" : "partial";
 }

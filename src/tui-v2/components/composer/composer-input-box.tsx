@@ -8,14 +8,47 @@ import {
   type MouseEvent,
   type TextareaRenderable,
 } from "@opentui/core";
-import type { Theme } from "../../../ui-core/rendering/theme.js";
+import type { Mode } from "../../../types.js";
+import {
+  COMPOSER_MODE_GUTTER_COLUMNS,
+  modeBadgeParts,
+  modeGutterPadding,
+} from "../../../ui-core/composer/composer-gutter.js";
+import { colorHex, modeBadgeToken, type Theme } from "../../../ui-core/rendering/theme.js";
+
+/** Mode pill on the composer's first row; wrapped rows leave the gutter blank. */
+function ComposerModeBadge(props: { readonly mode: Mode; readonly theme: Theme }): ReactNode {
+  const { mode, theme } = props;
+  const { cap, plate } = modeBadgeParts(mode);
+  const badge = colorHex(theme[modeBadgeToken(mode)]);
+  return (
+    <box
+      style={{
+        flexDirection: "row",
+        width: COMPOSER_MODE_GUTTER_COLUMNS,
+        height: 1,
+        flexShrink: 0,
+        alignSelf: "flex-start",
+      }}
+    >
+      <text selectable={false} content={cap} style={{ fg: badge, bg: theme.statusBackground }} />
+      <text
+        selectable={false}
+        content={plate}
+        style={{ fg: theme.white, bg: badge, attributes: TextAttributes.BOLD }}
+      />
+      <text selectable={false} content={modeGutterPadding(mode)} style={{ bg: theme.statusBackground }} />
+    </box>
+  );
+}
 
 export function ComposerInputBox(props: {
   readonly theme: Theme;
   readonly boxRef: RefObject<BoxRenderable | null>;
   readonly editorRef: RefObject<TextareaRenderable | null>;
   readonly focused: boolean;
-  readonly running?: boolean | undefined;
+  readonly mode: Mode;
+  readonly placeholder: string;
   readonly width: number;
   readonly boxHeight: number;
   readonly metaShown: string;
@@ -37,7 +70,8 @@ export function ComposerInputBox(props: {
     boxRef,
     editorRef,
     focused,
-    running,
+    mode,
+    placeholder,
     width,
     boxHeight,
     metaShown,
@@ -93,6 +127,7 @@ export function ComposerInputBox(props: {
       onMouseScroll={onMouseScroll}
     >
       <box style={{ flexDirection: "row", width: "100%", flexGrow: 1, minHeight: 1 }}>
+        <ComposerModeBadge mode={mode} theme={theme} />
         <text
           content="❯ "
           style={{
@@ -108,11 +143,7 @@ export function ComposerInputBox(props: {
           selectable
           selectionBg={theme.selection}
           selectionFg={theme.white}
-          placeholder={
-            running
-              ? "type to queue a message…"
-              : `ask anything · @ file or folder · Shift+Enter newline · ⇧⇥ mode`
-          }
+          placeholder={placeholder}
           placeholderColor={theme.muted}
           textColor={theme.foreground}
           backgroundColor={theme.statusBackground}

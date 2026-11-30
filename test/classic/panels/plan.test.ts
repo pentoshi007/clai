@@ -77,10 +77,10 @@ describe("plan rows", () => {
   });
 
   it("offers the scroll hint only when rows are clipped", () => {
-    expect(render().frame.hints).toEqual(["^H hide", "^P detail"]);
+    expect(render().frame.hints).toEqual(["ctrl+H hide", "ctrl+P detail"]);
     expect(render(PLAN_INITIAL_STATE, true, ink, 5).frame.hints).toEqual([
-      "^H hide",
-      "^P detail",
+      "ctrl+H hide",
+      "ctrl+P detail",
       "▲▼ task",
     ]);
   });

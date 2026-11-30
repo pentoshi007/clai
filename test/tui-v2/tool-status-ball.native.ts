@@ -19,7 +19,7 @@ const intervals = spyOn(globalThis, "setInterval");
 const clear = spyOn(globalThis, "clearInterval");
 const theme = themeFor("dark");
 const RED = RGBA.fromInts(240, 82, 78, 255);
-const GREEN = RGBA.fromInts(64, 204, 123, 255);
+const GREEN = RGBA.fromInts(95, 215, 95, 255);
 const initial: ToolItem = {
   id: "ball-tool", sequence: 1, turnId: undefined, timestamp: 0, kind: "tool", toolCallId: asToolCallId("ball-call"),
   name: "shell.exec", argsDisplay: "printf ready", pending: true, status: "queued", exitCode: undefined,

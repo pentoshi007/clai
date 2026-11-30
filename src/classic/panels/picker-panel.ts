@@ -9,10 +9,14 @@ import { emptyRow, filterRow } from "./list-rows.js";
 import { windowCounter } from "./list-window.js";
 import {
   layoutPickerOptions,
+  pickerCursorStep,
   pickerScrollTop,
+  pickerSelectionAfterScroll,
+  type PickerItemLayout,
   type PickerLine,
 } from "../../ui-core/rendering/picker-layout.js";
 import { pickerToneColor } from "../../ui-core/rendering/picker-style.js";
+import { hasUltraEffect, splitCurrentMarker, ultraGlow } from "../../ui-core/rendering/picker-accents.js";
 import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-frame.js";
 import { handled, unhandled, type PanelKeyResult } from "./panel-effect.js";
 
@@ -20,6 +24,7 @@ export interface PickerPanelState {
   readonly query: string;
   readonly cursor: number;
   readonly top: number;
+  readonly freeScroll?: boolean | undefined;
 }
 
 export function pickerInitialState(request: PickerRequest): PickerPanelState {
@@ -59,6 +64,31 @@ function itemCapacity(rows: number, query: string): number {
   return Math.max(1, height - (query.length > 0 && height > 1 ? 1 : 0));
 }
 
+function clampTop(items: readonly PickerItemLayout[], capacity: number, top: number): number {
+  const last = items.at(-1);
+  const max = Math.max(0, (last ? last.top + last.height : 0) - capacity);
+  return Math.max(0, Math.min(top, max));
+}
+
+export interface PickerWheelInput {
+  readonly request: PickerRequest;
+  readonly state: PickerPanelState;
+  readonly rows: number;
+  readonly columns: number;
+  readonly delta: number;
+}
+
+export function pickerWheel(input: PickerWheelInput): PickerPanelState {
+  const { request, state } = input;
+  const filtered = pickerFiltered(request, state.query);
+  const capacity = itemCapacity(input.rows, state.query);
+  const items = layoutPickerOptions(filtered, panelBodyWidth(input.columns), pickerRowHeight(request) === 2);
+  const cursor = Math.min(state.cursor, Math.max(0, filtered.length - 1));
+  const from = state.freeScroll ? clampTop(items, capacity, state.top) : pickerScrollTop(items, cursor, capacity, state.top);
+  const top = clampTop(items, capacity, from + input.delta);
+  return top === from && state.freeScroll ? state : { ...state, top, freeScroll: true };
+}
+
 export function pickerKey(input: PickerKeyInput): PanelKeyResult<PickerPanelState> {
   const { request, state, chord } = input;
   const filtered = pickerFiltered(request, state.query);
@@ -68,18 +98,15 @@ export function pickerKey(input: PickerKeyInput): PanelKeyResult<PickerPanelStat
 
   const move = (delta: number): PanelKeyResult<PickerPanelState> => {
     if (count === 0) return handled(state);
-    const cursor = ((state.cursor + delta) % count + count) % count;
-    return handled({ ...state, cursor, top: pickerScrollTop(items, cursor, capacity, items[cursor]?.top ?? 0) });
+    const cursor = pickerCursorStep(request, state.cursor, delta, count);
+    return handled({ ...state, cursor, top: pickerScrollTop(items, cursor, capacity, state.top), freeScroll: false });
   };
 
   const scroll = (delta: number): PanelKeyResult<PickerPanelState> => {
     const last = items.at(-1);
     const top = Math.max(0, Math.min(state.top + delta, (last ? last.top + last.height : 0) - capacity));
-    const current = items[state.cursor];
-    const cursor = current && current.top + current.height > top && current.top < top + capacity
-      ? state.cursor
-      : Math.max(0, items.findIndex((item) => item.top + item.height > top));
-    return handled({ ...state, cursor, top });
+    const cursor = pickerSelectionAfterScroll(items, state.cursor, top, capacity);
+    return handled({ ...state, cursor, top, freeScroll: false });
   };
 
   if (chord === "up" || chord === "shift+tab") return move(-1);
@@ -103,10 +130,10 @@ export function pickerKey(input: PickerKeyInput): PanelKeyResult<PickerPanelStat
       : handled(state);
   }
   if (chord === "backspace") {
-    return handled({ ...state, query: state.query.slice(0, -1), cursor: 0, top: 0 });
+    return handled({ ...state, query: state.query.slice(0, -1), cursor: 0, top: 0, freeScroll: false });
   }
   if (chord === "ctrl+u") {
-    return handled({ ...state, query: "", cursor: 0, top: 0 });
+    return handled({ ...state, query: "", cursor: 0, top: 0, freeScroll: false });
   }
   if (request.rowAction && chord === request.rowAction.chord) {
     const option = filtered[Math.min(state.cursor, Math.max(0, count - 1))];
@@ -120,6 +147,7 @@ export function pickerKey(input: PickerKeyInput): PanelKeyResult<PickerPanelStat
       query: `${state.query}${input.text ?? ""}`,
       cursor: 0,
       top: 0,
+      freeScroll: false,
     });
   }
   return unhandled(state);
@@ -167,9 +195,16 @@ function pickerLine(
     ? option.description
     : "";
   const head = text.slice(0, text.length - tail.length);
-  const paintedIcon = icon ? ink.hex(pickerToneColor(option?.tone, ink.theme), icon) : "";
+  const ultra = offset === 0 && hasUltraEffect(option);
+  const parts = offset === 0 ? splitCurrentMarker(head, option) : { label: head, current: "", rest: "" };
+  const paintedIcon = icon ? ink.hex(ultra ? ink.theme.aqua : pickerToneColor(option?.tone, ink.theme), icon) : "";
+  const paintedLabel = ultra
+    ? ultraGlow(parts.label, ink.theme).map((segment) => ink.bold(ink.hex(segment.fg, segment.text))).join("")
+    : ink.fg("foreground", parts.label);
+  const paintedCurrent = parts.current ? ink.fg("current", parts.current) : "";
+  const paintedRest = parts.rest ? ink.fg("foreground", parts.rest) : "";
   const paintedTail = tail ? ink.fg("muted", tail) : "";
-  return `${marker}${paintedIcon}${ink.fg("foreground", head)}${paintedTail}`;
+  return `${marker}${paintedIcon}${paintedLabel}${paintedCurrent}${paintedRest}${paintedTail}`;
 }
 
 export function pickerView(input: PickerViewInput): PickerView {
@@ -183,7 +218,7 @@ export function pickerView(input: PickerViewInput): PickerView {
   const capacity = itemCapacity(input.rows, state.query);
   const items = layoutPickerOptions(filtered, width, twoLine);
   const cursor = Math.min(state.cursor, Math.max(0, count - 1));
-  const top = pickerScrollTop(items, cursor, capacity, state.top);
+  const top = state.freeScroll ? clampTop(items, capacity, state.top) : pickerScrollTop(items, cursor, capacity, state.top);
 
   const body: string[] = [];
   if (filterRows === 1) {

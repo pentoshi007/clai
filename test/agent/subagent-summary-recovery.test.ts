@@ -63,13 +63,38 @@ describe("durable subagent summary recovery", () => {
     expect(final.get(run.id, 1)?.resultAcknowledged).toBe(true);
   });
 
+  it("updates one live reply in place, then commits or drops it", async () => {
+    const { work, createManager } = fixture();
+    const manager = createManager();
+    const run = manager.start(assignment);
+    await tick();
+    const emit = work[0]!.input.emit;
+    const texts = () => manager.get(run.id)!.events.map((event) => `${event.kind}:${event.text}`);
+    emit({ kind: "tool", text: "Calling fs.read: {}" });
+    emit({ kind: "assistant", text: "Draft", live: "delta" });
+    emit({ kind: "assistant", text: "Draft reply", live: "delta" });
+    emit({ kind: "notice", text: "retrying" });
+    expect(texts()).toEqual(["tool:Calling fs.read: {}", "assistant:Draft reply", "notice:retrying"]);
+    emit({ kind: "assistant", text: "", live: "drop" });
+    expect(texts()).toEqual(["tool:Calling fs.read: {}", "notice:retrying"]);
+    emit({ kind: "assistant", text: "Status: partial", live: "delta" });
+    emit({ kind: "notice", text: "Status: partial checkpoint", live: "commit" });
+    emit({ kind: "assistant", text: "Next", live: "delta" });
+    expect(texts()).toEqual(["tool:Calling fs.read: {}", "notice:retrying", "notice:Status: partial checkpoint", "assistant:Next"]);
+    expect(() => emit({ kind: "tool", text: "x", live: "delta" })).toThrow("Invalid subagent event");
+    work[0]!.resolve(report);
+    await manager.wait(run.id);
+    expect(readFileSync(manager.activityPath(run.id)!, "utf8")).toContain("Next");
+  });
+
   it("retains the full paged activity log beyond the in-memory event window", async () => {
     const { work, createManager } = fixture();
     const manager = createManager();
     const run = manager.start(assignment);
     await tick();
-    work[0]!.input.emit({ kind: "assistant", text: "sk-first", append: true });
-    work[0]!.input.emit({ kind: "assistant", text: "second", append: true });
+    work[0]!.input.emit({ kind: "assistant", text: "sk-first", live: "delta" });
+    work[0]!.input.emit({ kind: "assistant", text: "sk-firstsecond", live: "delta" });
+    work[0]!.input.emit({ kind: "assistant", text: "sk-firstsecond", live: "commit" });
     for (let index = 0; index < 150; index++) {
       work[0]!.input.emit({ kind: "tool", text: `Calling fs.read: ${JSON.stringify({ path: `evidence-${index}.ts` })}` });
       work[0]!.input.emit({ kind: "tool", text: `Success: Read evidence ${index}: ${"x".repeat(2000)}` });

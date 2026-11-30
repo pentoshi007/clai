@@ -61,6 +61,7 @@ export function buildPagerRows(input: {
     }
     const parsed = useDiffGutters ? parseDiffLine(line) : null;
     if (parsed) {
+      const header = parsed.tone === "header";
       const chunks = wrapPagerLine(
         parsed.code,
         Math.max(1, contentCols - (parsed.gutter.length + 3)),
@@ -70,7 +71,6 @@ export function buildPagerRows(input: {
       let codeOffset = 0;
       chunks.forEach((chunk, part) => {
         const gutter = part === 0 ? parsed.gutter : " ".repeat(parsed.gutter.length);
-        const header = parsed.tone === "header";
         rows.push({
           key: `${index}-${part}`,
           index,

@@ -152,7 +152,7 @@ describe("classic full transcript resources", () => {
     await f.resources.prepare(state);
     const ctx = blockContextFor(state, { ...feedView(f.turn, { columns: 80 }), spool: f.resources });
     const text = buildDiffLines(ctx, item).map(stripAnsi).join("\n");
-    expect(text).toContain("2100 + const LINE_2099 = 2099;");
+    expect(text).toContain("2100   const LINE_2099 = 2099;");
     expect(text).not.toContain("unavailable");
   });
 

@@ -140,9 +140,9 @@ export function scopeView(input: ScopeViewInput): PanelFrameInput {
     hints: [
       `${ink.glyphs.scrollUp}${ink.glyphs.scrollDown}`,
       `${ink.glyphs.enter} edit`,
-      "^D remove",
-      "^S save",
-      "^R clear",
+      "ctrl+D remove",
+      "ctrl+S save",
+      "ctrl+R clear",
       "esc",
     ],
     body,

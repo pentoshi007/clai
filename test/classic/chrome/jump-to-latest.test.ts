@@ -1,36 +1,42 @@
 import { describe, expect, it } from "vitest";
-import { composerDirectoryRow, composerDirectoryView } from "../../../src/classic/chrome/directory-row.js";
+import { jumpToLatestOverlay } from "../../../src/classic/chrome/jump-to-latest-row.js";
 import { jumpToLatestLabel } from "../../../src/ui-core/rendering/jump-to-latest.js";
 import { createInkTheme } from "../../../src/classic/render/ink-theme.js";
 import { displayWidth, stripAnsi } from "../../../src/classic/render/measure.js";
 
 const ink = createInkTheme({ themeHint: "dark", colorMode: "truecolor", unicode: true });
-const base = { ink, cwd: "/repo/目录/clai", branch: "main", hasActivePlan: true, planVisible: false, queued: 2, queueVisible: true };
 
-describe("jump-to-latest chrome", () => {
-  it("leaves the directory and hints unchanged at the latest position", () => {
-    const input = { ...base, columns: 120, showJumpToLatest: false };
-    expect(composerDirectoryView(input)).toEqual({ line: composerDirectoryRow(input), jump: undefined });
-  });
-
-  it.each([1, 2, 3, 12, 24, 28, 40, 80, 120, 200])("keeps the rendered target inside %i columns", columns => {
-    const view = composerDirectoryView({ ...base, columns, showJumpToLatest: true });
-    expect(displayWidth(view.line)).toBeLessThanOrEqual(columns);
-    if (columns < 3) return;
-    expect(view.jump).toBeDefined();
-    const target = view.jump!;
-    const text = stripAnsi(view.line);
-    const start = text.lastIndexOf("[");
+describe("jump-to-latest overlay", () => {
+  it.each([1, 2, 3, 12, 24, 28, 40, 80, 120, 200])("keeps the rendered target inside %i columns", (columns) => {
+    const row = "feed content ".repeat(20);
+    const view = jumpToLatestOverlay({ ink, columns, row });
+    if (columns < 3) {
+      expect(view === undefined || displayWidth(view.line) <= columns).toBe(true);
+      return;
+    }
+    expect(view).toBeDefined();
+    const target = view!;
+    expect(displayWidth(target.line)).toBeLessThanOrEqual(columns);
+    const text = stripAnsi(target.line);
+    const start = text.indexOf("[");
     expect(displayWidth(text.slice(0, start))).toBe(target.left);
-    expect(text.slice(start).trimEnd()).toMatch(/^\[.*↓.*\]$/);
+    expect(text.slice(start, start + target.width)).toMatch(/^\[.*\]$/);
     expect(target.left + target.width).toBeLessThanOrEqual(columns);
   });
 
-  it("places the control to the right of task and queue hints", () => {
-    const text = stripAnsi(composerDirectoryView({ ...base, columns: 120, showJumpToLatest: true }).line);
-    expect(text.indexOf("Tasks active")).toBeLessThan(text.indexOf("2 queued"));
-    expect(text.indexOf("2 queued")).toBeLessThan(text.indexOf("Jump to latest"));
-    expect(text).toContain("Ctrl+Z");
+  it.each([40, 80, 120])("centers the control over the feed row in %i columns", (columns) => {
+    const view = jumpToLatestOverlay({ ink, columns, row: "x".repeat(columns) })!;
+    expect(Math.abs(view.left - (columns - view.left - view.width))).toBeLessThanOrEqual(1);
+    const text = stripAnsi(view.line);
+    expect(text).toMatch(/Latest|latest/);
+    expect(text.slice(0, view.left)).toBe("x".repeat(view.left));
+    expect(text.slice(view.left + view.width)).toBe("x".repeat(columns - view.left - view.width));
+  });
+
+  it("pads a short feed row so the control stays centered", () => {
+    const view = jumpToLatestOverlay({ ink, columns: 80, row: "hi" })!;
+    expect(stripAnsi(view.line).startsWith("hi")).toBe(true);
+    expect(displayWidth(stripAnsi(view.line).slice(0, view.left))).toBe(view.left);
   });
 
   it("keeps ASCII and narrow labels portable", () => {

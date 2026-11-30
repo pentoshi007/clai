@@ -14,6 +14,8 @@ import { layoutEditor } from "../../../src/classic/chrome/editor-view.js";
 import type { FeedBlock } from "../../../src/classic/feed/feed-blocks.js";
 import { planTranscriptWindow } from "../../../src/classic/feed/transcript-window.js";
 import { TranscriptViewport } from "../../../src/classic/feed/transcript-viewport.js";
+import { renderMarkdownLines } from "../../../src/ui-core/rendering/render-markdown-lines.js";
+import { stripAnsi } from "../../../src/classic/render/measure.js";
 import { createHarness, type Harness } from "./harness.js";
 
 let harness: Harness | undefined;
@@ -113,7 +115,7 @@ describe("feed world remapping (03-RENDER-MODEL §10)", () => {
     harness = createHarness();
     act("transcript.scroll-up");
     const messages = harness.toastTexts().join(" ");
-    expect(messages).toContain("Ctrl+R");
+    expect(messages).toContain("ctrl+R");
   });
 
   it("emits the scrollback hint only once", () => {
@@ -124,14 +126,14 @@ describe("feed world remapping (03-RENDER-MODEL §10)", () => {
     act("transcript.page-down");
     const hints = harness
       .toastTexts()
-      .filter((text) => text.includes("Ctrl+R"));
+      .filter((text) => text.includes("ctrl+R"));
     expect(hints).toHaveLength(1);
   });
 
   it("points transcript.top at search and history instead of scrolling", () => {
     harness = createHarness();
     act("transcript.top");
-    expect(harness.toastTexts().join(" ")).toContain("Ctrl+D");
+    expect(harness.toastTexts().join(" ")).toContain("ctrl+D");
   });
 
   it("treats transcript.bottom as a no-op because classic follows the tail", () => {
@@ -160,7 +162,7 @@ describe("feed world remapping (03-RENDER-MODEL §10)", () => {
     expect(harness.services.focus.activeContext()).toBe("composer");
   });
 
-  it("opens transcript find with Ctrl+R from every focus region", () => {
+  it("opens transcript find with ctrl+R from every focus region", () => {
     for (const region of ["composer", "transcript", "plan"] as const) {
       harness?.dispose();
       harness = createHarness();
@@ -319,6 +321,27 @@ describe("feed world remapping (03-RENDER-MODEL §10)", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
+  it("copies only the pressed table cell when a drag crosses into other columns", async () => {
+    harness = createHarness();
+    const lines = renderMarkdownLines(
+      "| Feature | Classic | OpenTUI |\n| --- | --- | --- |\n| Selection | a long description of how selection works today | `works` fine |",
+      { width: 58, colorMode: "truecolor" },
+    ).map((line, index) => `${index === 0 ? "• " : "  "}${line}`);
+    const block: FeedBlock = { key: "0:a", itemId: "a", kind: "assistant", open: false, lines, turnId: undefined, sequence: 0 };
+    const window = planTranscriptWindow([block], lines.length, 0);
+    harness.wiring.observeFeed({ columns: 96, generation: harness.wiring.feedGenerationValue, navigationVersion: harness.wiring.feedNavigationVersion, requestedOffset: harness.wiring.liveOffsetValue, blocks: [block], window } as never);
+    harness.wiring.setTranscriptSelectionGeometry({ left: 0, top: 0 });
+    const write = vi.spyOn(harness.services.ports.clipboard, "writeText");
+    const plain = lines.map(stripAnsi);
+    const y = plain.findIndex((line) => line.includes("a long"));
+    const x = plain[y]!.indexOf("a long");
+    harness.wiring.handleMouse(mouse({ x, y }));
+    harness.wiring.handleMouse(mouse({ x: plain[y]!.length - 2, y: y + 1, drag: true }));
+    harness.wiring.handleMouse(mouse({ x: plain[y]!.length - 2, y: y + 1, release: true }));
+    await vi.waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^a long description/)));
+    expect(write.mock.calls[0]![0]).not.toMatch(/works fine|│/);
+  });
+
   it("keeps selecting while a drag autoscrolls above and below the viewport", () => {
     vi.useFakeTimers();
     harness = createHarness();
@@ -356,7 +379,7 @@ describe("feed world remapping (03-RENDER-MODEL §10)", () => {
     await vi.waitFor(() =>
       expect(harness!.wiring.getSnapshot().liveOffset).toBeGreaterThan(0),
     );
-    expect(harness.toastTexts().join(" ")).not.toContain("Ctrl+R");
+    expect(harness.toastTexts().join(" ")).not.toContain("ctrl+R");
     harness.wiring.scrollFeed(-Number.MAX_SAFE_INTEGER);
     await vi.waitFor(() =>
       expect(harness!.wiring.getSnapshot().liveOffset).toBe(0),

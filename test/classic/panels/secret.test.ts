@@ -238,8 +238,8 @@ describe("secret operation review", () => {
       ...REQUEST,
       review: { title: "Review operation", body: "sudo complete command" },
     });
-    expect(frame.hints).toEqual(["⏎ submit", "ctrl+o view operation", "esc cancel"]);
-    expect(rows.join("\n")).toContain("ctrl+o view operation");
+    expect(frame.hints).toEqual(["⏎ submit", "ctrl+O view operation", "esc cancel"]);
+    expect(rows.join("\n")).toContain("ctrl+O view operation");
     expect(render().frame.hints).toEqual(["⏎ submit", "esc cancel"]);
   });
 
