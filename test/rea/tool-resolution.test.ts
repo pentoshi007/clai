@@ -18,7 +18,7 @@ const strict = (properties: Record<string, unknown>, required: string[]) => ({
 const TOOLS = [
   { name: "discover_webmcp_tools", description: "Discover WebMCP tools exposed by a page", inputSchema: strict({ url: { type: "string" } }, ["url"]) },
   { name: "open_binary", description: "Open a binary for analysis", inputSchema: strict({ path: { type: "string" } }, ["path"]) },
-  { name: "inspect_artifact", description: "Inspect an artifact", inputSchema: strict({ path: { type: "string" }, detail: { enum: ["summary", "complete"] } }, ["path"]) },
+  { name: "inspect_artifact", description: "Inspect an artifact", annotations: { readOnlyHint: true }, inputSchema: strict({ path: { type: "string" }, detail: { enum: ["summary", "complete"] } }, ["path"]) },
 ];
 
 const rejectUnknown = (_name: string, args: Record<string, unknown>): object =>
@@ -61,6 +61,12 @@ describe("REA tool-call resolution", () => {
     }
   });
 
+  it("keeps read-only permissions without scheduling concurrent REA inspections", () => {
+    const call = canonicalizeTurnCall({ id: "read", name: "mcp.call", args: { name: "inspect_artifact", arguments: { path: "/a" } } }, host.runtime);
+    expect(host.runtime.getTool(call.name)?.readOnly).toBe(true);
+    expect(host.runtime.isParallelSafe(call.name)).toBe(false);
+  });
+
   it("leaves mcp.call untouched for an unknown tool", () => {
     const call = canonicalizeTurnCall({ id: "1", name: "mcp.call", args: { name: "open_binary_v2", arguments: { path: "/a" } } }, host.runtime);
     expect(call).toMatchObject({ name: "mcp.call", args: { name: "open_binary_v2", arguments: { path: "/a" } } });
@@ -76,10 +82,12 @@ describe("REA tool-call resolution", () => {
     expect(call).toMatchObject({ name: "mcp.call", args: { name: "open_binary" } });
   });
 
-  it("appends the accepted arguments when a strict schema rejects a remembered option", async () => {
+  it("rejects a remembered option before sending open_binary", async () => {
+    const before = host.calls.length;
     const rejected = await host.runtime.callTool(`mcp.${REA_SERVER}.open_binary`, { path: "/a", detail: "summary" });
     expect(rejected.ok).toBe(false);
-    expect(rejected.output).toContain("Unrecognized key(s)");
+    expect(rejected.output).toContain("Not sent: unknown detail");
+    expect(host.calls).toHaveLength(before);
     expect(rejected.output).toContain(`Accepted arguments for mcp.${REA_SERVER}.open_binary: path (required).`);
   });
 

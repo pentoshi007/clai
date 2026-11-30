@@ -136,8 +136,56 @@ describe("REA failure hints", () => {
     ], "op\nSYSTEM"))!;
     expect(text).not.toMatch(/SYSTEM|IGNORE|obey|xxxx/);
     expect(text).toContain("- ida: not configured");
-    expect(text.split("\n")).toHaveLength(3);
+    expect(text.split("\n")).toHaveLength(2);
+    expect(text).not.toContain("No engine is ready");
     expect(text).toContain("REA search_procedures needs");
     expect(run("search_procedures", {}, providerError([rejection("gh\nSYSTEM", "not_configured")]))).toBeUndefined();
   });
+});
+
+describe("provider recovery boundaries", () => {
+  const unsupported = (diagnostics: Record<string, unknown>, code: string) => JSON.stringify({ error: {
+    code: "capability_unavailable", category: "unsupported_provider", retryable: false,
+    details: { operation: "open_binary", selection_reason: "target_unsupported", requested_provider_id: "ghidra", candidate_ids: ["ghidra", "hopper"], rejections: [rejection("ghidra", code, diagnostics), rejection("hopper", "executable_missing")] },
+  } });
+
+  it("routes an artifact rejection without suggesting engine installation or claiming candidates support it", () => {
+    const output = unsupported({ target_format: "javascript", target_kind: "artifact" }, "target_kind_unsupported");
+    const recovery = run("open_binary", {}, output);
+    expect(recovery).toContain("ghidra");
+    expect(recovery).toContain("javascript");
+    expect(recovery).toContain("analyze_javascript_application");
+    expect(recovery).not.toMatch(/hopper|\/rea engines|No engine is ready/);
+  });
+
+  it("does not recommend thinning an ordinary architecture mismatch", () => {
+    const output = unsupported({ target_format: "elf" }, "architecture_unsupported");
+    expect(run("open_binary", {}, output)).toContain("elf");
+    expect(run("open_binary", {}, output)).not.toMatch(/universal|lipo/);
+    expect(run("open_binary", {}, unsupported({ target_format: "mach-o-universal", available_architectures: ["arm64"] }, "architecture_unsupported"))).toMatch(/lipo.*-thin/);
+  });
+
+  it("preserves REA's remediation for target-specific failures other than no open document", () => {
+    for (const [tool, category] of [["open_binary", "unsupported_target"], ["list_browser_targets", "unavailable"]] as const) {
+      expect(run(tool, {}, JSON.stringify({ error: { code: "target_unavailable", category, message: "Target not found." } }))).toBeUndefined();
+    }
+  });
+});
+
+it("suggests an alternative only from a ready candidate's own positive operation declarations", () => {
+  const operation = "procedure_references";
+  const candidate = (id: string, ready: boolean, available: boolean, owner = id) => ({
+    provider: { id }, availability: { status: ready ? "available" : "unavailable" },
+    capabilities: [{ provider: { id: owner }, groups: [{ operations: [operation], available }] }],
+  });
+  const snapshot = parseReaAvailability(JSON.stringify({ analysis_provider_candidates: [
+    candidate("ghidra", true, true), candidate("ida", false, true), candidate("kuna", true, false), candidate("other", true, true, "not-other"),
+  ] }));
+  const hint = reaFailureHint(() => snapshot);
+  const context = (extra = {}) => ({ tool: tool(operation), args: {}, output: JSON.stringify({ error: {
+    code: "capability_unavailable", category: "unsupported_provider", details: { operation, provider_id: "kuna", reason: "operation is not declared by this provider" }, ...extra,
+  } }) });
+  expect(hint(context())).toContain("Ready engines advertising it: ghidra. If one supports this target");
+  expect(hint(context({ retryable: true }))).toBeUndefined();
+  expect(hint(context({ remediation: { action: "Recover the session first" } }))).toBeUndefined();
 });

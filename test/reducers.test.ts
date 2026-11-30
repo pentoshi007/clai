@@ -189,6 +189,11 @@ describe("output policy — no generic keyword reducer", () => {
     );
     expect(result.summary).toMatch(/nmap reduced summary/);
   });
+  it("shows the message, not the JSON prefix, for a structured tool error", () => {
+    const output = JSON.stringify({ error: { code: "capability_unavailable", category: "unsupported_provider", message: "The selected provider does not declare\n\u001b[31mcurrent_address.\u001b[0m" } });
+    expect(failureSummaryLine({ ok: false, exitCode: 1, output })).toBe("FAILURE SUMMARY: exit=1; The selected provider does not declare current_address.");
+  });
+
   it("failureSummaryLine prefers command-not-found over echo banners", () => {
     const line = failureSummaryLine({
       ok: false,

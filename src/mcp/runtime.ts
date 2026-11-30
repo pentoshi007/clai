@@ -4,7 +4,8 @@ import {
   registerWireName,
   registeredCanonicalForWire,
 } from "../llm/tool-protocol.js";
-import { canManageRea, manageRea } from "../rea/runtime.js";
+import { reaInputIssue } from "../rea/input-contract.js";
+import { canManageRea, manageRea, reaAvailability } from "../rea/runtime.js";
 import { REA_ENABLE_CALL, REA_SERVER, reaActivationHint } from "../rea/workflow.js";
 import type { RiskDecision } from "../safety/classifier.js";
 import type { ToolDefinition, ToolResult } from "../types.js";
@@ -652,7 +653,8 @@ export class McpRuntime {
   }
 
   isParallelSafe(name: string): boolean {
-    return this.getTool(name)?.readOnly === true;
+    const tool = this.getTool(name);
+    return tool?.readOnly === true && (tool.serverName !== REA_SERVER || !canManageRea(this.state.snapshot));
   }
 
   private secretsFor(serverName: string): readonly string[] {
@@ -700,6 +702,10 @@ export class McpRuntime {
     }
     try {
       const { args: coercedArgs, coerced } = coerceArgumentsForSchema(args, tool.inputSchema);
+      if (tool.serverName === REA_SERVER && canManageRea(this.state.snapshot) && !options.signal?.aborted) {
+        const issue = reaInputIssue(tool, coercedArgs, reaAvailability(this)?.open.has(tool.toolName) === true);
+        if (issue) return { ok: false, exitCode: 1, output: redactSecrets(issue, this.secretsFor(tool.serverName)) };
+      }
       const { onProgress } = options;
       const initialSecrets = onProgress ? this.secretsFor(tool.serverName) : [];
       const result = await this.manager.callTool(tool.canonicalName, coercedArgs, onProgress ? {

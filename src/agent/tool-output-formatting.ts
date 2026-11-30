@@ -1,6 +1,7 @@
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
 import { fixOwner } from "../os/permissions.js";
 import { getArtifactDir } from "../store/paths.js";
 import { shouldSaveToolOutput } from "../store/config/settings.js";
@@ -228,12 +229,29 @@ export function summarizeFetchOutput(
   };
 }
 
+function errorMessage(line: string): string | undefined {
+  if (!line.startsWith('{"error":') || line.length > 32_768) return undefined;
+  try {
+    const result: unknown = JSON.parse(line);
+    if (!result || typeof result !== "object" || !("error" in result)) return undefined;
+    const { error } = result;
+    if (!error || typeof error !== "object" || !("message" in error) || typeof error.message !== "string") return undefined;
+    return sanitizeDisplayText(error.message).replace(/\s+/g, " ").trim().slice(0, 120) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function failureSnippetFromOutput(output: string | undefined): string {
   const lines = (output ?? "")
     .split(/\r?\n/)
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter(Boolean);
   if (lines.length === 0) return "";
+  if (lines.length === 1) {
+    const message = errorMessage(lines[0]!);
+    if (message) return message;
+  }
 
   const errorLike =
     /command not found|not found|No such file|permission denied|EACCES|ENOENT|error:|fatal:|Traceback|Exception|FAILED|exit code|cannot|can't |couldn't |denied|refused|timed out|timeout|killed|segmentation fault|usage:/i;

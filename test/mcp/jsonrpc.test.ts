@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   JsonRpcError,
   LineDecoder,
@@ -83,6 +83,45 @@ describe("LineDecoder", () => {
     const decoder = new LineDecoder(10);
     expect(() => decoder.push("😀😀😀\n")).toThrow(/framing limit/);
   });
+  it("accounts for split UTF-8, UTF-16 and CRLF at the exact byte limit", () => {
+    const decoder = new LineDecoder(4);
+    const emoji = Buffer.from("😀");
+    for (const byte of emoji) expect(decoder.push(Uint8Array.of(byte))).toEqual([]);
+    expect(decoder.push("\r")).toEqual([]);
+    expect(decoder.push("\n")).toEqual(["😀"]);
+    expect(decoder.push("\ud83d")).toEqual([]);
+    expect(decoder.push("\ude00\n")).toEqual(["😀"]);
+    decoder.push("abcd\r");
+    expect(() => decoder.push("x")).toThrow(/framing limit/);
+    expect(decoder.push("next\n")).toEqual(["next"]);
+  });
+
+  it("does not re-measure the accumulated frame on each stdio read", () => {
+    const part = "x".repeat(4096);
+    const decoder = new LineDecoder();
+    const measured = vi.spyOn(Buffer, "byteLength");
+    try {
+      for (let i = 0; i < 64; i++) decoder.push(part);
+      const [frame] = decoder.push("\n");
+      const measuredUnits = measured.mock.calls.reduce((sum, [value]) => sum + (typeof value === "string" ? value.length : value.byteLength), 0);
+      expect(frame).toHaveLength(64 * part.length);
+      expect(measuredUnits).toBeLessThanOrEqual(2 * frame!.length);
+    } finally {
+      measured.mockRestore();
+    }
+  });
+
+  it("reassembles multi-block frames and releases partial blocks on overflow", () => {
+    const part = "a".repeat(1024);
+    const decoder = new LineDecoder(64 * part.length);
+    for (let i = 0; i < 64; i++) expect(decoder.push(part)).toEqual([]);
+    expect(decoder.push("\nsecond\nthird")).toEqual([part.repeat(64), "second"]);
+    expect(decoder.flush()).toEqual(["third"]);
+    decoder.push(part.repeat(64));
+    expect(() => decoder.push("a")).toThrow(/framing limit/);
+    expect(decoder.flush()).toEqual([]);
+  });
+
   it("splits ndjson across chunk boundaries and drops blank lines", () => {
     const decoder = new LineDecoder();
     expect(decoder.push('{"a":1}\n{"b":2')).toEqual(['{"a":1}']);

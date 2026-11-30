@@ -103,7 +103,11 @@ export function resultOrThrow(response: JsonRpcResponse): unknown {
 }
 
 export class LineDecoder {
-  private buffer = "";
+  private readonly blocks: string[] = [];
+  private readonly parts: string[] = [];
+  private units = 0;
+  private bytes = 0;
+  private lastUnit = -1;
   private readonly decoder = new TextDecoder();
   private readonly maxBytes: number;
 
@@ -112,36 +116,60 @@ export class LineDecoder {
   }
 
   push(chunk: Uint8Array | string): string[] {
-    this.buffer += typeof chunk === "string" ? chunk : this.decoder.decode(chunk, { stream: true });
+    const text = typeof chunk === "string" ? chunk : this.decoder.decode(chunk, { stream: true });
     const lines: string[] = [];
-    let index = this.buffer.indexOf("\n");
-    while (index !== -1) {
-      const line = this.buffer.slice(0, index).replace(/\r$/, "");
-      if (Buffer.byteLength(line, "utf8") > this.maxBytes) {
-        this.buffer = "";
-        throw new McpTransportError(
-          "too-large",
-          `MCP message exceeded the ${this.maxBytes}-byte line framing limit.`,
-        );
-      }
-      this.buffer = this.buffer.slice(index + 1);
-      if (line.length > 0) lines.push(line);
-      index = this.buffer.indexOf("\n");
+    let start = 0;
+    for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
+      this.append(text.slice(start, end));
+      const line = this.finish();
+      if (line) lines.push(line);
+      start = end + 1;
     }
-    if (Buffer.byteLength(this.buffer, "utf8") > this.maxBytes) {
-      this.buffer = "";
-      throw new McpTransportError(
-        "too-large",
-        `MCP message exceeded the ${this.maxBytes}-byte line framing limit before a newline arrived.`,
-      );
-    }
+    this.append(text.slice(start));
     return lines;
   }
 
   flush(): string[] {
-    const remaining = this.buffer.replace(/\r$/, "");
-    this.buffer = "";
-    return remaining.length > 0 ? [remaining] : [];
+    this.append(this.decoder.decode());
+    const line = this.finish();
+    return line ? [line] : [];
+  }
+
+  private append(part: string): void {
+    if (!part) return;
+    const first = part.charCodeAt(0);
+    const joinsSurrogates = this.lastUnit >= 0xd800 && this.lastUnit <= 0xdbff && first >= 0xdc00 && first <= 0xdfff;
+    this.bytes += Buffer.byteLength(part) - (joinsSurrogates ? 2 : 0);
+    this.lastUnit = part.charCodeAt(part.length - 1);
+    if (this.bytes > this.maxBytes + (this.lastUnit === 13 ? 1 : 0)) {
+      this.reset();
+      throw new McpTransportError("too-large", `MCP message exceeded the ${this.maxBytes}-byte line framing limit.`);
+    }
+    this.parts.push(part);
+    this.units += part.length;
+    if (this.units >= 16_384) this.sealBlock();
+  }
+
+  private sealBlock(): void {
+    this.blocks.push(this.parts.join(""));
+    this.parts.length = 0;
+    this.units = 0;
+  }
+
+  private finish(): string {
+    if (this.parts.length) this.sealBlock();
+    const frame = this.blocks.join("");
+    const line = this.lastUnit === 13 ? frame.slice(0, -1) : frame;
+    this.reset();
+    return line;
+  }
+
+  private reset(): void {
+    this.blocks.length = 0;
+    this.parts.length = 0;
+    this.units = 0;
+    this.bytes = 0;
+    this.lastUnit = -1;
   }
 }
 

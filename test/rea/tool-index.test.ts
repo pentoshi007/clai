@@ -134,3 +134,13 @@ describe("REA tool index", () => {
     expect(text).not.toMatch(/scan_target_\d{1,3}\b…/);
   });
 });
+
+it("retains native query signatures when the full required-argument catalog exceeds the budget", () => {
+  const rest = Array.from({ length: 250 }, (_, i) => tool({ name: `inspect_sample_${i}`, properties: { parameter_one: {}, parameter_two: {} }, required: ["parameter_one", "parameter_two"] }));
+  const query = tool({ name: "procedure_pseudo_code", properties: { procedure: { type: "string" }, analysis: { enum: ["fresh", "nested"] }, detail: {} }, required: ["procedure"] });
+  const text = reaToolIndex([query, ...rest]);
+  expect(text).toContain("no signature or complex type: read mcp.tools");
+  expect(text).toContain("procedure_pseudo_code(procedure,?analysis:fresh|nested)~");
+  expect(text).toContain("inspect_sample_249");
+  expect(text.length).toBeLessThanOrEqual(REA_INDEX_CHARS);
+});

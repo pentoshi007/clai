@@ -194,3 +194,24 @@ describe("REA server environment", () => {
     }
   });
 });
+
+it("requests complete session facts once when supported and exposes only provider differences", async () => {
+  const candidate = (id: string, operations: string[]) => ({ provider: { id }, availability: { status: "available" }, capabilities: [{ provider: { id }, groups: [{ available: true, operations }] }] });
+  const names = ["search_procedures", "procedure_pseudo_code", "current_address"];
+  const full = { analysis_provider_candidates: [candidate("ghidra", names.slice(0, 2)), candidate("kuna", names.slice(1, 2))], tool_availability: { groups: [{ names, reason: "target_required", surface: "official-proxy", available: false }] } };
+  const versioned = reaTestRuntime(root, {
+    tools: [...TOOLS.filter(tool => tool.name !== "binary_session"), { name: "binary_session", inputSchema: { type: "object", properties: { detail: { enum: ["summary", "complete"] } } } }, ...names.slice(1).map(name => ({ name, annotations: SAFE, inputSchema: { type: "object", properties: {} } }))],
+    respond: (_, args) => text(args.detail === "complete" ? full : { analysis_provider_candidates: [] }),
+  });
+  try {
+    const enabled = await manageRea(versioned.runtime, "enable");
+    expect(enabled.output).toContain("search_procedures(pattern)#^@ghidra");
+    expect(enabled.output).toContain("current_address#^@-");
+    expect(enabled.output).not.toContain("procedure_pseudo_code#^@");
+    expect(enabled.output).not.toContain("analysis_provider_candidates");
+    await manageRea(versioned.runtime, "enable");
+    expect(versioned.calls).toHaveLength(1);
+  } finally {
+    await versioned.runtime.closeAll();
+  }
+});

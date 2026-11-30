@@ -8,6 +8,7 @@ import { reaFailureHint } from "./hints.js";
 import type { McpServerDefinition, McpSnapshot } from "../mcp/types.js";
 import type { ToolResult } from "../types.js";
 import { detectRea, reaMaintenance, reaRoot, runReaMaintenance } from "./install.js";
+import { reaMemoryOptions } from "./memory.js";
 import { reaEnvironment } from "./node.js";
 import { reaStartupEnvironment } from "./timeouts.js";
 import type { ReaInstallation, ReaInstallOptions, ReaStatus } from "./types.js";
@@ -34,7 +35,10 @@ export function reaAvailability(runtime: McpRuntime): ReaAvailability | undefine
 
 async function probeAvailability(runtime: McpRuntime, signal: AbortSignal | undefined): Promise<ReaAvailability | undefined> {
   try {
-    const session = await runtime.callTool(`mcp.${REA_SERVER}.binary_session`, {}, { timeoutMs: PROBE_TIMEOUT_MS, ...(signal ? { signal } : {}) });
+    const name = `mcp.${REA_SERVER}.binary_session`;
+    const detail = runtime.getTool(name)?.inputSchema.properties.detail;
+    const complete = typeof detail === "object" && detail !== null && "enum" in detail && Array.isArray(detail.enum) && detail.enum.includes("complete");
+    const session = await runtime.callTool(name, complete ? { detail: "complete" } : {}, { timeoutMs: PROBE_TIMEOUT_MS, ...(signal ? { signal } : {}) });
     return session.ok ? parseReaAvailability(session.output) : undefined;
   } catch {
     return undefined;
@@ -78,11 +82,13 @@ function connectedWorkflow(runtime: McpRuntime, availability = resolved.get(runt
 export function reaServerDefinition(installation: ReaInstallation, root = reaRoot(), engines: Readonly<Record<string, string>> = {}): McpServerDefinition {
   const env = reaEnvironment(installation.node);
   const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+  const launchEnv = { ...env, ...engines };
+  const { nodeArgs, engineEnv } = reaMemoryOptions(launchEnv);
   const config = {
-    transport: "stdio" as const, command: installation.node, args: [installation.entry, "mcp"],
+    transport: "stdio" as const, command: installation.node, args: [...nodeArgs, installation.entry, "mcp"],
     env: {
-      [pathKey]: env[pathKey] ?? "", NODE_OPTIONS: "", NODE_PATH: "", ...engines,
-      ...reaStartupEnvironment({ ...env, ...engines }),
+      [pathKey]: env[pathKey] ?? "", NODE_OPTIONS: "", NODE_PATH: "", ...engines, ...engineEnv,
+      ...reaStartupEnvironment(launchEnv),
     },
     connectTimeoutMs: 60_000,
     timeoutMs: 0,
