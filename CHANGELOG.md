@@ -1,5 +1,16 @@
 # Changelog
 
+## v5.10.2 — 2026-12-03
+
+### Fixes
+
+- Keep keyboard focus in the composer when the footer location viewport is clicked, and take it back on the next key after the transcript or another region grabbed it.
+- Dismiss the slash-command menu with Esc while keeping the typed draft, and reopen it when editing resumes.
+
+### Tests
+
+- Cover footer-click focus retention, focus recovery, Esc dismissal and menu reopening in the native slash-command suite.
+
 ## v5.10.1 — 2026-11-30
 
 ### REA
