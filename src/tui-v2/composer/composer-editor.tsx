@@ -223,7 +223,15 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
       }
     }
 
-    if (shouldOwnKeyboard) return;
+    if (shouldOwnKeyboard) {
+      const editor = editorRef.current;
+      if (editor && !editor.focused) editor.focus();
+      if (chord === "escape" && menuKindRef.current !== "none") {
+        key.preventDefault();
+        resetMenuState();
+      }
+      return;
+    }
 
     const activeContext = services.focus.activeContext();
     if (activeContext === "transcript-search") return;

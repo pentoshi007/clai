@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
-import { TextareaRenderable, type KeyEvent, type Renderable } from "@opentui/core";
+import { ScrollBoxRenderable, TextareaRenderable, type KeyEvent, type Renderable } from "@opentui/core";
 import { testRender } from "@opentui/react/test-utils";
 import type { CommandInvocation } from "../../src/app/commands/command.js";
 import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-root.js";
@@ -31,7 +31,7 @@ const session = services.session as unknown as { submit(prompt: string): Promise
 session.submit = async (prompt) => { prompts.push(prompt); };
 session.enqueue = (prompt) => { prompts.push(prompt); };
 const setup = await testRender(createElement(ServicesProvider, { services, children: createElement(App) }), {
-  width: 100, height: 30, kittyKeyboard: false, useThread: false,
+  width: 100, height: 30, kittyKeyboard: false, useThread: false, useMouse: true,
 });
 const disposeGuard = installPasteBurstGuard<KeyEvent>(setup.renderer.keyInput);
 const settle = async (action: () => unknown = () => undefined): Promise<void> => {
@@ -50,9 +50,61 @@ function editor(): TextareaRenderable {
   }
   throw new Error("Composer textarea is missing");
 }
+function scrollboxes(): ScrollBoxRenderable[] {
+  const found: ScrollBoxRenderable[] = [];
+  const pending: Renderable[] = [setup.renderer.root];
+  while (pending.length > 0) {
+    const node = pending.pop()!;
+    if (node instanceof ScrollBoxRenderable) found.push(node);
+    pending.push(...node.getChildren());
+  }
+  return found;
+}
+const menuCount = (): number | undefined => {
+  const match = /commands · (\d+)/.exec(setup.captureCharFrame());
+  return match ? Number(match[1]) : undefined;
+};
 
 try {
   await settle();
+  const footer = scrollboxes().find((box) => box.height === 1 && box.y === setup.renderer.root.height - 1);
+  assert.ok(footer, "the footer location viewport is rendered");
+  await settle(() => setup.mockMouse.click(footer.x + 1, footer.y));
+  assert.equal(editor().focused, true, "clicking the footer location keeps keyboard focus in the composer");
+  await deliver("/");
+  assert.ok(menuCount(), "a slash after clicking the footer opens the command menu");
+  await deliver("\u0011");
+
+  const transcript = scrollboxes().find((box) => box !== footer && box.height > 1);
+  assert.ok(transcript, "the transcript scrollbox is rendered");
+  await settle(() => transcript.focus());
+  assert.equal(editor().focused, false);
+  await deliver("/");
+  assert.equal(editor().plainText, "/", "a slash typed after focus was taken reaches the composer");
+  assert.equal(editor().focused, true, "the composer takes keyboard focus back on the next key");
+  assert.ok(menuCount(), "the command menu opens after focus was taken");
+  await deliver("\u0011");
+
+  await deliver("/");
+  await deliver("h");
+  await deliver("i");
+  await deliver("b");
+  assert.equal(menuCount(), undefined, "an unknown command closes the menu");
+  for (const expected of ["/hi", "/h", "/"]) {
+    await deliver("\x7f");
+    assert.equal(editor().plainText, expected);
+    assert.ok(menuCount(), `deleting back to ${expected} reopens the menu`);
+  }
+  await deliver("he");
+  await deliver("\u001b");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+  await settle();
+  assert.equal(menuCount(), undefined, "Esc dismisses the command menu");
+  assert.equal(editor().plainText, "/he", "Esc keeps the draft");
+  await deliver("\x7f");
+  assert.ok(menuCount(), "editing after Esc reopens the menu");
+  await deliver("\u0011");
+
   const prefix = "Unicode 👩🏽‍💻 👩🏽‍💻 👩🏽‍💻 é draft ";
   await paste(prefix);
   await deliver("/");
@@ -134,7 +186,7 @@ try {
   await paste("explain /help usage");
   await enter();
   assert.deepEqual(prompts, ["/tmp/notes.txt", "explain /help usage"], "filesystem paths and prose remain ordinary prompts");
-  console.log("Native slash commands passed: Unicode, fast Tab+Enter, dismissed menus, arguments, all commands and aliases, and literal paths");
+  console.log("Native slash commands passed: focus recovery, Esc dismissal, Unicode, fast Tab+Enter, dismissed menus, arguments, all commands and aliases, and literal paths");
 } finally {
   disposeGuard();
   await act(async () => { services.dispose(); setup.renderer.destroy(); });

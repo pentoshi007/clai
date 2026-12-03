@@ -109,6 +109,7 @@ function CwdViewport(props: {
       verticalScrollbarOptions={HIDDEN_SCROLLBARS}
       horizontalScrollbarOptions={HIDDEN_SCROLLBARS}
       onMouseScroll={onMouseScroll}
+      onMouseDown={(event: MouseEvent) => event.preventDefault()}
       style={{
         width,
         minWidth: 0,
