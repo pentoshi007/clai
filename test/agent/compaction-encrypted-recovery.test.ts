@@ -30,7 +30,7 @@ function restoredHistory(): ChatMessage[] {
   const messages: ChatMessage[] = [
     { role: "system", content: "Project instructions" },
     { role: "user", content: "Fix the bug" },
-    { role: "assistant", content: "Done.", responsesReplay: captureResponsesReplay("codex", model, output) },
+    { role: "assistant", content: "Done.", responsesReplay: captureResponsesReplay(config, model, output) },
     { role: "user", content: "Summarize the completed work" },
   ];
   return JSON.parse(JSON.stringify(messages)) as ChatMessage[];

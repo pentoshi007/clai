@@ -362,11 +362,12 @@ describe("Codex request parity", () => {
     const history: ChatMessage[] = [];
     appendAssistantWithTools(history, result.text, result.toolCalls!, result.reasoningBlock, result.reasoningArtifacts, result.responsesReplay);
     const restored = JSON.parse(JSON.stringify(history[0])) as ChatMessage;
-    expect(responsesReplayItems(restored, "codex", model)).toEqual(output);
-    expect(responsesReplayItems({ ...restored, content: "Compacted" }, "codex", model)).toBeUndefined();
-    expect(responsesReplayItems(restored, "openai", model)).toBeUndefined();
-    expect(responsesReplayItems(restored, "codex", "different-model")).toBeUndefined();
-    expect(responsesReplayItems({ ...restored, toolCalls: [{ ...restored.toolCalls![0]!, args: { command: "ls" } }] }, "codex", model)).toBeUndefined();
+    const target = { provider: "codex", model, dialect: "openai-compatible" } as const;
+    expect(responsesReplayItems(restored, target)).toEqual(output);
+    expect(responsesReplayItems({ ...restored, content: "Compacted" }, target)).toBeUndefined();
+    expect(responsesReplayItems(restored, { ...target, provider: "openai" })).toBeUndefined();
+    expect(responsesReplayItems(restored, { ...target, model: "different-model" })).toBeUndefined();
+    expect(responsesReplayItems({ ...restored, toolCalls: [{ ...restored.toolCalls![0]!, args: { command: "ls" } }] }, target)).toBeUndefined();
   });
 
   it("preserves final encrypted reasoning and captures item-done streams without a final output array", async () => {
