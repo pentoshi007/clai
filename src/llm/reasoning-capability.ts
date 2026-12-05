@@ -37,6 +37,7 @@ const OPEN_WEIGHT_REASONING_PATTERNS: RegExp[] = [
 export const REASONING_PATTERNS: Record<ProviderId, RegExp[]> = {
   hinoki: [/^hinoki-offensive$/i],
   constellation: [],
+  grok: [],
   free: [/deepseek/i, /kimi/i, /minimax/i, /mimo/i, /nemotron/i],
   freebuff: [
     /deepseek/i,

@@ -26,6 +26,7 @@ const providerToolDialect: Record<ProviderId, ToolDialect> = {
   explabs: "openai",
   vercel: "openai",
   anthropic: "anthropic",
+  grok: "openai",
   mistral: "openai",
   hinoki: "openai",
   river: "openai",

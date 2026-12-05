@@ -32,6 +32,7 @@ export interface SubagentModelConfig {
 export const MAX_PROVIDER_ENDPOINTS = 10;
 
 const endpointEnvVars: Partial<Record<ProviderId, string>> = {
+  grok: "XAI_BASE_URL",
   mistral: "MISTRAL_BASE_URL",
   hinoki: "HINOKI_BASE_URL",
   sarvam: "SARVAM_BASE_URL",

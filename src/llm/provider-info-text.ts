@@ -112,6 +112,12 @@ Docs: https://docs.river.ai/guides/inference/`,
 
 Setup: clai set sarvam · clai use sarvam · /model
 Docs: https://docs.sarvam.ai/api/token-factory`,
+  grok: `Grok (xAI) — Responses API, vision, reasoning, and native tools
+
+  Credential   XAI_API_KEY or clai set grok
+  Endpoint     https://api.x.ai/v1 (override: XAI_BASE_URL)
+  Models       Live xAI language model catalog; /model refresh to reload
+  Caching      Automatic prefix caching with session affinity`,
   mistral: `Mistral — native chat, multimodal input, tools, and reasoning
 
   API          https://api.mistral.ai/v1

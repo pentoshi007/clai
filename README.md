@@ -160,7 +160,7 @@ Run `clai set <provider>` to add a key (`--from-env <variable>` imports one from
 </details>
 
 <details>
-<summary><b>API, keyless and local providers</b>: 38 providers including Free, Ollama, Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Hinoki</summary>
+<summary><b>API, keyless and local providers</b>: Free, Ollama, Anthropic, OpenAI, Gemini, Grok, DeepSeek, OpenRouter, Hinoki, and more</summary>
 
 | Provider | Provider ID | Credential or endpoint variable |
 | --- | --- | --- |
@@ -170,6 +170,7 @@ Run `clai set <provider>` to add a key (`--from-env <variable>` imports one from
 | DeepSeek | `deepseek` | `DEEPSEEK_API_KEY` |
 | Google Gemini | `gemini` | `GEMINI_API_KEY` |
 | GLM / Zhipu | `glm` | `GLM_API_KEY`, `ZHIPU_API_KEY`, or `ZAI_API_KEY` |
+| [Grok (xAI)](PROVIDERS.md#grok-xai) | `grok` or `xai` | `XAI_API_KEY`; optional `XAI_BASE_URL`. Live model capabilities, image input, native tools, and session-aware prompt caching. |
 | Kimi / Moonshot | `kimi` | `KIMI_API_KEY` or `MOONSHOT_API_KEY` |
 | MiniMax | `minimax` | `MINIMAX_API_KEY` |
 | Mistral | `mistral` | `MISTRAL_API_KEY`; optional `MISTRAL_BASE_URL` for regional endpoints. |

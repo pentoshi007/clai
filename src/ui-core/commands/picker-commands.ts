@@ -3,6 +3,8 @@ import { getProvider } from "../../llm/router.js";
 import { listProviderModels } from "../../llm/model-discovery.js";
 import { isFallbackModelList } from "../../llm/model-list-cache.js";
 import { modelMaxOutputTokens, providerAdvertisedContextWindow } from "../../llm/context-windows.js";
+import { GROK_BASE_URL } from "../../llm/grok-catalog.js";
+import { displayReasoningEfforts } from "../../llm/capabilities.js";
 import { SUBQ_BASE_URL } from "../../llm/subq-catalog.js";
 import { formatTokenCount } from "../../llm/token-usage.js";
 import { defaultModels, normalizeEndpointUrl, redactSecrets } from "../../llm/provider.js";
@@ -41,7 +43,7 @@ async function discoverModelChoices(provider: ProviderId, refresh?: boolean): Pr
     if (isFallbackModelList(models)) {
       return { models: models.length ? models : getKnownModels(provider), source: "known", error: FALLBACK_LIST_ERROR };
     }
-    if (models.length || provider === "subq") return { models, source: "live" };
+    if (models.length || provider === "subq" || provider === "grok") return { models, source: "live" };
     return { models: getKnownModels(provider), source: "known" };
   } catch (error) {
     const detail = redactSecrets(error instanceof Error ? error.message : String(error));
@@ -71,11 +73,16 @@ export async function resolveModelsForProvider(
   return { ...list, models };
 }
 
-function subqModelLimits(provider: ProviderId, model: string): string | undefined {
-  if (provider !== "subq") return undefined;
+function modelPickerDetails(provider: ProviderId, model: string): string | undefined {
+  if (provider !== "subq" && provider !== "grok") return undefined;
   const context = providerAdvertisedContextWindow(provider, model);
   const output = modelMaxOutputTokens(provider, model);
-  return [context && `${formatTokenCount(context)} context`, output && `${formatTokenCount(output)} output`].filter(Boolean).join(" · ") || undefined;
+  const details = [context && `${formatTokenCount(context)} context`, output && `${formatTokenCount(output)} output`];
+  if (provider === "grok") {
+    const efforts = displayReasoningEfforts(provider, model);
+    details.push(efforts?.length ? `effort ${efforts.map((level) => level === "none" ? "off" : level).join(", ")}` : undefined);
+  }
+  return details.filter(Boolean).join(" · ") || undefined;
 }
 
 function showModelDiscovery(services: AppServices, provider: ProviderId, label: string, result: ModelChoices, refresh: boolean): void {
@@ -125,10 +132,11 @@ export async function handleModel(
   services.overlay.openPicker(
     {
       title: `Models · ${label}${source === "live" ? " · live" : ""}`,
+      ...(provider === "grok" ? { twoLine: true } : {}),
       options: models.map((value) => ({
         value,
         label: value,
-        description: subqModelLimits(provider, value),
+        description: modelPickerDetails(provider, value),
         active: value === currentModel,
       })),
     },
@@ -312,7 +320,7 @@ export async function handleModels(
       options: entries.map((entry) => ({
         value: `${entry.provider}${CATALOG_SEPARATOR}${entry.model}`,
         label: `${getProvider(entry.provider).displayName} / ${entry.model}`,
-        description: entry.live ? "live catalogue" : "known models",
+        description: [entry.live ? "live catalogue" : "known models", modelPickerDetails(entry.provider, entry.model)].filter(Boolean).join(" · "),
         active: entry.provider === activeProvider && entry.model === state.model,
       })),
     },
@@ -358,6 +366,7 @@ const PROVIDER_BASE_URLS: Record<string, string> = {
   openrouter: "https://openrouter.ai/api/v1",
   openai: "https://api.openai.com/v1",
   anthropic: "https://api.anthropic.com/v1",
+  grok: GROK_BASE_URL,
   river: "https://api.river.ai/v1",
   sarvam: "https://api.sarvam.ai/v2",
   mistral: "https://api.mistral.ai/v1",
@@ -634,9 +643,11 @@ async function activateProvider(services: AppServices, next: ProviderId): Promis
   services.overlay.openPicker(
     {
       title: `Models · ${label}${source === "live" ? " · live" : ""}`,
+      ...(next === "grok" ? { twoLine: true } : {}),
       options: models.map((value) => ({
         value,
         label: value,
+        description: next === "grok" ? modelPickerDetails(next, value) : undefined,
         active: value === model,
       })),
     },

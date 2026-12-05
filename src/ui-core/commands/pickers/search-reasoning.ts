@@ -1,7 +1,8 @@
 import type { CommandInvocation } from "../../../app/commands/command.js";
 import { clearReasoningRejection, displayReasoningEfforts, effectiveThinkingEffort, modelCatalogFacts, modelReasoningEvidence, modelReasoningIsMandatory, modelSupportsThinking, routeReasoningIsMandatory } from "../../../llm/capabilities.js";
-import { getConfig, getExaSearchType, setActiveSearchProvider, setExaSearchType, setThinking } from "../../../store/config.js";
+import { getConfig, getExaSearchType, getProviderModel, setActiveSearchProvider, setExaSearchType, setThinking } from "../../../store/config.js";
 import { saveSessionModel as saveSessionThinking } from "../../../store/session-model.js";
+import { listProviderModels } from "../../../llm/model-discovery.js";
 import { hasMainEffortKnowledge, resolvedMainEffort } from "../../../llm/main-effort-discovery.js";
 import { getSearchProviderKey, setSecret } from "../../../store/keys.js";
 import { assertSearchProvider, searchProviders } from "../../../tools/web/providers/provider.js";
@@ -134,13 +135,32 @@ function reasoningOptions(provider: ProviderId, model: string, values: readonly 
   }));
 }
 
-export function handleReasoning(services: AppServices, invocation: CommandInvocation): void {
+export function handleReasoning(services: AppServices, invocation: CommandInvocation): void | Promise<void> {
   const state = services.session.getState();
   const provider = state.provider ?? getConfig().defaultProvider;
-  const model = state.model ?? "";
+  if (provider === "grok") return refreshGrokEffortPicker(services, invocation);
+  showReasoningPicker(services, invocation, provider, state.model ?? "");
+}
+
+async function refreshGrokEffortPicker(services: AppServices, invocation: CommandInvocation): Promise<void> {
+  const model = services.session.getState().model ?? getProviderModel("grok");
+  await listProviderModels("grok").catch(() => {
+    services.session.notice("warn", "Could not refresh Grok model capabilities · using known information");
+  });
+  const current = services.session.getState();
+  if ((current.provider ?? getConfig().defaultProvider) !== "grok" || (current.model ?? getProviderModel("grok")) !== model) return;
+  showReasoningPicker(services, invocation, "grok", model);
+}
+
+function showReasoningPicker(services: AppServices, invocation: CommandInvocation, provider: ProviderId, model: string): void {
   const values = reasoningOptionValues(provider, model);
   if (invocation.args) {
-    const value = invocation.args.trim().toLowerCase();
+    const arg = invocation.args.trim().toLowerCase();
+    const value = provider === "grok" && arg === "none" ? "off" : arg;
+    if (provider === "grok" && !values.includes(value) && !(value === "ultra" && values.some((level) => level !== "off"))) {
+      services.session.notice("warn", values.length ? `Supported Grok efforts: ${values.join(", ")}` : "This Grok model has no advertised effort controls.");
+      return;
+    }
     if (provider === "subq" && !values.includes(value)) {
       services.session.notice("warn", values.length ? `Supported SubQ efforts: ${values.join(", ")}` : "This SubQ model has no adjustable effort controls.");
       return;
@@ -150,7 +170,8 @@ export function handleReasoning(services: AppServices, invocation: CommandInvoca
   }
   const options = reasoningOptions(provider, model, values);
   if (options.length === 0) {
-    services.session.notice("info", `${provider}/${model} uses reasoning without adjustable effort controls`);
+    const detail = provider === "grok" ? "has no advertised effort controls" : "uses reasoning without adjustable effort controls";
+    services.session.notice("info", `${provider}/${model} ${detail}`);
     return;
   }
   services.overlay.openPicker(
@@ -186,6 +207,7 @@ function adjustableEffortOptions(provider: ProviderId, accepted: readonly string
 export function reasoningOptionValues(provider: ProviderId, model: string): readonly string[] {
   const accepted = displayReasoningEfforts(provider, model) ?? [];
   if (provider === "subq") return accepted;
+  if (provider === "grok") return accepted.map((effort) => effort === "none" ? "off" : effort).filter((effort) => effort in REASONING_DESCRIPTIONS);
   const supportsThinking = modelSupportsThinking(provider, model);
   const evidence = modelReasoningEvidence(provider, model);
   if (!supportsThinking && evidence !== "unknown" && evidence !== "rejected") return ["off"];

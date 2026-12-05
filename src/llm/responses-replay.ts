@@ -1,12 +1,18 @@
-import type { ChatMessage, ResponsesReplay } from "../types.js";
+import type { ChatMessage, ReasoningArtifactReplayTarget, ResponsesReplay } from "../types.js";
 import { fromWireName } from "./tool-protocol.js";
-import { reasoningArtifactItems, reasoningArtifactsForMessage } from "./reasoning-artifacts.js";
+import { createReasoningArtifactProvenance, reasoningArtifactItems, reasoningArtifactsForMessage } from "./reasoning-artifacts.js";
+
+import type { ResponsesDialectConfig } from "./responses-config.js";
+
+export function preservesResponsesOutput(provider: string): boolean {
+  return provider === "codex" || provider === "grok";
+}
 
 const REDACTED_CONTENT = /••••|\[REDACTED\]/i;
 
 export function restoreResponsesReplay(message: ChatMessage): ChatMessage {
   const replay = message.responsesReplay;
-  if (replay?.provider !== "codex" || !Array.isArray(replay.items)) return message;
+  if (!replay || !preservesResponsesOutput(replay.provider) || !Array.isArray(replay.items)) return message;
   const damaged = replay.items.some((item) => item.type === "reasoning"
     && typeof item.encrypted_content === "string" && REDACTED_CONTENT.test(item.encrypted_content));
   if (!damaged) return message;
@@ -36,14 +42,18 @@ export function redactResponsesReplay(replay: ResponsesReplay, redact: (text: st
   };
 }
 
-export function captureResponsesReplay(provider: string, model: string, output: unknown): ResponsesReplay | undefined {
-  if (provider !== "codex" || !Array.isArray(output) || output.length === 0) return undefined;
+export function captureResponsesReplay(config: ResponsesDialectConfig, model: string, output: unknown): ResponsesReplay | undefined {
+  const provider = config.providerId;
+  if (!preservesResponsesOutput(provider) || !Array.isArray(output) || output.length === 0) return undefined;
   const items = output.filter((item): item is Record<string, unknown> =>
     Boolean(item && typeof item === "object" && !Array.isArray(item)
       && ["message", "reasoning", "function_call"].includes(item.type)),
   );
   if (items.length !== output.length) return undefined;
-  return { provider, model, items: structuredClone(items) };
+  const endpointHash = provider === "grok" ? createReasoningArtifactProvenance({
+    provider, model, dialect: config.artifactDialect, endpoint: config.baseUrl,
+  }).endpointHash : undefined;
+  return { provider, model, ...(endpointHash ? { endpointHash } : {}), items: structuredClone(items) };
 }
 
 function canonicalJson(value: unknown): string {
@@ -53,9 +63,11 @@ function canonicalJson(value: unknown): string {
   });
 }
 
-export function responsesReplayItems(message: ChatMessage, provider: string, model: string): readonly Record<string, unknown>[] | undefined {
+export function responsesReplayItems(message: ChatMessage, target: ReasoningArtifactReplayTarget): readonly Record<string, unknown>[] | undefined {
   const replay = restoreResponsesReplay(message).responsesReplay;
-  if (provider !== "codex" || replay?.provider !== provider || replay.model !== model || !Array.isArray(replay.items)) return undefined;
+  if (!replay || replay.provider !== target.provider || replay.model !== target.model) return undefined;
+  if (!preservesResponsesOutput(replay.provider) || !Array.isArray(replay.items)) return undefined;
+  if (replay.provider === "grok" && replay.endpointHash !== target.endpointHash) return undefined;
   let text = "";
   const calls: Array<{ id: unknown; name: string; args: unknown }> = [];
   for (const item of replay.items) {

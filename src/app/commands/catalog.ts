@@ -219,6 +219,7 @@ export const slashCommands: SlashCommand[] = [
 ];
 
 export const knownModels: Record<string, string[]> = {
+  grok: ["grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3"],
   mistral: ["mistral-small-latest", "mistral-medium-latest", "mistral-large-latest"],
   sarvam: [...SARVAM_MODELS],
   gemini: [

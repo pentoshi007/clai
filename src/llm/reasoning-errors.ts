@@ -37,7 +37,7 @@ export function isInvalidReasoningContentError(error: unknown): boolean {
   if (status !== undefined && status !== 400 && status !== 422) return false;
   if (isMissingReasoningContentError(error)) return false;
   const text = errorHaystack(error);
-  return /\binvalid_encrypted_content\b|encrypted[_ ]content.{0,160}(?:could not be verified|cannot be verified|could not be decrypted|could not be parsed)/i.test(text)
+  return /\binvalid_encrypted_content\b|could not decrypt the provided encrypted_content|encrypted[_ ]content.{0,160}(?:could not be verified|cannot be verified|could not be decrypted|could not be parsed)/i.test(text)
     || INVALID_REASONING_CONTENT_RE.test(text);
 }
 

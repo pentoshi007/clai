@@ -277,6 +277,14 @@ export const CONFORMANCE_ROUTES: readonly ConformanceRoute[] = [
     streamUrlContains: ":streamGenerateContent",
   },
   {
+    id: "grok",
+    provider: "grok",
+    family: "meta_responses",
+    model: "grok-4.7",
+    auth: { apiKey: "xai-conformance-key", baseUrl: FAKE_BASE },
+    urlContains: "/responses",
+  },
+  {
     id: "meta",
     provider: "meta",
     family: "meta_responses",

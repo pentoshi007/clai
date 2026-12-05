@@ -135,7 +135,7 @@ describe("artifact persistence and resume", () => {
     expect(restored!.content).toBe("Credential sk-••••••");
     expect(JSON.stringify(restored!.responsesReplay!.items[1])).not.toContain("sk-visible-secret");
     const { responsesReplayItems } = await import("../../src/llm/responses-replay.js");
-    expect(responsesReplayItems(restored!, "codex", model)?.[0]).toEqual(reasoning);
+    expect(responsesReplayItems(restored!, { provider: "codex", model, dialect: "openai-compatible" })?.[0]).toEqual(reasoning);
     expect(message.responsesReplay!.items[1]).toMatchObject({ content: [{ text: "Credential sk-visible-secret" }] });
   });
 

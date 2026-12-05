@@ -8,6 +8,7 @@ import { WIRE_EFFORT_SCALE } from "./reasoning-controls.js";
 import { catalogEffortList, type CatalogFacts } from "./catalog-facts.js";
 import { modelFamilyFor } from "./model-families.js";
 import { geminiThinkingSpec } from "./gemini-thinking.js";
+import { documentedGrokFacts } from "./grok-models.js";
 import { GATEWAY_FAMILY_EXCLUDED_PROVIDERS } from "./provider-profile-layers.js";
 import {
   endpointAcceptedEfforts,
@@ -189,6 +190,12 @@ export function effectiveThinkingEffort(
   model: string,
   thinking: ReasoningPreference | undefined,
 ): ReasoningEffort | undefined {
+  if (provider === "grok") {
+    const efforts = displayReasoningEfforts(provider, model) ?? [];
+    if (!thinking || !efforts.length) return undefined;
+    if (!thinking.enabled) return efforts.includes("none") ? "none" : undefined;
+    return clampEffortToRoute(thinking.effort, efforts);
+  }
   if (provider === "subq") return subqEffectiveEffort(modelCatalogFacts(provider, model)?.reasoning, thinking);
   if (!thinking?.enabled) {
     if (provider !== "sarvam" || !routeReasoningIsMandatory(provider, model)) return undefined;
@@ -461,11 +468,11 @@ function declaredThinkingSupport(provider: ProviderId, model: string): boolean {
 }
 
 function publishedDisplayEfforts(provider: ProviderId, model: string): readonly string[] | undefined {
-  if (provider !== "meta" && provider !== "subq") return undefined;
+  if (provider !== "meta" && provider !== "subq" && provider !== "grok") return undefined;
   const published = modelCatalogFacts(provider, model)?.reasoning;
   if (published?.supported === false) return [];
   if (Array.isArray(published?.supportedEfforts)) return published.supportedEfforts;
-  return provider === "subq" ? [] : undefined;
+  return provider === "meta" ? undefined : [];
 }
 
 function fallbackDisplayEfforts(provider: ProviderId, model: string): readonly string[] | undefined {
@@ -525,6 +532,7 @@ export function modelCatalogFacts(
     ? scope.get(model.trim().toLowerCase())
     : catalogFactsByRoute.get(catalogFactsKey(provider, model));
   if (provider === "river") return riverModelFacts(model, facts);
+  if (provider === "grok") return facts ?? documentedGrokFacts(model);
   if (provider === "subq") return subqModelFacts(model, facts);
   if (provider === "sarvam") {
     const remembered = !scope && facts?.contextTokens === undefined ? rememberedModelLimits(provider, model) : undefined;

@@ -270,7 +270,7 @@ function toResponsesInput(
     } else if (message.role === "assistant") {
       const originalItems = portable
         ? undefined
-        : responsesReplayItems(message, replay.target.provider, replay.target.model);
+        : responsesReplayItems(message, replay.target);
       if (originalItems) {
         input.push(...originalItems);
         continue;
@@ -369,7 +369,7 @@ export function buildResponsesBody(
   else if (config.providerId !== "meta" && config.providerId !== "sarvam" && hasMainEffortKnowledge(config.providerId, options.model) && plan.controls.reasoning && !plan.controls.controlSuppression) {
     reasoning = { ...reasoning, effort: plan.controls.reasoning.enabled ? plan.controls.reasoning.effort : "none" };
   }
-  const supportsTools = config.providerId !== "sarvam" ||
+  const supportsTools = (config.providerId !== "sarvam" && config.providerId !== "grok") ||
     (modelCatalogFacts(config.providerId, options.model)?.tools !== false &&
       !isTextOnlyModel(config.providerId, options.model));
   const input = toResponsesInput(

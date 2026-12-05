@@ -1,6 +1,7 @@
 import type { ProviderId } from "../../types.js";
 
 const CATALOG_VISION_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>([
+  "grok",
   "mistral",
   "river",
   "sarvam",
@@ -13,10 +14,11 @@ const CATALOG_VISION_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>([
 ]);
 
 const CATALOG_MANDATORY_REASONING_PROVIDERS: ReadonlySet<ProviderId> =
-  new Set<ProviderId>(["cline", "river", "sarvam", "hinoki", "refuseless", "silkcompute", "subq"]);
+  new Set<ProviderId>(["cline", "river", "sarvam", "hinoki", "refuseless", "silkcompute", "subq", "grok"]);
 
 const CATALOG_REASONING_SUPPORT_PROVIDERS: ReadonlySet<string> = new Set<ProviderId>([
   "cline",
+  "grok",
   "meta",
   "sarvam",
   "unaligned",

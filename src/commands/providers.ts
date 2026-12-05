@@ -1,5 +1,6 @@
 import chalk from "chalk";
 import { askChoice, askLine, askSecret } from "../noninteractive/readline-prompts.js";
+import { prefetchProviderCatalog } from "../llm/catalog-prefetch.js";
 import { getProvider, pingProvider } from "../llm/router.js";
 import {
   assertProvider,
@@ -180,6 +181,8 @@ function invalidFormatHint(provider: ProviderId): string {
     return "Vercel AI Gateway keys are issued by Vercel (AI_GATEWAY_API_KEY)";
   if (provider === "deepseek")
     return "DeepSeek keys start with sk- (from https://platform.deepseek.com)";
+  if (provider === "grok")
+    return "Grok API keys are issued in the xAI Console (https://console.x.ai/)";
   if (provider === "mistral")
     return "Mistral API keys are issued in Mistral Studio (https://console.mistral.ai/api-keys)";
   if (provider === "kimi")
@@ -482,7 +485,10 @@ export async function ensureProviderConfigured(
     return;
   }
   const secret = await getProviderSecret(provider);
-  if (secret.value || envValue(provider) || provider === "ollama" || provider === "free") return;
+  if (secret.value || envValue(provider) || provider === "ollama" || provider === "free") {
+    if (provider === "grok") await prefetchProviderCatalog(provider);
+    return;
+  }
   if (!process.stdin.isTTY) return;
   const entered = await promptForSecret(provider);
   if (!entered) return;

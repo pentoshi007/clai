@@ -61,6 +61,7 @@ export const universalVisionPatterns: RegExp[] = [
 export const visionPatterns: Record<ProviderId, RegExp[]> = {
   hinoki: [/^hinoki-offensive$/i],
   constellation: [],
+  grok: [],
   sarvam: [],
   river: [
     /^deepseek-ai\/DeepSeek-V4\.1-Flash(?:-1017)?$/i,

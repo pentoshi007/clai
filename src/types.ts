@@ -4,6 +4,7 @@ export const providerIds = [
   "openrouter",
   "openai",
   "anthropic",
+  "grok",
   "mistral",
   "hinoki",
   "river",
@@ -184,6 +185,7 @@ export type ReasoningArtifactReplayObserver = (
 export interface ResponsesReplay {
   readonly provider: ProviderId;
   readonly model: string;
+  readonly endpointHash?: string | undefined;
   readonly items: readonly Record<string, unknown>[];
 }
 

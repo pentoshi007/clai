@@ -44,6 +44,7 @@ const NATIVE_WIRE_API: Partial<Record<ProviderId, WireApi>> = {
   ollama: "ollama-chat",
   codex: "responses",
   subq: "responses",
+  grok: "responses",
 };
 
 export function providerWireApi(provider: ProviderId, model: string): WireApi {

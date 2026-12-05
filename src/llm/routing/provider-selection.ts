@@ -12,6 +12,7 @@ import {
 import type { ProviderId } from "../../types.js";
 import { agentrouterProvider } from "../agentrouter.js";
 import { anthropicProvider } from "../anthropic.js";
+import { grokProvider } from "../grok.js";
 import { mistralProvider } from "../mistral.js";
 import { hinokiProvider } from "../hinoki.js";
 import { riverProvider } from "../river.js";
@@ -65,6 +66,7 @@ export const providers: Record<ProviderId, LlmProvider> = {
   openrouter: openrouterProvider,
   openai: openaiProvider,
   anthropic: anthropicProvider,
+  grok: grokProvider,
   mistral: mistralProvider,
   hinoki: hinokiProvider,
   river: riverProvider,
@@ -116,6 +118,7 @@ const fallbackOrder: ProviderId[] = [
   "bynara",
   "openai",
   "anthropic",
+  "grok",
   "mistral",
   "hinoki",
   "river",

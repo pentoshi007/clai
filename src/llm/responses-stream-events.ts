@@ -367,7 +367,7 @@ export function finalizeStreamResult(
   const api = config.providerId === "meta" ? "meta-responses" : "responses";
   const reasoningPart = streamReasoningReplay(config, model, state, request.onStreamEvent);
   const usagePart = streamUsageResult(state);
-  const responsesReplay = captureResponsesReplay(config.providerId, model,
+  const responsesReplay = captureResponsesReplay(config, model,
     [...state.outputItems.entries()].sort(([left], [right]) => left - right).map(([, item]) => item),
   );
   const responseId = config.finishOnTerminalEvent ? state.responseId : undefined;

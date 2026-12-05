@@ -95,6 +95,7 @@ An environment credential is also used directly when no stored credentials take 
 | DeepSeek | `deepseek` | `DEEPSEEK_API_KEY` |
 | Google Gemini | `gemini` | `GEMINI_API_KEY` |
 | GLM / Zhipu | `glm` | `GLM_API_KEY`, `ZHIPU_API_KEY`, or `ZAI_API_KEY` |
+| Grok (xAI) | `grok` (`xai`) | `XAI_API_KEY` |
 | Kimi / Moonshot | `kimi` | `KIMI_API_KEY` or `MOONSHOT_API_KEY` |
 | MiniMax | `minimax` | `MINIMAX_API_KEY` |
 | Mistral | `mistral` | `MISTRAL_API_KEY` |
@@ -164,6 +165,23 @@ Create a `sk-gw-…` key in the [Gate dashboard](https://app.constellationgate.a
 The [OpenAI-compatible endpoint](https://docs.constellationgate.ai/guides/openai-sdk/) is `https://gateway.constellationgate.ai/v1`. `/model` discovers model IDs, context/output limits, vision, reasoning, and function-tool support from `/models`, cached per credential for one minute. Transient catalog failures retain the last successful catalog for that credential; authentication failures are not hidden. The default is `openai/gpt-5-4-mini`.
 
 Streaming, tools and tool-result replay, parallel calls, images, cancellation, multiple keys, subagents, and usage accounting use the shared provider lifecycle in both UIs. `/context` uses catalog limits and reported prompt usage. `/effort` follows advertised or runtime-learned settings; reasoning tags alone do not imply every effort is supported. Unchanged message and tool prefixes preserve automatic upstream cache reuse; cached input and cache-write counters are reported when returned by the API. Cache hits are controlled by Gate and its upstream providers, not guaranteed by clai.
+
+### Grok (xAI)
+
+Create a key using the [Grok API quickstart](https://docs.grok.com/developers/quickstart), then run:
+
+```sh
+clai set grok
+clai use grok
+```
+
+You can use `XAI_API_KEY` directly instead. Repeat `clai set grok` to add keys; `/set grok` manages the pool in either terminal UI. Enabled keys rotate on auth, model access, quota, and rate-limit errors. Prefer keys from the same xAI team: encrypted reasoning from another team may be ignored. `XAI_BASE_URL` or `clai set grok --url <url>` overrides the global endpoint (`https://api.x.ai/v1`).
+
+The default is `grok-4.7`. `/model` and `/models` list the language models and aliases available to the selected endpoint and key, with context limits and advertised efforts. `/model refresh` bypasses the two-minute metadata cache. clai takes modalities and effort levels from xAI's language catalog and context limits from `/models`. If xAI omits a limit or effort list, clai uses xAI's [published model information](https://docs.grok.com/developers/models) where available. `/effort` offers `off` only when that model accepts `none`. Image and video generation models use separate APIs and are not part of the chat picker.
+
+Grok uses the [Responses API](https://docs.grok.com/developers/rest-api-reference/inference/responses) for streaming, inline image input, and native function calling. clai sends `store: false` and replays compatible responses, including encrypted reasoning and tool calls, in their original order. Tools run through clai's usual permissions and execution controls.
+
+clai keeps the shared prompt prefix stable and sends a hashed session `prompt_cache_key` for [cache routing](https://docs.grok.com/developers/advanced-api-usage/prompt-caching/maximizing-cache-hits). `/usage` reports cached-input and reasoning tokens when xAI returns them. Cache hits depend on xAI routing and eviction; a stable key cannot guarantee a hit.
 
 ### Mistral
 

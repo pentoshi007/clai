@@ -999,6 +999,32 @@ export const FAMILY_LAYERS: Partial<Record<ProviderId, ProviderProfileLayer>> = 
       naturalEofAccepted: false,
     },
   },
+  grok: {
+    evidence: providerDoc("https://docs.grok.com/developers/model-capabilities/text/reasoning"),
+    transport: { authType: "bearer", keyEnv: "XAI_API_KEY", baseUrlEnv: "XAI_BASE_URL" },
+    capabilities: { tools: "supported", structuredOutput: "supported" },
+    reasoning: {
+      control: {
+        dialect: "openai-nested-reasoning",
+        status: "supported",
+        evidence: providerDoc("https://docs.grok.com/developers/model-capabilities/text/reasoning"),
+      },
+      disableForm: "effort-none",
+      outputShapes: ["encrypted-reasoning-items"],
+      replayScope: "all-history",
+      finalTurnPreservation: "supported",
+    },
+    cache: {
+      kind: "automatic-prefix",
+      affinityField: "prompt_cache_key",
+      cacheAffectingFields: ["model", "input", "tools", "tool_choice", "parallel_tool_calls", "reasoning.effort", "prompt_cache_key"],
+    },
+    usage: {
+      cachedInput: ["usage.input_tokens_details.cached_tokens"],
+      reasoningOutput: ["usage.output_tokens_details.reasoning_tokens"],
+    },
+    terminal: { proofs: ["response-completed", "response-incomplete"], naturalEofAccepted: false },
+  },
   codex: {
     evidence: providerDoc("codex-responses"),
     transport: { authType: "bearer", systemPolicy: "single-leading" },

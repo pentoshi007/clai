@@ -8700,6 +8700,522 @@ exports[`serialized request snapshots > glm / tools 1`] = `
 }
 `;
 
+exports[`serialized request snapshots > grok / images 1`] = `
+{
+  "body": {
+    "include": [
+      "reasoning.encrypted_content",
+    ],
+    "input": [
+      {
+        "content": [
+          {
+            "text": "stable system prefix for cache reuse",
+            "type": "input_text",
+          },
+        ],
+        "role": "system",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "describe this image",
+            "type": "input_text",
+          },
+          {
+            "detail": "high",
+            "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+            "type": "input_image",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "max_output_tokens": 1024,
+    "model": "grok-4.7",
+    "prompt_cache_key": "clai-9b6a020f4be1ef66fd8cde2c520140b2ed46e245",
+    "store": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://conformance.invalid/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > grok / minimal 1`] = `
+{
+  "body": {
+    "include": [
+      "reasoning.encrypted_content",
+    ],
+    "input": [
+      {
+        "content": [
+          {
+            "text": "stable system prefix for cache reuse",
+            "type": "input_text",
+          },
+        ],
+        "role": "system",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "second user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "max_output_tokens": 1024,
+    "model": "grok-4.7",
+    "prompt_cache_key": "clai-9b6a020f4be1ef66fd8cde2c520140b2ed46e245",
+    "store": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://conformance.invalid/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > grok / reasoning-control 1`] = `
+{
+  "body": {
+    "include": [
+      "reasoning.encrypted_content",
+    ],
+    "input": [
+      {
+        "content": [
+          {
+            "text": "stable system prefix for cache reuse",
+            "type": "input_text",
+          },
+        ],
+        "role": "system",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "second user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "max_output_tokens": 1024,
+    "model": "grok-4.7",
+    "prompt_cache_key": "clai-9b6a020f4be1ef66fd8cde2c520140b2ed46e245",
+    "reasoning": {
+      "effort": "high",
+    },
+    "store": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://conformance.invalid/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > grok / tool-loop-replay 1`] = `
+{
+  "body": {
+    "include": [
+      "reasoning.encrypted_content",
+    ],
+    "input": [
+      {
+        "content": [
+          {
+            "text": "stable system prefix for cache reuse",
+            "type": "input_text",
+          },
+        ],
+        "role": "system",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "read the example file",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "arguments": "{"path":"docs/example.md"}",
+        "call_id": "call_replay_1",
+        "name": "fs_read",
+        "type": "function_call",
+      },
+      {
+        "call_id": "call_replay_1",
+        "output": "example file contents",
+        "type": "function_call_output",
+      },
+    ],
+    "max_output_tokens": 1024,
+    "model": "grok-4.7",
+    "parallel_tool_calls": true,
+    "prompt_cache_key": "clai-9b6a020f4be1ef66fd8cde2c520140b2ed46e245",
+    "reasoning": {
+      "effort": "medium",
+    },
+    "store": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "description": "read a file",
+        "name": "fs_read",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+      {
+        "description": "run a shell command",
+        "name": "shell_run",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://conformance.invalid/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > grok / tool-loop-replay-unsigned 1`] = `
+{
+  "body": {
+    "include": [
+      "reasoning.encrypted_content",
+    ],
+    "input": [
+      {
+        "content": [
+          {
+            "text": "stable system prefix for cache reuse",
+            "type": "input_text",
+          },
+        ],
+        "role": "system",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "read the example file",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "arguments": "{"path":"docs/example.md"}",
+        "call_id": "call_replay_1",
+        "name": "fs_read",
+        "type": "function_call",
+      },
+      {
+        "call_id": "call_replay_1",
+        "output": "example file contents",
+        "type": "function_call_output",
+      },
+    ],
+    "max_output_tokens": 1024,
+    "model": "grok-4.7",
+    "parallel_tool_calls": true,
+    "prompt_cache_key": "clai-9b6a020f4be1ef66fd8cde2c520140b2ed46e245",
+    "reasoning": {
+      "effort": "medium",
+    },
+    "store": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "description": "read a file",
+        "name": "fs_read",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+      {
+        "description": "run a shell command",
+        "name": "shell_run",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://conformance.invalid/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > grok / tools 1`] = `
+{
+  "body": {
+    "include": [
+      "reasoning.encrypted_content",
+    ],
+    "input": [
+      {
+        "content": [
+          {
+            "text": "stable system prefix for cache reuse",
+            "type": "input_text",
+          },
+        ],
+        "role": "system",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "second user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "max_output_tokens": 1024,
+    "model": "grok-4.7",
+    "parallel_tool_calls": true,
+    "prompt_cache_key": "clai-9b6a020f4be1ef66fd8cde2c520140b2ed46e245",
+    "store": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "description": "read a file",
+        "name": "fs_read",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+      {
+        "description": "run a shell command",
+        "name": "shell_run",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://conformance.invalid/v1/responses",
+}
+`;
+
 exports[`serialized request snapshots > hetzner / images 1`] = `
 {
   "body": {

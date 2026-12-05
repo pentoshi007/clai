@@ -8,7 +8,7 @@ import {
   createReasoningArtifactProvenance,
 } from "./reasoning-artifacts.js";
 import type { ResponsesDialectConfig } from "./responses-config.js";
-import { captureResponsesReplay } from "./responses-replay.js";
+import { captureResponsesReplay, preservesResponsesOutput } from "./responses-replay.js";
 
 export interface ToolCallAccumulator {
   id?: string;
@@ -179,7 +179,7 @@ export function responsesReasoningArtifacts(
       kind: "encrypted",
       raw: item,
       provenance,
-      replay: config.providerId === "codex"
+      replay: preservesResponsesOutput(config.providerId)
         ? { scope: "all-history", persistence: "all-turns" }
         : replayable
         ? { scope: "tool-turn", persistence: "tool-turn" }
@@ -293,7 +293,7 @@ export function assembleCompletionResult(
     outputBudgetIncomplete,
   } = input;
   const api = config.providerId === "meta" ? "meta-responses" : "responses";
-  const responsesReplay = captureResponsesReplay(config.providerId, model, parsed.outputItems);
+  const responsesReplay = captureResponsesReplay(config, model, parsed.outputItems);
   const toolCalls = config.outputBudgetFromUsage && outputBudgetIncomplete ? [] : parsed.toolCalls;
   return {
     text: parsed.text,

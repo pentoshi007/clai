@@ -204,6 +204,7 @@ function serializerId(
       return "meta-responses";
     case "vercel":
     case "subq":
+    case "grok":
       return "responses";
     case "ollama":
       return "ollama-chat";
