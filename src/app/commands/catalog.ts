@@ -1,6 +1,7 @@
 import { codexFallbackModels } from "../../llm/codex-models.js";
 import { nvidiaFallbackModels } from "../../llm/nvidia.js";
 import { SARVAM_MODELS } from "../../llm/sarvam-models.js";
+import { SUBQ_FALLBACK_MODELS } from "../../llm/subq-models.js";
 
 export interface SlashCommand {
   command: string;
@@ -504,6 +505,7 @@ export const knownModels: Record<string, string[]> = {
     "deepseek-chat",
     "deepseek-reasoner",
   ],
+  subq: [...SUBQ_FALLBACK_MODELS],
   silkcompute: [
     "deepseek-v4.1-flash-1017-uncensored",
     "glm-5.3-flash-uncensored",

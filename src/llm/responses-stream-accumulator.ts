@@ -4,7 +4,7 @@ import { wireToolArguments } from "./tool-wire/argument-repair.js";
 import { normalizeTokenUsage, withReasoningObservation } from "./token-usage.js";
 import { mergeResponsesUsageCounters, type ResponsesUsageCounters } from "./responses-usage.js";
 import type { TokenUsage } from "./token-usage.js";
-import { emitStreamReasoningArtifacts } from "./stream-events.js";
+import { emitStreamReasoningArtifacts, type DeferredReasoning } from "./stream-events.js";
 import type { StreamTerminalProof } from "./provider-profile.js";
 import type { ResponsesDialectConfig } from "./responses-config.js";
 import {
@@ -113,7 +113,7 @@ export function absorbResponseOutput(
   state: StreamAccumulator,
   resp: Record<string, unknown>,
   emitVisible: (text: string) => void,
-  emitReasoningDelta: (text: string) => void,
+  emitReasoningDelta: (text: string, deferred?: DeferredReasoning) => void,
   reasoningContent = false,
 ): void {
   if (!Array.isArray(resp.output)) return;
@@ -132,7 +132,8 @@ export function absorbResponseOutput(
     const remaining = out.reasoningSummary.startsWith(state.reasoningSeen)
       ? out.reasoningSummary.slice(state.reasoningSeen.length)
       : out.reasoningSummary;
-    if (remaining) emitReasoningDelta(remaining);
+    const deferred: DeferredReasoning | undefined = state.reasoningSeen.trim() ? undefined : { kind: "summary" };
+    if (remaining) emitReasoningDelta(remaining, deferred);
   }
   if (out.text && !state.visible.trim()) emitVisible(out.text);
   for (const tc of out.toolCalls) {
@@ -192,5 +193,5 @@ export interface StreamEventContext {
   state: StreamAccumulator;
   watchdog: StreamIdleWatchdog;
   emitVisible: (text: string) => void;
-  emitReasoningDelta: (text: string) => void;
+  emitReasoningDelta: (text: string, deferred?: DeferredReasoning) => void;
 }

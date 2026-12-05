@@ -49,12 +49,13 @@ export function invalidNativeToolHistoryIndexes(
 export function portableToolCallContent(
   message: ChatMessage,
   wireName: (name: string) => string = (name) => name,
+  includeCallIds = false,
 ): string {
   const calls = (message.toolCalls ?? [])
-    .map(
-      (call) =>
-        `[Tool call: ${wireName(call.name)}]\n${call.rawArguments ?? JSON.stringify(call.args ?? {})}`,
-    )
+    .map((call) => {
+      const label = includeCallIds ? toolHistoryLabel(wireName(call.name), call.id) : wireName(call.name);
+      return `[Tool call: ${label}]\n${call.rawArguments ?? JSON.stringify(call.args ?? {})}`;
+    })
     .join("\n\n");
   return [message.content, calls].filter(Boolean).join("\n\n");
 }
@@ -64,4 +65,20 @@ export function portableToolResultContent(
   wireName: (name: string) => string = (name) => name,
 ): string {
   return `[Tool result${message.name ? `: ${wireName(message.name)}` : ""}]\n${message.content}`;
+}
+
+function toolHistoryLabel(name: string | undefined, callId: string | undefined): string {
+  return [name, callId].filter(Boolean).join(" · ");
+}
+
+export function portableToolHistoryMessage(message: ChatMessage): ChatMessage {
+  if (message.role === "tool") {
+    const { toolCallId, name, ok, ...rest } = message;
+    const content = portableToolResultContent({ ...message, name: toolHistoryLabel(name, toolCallId) });
+    return { ...rest, role: "user", content };
+  }
+  if (message.role === "assistant" && message.toolCalls?.length) {
+    return { role: "assistant", content: portableToolCallContent(message, undefined, true) };
+  }
+  return message;
 }

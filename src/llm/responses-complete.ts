@@ -16,7 +16,6 @@ import {
   assembleCompletionResult,
   isOutputBudgetIncomplete,
   parseResponsesOutput,
-  parseResponsesUsage,
   responsesReasoningArtifacts,
 } from "./responses-parse.js";
 
@@ -44,22 +43,17 @@ export async function responsesComplete(
   );
   const data = await readResponsesJson(config, model, response, request.signal);
   validate?.(data);
-  const parsed = parseResponsesOutput(
-    data as { output?: unknown; usage?: unknown },
-    config.reasoningContent,
-  );
+  const parsed = parseResponsesOutput(data, config.reasoningContent);
   const reasoningArtifacts = responsesReasoningArtifacts(
     config,
     model,
     parsed.reasoningItems,
     parsed.reasoningItemPositions,
   );
-  const usage = withReasoningObservation(
-    parsed.usage ?? parseResponsesUsage((data as Record<string, unknown>).usage),
-    Boolean(parsed.reasoningSummary.trim()),
-  );
+  const usage = withReasoningObservation(parsed.usage, Boolean(parsed.reasoningSummary.trim()));
   const outputBudgetIncomplete = isOutputBudgetIncomplete(
     data as Record<string, unknown>,
+    config.outputBudgetFromUsage,
   );
   if (
     !outputBudgetIncomplete &&
@@ -76,6 +70,7 @@ export async function responsesComplete(
   return assembleCompletionResult({
     config,
     model,
+    responseId: data.id,
     parsed,
     usage,
     reasoningArtifacts,

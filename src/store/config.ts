@@ -21,6 +21,7 @@ export const endpointProviders: readonly ProviderId[] = [
   "unaligned",
   "respan",
   "silkcompute",
+  "subq",
 ];
 
 export function providerUsesEndpoints(provider: ProviderId): boolean {
@@ -73,6 +74,7 @@ export const providerCategory: Record<ProviderId, ProviderCategory> = {
   unaligned: "paid-cloud",
   respan: "paid-cloud",
   silkcompute: "paid-cloud",
+  subq: "paid-cloud",
 };
 
 export function resolveProviderCategory(provider: ProviderId): ProviderCategory {

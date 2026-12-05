@@ -272,14 +272,16 @@ async function probeEffort(
   }
 }
 
+function canProbeEffort(input: EffortPreflightInput): boolean {
+  return !input.singleDispatch && input.providerId !== "codex" && input.providerId !== "subq";
+}
+
 export async function preflightEffort(
   input: EffortPreflightInput,
 ): Promise<void> {
-  if (input.providerId === "codex") return;
-  if (input.singleDispatch) return;
+  if (!canProbeEffort(input)) return;
   const thinking = input.request.thinking;
-  if (!thinking) return;
-  if (!thinking.enabled && thinking.effort !== "none") return;
+  if (!thinking || (!thinking.enabled && thinking.effort !== "none")) return;
   const route: EffortPreflightRoute = {
     providerId: input.providerId,
     model: input.model,
@@ -305,7 +307,7 @@ export async function recoverRejectedMainEffort(
   error: unknown,
 ): Promise<CompletionRequest | undefined> {
   const { providerId, model, request, singleDispatch } = input;
-  if (request.purpose !== "turn" || singleDispatch || providerId === "codex") return undefined;
+  if (request.purpose !== "turn" || !canProbeEffort(input)) return undefined;
   if (!request.thinking || reasoningRejectionAdvice(error)?.acceptedEfforts.length) return undefined;
   if (!shouldEnterEffortLadder(error, request.thinking, providerId, model, singleDispatch)) return undefined;
   const rejectedEffort = effectiveThinkingEffort(providerId, model, request.thinking) ?? request.thinking.effort;

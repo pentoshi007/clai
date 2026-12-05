@@ -127,6 +127,7 @@ function serializeTranscriptItem(
         id: item.id,
         content: item.content,
         done: true,
+        ...(item.privateReasoningTokens !== undefined ? { privateReasoningTokens: item.privateReasoningTokens } : {}),
         startedAt: item.startedAt,
         endedAt: item.endedAt,
       };

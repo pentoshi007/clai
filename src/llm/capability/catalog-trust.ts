@@ -9,16 +9,18 @@ const CATALOG_VISION_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>([
   "refuseless",
   "unrestricted",
   "unaligned",
+  "subq",
 ]);
 
 const CATALOG_MANDATORY_REASONING_PROVIDERS: ReadonlySet<ProviderId> =
-  new Set<ProviderId>(["cline", "river", "sarvam", "hinoki", "refuseless", "silkcompute"]);
+  new Set<ProviderId>(["cline", "river", "sarvam", "hinoki", "refuseless", "silkcompute", "subq"]);
 
 const CATALOG_REASONING_SUPPORT_PROVIDERS: ReadonlySet<string> = new Set<ProviderId>([
   "cline",
   "meta",
   "sarvam",
   "unaligned",
+  "subq",
 ]);
 
 const CATALOG_EFFORT_LAYER_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>([

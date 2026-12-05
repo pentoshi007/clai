@@ -3,6 +3,7 @@ import { constellationProfile } from "./constellation-profile.js";
 import { hinokiProfile } from "./hinoki-profile.js";
 import { classifyBynaraModel, classifyNvidiaModel } from "./model-families.js";
 import { CHAT_COMPLETIONS_TERMINAL_PROOFS } from "./provider-profile.js";
+import { SUBQ_RESPONSES_DOC } from "./subq-models.js";
 import type {
   CachePolicySpec,
   ProfileEvidence,
@@ -579,6 +580,24 @@ export const FAMILY_LAYERS: Partial<Record<ProviderId, ProviderProfileLayer>> = 
     cache: { kind: "automatic-prefix" },
     reasoning: noneDisablesReasoning("https://docs.refuseless.com/guides/reasoning"),
   }),
+  subq: {
+    evidence: providerDoc(SUBQ_RESPONSES_DOC),
+    transport: { authType: "bearer", keyEnv: "SUBQ_API_KEY", baseUrlEnv: "SUBQ_BASE_URL", chatPath: "/responses", modelsPath: "/models", systemPolicy: "provider-system-field" },
+    capabilities: { structuredOutput: "supported", streamOptions: "unsupported" },
+    reasoning: {
+      control: { dialect: "openai-nested-reasoning", status: "supported", evidence: providerDoc(SUBQ_RESPONSES_DOC) },
+      disable: "unsupported",
+      disableForm: "none-documented",
+      outputShapes: ["reasoning-content"],
+    },
+    sampling: { omit: ["temperature", "top_p"] },
+    cache: { kind: "none-documented" },
+    usage: {
+      cachedInput: ["usage.input_tokens_details.cached_tokens"],
+      reasoningOutput: ["usage.output_tokens_details.reasoning_tokens"],
+    },
+    terminal: { proofs: ["response-completed", "response-incomplete"], naturalEofAccepted: false },
+  },
   silkcompute: catalogGatewayLayer({
     doc: "https://silkcompute.com/docs/anthropic-and-responses",
     keyEnv: "SILK_API_KEY",

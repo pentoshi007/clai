@@ -1,13 +1,10 @@
+import { portableToolHistoryMessage } from "./adapters/tool-history.js";
 import { kiloClientHeaders, zenClientHeaders } from "./free-client.js";
 import { withZenProfile } from "./zen-profile.js";
 import { translateZenToolResult } from "./zen-tools.js";
 import { recoverZenIdentity } from "./zen-session.js";
 
-import type {
-  CompletionRequest,
-  CompletionResult,
-  ReasoningPreference,
-} from "../types.js";
+import type { CompletionRequest, CompletionResult } from "../types.js";
 import {
   defaultModels,
   type LlmProvider,
@@ -31,17 +28,16 @@ import { withModelCatalogFacts } from "./catalog-context.js";
 import { isZenCatalogFreeIdCached, listFreeZenCatalogIds } from "./zen-catalog.js";
 import { supplementZenModelLimits } from "./free-model-limits.js";
 import { rememberedModelLimits } from "./model-limit-store.js";
-import { META_STREAM_TERMINAL } from "./stream-terminal.js";
-import {
-  mapResponsesEffort,
-  responsesReasoningSummary,
-  responsesStream,
-  type ResponsesDialectConfig,
-} from "./responses-dialect.js";
 import { fallbackModelList, modelListCache } from "./model-list-cache.js";
+import { isZenSavantFreeModel } from "./provider-identity.js";
+import {
+  ZEN_REQUEST_BASE_URL,
+  ZEN_SAVANT_REASONING,
+  zenResponsesCompletion,
+  zenResponsesConfig,
+} from "./zen-responses.js";
 
 const ZEN_BASE_URL = "https://opencode.ai/zen/v1";
-const ZEN_REQUEST_BASE_URL = "https://opencode.ai/inference/v1";
 const KILO_BASE_URL = "https://api.kilo.ai/api/gateway";
 
 const FREE_REASONING_STYLE: ReasoningStyle = "openai";
@@ -174,44 +170,6 @@ async function assertModelAllowed(model: string, apiKey: string): Promise<void> 
   );
 }
 
-function usesResponsesDialect(source: FreeSource, model: string): boolean {
-  return source.id === "free-1" && /muse-spark/i.test(model);
-}
-
-function zenResponsesHeaders(
-  auth: ProviderAuth,
-  accept: "application/json" | "text/event-stream",
-): Record<string, string> {
-  return {
-    "content-type": "application/json",
-    accept,
-    ...zenClientHeaders(auth.apiKey),
-  };
-}
-
-function zenReasoningPayload(
-  reasoning: ReasoningPreference | undefined,
-): Record<string, unknown> | undefined {
-  if (!reasoning?.enabled) return undefined;
-  const effort = mapResponsesEffort(reasoning.effort ?? "medium");
-  return { effort, summary: responsesReasoningSummary(effort) };
-}
-
-const ZEN_RESPONSES_CONFIG: ResponsesDialectConfig = {
-  baseUrl: ZEN_REQUEST_BASE_URL,
-  instructionsField: "instructions",
-  providerId: "free",
-  displayName: "Free",
-  artifactDialect: "openai-compatible",
-  terminalPolicy: META_STREAM_TERMINAL,
-  buildHeaders: zenResponsesHeaders,
-  reasoningPayload: zenReasoningPayload,
-  bodyExtras: () => ({
-    store: false,
-    include: ["reasoning.encrypted_content"],
-  }),
-};
-
 const modelCache = modelListCache<readonly unknown[]>("free");
 
 export function resetFreeModelCacheForTesting(): void {
@@ -267,9 +225,12 @@ function withFreeModelCatalog<T>(
   operation: () => T,
 ): T {
   const id = `${source.id}/${model}`;
+  const catalog = modelCatalogFacts("free", id);
+  const needsSavantEfforts = source.id === "free-1" && isZenSavantFreeModel(model);
   const facts = {
     ...rememberedModelLimits("free", id),
-    ...modelCatalogFacts("free", id),
+    ...catalog,
+    ...(needsSavantEfforts ? { reasoning: { ...ZEN_SAVANT_REASONING, ...catalog?.reasoning } } : {}),
     id,
   };
   return withModelCatalogFacts(
@@ -280,19 +241,6 @@ function withFreeModelCatalog<T>(
     ],
     operation,
   );
-}
-
-async function zenResponsesCompletion(
-  request: CompletionRequest,
-  auth: ProviderAuth,
-  model: string,
-  onToken: (token: string) => void,
-): Promise<CompletionResult> {
-  const result = await responsesStream(
-    ZEN_RESPONSES_CONFIG, request, auth, onToken, model,
-  );
-  const suppressTools = !request.tools?.length || request.toolChoice === "none";
-  return { ...result, toolCalls: suppressTools ? undefined : result.toolCalls };
 }
 
 function freeChatOptions(
@@ -328,6 +276,47 @@ function isFreeTierGateError(error: unknown): boolean {
   return /FreeTierError|within OpenCode/i.test(`${error.body ?? ""} ${error.message}`);
 }
 
+function isTranslatedToolOutputError(error: unknown): boolean {
+  return error instanceof ProviderError && error.status === 400 &&
+    error.message.includes("Provider request failed with HTTP 400") &&
+    /validation_error.*input\/\d+\/output:\s*must (?:be string|be array|match a schema in anyOf)/is.test(error.body ?? "");
+}
+
+async function freeChatCompletion(
+  source: FreeSource,
+  request: CompletionRequest,
+  requested: string,
+  model: string,
+  apiKey: string,
+  stream: boolean,
+  onToken: (token: string) => void,
+): Promise<CompletionResult> {
+  const options = freeChatOptions(source, model, request, apiKey);
+  const callbacks = stream
+    ? { onToolCallDelta: request.onToolCallDelta, onStreamEvent: request.onStreamEvent }
+    : {};
+  const thinkingEnabled = Boolean(request.thinking?.enabled);
+  const budgets = streamIdleBudgets(thinkingEnabled);
+  const payload = stream || source.id === "free-1"
+    ? await openAiCompatibleStream({
+        ...options,
+        ...callbacks,
+        onToken,
+        idleTimeoutMs: budgets.idleTimeoutMs,
+        initialIdleTimeoutMs: thinkingEnabled ? THINKING_STREAM_INITIAL_IDLE_TIMEOUT_MS : 60_000,
+        outputIdleTimeoutMs: budgets.outputIdleTimeoutMs,
+      })
+    : await openAiCompatibleComplete(options);
+  const result = toCompletionResult("free", requested, payload);
+  if (result.reasoningArtifacts?.length) {
+    result.reasoningArtifacts = result.reasoningArtifacts.map((art) => ({
+      ...art,
+      provenance: { ...art.provenance, model: requested },
+    }));
+  }
+  return result;
+}
+
 async function requestFreeCompletion(
   request: CompletionRequest,
   auth: ProviderAuth,
@@ -339,46 +328,36 @@ async function requestFreeCompletion(
   const requested = request.model ?? defaultModels.free;
   await assertModelAllowed(requested, apiKey);
   const { source, model } = resolveFreeSource(requested);
-  const attempt = () =>
-    withFreeModelCatalog(source, model, async () => {
-      const prepared = source.id === "free-1" ? withZenProfile(request, model) : request;
-      if (usesResponsesDialect(source, model)) {
-        const result = await zenResponsesCompletion(prepared, auth, model, onToken);
-        return { ...translateZenToolResult(result, request.tools ?? []), model: requested };
-      }
-      const options = freeChatOptions(source, model, prepared, apiKey);
-      const callbacks = stream
-        ? { onToolCallDelta: prepared.onToolCallDelta, onStreamEvent: prepared.onStreamEvent }
-        : {};
-      const thinkingEnabled = Boolean(prepared.thinking?.enabled);
-      const budgets = streamIdleBudgets(thinkingEnabled);
-      const payload = stream || source.id === "free-1"
-        ? await openAiCompatibleStream({
-            ...options,
-            ...callbacks,
-            onToken,
-            idleTimeoutMs: budgets.idleTimeoutMs,
-            initialIdleTimeoutMs: thinkingEnabled
-              ? THINKING_STREAM_INITIAL_IDLE_TIMEOUT_MS : 60_000,
-            outputIdleTimeoutMs: budgets.outputIdleTimeoutMs,
-          })
-        : await openAiCompatibleComplete(options);
-      const result = toCompletionResult("free", requested, payload);
-      if (result.reasoningArtifacts?.length) {
-        result.reasoningArtifacts = result.reasoningArtifacts.map((art) => ({
-          ...art,
-          provenance: { ...art.provenance, model: requested },
-        }));
-      }
-      return source.id === "free-1" ? translateZenToolResult(result, request.tools ?? []) : result;
-    });
+  const isZen = source.id === "free-1";
+  const prepared = isZen ? withZenProfile(request, model) : request;
+  const portableFirst = isZen && /^subq-savant-.+-free$/i.test(model);
+  const responsesConfig = isZen ? zenResponsesConfig(model) : undefined;
+  const attempt = (history: CompletionRequest) =>
+    withFreeModelCatalog(source, model, () => responsesConfig
+      ? zenResponsesCompletion(responsesConfig, history, auth, model, onToken)
+      : freeChatCompletion(source, history, requested, model, apiKey, stream, onToken));
+  const send = (portable: boolean) => attempt(portable
+    ? { ...prepared, messages: prepared.messages.map(portableToolHistoryMessage) }
+    : prepared);
+  const run = async (): Promise<CompletionResult> => {
+    try {
+      return await send(portableFirst);
+    } catch (error) {
+      const hasNativeOutput = prepared.messages.some((message) => message.role === "tool");
+      if (!isZen || portableFirst || !hasNativeOutput || !isTranslatedToolOutputError(error)) throw error;
+      request.signal?.throwIfAborted();
+      return send(true);
+    }
+  };
+  let result: CompletionResult;
   try {
-    return await attempt();
+    result = await run();
   } catch (error) {
     if (!isFreeTierGateError(error)) throw error;
     await recoverZenIdentity();
-    return attempt();
+    result = await run();
   }
+  return isZen ? { ...translateZenToolResult(result, request.tools ?? []), model: requested } : result;
 }
 
 async function isKeylessFreeModel(source: FreeSource, model: string): Promise<boolean> {

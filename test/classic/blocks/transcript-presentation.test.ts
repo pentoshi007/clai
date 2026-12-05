@@ -72,6 +72,17 @@ describe("classic live reasoning", () => {
     expect(ctx.state.expandThinkingGlobal).toBe(expanded);
   });
 
+  it("labels private reasoning with the reported count, not the notice length", () => {
+    const { turn, ctx } = fixture("none", false);
+    const item = transcriptItems(turn.state).find((entry): entry is ThinkingItem => entry.kind === "thinking")!;
+    const [header] = buildThinkingLines(ctx, {
+      ...item, content: "No private reasoning text was returned.", streaming: false,
+      startedAt: undefined, endedAt: undefined, privateReasoningTokens: 418,
+    });
+    expect(stripAnsi(header!)).toMatch(/Private reasoning.+418 tokens/);
+    expect(stripAnsi(header!)).not.toMatch(/~\d+ tokens|0\.0s/);
+  });
+
   it("keeps the live card informative while collapsed", () => {
     const { turn, ctx } = fixture("none", false);
     const item = transcriptItems(turn.state).find((entry): entry is ThinkingItem => entry.kind === "thinking")!;

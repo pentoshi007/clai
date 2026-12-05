@@ -133,7 +133,7 @@ export const runTurnRounds = async (
       const streamSession = createStreamSession({
         emitStatus: (text) => deps.emit({ type: "status", text }),
         emitAssistantDelta: (text) => deps.emit({ type: "assistant-delta", text }),
-        emitThinkingDelta: (text) => deps.emit({ type: "thinking-delta", text }),
+        emitThinkingDelta: (text, deferred) => deps.emit({ type: "thinking-delta", text, ...(deferred ? { deferred } : {}) }),
         writeStatus: deps.writeStatus,
         notify: deps.writeNotice,
         writeToolCall: deps.writeToolCall,

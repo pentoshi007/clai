@@ -50,6 +50,11 @@ async function discoveryRoutes(provider: ProviderId): Promise<ProviderAuth[]> {
   })));
 }
 
+function retryableCatalogError(error: unknown): boolean {
+  if (error instanceof ProviderError && error.retryable === false) return false;
+  return isKeyRotatableError(error, isRetriableError);
+}
+
 async function fetchModelRoutes(
   provider: ProviderId,
   routes: readonly ProviderAuth[],
@@ -57,23 +62,35 @@ async function fetchModelRoutes(
 ): Promise<string[]> {
   const deadline = Date.now() + DISCOVERY_RECOVERY_WINDOW_MS;
   let lastError: unknown = new Error("Model discovery recovery deadline exceeded");
+  let emptySubqCatalog = false;
   for (const auth of routes) {
     if (Date.now() >= deadline) break;
     try {
-      return await listModels(auth);
+      const models = await listModels(auth);
+      if (provider !== "subq" || models.length > 0) return models;
+      emptySubqCatalog = true;
     } catch (error) {
-      if (error instanceof ProviderError && error.retryable === false) throw error;
-      if (!isKeyRotatableError(error, isRetriableError)) throw error;
+      if (!retryableCatalogError(error)) throw error;
       lastError = error;
     }
   }
+  if (emptySubqCatalog) return [];
   if (provider !== "river") throw lastError;
+  return retryRiverDiscovery(listModels, deadline, lastError);
+}
+
+async function retryRiverDiscovery(
+  listModels: (auth: ProviderAuth) => Promise<string[]>,
+  deadline: number,
+  initialError: unknown,
+): Promise<string[]> {
+  let lastError = initialError;
   for (const delay of RIVER_AUTH_RECHECK_DELAYS_MS) {
     const authRejected = lastError instanceof ProviderError &&
       lastError.status === 401 && lastError.retryable !== false;
     if (!authRejected || Date.now() + delay >= deadline) break;
     await sleep(delay);
-    const refreshed = await discoveryRoutes(provider);
+    const refreshed = await discoveryRoutes("river");
     if (Date.now() >= deadline) break;
     try {
       return await listModels(refreshed[0]!);

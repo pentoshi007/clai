@@ -255,6 +255,7 @@ export const visionPatterns: Record<ProviderId, RegExp[]> = {
   unaligned: [/vision/i],
   respan: [/(?:^|\/)o(?:1|3|4-mini)(?:-pro)?(?:-\d{4}-\d{2}-\d{2})?$/i, /vision/i],
   silkcompute: [/kimi-k[3-9]/i, /(?:^|[/-])hy\d/i, /vision/i],
+  subq: [/^subq-savant-(?:1\.4|latest)$/],
 };
 
 export const preferredVisionModels: Partial<Record<ProviderId, string>> = {

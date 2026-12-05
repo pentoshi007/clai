@@ -25,6 +25,8 @@ export class AgentEventAdapter {
   private turnId: TurnId | undefined;
   private reasoningSpan = 0;
   private reasoningSpanOpen = false;
+  private generationStartSequence: number | undefined;
+  private deferredReasoningText: string | undefined;
   private generation: GenerationMetrics | null | undefined;
   private readonly bufferedMetaTools = new Map<string, BufferedMetaTool>();
 
@@ -40,6 +42,8 @@ export class AgentEventAdapter {
       this.bufferedMetaTools.clear();
       this.reasoningSpan = 0;
       this.reasoningSpanOpen = false;
+      this.generationStartSequence = undefined;
+      this.deferredReasoningText = undefined;
       this.generation = undefined;
     }
     this.turnId = turnId;
@@ -71,10 +75,31 @@ export class AgentEventAdapter {
     });
   }
 
+  private ingestThinkingDelta({ text, deferred }: Extract<AgentEvent, { type: "thinking-delta" }>): void {
+    const reasoningId = this.currentReasoningId();
+    if (!deferred) {
+      this.push("thinking-delta", { text, reasoningId });
+      return;
+    }
+    this.deferredReasoningText = text.trim();
+    this.closeReasoningSpan();
+    this.push("thinking-block", {
+      messageId: this.sequencer.ids.message(),
+      reasoningId,
+      content: text,
+      beforeOutput: {
+        afterSequence: this.generationStartSequence ?? this.sequencer.current,
+        ...(deferred.kind === "private" ? { privateReasoningTokens: deferred.tokens } : {}),
+      },
+    });
+  }
+
   ingest(event: AgentEvent): void {
     if (event.type === "tool-call-pending") return this.ingestPendingTool(event);
     switch (event.type) {
       case "model-submitted":
+        this.generationStartSequence = this.sequencer.current;
+        this.deferredReasoningText = undefined;
         return;
       case "turn-start":
         this.push("turn-started", {
@@ -130,12 +155,9 @@ export class AgentEventAdapter {
         });
         return;
       case "thinking-delta":
-        this.push("thinking-delta", {
-          text: event.text,
-          reasoningId: this.currentReasoningId(),
-        });
-        return;
+        return this.ingestThinkingDelta(event);
       case "thinking-block": {
+        if (event.content.trim() === this.deferredReasoningText) return;
         const reasoningId = this.currentReasoningId();
         this.closeReasoningSpan();
         this.push("thinking-block", {

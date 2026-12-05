@@ -183,6 +183,7 @@ export function ThinkingBlock(props: {
     expanded,
     elapsed: thinkingElapsedLabel(item, now),
     content,
+    privateReasoningTokens: item.privateReasoningTokens,
   });
   const click = useClickWithoutDrag(onToggle);
   const headingStyle = resolveThinkingHeadingStyle({

@@ -210,6 +210,7 @@ export const REASONING_PATTERNS: Record<ProviderId, RegExp[]> = {
   unaligned: FRONTIER_GATEWAY_REASONING_PATTERNS,
   respan: FRONTIER_GATEWAY_REASONING_PATTERNS,
   silkcompute: OPEN_WEIGHT_REASONING_PATTERNS,
+  subq: [/^subq-savant-(?:1\.4|latest)$/],
 };
 
 export function endpointAcceptedEfforts(

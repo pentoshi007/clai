@@ -540,7 +540,7 @@ export async function openAiCompatibleStream(request: {
     const tokens = streamUsage?.reasoningTokens ?? 0;
     if (tokens <= 0) return;
     const note = privateReasoningNote(options.provider, requestBody, tokens);
-    emitStreamReasoningDelta(options.onStreamEvent, note);
+    emitStreamReasoningDelta(options.onStreamEvent, note, { kind: "private", tokens });
   };
 
   const ECHO_CONFIRM_CHARS = 64;

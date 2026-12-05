@@ -235,10 +235,10 @@ export function collectEofToolCalls(
 }
 
 function completionFinishReason(
-  parsed: ParsedResponsesOutput,
+  toolCalls: readonly NativeToolCall[],
   outputBudgetIncomplete: boolean,
 ): "tool_calls" | "length" | "stop" {
-  if (parsed.toolCalls.length) return "tool_calls";
+  if (toolCalls.length) return "tool_calls";
   return outputBudgetIncomplete ? "length" : "stop";
 }
 
@@ -261,17 +261,19 @@ function reasoningResultFields(
 
 export function isOutputBudgetIncomplete(
   data: Record<string, unknown>,
+  outputBudgetFromUsage?: boolean,
 ): boolean {
-  const details = data.incomplete_details as
-    Record<string, unknown> | undefined;
-  return (
-    data.status === "incomplete" && details?.reason === "max_output_tokens"
-  );
+  const details = data.incomplete_details as Record<string, unknown> | undefined;
+  if (data.status === "incomplete" && details?.reason === "max_output_tokens") return true;
+  if (!outputBudgetFromUsage || typeof data.max_output_tokens !== "number" || data.max_output_tokens <= 0) return false;
+  const usage = parseResponsesUsage(data.usage);
+  return usage !== undefined && usage.completionTokens >= data.max_output_tokens;
 }
 
 export interface CompletionAssembly {
   config: ResponsesDialectConfig;
   model: string;
+  responseId?: string | undefined;
   parsed: ParsedResponsesOutput;
   usage: TokenUsage | undefined;
   reasoningArtifacts: ReturnType<typeof responsesReasoningArtifacts>;
@@ -284,6 +286,7 @@ export function assembleCompletionResult(
   const {
     config,
     model,
+    responseId,
     parsed,
     usage,
     reasoningArtifacts,
@@ -291,13 +294,15 @@ export function assembleCompletionResult(
   } = input;
   const api = config.providerId === "meta" ? "meta-responses" : "responses";
   const responsesReplay = captureResponsesReplay(config.providerId, model, parsed.outputItems);
+  const toolCalls = config.outputBudgetFromUsage && outputBudgetIncomplete ? [] : parsed.toolCalls;
   return {
     text: parsed.text,
     provider: config.providerId,
     model,
     api,
-    ...(parsed.toolCalls.length ? { toolCalls: parsed.toolCalls } : {}),
-    finishReason: completionFinishReason(parsed, outputBudgetIncomplete),
+    ...(config.finishOnTerminalEvent && typeof responseId === "string" ? { responseId } : {}),
+    ...(toolCalls.length ? { toolCalls } : {}),
+    finishReason: completionFinishReason(toolCalls, outputBudgetIncomplete),
     ...(usage ? { usage } : {}),
     ...reasoningResultFields(parsed),
     ...(reasoningArtifacts ? { reasoningArtifacts } : {}),

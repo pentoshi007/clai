@@ -3,7 +3,7 @@ import { sumLineChanges } from "../../../app/controllers/session-changes.js";
 import { isProviderFailureStatus } from "../../../llm/key-rotation.js";
 import { isToolFenceOnlyText, stripToolCallSurfaces } from "../../rendering/strip-tool-surfaces.js";
 import { formatGoalUpdate } from "../../rendering/goal-format.js";
-import { appendItem, removeItem, updateItem } from "../transcript-struct.js";
+import { appendItem, moveItemBefore, removeItem, updateItem } from "../transcript-struct.js";
 import type { AssistantItem, CompactedItem, NoticeItem, NoticeLevel, ThinkingItem, TranscriptState, TurnSummaryItem } from "../transcript-types.js";
 import { appendDelta, clearStripStream, closePendingThinking, finalizeMessage } from "./message-lifecycle.js";
 import { settlePendingTools, toolEventHandlers } from "./tool-lifecycle.js";
@@ -108,7 +108,28 @@ function applyThinkingDelta(state: TranscriptState, event: EventFor<"thinking-de
   };
 }
 
+function applyDeferredThinking(
+  state: TranscriptState,
+  event: EventFor<"thinking-block">,
+  { afterSequence, privateReasoningTokens }: NonNullable<AppEventPayloads["thinking-block"]["beforeOutput"]>,
+): TranscriptState {
+  const anchor = state.order.find((id) => {
+    const item = state.byId.get(id);
+    return item && item.turnId === event.turnId && item.sequence > afterSequence &&
+      (item.kind === "assistant" || item.kind === "tool");
+  });
+  const id = `thinking-${event.id}`;
+  const next = appendItem(state, {
+    id, sequence: event.sequence, turnId: event.turnId, timestamp: event.timestamp,
+    kind: "thinking", content: event.payload.content, streaming: false,
+    reasoningId: event.payload.reasoningId,
+    ...(privateReasoningTokens !== undefined ? { privateReasoningTokens } : {}),
+  });
+  return anchor ? moveItemBefore(next, id, anchor) : next;
+}
+
 function applyThinkingBlock(state: TranscriptState, event: EventFor<"thinking-block">): TranscriptState {
+  if (event.payload.beforeOutput) return applyDeferredThinking(state, event, event.payload.beforeOutput);
   if (!state.pendingThinkingId && turnThinkingContent(state, event.turnId) === event.payload.content.trim()) return state;
   return finalizeMessage(state, event, "thinking", event.payload.content, event.payload.reasoningId);
 }

@@ -50,6 +50,7 @@ const providerToolDialect: Record<ProviderId, ToolDialect> = {
   unaligned: "openai",
   respan: "openai",
   silkcompute: "openai",
+  subq: "openai",
 };
 
 const nativeToolsDenylist: RegExp[] = [

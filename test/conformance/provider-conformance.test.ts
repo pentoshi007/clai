@@ -199,7 +199,7 @@ describe("provider conformance matrix", () => {
               expect(result.toolCalls?.[0]?.name).toBe(TOOL_CANONICAL_NAME);
               expect(result.toolCalls?.[0]?.args).toEqual(TOOL_ARGS);
               expect(result.finishReason).toBe(
-                TOOL_FINISH_REASON[route.family][mode],
+                route.toolFinishReason ?? TOOL_FINISH_REASON[route.family][mode],
               );
             }
 

@@ -1,5 +1,5 @@
 import type { NativeToolCall, SuccessfulRequestSnapshot, ToolCall, ToolCallStreamDelta } from "../../../types.js";
-import type { ProviderStreamEvent } from "../../../llm/stream-events.js";
+import type { DeferredReasoning, ProviderStreamEvent } from "../../../llm/stream-events.js";
 import { createThinkingStreamParser } from "../../../ui/thinking.js";
 import { parseAllToolCalls } from "../../tool-call-parser.js";
 import { canonicalizeTurnCall, type ToolNameCanonicalizer } from "./canonicalize-turn-call.js";
@@ -17,7 +17,7 @@ export interface StreamDeferredToolCall {
 export interface StreamSessionPorts extends PendingToolCallPorts {
   readonly emitStatus: (text: string) => void;
   readonly emitAssistantDelta: (text: string) => void;
-  readonly emitThinkingDelta: (text: string) => void;
+  readonly emitThinkingDelta: (text: string, deferred?: DeferredReasoning) => void;
   readonly writeStatus: (text: string) => void;
   readonly notify: (level: "info" | "warn", message: string) => void;
   readonly writeToolCall: (eventId: string, call: ToolCall) => void;
@@ -116,13 +116,17 @@ const applyThinkingTransitions = (
 const applyReasoningDelta = (
   ports: StreamSessionPorts,
   state: StreamState,
-  text: string,
+  { text, deferred }: Extract<ProviderStreamEvent, { type: "reasoning_delta" }>,
 ): void => {
+  state.streamedReasoningText += text;
+  state.sawReasoning = true;
+  if (deferred) {
+    ports.emitThinkingDelta(text, deferred);
+    return;
+  }
   state.waitingForProvider = false;
   state.toolStatus = undefined;
-  state.streamedReasoningText += text;
   state.typedReasoningOpen = true;
-  state.sawReasoning = true;
   state.inThinking = true;
   state.generatedTokens += 1;
   if (!state.emittedThinkingStatus) {
@@ -197,7 +201,7 @@ function routeStreamEvent(
   event: ProviderStreamEvent,
 ): void {
   if (event.type === "reasoning_delta") {
-    applyReasoningDelta(ports, state, event.text);
+    applyReasoningDelta(ports, state, event);
     return;
   }
   if (event.type === "tool_call_started" || event.type === "tool_call_completed" || event.type === "tool_arguments_delta") {

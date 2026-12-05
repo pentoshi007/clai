@@ -5,6 +5,25 @@ import {
 } from "./provider-identity.js";
 
 export const providerInfo: Record<string, string> = {
+  subq: `SubQ — native Responses API for Savant
+
+  API          https://api.subq.ai/v1/responses
+  Credential   SUBQ_API_KEY or clai set subq <key>
+  Get a key    https://console.subq.ai/
+  Activate     clai use subq
+  Default      subq-savant-1.4 · 4,000,000 context · 128,000 output
+  Reasoning    Always on: low, high (default), max
+
+  /model refresh loads the key's current Responses-capable models and uses
+  live limits and efforts when supplied. Snap is a Decisions API model.
+  Repeat clai set subq to add keys; clai keys lists them and /set manages slots.
+  Optional base URL: SUBQ_BASE_URL or clai set subq --url <url>.
+
+  SubQ stores Responses turns and uploaded files. clai reuses a matching
+  response ID to send only new input, and replays local history when needed.
+  Responses reports zero cached input tokens; chaining does not save billing.
+
+Docs: https://docs.subq.ai/endpoints/responses-api/`,
   hinoki: `Hinoki — offensive-security inference
 
   API          https://inference.hinoki.security/v1

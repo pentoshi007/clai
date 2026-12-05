@@ -27,6 +27,12 @@ describe("OpenTUI thinking presentation", () => {
     });
   });
 
+  it("shows provider-reported private tokens rather than counting the notice text", () => {
+    expect(resolveThinkingPresentation({
+      streaming: false, expanded: false, elapsed: "0.0s", content, privateReasoningTokens: 418,
+    }).heading).toBe("✦ Private reasoning · 418 tokens · click or ctrl+T to view");
+  });
+
   it("keeps live reasoning visible with one live heading", () => {
     expect(
       resolveThinkingPresentation({

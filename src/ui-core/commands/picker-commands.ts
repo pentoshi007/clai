@@ -2,6 +2,9 @@
 import { getProvider } from "../../llm/router.js";
 import { listProviderModels } from "../../llm/model-discovery.js";
 import { isFallbackModelList } from "../../llm/model-list-cache.js";
+import { modelMaxOutputTokens, providerAdvertisedContextWindow } from "../../llm/context-windows.js";
+import { SUBQ_BASE_URL } from "../../llm/subq-catalog.js";
+import { formatTokenCount } from "../../llm/token-usage.js";
 import { defaultModels, normalizeEndpointUrl, redactSecrets } from "../../llm/provider.js";
 import { assertProvider } from "../../llm/provider.js";
 import { providerIds, type ProviderId } from "../../types.js";
@@ -26,46 +29,65 @@ export { handleHistory } from "./pickers/history.js";
 const FALLBACK_LIST_ERROR = "the provider did not return a live list";
 const REFRESH_ARGUMENT = "refresh";
 
+interface ModelChoices {
+  models: string[];
+  source: "live" | "known";
+  error?: string;
+}
+
+async function discoverModelChoices(provider: ProviderId, refresh?: boolean): Promise<ModelChoices> {
+  try {
+    const models = await listProviderModels(provider, { refresh });
+    if (isFallbackModelList(models)) {
+      return { models: models.length ? models : getKnownModels(provider), source: "known", error: FALLBACK_LIST_ERROR };
+    }
+    if (models.length || provider === "subq") return { models, source: "live" };
+    return { models: getKnownModels(provider), source: "known" };
+  } catch (error) {
+    const detail = redactSecrets(error instanceof Error ? error.message : String(error));
+    return { models: getKnownModels(provider), source: "known", error: detail };
+  }
+}
+
+function isStoredModelChoice(provider: ProviderId, current: string): boolean {
+  if (provider !== "free" && /^free-[12]\//.test(current)) return false;
+  return current === getProviderModel(provider);
+}
+
 export async function resolveModelsForProvider(
   provider: ProviderId,
   currentModel?: string | undefined,
   options: { readonly refresh?: boolean | undefined } = {},
-): Promise<{ models: string[]; source: "live" | "known"; error?: string }> {
-  const providerImpl = getProvider(provider);
-  let models: string[] = [];
-  let builtIn: string[] = [];
-  let error: string | undefined;
+): Promise<ModelChoices> {
+  const impl = getProvider(provider);
+  const list: ModelChoices = impl.listModels
+    ? await discoverModelChoices(provider, options.refresh)
+    : { models: getKnownModels(provider), source: "known" };
+  let { models } = list;
+  if (impl.sortModels && models.length) models = impl.sortModels(models);
+  if (list.source === "known" && currentModel && !models.includes(currentModel) && isStoredModelChoice(provider, currentModel)) {
+    models = [currentModel, ...models];
+  }
+  return { ...list, models };
+}
 
-  if (providerImpl.listModels) {
-    try {
-      const listed = await listProviderModels(provider, { refresh: options.refresh });
-      if (isFallbackModelList(listed)) {
-        builtIn = listed;
-        error = FALLBACK_LIST_ERROR;
-      } else {
-        models = listed;
-      }
-    } catch (err) {
-      error = redactSecrets(err instanceof Error ? err.message : String(err));
-    }
-  }
+function subqModelLimits(provider: ProviderId, model: string): string | undefined {
+  if (provider !== "subq") return undefined;
+  const context = providerAdvertisedContextWindow(provider, model);
+  const output = modelMaxOutputTokens(provider, model);
+  return [context && `${formatTokenCount(context)} context`, output && `${formatTokenCount(output)} output`].filter(Boolean).join(" · ") || undefined;
+}
 
-  let source: "live" | "known" = "live";
-  if (models.length === 0) {
-    models = builtIn.length > 0 ? builtIn : getKnownModels(provider);
-    source = "known";
+function showModelDiscovery(services: AppServices, provider: ProviderId, label: string, result: ModelChoices, refresh: boolean): void {
+  if (result.error) {
+    services.session.notice("warn", `could not refresh ${label} models: ${result.error} · showing known models`);
+    return;
   }
-  if (providerImpl.sortModels && models.length > 0) {
-    models = providerImpl.sortModels(models);
+  if (result.source === "live") {
+    services.session.notice("info", `${label} · ${result.models.length} models (live${refresh ? ", refreshed" : ""})`);
+    return;
   }
-
-  if (source === "known" && currentModel && !models.includes(currentModel) && currentModel === getProviderModel(provider)) {
-    const isFreeModel = currentModel.startsWith("free-1/") || currentModel.startsWith("free-2/");
-    if (!(isFreeModel && provider !== "free")) {
-      models = [currentModel, ...models];
-    }
-  }
-  return error ? { models, source, error } : { models, source };
+  if (getProvider(provider).listModels) services.session.notice("warn", `${label} model list empty from API · showing known models`);
 }
 
 export async function handleModel(
@@ -87,21 +109,10 @@ export async function handleModel(
     key: "model-fetch",
     sticky: true,
   });
-  const { models, source, error } = await resolveModelsForProvider(provider, currentModel, { refresh });
+  const choices = await resolveModelsForProvider(provider, currentModel, { refresh });
+  const { models, source } = choices;
   services.toast.dismiss(fetchingToastId);
-  if (error) {
-    services.session.notice(
-      "warn",
-      `could not refresh ${label} models: ${error} · showing known models`,
-    );
-  } else if (source === "known" && getProvider(provider).listModels) {
-    services.session.notice(
-      "warn",
-      `${label} model list empty from API · showing known models`,
-    );
-  } else if (source === "live") {
-    services.session.notice("info", `${label} · ${models.length} models (live${refresh ? ", refreshed" : ""})`);
-  }
+  showModelDiscovery(services, provider, label, choices, refresh);
 
   if (models.length === 0) {
     services.session.notice(
@@ -117,6 +128,7 @@ export async function handleModel(
       options: models.map((value) => ({
         value,
         label: value,
+        description: subqModelLimits(provider, value),
         active: value === currentModel,
       })),
     },
@@ -383,6 +395,7 @@ const PROVIDER_BASE_URLS: Record<string, string> = {
   unaligned: "https://api.unaligned.pw/openai/v1",
   respan: "https://gateway.respan.ai/v1",
   silkcompute: "https://api.silkcompute.com/v1",
+  subq: SUBQ_BASE_URL,
 };
 
 function providerBaseUrl(provider: ProviderId): string | undefined {

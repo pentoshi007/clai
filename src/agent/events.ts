@@ -1,5 +1,6 @@
 import type { ContextAttemptReference, ContextSnapshotScope } from "../llm/context-snapshot.js";
 import type { GenerationMetrics, GenerationProgress } from "../llm/generation-metrics.js";
+import type { DeferredReasoning } from "../llm/stream-events.js";
 import type { SessionPlan } from "../store/plan.js";
 import type { ProviderId, TokenUsage } from "../types.js";
 import type { TurnOutcome } from "./turn-outcome.js";
@@ -12,7 +13,7 @@ export type AgentEvent =
     }
   | { type: "model-submitted" }
   | { type: "status"; text: string }
-  | { type: "thinking-delta"; text: string }
+  | { type: "thinking-delta"; text: string; deferred?: DeferredReasoning | undefined }
   | { type: "thinking-block"; content: string }
   | { type: "assistant-delta"; text: string }
   | { type: "assistant-message"; text: string }

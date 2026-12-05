@@ -77,6 +77,9 @@ export function hydrateFromClassicTranscript(
           kind: "thinking",
           content: raw.content ?? "",
           streaming: false,
+          ...(typeof raw.privateReasoningTokens === "number" && raw.privateReasoningTokens > 0
+            ? { privateReasoningTokens: raw.privateReasoningTokens }
+            : {}),
           ...(endedAt !== undefined ? { endedAt } : {}),
         };
         byId.set(id, item);

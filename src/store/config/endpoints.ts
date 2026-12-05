@@ -44,6 +44,7 @@ const endpointEnvVars: Partial<Record<ProviderId, string>> = {
   unaligned: "UNALIGNED_BASE_URL",
   respan: "RESPAN_GATEWAY_BASE_URL",
   silkcompute: "SILK_BASE_URL",
+  subq: "SUBQ_BASE_URL",
 };
 
 function providerEndpointEnvVar(provider: ProviderId): string | undefined {

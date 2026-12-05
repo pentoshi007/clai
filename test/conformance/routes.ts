@@ -9,6 +9,7 @@ export interface ConformanceRoute {
   readonly auth: { apiKey?: string; baseUrl?: string };
   readonly urlContains: string;
   readonly streamUrlContains?: string;
+  readonly toolFinishReason?: string;
   readonly note?: string;
 }
 
@@ -298,6 +299,15 @@ export const CONFORMANCE_ROUTES: readonly ConformanceRoute[] = [
     model: "openai/gpt-5.4-mini",
     auth: { apiKey: "gateway-conformance-key" },
     urlContains: "/responses",
+  },
+  {
+    id: "subq",
+    provider: "subq",
+    family: "meta_responses",
+    model: "subq-savant-1.4",
+    auth: { apiKey: "subq-conformance-key", baseUrl: FAKE_BASE },
+    urlContains: "/responses",
+    toolFinishReason: "tool_calls",
   },
   {
     id: "omnirush",

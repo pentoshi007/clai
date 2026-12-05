@@ -4,10 +4,10 @@ import { ChatShapedResponsesPayload } from "./responses-shape.js";
 import { fromWireName } from "./tool-protocol.js";
 import { captureResponsesReplay } from "./responses-replay.js";
 import { responsesError } from "./responses-error.js";
-import { emitStreamReasoningDelta } from "./stream-events.js";
 import type { ResponsesDialectConfig } from "./responses-config.js";
 import {
   collectDoneToolCalls,
+  isOutputBudgetIncomplete,
 } from "./responses-parse.js";
 import type { ToolCallAccumulator } from "./responses-parse.js";
 import { responsesPrivateReasoningNote } from "./responses-http.js";
@@ -155,9 +155,13 @@ function handleResponseCompleted(
 ): void {
   ctx.state.sawTerminalProof = "response-completed";
   const resp = (parsed.response ?? parsed) as Record<string, unknown>;
+  if (typeof resp.id === "string") ctx.state.responseId = resp.id;
   absorbStreamUsage(ctx.state, resp.usage);
-  if (typeof resp.status === "string")
-    ctx.state.finishReason = resp.status as string;
+  if (ctx.config.outputBudgetFromUsage && isOutputBudgetIncomplete(resp, true)) {
+    ctx.state.finishReason = "length";
+  } else if (typeof resp.status === "string") {
+    ctx.state.finishReason = resp.status;
+  }
   absorbResponseOutput(
     ctx.state,
     resp,
@@ -366,39 +370,27 @@ export function finalizeStreamResult(
   const responsesReplay = captureResponsesReplay(config.providerId, model,
     [...state.outputItems.entries()].sort(([left], [right]) => left - right).map(([, item]) => item),
   );
-  const replayPart = responsesReplay ? { responsesReplay } : {};
-  if (!state.visible.trim() && toolCalls.length === 0) {
-    if (state.reasoningSeen.trim() || state.finishReason === "length") {
-      return {
-        text: state.full,
-        provider: config.providerId,
-        model,
-        api,
-        finishReason: state.finishReason ?? "stop",
-        ...usagePart,
-        ...reasoningPart,
-        ...replayPart,
-      };
-    }
-    throw new ProviderError(
-      `${config.displayName} completed without a visible answer.`,
-    );
-  }
+  const responseId = config.finishOnTerminalEvent ? state.responseId : undefined;
+  const finishReason = streamFinishReason(ctx, toolCalls.length > 0);
   return {
     text: state.full,
     provider: config.providerId,
     model,
     api,
     ...(toolCalls.length ? { toolCalls } : {}),
-    ...(state.finishReason
-      ? { finishReason: state.finishReason }
-      : toolCalls.length
-        ? { finishReason: "tool_calls" }
-        : {}),
+    ...(finishReason ? { finishReason } : {}),
+    ...(responseId ? { responseId } : {}),
     ...usagePart,
     ...reasoningPart,
-    ...replayPart,
+    ...(responsesReplay ? { responsesReplay } : {}),
   };
+}
+
+function streamFinishReason({ config, state }: StreamEventContext, hasToolCalls: boolean): string | undefined {
+  if (hasToolCalls) return state.finishReason ?? "tool_calls";
+  if (state.visible.trim()) return state.finishReason;
+  if (state.reasoningSeen.trim() || state.finishReason === "length") return state.finishReason ?? "stop";
+  throw new ProviderError(`${config.displayName} completed without a visible answer.`);
 }
 
 export function maybeAppendPrivateReasoning(ctx: StreamEventContext): void {
@@ -414,9 +406,28 @@ export function maybeAppendPrivateReasoning(ctx: StreamEventContext): void {
       request,
       state.streamUsage.reasoningTokens,
     );
-    state.reasoningSeen += note;
-    emitStreamReasoningDelta(request.onStreamEvent, note);
+    ctx.emitReasoningDelta(note, { kind: "private", tokens: state.streamUsage.reasoningTokens });
   }
+}
+
+function decodeResponsesEvent(payload: string, eventType: string | undefined): Record<string, unknown> | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(payload);
+  } catch {
+    return undefined;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const parsed = value as Record<string, unknown>;
+  if (typeof parsed.type === "string") return parsed;
+  if (parsed.choices !== undefined) throw new ChatShapedResponsesPayload();
+  return eventType ? { ...parsed, type: eventType } : parsed;
+}
+
+function finishResponsesEventStream(ctx: StreamEventContext): CompletionResult {
+  maybeAppendPrivateReasoning(ctx);
+  const capped = ctx.config.outputBudgetFromUsage && ctx.state.finishReason === "length";
+  return finalizeStreamResult(ctx, capped ? [] : collectDoneToolCalls(ctx.state.toolCallState));
 }
 
 export function processStreamPayload(
@@ -424,23 +435,12 @@ export function processStreamPayload(
   payload: string,
   eventType?: string | undefined,
 ): CompletionResult | undefined {
-  if (payload === "[DONE]") {
-    maybeAppendPrivateReasoning(ctx);
-    return finalizeStreamResult(
-      ctx,
-      collectDoneToolCalls(ctx.state.toolCallState),
-    );
-  }
-  let parsed: Record<string, unknown>;
-  try {
-    parsed = JSON.parse(payload) as Record<string, unknown>;
-  } catch {
-    return undefined;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-  if (typeof parsed.type !== "string" && parsed.choices !== undefined) {
-    throw new ChatShapedResponsesPayload();
-  }
-  dispatchStreamEvent(ctx, typeof parsed.type !== "string" && eventType ? { ...parsed, type: eventType } : parsed, payload);
-  return undefined;
+  const { config, state } = ctx;
+  if (payload === "[DONE]") return config.finishOnTerminalEvent ? undefined : finishResponsesEventStream(ctx);
+  const parsed = decodeResponsesEvent(payload, eventType);
+  if (!parsed) return undefined;
+  dispatchStreamEvent(ctx, parsed, payload);
+  const proof = state.sawTerminalProof;
+  if (!config.finishOnTerminalEvent || !proof || !config.terminalPolicy.proofs.includes(proof)) return undefined;
+  return finishResponsesEventStream(ctx);
 }

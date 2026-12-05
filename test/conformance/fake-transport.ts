@@ -99,6 +99,9 @@ export function installTransport(
           endpoints: { api: "https://api.githubcopilot.com" },
         });
       }
+      if (url.endsWith("/files") && init?.body instanceof FormData) {
+        return jsonResponse({ id: "file_conformance", status: "processed" });
+      }
       if (!isGeneration(url)) {
         return jsonResponse({ data: [], models: [] });
       }

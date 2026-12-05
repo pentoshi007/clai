@@ -168,6 +168,8 @@ export const providerAliases: Record<string, ProviderId> = {
   "silk-compute": "silkcompute",
   "silkcompute.com": "silkcompute",
   silk: "silkcompute",
+  subq: "subq",
+  "subq.ai": "subq",
 };
 
 export const defaultModels: Record<ProviderId, string> = {
@@ -215,7 +217,12 @@ export const defaultModels: Record<ProviderId, string> = {
   unaligned: "gpt-6-luna",
   respan: "gpt-5.5",
   silkcompute: "deepseek-v4.1-flash-1017-uncensored",
+  subq: "subq-savant-1.4",
 };
+
+export function isZenSavantFreeModel(unscopedModel: string): boolean {
+  return unscopedModel.toLowerCase() === "subq-savant-1.4-free";
+}
 
 export const retiredModelReplacements: Partial<
   Record<ProviderId, Record<string, string>>
@@ -298,4 +305,5 @@ export const envVars: Record<ProviderId, string | undefined> = {
   unaligned: "UNALIGNED_API_KEY",
   respan: "RESPAN_API_KEY",
   silkcompute: "SILK_API_KEY",
+  subq: "SUBQ_API_KEY",
 };

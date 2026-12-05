@@ -56,8 +56,9 @@ export function resolveThinkingPresentation(input: {
   readonly expanded: boolean;
   readonly elapsed?: string | undefined;
   readonly content: string;
+  readonly privateReasoningTokens?: number | undefined;
 }): ThinkingPresentation {
-  const tokens = tokenLabel(thinkingTokenEstimate(input.content));
+  const tokens = tokenLabel(input.privateReasoningTokens ?? thinkingTokenEstimate(input.content));
   if (input.streaming) {
     const heading = `✦ ${["Reasoning", input.elapsed, tokens].filter(Boolean).join(" · ")}`;
     return {
@@ -68,7 +69,8 @@ export function resolveThinkingPresentation(input: {
     };
   }
 
-  const thought = input.elapsed ? `Thought for ${input.elapsed}` : "Thought";
+  const timedThought = input.elapsed ? `Thought for ${input.elapsed}` : "Thought";
+  const thought = input.privateReasoningTokens === undefined ? timedThought : "Private reasoning";
   if (!input.expanded) {
     return {
       heading: `✦ ${thought} · ${tokens} · click or ctrl+T to view`,

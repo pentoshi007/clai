@@ -766,38 +766,35 @@ describe("native tool loop integration", () => {
     ).toHaveLength(1);
   });
 
-  it("resumes work when the turn end check is answered with a tool call and finishes without another check", async () => {
+  it.each([
+    {
+      provider: "meta", model: "muse-spark-1.2", prompt: "find all files in this directory",
+      narration: "Let me check the remaining files.", finalText: "All files listed.",
+    },
+    {
+      provider: "free", model: "free-1/subq-savant-1.4-free", prompt: "when is ccrum clerk exam",
+      narration: "The official site is a client-rendered app, so the date isn't in the HTML. Let me search for the current notification.",
+      finalText: "The fixture notice does not list an exam date.",
+    },
+  ] as const)("resumes $model after the turn end check and finishes on declaration", async ({ provider, model, prompt, narration, finalText }) => {
     let turn = 0;
     streamMock.mockImplementation(
-      async (request: CompletionRequest, onToken: (token: string) => void) => {
+      async (_request: CompletionRequest, onToken: (token: string) => void) => {
         turn += 1;
         if (turn === 1 || turn === 3) {
           return {
-            text: "",
-            provider: "meta",
-            model: "muse-spark-1.2",
-            toolCalls: [
-              { id: `call_read_${turn}`, name: "fs.read", args: { path: cwd } },
-            ],
+            text: "", provider, model,
+            toolCalls: [{ id: `call_read_${turn}`, name: "fs.read", args: { path: cwd } }],
             finishReason: "tool_calls",
           };
         }
         if (turn === 2) {
-          const text = "Let me check the remaining files.";
-          onToken(text);
-          return {
-            text,
-            provider: "meta",
-            model: "muse-spark-1.2",
-            finishReason: "stop",
-          };
+          onToken(narration);
+          return { text: narration, provider, model, finishReason: "stop" };
         }
-        const text = "All files listed.";
-        onToken(text);
+        onToken(finalText);
         return {
-          text,
-          provider: "meta",
-          model: "muse-spark-1.2",
+          text: finalText, provider, model,
           toolCalls: [turnEnd("call_end", "completed")],
           finishReason: "tool_calls",
         };
@@ -805,22 +802,20 @@ describe("native tool loop integration", () => {
     );
 
     const { runAgentLoop } = await import("../../src/agent/runner.js");
-    const answer = await runAgentLoop("find all files in this directory", {
-      provider: "meta",
-      model: "muse-spark-1.2",
-      maxSteps: 6,
-    });
+    const answer = await runAgentLoop(prompt, { provider, model, maxSteps: 6 });
 
+    expect(answer).toBe(finalText);
     expect(streamMock).toHaveBeenCalledTimes(4);
-    const requests = streamMock.mock.calls.map(([request]) => request as CompletionRequest);
-    expect(turnEndCheckIndex(requests[2]!)).toBeGreaterThan(0);
-    expect(
-      requests[3]!.messages.some(
-        (message) => message.role === "tool" && message.toolCallId === "call_read_3",
-      ),
-    ).toBe(true);
-    expect(turnEndCheckCount(requests[3]!)).toBe(1);
-    expect(answer).toBe("All files listed.");
+    const [initial, , checked, final] = streamMock.mock.calls.map(([request]) => request as CompletionRequest);
+    const checkIndex = turnEndCheckIndex(checked!);
+    expect(checkIndex).toBeGreaterThan(0);
+    expect(checked!.messages[checkIndex]).toMatchObject({ role: "user", internal: true });
+    expect(checked!.messages[checkIndex - 1]).toMatchObject({ role: "assistant", content: narration });
+    expect(final!.messages.some((message) => message.role === "tool" && message.toolCallId === "call_read_3")).toBe(true);
+    expect(turnEndCheckCount(final!)).toBe(1);
+    expect(initial!.tools?.map(({ name }) => name)).toContain("turn.end");
+    expect(checked!.tools).toEqual(initial!.tools);
+    expect(final!.tools).toEqual(initial!.tools);
   });
 
   it("ends immediately without a turn end check when a question to the user declares needs_user_input", async () => {
@@ -865,14 +860,18 @@ describe("native tool loop integration", () => {
     }
   });
 
-  it("ends a tool-free answer that declares answered with exactly one request", async () => {
+  it.each([
+    ["meta", "muse-spark-1.2"],
+    ["free", "subq-savant-1.4-free"],
+  ] as const)("ends a %s / %s answer that declares answered in one request", async (provider, model) => {
     streamMock.mockImplementation(
-      async (_request: CompletionRequest, onToken: (token: string) => void) => {
+      async (request: CompletionRequest, onToken: (token: string) => void) => {
+        expect(request.tools?.some(({ name }) => name === "turn.end")).toBe(true);
         onToken("Alpha is the first letter.");
         return {
           text: "Alpha is the first letter.",
-          provider: "meta",
-          model: "muse-spark-1.2",
+          provider,
+          model,
           toolCalls: [turnEnd("call_end", "answered")],
           finishReason: "tool_calls",
         };
@@ -880,11 +879,7 @@ describe("native tool loop integration", () => {
     );
 
     const { runAgentLoop } = await import("../../src/agent/runner.js");
-    const answer = await runAgentLoop("what is alpha?", {
-      provider: "meta",
-      model: "muse-spark-1.2",
-      maxSteps: 3,
-    });
+    const answer = await runAgentLoop("what is alpha?", { provider, model, maxSteps: 3 });
 
     expect(streamMock).toHaveBeenCalledTimes(1);
     expect(answer).toBe("Alpha is the first letter.");

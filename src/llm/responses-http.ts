@@ -116,6 +116,7 @@ export function buildResponsesRequestBody(
   model: string,
   stream: boolean,
 ): string {
+  if (config.encodeBody) return config.encodeBody(request, model, stream);
   return buildResponsesBody(config, {
     model,
     messages: request.messages,

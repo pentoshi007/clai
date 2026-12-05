@@ -1,5 +1,6 @@
 import type {
   ChatMessage,
+  CompletionRequest,
   CompletionRequestPurpose,
   ProviderId,
   ReasoningArtifactDialect,
@@ -34,6 +35,9 @@ export interface ResponsesDialectConfig {
   readonly functionCallItemIds?: boolean | undefined;
   readonly instructionsField?: "instructions" | "leading-instructions" | "input" | undefined;
   readonly systemRole?: "developer" | "system" | undefined;
+  readonly finishOnTerminalEvent?: boolean | undefined;
+  readonly outputBudgetFromUsage?: boolean | undefined;
+  encodeBody?(request: CompletionRequest, model: string, stream: boolean): string;
   buildHeaders(
     auth: ProviderAuth,
     accept: ResponsesAccept,

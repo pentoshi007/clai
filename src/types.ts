@@ -43,6 +43,7 @@ export const providerIds = [
   "unaligned",
   "respan",
   "silkcompute",
+  "subq",
 ] as const;
 
 export type ProviderId = (typeof providerIds)[number];
@@ -410,6 +411,7 @@ export interface CompletionResult {
   toolCalls?: NativeToolCall[] | undefined;
   finishReason?: "stop" | "tool_calls" | "length" | "error" | string | undefined;
   rawAssistantMessage?: unknown | undefined;
+  responseId?: string | undefined;
   usage?: TokenUsage | undefined;
   generationDurationMs?: number | undefined;
   operationUsage?: import("./llm/operation-usage.js").OperationUsageSnapshot | undefined;

@@ -52,6 +52,7 @@ export interface AppEventPayloads {
     readonly messageId: MessageId;
     readonly content: string;
     readonly reasoningId: string;
+    readonly beforeOutput?: { readonly afterSequence: number; readonly privateReasoningTokens?: number | undefined } | undefined;
   };
   "assistant-delta": { readonly text: string };
   "assistant-message": { readonly messageId: MessageId; readonly text: string };

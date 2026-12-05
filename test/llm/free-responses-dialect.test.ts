@@ -240,16 +240,16 @@ describe("free provider Responses dialect (muse-spark on zen)", () => {
     expect(body.input).toBeUndefined();
   });
 
-  it("keeps a kilo muse-spark-like id off the zen responses dialect", async () => {
+  it.each(["muse-spark-1.2:free", "subq-savant-1.4-free"])("keeps Kilo %s off the Zen Responses route", async (model) => {
     const fetchMock = chatCompletionsMock();
     vi.stubGlobal("fetch", fetchMock);
 
     await freeProvider.complete(
       {
-        model: "free-2/muse-spark-1.2:free",
+        model: `free-2/${model}`,
         messages: [{ role: "user", content: "hi" }],
       },
-      {},
+      { apiKey: "kilo-test-key" },
     );
 
     expect(String(fetchMock.mock.calls[0]![0])).toBe(

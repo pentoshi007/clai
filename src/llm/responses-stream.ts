@@ -11,6 +11,7 @@ import { withReasoningObservation } from "./token-usage.js";
 import {
   emitStreamReasoningArtifacts,
   emitStreamReasoningDelta,
+  type DeferredReasoning,
 } from "./stream-events.js";
 import { requireTerminalProof } from "./stream-terminal.js";
 import {
@@ -170,6 +171,7 @@ function jsonFallbackResult(
   );
   const outputBudgetIncomplete = isOutputBudgetIncomplete(
     data as Record<string, unknown>,
+    ctx.config.outputBudgetFromUsage,
   );
   if (
     !outputBudgetIncomplete &&
@@ -190,6 +192,7 @@ function jsonFallbackResult(
   return assembleCompletionResult({
     config: ctx.config,
     model: ctx.model,
+    responseId: data.id,
     parsed,
     usage,
     reasoningArtifacts,
@@ -390,10 +393,10 @@ function buildStreamEventContext(
     state.full += text;
     onToken(text);
   };
-  const emitReasoningDelta = (text: string): void => {
+  const emitReasoningDelta = (text: string, deferred?: DeferredReasoning): void => {
     if (!text) return;
     state.reasoningSeen += text;
-    emitStreamReasoningDelta(request.onStreamEvent, text);
+    emitStreamReasoningDelta(request.onStreamEvent, text, deferred);
   };
   return {
     config,

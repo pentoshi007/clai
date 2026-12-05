@@ -10,7 +10,10 @@ import { asSessionId, asTurnId } from "../../src/app/events/app-event.js";
 import { createCountingIdFactory, EventSequencer } from "../../src/app/events/sequencer.js";
 import { TranscriptStore } from "../../src/ui-core/state/transcript-store.js";
 import { transcriptItems } from "../../src/ui-core/state/transcript-types.js";
-import { serializeForHistory } from "../../src/ui-core/state/transcript-hydrate.js";
+import { hydrateFromClassicTranscript, serializeForHistory } from "../../src/ui-core/state/transcript-hydrate.js";
+import { subqProvider } from "../../src/llm/subq.js";
+import { withGenerationSubmission } from "../../src/llm/generation-submission.js";
+import { getToolDefinitions } from "../../src/tools/definitions.js";
 
 const sessions: StreamSession[] = [];
 const stores: TranscriptStore[] = [];
@@ -30,7 +33,7 @@ function harness() {
   const session = createStreamSession({
     emitStatus: text => emit({ type: "status", text }),
     emitAssistantDelta: text => emit({ type: "assistant-delta", text }),
-    emitThinkingDelta: text => emit({ type: "thinking-delta", text }),
+    emitThinkingDelta: (text, deferred) => emit({ type: "thinking-delta", text, ...(deferred ? { deferred } : {}) }),
     writePendingToolCall: (id, name) => emit({ type: "tool-call-pending", id, name }),
     writeToolBlocked: (id, name, reason) => emit({ type: "tool-blocked", id, name, reason }),
     writeStatus: vi.fn(), notify: vi.fn(), writeToolCall,
@@ -56,6 +59,7 @@ const native = (id: string, name: string, args: Record<string, unknown> = {}): N
 afterEach(() => {
   for (const session of sessions.splice(0)) session.stopHeartbeat();
   for (const store of stores.splice(0)) store.dispose();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -197,4 +201,61 @@ it("preserves the final reasoning block without adding a duplicate after a pendi
   h.session.onToolCallDelta({ index: 0, name: "fs.read" });
   h.emit({ type: "thinking-block", content: "Planning the call" });
   expect(h.items().filter(item => item.kind === "thinking")).toHaveLength(1);
+});
+
+function responsesOutputFixture(outputKind: "assistant" | "tool", publicSummary: boolean) {
+  const output = outputKind === "assistant"
+    ? { type: "message", role: "assistant", content: [{ type: "output_text", text: "Current answer." }] }
+    : { type: "function_call", id: "fc_current", call_id: "call_current", name: "fs_read", arguments: '{"path":"file.txt"}' };
+  const first = outputKind === "assistant"
+    ? { type: "response.output_text.delta", output_index: 1, delta: "Current answer." }
+    : { type: "response.output_item.added", output_index: 1, item: output };
+  const reasoning = { type: "reasoning", summary: [{ type: "summary_text", text: "Current summary." }] };
+  const completed = { type: "response.completed", response: { status: "completed", output: publicSummary ? [reasoning, output] : [output], usage: {
+    input_tokens: 800, output_tokens: 450, output_tokens_details: { reasoning_tokens: 418 },
+  } } };
+  const frame = (data: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
+  let finish: () => void;
+  const body = new ReadableStream<Uint8Array>({ start(controller) {
+    controller.enqueue(frame(first));
+    finish = () => { controller.enqueue(frame(completed)); controller.close(); };
+  } });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { headers: { "content-type": "text/event-stream" } })));
+  return () => finish();
+}
+
+it.each([
+  ["assistant", false], ["tool", false], ["assistant", true],
+] as const)("places deferred reasoning above the current %s only (public summary: %s)", async (outputKind, publicSummary) => {
+  const h = harness();
+  h.emit({ type: "turn-start", prompt: "Investigate" });
+  h.emit({ type: "model-submitted" });
+  h.emit({ type: "thinking-block", content: "Earlier streamed reasoning." });
+  h.emit({ type: "assistant-message", text: "Earlier output." });
+  const finish = responsesOutputFixture(outputKind, publicSummary);
+  const pending = withGenerationSubmission(() => h.emit({ type: "model-submitted" }), () => subqProvider.stream!({
+    messages: [{ role: "user", content: "Investigate" }],
+    tools: getToolDefinitions({ names: ["fs.read"] }),
+    onToolCallDelta: h.session.onToolCallDelta,
+    onStreamEvent: h.session.onStreamEvent,
+  }, { apiKey: "test-subq-key" }, h.session.onToken));
+  try {
+    await vi.waitFor(() => expect(h.items().slice(3).map(({ kind }) => kind)).toEqual([outputKind]));
+  } finally {
+    finish();
+  }
+  const result = await pending;
+  if (result.toolCalls) {
+    h.complete(result.toolCalls);
+    h.emit({ type: "tool-start", id: "tool-1" });
+    h.emit({ type: "tool-result", id: "tool-1", ok: true, summary: "read" });
+  } else {
+    h.emit({ type: "assistant-message", text: result.text });
+  }
+  h.emit({ type: "thinking-block", content: result.reasoningBlock!.text });
+  expect(h.items().map(({ kind }) => kind)).toEqual(["user", "thinking", "assistant", "thinking", outputKind]);
+  const restored = hydrateFromClassicTranscript(serializeForHistory(h.store.getState(), () => ""));
+  expect(transcriptItems(restored.state)[3]).toMatchObject(publicSummary
+    ? { kind: "thinking", content: "Current summary." }
+    : { kind: "thinking", privateReasoningTokens: 418 });
 });

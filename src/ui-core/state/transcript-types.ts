@@ -29,6 +29,7 @@ export interface ThinkingItem extends ItemBase {
   readonly content: string;
   readonly streaming: boolean;
   readonly reasoningId?: string;
+  readonly privateReasoningTokens?: number | undefined;
   readonly startedAt?: number | undefined;
   readonly endedAt?: number | undefined;
 }

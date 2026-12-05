@@ -117,24 +117,38 @@ function applyExaSearchType(services: AppServices, type: ExaSearchType): void {
   services.session.notice("info", `exa search type → ${type}`);
 }
 
-export function handleReasoning(services: AppServices, invocation: CommandInvocation): void {
-  if (invocation.args) {
-    applyReasoning(services, invocation.args.trim());
-    return;
-  }
+function reasoningOptions(provider: ProviderId, model: string, values: readonly string[]): PickerOption[] {
   const current = getConfig().thinking;
-  const provider = services.session.getState().provider ?? getConfig().defaultProvider;
-  const model = services.session.getState().model ?? "";
   const effective = effectiveThinkingEffort(provider, model, current);
-  const activeEffort = current.enabled && current.ultra ? "ultra" : effective === "none" ? "off" : effective ?? "off";
-  const values = reasoningOptionValues(provider, model);
-  const options: PickerOption[] = [...values, ...(values.some((value) => EFFORT_LEVELS.includes(value)) ? ["ultra"] : [])].map((value) => ({
+  const showUltra = provider !== "subq" && values.some((value) => EFFORT_LEVELS.includes(value));
+  const usesUltra = showUltra && current.enabled && current.ultra;
+  const displayedEffort = effective === "none" ? "off" : effective ?? "off";
+  const activeEffort = usesUltra ? "ultra" : displayedEffort;
+  const descriptions: Readonly<Record<string, string>> = { ...REASONING_DESCRIPTIONS, on: "enable reasoning", ultra: ULTRA_DESCRIPTION };
+  return (showUltra ? [...values, "ultra"] : values).map((value) => ({
     value,
     label: value,
-    description: value === "on" ? "enable reasoning" : value === "ultra" ? ULTRA_DESCRIPTION : REASONING_DESCRIPTIONS[value] ?? "",
+    description: descriptions[value] ?? "",
     active: value === "on" ? current.enabled : value === activeEffort,
     ...(value === "ultra" ? { icon: "✦", effect: "ultra" as const } : {}),
   }));
+}
+
+export function handleReasoning(services: AppServices, invocation: CommandInvocation): void {
+  const state = services.session.getState();
+  const provider = state.provider ?? getConfig().defaultProvider;
+  const model = state.model ?? "";
+  const values = reasoningOptionValues(provider, model);
+  if (invocation.args) {
+    const value = invocation.args.trim().toLowerCase();
+    if (provider === "subq" && !values.includes(value)) {
+      services.session.notice("warn", values.length ? `Supported SubQ efforts: ${values.join(", ")}` : "This SubQ model has no adjustable effort controls.");
+      return;
+    }
+    applyReasoning(services, value);
+    return;
+  }
+  const options = reasoningOptions(provider, model, values);
   if (options.length === 0) {
     services.session.notice("info", `${provider}/${model} uses reasoning without adjustable effort controls`);
     return;
@@ -148,46 +162,40 @@ export function handleReasoning(services: AppServices, invocation: CommandInvoca
   );
 }
 
-export function reasoningOptionValues(
-  provider: ProviderId,
-  model: string,
-): readonly string[] {
-  const scale = Object.keys(REASONING_DESCRIPTIONS).filter(
-    (value) => value !== "off",
-  );
-  const evidence = modelReasoningEvidence(provider, model);
-  if (
-    !modelSupportsThinking(provider, model) &&
-    evidence !== "unknown" &&
-    evidence !== "rejected"
-  ) {
-    return ["off"];
-  }
-  const accepted = displayReasoningEfforts(provider, model) ?? [];
-  const published = provider === "cline" || provider === "meta" || provider === "sarvam"
-    ? modelCatalogFacts(provider, model)?.reasoning
-    : undefined;
+function pickerReasoningCatalog(provider: ProviderId, model: string) {
+  if (provider === "cline" || provider === "meta" || provider === "sarvam") return modelCatalogFacts(provider, model)?.reasoning;
+  return undefined;
+}
+
+function reasoningToggleOptions(provider: ProviderId, accepted: readonly string[], published: ReturnType<typeof pickerReasoningCatalog>): readonly string[] | undefined {
   if (provider === "sarvam" && accepted.every((effort) => effort === "none") && published?.supported !== false) {
-    if (published?.mandatory) return [];
-    return ["off", "on"];
+    return published?.mandatory ? [] : ["off", "on"];
   }
-  if (published?.supported === true && accepted.length === 0) {
-    return published.mandatory === false ? ["off", "on"] : [];
-  }
-  if (
-    accepted.length === 0 && (provider === "meta" ||
-      (provider === "mistral" && modelSupportsThinking(provider, model)))
-  ) {
-    return [];
-  }
-  const efforts =
-    accepted.length > 0 || provider === "mistral"
-      ? scale.filter((value) => accepted.includes(value))
-      : scale;
-  return familyReasoningIsMandatory(provider, model, published) ||
-    routeReasoningIsMandatory(provider, model)
-    ? efforts
-    : ["off", ...efforts];
+  if (published?.supported === true && accepted.length === 0) return published.mandatory === false ? ["off", "on"] : [];
+  return undefined;
+}
+
+function adjustableEffortOptions(provider: ProviderId, accepted: readonly string[], supportsThinking: boolean): readonly string[] | undefined {
+  const scale = Object.keys(REASONING_DESCRIPTIONS).filter((value) => value !== "off");
+  if (accepted.length) return scale.filter((value) => accepted.includes(value));
+  if (provider === "meta") return undefined;
+  if (provider === "mistral") return supportsThinking ? undefined : [];
+  return scale;
+}
+
+export function reasoningOptionValues(provider: ProviderId, model: string): readonly string[] {
+  const accepted = displayReasoningEfforts(provider, model) ?? [];
+  if (provider === "subq") return accepted;
+  const supportsThinking = modelSupportsThinking(provider, model);
+  const evidence = modelReasoningEvidence(provider, model);
+  if (!supportsThinking && evidence !== "unknown" && evidence !== "rejected") return ["off"];
+  const published = pickerReasoningCatalog(provider, model);
+  const toggles = reasoningToggleOptions(provider, accepted, published);
+  if (toggles) return toggles;
+  const efforts = adjustableEffortOptions(provider, accepted, supportsThinking);
+  if (!efforts) return [];
+  const mandatory = familyReasoningIsMandatory(provider, model, published) || routeReasoningIsMandatory(provider, model);
+  return mandatory ? efforts : ["off", ...efforts];
 }
 
 function familyReasoningIsMandatory(

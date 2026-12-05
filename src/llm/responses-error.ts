@@ -25,6 +25,12 @@ const ERROR_STATUS: Readonly<Record<string, number>> = {
   model_call_failed: 502,
   model_overloaded: 503,
   permission_denied: 403,
+  insufficient_credits: 402,
+  model_not_allowed: 403,
+  response_not_found: 404,
+  file_not_found: 404,
+  validation_error: 400,
+  unsupported_value: 400,
 };
 
 const API_SPEND_LIMIT_SCOPES = new Map([

@@ -54,6 +54,7 @@ import { tokenharborProvider } from "../tokenharbor.js";
 import { refuselessProvider } from "../refuseless.js";
 import { respanProvider } from "../respan.js";
 import { silkcomputeProvider } from "../silkcompute.js";
+import { subqProvider } from "../subq.js";
 import { unalignedProvider } from "../unaligned.js";
 import { unrestrictedProvider } from "../unrestricted.js";
 
@@ -102,6 +103,7 @@ export const providers: Record<ProviderId, LlmProvider> = {
   unaligned: unalignedProvider,
   respan: respanProvider,
   silkcompute: silkcomputeProvider,
+  subq: subqProvider,
 };
 
 const fallbackOrder: ProviderId[] = [
@@ -148,6 +150,7 @@ const fallbackOrder: ProviderId[] = [
   "unaligned",
   "respan",
   "silkcompute",
+  "subq",
 ];
 
 function allFallbackIds(): ProviderId[] {

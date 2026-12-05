@@ -120,6 +120,7 @@ An environment credential is also used directly when no stored credentials take 
 | Refuseless | `refuseless` | `REFUSELESS_API_KEY` |
 | Respan | `respan` | `RESPAN_API_KEY` |
 | Silk Compute | `silkcompute` | `SILK_API_KEY` |
+| SubQ | `subq` | `SUBQ_API_KEY` |
 | Token Harbor | `tokenharbor` | `TOKENHARBOR_API_KEY` |
 | TokenRouter | `tokenrouter` | `TOKENROUTER_API_KEY` |
 | Unaligned | `unaligned` | `UNALIGNED_API_KEY` |
@@ -133,6 +134,10 @@ For model choice, use `/model` or `clai model <name>`. Use the `/provider` picke
 The `free` integration discovers free models from two gateways: `free-1/<model>` uses [OpenCode Zen](https://opencode.ai/docs/zen/), and `free-2/<model>` uses [Kilo](https://kilo.ai/docs/gateway/api-reference). Model availability can change independently at each gateway. Zen's Jev decision models use the separate System One API and are omitted from the chat model picker.
 
 Kilo's model catalog supplies context and output limits directly. Zen models are discovered from the live [OpenCode provider catalog](https://models.opencode.ai/api.json): non-deprecated, zero-cost entries determine the list, including models omitted from Zen's `/models` response. Missing gateway limits come from each exact catalog entry, without per-model allowlists, context pins, or upstream model-name guesses. Values reported by the gateway take precedence. The two sources keep separate limits even when model names match; older unprefixed Zen model selections also use the discovered limits.
+
+`free-1/subq-savant-1.4-free` uses [OpenCode's native Responses endpoint](https://github.com/anomalyco/models.dev/pull/15564) to bypass the Chat Completions translator that rejects hosted web search. Session affinity, the stable instructions, and native function schemas are retained across turns. Earlier calls and results are sent as text without changing the saved transcript or disabling native tools for the next response. Other Free 1 routes are unchanged and keep native history unless the gateway rejects its translated tool output with the same validation error.
+
+Savant Free agent turns use the same `turn.end` control as Muse. A text-only reply without a declaration gets one completion check at that step, so the model can make the next tool call instead of stopping at a promise. An answer sent with `turn.end` needs no extra check.
 
 Discovered limits are cached for 30 minutes and retained locally for later sessions. A newly discovered Zen model ID can trigger an earlier metadata refresh; retries for unpublished limits or failed lookups have a one-minute cooldown. For Zen only, a published 200,000-token context is configured as 250,000 tokens in clai; every other published limit is used unchanged. This is a clai policy, not a guarantee that the gateway accepts more than its published limit. When discovery is unavailable, clai keeps previously learned limits; unknown Zen limits use the 250,000-token default, not the upstream model table. Explicit session context overrides remain available. Use `/context` to inspect the selected session's context budget.
 
@@ -192,6 +197,16 @@ Set `SARVAM_API_KEY` or run `clai set sarvam`, then select the provider with `cl
 The default API is Chat Completions V2 at `https://api.sarvam.ai/v2`. Set `SARVAM_WIRE_API=responses` to use the stateless Responses API. Function tools, streaming, and inline images work on models that support them. Reasoning settings follow the selected API. Set `SARVAM_BASE_URL` or use `clai set sarvam --url <url>` for a compatible endpoint. [Chat Completions V2](https://docs.sarvam.ai/api-reference/chat/chat-completions-v2) · [Responses](https://docs.sarvam.ai/api-reference/responses/create)
 
 clai keeps a stable, opaque session affinity ID on Gemma 4 Chat Completions. Both transports preserve conversation prefixes and report cached-input tokens when Sarvam supplies usage data. Cache hits depend on Sarvam's backend. [Session affinity](https://docs.sarvam.ai/api/token-factory/chat-completions#session-affinity-for-multi-turn-conversations)
+
+### SubQ
+
+Create a key in the [SubQ console](https://console.subq.ai/). Set `SUBQ_API_KEY` or run `clai set subq` to save it, then `clai use subq`. Repeat `clai set subq` to add keys, or manage slots with `/set subq`. clai rotates enabled keys on authentication, quota, and rate-limit errors. The default endpoint is `https://api.subq.ai/v1`; `SUBQ_BASE_URL` or `clai set subq --url <url>` overrides it.
+
+`/model refresh` lists the Responses models available to the key. Snap uses the separate Decisions API and is not a chat model. When the catalog only lists IDs, clai uses the [documented Savant 1.4 limits](https://docs.subq.ai/cookbook/coding-agents/): 4,000,000 context tokens and up to 128,000 output tokens. Savant always reasons; `/effort` offers `low`, `high`, and `max` unless the catalog publishes a narrower set.
+
+SubQ supports streaming, function tools, and images and documents via its [Files API](https://docs.subq.ai/endpoints/files-api/). Function choice is automatic; forcing a named function or disallowing parallel calls uses instructions rather than an API guarantee. clai keeps leading instructions stable by sending later context updates as system messages in the conversation, not by rewriting the prompt header. When the session, key, endpoint, model, and history match, clai sends just the new input with `previous_response_id`. It rebuilds the request from local history if the previous turn is unavailable or cannot safely be reused.
+
+SubQ [retains Responses turns and files until deleted](https://docs.subq.ai/using-the-api/data-retention/) unless your organization has zero data retention. clai does not automatically delete those provider-side records. The [Responses documentation](https://docs.subq.ai/endpoints/responses-api/#usage-fields) says rebuilt history is billed as input and reports zero cached tokens. clai displays the count the service actually returns, including nonzero counts when reported. Continuation reduces the bytes clai resends; neither continuation nor a reported cache hit guarantees a billing discount.
 
 ### Local and configurable endpoints
 

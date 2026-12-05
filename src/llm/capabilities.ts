@@ -52,6 +52,7 @@ import { documentedMistralReasoning } from "./mistral-models.js";
 import { metaModelReasoning } from "./meta-models.js";
 import { riverModelFacts } from "./river-models.js";
 import { sarvamModelFacts, sarvamReasoningEfforts } from "./sarvam-models.js";
+import { subqEffectiveEffort, subqModelFacts } from "./subq-models.js";
 import { resetMainEffortKnowledge, resolvedMainEffort } from "./main-effort-discovery.js";
 import { scopedModelCatalogFacts } from "./catalog-context.js";
 import {
@@ -188,23 +189,24 @@ export function effectiveThinkingEffort(
   model: string,
   thinking: ReasoningPreference | undefined,
 ): ReasoningEffort | undefined {
-  if (provider === "sarvam" && !thinking?.enabled) {
+  if (provider === "subq") return subqEffectiveEffort(modelCatalogFacts(provider, model)?.reasoning, thinking);
+  if (!thinking?.enabled) {
+    if (provider !== "sarvam" || !routeReasoningIsMandatory(provider, model)) return undefined;
     const efforts = displayReasoningEfforts(provider, model);
-    return routeReasoningIsMandatory(provider, model) && efforts?.length
-      ? clampEffortToRoute("none", efforts)
-      : undefined;
+    return efforts?.length ? clampEffortToRoute("none", efforts) : undefined;
   }
-  if (!thinking?.enabled) return undefined;
-  if (isReasoningUnsupported(provider, model)) return undefined;
-  if (!modelSupportsThinking(provider, model)) return undefined;
+  if (isReasoningUnsupported(provider, model) || !modelSupportsThinking(provider, model)) return undefined;
+  return enabledThinkingEffort(provider, model, thinking.effort);
+}
+
+function enabledThinkingEffort(provider: ProviderId, model: string, effort: ReasoningEffort): ReasoningEffort | undefined {
   const efforts = displayReasoningEfforts(provider, model);
-  const published = provider === "meta" ? modelCatalogFacts(provider, model)?.reasoning?.supportedEfforts : undefined;
-  if (Array.isArray(published)) return clampEffortToRoute(thinking.effort, efforts);
-  const enabledEfforts = (provider === "mistral" || provider === "sarvam") && thinking.effort !== "none"
-    ? efforts?.filter((effort) => effort !== "none")
-    : efforts;
-  if (provider === "sarvam" && enabledEfforts?.length === 0) return undefined;
-  return resolvedMainEffort(provider, model, thinking.effort) ?? clampEffortToRoute(thinking.effort, enabledEfforts);
+  const published = modelCatalogFacts(provider, model)?.reasoning?.supportedEfforts;
+  if (provider === "meta" && Array.isArray(published)) return clampEffortToRoute(effort, efforts);
+  const onlyEnabled = (provider === "mistral" || provider === "sarvam") && effort !== "none";
+  const accepted = onlyEnabled ? efforts?.filter((candidate) => candidate !== "none") : efforts;
+  if (provider === "sarvam" && accepted?.length === 0) return undefined;
+  return resolvedMainEffort(provider, model, effort) ?? clampEffortToRoute(effort, accepted);
 }
 
 export function registerRouteAcceptedEfforts(
@@ -458,28 +460,27 @@ function declaredThinkingSupport(provider: ProviderId, model: string): boolean {
   return endpointAcceptedEfforts(provider) !== undefined;
 }
 
-export function displayReasoningEfforts(
-  provider: ProviderId,
-  model: string,
-): readonly string[] | undefined {
-  if (provider === "meta") {
-    const published = modelCatalogFacts(provider, model)?.reasoning;
-    if (published?.supported === false) return [];
-    if (Array.isArray(published?.supportedEfforts)) return published.supportedEfforts;
-    return learnedRouteEfforts(provider, model) ?? modelReasoningEfforts(provider, model);
-  }
-  const scoped = scopedKnowledge(provider, model);
+function publishedDisplayEfforts(provider: ProviderId, model: string): readonly string[] | undefined {
+  if (provider !== "meta" && provider !== "subq") return undefined;
+  const published = modelCatalogFacts(provider, model)?.reasoning;
+  if (published?.supported === false) return [];
+  if (Array.isArray(published?.supportedEfforts)) return published.supportedEfforts;
+  return provider === "subq" ? [] : undefined;
+}
+
+function fallbackDisplayEfforts(provider: ProviderId, model: string): readonly string[] | undefined {
+  if (provider === "mistral" && modelCatalogFacts(provider, model)?.reasoning?.supported === false) return [];
+  const efforts = learnedRouteEfforts(provider, model) ?? modelReasoningEfforts(provider, model);
+  return provider === "meta" || provider === "mistral" ? efforts : efforts ?? endpointAcceptedEfforts(provider);
+}
+
+export function displayReasoningEfforts(provider: ProviderId, model: string): readonly string[] | undefined {
+  const published = publishedDisplayEfforts(provider, model);
+  if (published) return published;
+  const scoped = provider === "meta" ? undefined : scopedKnowledge(provider, model);
   if (provider === "sarvam" && modelCatalogFacts(provider, model)?.reasoning?.supported === false) return [];
   if (scoped) return scoped.acceptedEfforts ?? scoped.displayEfforts;
-  if (provider === "mistral") {
-    return modelCatalogFacts(provider, model)?.reasoning?.supported === false
-      ? []
-      : learnedRouteEfforts(provider, model) ?? modelReasoningEfforts(provider, model);
-  }
-  return (
-    learnedRouteEfforts(provider, model) ??
-    modelReasoningEfforts(provider, model) ?? endpointAcceptedEfforts(provider)
-  );
+  return fallbackDisplayEfforts(provider, model);
 }
 
 const unavailableModels = new Set<string>();
@@ -524,6 +525,7 @@ export function modelCatalogFacts(
     ? scope.get(model.trim().toLowerCase())
     : catalogFactsByRoute.get(catalogFactsKey(provider, model));
   if (provider === "river") return riverModelFacts(model, facts);
+  if (provider === "subq") return subqModelFacts(model, facts);
   if (provider === "sarvam") {
     const remembered = !scope && facts?.contextTokens === undefined ? rememberedModelLimits(provider, model) : undefined;
     return sarvamModelFacts(model, remembered ? { ...remembered, ...facts, id: model } : facts);

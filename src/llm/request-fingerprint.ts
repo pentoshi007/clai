@@ -182,7 +182,7 @@ function arrayElements(source: Buffer, range: JsonRange): readonly JsonRange[] {
 }
 
 function sectionKind(fieldName: string): RequestFingerprintSectionKind {
-  if (fieldName === "system" || fieldName === "systemInstruction") {
+  if (fieldName === "system" || fieldName === "systemInstruction" || fieldName === "instructions") {
     return "instructions";
   }
   if (fieldName === "tools") return "tools";
@@ -203,6 +203,7 @@ function serializerId(
     case "meta":
       return "meta-responses";
     case "vercel":
+    case "subq":
       return "responses";
     case "ollama":
       return "ollama-chat";

@@ -152,7 +152,7 @@ Run `clai set <provider>` to add a key (`--from-env <variable>` imports one from
 </details>
 
 <details>
-<summary><b>API, keyless and local providers</b>: 36 providers including Free, Ollama, Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Hinoki</summary>
+<summary><b>API, keyless and local providers</b>: 38 providers including Free, Ollama, Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, Hinoki</summary>
 
 | Provider | Provider ID | Credential or endpoint variable |
 | --- | --- | --- |
@@ -188,6 +188,7 @@ Run `clai set <provider>` to add a key (`--from-env <variable>` imports one from
 | Refuseless | `refuseless` | `REFUSELESS_API_KEY`; optional `REFUSELESS_BASE_URL`. |
 | Respan | `respan` | `RESPAN_API_KEY`; optional `RESPAN_GATEWAY_BASE_URL`. |
 | Silk Compute | `silkcompute` | `SILK_API_KEY`; optional `SILK_BASE_URL`. |
+| SubQ | `subq` | `SUBQ_API_KEY`; optional `SUBQ_BASE_URL`. |
 | Token Harbor | `tokenharbor` | `TOKENHARBOR_API_KEY` |
 | TokenRouter | `tokenrouter` | `TOKENROUTER_API_KEY` |
 | Unaligned | `unaligned` | `UNALIGNED_API_KEY`; optional `UNALIGNED_BASE_URL`. |

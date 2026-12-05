@@ -25,6 +25,7 @@ export interface ThinkingItem {
   id: string;
   content: string;
   done: boolean;
+  privateReasoningTokens?: number | undefined;
   startedAt?: number | undefined;
   endedAt?: number | undefined;
 }

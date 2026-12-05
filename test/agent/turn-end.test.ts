@@ -76,13 +76,16 @@ describe("turn.end registration", () => {
     );
   });
 
-  it("is enabled only for Meta and Muse routes", () => {
+  it("includes Free 1 Savant without changing existing Meta or Muse routes", () => {
     for (const [provider, model] of [
       ["meta", "muse-spark-1.2"],
       ["meta", "muse-wonder-1.0"],
       ["freebuff", "meta/muse-spark-1.3-contributor"],
       ["omnirush", "meta-muse-spark"],
       ["free", "free-1/muse-spark-1.2-contributor-free"],
+      ["free", "free-1/subq-savant-1.4-free"],
+      ["free", "subq-savant-1.4-free"],
+      ["free", " FREE-1/SUBQ-SAVANT-1.4-FREE "],
     ] as const) {
       expect(routeDeclaresTurnEnd(provider, model)).toBe(true);
     }
@@ -92,12 +95,20 @@ describe("turn.end registration", () => {
       ["gemini", "gemini-2.5-pro"],
       ["kiro", "claude-opus-5.5-thinking"],
       ["nvidia", "openai/gpt-oss-20b"],
+      ["free", "free-1/deepseek-v4.1-flash-free"],
+      ["free", "free-2/subq-savant-1.4-free"],
+      ["free", "free-1/subq-savant-1.5-free"],
+      ["openrouter", "subq-savant-1.4-free"],
+      ["subq", "subq-savant-1.4"],
     ] as const) {
       expect(routeDeclaresTurnEnd(provider, model)).toBe(false);
     }
   });
 
-  it("is offered and documented only on turn.end routes", () => {
+  it.each([
+    ["meta", "muse-spark-1.2"],
+    ["free", "free-1/subq-savant-1.4-free"],
+  ] as const)("offers and documents turn.end on %s / %s but not on unrelated routes", (provider, model) => {
     for (const toolCalling of ["native", "text"] as const) {
       for (const compact of [false, true]) {
         const routing = createToolRouting({
@@ -108,14 +119,14 @@ describe("turn.end registration", () => {
           useCompactSystemPrompt: () => compact,
         });
         const native = toolCalling === "native";
-        const meta = routing.buildStableSystemContent(native, "meta", "muse-spark-1.2");
+        const enabled = routing.buildStableSystemContent(native, provider, model);
         const other = routing.buildStableSystemContent(native, "openai", "gpt-5");
-        expect(routing.routeToolNames("meta", "muse-spark-1.2")).toContain(TURN_END_TOOL_NAME);
+        expect(routing.routeToolNames(provider, model)).toContain(TURN_END_TOOL_NAME);
         expect(routing.routeToolNames("openai", "gpt-5")).not.toContain(TURN_END_TOOL_NAME);
-        expect(meta).toContain("turn.end");
+        expect(enabled).toContain("turn.end");
         expect(other).not.toMatch(/turn[ .]end/i);
         if (native) {
-          expect(routing.selectToolDefs(true, compact, "meta", "muse-spark-1.2")!.map((tool) => tool.name)).toContain(TURN_END_TOOL_NAME);
+          expect(routing.selectToolDefs(true, compact, provider, model)!.map((tool) => tool.name)).toContain(TURN_END_TOOL_NAME);
           expect(routing.selectToolDefs(true, compact, "openai", "gpt-5")!.map((tool) => tool.name)).not.toContain(TURN_END_TOOL_NAME);
         }
       }

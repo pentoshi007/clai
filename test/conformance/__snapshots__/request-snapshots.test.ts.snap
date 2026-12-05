@@ -18917,6 +18917,372 @@ exports[`serialized request snapshots > silkcompute / tools 1`] = `
 }
 `;
 
+exports[`serialized request snapshots > subq / images 1`] = `
+{
+  "body": {
+    "input": [
+      {
+        "content": "first user turn",
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "describe this image",
+            "type": "input_text",
+          },
+          {
+            "file_id": "file_conformance",
+            "type": "input_image",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "subq-savant-1.4",
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://conformance.invalid/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > subq / minimal 1`] = `
+{
+  "body": {
+    "input": [
+      {
+        "content": "first user turn",
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": "second user turn",
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "subq-savant-1.4",
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://conformance.invalid/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > subq / reasoning-control 1`] = `
+{
+  "body": {
+    "input": [
+      {
+        "content": "first user turn",
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": "second user turn",
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "subq-savant-1.4",
+    "reasoning": {
+      "effort": "high",
+    },
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://conformance.invalid/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > subq / tool-loop-replay 1`] = `
+{
+  "body": {
+    "input": [
+      {
+        "content": "first user turn",
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": "read the example file",
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "[Tool call: fs.read · call_replay_1]
+{"path":"docs/example.md"}",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": "[Tool result: fs.read · call_replay_1]
+example file contents",
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "subq-savant-1.4",
+    "reasoning": {
+      "effort": "high",
+    },
+    "tools": [
+      {
+        "description": "read a file",
+        "name": "fs_read",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "strict": false,
+        "type": "function",
+      },
+      {
+        "description": "run a shell command",
+        "name": "shell_run",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "strict": false,
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://conformance.invalid/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > subq / tool-loop-replay-unsigned 1`] = `
+{
+  "body": {
+    "input": [
+      {
+        "content": "first user turn",
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": "read the example file",
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "[Tool call: fs.read · call_replay_1]
+{"path":"docs/example.md"}",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": "[Tool result: fs.read · call_replay_1]
+example file contents",
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "subq-savant-1.4",
+    "reasoning": {
+      "effort": "high",
+    },
+    "tools": [
+      {
+        "description": "read a file",
+        "name": "fs_read",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "strict": false,
+        "type": "function",
+      },
+      {
+        "description": "run a shell command",
+        "name": "shell_run",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "strict": false,
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://conformance.invalid/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > subq / tools 1`] = `
+{
+  "body": {
+    "input": [
+      {
+        "content": "first user turn",
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": "second user turn",
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "subq-savant-1.4",
+    "tools": [
+      {
+        "description": "read a file",
+        "name": "fs_read",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "strict": false,
+        "type": "function",
+      },
+      {
+        "description": "run a shell command",
+        "name": "shell_run",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "strict": false,
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://conformance.invalid/v1/responses",
+}
+`;
+
 exports[`serialized request snapshots > tokenharbor / images 1`] = `
 {
   "body": {
