@@ -1,5 +1,46 @@
 # Changelog
 
+## v5.11.0 — 2026-12-05
+
+### SubQ
+
+- Add the SubQ provider on its native Responses API (`https://api.subq.ai/v1/responses`), with `SUBQ_API_KEY`, `SUBQ_BASE_URL`, `clai set subq`, and key rotation on authentication, quota and rate-limit errors.
+- Default to `subq-savant-1.4` with the documented 4,000,000-token context and 128,000-token output limits when the catalog lists IDs only; live catalog entries override them.
+- Keep Savant reasoning always on with `low`, `high` and `max`; `/effort` offers only the efforts the route accepts and never adds `ultra`.
+- Continue a matching turn with `previous_response_id` and send only new input; rebuild the request from local history when the parent response or an uploaded file is gone.
+- Keep leading instructions stable and send later system context as conversation messages, so the prompt prefix survives context updates.
+- Upload images and documents through the Files API once per credential, wait for processing, and re-upload a file the service no longer has.
+- Send function tools natively, express forced choice and single-call limits in instructions, and treat a usage-capped response as `length` without tool calls.
+- Map SubQ error codes (`insufficient_credits`, `model_not_allowed`, `response_not_found`, `file_not_found`, `validation_error`, `unsupported_value`) to their HTTP statuses.
+- Skip effort preflight and rejection recovery for SubQ.
+
+### Free
+
+- Route `free-1/subq-savant-1.4-free` through OpenCode's native Responses endpoint, bypassing the Chat Completions translator that rejected hosted web search.
+- Fall back to portable tool history once when the gateway rejects translated tool output, without changing the saved transcript or disabling native tools for the next response.
+- Register `turn.end` on Savant Free so a text-only reply without a declaration gets one completion check instead of stopping at a promise.
+- Keep the existing portable history policy for Savant models still on Chat Completions and native history for unaffected Free 1 routes.
+
+### Reasoning
+
+- Render provider-private reasoning notices as a `Private reasoning` block with the token count the provider reported, instead of estimating from the notice text.
+- Place deferred reasoning before the output it preceded and persist its token count across transcript hydration.
+
+### Responses transport
+
+- Finish a stream on its terminal proof when configured, capture the response ID, and drop tool calls from a usage-capped response.
+- Treat `instructions` as the instruction section in request fingerprints and register the SubQ serializer.
+
+### Interface
+
+- Refactor `/model` discovery so an empty live SubQ catalog stays live, the stored model is preserved, and SubQ rows show context and output limits.
+- Refactor `/effort` option building; an unsupported SubQ effort now names the accepted values.
+
+### Docs and tests
+
+- Document SubQ and the Free 1 Savant Responses route in `PROVIDERS.md` and the README provider table.
+- Cover SubQ catalog, continuation, files and streaming; Free Savant Responses and portable tool history; `turn.end` on Savant Free; private reasoning rendering; and the new request snapshots.
+
 ## v5.10.2 — 2026-12-03
 
 ### Fixes
