@@ -30,11 +30,11 @@ For content discovery calibrate nonexistent-path behavior and authenticated/unau
 
 ## Authorization matrix that finds non-obvious bugs
 
-Start from owned test objects and legitimate operations. For each important shared enforcement path, compare unauthenticated, owner, same-tenant non-owner, different-tenant and privileged identities as available. Separate read, create, update, delete, share, export, restore and approval. Check both the container and child object ownership.
+Begin with legitimate transactions or schemas. Build a small map of principal, referenced object, operation and enforcement point. Follow each hand-off: a summary page, job-status route and file-download route may all reference the same artifact but authorize it separately. Opaque or server-issued IDs do not prove ownership enforcement. Use [OWASP API1:2023](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/) for the control definition.
 
-Inspect transitions: invited to member, member to removed, admin to downgraded, active to deleted, private to shared, draft to published, sync to async. Repeat meaningful operations across alternate encodings, bulk endpoints, old API versions and background jobs only where these exist. Revoked membership may still authorize an already-queued export; object-level checks may not cover writable properties.
+For code review or regression tests, trace the authenticated principal to the effective object lookup and decision. Verify the owner baseline and an expected denial for a distinct controlled principal. Use synthetic records, not guessed IDs or customer data. Cover container and child objects, read versus write, and dispatch versus consumption when enforcement differs.
 
-Avoid uncontrolled ID enumeration. A controlled cross-tenant sentinel is stronger evidence than collecting customers' records. If access is unavailable, report the exact missing principal/role rather than marking authorization covered.
+Check transitions that change authority (revocation, downgrade, deletion, sharing, or asynchronous execution) where evidenced. Group equivalent routes only after verifying shared enforcement. If the second principal or source is unavailable, record the coverage gap rather than treating matching statuses as proof.
 
 ## Business invariants and concurrency
 

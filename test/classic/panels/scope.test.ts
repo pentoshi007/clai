@@ -8,7 +8,7 @@ import {
 } from "../../../src/classic/panels/scope-panel.js";
 import { createHarness, ink, rowsOf } from "./harness.js";
 
-const REQUEST = { initialTargets: ["10.0.0.0/24", "example.com"] };
+const REQUEST = { initialTargets: ["10.0.0.0/24", "example.com"], initialExcludedTargets: ["*.private.example.com"] };
 
 function render(state: ScopePanelState = scopeInitialState(REQUEST)) {
   const frame = scopeView({ ink, columns: 80, rows: 7, state });
@@ -24,6 +24,7 @@ describe("scope rows", () => {
     const { frame, rows } = render();
     expect(frame.title).toBe("Engagement scope");
     expect(frame.counter).toBe("1/3");
+    expect(frame.tags).toEqual(["[In scope (2)] Excluded (1)"]);
     expect(rows[1]).toContain("1  10.0.0.0/24");
     expect(rows[1]).toContain("×");
     expect(rows[2]).toContain("2  example.com");
@@ -35,9 +36,10 @@ describe("scope rows", () => {
     expect(render().frame.hints).toEqual([
       "▲▼",
       "⏎ edit",
+      "Tab lists",
       "ctrl+D remove",
       "ctrl+S save",
-      "ctrl+R clear",
+      "ctrl+R clear list",
       "esc",
     ]);
   });
@@ -95,15 +97,53 @@ describe("scope keys", () => {
     const harness = createHarness();
     const answer = harness.overlay.openScopeEditor(REQUEST);
     expect(harness.press("ctrl+s")).toBe(true);
-    await expect(answer).resolves.toEqual(["10.0.0.0/24", "example.com"]);
+    await expect(answer).resolves.toEqual({ authorizedTargets: REQUEST.initialTargets, excludedTargets: REQUEST.initialExcludedTargets });
   });
 
-  it("saves an empty list so scoping can be disabled", async () => {
+  it("edits excluded wildcards without overwriting the allowed list", async () => {
+    const harness = createHarness();
+    const answer = harness.overlay.openScopeEditor(REQUEST);
+    expect(harness.press("tab")).toBe(true);
+    expect(harness.press("enter")).toBe(true);
+    harness.press("ctrl+u");
+    for (const char of "*.restricted.example") harness.press(char, char);
+    harness.press("enter");
+    harness.press("ctrl+s");
+    await expect(answer).resolves.toEqual({ authorizedTargets: REQUEST.initialTargets, excludedTargets: ["*.restricted.example"] });
+  });
+
+  it("keeps exclusions when the allowed list is cleared and discards all drafts on cancel", async () => {
     const harness = createHarness();
     const answer = harness.overlay.openScopeEditor(REQUEST);
     harness.press("ctrl+r");
     harness.press("ctrl+s");
-    await expect(answer).resolves.toEqual([]);
+    await expect(answer).resolves.toEqual({ authorizedTargets: [], excludedTargets: REQUEST.initialExcludedTargets });
+    const cancelled = harness.overlay.openScopeEditor(REQUEST);
+    harness.press("tab");
+    harness.press("ctrl+r");
+    harness.press("escape");
+    await expect(cancelled).resolves.toBeUndefined();
+  });
+
+  it("keeps a conflicting draft editable until one copy is removed", async () => {
+    const harness = createHarness();
+    const answer = harness.overlay.openScopeEditor({ initialTargets: ["=app.example"], initialExcludedTargets: [] });
+    harness.press("tab");
+    harness.press("enter");
+    harness.press("a", "=APP.example.");
+    harness.press("ctrl+s");
+    expect(harness.overlay.getState().kind).toBe("scope-editor");
+    harness.press("ctrl+d");
+    harness.press("ctrl+s");
+    await expect(answer).resolves.toEqual({ authorizedTargets: ["=app.example"], excludedTargets: [] });
+  });
+
+  it("requires a valid edit before saving both lists", () => {
+    const draft = { ...scopeInitialState(REQUEST), editing: true, draft: "*bad.example" };
+    const result = press(draft, "ctrl+s");
+    expect(result.state.error).toMatch(/Invalid/);
+    expect(result.state.editing).toBe(true);
+    expect(result.effects).toEqual([]);
   });
 
   it("leaves unknown chords to the router", () => {

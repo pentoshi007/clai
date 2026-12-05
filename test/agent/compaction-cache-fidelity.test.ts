@@ -5,6 +5,9 @@ import { successfulRequestSnapshot } from "../../src/llm/routing/attempt-request
 import { compactMessagesWithSummary, isCompactionMemoryMessage } from "../../src/agent/context-manager.js";
 import { carriedUserInstructions, renderUserInstructions } from "../../src/agent/context/compaction-user-instructions.js";
 import { prepareCompactionCandidateMessages } from "../../src/agent/turn/compaction-candidate.js";
+import { executeAutomaticCompaction } from "../../src/agent/turn/automatic-compaction-execution.js";
+import { scopeContextMessage } from "../../src/agent/scope-context.js";
+import { REQUEST_CONTEXT_PREFIX } from "../../src/llm/system-messages.js";
 
 const { complete } = vi.hoisted(() => ({ complete: vi.fn() }));
 
@@ -135,6 +138,37 @@ describe("compaction request cache fidelity", () => {
       expect(candidate.filter((message) => message.content === projectBlock)).toHaveLength(1);
       original = { ...original, messages: JSON.parse(JSON.stringify([...candidate, { role: "user", content: `Review module ${round + 1}.` }])) };
     }
+  });
+
+  it("sends both scope lists after auto-compaction without editing the replay prefix", async () => {
+    const original = request();
+    const requestContext = `${REQUEST_CONTEXT_PREFIX}\n${scopeContextMessage({
+      authorizedTargets: ["ccrum.in"], excludedTargets: ["*.google.com", "poogle.com"],
+    })}`;
+    original.messages.push({ role: "system", content: requestContext });
+    const snapshot = successfulRequestSnapshot(original.provider, original.model!, original);
+    const result = await executeAutomaticCompaction({
+      messages: original.messages,
+      summarize: (prompt) => executeCompactionSummary({
+        provider: original.provider, model: original.model, prompt,
+        systemContent: "Unused summary system", stream: false, maxTokens: 12_288,
+        baseRequest: snapshot, history: original.messages, qualityRetry: false,
+        retryOnTruncation: false, retryOnRequestShapeRejection: false,
+      }),
+      tools: original.tools, provider: original.provider, model: original.model!,
+      contextLimitTokens: 200_000, keepRecent: 2, forceDirectSinglePass: true,
+      durableEnvelope: undefined,
+    });
+    expect(result.summarized).toBe(true);
+    expect(complete).toHaveBeenCalledTimes(1);
+    const summaryRequest = complete.mock.calls[0]![0] as CompletionRequest;
+    const previousWire = JSON.parse(buildAnthropicBody(original, false));
+    const summaryWire = JSON.parse(buildAnthropicBody(summaryRequest, false));
+    const resumedWire = JSON.parse(buildAnthropicBody({ ...original, messages: result.messages }, false));
+    expect(blocks(summaryWire).slice(0, blocks(previousWire).length)).toEqual(blocks(previousWire));
+    expect(resumedWire.system).toEqual(previousWire.system);
+    expect(resumedWire.tools).toEqual(previousWire.tools);
+    expect(blocks(resumedWire).at(-1)).toMatchObject({ text: expect.stringContaining(requestContext) });
   });
 
   it("quotes a single active prompt without rewriting the cached replay prefix", async () => {

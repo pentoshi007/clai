@@ -11,6 +11,8 @@ export const EMPTY_PICKER: PickerPanelState = { query: "", cursor: 0, top: 0 };
 
 export const EMPTY_SCOPE: ScopePanelState = {
   targets: [],
+  excludedTargets: [],
+  list: "targets",
   cursor: 0,
   editing: false,
   draft: "",

@@ -108,6 +108,14 @@ git diff | clai --quiet "review this diff for bugs"
 
 Switch with `/ask`, `/agent`, `/plan` or `Shift+Tab`. New setups use full-access permissions; `/permissions default` asks before actions and `/permissions auto-allow` approves eligible actions automatically. These policies govern clai's own tools and are not an OS sandbox. See [modes and permissions](guides/usage.md#modes-and-permissions).
 
+## Engagement scope
+
+Open `/scope` in either terminal interface and press **Tab** to switch between **In scope** and **Excluded**. Edits are saved to that session and survive resume. Both lists are sent to the selected model in the request context, including after compaction, without changing the stable prompt prefix.
+
+Exclusions take precedence, and the same rule cannot be saved in both lists. You can allow `*.lab.example` and exclude `=private.lab.example`: `*.` matches subdomains, while `=` matches only the named host. Public web reads honor **Excluded** without requiring hosts to appear in **In scope**. Managed requests and active testing still have separate authorization checks.
+
+Use `/scope status` to see the effective rules and session ID. See the [scope guide](guides/usage.md#authorized-security-testing) for one-shot commands, IP and CIDR rules, and other limits.
+
 ## Interfaces and terminals
 
 clai has two interfaces: OpenTUI, the default on macOS and Linux, and Classic, which runs everywhere. OpenTUI is not supported on Windows, so native Windows always uses Classic. Mouse support (clicking, scrolling, hover previews) depends on the terminal; use one of these:
@@ -209,6 +217,7 @@ Run `clai set <provider>` to add a key (`--from-env <variable>` imports one from
 | `/changes` | Per-file line counts and diffs for this session |
 | `/history`, `/new`, `/save <name>`, `/prompts` | Browse, start, name and inspect sessions |
 | `/compact`, `/context`, `/usage` | Manage context and see token usage |
+| `/scope`, `/scope status` | Edit and inspect the current session's target rules |
 | `/jobs`, `/output` | Background jobs and retained tool output |
 | `/subagents`, `/orchestrator` | Delegate work to subagents |
 | `/mcp`, `/skills` | MCP servers and Agent Skills |

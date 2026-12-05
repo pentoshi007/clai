@@ -14,6 +14,7 @@ import {
   upsertSessionStateMessage,
 } from "../src/agent/session-state.js";
 import { buildTurnHistory } from "../src/agent/tool-call-parser.js";
+import { scopeContextMessage } from "../src/agent/scope-context.js";
 import { buildCompactionReplayMessages } from "../src/agent/compaction-executor.js";
 import { composeTurnMessages } from "../src/agent/turn/setup/turn-messages.js";
 import { renderAgentSystemPrompt } from "../src/prompts/index.js";
@@ -92,6 +93,40 @@ function lastCopy(messages: readonly ChatMessage[], prefix: string): ChatMessage
 }
 
 describe("cross-turn prompt cache prefix", () => {
+  it("appends changed scope state instead of rewriting retained request context", () => {
+    const messages: ChatMessage[] = [{ role: "system", content: HEAD }];
+    const scope = { authorizedTargets: ["=lab.example"] };
+    upsertRequestContextMessage(messages, `${REQUEST_CONTEXT_PREFIX}\n${scopeContextMessage(scope)}`);
+    const retained = structuredClone(messages);
+    const expired = { ...scope, expiresAt: "2000-01-01T00:00:00Z" };
+    upsertRequestContextMessage(messages, `${REQUEST_CONTEXT_PREFIX}\n${scopeContextMessage(expired)}`);
+    expect(messages.slice(0, retained.length)).toEqual(retained);
+    expect(messages.at(-1)?.content).toContain("engagement scope has expired");
+  });
+
+  it.each([true, false])("keeps the effective scope authoritative when edited, cleared or restored (native: %s)", (nativeToolsActive) => {
+    const original = { authorizedTargets: ["ccrum.in"], excludedTargets: ["*.ccrum.in"] };
+    const revised = { ...original, excludedTargets: ["=downloads.ccrum.in"] };
+    let history: ChatMessage[] = [];
+    let previous: ChatMessage[] = [];
+    for (const [index, scope] of [undefined, original, revised, undefined, original].entries()) {
+      const block = scopeContextMessage(scope);
+      const { messages, requestContextMessage } = composeTurnMessages({
+        prompt: `Find public notices, revision ${index + 1}`,
+        displayPrompt: undefined, images: undefined, history, mode: "agent",
+        systemSections: block ? [block] : [], selectedSkillNames: [],
+        nativeToolsActive, inputTokenBudget: 100, stableSystemContent: () => HEAD,
+        instructionsBlock: undefined, skillsBlock: undefined, plan: undefined, planApproved: false,
+      });
+      expect(requestContextMessage).toContain(block ?? "No active remote-security scope applies");
+      expect(requestContextMessage).not.toContain(scope === revised ? "*.ccrum.in" : "=downloads.ccrum.in");
+      expect(sharedPrefixLength(singleLeadingSystemMessages(previous), singleLeadingSystemMessages(messages))).toBe(previous.length);
+      expect(messages[0]?.content).toBe(HEAD);
+      previous = structuredClone(messages);
+      history = buildTurnHistory(messages, "Public notices reviewed.");
+    }
+  });
+
   it("keeps every injected block behind the conversation it annotates", () => {
     const { sent } = runTurn([], 1, 3);
     const firstInjected = sent.findIndex(isInjected);

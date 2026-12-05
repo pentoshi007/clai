@@ -2,6 +2,7 @@
 import { lookup as defaultDnsLookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
+import type { EngagementScope } from "../../store/scope.js";
 
 import { Capture } from "./capture.js";
 import { DEFAULT_RESPONSE_MODE, RESPONSE_MODES, type ResponseMode, type WebFetchArgs, type WebFetchErrorKind, type WebFetchOutcome } from "./types.js";
@@ -17,6 +18,7 @@ export interface WebFetchCoreOptions {
   dnsLookup?: DnsLookupFn;
   now?: () => number;
   signal?: AbortSignal;
+  scope?: EngagementScope | undefined;
 }
 
 
@@ -95,6 +97,7 @@ export async function webFetchCore(
       httpsRequestFn,
       httpRequestFn,
       dnsLookupFn,
+      scope: options.scope,
     });
     lastUrl = result.lastUrl;
 

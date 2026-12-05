@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ToolCall } from "../../../types.js";
 import type { BackgroundJob } from "../../../tools/jobs.js";
+import type { NetworkHopAuthorizer } from "../../../tools/http/destination.js";
 import type { EngagementScope } from "../../../store/scope.js";
 import type {
   EngagementActionRecord,
@@ -59,10 +60,7 @@ export interface EngagementRunOptions {
     readonly target: string;
     readonly expiresAt?: string | undefined;
   };
-  readonly authorizeNetworkHop?: (
-    url: string,
-    resolvedAddresses: string[],
-  ) => Promise<{ allowed: boolean; reason: string }>;
+  readonly authorizeNetworkHop?: NetworkHopAuthorizer;
 }
 
 export interface EngagementRunInput {
@@ -89,24 +87,23 @@ export const buildEngagementRunOptions = (
       target: input.normalizedTarget || action.target,
       ...(scope.expiresAt ? { expiresAt: scope.expiresAt } : {}),
     },
-    authorizeNetworkHop: async (url, resolvedAddresses) => {
-      const hop = actionFromUrl({
-        url,
-        method: action.method,
-        phase: action.phase,
-        capability: action.capability,
-        resolvedAddresses,
-      });
+    authorizeNetworkHop: async (url, resolvedAddresses, request) => {
+      const hop = actionFromUrl({ url, ...request, phase: action.phase, capability: action.capability, resolvedAddresses });
       const decision = evaluateEngagementAction(scope, hop);
-      await input.audit("engagement.policy.hop", {
-        ...(input.graph ? { engagementId: input.graph.id } : {}),
-        ...(input.record ? { actionId: input.record.id } : {}),
-        url,
-        resolvedAddresses,
-        allowed: decision.allowed,
-        reason: decision.reason,
-      });
-      return { allowed: decision.allowed, reason: decision.reason };
+      if (!decision.exempt) {
+        await input.audit("engagement.policy.hop", {
+          ...(input.graph ? { engagementId: input.graph.id } : {}),
+          ...(input.record ? { actionId: input.record.id } : {}),
+          target: decision.normalizedTarget,
+          port: hop.port?.toString(),
+          path: hop.path,
+          method: request.method,
+          resolvedAddresses,
+          allowed: decision.allowed,
+          reason: decision.reason,
+        });
+      }
+      return decision;
     },
   };
 };

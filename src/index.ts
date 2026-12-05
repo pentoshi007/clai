@@ -7,6 +7,7 @@ import type { Mode, ProviderId } from "./types.js";
 const CLAI_ENTRY = fileURLToPath(import.meta.url);
 import { readStdinText } from "./noninteractive/read-stdin.js";
 import { getCurrentVersion } from "./commands/current-version.js";
+import { registerScopeCommands } from "./commands/scope.js";
 import {
   getConfig,
   getConfigPath,
@@ -607,149 +608,7 @@ async function main(): Promise<void> {
       );
     });
 
-  const scopeCommand = program
-    .command("scope")
-    .description(
-      "manage the default pentest engagement scope (authorized targets) inherited by new sessions; use /scope inside a session to scope that session only",
-    );
-
-  scopeCommand
-    .command("show")
-    .description("print the default engagement scope for new sessions")
-    .action(async () => {
-      const { loadScope, isScopeActive, getScopePath, resetScopeCache } =
-        await import("./store/scope.js");
-      resetScopeCache();
-      const scope = await loadScope();
-      if (!scope) {
-        console.log("No default engagement scope configured.");
-        console.log(`  expected at: ${getScopePath()}`);
-        console.log("  sessions that ran /scope keep their own scope instead.");
-        return;
-      }
-      console.log(JSON.stringify(scope, null, 2));
-      console.log(
-        isScopeActive(scope)
-          ? "  status: active"
-          : "  status: expired or empty",
-      );
-      console.log(
-        "  applies to sessions that have not set their own scope with /scope.",
-      );
-    });
-
-  scopeCommand
-    .command("new")
-    .description("create or replace the default engagement scope for new sessions")
-    .requiredOption(
-      "--targets <list>",
-      "comma-separated authorized targets (domains, IPs, CIDRs)",
-    )
-    .option("--exclude <list>", "comma-separated excluded targets")
-    .option(
-      "--phases <list>",
-      "comma-separated phases (recon,enumeration,exploitation,post-exploitation)",
-    )
-    .option("--name <name>", "engagement name")
-    .option("--note <text>", "authorization note")
-    .option("--expires <iso>", "ISO date when this scope expires")
-    .option("--max-rate <n>", "max requests per second", parseFloat)
-    .option(
-      "--max-concurrency <n>",
-      "max concurrent network operations",
-      parseFloat,
-    )
-    .action(
-      async (options: {
-        targets: string;
-        exclude?: string | undefined;
-        phases?: string | undefined;
-        name?: string | undefined;
-        note?: string | undefined;
-        expires?: string | undefined;
-        maxRate?: number | undefined;
-        maxConcurrency?: number | undefined;
-      }) => {
-        const { saveScope } = await import("./store/scope.js");
-        const split = (raw: string | undefined): string[] | undefined =>
-          raw === undefined
-            ? undefined
-            : raw
-                .split(",")
-                .map((entry) => entry.trim())
-                .filter(Boolean);
-        const phases = split(options.phases);
-        const allowedPhases = phases
-          ? (phases.filter(
-              (
-                phase,
-              ): phase is
-                | "recon"
-                | "enumeration"
-                | "exploitation"
-                | "post-exploitation" =>
-                [
-                  "recon",
-                  "enumeration",
-                  "exploitation",
-                  "post-exploitation",
-                ].includes(phase),
-            ) as Array<
-              "recon" | "enumeration" | "exploitation" | "post-exploitation"
-            >)
-          : undefined;
-        const targets = split(options.targets) ?? [];
-        if (targets.length === 0) {
-          throw new Error("--targets must list at least one target");
-        }
-        const scope = {
-          name: options.name,
-          authorizedTargets: targets,
-          excludedTargets: split(options.exclude),
-          allowedPhases,
-          authorizationNote: options.note,
-          createdAt: new Date().toISOString(),
-          expiresAt: options.expires,
-          maxRate: options.maxRate,
-          maxConcurrency: options.maxConcurrency,
-        };
-        await saveScope(scope);
-        console.log(
-          `Saved engagement scope${scope.name ? ` "${scope.name}"` : ""} with ${targets.length} authorized target(s).`,
-        );
-      },
-    );
-
-  scopeCommand
-    .command("add")
-    .description("append targets to the active engagement scope")
-    .requiredOption(
-      "--targets <list>",
-      "comma-separated authorized targets (domains, IPs, CIDRs)",
-    )
-    .action(async (options: { targets: string }) => {
-      const { addScopeTargets } = await import("./store/scope.js");
-      const targets = options.targets
-        .split(",")
-        .map((entry) => entry.trim())
-        .filter(Boolean);
-      if (targets.length === 0) {
-        throw new Error("--targets must list at least one target");
-      }
-      const scope = await addScopeTargets(targets);
-      console.log(
-        `Added ${targets.length} authorized target(s). Scope now has ${scope.authorizedTargets.length}.`,
-      );
-    });
-
-  scopeCommand
-    .command("clear")
-    .description("clear the active engagement scope")
-    .action(async () => {
-      const { clearScope, getScopePath } = await import("./store/scope.js");
-      await clearScope();
-      console.log(`Engagement scope cleared (${getScopePath()}).`);
-    });
+  registerScopeCommands(program);
 
   const privacyCommand = program
     .command("privacy")

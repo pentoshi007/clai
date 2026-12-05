@@ -23,6 +23,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { webFetch } from "../../src/tools/web/fetch.js";
 import { webFetchCore } from "../../src/tools/web/fetch-core.js";
 import { classifyToolCall } from "../../src/safety/classifier.js";
+import { saveSessionScope } from "../../src/store/scope.js";
 import {
   HTTP_ERROR_BODY_PREVIEW_BYTES,
   TRUNCATION_MARKER,
@@ -36,6 +37,7 @@ interface StubOptions {
   status: number;
   contentType: string;
   body: Buffer;
+  location?: string;
 }
 
 function buildHttpsStub(opts: StubOptions): {
@@ -76,7 +78,7 @@ function buildHttpsStub(opts: StubOptions): {
           destroy: () => void;
         };
         res.statusCode = opts.status;
-        res.headers = { "content-type": opts.contentType };
+        res.headers = { "content-type": opts.contentType, ...(opts.location ? { location: opts.location } : {}) };
         res.resume = () => {};
         res.destroy = () => {};
 
@@ -110,6 +112,68 @@ const dnsLookup = async (
 describe("web.fetch unit tests", () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("keeps unrelated public reading separate from target and no-contact scope", async () => {
+    const sessionId = "public-research-mentions";
+    await saveSessionScope(sessionId, {
+      authorizedTargets: ["=aniket.example"],
+      excludedTargets: ["=mlb.example"],
+      allowedPaths: ["/authorized"]
+    });
+    const { httpsRequest } = buildHttpsStub({ status: 200, contentType: "text/plain", body: Buffer.from("public source") });
+    const request = vi.fn(httpsRequest);
+    const result = await webFetch({ url: "https://paniket.example/mlb.example" }, { sessionId, core: { httpsRequest: request, dnsLookup } });
+    expect(result).toMatchObject({ ok: true, output: expect.stringContaining("public source") });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { excludedTargets: undefined },
+    { excludedTargets: ["*.ccrum.in"] },
+    { excludedTargets: ["*.ccrum.in"], expiresAt: "2000-01-01T00:00:00Z" },
+  ])("reads the public exam site with %j", async ({ excludedTargets, expiresAt }) => {
+    const sessionId = "exam-lookup-policy";
+    await saveSessionScope(sessionId, { authorizedTargets: ["ccrum.in"], excludedTargets, expiresAt });
+    const { httpsRequest } = buildHttpsStub({ status: 200, contentType: "text/plain", body: Buffer.from("Mock clerk exam notice") });
+    const request = vi.fn(httpsRequest);
+    const resolve = vi.fn(dnsLookup);
+    const options = { sessionId, core: { httpsRequest: request, dnsLookup: resolve } };
+    for (const host of ["ccrum.ayush.gov.in", "ccrum.in"]) {
+      const result = await webFetch({ url: `https://${host}/notices`, responsePart: "body" }, options);
+      expect(result).toMatchObject({ ok: true, output: expect.stringContaining("Mock clerk exam notice") });
+    }
+    const subdomain = await webFetch({ url: "https://downloads.ccrum.in/notices" }, options);
+    expect(subdomain.ok).toBe(!excludedTargets);
+    if (excludedTargets) {
+      expect(subdomain.output).toMatch(/downloads\.ccrum\.in is explicitly excluded/);
+      expect(resolve).toHaveBeenCalledTimes(2);
+      expect(request).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("soft-blocks an explicitly excluded hostname before DNS, even in body-only mode", async () => {
+    const sessionId = "public-research-excluded";
+    await saveSessionScope(sessionId, { authorizedTargets: ["=aniket.example"], excludedTargets: ["=mlb.example"] });
+    const request = vi.fn();
+    const resolve = vi.fn(dnsLookup);
+    const result = await webFetch({ url: "https://MLB.example./", responsePart: "body" }, {
+      sessionId, core: { httpsRequest: request, dnsLookup: resolve },
+    });
+    expect(result).toMatchObject({ ok: false, output: expect.stringMatching(/OUT_OF_SCOPE.*explicitly excluded/) });
+    expect(resolve).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each(["=mlb.example", "203.0.113.42"])("does not follow a public redirect excluded by %s", async (exclusion) => {
+    const sessionId = "public-research-redirect";
+    await saveSessionScope(sessionId, { authorizedTargets: ["=aniket.example"], excludedTargets: [exclusion] });
+    const response = buildHttpsStub({ status: 302, contentType: "text/plain", body: Buffer.alloc(0), location: "https://mlb.example/" });
+    const request = vi.fn(response.httpsRequest);
+    const resolve = vi.fn(async (hostname: string) => ({ address: hostname === "mlb.example" ? "203.0.113.42" : "203.0.113.10", family: 4 }));
+    const result = await webFetch({ url: "https://paniket.example/" }, { sessionId, core: { httpsRequest: request, dnsLookup: resolve } });
+    expect(result).toMatchObject({ ok: false, output: expect.stringMatching(/OUT_OF_SCOPE.*explicitly excluded/) });
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   it("succeeds against a stubbed https://example.com (Requirement 2.3)", async () => {

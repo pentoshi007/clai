@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage, ToolDefinition } from "../../src/types.js";
 import { executeAutomaticCompaction } from "../../src/agent/turn/automatic-compaction-execution.js";
+import { estimateMessagesTokens } from "../../src/agent/request-accounting.js";
+import { scopeContextMessage } from "../../src/agent/scope-context.js";
+import { isRequestContextSystemMessage, REQUEST_CONTEXT_PREFIX } from "../../src/llm/system-messages.js";
 import {
   DURABLE_ENVELOPE_PREFIX,
   isDurableEnvelopeContent,
@@ -49,6 +52,32 @@ describe("automatic compaction execution", () => {
     expect(result.strategy).toBe("direct");
     expect(summarize).toHaveBeenCalledTimes(1);
     expect(summarize.mock.calls[0]?.[1]).toMatchObject({ phase: "single" });
+  });
+
+  it.each([false, true])("restores only the latest scope outside the summary (prefix slice: %s)", async (forcePrefixSlice) => {
+    const source = messages();
+    const olderScope = scopeContextMessage({ authorizedTargets: ["old.example"], excludedTargets: ["*.old.example"] });
+    const currentScope = scopeContextMessage({ authorizedTargets: ["ccrum.in"], excludedTargets: ["*.google.com", "poogle.com"] });
+    const current: ChatMessage = { role: "system", content: `${REQUEST_CONTEXT_PREFIX}\n${currentScope}` };
+    source.splice(2, 0, { role: "system", content: `${REQUEST_CONTEXT_PREFIX}\n${olderScope}` });
+    source.push(current);
+    const retained = structuredClone(source);
+    const summarize = vi.fn(async () => usableSummary);
+    const result = await executeAutomaticCompaction({
+      messages: source, summarize, tools, provider: "nvidia", model: "test-model",
+      contextLimitTokens: 1_000_000, keepRecent: 2, forceDirectSinglePass: false,
+      forcePrefixSlice, durableEnvelope: undefined,
+    });
+
+    expect(result.summarized).toBe(true);
+    expect(result.strategy).toBe(forcePrefixSlice ? "emergency_prefix_slice" : "direct");
+    expect(result.messages.filter(isRequestContextSystemMessage)).toEqual([current]);
+    expect(result.messages.at(-1)).toEqual(current);
+    expect(result.messages[0]).toEqual(source[0]);
+    expect(result.after).toBe(result.messages.length);
+    expect(result.afterTokens).toBe(estimateMessagesTokens(result.messages));
+    expect(source).toEqual(retained);
+    expect(summarize).toHaveBeenCalledTimes(1);
   });
 
   it("forces a preflighted replay through the direct path at a zero raw budget", async () => {

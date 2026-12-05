@@ -1,4 +1,5 @@
 
+import { normalizeScopeTarget, scopeTargetStatus } from "../../store/scope.js";
 import { classify as classifyIp, classifyHost, isAllowedScheme } from "./ssrf-guard.js";
 import { MAX_REDIRECT_HOPS } from "./types.js";
 import type { WebFetchError } from "./types.js";
@@ -6,6 +7,13 @@ import { RequestLoopContext, issueHop, networkError } from "./issue-hop.js";
 export { timeoutError } from "./issue-hop.js";
 export { networkError };
 export type { DnsLookupFn, HttpRequestFn, HttpsRequestFn, NormalisedArgs } from "./issue-hop.js";
+
+function scopeRefusal(scope: RequestLoopContext["scope"], target: string, url: string): WebFetchError | undefined {
+  if (!scope) return undefined;
+  if (scope.configurationError) return { kind: "scope-denied", url, message: "SCOPE_UNAVAILABLE: engagement scope is invalid or unreadable; request not sent" };
+  if (!scope.excludedTargets?.length || scopeTargetStatus(target, scope) !== "excluded") return undefined;
+  return { kind: "scope-denied", url, message: `OUT_OF_SCOPE: ${normalizeScopeTarget(target)} is explicitly excluded; request not sent` };
+}
 
 export function schemeOf(raw: string): string {
   const m = raw.match(/^([a-z][a-z0-9+.\-]*):/i);
@@ -52,6 +60,7 @@ export async function runRequestLoop(
   let currentUrl = ctx.args.url;
 
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+    ctx.controller.signal.throwIfAborted();
     // SSRF + DNS.
     if (!isAllowedScheme(currentUrl)) {
       return {
@@ -82,6 +91,8 @@ export async function runRequestLoop(
 
     const hostname = parsed.hostname.replace(/^\[|\]$/g, "");
     ctx.capture.setHopContext(hostname);
+    const excludedHost = scopeRefusal(ctx.scope, hostname, currentUrl);
+    if (excludedHost) return { ok: false, lastUrl: currentUrl, error: excludedHost };
 
     // SSRF pre-check on the hostname literal so e.g. https://127.0.0.1
     const hostClass = classifyHost(hostname);
@@ -114,6 +125,8 @@ export async function runRequestLoop(
     }
     const dnsMs = ctx.now() - dnsStart;
     ctx.capture.markDnsResolved(dnsMs, resolvedIp);
+    const excludedAddress = scopeRefusal(ctx.scope, resolvedIp, currentUrl);
+    if (excludedAddress) return { ok: false, lastUrl: currentUrl, error: excludedAddress };
 
     const ipClass = classifyIp(resolvedIp);
     if (ipClass !== null) {
@@ -128,6 +141,7 @@ export async function runRequestLoop(
       };
     }
 
+    ctx.controller.signal.throwIfAborted();
     const hopResult = await issueHop({
       ctx,
       currentUrl,

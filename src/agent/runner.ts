@@ -551,7 +551,7 @@ export async function runAgentTurn(
     });
 
     const loopGuard = new LoopGuard();
-    const engagementPolicy = new EngagementPolicyEngine();
+    const engagementPolicy = (session.engagementPolicy ??= new EngagementPolicyEngine());
     const probeStateKey = createProbeStateKey({
       getJob: (id) => jobManager.getJob(id),
       recentJobs: () => jobManager.getRecentJobs(100, session.sessionId),

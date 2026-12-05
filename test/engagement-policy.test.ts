@@ -8,6 +8,7 @@ import {
   evaluateInteractiveEngagementInput,
 } from "../src/safety/engagement-policy.js";
 import type { EngagementScope } from "../src/store/scope.js";
+import { outOfScopeToolMessage, scopeContextMessage } from "../src/agent/scope-context.js";
 
 const scope: EngagementScope = {
   name: "local fixture",
@@ -53,6 +54,25 @@ describe("engagement target-aware policy matrix", () => {
     expect(evaluateEngagementAction(scope, actionFromUrl({ url: "https://app.test:8443/api" })).reason).toMatch(/port/);
   });
 
+  it("distinguishes a managed lookup refusal from the rules for public research", () => {
+    const rules = { authorizedTargets: ["ccrum.in"], excludedTargets: ["*.ccrum.in"] };
+    const action = actionFromUrl({ url: "https://ccrum.ayush.gov.in/notices" });
+    const decision = evaluateEngagementAction(rules, action);
+    expect(decision).toMatchObject({ allowed: false, reason: "target is not authorized: ccrum.ayush.gov.in" });
+    const message = outOfScopeToolMessage({ target: action.target, reason: decision.reason, allowed: rules.authorizedTargets });
+    expect(message).toContain("tool call was not run for ccrum.ayush.gov.in");
+    expect(message).toContain("For ordinary public lookups, use web.search or web.fetch");
+    expect(message).not.toContain("using only in-scope targets");
+  });
+
+  it("shows expired rules because exclusions still apply to public lookups", () => {
+    const context = scopeContextMessage({ ...scope, expiresAt: "2000-01-01T00:00:00Z" });
+    expect(context).toContain("engagement scope has expired");
+    expect(context).toContain("In scope: app.test, 127.0.0.1");
+    expect(context).toContain("Excluded: admin.app.test");
+    expect(context).toContain("only Excluded applies to public lookups");
+  });
+
   it("blocks every out-of-scope redirect hop and DNS rebinding address", () => {
     expect(evaluateEngagementAction(scope, actionFromUrl({
       url: "https://app.test/api",
@@ -62,6 +82,24 @@ describe("engagement target-aware policy matrix", () => {
       url: "http://127.0.0.1:8080/api",
       resolvedAddresses: ["127.0.0.1", "10.0.0.9"],
     }))).toMatchObject({ allowed: false, reason: expect.stringMatching(/DNS/) });
+  });
+
+  it("allows hostname-only public DNS while retaining IP constraints and explicit exclusions", () => {
+    const publicHost = { authorizedTargets: ["=app.test"], excludedTargets: ["203.0.113.66"] };
+    const resolve = (addresses: string[]) => actionFromUrl({ url: "https://app.test/", resolvedAddresses: addresses });
+    expect(evaluateEngagementAction(publicHost, resolve(["203.0.113.10", "2001:db8::1"])).allowed).toBe(true);
+    for (const addresses of [[], ["10.0.0.9"], ["203.0.113.10", "203.0.113.66"]]) {
+      expect(evaluateEngagementAction(publicHost, resolve(addresses)).reason).toMatch(/DNS/);
+    }
+    const pinned = { ...publicHost, authorizedTargets: ["=app.test", "10.0.0.0/24"] };
+    expect(evaluateEngagementAction(pinned, resolve(["10.0.0.9"])).allowed).toBe(true);
+    expect(evaluateEngagementAction(pinned, resolve(["203.0.113.10"])).allowed).toBe(false);
+  });
+
+  it("checks explicitly scoped loopback and ambiguous HTTP paths", () => {
+    expect(evaluateEngagementAction(scope, actionFromUrl({ url: "http://127.0.0.1:8081/api" })).reason).toMatch(/port/);
+    expect(evaluateEngagementAction(scope, actionFromUrl({ url: "https://app.test/api/items%2Fsummary" })).reason).toMatch(/path/);
+    expect(evaluateEngagementAction({ ...scope, excludedTargets: ["127.0.0.1"] }, actionFromUrl({ url: "http://127.0.0.1/api" })).allowed).toBe(false);
   });
 
   it("enforces token-bucket rate and concurrency using a fake clock", () => {
@@ -104,6 +142,14 @@ describe("engagement target-aware policy matrix", () => {
     });
   });
 
+  it("does not treat URLs in local text searches as network destinations", () => {
+    const call = { name: "shell.exec", args: { command: "rg -F -- 'https://paniket.example/mlb.example' docs" } };
+    expect(engagementActionsForToolCall(call)).toEqual([]);
+    const request = { name: "http.fetch", args: { url: "https://paniket.example/mlb.example" } };
+    expect(engagementActionsForToolCall(request).map((action) => action.target)).toEqual(["paniket.example"]);
+    expect(evaluateEngagementAction(scope, engagementActionsForToolCall(request)[0]!).allowed).toBe(false);
+  });
+
   it("handles malformed URL-like text and checks every mixed target", () => {
     expect(
       engagementActionForToolCall({
@@ -128,6 +174,39 @@ describe("engagement target-aware policy matrix", () => {
   it("enforces the configured time window with an injected clock", () => {
     const expired = { ...scope, expiresAt: "2020-01-01T00:00:00Z" };
     expect(evaluateEngagementAction(expired, actionFromUrl({ url: "https://app.test/api" }), Date.parse("2026-01-01T00:00:00Z"))).toMatchObject({ allowed: false, reason: expect.stringMatching(/time window/) });
+  });
+
+  it("fails closed on invalid configured policy instead of treating it as disabled", () => {
+    const action = actionFromUrl({ url: "https://app.test/api" });
+    expect(evaluateEngagementAction({ authorizedTargets: [], configurationError: true }, action)).toMatchObject({ allowed: false, reason: expect.stringMatching(/invalid/i) });
+    expect(evaluateEngagementAction({ ...scope, expiresAt: "bad date" }, action)).toMatchObject({ allowed: false, reason: expect.stringMatching(/time window/i) });
+  });
+
+  it("supports fractional rate limits and keeps active leases across policy edits", () => {
+    let now = 0;
+    const engine = new EngagementPolicyEngine(() => now);
+    const action = actionFromUrl({ url: "https://app.test/api" });
+    const restricted = { ...scope, maxRate: 0.5 };
+    const first = engine.acquire(restricted, action);
+    expect(first.decision.allowed).toBe(true);
+    first.release();
+    now = 1_999;
+    expect(engine.acquire(restricted, action).decision.reason).toMatch(/rate/);
+    now = 2_000;
+    const second = engine.acquire(restricted, action);
+    expect(second.decision.allowed).toBe(true);
+    const edited = { ...restricted, updatedAt: "now" };
+    expect(engine.acquire(edited, action).decision.reason).toMatch(/concurrency/);
+    second.release();
+    now = 4_000;
+    expect(engine.acquire(edited, action).decision.allowed).toBe(true);
+  });
+
+  it("enforces exclusions even when the session has not authorized any target work", () => {
+    const exclusionsOnly = { authorizedTargets: [], excludedTargets: ["=restricted.example"] };
+    expect(evaluateEngagementAction(exclusionsOnly, actionFromUrl({ url: "https://restricted.example" }))).toMatchObject({ allowed: false, reason: expect.stringMatching(/explicitly excluded/) });
+    expect(evaluateEngagementAction(exclusionsOnly, actionFromUrl({ url: "https://unlisted.example" }))).toMatchObject({ allowed: false, reason: expect.stringMatching(/not authorized/) });
+    expect(evaluateEngagementAction(exclusionsOnly, actionFromUrl({ url: "http://localhost/" })).allowed).toBe(true);
   });
 
   it("treats empty/missing scope as disabled (allows active recon)", () => {
@@ -166,13 +245,12 @@ describe("engagement target-aware policy matrix", () => {
         actionFromUrl({ url: "http://127.0.0.1:3000/", method: "HEAD" }),
       ).allowed,
     ).toBe(true);
-    // No engagement action at all for loopback http.fetch / curl verify.
     expect(
       engagementActionForToolCall({
         name: "http.fetch",
         args: { url: "http://localhost:5173/" },
       }),
-    ).toBeUndefined();
+    ).toMatchObject({ target: "localhost", method: "GET", capability: "passive" });
     expect(
       engagementActionForToolCall({
         name: "shell.exec",

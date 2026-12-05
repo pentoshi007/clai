@@ -184,8 +184,8 @@ export const slashCommands: SlashCommand[] = [
   },
   {
     command: "/scope",
-    usage: "[show|clear|new|add <targets>]",
-    description: "manage pentest engagement scope",
+    usage: "[status|edit|add --targets <list> --exclude <list>|set|new|clear|inherit]",
+    description: "edit this session's authorized and excluded scope targets",
   },
   {
     command: "/privacy",

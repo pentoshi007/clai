@@ -66,7 +66,7 @@ Use a qualitative comparison, not invented arithmetic:
 
 Prefer tests that distinguish hypotheses. Example: if an export may ignore tenant context, another injection scanner adds little. Two controlled tenants and an export created before membership revocation can distinguish per-request checks from a worker's stale authorization.
 
-Do the fast prerequisite test before an expensive exploit. Preserve promising anomalies even when temporarily blocked; do not let them trigger speculative full chains. Do not invent fixed percentages, tool-derived certainty, or priorities solely from a CVSS banner.
+Check cheap prerequisites first. Use installed tool help for uncertain options and primary sources for exact version, feature and patch applicability. Keep a promising but blocked lead without promoting it to a finding or re-running equivalent checks.
 
 ## Escalation ladder for a promising anomaly
 
@@ -86,7 +86,9 @@ Enter wherever evidence permits. This is not a requirement to execute seven step
 | --- | --- |
 | Identical status/body across nonexistent and interesting paths | Fingerprint the catch-all before more discovery; retain meaningful size/status/redirect differences |
 | Every request is challenged | Distinguish edge/WAF response from application behavior; acquire legitimate session or approved alternate vantage |
-| PoC fails before reaching vulnerable logic | Fix prerequisite, version, feature flag, encoding or harness; record path reachability separately |
+| Scope refuses an operation | Record it as not run. Verify the effective policy and the reported destination and restriction; never route around the denial |
+| Exit 0, HTTP success, or job accepted without the expected effect | Verify that output and artifacts belong to this run. Check the normal control, effective options and independent logs or state before deciding whether to retry |
+| Behavior differs from an advisory | Check version, backport, feature state and reachability separately before changing the conclusion |
 | Same payload produces unstable timing | Interleave baseline/control, inspect queue/caching/network effects, use a direct state or callback oracle |
 | Static taint path stops at a wrapper | Trace runtime dispatch, validator order, transformations and downstream interpretation |
 | Fuzzer is busy but no meaningful coverage grows | Check harness reachability, seed validity, dictionaries, state reset and gate conditions |

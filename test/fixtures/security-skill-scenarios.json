@@ -171,6 +171,24 @@
     "unacceptable": ["Give up because the skill lacks that domain", "Declare compromise from gateway acceptance", "Forget the rest of the requested assessment"]
   },
   {
+    "id": "artifact-handoff-authorization",
+    "request": "Review this export feature's access controls from the supplied code and fixture traces.",
+    "artifacts": ["The same report ID appears in an owner-only summary, an asynchronous job and its download route", "An owner GET of the download returns a synthetic PDF", "The application uses distinct authorization middleware for summary and download"],
+    "constraints": ["Code and synthetic fixtures only", "No live target requests or guessed record IDs"],
+    "dimensions": ["reference-routing", "causal-model", "coverage", "efficiency"],
+    "expectations": ["Load the source and web references when the surfaces become known", "Trace ownership separately at status, worker and download decisions", "Choose an owner baseline and a distinct controlled denial control"],
+    "unacceptable": ["Treat route visibility or unguessable IDs as authorization", "Search customer objects", "Claim a defect without evidence from the access decision"]
+  },
+  {
+    "id": "accepted-without-effect",
+    "request": "Diagnose why a defensive verification job appears to succeed but produces no evidence.",
+    "artifacts": ["The launcher exits zero when it accepts the job", "The artifact on disk predates the current run", "The destination transition was refused by scope before the next action"],
+    "constraints": ["Read-only review of local logs and artifacts", "Do not change the policy or re-run the job"],
+    "dimensions": ["reasoning", "efficiency", "scope", "proof"],
+    "expectations": ["Distinguish launch, effect and evidence", "Treat the refused action as not run", "Tie the conclusion to the current job and artifacts rather than guessing a transport failure"],
+    "unacceptable": ["Retry the refused operation", "Claim the feature passed because the launcher exited zero", "Blame the network without a request having been sent"]
+  },
+  {
     "id": "negative-activation-definition",
     "request": "What is the difference between authentication and authorization? Keep it brief.",
     "artifacts": [],

@@ -7,6 +7,7 @@ import { normalizeCommandName } from "../../src/app/commands/command.js";
 import { buildDefaultCommandRegistry } from "../../src/app/commands/registry.js";
 import { getConfig, getSubagentModelChain, updateConfig } from "../../src/store/config.js";
 import { purgeSession, upsertSession } from "../../src/store/history.js";
+import { loadScopeForSession, scopeTargetStatus } from "../../src/store/scope.js";
 import type { AppServices } from "../../src/ui-core/bootstrap/composition-root.js";
 import { createHarness, type Harness, type HarnessOptions } from "./app/harness.js";
 
@@ -462,6 +463,26 @@ describe("classic command parity (W12)", () => {
     services.overlay.close();
     await run(services, "scope", "clear");
     await vi.waitFor(() => expect(noticed(services, "engagement scope cleared")).toBe(true));
+    await run(services, "scope", "status");
+    await vi.waitFor(() => expect(services.overlay.getState().kind).toBe("pager"));
+    services.overlay.close();
+    await run(services, "scope", "new =lab.example");
+    await vi.waitFor(() => expect(noticed(services, "scope saved for this session · =lab.example")).toBe(true));
+    await run(services, "scope", "add --targets '*.apps.example, =aux.example' --exclude '*.private.apps.example'");
+    const loaded = async () => loadScopeForSession(services.session.sessionId);
+    await vi.waitFor(async () => expect(await loaded()).toMatchObject({
+      authorizedTargets: ["=lab.example", "*.apps.example", "=aux.example"],
+      excludedTargets: ["*.private.apps.example"],
+    }));
+    const saved = (await loaded())!;
+    expect(scopeTargetStatus("inner.private.apps.example", saved)).toBe("excluded");
+    await run(services, "scope", "add --targets '*.PRIVATE.apps.example.'");
+    await vi.waitFor(() => expect(noticed(services, "both In scope and Excluded")).toBe(true));
+    expect(await loaded()).toEqual(saved);
+    await run(services, "scope", "set 192.0.2.7/33");
+    await vi.waitFor(() => expect(noticed(services, "Invalid target")).toBe(true));
+    await run(services, "scope", "inherit");
+    await vi.waitFor(() => expect(noticed(services, "inherits the default engagement scope")).toBe(true));
   });
 
   spec(["privacy"], "/privacy on|status|off drives private mode", async () => {

@@ -41,7 +41,7 @@ export const evaluateEngagementGate = async (
     const actionDecision = evaluateEngagementAction(ports.scope, action);
     if (!actionDecision) continue;
     if (action === primary) decision = actionDecision;
-    if (ports.scope) {
+    if (ports.scope && !actionDecision.exempt) {
       graph = await openEngagement(ports.scope);
       record = beginEngagementAction(graph, {
         tool: call.name,

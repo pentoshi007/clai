@@ -1,6 +1,7 @@
 
 import type { ToolResult } from "../../types.js";
 import { auditLog } from "../../store/logs.js";
+import { loadScopeForSession } from "../../store/scope.js";
 import type { ToolRunOptions } from "../registry.js";
 import { selectOutput } from "../output-selection.js";
 import {
@@ -29,6 +30,7 @@ export async function webFetch(
 ): Promise<ToolResult> {
   const core: WebFetchCoreOptions = {
     ...(options.core ?? {}),
+    scope: options.core?.scope ?? await loadScopeForSession(options.sessionId),
     ...(options.signal ? { signal: options.signal } : {}),
   };
   const outcome = await webFetchCore(args, core);
@@ -145,10 +147,8 @@ function renderError(
     null,
     2,
   );
-  const renderedOutput =
-    args.responsePart === "body"
-      ? err?.bodyPreview ?? ""
-      : `${head}\n\n${body}`;
+  const preview = err?.kind === "scope-denied" ? head : err?.bodyPreview ?? "";
+  const renderedOutput = args.responsePart === "body" ? preview : `${head}\n\n${body}`;
   const output = selectOutput(renderedOutput, args);
   return {
     ok: false,

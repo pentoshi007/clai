@@ -80,6 +80,8 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(result.output).toContain("While the target type is unknown, you may read general behavioral guidance");
     expect(result.output).toContain("MUST read the matching domain reference");
     expect(result.output).toContain("Loading this entrypoint alone is not enough");
+    expect(result.output).toContain("Make that read the next step if the guide is not already in context");
+    expect(result.output).toContain("Check the effect, not the exit status");
     expect(result.output).toContain("After each compaction");
     expect(result.output).toContain("Skip unrelated guides and content still fully present");
     const loaded = (await loadSkill(name, { cwd: root }))!;

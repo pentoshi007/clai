@@ -19,7 +19,7 @@ Run `clai --help` for CLI flags and `clai <command> --help` for a subcommand. In
 | `/rea [install\|setup\|update\|use\|on\|off\|status\|reconnect\|guide\|engines\|<task>]` | Install, update and use [Reverse Engineer Anything](../REA.md); attach it to a prompt with `@rea`. `/rea engines` shows the analysis engines (Ghidra, Hopper, IDA, Kuna) and installs Ghidra or a private JDK on request. |
 | `/skills [name\|list\|refresh]`, `/mcp` | Manage skills and MCP servers. |
 | `/search [provider]`, `/search-provider` | Select the web-search backend. |
-| `/scope [show\|new\|add\|clear]` | Configure this session's engagement scope. |
+| `/scope [status\|edit\|new\|set\|add\|clear\|inherit]` | Inspect or manage this session's [engagement scope](usage.md#authorized-security-testing). |
 | `/jobs`, `/output [last\|id\|list]` | Inspect jobs and tool output. |
 | `/compact`, `/context`, `/usage` | Manage context and inspect usage. |
 | `/history`, `/save <name>`, `/new`, `/prompts`, `/changes` | Browse, name, create, and inspect sessions and file-change totals. |

@@ -5,6 +5,7 @@ import type { ArtifactPagerSource } from "../rendering/artifact-pager-source.js"
 import type { PagerBodyRegions } from "../rendering/pager-regions.js";
 import type { OperationReview } from "../../app/operation-review.js";
 import type { QuestionAnswer, QuestionRequest } from "../../app/ports/question-port.js";
+import type { ScopeTargetLists } from "../../store/scope.js";
 
 export type ConfirmKind = "tool" | "pentest" | "reset" | "continue" | "plan" | "switch" | "mcp-oauth" | "install";
 
@@ -45,6 +46,7 @@ export interface SecretRequestView {
 
 export interface ScopeEditorRequest {
   readonly initialTargets: readonly string[];
+  readonly initialExcludedTargets?: readonly string[] | undefined;
 }
 
 export interface TextEditorRequest {
@@ -119,7 +121,7 @@ export type OverlayState =
   | {
       readonly kind: "scope-editor";
       readonly request: ScopeEditorRequest;
-      readonly resolve: (targets: string[] | undefined) => void;
+      readonly resolve: (targets: ScopeTargetLists | undefined) => void;
     }
   | {
       readonly kind: "keys-editor";
@@ -324,7 +326,7 @@ export class OverlayController {
     resolve(value);
   }
 
-  openScopeEditor(request: ScopeEditorRequest): Promise<string[] | undefined> {
+  openScopeEditor(request: ScopeEditorRequest): Promise<ScopeTargetLists | undefined> {
     return new Promise((resolve) => {
       const opened = this.open(
         { kind: "scope-editor", request, resolve },
@@ -334,7 +336,7 @@ export class OverlayController {
     });
   }
 
-  answerScope(targets: string[] | undefined): void {
+  answerScope(targets: ScopeTargetLists | undefined): void {
     if (this.state.kind !== "scope-editor") return;
     const { resolve } = this.state;
     this.forceClose();

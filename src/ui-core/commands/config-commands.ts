@@ -3,14 +3,6 @@ import { getConfig, updateConfig } from "../../store/config.js";
 import { installUpdate } from "../../commands/update.js";
 import { clearAllHistory } from "../../store/history.js";
 import { clearAuditLogs, clearArtifacts } from "../../store/logs.js";
-import {
-  addSessionScopeTargets,
-  clearSessionScope,
-  loadScopeForSession,
-  normalizeScopeTarget,
-  replaceSessionScopeTargets,
-  saveSessionScope,
-} from "../../store/scope.js";
 import { formatShortcutsReference } from "../actions/format-shortcuts.js";
 import { formatCommandHelpMarkdown } from "../rendering/format-help.js";
 import { minimiseWindowsConsoleWindow } from "../../os/windows-console.js";
@@ -74,100 +66,7 @@ export function handleFallback(services: AppServices, invocation: CommandInvocat
   });
 }
 
-export async function handleScope(
-  services: AppServices,
-  invocation: CommandInvocation,
-): Promise<void> {
-  const trimmed = invocation.args.trim();
-  const [sub = "", ...parts] = trimmed.split(/\s+/).filter(Boolean);
-  const sessionId = services.session.sessionId;
-
-  const openEditor =
-    !sub ||
-    sub === "edit" ||
-    sub === "ui" ||
-    (sub === "show" && parts.length === 0) ||
-    (sub === "list" && parts.length === 0) ||
-    (sub === "ls" && parts.length === 0);
-
-  try {
-    if (["clear", "reset", "off"].includes(sub)) {
-      await clearSessionScope(sessionId);
-      notice(services, "info", "engagement scope cleared for this session · scoping disabled");
-      return;
-    }
-    if (sub === "add") {
-      const targets = parts.join(" ").split(/[\s,]+/).filter(Boolean);
-      if (!targets.length) {
-        notice(services, "warn", "usage: /scope add <target1,target2>");
-        return;
-      }
-      const scope = await addSessionScopeTargets(sessionId, targets);
-      notice(
-        services,
-        "info",
-        `scope updated for this session · ${scope.authorizedTargets.join(", ")}`,
-      );
-      return;
-    }
-    if (sub === "new" || sub === "set") {
-      const targets = parts.join(" ").split(/[\s,]+/).filter(Boolean);
-      if (!targets.length) {
-        notice(services, "warn", "usage: /scope new <target1,target2>");
-        return;
-      }
-      const scope = await saveSessionScope(sessionId, {
-        authorizedTargets: targets.map(normalizeScopeTarget).filter(Boolean),
-        createdAt: new Date().toISOString(),
-      });
-      notice(
-        services,
-        "info",
-        scope
-          ? `scope created for this session · ${scope.authorizedTargets.join(", ")}`
-          : "no valid targets · scoping still disabled for this session",
-      );
-      return;
-    }
-
-    if (openEditor) {
-      const current = await loadScopeForSession(sessionId);
-      const initial = current?.authorizedTargets ?? [];
-      const result = await services.overlay.openScopeEditor({
-        initialTargets: initial,
-      });
-      if (result === undefined) {
-        return;
-      }
-      if (result.length === 0) {
-        await clearSessionScope(sessionId);
-        notice(services, "info", "engagement scope cleared for this session · scoping disabled");
-        return;
-      }
-      const scope = await replaceSessionScopeTargets(sessionId, result, {
-        name: current?.name,
-        createdAt: current?.createdAt,
-      });
-      notice(
-        services,
-        "info",
-        scope
-          ? `scope saved for this session · ${scope.authorizedTargets.join(", ")}`
-          : "engagement scope cleared for this session · scoping disabled",
-      );
-      return;
-    }
-
-    notice(
-      services,
-      "warn",
-      "usage: /scope  ·  /scope add <targets>  ·  /scope new <targets>  ·  /scope clear",
-    );
-  } catch (error) {
-    notice(services, "warn", error instanceof Error ? error.message : String(error));
-  }
-}
-
+export { handleScope } from "./scope-commands.js";
 function openPrivacyOptions(services: AppServices): void {
   const privateMode = Boolean(getConfig().privateMode);
   services.overlay.openPicker(

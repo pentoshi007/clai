@@ -75,7 +75,29 @@ Interactive tools use `terminal.start` → observe the prompt → `terminal.send
 
 clai can assist with reconnaissance, enumeration, scoped testing, and reporting using installed tools. Test systems you own or have permission to assess.
 
-`clai authorize-pentest AGREE` stores the authorization acknowledgement. Use `clai scope` to configure the default engagement scope inherited by new sessions, or `/scope` to configure the current session. Scope can define authorized targets, exclusions, phases, and limits. Plan mode supports evidence gathering before you approve implementation.
+`clai authorize-pentest AGREE` stores the authorization acknowledgement. Engagement scope is a separate, optional restriction on tool use. Plan mode supports evidence gathering before you approve implementation.
+
+In either terminal UI, open `/scope`, use **Tab** to switch between **In scope** and **Excluded**, then save both lists together. Add both in one command without opening the editor:
+
+```text
+/scope add --targets '=app.example.test,*.lab.example.test' --exclude '*.private.lab.example.test'
+```
+
+Outside the UI, copy the session ID from `/scope status` and pass it explicitly:
+
+```sh
+clai scope add --session '<session-id>' --targets '=app.example.test,*.lab.example.test' \
+  --exclude '*.private.lab.example.test'
+clai scope show --session '<session-id>'
+```
+
+- Session changes survive resume and do not affect other sessions or their default policy. Without `--session`, the standalone `clai scope` command still manages the default for unbound sessions. `/scope add` appends both supplied lists; `/scope set` replaces only the lists supplied. Both keep other restrictions. `/scope new` starts a fresh session policy. `/scope clear` disables scoping for that session; `/scope inherit` resumes using the current default.
+- `=host` matches only that host. `*.domain` matches descendants at any depth but not the apex; quote wildcards in shell commands. Plain domains still match the apex and its descendants for compatibility. IPv4/IPv6 addresses and CIDRs are supported. Exclusions win, so you can allow `*.lab.example.test` and exclude `=private.lab.example.test`. The same rule cannot be saved in both lists, even if spelled differently. An HTTP URL in a target list specifies its host only; set port, path, and method restrictions explicitly.
+- For ordinary public research, **In scope** is not an allowlist. `web.fetch` and `web.search` result-page fetches honor **Excluded** on hostnames, resolved addresses, and redirects. An empty **Excluded** list adds no public lookup restrictions. The model sees both lists in the current request context. Managed target work still requires authorization; local text containing a URL is not a request to that destination.
+- Managed `http.fetch` checks the actual method, destination and DNS addresses before sending each request, including redirects and retries. Name-only scope permits public DNS addresses, subject to exclusions; when IP/CIDR allow rules are present, resolved addresses must also be in scope. Non-public addresses need explicit authorization. Basic loopback development reads still work with remote-only scope unless explicitly excluded; scoped loopback destinations follow their restrictions. An ownership flag does not change scope.
+- `--max-rate` limits recognized tool dispatches per second per live session, not packets or individual HTTP redirect hops. `--max-concurrency` limits simultaneous dispatched calls, not the lifetime or internal parallelism of a subprocess. A refusal is not a timeout or a failed target check. Invalid scope configuration must be repaired or explicitly cleared before scoped operations resume.
+
+Scope is not an OS egress firewall. Shell and terminal targets are inferred from text; there is no visibility into arbitrary scripts, existing jobs, tunnels or traffic from external tools and MCP servers. Use network isolation or egress controls when you need an enforceable boundary across all processes. Keep operator infrastructure separate from the authorized target list.
 
 ## Models, rotation, and usage
 

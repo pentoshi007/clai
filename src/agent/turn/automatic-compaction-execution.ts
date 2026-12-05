@@ -1,5 +1,6 @@
 import type { ChatMessage, ProviderId, ToolDefinition } from "../../types.js";
 import { effectiveContextWindowTokens } from "../../llm/context-windows.js";
+import { REQUEST_CONTEXT_PREFIX, upsertRequestContextMessage } from "../../llm/system-messages.js";
 import {
   compactMessagesWithSummary,
   type CompactResult,
@@ -7,6 +8,8 @@ import {
 } from "../context-manager.js";
 import { buildContextBreakdown } from "../context-breakdown.js";
 import { calibratedCompactionSinglePassInputBudget } from "../compaction-summary.js";
+import { latestKeyedBlock } from "../injected-blocks.js";
+import { estimateMessagesTokens } from "../request-accounting.js";
 
 export interface AutomaticCompactionExecutionInput {
   readonly messages: ChatMessage[];
@@ -24,7 +27,7 @@ export interface AutomaticCompactionExecutionInput {
   readonly durableEnvelope: string | undefined;
 }
 
-export const executeAutomaticCompaction = (
+export const executeAutomaticCompaction = async (
   input: AutomaticCompactionExecutionInput,
 ): Promise<CompactResult> => {
   const schemaTokens = buildContextBreakdown(
@@ -41,7 +44,8 @@ export const executeAutomaticCompaction = (
     input.provider,
     input.model,
   );
-  return compactMessagesWithSummary(input.messages, input.summarize, {
+  const requestContext = latestKeyedBlock(input.messages, REQUEST_CONTEXT_PREFIX);
+  const result = await compactMessagesWithSummary(input.messages, input.summarize, {
     budgetTokens: 0,
     keepRecent: input.keepRecent,
     singleAdmission: true,
@@ -56,4 +60,7 @@ export const executeAutomaticCompaction = (
       ? { durableEnvelope: input.durableEnvelope }
       : {}),
   });
+  if (!result.summarized || !requestContext) return result;
+  upsertRequestContextMessage(result.messages, requestContext);
+  return { ...result, after: result.messages.length, afterTokens: estimateMessagesTokens(result.messages) };
 };

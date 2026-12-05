@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   addScopeTargets,
   addSessionScopeTargets,
+  addSessionScopeRules,
   clearScope,
   clearSessionScope,
   getSessionScopePath,
@@ -13,10 +14,12 @@ import {
   loadScopeForSession,
   releaseSessionScope,
   replaceScopeTargets,
+  replaceSessionScopeRules,
   replaceSessionScopeTargets,
   resetScopeCache,
   resetSessionScopeCache,
   saveSessionScope,
+  targetInScope,
   type EngagementScope,
 } from "../src/store/scope.js";
 
@@ -70,6 +73,74 @@ describe("scope is bound to the session that set it", () => {
     resetSessionScopeCache();
     expect(await targetsFor(SESSION_A)).toEqual(["disk.example"]);
     expect(await targetsFor(SESSION_B)).toBeUndefined();
+  });
+
+  it("atomically adds both lists to one durable session without changing the default or its peers", async () => {
+    await replaceScopeTargets(["default.example"], { excludedTargets: ["=no-contact.example"], allowedPorts: [443] });
+    const lists = { authorizedTargets: ["=first.example"], excludedTargets: ["=blocked.first.example"] };
+    await addSessionScopeRules(SESSION_A, lists);
+    await expect(addSessionScopeRules(SESSION_A, { authorizedTargets: ["valid.example"], excludedTargets: ["192.0.2.1/33"] })).rejects.toThrow(/Invalid target/);
+    resetScopeCache();
+    expect(await loadScopeForSession(SESSION_A)).toMatchObject({
+      authorizedTargets: ["default.example", "=first.example"],
+      excludedTargets: ["=no-contact.example", "=blocked.first.example"],
+      allowedPorts: [443],
+    });
+    expect(await loadScopeForSession(SESSION_B)).toEqual(await loadScope());
+    expect(await loadScope()).toMatchObject({ authorizedTargets: ["default.example"], excludedTargets: ["=no-contact.example"] });
+  });
+
+  it.each([
+    ["=https://API.EXAMPLE./status", "=api.example"],
+    ["=münich.example", "=xn--mnich-kva.example"],
+    ["*.LAB.example.", "*.lab.example"],
+    ["192.0.2.5/24", "192.0.2.0/24"],
+    ["2001:db8::5/64", "2001:db8::/64"],
+    ["::ffff:192.0.2.5/120", "192.0.2.0/24"],
+    ["192.0.2.5", "=192.0.2.5"],
+    ["=2001:db8::5", "2001:db8::5/128"],
+    ["127.0.0.1", "127.0.0.1"],
+  ])("refuses a conflicting %s and %s without changing the saved file", async (included, excluded) => {
+    await saveSessionScope(SESSION_A, scope(["=baseline.example"]));
+    const path = getSessionScopePath(SESSION_A);
+    const before = await readFile(path, "utf8");
+    const lists = { authorizedTargets: [included], excludedTargets: [excluded] };
+    await expect(addSessionScopeRules(SESSION_A, lists)).rejects.toThrow(/both In scope and Excluded/);
+    await expect(replaceSessionScopeRules(SESSION_A, lists)).rejects.toThrow(/both In scope and Excluded/);
+    expect(await readFile(path, "utf8")).toBe(before);
+  });
+
+  it("keeps prior conflicting files readable and permits narrower exclusions", async () => {
+    const stored = { authorizedTargets: ["app.example"], excludedTargets: ["app.example"] };
+    await writeFile(getSessionScopePath(SESSION_A), JSON.stringify({ version: 1, sessionId: SESSION_A, scope: stored }));
+    const existing = await loadScopeForSession(SESSION_A);
+    expect(existing).toEqual(stored);
+    expect(targetInScope("app.example", existing!)).toBe(false);
+    const repaired = await replaceSessionScopeRules(SESSION_A, { excludedTargets: ["=app.example"] });
+    expect(targetInScope("app.example", repaired!)).toBe(false);
+    expect(targetInScope("api.app.example", repaired!)).toBe(true);
+  });
+
+  it.each([
+    ["192.0.2.5/24", "192.0.2.192/26", "192.0.2.201", "192.0.2.42"],
+    ["2001:db8::/48", "2001:db8:0:1::/64", "2001:db8:0:1::1", "2001:db8:0:2::1"],
+    ["127.0.0.1", "=127.0.0.1", "127.0.0.1", "::1"],
+  ])("allows %s to retain access outside the narrower %s exclusion", async (included, excluded, denied, allowed) => {
+    const saved = await saveSessionScope(SESSION_A, { authorizedTargets: [included], excludedTargets: [excluded] });
+    expect(targetInScope(denied, saved!)).toBe(false);
+    expect(targetInScope(allowed, saved!)).toBe(true);
+  });
+
+  it("does not lose exclusions when two appends target the same session", async () => {
+    await Promise.all([
+      addSessionScopeRules(SESSION_A, { authorizedTargets: ["*.lab.example"], excludedTargets: ["*.private.lab.example"] }),
+      addSessionScopeRules(SESSION_A, { authorizedTargets: ["=portal.example"], excludedTargets: ["=admin.portal.example"] }),
+    ]);
+    resetScopeCache();
+    expect(await loadScopeForSession(SESSION_A)).toMatchObject({
+      authorizedTargets: expect.arrayContaining(["*.lab.example", "=portal.example"]),
+      excludedTargets: expect.arrayContaining(["*.private.lab.example", "=admin.portal.example"]),
+    });
   });
 
   it("writes one envelope file per session id", async () => {
@@ -175,12 +246,33 @@ describe("session scope mutators", () => {
     expect(await targetsFor(SESSION_A)).toBeUndefined();
   });
 
-  it("ignores a corrupt binding file instead of throwing", async () => {
+  it("does not reuse a stale binding or fall back to the default on corruption", async () => {
+    await replaceScopeTargets(["default.example"]);
     await saveSessionScope(SESSION_A, scope(["lab.example"]));
-    resetSessionScopeCache();
+    expect(await targetsFor(SESSION_A)).toEqual(["lab.example"]);
     const { writeFile } = await import("node:fs/promises");
     await writeFile(getSessionScopePath(SESSION_A), "{ not json", "utf8");
+    expect(await loadScopeForSession(SESSION_A)).toMatchObject({ configurationError: true });
     resetSessionScopeCache();
-    await expect(targetsFor(SESSION_A)).resolves.toBeUndefined();
+    expect(await loadScopeForSession(SESSION_A)).toMatchObject({ configurationError: true });
+    expect(await targetsFor(SESSION_B)).toEqual(["default.example"]);
+    await saveSessionScope(SESSION_A, scope(["repaired.example"]));
+    expect(await targetsFor(SESSION_A)).toEqual(["repaired.example"]);
+  });
+
+  it("does not turn an invalid target into a broader or disabled policy", async () => {
+    const original = { ...scope(["=lab.example"]), allowedPorts: [443] };
+    await saveSessionScope(SESSION_A, original);
+    await expect(replaceSessionScopeTargets(SESSION_A, ["192.0.2.5/33"])).rejects.toThrow(/invalid target/i);
+    await expect(addSessionScopeTargets(SESSION_A, ["test.example", "https://"])).rejects.toThrow(/invalid target/i);
+    expect(await loadScopeForSession(SESSION_A)).toEqual(original);
+    await replaceSessionScopeTargets(SESSION_A, ["next.example"]);
+    expect(await loadScopeForSession(SESSION_A)).toMatchObject({ authorizedTargets: ["next.example"], allowedPorts: [443] });
+  });
+
+  it.each([{ expiresAt: "2026-02-31" }, { maxRate: Number.NaN }, { maxConcurrency: 0 }, { allowedPaths: ["/a/../b"] }])("rejects malformed restrictions: %j", async (invalid) => {
+    await saveSessionScope(SESSION_A, scope(["good.example"]));
+    await expect(saveSessionScope(SESSION_A, { ...scope(["bad.example"]), ...invalid })).rejects.toThrow();
+    expect(await targetsFor(SESSION_A)).toEqual(["good.example"]);
   });
 });

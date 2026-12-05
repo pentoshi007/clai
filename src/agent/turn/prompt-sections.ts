@@ -77,7 +77,7 @@ const executionProtocol: AgentPromptSection = {
 const emptyScope: AgentPromptSection = {
   kind: "scope",
   content:
-    "ENGAGEMENT SCOPE\nNo active remote-security scope applies to this turn.",
+    "ENGAGEMENT SCOPE\nNo active remote-security scope applies to this turn. Earlier scope rules no longer apply.",
   mandatory: true,
 };
 

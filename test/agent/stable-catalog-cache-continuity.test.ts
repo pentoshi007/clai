@@ -24,7 +24,9 @@ import type {
 } from "../../src/mcp/types.js";
 import type { SkillMeta } from "../../src/skills/types.js";
 import { bundledSkillMetas } from "../../src/skills/bundled.js";
-import type { CompletionRequest, CompletionResult } from "../../src/types.js";
+import type { ChatMessage, CompletionRequest, CompletionResult } from "../../src/types.js";
+import { clearSessionScope, saveSessionScope } from "../../src/store/scope.js";
+import { isRequestContextSystemMessage } from "../../src/llm/system-messages.js";
 import * as reaInstaller from "../../src/rea/install.js";
 import { reaConnection } from "../../src/rea/connection.js";
 import { seedRea } from "../helpers/rea-runtime.js";
@@ -444,6 +446,36 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
     expect(latestMcpContext(3)).toContain("Selection: off");
     expect(latestMcpContext(4)).toContain("mcp.docs.lookup");
     expect(latestMcpContext(5)).toContain("Selection: off");
+    expectWirePrefixes(requests);
+  });
+
+  it.each(["native", "text"] as const)("sends current scope without changing the %s request prefix", async (toolCalling) => {
+    const requests: CapturedRequest[] = [];
+    streamMock.mockImplementation(async (request: CompletionRequest, onToken: (token: string) => void) => {
+      requests.push(structuredClone({ messages: request.messages, tools: request.tools }));
+      const text = "Public notice requested.";
+      onToken(text);
+      return { text, provider: "openai", model: "gpt-4o-mini", finishReason: "stop" } satisfies CompletionResult;
+    });
+    const session = createSessionPolicy(`scope-wire-${toolCalling}`);
+    const policy = { authorizedTargets: ["ccrum.in"] };
+    let history: ChatMessage[] = [];
+    const revisions = [policy, { ...policy, excludedTargets: ["*.ccrum.in"] }, policy, undefined];
+    for (const [index, scope] of revisions.entries()) {
+      if (scope) await saveSessionScope(session.sessionId, scope);
+      else await clearSessionScope(session.sessionId);
+      await runAgentTurn(`When is the CCRUM clerk exam? Lookup ${index + 1}.`, {
+        mcp: runtime, provider: "openai", model: "gpt-4o-mini", history, session, maxSteps: 1, toolCalling,
+        onMessages: (messages) => { history = messages; },
+      });
+    }
+    expect(requests).toHaveLength(revisions.length);
+    const tails = requests.map(({ messages }) => messages.filter(isRequestContextSystemMessage).at(-1)?.content);
+    expect(tails[0]).toContain("In scope: ccrum.in\nExcluded: none");
+    expect(tails[1]).toContain("In scope: ccrum.in\nExcluded: *.ccrum.in");
+    expect(tails[2]).toContain("In scope: ccrum.in\nExcluded: none");
+    expect(tails[3]).toContain("Earlier scope rules no longer apply.");
+    expect(requests.every(({ messages }) => !messages[0]?.content.includes("ccrum.in"))).toBe(true);
     expectWirePrefixes(requests);
   });
 

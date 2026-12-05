@@ -2,11 +2,13 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useKeyboard } from "@opentui/react";
-import { TextAttributes, type InputRenderable, type KeyEvent } from "@opentui/core";
+import { TextAttributes, type KeyEvent, type ScrollBoxRenderable } from "@opentui/core";
+import type { ScopeTargetLists } from "../../../store/scope.js";
+import { assertDistinctScopeRules, normalizeScopeRules } from "../../../store/scope-targets.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
+import type { ScopeEditorRequest } from "../../../ui-core/controllers/overlay-controller.js";
 import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import { chordFromKeyEvent } from "../../input/chord-from-opentui-key.js";
-import type { ScopeEditorRequest } from "../../../ui-core/controllers/overlay-controller.js";
 import { bgColor } from "../../rendering/terminal-color.js";
 
 export interface ScopeModalProps {
@@ -17,269 +19,166 @@ export interface ScopeModalProps {
 }
 
 const ACCENT = "#2EEBFF";
-
-interface ScopeRow {
-  readonly id: number;
-  readonly text: string;
-}
-
+const targetLists = ["authorizedTargets", "excludedTargets"] as const;
+type ListName = typeof targetLists[number];
+type ScopeRow = { readonly id: number; readonly text: string };
+type ScopeRows = Record<ListName, ScopeRow[]>;
 let nextRowId = 1;
 
-function rowsFromTargets(targets: readonly string[]): ScopeRow[] {
-  if (targets.length === 0) {
-    return [{ id: nextRowId++, text: "" }];
-  }
-  return [
-    ...targets.map((text) => ({ id: nextRowId++, text })),
-    { id: nextRowId++, text: "" },
-  ];
+function scopeRow(text = ""): ScopeRow {
+  return { id: nextRowId++, text };
 }
 
-export function ScopeModal(props: ScopeModalProps): ReactNode {
-  const { services, theme, request, docked } = props;
-  const [rows, setRows] = useState<ScopeRow[]>(() =>
-    rowsFromTargets(request.initialTargets),
-  );
-  const [focusIdx, setFocusIdx] = useState(0);
-  const inputRefs = useRef<Map<number, InputRenderable | null>>(new Map());
-  const prefilled = useRef(false);
+function readScopeRows(rows: ScopeRows): ScopeTargetLists {
+  const authorizedTargets = normalizeScopeRules(rows.authorizedTargets.map((row) => row.text));
+  const excludedTargets = normalizeScopeRules(rows.excludedTargets.map((row) => row.text));
+  assertDistinctScopeRules(authorizedTargets, excludedTargets);
+  return { authorizedTargets, excludedTargets };
+}
 
-  function applyTextToInputs(list: ScopeRow[]): void {
-    for (const row of list) {
-      const el = inputRefs.current.get(row.id);
-      if (!el) continue;
-      try {
-        if (el.plainText !== row.text) {
-          el.setText(row.text);
-        }
-      } catch {
-      }
-    }
-  }
-
-  useEffect(() => {
-    const id = requestAnimationFrame(() => {
-      applyTextToInputs(rows);
-      if (!prefilled.current) {
-        prefilled.current = true;
-        inputRefs.current.get(rows[0]?.id ?? -1)?.focus();
-      } else {
-        const focused = rows[focusIdx];
-        if (focused) inputRefs.current.get(focused.id)?.focus();
-      }
-    });
-    return () => cancelAnimationFrame(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional
-  }, [rows.map((r) => r.id).join(","), focusIdx]);
-
-  function syncFromInputs(): ScopeRow[] {
-    return rows.map((row) => {
-      const el = inputRefs.current.get(row.id);
-      const live = el?.plainText;
-      return {
-        id: row.id,
-        text: live !== undefined ? live : row.text,
-      };
-    });
-  }
-
-  function readTargets(): string[] {
-    return syncFromInputs()
-      .map((r) => r.text.trim())
-      .filter(Boolean);
-  }
-
-  function updateRowText(id: number, text: string): void {
-    setRows((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, text } : r)),
-    );
-  }
-
-  function addRow(): void {
-    const synced = syncFromInputs();
-    const next = [...synced, { id: nextRowId++, text: "" }];
+function useScopeDraft({ request, services }: ScopeModalProps) {
+  const [draft, setDraft] = useState<ScopeRows>(() => ({
+    authorizedTargets: [...request.initialTargets.map(scopeRow), scopeRow()],
+    excludedTargets: [...(request.initialExcludedTargets ?? []).map(scopeRow), scopeRow()],
+  }));
+  const [active, setActive] = useState<ListName>("authorizedTargets");
+  const [focus, setFocus] = useState(0);
+  const [error, setError] = useState("");
+  const rows = draft[active];
+  const setRows = (next: ScopeRow[]): void => {
+    setDraft((previous) => ({ ...previous, [active]: next }));
+    setError("");
+  };
+  const switchList = (list: ListName): void => {
+    setActive(list);
+    setFocus(0);
+  };
+  const edit = (index: number, text: string): void => {
+    setRows(rows.map((row, position) => position === index ? { ...row, text } : row));
+    setFocus(index);
+  };
+  const remove = (index: number): void => {
+    const next = rows.filter((_, position) => position !== index);
+    if (!next.length) next.push(scopeRow());
     setRows(next);
-    setFocusIdx(next.length - 1);
+    setFocus(Math.min(index, next.length - 1));
+  };
+  const add = (): void => {
+    setRows([...rows, scopeRow()]);
+    setFocus(rows.length);
+  };
+  const clear = (): void => { setRows([scopeRow()]); setFocus(0); };
+  const cancel = (): void => { services.overlay.answerScope(undefined); };
+  const save = (): void => {
+    try { services.overlay.answerScope(readScopeRows(draft)); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+  };
+  return { draft, rows, active, focus, error, setFocus, switchList, edit, add, remove, clear, cancel, save };
+}
+
+type ScopeDraft = ReturnType<typeof useScopeDraft>;
+
+function scopeAction(key: KeyEvent, state: ScopeDraft): (() => void) | undefined {
+  switch (chordFromKeyEvent(key)) {
+    case "escape": return state.cancel;
+    case "tab":
+    case "shift+tab": return () => state.switchList(state.active === "authorizedTargets" ? "excludedTargets" : "authorizedTargets");
+    case "up": return () => state.setFocus(Math.max(0, state.focus - 1));
+    case "down": return () => state.setFocus(Math.min(state.rows.length - 1, state.focus + 1));
+    case "ctrl+a": return state.add;
+    case "ctrl+d": return () => state.remove(state.focus);
+    case "ctrl+r": return state.clear;
+    case "ctrl+s":
+    case "ctrl+enter":
+    case "meta+enter":
+    case "enter": return state.save;
+    default: return undefined;
   }
+}
 
-  function removeRow(index: number): void {
-    const synced = syncFromInputs();
-    if (synced.length <= 1) {
-      const only = { id: nextRowId++, text: "" };
-      setRows([only]);
-      setFocusIdx(0);
-      queueMicrotask(() => applyTextToInputs([only]));
-      return;
-    }
-    const removed = synced[index];
-    if (removed) inputRefs.current.delete(removed.id);
-    const next = synced.filter((_, i) => i !== index);
-    setRows(next);
-    setFocusIdx(Math.max(0, Math.min(index, next.length - 1)));
-    queueMicrotask(() => applyTextToInputs(next));
-  }
-
-  function submit(): void {
-    services.overlay.answerScope(readTargets());
-  }
-
-  function clearAll(): void {
-    services.overlay.answerScope([]);
-  }
-
-  useKeyboard((key: KeyEvent) => {
-    if (key.eventType === "release") return;
-    const chord = chordFromKeyEvent(key);
-    if (chord === "escape") {
-      key.preventDefault();
-      services.overlay.answerScope(undefined);
-      return;
-    }
-    if (chord === "ctrl+a") {
-      key.preventDefault();
-      addRow();
-      return;
-    }
-    if (chord === "ctrl+enter" || chord === "meta+enter") {
-      key.preventDefault();
-      submit();
-      return;
-    }
-    if (chord === "enter") {
-      key.preventDefault();
-      submit();
-    }
-  });
-
-  const liveTargets = readTargets();
-  const scopingOff = liveTargets.length === 0;
-
+function ScopeTabs({ state, theme }: { state: ScopeDraft; theme: Theme }): ReactNode {
   return (
-    <box
-      border
-      borderStyle="rounded"
-      style={{
-        flexDirection: "column",
-        width: docked ? "100%" : "80%",
-        borderColor: ACCENT,
-        backgroundColor: theme.statusBackground,
-        paddingLeft: 1,
-        paddingRight: 1,
-        paddingTop: 0,
-        paddingBottom: 0,
-      }}
-    >
-      <box style={{ flexDirection: "row", width: "100%" }}>
-        <text
-          style={{
-            fg: colorHex(theme.background),
-            bg: ACCENT,
-            attributes: TextAttributes.BOLD,
-          }}
-        >
-          {" SCOPE "}
-        </text>
-        <text content=" " />
-        <text style={{ fg: theme.muted, attributes: TextAttributes.DIM }}>
-          authorized targets · empty = scoping disabled
-        </text>
-      </box>
+    <box style={{ flexDirection: "row", gap: 1 }}>
+      {targetLists.map((list) => {
+        const active = state.active === list;
+        const label = list === "authorizedTargets" ? "In scope" : "Excluded";
+        const count = state.draft[list].filter(({ text }) => text.trim()).length;
+        return <text key={list} content={active ? `[${label} (${count})]` : `${label} (${count})`}
+          style={{ fg: active ? theme.foreground : theme.muted, ...(active ? { attributes: TextAttributes.BOLD } : {}) }}
+          onMouseDown={() => state.switchList(list)} />;
+      })}
+    </box>
+  );
+}
 
-      {scopingOff ? (
-        <text
-          content="Scoping disabled — no authorized targets. Active recon is unrestricted until you add hosts."
-          style={{ fg: theme.mode, attributes: TextAttributes.DIM }}
-        />
-      ) : (
-        <text
-          content={`Will authorize: ${liveTargets.join(", ")}`}
-          style={{ fg: theme.muted, attributes: TextAttributes.DIM }}
-        />
-      )}
-
-      {rows.map((row, index) => (
-        <box
-          key={row.id}
-          style={{ flexDirection: "row", width: "100%", alignItems: "center" }}
-        >
-          <text
-            content={`${index + 1}. `}
-            style={{ fg: theme.muted, width: 4, flexShrink: 0 }}
-          />
+function ScopeInputs({ state, theme }: { state: ScopeDraft; theme: Theme }): ReactNode {
+  const viewport = useRef<ScrollBoxRenderable | null>(null);
+  const focusedRow = state.rows[state.focus]?.id;
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => viewport.current?.scrollChildIntoView(`scope-row-${focusedRow}`));
+    return () => cancelAnimationFrame(frame);
+  }, [focusedRow]);
+  return (
+    <scrollbox ref={viewport} id="scope-rules" style={{ height: Math.min(state.rows.length, 8), width: "100%" }}>
+      {state.rows.map((row, index) => (
+        <box key={row.id} id={`scope-row-${row.id}`} style={{ flexDirection: "row", width: "100%" }}>
+          <text content={`${index + 1}. `} style={{ fg: theme.muted, width: 4, flexShrink: 0 }} />
           <input
-            ref={(el: InputRenderable | null) => {
-              inputRefs.current.set(row.id, el);
-            }}
-            focused={focusIdx === index}
-            placeholder="host or domain (e.g. example.com)"
-            onContentChange={() => {
-              const el = inputRefs.current.get(row.id);
-              updateRowText(row.id, el?.plainText ?? "");
-              setFocusIdx(index);
-            }}
+            id={`scope-rule-${index}`}
+            value={row.text}
+            focused={state.focus === index}
+            placeholder="host, *.domain or CIDR"
+            onInput={(text) => state.edit(index, text)}
+            onMouseDown={() => state.setFocus(index)}
             backgroundColor={bgColor(theme.background)}
             textColor={theme.foreground}
             focusedBackgroundColor={bgColor(theme.background)}
             focusedTextColor={theme.foreground}
             cursorColor={ACCENT}
-            style={{ flexGrow: 1, minWidth: 20 }}
+            style={{ flexGrow: 1, minWidth: 0 }}
           />
-          <text content=" " />
-          <text
-            content=" ✕ "
-            style={{
-              fg: theme.white,
-              bg: theme.failedBg,
-              attributes: TextAttributes.BOLD,
-              flexShrink: 0,
-            }}
-            onMouseDown={() => removeRow(index)}
-          />
+          <text content=" × " style={{ fg: theme.white, bg: theme.failedBg, attributes: TextAttributes.BOLD }} onMouseDown={() => state.remove(index)} />
         </box>
       ))}
+    </scrollbox>
+  );
+}
 
-      <box style={{ flexDirection: "row", width: "100%" }}>
-        <text
-          content=" + add "
-          style={{
-            fg: colorHex(theme.background),
-            bg: theme.chip,
-            attributes: TextAttributes.BOLD,
-          }}
-          onMouseDown={() => addRow()}
-        />
-        <text content=" " />
-        <text
-          content=" Save "
-          style={{
-            fg: colorHex(theme.background),
-            bg: theme.success,
-            attributes: TextAttributes.BOLD,
-          }}
-          onMouseDown={() => submit()}
-        />
-        <text content=" " />
-        <text
-          content=" Clear all "
-          style={{
-            fg: theme.white,
-            bg: theme.failedBg,
-            attributes: TextAttributes.BOLD,
-          }}
-          onMouseDown={() => clearAll()}
-        />
-        <text content=" " />
-        <text
-          content=" Cancel "
-          style={{ fg: theme.foreground, bg: theme.chip }}
-          onMouseDown={() => services.overlay.answerScope(undefined)}
-        />
-      </box>
+function ScopeButtons({ state, theme }: { state: ScopeDraft; theme: Theme }): ReactNode {
+  return (
+    <box style={{ flexDirection: "row", gap: 1 }}>
+      <text content=" + add " style={{ fg: theme.foreground, bg: theme.chip }} onMouseDown={state.add} />
+      <text content=" Save " style={{ fg: colorHex(theme.background), bg: theme.success, attributes: TextAttributes.BOLD }} onMouseDown={state.save} />
+      <text content=" Clear list " style={{ fg: theme.white, bg: theme.failedBg }} onMouseDown={state.clear} />
+      <text content=" Cancel " style={{ fg: theme.foreground, bg: theme.chip }} onMouseDown={state.cancel} />
+    </box>
+  );
+}
 
-      <text
-        content="enter:save  ·  ctrl+A / +:add  ·  ✕:remove row  ·  clear all:disable  ·  esc:cancel"
-        style={{ fg: theme.muted, attributes: TextAttributes.DIM }}
-      />
+export function ScopeModal(props: ScopeModalProps): ReactNode {
+  const { theme, docked } = props;
+  const state = useScopeDraft(props);
+  useKeyboard((key: KeyEvent) => {
+    if (key.eventType === "release") return;
+    const action = scopeAction(key, state);
+    if (!action) return;
+    key.preventDefault();
+    action();
+  });
+  const empty = targetLists.every((list) => state.draft[list].every((row) => !row.text.trim()));
+  return (
+    <box border borderStyle="rounded" style={{
+      flexDirection: "column", width: docked ? "100%" : "80%", borderColor: ACCENT,
+      backgroundColor: theme.statusBackground, paddingLeft: 1, paddingRight: 1,
+    }}>
+      <text content=" ENGAGEMENT SCOPE " style={{ fg: colorHex(theme.background), bg: ACCENT, attributes: TextAttributes.BOLD }} />
+      <ScopeTabs state={state} theme={theme} />
+      <ScopeInputs state={state} theme={theme} />
+      <ScopeButtons state={state} theme={theme} />
+      <text content={empty ? "Saving both lists empty disables scope." : "Exclusions win. Save applies both lists to this session."}
+        style={{ fg: theme.muted }} />
+      {state.error ? <text content={state.error} style={{ fg: theme.foreground, bg: theme.failedBg }} /> : null}
+      <text content="Tab lists · Enter save · Ctrl+A add · Ctrl+D remove · Esc cancel" style={{ fg: theme.muted }} />
     </box>
   );
 }

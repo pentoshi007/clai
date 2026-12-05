@@ -90,6 +90,34 @@ describe("phase 10 — scope helpers", () => {
     expect(targetInScope("10.0.0.5", scope)).toBe(true);
   });
 
+  it("handles exact hosts and wildcard descendants without changing legacy domain rules", () => {
+    const scope: EngagementScope = {
+      authorizedTargets: ["=app.example", "*.teams.example", "legacy.example"],
+      excludedTargets: ["=old.teams.example"],
+    };
+    expect(targetInScope("https://APP.Example./", scope)).toBe(true);
+    expect(targetInScope("dev.app.example", scope)).toBe(false);
+    expect(targetInScope("teams.example", scope)).toBe(false);
+    expect(targetInScope("new.teams.example", scope)).toBe(true);
+    expect(targetInScope("old.teams.example", scope)).toBe(false);
+    expect(targetInScope("api.legacy.example", scope)).toBe(true);
+  });
+
+  it("canonicalizes IDN, IPv6 and mapped IPv4 without widening an invalid subnet", () => {
+    const scope: EngagementScope = {
+      authorizedTargets: ["münchen.example", "2001:0db8:0:0:0:0:0:1", "192.0.2.0/24"],
+      excludedTargets: ["192.0.2.50"],
+    };
+    expect(targetInScope("xn--mnchen-3ya.example.", scope)).toBe(true);
+    expect(targetInScope("[2001:db8::1]:443", scope)).toBe(true);
+    expect(targetInScope("::ffff:192.0.2.49", scope)).toBe(true);
+    expect(targetInScope("::ffff:c000:232", scope)).toBe(false);
+    expect(normalizeScopeTarget("192.0.2.5/33")).toBe("");
+    expect(normalizeScopeTarget("app.example:65536")).toBe("");
+    expect(normalizeScopeTarget("[2001:db8::1]:65536")).toBe("");
+    expect(normalizeScopeTarget("app.example/24")).toBe("");
+  });
+
   it("targetInScope respects excludedTargets", () => {
     const scope: EngagementScope = {
       authorizedTargets: ["example.com"],

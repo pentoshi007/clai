@@ -1,6 +1,7 @@
 import type { ChatMessage, ProviderId, ToolResult } from "../types.js";
 import type { SecretPort } from "../app/ports/secret-port.js";
 import type { JobMonitorMetadata } from "./jobs.js";
+import type { NetworkHopAuthorizer } from "./http/destination.js";
 
 export interface ToolRunOptions {
   signal?: AbortSignal | undefined;
@@ -17,7 +18,7 @@ export interface ToolRunOptions {
   delegationId?: string | undefined;
   wakeOnCompletion?: boolean | undefined;
   monitor?: JobMonitorMetadata | undefined;
-  authorizeNetworkHop?: ((url: string, resolvedAddresses: string[]) => Promise<{ allowed: boolean; reason: string }> | { allowed: boolean; reason: string }) | undefined;
+  authorizeNetworkHop?: NetworkHopAuthorizer | undefined;
   engagementAuthorization?: { target: string; expiresAt?: string | undefined } | undefined;
 }
 

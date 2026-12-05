@@ -1,4 +1,4 @@
-import { httpFetch } from "../http.js";
+import { httpFetch, isLoopbackHost } from "../http.js";
 import { webFetch } from "../web/fetch.js";
 import { webSearch } from "../web/search.js";
 import { SEARCH_TIMEOUT_MS } from "../web/types.js";
@@ -28,24 +28,8 @@ export const toolRegistry_WEB: Record<string, ToolHandler> = {
         : undefined;
     const url = requireString(args, "url");
     const method = (optionalString(args, "method") ?? "GET").toUpperCase();
-    let iOwnThis = args.iOwnThis === true || args.own === true;
-    if (!iOwnThis && (method === "GET" || method === "HEAD")) {
-      try {
-        const parsed = new URL(url);
-        const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-        if (
-          host === "localhost" ||
-          host === "127.0.0.1" ||
-          host === "::1" ||
-          host === "localhost.localdomain" ||
-          host === "ip6-localhost" ||
-          /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
-        ) {
-          iOwnThis = true;
-        }
-      } catch {
-      }
-    }
+    const localRead = (method === "GET" || method === "HEAD") && URL.canParse(url) && isLoopbackHost(new URL(url).hostname);
+    const iOwnThis = args.iOwnThis === true || args.own === true || localRead;
     const insecureTls =
       args.insecureTls === true ||
       args.tlsInsecure === true ||
@@ -73,7 +57,7 @@ export const toolRegistry_WEB: Record<string, ToolHandler> = {
         optionalBoolean(args, "forwardSensitiveHeaders") ?? false,
       insecureTls,
       signal: options?.signal,
-      authorizeHop: iOwnThis ? undefined : options?.authorizeNetworkHop,
+      authorizeHop: options?.authorizeNetworkHop,
     });
   },
   async "web.search"(args, options) {
@@ -141,7 +125,7 @@ export const toolRegistry_WEB: Record<string, ToolHandler> = {
               includeHeaders: false,
               timeoutMs: pageBudgetMs,
             },
-            { ...(options?.signal ? { signal: options.signal } : {}) },
+            options,
           );
           const text = page.output.trim();
           return `── PAGE: ${url} ${page.ok ? "" : "(fetch failed)"}\n${text}`;
@@ -191,8 +175,6 @@ export const toolRegistry_WEB: Record<string, ToolHandler> = {
     const redactSensitive = optionalBoolean(args, "redactSensitive");
     if (redactSensitive !== undefined)
       fetchArgs.redactSensitive = redactSensitive;
-    return webFetch(fetchArgs, {
-      ...(options?.signal ? { signal: options.signal } : {}),
-    });
+    return webFetch(fetchArgs, options);
   },
 };

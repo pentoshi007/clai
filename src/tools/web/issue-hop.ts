@@ -10,6 +10,7 @@ import { lookup as defaultDnsLookup } from "node:dns/promises";
 import type { ClientRequest, IncomingHttpHeaders, IncomingMessage, RequestOptions } from "node:http";
 import type { Socket } from "node:net";
 import type { TLSSocket } from "node:tls";
+import type { EngagementScope } from "../../store/scope.js";
 
 export type DnsLookupFn = typeof defaultDnsLookup;
 
@@ -58,6 +59,7 @@ export interface RequestLoopContext {
   httpsRequestFn: HttpsRequestFn;
   httpRequestFn: HttpRequestFn;
   dnsLookupFn: DnsLookupFn;
+  scope?: EngagementScope | undefined;
 }
 
 interface IssueHopArgs {

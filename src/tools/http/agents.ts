@@ -3,33 +3,16 @@ import { lookup } from "node:dns/promises";
 import net from "node:net";
 import { Agent } from "undici";
 
-let insecureTlsAgent: Agent | undefined;
-
-export function getInsecureTlsAgent(): Agent {
-  if (!insecureTlsAgent) {
-    insecureTlsAgent = new Agent({
-      connect: {
-        rejectUnauthorized: false,
-      },
-    });
-  }
-  return insecureTlsAgent;
-}
-
 type PinnedLookupCallback = (
   error: NodeJS.ErrnoException | null,
   address: string | LookupAddress[],
   family?: number,
 ) => void;
 
-/**
- * Pin Fetch to addresses that already passed policy so the connection uses
- * the same DNS answer the policy check saw. Without pre-resolved addresses
- * the dispatcher resolves the hostname itself.
- */
 export function createPinnedAgent(
   addresses: readonly string[],
   insecureTls: boolean,
+  allowUnresolved: boolean,
 ): Agent {
   const preResolved = toLookupAddresses(addresses);
   return new Agent({
@@ -53,7 +36,7 @@ export function createPinnedAgent(
           callback(null, selected.address, selected.family);
         };
 
-        if (preResolved.length > 0) {
+        if (preResolved.length > 0 || !allowUnresolved) {
           send(preResolved);
           return;
         }

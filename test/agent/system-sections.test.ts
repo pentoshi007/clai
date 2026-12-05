@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SessionPlan } from "../../src/store/plan.js";
+import { saveSessionScope } from "../../src/store/scope.js";
 import {
   buildSystemSections,
   type SystemSectionInput,
@@ -115,6 +116,31 @@ describe("system sections", () => {
     expect(sections.some((s) => s.startsWith("WORKSPACE STATUS"))).toBe(false);
     expect(getRunningJobs).not.toHaveBeenCalled();
     expect(sections.some((s) => s.includes("TASK ANALYSIS"))).toBe(false);
+  });
+
+  it.each(["agent", "ask", "plan"] as const)("shows both session lists for an ordinary lookup in %s mode", async (mode) => {
+    const sessionId = `public-lookup-${mode}`;
+    await saveSessionScope(sessionId, { authorizedTargets: ["ccrum.in"], excludedTargets: ["*.ccrum.in"] });
+    const lookup = { mode, prompt: "When is the CCRUM clerk exam?" };
+    const { sections, pentestSession } = await buildSystemSections(input({ ...lookup, sessionId }));
+    const scope = sections.find((section) => section.startsWith("ENGAGEMENT SCOPE"));
+    expect(pentestSession).toBe(false);
+    expect(scope).toContain("In scope: ccrum.in");
+    expect(scope).toContain("Excluded: *.ccrum.in");
+    expect(scope).toContain("web.search");
+    expect(scope).toContain("web.fetch");
+    expect(scope).toContain("only Excluded applies to public lookups");
+    const peer = await buildSystemSections(input({ ...lookup, sessionId: "unrelated-public-lookup" }));
+    expect(peer.sections.join("\n")).not.toContain("ccrum.in");
+  });
+
+  it("shows the In scope list even with nothing excluded", async () => {
+    const sessionId = "listed-with-no-exclusions";
+    await saveSessionScope(sessionId, { authorizedTargets: ["ccrum.in"] });
+    const { sections } = await buildSystemSections(input({ sessionId }));
+    const scope = sections.find((section) => section.startsWith("ENGAGEMENT SCOPE"));
+    expect(scope).toContain("In scope: ccrum.in");
+    expect(scope).toContain("Excluded: none");
   });
 
   it("emits the mode directive and one workflow block for a build turn", async () => {

@@ -1,8 +1,10 @@
 import type { SubagentManager } from "./subagents/manager.js";
 import type { PromptMutex } from "./turn/tool-call-preparation.js";
+import type { EngagementPolicyEngine } from "../safety/engagement-policy.js";
 
 export interface SessionPolicy {
   subagents?: SubagentManager;
+  engagementPolicy?: EngagementPolicyEngine;
   promptMutex?: PromptMutex;
   allow: Set<string>;
   pentestAuthorized: { value: boolean };

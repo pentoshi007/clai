@@ -1,8 +1,16 @@
+import { isIP } from "node:net";
+import { canonicalScopePath, type ScopePhase } from "../store/scope-config.js";
 import type { EngagementScope } from "../store/scope.js";
+import { isAddressScopeRule, targetMatchesScopeRules } from "../store/scope-targets.js";
+import { isReadOnlyShellCall } from "../tools/read-only-shell.js";
+import { isBlockedAddress } from "../tools/web/ssrf-guard.js";
 import type { ToolCall } from "../types.js";
 import {
   isLoopbackScopeTarget,
+  isScopeActive,
   normalizeScopeTarget,
+  scopeHasRules,
+  scopeTargetStatus,
   targetInScope,
 } from "../store/scope.js";
 
@@ -14,12 +22,7 @@ export type ActionCapability =
   | "persistence"
   | "destructive";
 
-export type EngagementPhase =
-  | "recon"
-  | "enumeration"
-  | "authentication"
-  | "exploitation"
-  | "post-exploitation";
+export type EngagementPhase = ScopePhase;
 
 export interface EngagementAction {
   target: string;
@@ -31,6 +34,8 @@ export interface EngagementAction {
   capability: ActionCapability;
   redirectChain?: string[] | undefined;
   resolvedAddresses?: string[] | undefined;
+  localProbe?: boolean | undefined;
+  hostOverride?: string | undefined;
 }
 
 export interface PolicyDecision {
@@ -39,27 +44,68 @@ export interface PolicyDecision {
   normalizedTarget: string;
   capability: ActionCapability;
   phase: EngagementPhase;
+  exempt?: true;
 }
 
-const methodAllowed = (method: string, scope: EngagementScope): boolean => {
-  if (!scope.allowedMethods?.length) return true;
-  return scope.allowedMethods.some((allowed) => allowed.toUpperCase() === method.toUpperCase());
-};
-
-const pathAllowed = (path: string, scope: EngagementScope): boolean => {
-  if (!scope.allowedPaths?.length) return true;
-  const normalized = path.startsWith("/") ? path : `/${path}`;
-  return scope.allowedPaths.some((allowed) => {
-    const prefix = allowed.startsWith("/") ? allowed : `/${allowed}`;
+function pathAllowed(path: string, paths: readonly string[]): boolean {
+  const normalized = canonicalScopePath(path);
+  if (!normalized) return false;
+  return paths.some((pathRule) => {
+    const prefix = canonicalScopePath(pathRule);
+    if (!prefix) return false;
     return normalized === prefix || normalized.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`);
   });
-};
+}
 
 export function isLocalDevProbeAction(action: EngagementAction): boolean {
-  const host = normalizeScopeTarget(action.target) || action.target;
-  if (!isLoopbackScopeTarget(host)) return false;
+  return Boolean(action.url) && action.localProbe !== false && !action.hostOverride &&
+    action.capability === "passive" && isLoopbackScopeTarget(action.target) &&
+    /^(?:GET|HEAD|OPTIONS)$/i.test(action.method ?? "GET");
+}
+
+function actionRestriction(target: string, scope: EngagementScope, action: EngagementAction): string | undefined {
+  if (!targetInScope(target, scope)) return `target is not authorized: ${target}`;
+  if (scope.allowedPhases?.length && !scope.allowedPhases.includes(action.phase)) return `phase is not authorized: ${action.phase}`;
+  if (action.port !== undefined && scope.allowedPorts?.length && !scope.allowedPorts.includes(action.port)) return `port is not authorized: ${action.port}`;
+  if (!action.url) return undefined;
   const method = (action.method ?? "GET").toUpperCase();
-  return method === "GET" || method === "HEAD" || method === "OPTIONS";
+  if (scope.allowedMethods?.length && !scope.allowedMethods.some((item) => item.toUpperCase() === method)) return `HTTP method is not authorized: ${method}`;
+  return httpPathRestriction(scope, action);
+}
+
+function httpPathRestriction(scope: EngagementScope, action: EngagementAction): string | undefined {
+  if (scope.allowedPaths?.length && !pathAllowed(action.path ?? "/", scope.allowedPaths)) return `path is not authorized: ${action.path}`;
+  const host = action.hostOverride;
+  if (!host) return undefined;
+  if (/[\s/\\@?#,]/.test(host) || !targetInScope(host, scope)) return "HTTP Host override is not authorized";
+  return undefined;
+}
+
+function dnsRestriction(target: string, scope: EngagementScope, action: EngagementAction, exempt: boolean): string | undefined {
+  const addresses = action.resolvedAddresses;
+  if (!addresses) return undefined;
+  if (!addresses.length) return "DNS resolution returned no addresses";
+  const local = isLoopbackScopeTarget(target);
+  const requiresAddressRule = !exempt && (isIP(target) !== 0 || scope.authorizedTargets.some(isAddressScopeRule));
+  const denied = addresses.find((address) => !resolvedAddressAllowed(address, scope, local, requiresAddressRule));
+  return denied === undefined ? undefined : `DNS address is excluded or not authorized: ${denied}`;
+}
+
+function resolvedAddressAllowed(address: string, scope: EngagementScope, local: boolean, requiresAddressRule: boolean): boolean {
+  const ip = normalizeScopeTarget(address);
+  if (!isIP(ip) || targetMatchesScopeRules(ip, scope.excludedTargets ?? [])) return false;
+  if (local && !isLoopbackScopeTarget(ip)) return false;
+  if (requiresAddressRule) return targetInScope(ip, scope);
+  return local || (!isBlockedAddress(ip) && ip !== "::");
+}
+
+function redirectRestriction(scope: EngagementScope, action: EngagementAction, now: number): string | undefined {
+  for (const url of action.redirectChain ?? []) {
+    const hop = actionFromUrl({ url, method: action.method, phase: action.phase, capability: action.capability, localProbe: false });
+    const decision = evaluateEngagementAction(scope, hop, now);
+    if (!decision.allowed) return `redirect destination not authorized: ${decision.reason}`;
+  }
+  return undefined;
 }
 
 export function evaluateEngagementAction(
@@ -68,70 +114,25 @@ export function evaluateEngagementAction(
   now = Date.now(),
 ): PolicyDecision {
   const target = normalizeScopeTarget(action.target);
-  const deny = (reason: string): PolicyDecision => ({
-    allowed: false,
+  const decide = (allowed: boolean, reason: string): PolicyDecision => ({
+    allowed,
     reason,
     normalizedTarget: target,
     capability: action.capability,
     phase: action.phase,
   });
-  if (isLocalDevProbeAction(action)) {
-    const resolved = action.resolvedAddresses ?? [];
-    const escaped = resolved.some((addr) => !isLoopbackScopeTarget(addr));
-    if (!escaped) {
-      return {
-        allowed: true,
-        reason: "local loopback probe — engagement scope does not apply",
-        normalizedTarget: target || "localhost",
-        capability: action.capability,
-        phase: action.phase,
-      };
-    }
-  }
-  if (!scope || !scope.authorizedTargets?.length) {
-    return {
-      allowed: true,
-      reason: "engagement scope disabled (no authorized targets)",
-      normalizedTarget: target,
-      capability: action.capability,
-      phase: action.phase,
-    };
-  }
-  if (!isScopeActiveAt(scope, now)) {
-    return deny("engagement scope is outside its time window");
-  }
-  if (!targetInScope(target, scope)) return deny(`target is excluded or not authorized: ${target}`);
-  if (scope.allowedPhases?.length && !scope.allowedPhases.includes(action.phase)) {
-    return deny(`phase is not authorized: ${action.phase}`);
-  }
-  if (action.port !== undefined && scope.allowedPorts?.length && !scope.allowedPorts.includes(action.port)) {
-    return deny(`port is not authorized: ${action.port}`);
-  }
-  if (action.url) {
-    if (!methodAllowed(action.method ?? "GET", scope)) return deny(`HTTP method is not authorized: ${action.method}`);
-    if (!pathAllowed(action.path ?? "/", scope)) return deny(`path is not authorized: ${action.path}`);
-  }
-
-  for (const redirect of action.redirectChain ?? []) {
-    if (!targetInScope(redirect, scope)) return deny(`redirect destination is excluded or out of scope: ${normalizeScopeTarget(redirect)}`);
-  }
-  for (const address of action.resolvedAddresses ?? []) {
-    if (!targetInScope(address, scope)) return deny(`DNS resolution escaped authorized assets: ${address}`);
-  }
-  return {
-    allowed: true,
-    reason: "authorized by engagement scope",
-    normalizedTarget: target,
-    capability: action.capability,
-    phase: action.phase,
-  };
-}
-
-function isScopeActiveAt(scope: EngagementScope, now: number): boolean {
-  if (!scope.authorizedTargets?.length) return false;
-  if (!scope.expiresAt) return true;
-  const expires = Date.parse(scope.expiresAt);
-  return Number.isNaN(expires) || now <= expires;
+  if (scope?.configurationError) return decide(false, "engagement scope configuration is invalid or unreadable");
+  if (!scopeHasRules(scope)) return decide(true, "engagement scope disabled (no target rules)");
+  const membership = scopeTargetStatus(target, scope);
+  if (membership === "excluded") return decide(false, `target is explicitly excluded: ${target}`);
+  const exempt = isLocalDevProbeAction(action) && membership === "unlisted";
+  if (!exempt && !isScopeActive(scope, now)) return decide(false, "engagement scope is outside its time window");
+  const restriction = (exempt ? undefined : actionRestriction(target, scope, action))
+    ?? dnsRestriction(target, scope, action, exempt)
+    ?? redirectRestriction(scope, action, now);
+  if (restriction) return decide(false, restriction);
+  if (exempt) return { ...decide(true, "local loopback probe — engagement scope does not apply"), exempt: true };
+  return decide(true, "authorized by engagement scope");
 }
 
 export interface PolicyLease {
@@ -140,37 +141,38 @@ export interface PolicyLease {
 }
 
 export class EngagementPolicyEngine {
-  private tokens = 0;
-  private lastRefill = 0;
+  private tokens = Number.POSITIVE_INFINITY;
+  private lastRefill: number | undefined;
   private active = 0;
-  private scopeIdentity = "";
 
   constructor(private readonly now: () => number = Date.now) {}
 
+  private charge(rate: number | undefined, now: number): boolean {
+    if (rate === undefined) {
+      this.tokens = Number.POSITIVE_INFINITY;
+      this.lastRefill = undefined;
+      return true;
+    }
+    const previous = this.lastRefill ?? now;
+    const elapsedSeconds = Math.max(0, now - previous) / 1_000;
+    const capacity = rate === 0 ? 0 : Math.max(1, rate);
+    this.tokens = Math.min(capacity, this.tokens + elapsedSeconds * rate);
+    this.lastRefill = Math.max(previous, now);
+    if (this.tokens < 1) return false;
+    this.tokens -= 1;
+    return true;
+  }
+
   acquire(scope: EngagementScope | undefined, action: EngagementAction): PolicyLease {
-    const decision = evaluateEngagementAction(scope, action, this.now());
-    if (!decision.allowed || !scope) return { decision, release: () => undefined };
-    const identity = JSON.stringify([scope.name, scope.updatedAt, scope.authorizedTargets, scope.maxRate, scope.maxConcurrency]);
-    const rate = Math.max(0, scope.maxRate ?? Number.POSITIVE_INFINITY);
-    const concurrency = Math.max(1, Math.floor(scope.maxConcurrency ?? Number.MAX_SAFE_INTEGER));
     const now = this.now();
-    if (identity !== this.scopeIdentity) {
-      this.scopeIdentity = identity;
-      this.tokens = Number.isFinite(rate) ? rate : Number.MAX_SAFE_INTEGER;
-      this.lastRefill = now;
-      this.active = 0;
+    const decision = evaluateEngagementAction(scope, action, now);
+    const idle = () => undefined;
+    if (!decision.allowed || !scope || decision.exempt) return { decision, release: idle };
+    if (this.active >= (scope.maxConcurrency ?? Number.POSITIVE_INFINITY)) {
+      return { decision: { ...decision, allowed: false, reason: "engagement concurrency limit reached" }, release: idle };
     }
-    if (this.active >= concurrency) {
-      return { decision: { ...decision, allowed: false, reason: "engagement concurrency limit reached" }, release: () => undefined };
-    }
-    if (Number.isFinite(rate)) {
-      const elapsedSeconds = Math.max(0, now - this.lastRefill) / 1_000;
-      this.tokens = Math.min(rate, this.tokens + elapsedSeconds * rate);
-      this.lastRefill = now;
-      if (this.tokens < 1) {
-        return { decision: { ...decision, allowed: false, reason: "engagement rate limit reached" }, release: () => undefined };
-      }
-      this.tokens -= 1;
+    if (!this.charge(scope.maxRate, now)) {
+      return { decision: { ...decision, allowed: false, reason: "engagement rate limit reached" }, release: idle };
     }
     this.active += 1;
     let released = false;
@@ -179,7 +181,7 @@ export class EngagementPolicyEngine {
       release: () => {
         if (released) return;
         released = true;
-        this.active = Math.max(0, this.active - 1);
+        this.active -= 1;
       },
     };
   }
@@ -192,6 +194,8 @@ export function actionFromUrl(input: {
   capability?: ActionCapability | undefined;
   redirectChain?: string[] | undefined;
   resolvedAddresses?: string[] | undefined;
+  localProbe?: boolean | undefined;
+  hostOverride?: string | undefined;
 }): EngagementAction {
   const parsed = safeParseUrl(input.url);
   const target = parsed?.hostname ?? hostnameFromLoose(input.url) ?? input.url;
@@ -205,6 +209,8 @@ export function actionFromUrl(input: {
     capability: input.capability ?? (/^(?:GET|HEAD|OPTIONS)$/i.test(input.method ?? "GET") ? "passive" : "active-enumeration"),
     redirectChain: input.redirectChain,
     resolvedAddresses: input.resolvedAddresses,
+    localProbe: input.localProbe,
+    hostOverride: input.hostOverride,
   };
 }
 
@@ -302,7 +308,7 @@ export function evaluateInteractiveEngagementInput(
   const effectful = /^(?:run|exploit|check|connect|open|sessions?\s+-i|shell|execute|download|upload|hashdump|migrate|route|portfwd)\b/i.test(
     text.trim(),
   );
-  if (!effectful || !scope?.authorizedTargets?.length) return { state, effectful };
+  if (!effectful || !(scope?.configurationError || scopeHasRules(scope))) return { state, effectful };
   if (!state.target) {
     return {
       state,
@@ -332,26 +338,15 @@ export function evaluateInteractiveEngagementInput(
 }
 
 export function engagementActionForToolCall(call: ToolCall): EngagementAction | undefined {
-  if (call.name === "http.fetch") {
-    const url = typeof call.args.url === "string" ? call.args.url : "";
-    if (!url) return undefined;
-    try {
-      const host = new URL(url).hostname;
-      const method = typeof call.args.method === "string" ? call.args.method : "GET";
-      if (
-        isLoopbackScopeTarget(host) &&
-        /^(?:GET|HEAD|OPTIONS)$/i.test(method)
-      ) {
-        return undefined;
-      }
-    } catch {
-    }
-    return actionFromUrl({
-      url,
-      method: typeof call.args.method === "string" ? call.args.method : "GET",
-      phase: /^(?:GET|HEAD|OPTIONS)$/i.test(String(call.args.method ?? "GET")) ? "enumeration" : "exploitation",
-    });
-  }
+  if (call.name !== "http.fetch") return isReadOnlyShellCall(call) ? undefined : shellEngagementAction(call);
+  const url = call.args.url;
+  if (typeof url !== "string" || !url) return undefined;
+  const method = typeof call.args.method === "string" ? call.args.method : "GET";
+  const phase = /^(?:GET|HEAD|OPTIONS)$/i.test(method) ? "enumeration" : "exploitation";
+  return actionFromUrl({ url, method, phase });
+}
+
+function shellEngagementAction(call: ToolCall): EngagementAction | undefined {
   if (
     call.name !== "shell.exec" &&
     call.name !== "terminal.start" &&

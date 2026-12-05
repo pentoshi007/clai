@@ -1,3 +1,4 @@
+import { assertDistinctScopeRules, normalizeScopeRules } from "../../store/scope-targets.js";
 import type { ScopeEditorRequest } from "../../ui-core/controllers/overlay-controller.js";
 import type { InkTheme } from "../render/ink-theme.js";
 import { listRow } from "./list-rows.js";
@@ -6,17 +7,24 @@ import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-f
 import { handled, unhandled, type PanelKeyResult } from "./panel-effect.js";
 import { isPrintable } from "./picker-panel.js";
 
+type ScopeList = "targets" | "excludedTargets";
+
 export interface ScopePanelState {
   readonly targets: readonly string[];
+  readonly excludedTargets: readonly string[];
+  readonly list: ScopeList;
   readonly cursor: number;
   readonly editing: boolean;
   readonly draft: string;
   readonly top: number;
+  readonly error?: string | undefined;
 }
 
 export function scopeInitialState(request: ScopeEditorRequest): ScopePanelState {
   return {
     targets: [...request.initialTargets],
+    excludedTargets: [...(request.initialExcludedTargets ?? [])],
+    list: "targets",
     cursor: 0,
     editing: false,
     draft: "",
@@ -25,7 +33,7 @@ export function scopeInitialState(request: ScopeEditorRequest): ScopePanelState 
 }
 
 export function scopeRowCount(state: ScopePanelState): number {
-  return state.targets.length + 1;
+  return state[state.list].length + 1;
 }
 
 export interface ScopeKeyInput {
@@ -35,58 +43,73 @@ export interface ScopeKeyInput {
   readonly rows: number;
 }
 
-export function scopeKey(input: ScopeKeyInput): PanelKeyResult<ScopePanelState> {
-  const { state, chord } = input;
+function finishDraft(state: ScopePanelState): ScopePanelState {
+  const targets = [...state[state.list]];
+  try {
+    const [value] = normalizeScopeRules([state.draft]);
+    if (value) targets[state.cursor] = value;
+    return { ...state, [state.list]: targets, editing: false, draft: "", error: undefined };
+  } catch {
+    return { ...state, error: "Invalid host, wildcard or CIDR" };
+  }
+}
+
+function saveScope(state: ScopePanelState): PanelKeyResult<ScopePanelState> {
+  if (state.editing) return handled(state);
+  try {
+    assertDistinctScopeRules(state.targets, state.excludedTargets);
+  } catch (error) {
+    return handled({ ...state, error: error instanceof Error ? error.message : String(error) });
+  }
+  return handled(state, { kind: "scope", targets: {
+    authorizedTargets: [...state.targets], excludedTargets: [...state.excludedTargets],
+  } });
+}
+
+function switchList(state: ScopePanelState): ScopePanelState {
+  const list = state.list === "targets" ? "excludedTargets" : "targets";
+  return { ...state, list, cursor: 0, top: 0 };
+}
+
+function editKey({ state, chord, text }: ScopeKeyInput): PanelKeyResult<ScopePanelState> {
+  if (chord === "enter") return handled(finishDraft(state));
+  if (chord === "tab" || chord === "shift+tab") {
+    const updated = finishDraft(state);
+    return handled(updated.error ? updated : switchList(updated));
+  }
+  if (chord === "ctrl+s") return saveScope(finishDraft(state));
+  if (chord === "escape") return handled({ ...state, editing: false, draft: "", error: undefined });
+  if (chord === "backspace") return handled({ ...state, draft: state.draft.slice(0, -1), error: undefined });
+  if (chord === "ctrl+u") return handled({ ...state, draft: "", error: undefined });
+  if (isPrintable(chord, text)) return handled({ ...state, draft: state.draft + (text ?? ""), error: undefined });
+  return handled(state);
+}
+
+function moveRow(state: ScopePanelState, direction: number, rows: number): ScopePanelState {
   const count = scopeRowCount(state);
-  const height = Math.max(1, panelBodyHeight(input.rows));
-  const isAddRow = state.cursor >= state.targets.length;
+  const cursor = (state.cursor + direction + count) % count;
+  const window = listWindow({ count, active: cursor, height: Math.max(1, panelBodyHeight(rows)), previousTop: state.top });
+  return { ...state, cursor, top: window.top };
+}
 
-  if (state.editing) {
-    if (chord === "enter") {
-      const value = state.draft.trim();
-      if (value === "") return handled({ ...state, editing: false, draft: "" });
-      const targets = isAddRow
-        ? [...state.targets, value]
-        : state.targets.map((entry, index) => (index === state.cursor ? value : entry));
-      return handled({ ...state, targets, editing: false, draft: "", cursor: state.cursor });
+export function scopeKey(input: ScopeKeyInput): PanelKeyResult<ScopePanelState> {
+  const { state, chord, rows } = input;
+  if (state.editing) return editKey(input);
+  if (["tab", "shift+tab"].includes(chord)) return handled(switchList(state));
+  const targets = state[state.list];
+  switch (chord) {
+    case "up": return handled(moveRow(state, -1, rows));
+    case "down": return handled(moveRow(state, 1, rows));
+    case "enter": return handled({ ...state, editing: true, draft: targets[state.cursor] ?? "" });
+    case "ctrl+d": {
+      const remaining = targets.filter((_, index) => index !== state.cursor);
+      return handled({ ...state, [state.list]: remaining, cursor: Math.min(state.cursor, remaining.length), error: undefined });
     }
-    if (chord === "escape") return handled({ ...state, editing: false, draft: "" });
-    if (chord === "backspace") return handled({ ...state, draft: state.draft.slice(0, -1) });
-    if (chord === "ctrl+u") return handled({ ...state, draft: "" });
-    if (isPrintable(chord, input.text)) {
-      return handled({ ...state, draft: `${state.draft}${input.text ?? ""}` });
-    }
-    return handled(state);
+    case "ctrl+r": return handled({ ...state, [state.list]: [], cursor: 0, top: 0, error: undefined });
+    case "ctrl+s": return saveScope(state);
+    case "escape": return handled(state, { kind: "scope", targets: undefined });
+    default: return unhandled(state);
   }
-
-  if (chord === "up" || chord === "down") {
-    const cursor = (state.cursor + (chord === "up" ? -1 : 1) + count) % count;
-    const window = listWindow({ count, active: cursor, height, previousTop: state.top });
-    return handled({ ...state, cursor, top: window.top });
-  }
-  if (chord === "enter") {
-    return handled({
-      ...state,
-      editing: true,
-      draft: isAddRow ? "" : (state.targets[state.cursor] ?? ""),
-    });
-  }
-  if (chord === "ctrl+d") {
-    if (isAddRow || state.targets.length === 0) return handled(state);
-    const targets = state.targets.filter((_, index) => index !== state.cursor);
-    return handled({
-      ...state,
-      targets,
-      cursor: Math.min(state.cursor, targets.length),
-    });
-  }
-  if (chord === "ctrl+r") {
-    return handled({ ...state, targets: [], cursor: 0, top: 0 });
-  }
-  if (chord === "ctrl+s") {
-    return handled(state, { kind: "scope", targets: [...state.targets] });
-  }
-  return unhandled(state);
 }
 
 export interface ScopeViewInput {
@@ -96,55 +119,37 @@ export interface ScopeViewInput {
   readonly state: ScopePanelState;
 }
 
-export function scopeView(input: ScopeViewInput): PanelFrameInput {
-  const { ink, state } = input;
-  const width = panelBodyWidth(input.columns);
-  const height = panelBodyHeight(input.rows);
-  const count = scopeRowCount(state);
-  const window = listWindow({
-    count,
-    active: state.cursor,
-    height: Math.max(1, height),
-    previousTop: state.top,
-  });
+function listLabel(state: ScopePanelState): string {
+  const included = `In scope (${state.targets.length})`;
+  const excluded = `Excluded (${state.excludedTargets.length})`;
+  return state.list === "targets" ? `[${included}] ${excluded}` : `${included} [${excluded}]`;
+}
 
+export function scopeView({ ink, state, columns, rows }: ScopeViewInput): PanelFrameInput {
+  const targets = state[state.list];
+  const width = panelBodyWidth(columns);
+  const count = scopeRowCount(state);
+  const window = listWindow({ count, active: state.cursor, height: Math.max(1, panelBodyHeight(rows)), previousTop: state.top });
   const body: string[] = [];
   for (let index = window.top; index < Math.min(count, window.top + window.height); index += 1) {
     const active = index === state.cursor;
-    const addRow = index >= state.targets.length;
     const editing = active && state.editing;
-    const label = addRow
-      ? editing
-        ? `${state.targets.length + 1}  ${state.draft}`
-        : `${state.targets.length + 1}  + add target`
-      : `${index + 1}  ${editing ? state.draft : (state.targets[index] ?? "")}`;
-    body.push(
-      listRow({
-        ink,
-        width,
-        columns: input.columns,
-        label,
-        active,
-        labelToken: addRow && !editing ? "muted" : "foreground",
-        trailing: addRow ? undefined : ink.fg("muted", ink.glyphs.remove),
-      }),
-    );
+    const addRow = index === targets.length;
+    const label = editing ? state.draft : targets[index] ?? "+ add target";
+    body.push(listRow({
+      ink, width, columns, active,
+      label: `${index + 1}  ${label}`,
+      labelToken: addRow && !editing ? "muted" : "foreground",
+      trailing: addRow ? undefined : ink.fg("muted", ink.glyphs.remove),
+    }));
   }
-
+  const empty = !state.targets.length && !state.excludedTargets.length;
   return {
-    ink,
-    columns: input.columns,
-    rows: input.rows,
+    ink, columns, rows, body,
     title: "Engagement scope",
+    tags: [listLabel(state)],
+    status: state.error ?? (empty ? "Save empty to disable" : "Exclusions win"),
     counter: windowCounter(state.cursor, count),
-    hints: [
-      `${ink.glyphs.scrollUp}${ink.glyphs.scrollDown}`,
-      `${ink.glyphs.enter} edit`,
-      "ctrl+D remove",
-      "ctrl+S save",
-      "ctrl+R clear",
-      "esc",
-    ],
-    body,
+    hints: [`${ink.glyphs.scrollUp}${ink.glyphs.scrollDown}`, `${ink.glyphs.enter} edit`, "Tab lists", "ctrl+D remove", "ctrl+S save", "ctrl+R clear list", "esc"],
   };
 }

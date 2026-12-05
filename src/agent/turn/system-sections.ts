@@ -172,21 +172,6 @@ const workflowSections = (input: SystemSectionInput): string[] => {
   return sections;
 };
 
-const scopeSection = async (
-  input: SystemSectionInput,
-  pentestSession: boolean,
-): Promise<string | undefined> => {
-  const engagementScope = await loadScopeForSession(input.sessionId).catch(
-    () => undefined,
-  );
-  const scopeBlock = scopeContextMessage(engagementScope);
-  return scopeBlock &&
-    (pentestSession || input.pentestLikeTurn) &&
-    !input.idleOrSocialPrompt
-    ? scopeBlock
-    : undefined;
-};
-
 const taskAnalysisSection = (input: SystemSectionInput): string | undefined => {
   const analysis = analyzeTask(input.prompt);
   const wanted =
@@ -247,7 +232,7 @@ export const buildSystemSections = async (
   if (pentestSession && !input.idleOrSocialPrompt) {
     sections.push(pentestNoLocalServerDirective());
   }
-  push(await scopeSection(input, pentestSession));
+  push(scopeContextMessage(await loadScopeForSession(input.sessionId)));
   push(taskAnalysisSection(input));
   push(skillCatalogSection(input));
   return { sections, pentestSession };

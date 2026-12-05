@@ -246,6 +246,7 @@ export type WebFetchErrorKind =
   | "validation"
   | "blocked-scheme"
   | "blocked-address"
+  | "scope-denied"
   | "binary-content"
   | "redirect-limit"
   | "timeout"

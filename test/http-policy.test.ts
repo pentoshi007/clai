@@ -1,6 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { httpFetch, isTlsCertNameError } from "../src/tools/http.js";
 import { runToolCall } from "../src/tools/registry.js";
+import { buildEngagementRunOptions } from "../src/agent/turn/tool-execution/run-setup.js";
+import { engagementActionForToolCall } from "../src/safety/engagement-policy.js";
+import type { EngagementScope } from "../src/store/scope.js";
+
+function scopedFetch(args: Record<string, unknown>, scope: EngagementScope) {
+  const call = { name: "http.fetch", args };
+  const options = buildEngagementRunOptions({
+    scope,
+    action: engagementActionForToolCall(call),
+    normalizedTarget: undefined,
+    graph: undefined,
+    record: undefined,
+    audit: async () => undefined,
+  });
+  return runToolCall(call, options);
+}
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -57,27 +73,86 @@ describe("http.fetch network policy", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("skips engagement authorizeHop for owned loopback (local app verify)", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response("<html>ok</html>", {
-        status: 200,
-        statusText: "OK",
-        headers: { "content-type": "text/html" },
-      }),
-    );
+  it("allows an ordinary loopback GET through active remote-only policy", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
-    let hopCalled = false;
-    const result = await httpFetch("http://localhost:5174/", {
-      iOwnThis: true,
-      authorizeHop: () => {
-        hopCalled = true;
-        return { allowed: false, reason: "out of scope" };
-      },
-      retries: 0,
-    });
+    const result = await scopedFetch({ url: "http://127.0.0.1:5174/" }, { authorizedTargets: ["app.example"] });
     expect(result.ok).toBe(true);
-    expect(hopCalled).toBe(false);
-    expect(fetchMock).toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["https://203.0.113.10/", "http://127.0.0.1:5174/"])("cannot follow a disallowed hop from %s even with iOwnThis", async (start) => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, {
+      status: 302,
+      headers: { location: "https://203.0.113.66/" },
+    })).mockResolvedValueOnce(new Response("not reached"));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await scopedFetch({ url: start, iOwnThis: true }, { authorizedTargets: ["203.0.113.10"] });
+    expect(result).toMatchObject({ ok: false, output: expect.stringMatching(/OUT_OF_SCOPE/) });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("authorizes the rewritten method before following a redirect", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, {
+      status: 303,
+      headers: { location: "/status" },
+    })).mockResolvedValueOnce(new Response("not reached"));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await scopedFetch({ url: "https://203.0.113.10/start", method: "POST" }, {
+      authorizedTargets: ["203.0.113.10"],
+      allowedMethods: ["POST"],
+    });
+    expect(result).toMatchObject({ ok: false, output: expect.stringMatching(/method.*GET/) });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not treat an explicit Host header as authorized by the URL alone", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await scopedFetch({ url: "https://203.0.113.10/", headers: { Host: "different.example" } }, { authorizedTargets: ["203.0.113.10"] });
+    expect(result).toMatchObject({ ok: false, output: expect.stringMatching(/Host override/) });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not carry the local development exception into a remote redirect", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, {
+      status: 302,
+      headers: { location: "http://127.0.0.1:5174/" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await scopedFetch({ url: "https://203.0.113.10/" }, { authorizedTargets: ["203.0.113.10"] });
+    expect(result).toMatchObject({ ok: false, output: expect.stringMatching(/OUT_OF_SCOPE/) });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry a policy denial as a request failure", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(null, {
+      status: 302,
+      headers: { location: "https://203.0.113.66/" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await scopedFetch({ url: "https://203.0.113.10/", retries: 1 }, { authorizedTargets: ["203.0.113.10"] });
+    expect(result).toMatchObject({ ok: false, output: expect.stringMatching(/OUT_OF_SCOPE/) });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a policy refusal even if the request timer expires during the decision", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn();
+    const authorizeHop = vi.fn(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 1_001));
+      return { allowed: false, reason: "excluded by policy" };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const result = httpFetch("https://203.0.113.10/", { timeoutMs: 1_000, retries: 1, authorizeHop });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(await result).toMatchObject({ ok: false, output: expect.stringMatching(/OUT_OF_SCOPE.*excluded by policy/) });
+      expect(authorizeHop).toHaveBeenCalledTimes(1);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("retries alternate loopback hosts on ECONNREFUSED", async () => {
