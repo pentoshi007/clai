@@ -27,6 +27,12 @@ export interface AutomaticCompactionExecutionInput {
   readonly durableEnvelope: string | undefined;
 }
 
+function scopeFromRequestContext(messages: readonly ChatMessage[]): string | undefined {
+  const context = latestKeyedBlock(messages, REQUEST_CONTEXT_PREFIX);
+  return context?.slice(REQUEST_CONTEXT_PREFIX.length).trimStart().split("\n\n")
+    .find((section) => /^ENGAGEMENT SCOPE(?:\n| \(current session;)/.test(section));
+}
+
 export const executeAutomaticCompaction = async (
   input: AutomaticCompactionExecutionInput,
 ): Promise<CompactResult> => {
@@ -44,7 +50,7 @@ export const executeAutomaticCompaction = async (
     input.provider,
     input.model,
   );
-  const requestContext = latestKeyedBlock(input.messages, REQUEST_CONTEXT_PREFIX);
+  const scope = scopeFromRequestContext(input.messages);
   const result = await compactMessagesWithSummary(input.messages, input.summarize, {
     budgetTokens: 0,
     keepRecent: input.keepRecent,
@@ -60,7 +66,7 @@ export const executeAutomaticCompaction = async (
       ? { durableEnvelope: input.durableEnvelope }
       : {}),
   });
-  if (!result.summarized || !requestContext) return result;
-  upsertRequestContextMessage(result.messages, requestContext);
+  if (!result.summarized || !scope) return result;
+  upsertRequestContextMessage(result.messages, `${REQUEST_CONTEXT_PREFIX}\n${scope}`);
   return { ...result, after: result.messages.length, afterTokens: estimateMessagesTokens(result.messages) };
 };

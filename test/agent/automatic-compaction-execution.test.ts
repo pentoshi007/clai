@@ -60,7 +60,7 @@ describe("automatic compaction execution", () => {
     const currentScope = scopeContextMessage({ authorizedTargets: ["ccrum.in"], excludedTargets: ["*.google.com", "poogle.com"] });
     const current: ChatMessage = { role: "system", content: `${REQUEST_CONTEXT_PREFIX}\n${currentScope}` };
     source.splice(2, 0, { role: "system", content: `${REQUEST_CONTEXT_PREFIX}\n${olderScope}` });
-    source.push(current);
+    source.push({ ...current, content: `${REQUEST_CONTEXT_PREFIX}\nCURRENT MODE: AGENT\n\n${currentScope}\n\nREQUEST ENVIRONMENT\n${"stale metadata ".repeat(200)}` });
     const retained = structuredClone(source);
     const summarize = vi.fn(async () => usableSummary);
     const result = await executeAutomaticCompaction({
