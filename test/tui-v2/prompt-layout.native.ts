@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { testRender } from "@opentui/react/test-utils";
-import { RGBA } from "@opentui/core";
+import { RGBA, TextRenderable, type Renderable } from "@opentui/core";
 import { App } from "../../src/tui-v2/app/App.js";
 import { UserMessage } from "../../src/tui-v2/components/transcript/user-message.js";
 import { TerminalDimensionsContext } from "../../src/tui-v2/hooks/terminal-dimensions.js";
@@ -14,7 +14,7 @@ import { asPlanId, asSessionId, asTurnId } from "../../src/app/events/app-event.
 import { createPlan } from "../../src/store/plan.js";
 
 const HEIGHT = 40;
-const LONG_PROMPT = Array.from({ length: 12 }, (_, index) => `prompt line ${index + 1} keeps going to exercise wrapping`).join("\n");
+const LONG_PROMPT = Array.from({ length: 12 }, (_, index) => `prompt line ${index + 1} keeps going to exercise wrapping`).join("\n") + " https://example.org/last";
 
 for (const width of [100, 140]) {
   const services = createCompositionRoot({
@@ -109,3 +109,27 @@ assert.deepEqual(await cardLayout("one line prompt"), { height: 1, rows: [" › 
 assert.deepEqual(await cardLayout("first line\nsecond line"), { height: 2, rows: [" › first line", "   second line"], background: true }, "continuation rows indent under the text like classic");
 assert.deepEqual(await cardLayout("first\nsecond\nthird"), { height: 3, rows: [" › first", "   second", "   third"], background: true }, "the mark appears only on the first row");
 console.log("Native prompt layout passed: aligned collapsible prompt, direct pager, transcript-width queue beside a full-height tasks pane, classic prompt mark");
+
+function selectableBuffers(node: Renderable): TextRenderable[] {
+  if (node instanceof TextRenderable) return node.selectable ? [node] : [];
+  return node.getChildren().flatMap(selectableBuffers);
+}
+
+const paste = Array.from({ length: 2049 }, (_, i) => `row ${i}: 日本語 🧪 https://example.org/${i}`).join("\n");
+const expanded = await testRender(createElement(TerminalDimensionsContext.Provider, {
+  value: { width: 100, height: 32 },
+  children: createElement("scrollbox", {}, createElement(UserMessage, {
+    item: { kind: "user", id: "large-paste", text: paste, done: true },
+    theme: themeFor("dark"), contentWidth: 96, revealed: true, onOpen() {},
+  })),
+}), { width: 100, height: 32, useThread: false });
+try {
+  await act(async () => { await expanded.flush(); });
+  const buffers = selectableBuffers(expanded.renderer.root.findDescendantById("large-paste")!);
+  assert.ok(buffers.length < 50, `expanded paste allocated ${buffers.length} native text buffers`);
+  assert.equal(buffers.map(node => node.plainText).join("\n"), paste);
+  assert.ok(buffers.at(-1)!.textNode.gatherWithInheritedStyle().some(chunk => chunk.link?.url === "https://example.org/2048"));
+} finally {
+  await act(async () => { expanded.renderer.destroy(); });
+  await expanded.renderer.idle();
+}

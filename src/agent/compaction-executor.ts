@@ -1,7 +1,7 @@
 import type { ChatMessage, SuccessfulRequestSnapshot } from "../types.js";
 import { accountAssembledRequest, type RequestAccounting } from "./request-accounting.js";
 import { COMPACTION_INPUT_SAFETY_TOKENS } from "./compaction-summary.js";
-import { buildCompactionReplayMessages, comparableMessage, missingHistoryTail } from "./compaction/summary-execution.js";
+import { buildCompactionReplayMessages, comparableMessage } from "./compaction/summary-execution.js";
 import { projectToolHistory } from "./tool-history.js";
 export { CompactionOverLimitError, executeCompactionSummary, isCompactionOverLimitError } from "./compaction/summary-execution.js";
 export { buildCompactionReplayMessages };
@@ -13,73 +13,51 @@ export interface CompactionReplayPlan {
   readonly continuationAccounting: RequestAccounting;
 }
 
-export function planCompactionReplay(input: {
+interface ReplayInput {
   readonly baseRequest: SuccessfulRequestSnapshot;
   readonly history: readonly ChatMessage[];
   readonly prompt: string;
   readonly maxTokens: number;
   readonly contextLimitTokens?: number | undefined;
   readonly stream?: boolean | undefined;
-}): CompactionReplayPlan | undefined {
-  const baseRequest = input.baseRequest;
-  if (
-    projectToolHistory(baseRequest.messages).changed ||
-    projectToolHistory(input.history).changed ||
-    baseRequest.messages.some((message) =>
-      message.content.includes("[context-note]"),
-    ) ||
-    input.history.some((message) => message.content.includes("[context-note]"))
-  ) {
-    return undefined;
-  }
-  const snapshotHead = baseRequest.messages[0];
-  const historyHead = input.history[0];
-  if (!snapshotHead || !historyHead) return undefined;
-  const tail = missingHistoryTail(baseRequest.messages, input.history);
-  if (comparableMessage(snapshotHead) !== comparableMessage(historyHead)) {
-    if (historyHead.role === "system") return undefined;
-    if (tail.length >= input.history.length) return undefined;
-  }
-  const continuationMessages: ChatMessage[] = [
-    ...baseRequest.messages.map((message) => structuredClone(message)),
-    ...missingHistoryTail(baseRequest.messages, input.history, false),
-  ];
-  const messages = buildCompactionReplayMessages(
-    baseRequest,
-    input.history,
-    input.prompt,
-  );
-  const account = (
-    candidateMessages: readonly ChatMessage[],
-    compactionRequest: boolean,
-  ): RequestAccounting =>
-    accountAssembledRequest({
-      provider: baseRequest.provider,
-      model: baseRequest.model,
-      messages: candidateMessages,
-      stream: input.stream ?? true,
-      ...(baseRequest.tools?.length ? { tools: baseRequest.tools } : {}),
-      ...(baseRequest.toolChoice !== undefined
-        ? { toolChoice: baseRequest.toolChoice }
-        : {}),
-      ...(baseRequest.parallelToolCalls !== undefined
-        ? { parallelToolCalls: baseRequest.parallelToolCalls }
-        : {}),
-      ...(baseRequest.thinking ? { reasoning: baseRequest.thinking } : {}),
-      ...(input.contextLimitTokens !== undefined
-        ? { contextLimitTokens: input.contextLimitTokens }
-        : {}),
-      ...(compactionRequest
-        ? {
-            reservedOutputTokens: input.maxTokens,
-            safetyMarginTokens: COMPACTION_INPUT_SAFETY_TOKENS,
-          }
-        : {}),
-    }).accounting;
-  return {
-    messages,
-    accounting: account(messages, true),
-    continuationAccounting: account(continuationMessages, false),
-  };
 }
 
+function canReplay(messages: readonly ChatMessage[]): boolean {
+  return !messages.some(message => message.content.includes("[context-note]")) && !projectToolHistory(messages).changed;
+}
+
+function alignsWithSnapshot(snapshot: readonly ChatMessage[], head: ChatMessage): boolean {
+  const key = comparableMessage(head);
+  if (head.role === "system") return comparableMessage(snapshot[0]!) === key;
+  return snapshot.some(message => comparableMessage(message) === key);
+}
+
+function replayAccounting(input: ReplayInput, messages: readonly ChatMessage[], forSummary: boolean): RequestAccounting {
+  const { baseRequest, contextLimitTokens } = input;
+  return accountAssembledRequest({
+    provider: baseRequest.provider,
+    model: baseRequest.model,
+    messages,
+    stream: input.stream ?? true,
+    tools: baseRequest.tools,
+    toolChoice: baseRequest.toolChoice,
+    parallelToolCalls: baseRequest.parallelToolCalls,
+    reasoning: baseRequest.thinking,
+    contextLimitTokens,
+    ...(forSummary ? { reservedOutputTokens: input.maxTokens, safetyMarginTokens: COMPACTION_INPUT_SAFETY_TOKENS } : {}),
+  }).accounting;
+}
+
+export function planCompactionReplay(input: ReplayInput): CompactionReplayPlan | undefined {
+  const { baseRequest, history, prompt } = input;
+  const head = history[0];
+  if (!head || !baseRequest.messages.length) return undefined;
+  if (!canReplay(baseRequest.messages) || !canReplay(history)) return undefined;
+  if (!alignsWithSnapshot(baseRequest.messages, head)) return undefined;
+  const messages = buildCompactionReplayMessages(baseRequest, history, prompt);
+  return {
+    messages,
+    accounting: replayAccounting(input, messages, true),
+    continuationAccounting: replayAccounting(input, messages.slice(0, -1), false),
+  };
+}

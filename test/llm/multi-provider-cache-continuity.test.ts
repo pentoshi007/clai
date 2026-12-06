@@ -98,7 +98,7 @@ describe("multi-provider cache continuity across text, images, tools, and compac
     history = buildTurnHistory(turn1Messages, "Answer 1");
 
     const turn2Messages = assembleTurn("Check this image", history, [SAMPLE_IMAGE]);
-    requests.push({ provider: "anthropic", model: "claude-sonnet-4-5", messages: turn2Messages, tools: TOOLS });
+    requests.push({ provider: "anthropic", model: "claude-sonnet-4-5", messages: [...turn2Messages], tools: TOOLS });
     appendToolRound(turn2Messages, "call-1");
     requests.push({ provider: "anthropic", model: "claude-sonnet-4-5", messages: turn2Messages, tools: TOOLS });
     history = buildTurnHistory(turn2Messages, "Image analyzed");
@@ -125,6 +125,7 @@ describe("multi-provider cache continuity across text, images, tools, and compac
       expect(curr.tools).toEqual(prev.tools);
       const prevBlocks = normalizeAnthropicBlocks(prev);
       const currBlocks = normalizeAnthropicBlocks(curr);
+      expect(currBlocks.length).toBeGreaterThan(prevBlocks.length);
       expect(currBlocks.slice(0, prevBlocks.length)).toEqual(prevBlocks);
     }
 
@@ -170,7 +171,7 @@ describe("multi-provider cache continuity across text, images, tools, and compac
     history = buildTurnHistory(turn1Messages, "Answer 1");
 
     const turn2Messages = assembleTurn("Check this image", history, [SAMPLE_IMAGE]);
-    requests.push({ provider: "openai", model: "gpt-4o", messages: turn2Messages, tools: TOOLS });
+    requests.push({ provider: "openai", model: "gpt-4o", messages: [...turn2Messages], tools: TOOLS });
     appendToolRound(turn2Messages, "call-1");
     requests.push({ provider: "openai", model: "gpt-4o", messages: turn2Messages, tools: TOOLS });
     history = buildTurnHistory(turn2Messages, "Image analyzed");
@@ -204,6 +205,7 @@ describe("multi-provider cache continuity across text, images, tools, and compac
       const prev = wireBodies[i - 1]!;
       const curr = wireBodies[i]!;
       expect(curr.tools).toEqual(prev.tools);
+      expect(curr.messages.length).toBeGreaterThan(prev.messages.length);
       expect(curr.messages.slice(0, prev.messages.length)).toEqual(prev.messages);
     }
 
@@ -250,7 +252,7 @@ describe("multi-provider cache continuity across text, images, tools, and compac
     history = buildTurnHistory(turn1Messages, "Answer 1");
 
     const turn2Messages = assembleTurn("Check this image", history, [SAMPLE_IMAGE]);
-    requests.push({ provider: "gemini", model: "gemini-2.5-pro", messages: turn2Messages, tools: TOOLS });
+    requests.push({ provider: "gemini", model: "gemini-2.5-pro", messages: [...turn2Messages], tools: TOOLS });
     appendToolRound(turn2Messages, "call-1");
     requests.push({ provider: "gemini", model: "gemini-2.5-pro", messages: turn2Messages, tools: TOOLS });
     history = buildTurnHistory(turn2Messages, "Image analyzed");
@@ -277,6 +279,7 @@ describe("multi-provider cache continuity across text, images, tools, and compac
       expect(curr.tools).toEqual(prev.tools);
       const prevParts = normalizeGeminiParts(prev);
       const currParts = normalizeGeminiParts(curr);
+      expect(currParts.length).toBeGreaterThan(prevParts.length);
       expect(currParts.slice(0, prevParts.length)).toEqual(prevParts);
     }
 

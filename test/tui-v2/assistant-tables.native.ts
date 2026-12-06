@@ -53,7 +53,36 @@ function Harness() {
 }
 
 const setup = await testRender(createElement(Harness), { width: 96, height: 22, useThread: false, kittyKeyboard: true });
+
+async function frameAt(text: string, streaming: boolean, width: number): Promise<string[]> {
+  await act(async () => {
+    setup.resize(width, 40);
+    update({ contentWidth: width, item: { ...initial.item, text, streaming } });
+  });
+  await act(async () => { await setup.flush(); });
+  return setup.captureCharFrame().split("\n").map(row => row.trimEnd());
+}
+
+async function checkTableTransition(width: number, separator: string, gap: number): Promise<void> {
+  const intro = "Background detail. ".repeat(30);
+  const table = `${intro}\n\n${partial}`;
+  const open = await frameAt(table, true, width);
+  assert.ok(open.some(row => row.trim().endsWith("┘")), open.join("\n"));
+  for (const [suffix, streaming] of [["Next", true], ["Next steps", true], ["Next steps", false]] as const) {
+    const rows = await frameAt(table + separator + suffix, streaming, width);
+    const body = rows.findIndex(row => row.includes("Completed"));
+    assert.ok(body >= 0, rows.join("\n"));
+    assert.match(rows[body + 1]!, /^\s*└[─┴]+┘$/);
+    const next = rows.findIndex(row => row.includes(suffix));
+    assert.equal(next - body - 2, gap, rows.join("\n"));
+    assert.ok(rows.slice(body + 2, next).every(row => !row.trim()));
+  }
+}
+
 try {
+  await checkTableTransition(96, "\n\n", 1);
+  await checkTableTransition(48, "\r\n\r\n\r\n", 2);
+  await checkTableTransition(48, "\n", 1);
   for (const width of [96, 48]) {
     for (const streaming of [true, false]) {
       const text = streaming ? partial : complete;

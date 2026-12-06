@@ -11,7 +11,7 @@ import type { ThemeColor } from "../../../ui-core/rendering/theme.js";
 export type ResponsePart = StyledLine | TableGridRow;
 
 export function responseParts(text: string, options: StyledMarkdownOptions): ResponsePart[] {
-  return Array.from(markdownParts(text.replace(/\n+$/, ""), options.width, options), part =>
+  return Array.from(markdownParts(text, options.width, { ...options, separateTables: true }), part =>
     typeof part === "string" ? styleAnsiLine(part || " ", options.defaultFg) : part);
 }
 

@@ -1,4 +1,5 @@
 import type { OperationLedger } from "../../llm/operation-ledger.js";
+import { clonePlain } from "../../llm/plain-clone.js";
 import { completeWithProvider, streamWithProvider } from "../../llm/router.js";
 import { modelMaxOutputTokens } from "../../llm/context-windows.js";
 import { effortReasoningBudgetTokens } from "../../llm/reasoning-controls.js";
@@ -35,9 +36,8 @@ const COMPACTION_THINKING = {
 };
 
 function cloneTextOnlyMessage(message: ChatMessage): ChatMessage {
-  const clone = structuredClone(message);
-  delete clone.images;
-  return clone;
+  const { images: _images, ...textOnly } = message;
+  return clonePlain(textOnly);
 }
 
 function cloneCompatibilityMessage(message: ChatMessage): ChatMessage {
@@ -359,9 +359,7 @@ export function missingHistoryTail(
   }
   return history
     .slice(matchedHistory)
-    .map((message) =>
-      textOnly ? cloneTextOnlyMessage(message) : structuredClone(message),
-    );
+    .map(textOnly ? cloneTextOnlyMessage : clonePlain);
 }
 
 export function buildCompactionReplayMessages(
@@ -370,7 +368,7 @@ export function buildCompactionReplayMessages(
   userPrompt: string,
 ): ChatMessage[] {
   return [
-    ...baseRequest.messages.map((message) => structuredClone(message)),
+    ...baseRequest.messages.map(clonePlain),
     ...missingHistoryTail(baseRequest.messages, history, false),
     { role: "user" as const, content: userPrompt },
   ];

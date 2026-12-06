@@ -8,49 +8,35 @@ export function truncateMiddle(text: string, maxWidth: number): string {
   return `${text.slice(0, head)}…${text.slice(Math.max(0, text.length - tail))}`;
 }
 
+export function forEachWrappedLine(
+  text: string,
+  width: number,
+  visit: (start: number, end: number) => void,
+): void {
+  const columns = Math.max(1, Math.floor(width));
+  let start = 0;
+  do {
+    const newline = text.indexOf("\n", start);
+    const end = newline === -1 ? text.length : newline;
+    while (start + columns < end) {
+      const space = text.slice(start, start + columns).lastIndexOf(" ");
+      const next = start + (space > 0 ? space + 1 : columns);
+      visit(start, next);
+      start = next;
+    }
+    visit(start, end);
+    start = end + 1;
+  } while (start <= text.length);
+}
+
 export function wrapPlainString(
   text: string,
   width: number,
 ): { lineText: string; startIdx: number; endIdx: number }[] {
-  if (text.length === 0) {
-    return [{ lineText: "", startIdx: 0, endIdx: 0 }];
-  }
   const lines: { lineText: string; startIdx: number; endIdx: number }[] = [];
-  const paragraphs = text.split("\n");
-  let currentOffset = 0;
-
-  for (let p = 0; p < paragraphs.length; p++) {
-    const para = paragraphs[p]!;
-    if (para.length === 0) {
-      lines.push({
-        lineText: "",
-        startIdx: currentOffset,
-        endIdx: currentOffset,
-      });
-    } else {
-      let idx = 0;
-      while (idx < para.length) {
-        let chunk = para.slice(idx, idx + width);
-        let wrapLen = chunk.length;
-
-        if (idx + width < para.length) {
-          const lastSpace = chunk.lastIndexOf(" ");
-          if (lastSpace > 0) {
-            wrapLen = lastSpace + 1;
-            chunk = para.slice(idx, idx + wrapLen);
-          }
-        }
-
-        lines.push({
-          lineText: chunk,
-          startIdx: currentOffset + idx,
-          endIdx: currentOffset + idx + wrapLen,
-        });
-        idx += wrapLen;
-      }
-    }
-    currentOffset += para.length + 1;
-  }
+  forEachWrappedLine(text, width, (startIdx, endIdx) => {
+    lines.push({ lineText: text.slice(startIdx, endIdx), startIdx, endIdx });
+  });
   return lines;
 }
 

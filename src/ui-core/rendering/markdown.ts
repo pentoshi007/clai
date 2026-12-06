@@ -43,12 +43,14 @@ export type MarkdownAppearance = CodeBlockAppearance & {
   readonly diffLines?: boolean | undefined;
 };
 
+type BlockAppearance = MarkdownAppearance & { readonly separateTables?: boolean };
+
 interface RenderContext {
-  readonly appearance: MarkdownAppearance | undefined;
+  readonly appearance: BlockAppearance | undefined;
   readonly paint: ChalkInstance;
 }
 
-function renderContext(appearance?: MarkdownAppearance): RenderContext {
+function renderContext(appearance?: BlockAppearance): RenderContext {
   return {
     appearance,
     paint:
@@ -236,7 +238,7 @@ function fencedBody(lines: string[], start: number, marker: string) {
   return { body: lines.slice(start, end), next: end + 1 };
 }
 
-function tableBody(lines: string[], start: number) {
+function* tableBlock(lines: string[], start: number, header: TableHeader, width: number, context: RenderContext) {
   const rows: string[][] = [];
   let next = start;
   for (; next < lines.length; next++) {
@@ -244,21 +246,28 @@ function tableBody(lines: string[], start: number) {
     if (!row) break;
     rows.push(row);
   }
-  return { rows, next };
+  yield* layoutTableBlock(header, rows, width, context.paint, wrapAnsiLine);
+  if (context.appearance?.separateTables && lines[next]?.trim()) yield "";
+  return next;
 }
 
-export function* markdownParts(text: string, width?: number, appearance?: MarkdownAppearance): Generator<string | TableGridRow> {
+function diffRowRenderer(context: RenderContext, width: number) {
+  if (!context.appearance?.diffLines) return undefined;
+  const state = emptyDiffRowState();
+  const theme = context.appearance.theme ?? themeFor(detectThemeHint(process.env));
+  return (line: string) => diffMarkdownRows(line, width, state, context.paint, theme);
+}
+
+export function* markdownParts(text: string, width?: number, appearance?: BlockAppearance): Generator<string | TableGridRow> {
   if (!text) return;
   const context = renderContext(appearance);
-  const cols = width ?? (process.stdout.columns || 80);
-  const wrapWidth = width === undefined ? Math.max(40, cols - 6) : Math.max(12, cols - 2);
-  const diffState = appearance?.diffLines ? emptyDiffRowState() : undefined;
-  const diffTheme = diffState && (appearance?.theme ?? themeFor(detectThemeHint(process.env)));
+  const wrapWidth = width === undefined ? Math.max(40, (process.stdout.columns || 80) - 6) : Math.max(12, width - 2);
+  const renderDiff = diffRowRenderer(context, wrapWidth);
   const lines = text.split(/\r?\n/);
   let i = 0;
   while (i < lines.length) {
     const line = lines[i++]!;
-    const diffRows = diffState && diffTheme && diffMarkdownRows(line, wrapWidth, diffState, context.paint, diffTheme);
+    const diffRows = renderDiff?.(line);
     if (diffRows) { yield* diffRows; continue; }
     const fence = matchCodeFenceOpen(line);
     if (fence) {
@@ -269,9 +278,7 @@ export function* markdownParts(text: string, width?: number, appearance?: Markdo
     }
     const header = tableHeaderAt(line, lines[i]);
     if (!header) { yield* wrapMarkdownLine(line, wrapWidth, context); continue; }
-    const { rows, next } = tableBody(lines, i + 1);
-    yield* layoutTableBlock(header, rows, wrapWidth, context.paint, wrapAnsiLine);
-    i = next;
+    i = yield* tableBlock(lines, i + 1, header, wrapWidth, context);
   }
 }
 

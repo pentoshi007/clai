@@ -5,12 +5,11 @@ import { TextAttributes, type MouseEvent } from "@opentui/core";
 import { useTerminalDimensionsContext } from "../../hooks/terminal-dimensions.js";
 import type { UserItem } from "../../../ui-core/state/transcript-types.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
-import { wrapUserPrompt } from "../../../ui-core/rendering/user-message-wrap.js";
+import { layoutUserPrompt, USER_COLLAPSE_ROWS } from "../../../ui-core/rendering/user-message-wrap.js";
 import { LinkableText } from "./linkable-text.js";
 import { useClickWithoutDrag } from "./use-click-without-drag.js";
 
-const USER_PROMPT_COLLAPSE_ROWS = 6;
-const USER_PROMPT_KEPT_ROWS = USER_PROMPT_COLLAPSE_ROWS - 1;
+const ROWS_PER_TEXT_BUFFER = 64;
 const USER_MARK = "› ";
 const USER_CHROME_COLS = 2 + USER_MARK.length;
 
@@ -25,13 +24,12 @@ export function UserMessage(props: {
   const [expanded, setExpanded] = useState(false);
   const { width: termWidth } = useTerminalDimensionsContext();
   const wrapBudget = Math.max(20, contentWidth ?? Math.max(40, termWidth - 8));
-  const lines = useMemo(
-    () => wrapUserPrompt(item.text.trimEnd(), wrapBudget, USER_CHROME_COLS),
-    [item.text, wrapBudget],
+  const showAll = expanded || revealed === true;
+  const { lines, totalRows } = useMemo(
+    () => layoutUserPrompt(item.text.trimEnd(), wrapBudget, USER_CHROME_COLS, showAll),
+    [item.text, wrapBudget, showAll],
   );
   const click = useClickWithoutDrag(() => onOpen(item.text));
-  const collapsible = lines.length > USER_PROMPT_COLLAPSE_ROWS;
-  const visibleLines = collapsible && !expanded && !revealed ? lines.slice(0, USER_PROMPT_KEPT_ROWS) : lines;
 
   return (
     <box
@@ -54,21 +52,31 @@ export function UserMessage(props: {
         style={{ flexShrink: 0, width: USER_MARK.length, height: 1, fg: theme.userBorder }}
       />
       <box style={{ flexDirection: "column", flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-        {visibleLines.map((line, index) => (
-          <LinkableText key={index} text={line} theme={theme} selectable wrapMode="none" />
-        ))}
-        {collapsible ? (
+        <PromptLines lines={lines} theme={theme} />
+        {totalRows > USER_COLLAPSE_ROWS ? (
           <PromptDisclosure
             id={`${item.id}-disclosure`}
             theme={theme}
-            expanded={expanded || revealed === true}
-            hiddenLines={lines.length - visibleLines.length}
+            expanded={showAll}
+            hiddenLines={totalRows - lines.length}
             onToggle={() => setExpanded((value) => !value)}
           />
         ) : null}
       </box>
     </box>
   );
+}
+
+function PromptLines({ lines, theme }: { lines: readonly string[]; theme: Theme }): ReactNode {
+  return useMemo(() => {
+    const blocks: ReactNode[] = [];
+    for (let start = 0; start < lines.length; start += ROWS_PER_TEXT_BUFFER) {
+      const group = lines.slice(start, start + ROWS_PER_TEXT_BUFFER);
+      const text = group.map(line => line || " ").join("\n");
+      blocks.push(<LinkableText key={start} text={text} rows={group.length} theme={theme} wrapMode="none" />);
+    }
+    return blocks;
+  }, [lines, theme]);
 }
 
 function PromptDisclosure(props: {

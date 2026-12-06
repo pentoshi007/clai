@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Large pasted messages use fewer terminal text buffers when expanded. The full text remains available for viewing, searching and copying.
+- Long sessions use less memory during screenshot replay. Delayed callbacks no longer keep completed model requests alive. Image retention limits and provider cache inputs are unchanged.
+- Tables in streaming terminal responses keep their bottom border when the next paragraph starts. Following text is separated by at least one blank line, even when the source has none.
+
 ## v5.11.0 — 2026-12-05
 
 ### SubQ

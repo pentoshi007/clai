@@ -18,22 +18,9 @@ const BODY_INDENT = 2;
 
 const FINISHED_LINES = new ObjectRenderCache<AssistantItem, ResponsePart[]>(48 * 1024 * 1024);
 
-export function AssistantMessage(props: {
-  item: AssistantItem;
-  theme: Theme;
-  colorMode: ColorMode;
-  contentWidth?: number | undefined;
-}): ReactNode {
-  const { item, theme, colorMode, contentWidth } = props;
-  const { width: termWidth } = useTerminalDimensionsContext();
-  const wrapWidth = Math.max(
-    20,
-    (contentWidth != null ? contentWidth : Math.max(40, termWidth - 8)) -
-      BODY_INDENT,
-  );
-
+function useResponseParts(item: AssistantItem, wrapWidth: number, theme: Theme, colorMode: ColorMode): ResponsePart[] {
   const cacheRef = useRef<MarkdownStreamCache<ResponsePart>>(EMPTY_MARKDOWN_STREAM_CACHE);
-  const lines = useMemo(() => {
+  return useMemo(() => {
     const options = {
       width: wrapWidth,
       defaultFg: theme.response,
@@ -42,24 +29,35 @@ export function AssistantMessage(props: {
       colorMode,
       copyLabel: true,
     };
-    const render = (text: string) => responseParts(text, options);
-    if (!item.text) return [];
+    const render = (source: string) => responseParts(source, options);
+    const text = item.text.endsWith("\n") ? item.text.replace(/[\r\n]+$/, "") : item.text;
+    if (!text) return [];
     if (!item.streaming) {
       cacheRef.current = EMPTY_MARKDOWN_STREAM_CACHE;
       return FINISHED_LINES.resolve(
         item,
         `${wrapWidth}|${colorMode}|${objectIdentity(theme)}`,
-        () => render(item.text),
+        () => render(text),
         responseWeight,
       );
     }
-    const rendered = renderMarkdownStream({ text: item.text, streaming: true, options, cache: cacheRef.current }, render);
+    const rendered = renderMarkdownStream({ text, streaming: true, options, cache: cacheRef.current }, render);
     cacheRef.current = rendered.cache;
     return rendered.lines;
   }, [item, wrapWidth, theme, colorMode]);
+}
 
-  if (!item.text.trim() && item.streaming) return null;
-  if (!item.text.trim() && lines.length === 0) return null;
+export function AssistantMessage(props: {
+  item: AssistantItem;
+  theme: Theme;
+  colorMode: ColorMode;
+  contentWidth?: number | undefined;
+}): ReactNode {
+  const { item, theme, colorMode, contentWidth } = props;
+  const { width: termWidth } = useTerminalDimensionsContext();
+  const width = contentWidth ?? Math.max(40, termWidth - 8);
+  const lines = useResponseParts(item, Math.max(20, width - BODY_INDENT), theme, colorMode);
+  if (!item.text.trim() && (item.streaming || lines.length === 0)) return null;
 
   return (
     <box id={item.id} style={{ flexDirection: "column", marginBottom: 1, width: "100%" }}>

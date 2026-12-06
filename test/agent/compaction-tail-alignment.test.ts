@@ -98,3 +98,15 @@ describe("compaction replay tail alignment", () => {
     );
   });
 });
+
+it("preserves the exact image payloads and isolates replay edits in both prefix and tail", () => {
+  const images = [{ mediaType: "image/png", dataBase64: Buffer.alloc(128_000, 7).toString("base64"), path: "shot.png" }];
+  const first: ChatMessage = { role: "user", content: "first", images };
+  const last: ChatMessage = { role: "user", content: "日本語\nlast\n", images };
+  const history = [first, last];
+  const before = JSON.stringify(history);
+  const replay = buildCompactionReplayMessages({ provider: "openai", model: "offline", messages: [first] }, history, "summarize");
+  expect(JSON.stringify(replay.slice(0, -1))).toBe(before);
+  for (const message of replay.slice(0, -1)) message.images![0]!.dataBase64 = "";
+  expect(JSON.stringify(history)).toBe(before);
+});

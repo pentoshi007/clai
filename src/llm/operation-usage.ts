@@ -217,7 +217,8 @@ function withSessionAffinityHeaders(
 }
 
 interface GenerationAttemptContext {
-  readonly request: CompletionRequest;
+  readonly attemptUsage: GenerationAttemptUsageSink | undefined;
+  readonly signal: AbortSignal | undefined;
   readonly input: GenerationAttemptInput;
   active?: GenerationAttemptHandle | undefined;
   admissions: number;
@@ -226,11 +227,13 @@ interface GenerationAttemptContext {
   progress?: GenerationProgressTracker | undefined;
 }
 
-const generationAttemptContext = new AsyncLocalStorage<GenerationAttemptContext>();
+type AttemptScope = { current: GenerationAttemptContext | undefined };
+const attemptScopes = new AsyncLocalStorage<AttemptScope>();
+const currentAttempt = (): GenerationAttemptContext | undefined => attemptScopes.getStore()?.current;
 
 export function observeStreamUsage(usage: TokenUsage | undefined): void {
   if (unrecordedTransportStorage.getStore()) return;
-  const context = generationAttemptContext.getStore();
+  const context = currentAttempt();
   if (context && usage) {
     context.streamUsage = usage;
     context.progress?.observeUsage(usage);
@@ -239,7 +242,7 @@ export function observeStreamUsage(usage: TokenUsage | undefined): void {
 
 export function observeGenerationStreamEvent(event: ProviderStreamEvent): void {
   if (unrecordedTransportStorage.getStore()) return;
-  generationAttemptContext.getStore()?.progress?.observe(event);
+  currentAttempt()?.progress?.observe(event);
 }
 
 const failedAttemptUsage = (
@@ -258,9 +261,9 @@ export function recordGenerationAttemptOutcome(
   usage?: TokenUsage,
   statusCode?: number,
 ): void {
-  const context = generationAttemptContext.getStore();
-  if (!context?.request.attemptUsage || context.active) return;
-  const handle = context.request.attemptUsage.begin(context.input);
+  const context = currentAttempt();
+  if (!context?.attemptUsage || context.active) return;
+  const handle = context.attemptUsage.begin(context.input);
   handle.complete(outcome, usage, statusCode);
 }
 
@@ -279,9 +282,18 @@ export function completeGenerationAttempt(
   usage?: TokenUsage,
   statusCode?: number,
 ): void {
-  const context = generationAttemptContext.getStore();
+  const context = currentAttempt();
   if (!context) return;
   settleActiveAttempt(context, outcome, usage, statusCode);
+}
+
+function cappedTransportInit(init: RequestInit | undefined, limit: number | undefined): RequestInit | undefined {
+  if (limit === undefined || typeof init?.body !== "string") return init;
+  const body = JSON.parse(init.body) as Record<string, unknown>;
+  for (const key of ["max_tokens", "max_completion_tokens", "max_output_tokens"]) {
+    if (typeof body[key] === "number") body[key] = Math.min(body[key], limit);
+  }
+  return { ...init, body: JSON.stringify(body) };
 }
 
 export async function generationFetch(
@@ -292,27 +304,27 @@ export async function generationFetch(
   const affinity = currentSessionAffinity();
   if (affinity && forwardSessionAffinity) init = withSessionAffinityHeaders(init, affinity);
   const unrecorded = unrecordedTransportStorage.getStore();
-  if (unrecorded) {
-    if (unrecorded.maxOutputTokens !== undefined && typeof init?.body === "string") {
-      const body = JSON.parse(init.body) as Record<string, unknown>;
-      for (const key of ["max_tokens", "max_completion_tokens", "max_output_tokens"]) {
-        if (typeof body[key] === "number") body[key] = Math.min(body[key], unrecorded.maxOutputTokens);
-      }
-      init = { ...init, body: JSON.stringify(body) };
-    }
-    return fetch(input, init);
-  }
-  const context = generationAttemptContext.getStore();
+  if (unrecorded) return fetch(input, cappedTransportInit(init, unrecorded.maxOutputTokens));
+  const context = currentAttempt();
   if (context) {
     context.startedAt = performance.now();
     context.streamUsage = undefined;
     context.progress?.reset(context.startedAt);
   }
-  if (!context?.request.attemptUsage) {
+  if (!context?.attemptUsage) {
     const response = await fetch(input, init);
     if (response.ok) acknowledgeGenerationSubmission();
     return response;
   }
+  return fetchWithAdmission(context, context.attemptUsage, input, init);
+}
+
+async function fetchWithAdmission(
+  context: GenerationAttemptContext,
+  usage: GenerationAttemptUsageSink,
+  input: string | URL | Request,
+  init: RequestInit | undefined,
+): Promise<Response> {
   if (context.active) {
     throw new Error("generation admission started before the prior admission settled");
   }
@@ -320,7 +332,7 @@ export async function generationFetch(
     context.admissions === 0 ? context.input.reason : "provider-retry";
   const requestFingerprint = fingerprintFinalRequest(context.input, init?.body);
   context.admissions += 1;
-  context.active = context.request.attemptUsage.begin({
+  context.active = usage.begin({
     provider: context.input.provider,
     model: context.input.model,
     mode: context.input.mode,
@@ -338,7 +350,7 @@ export async function generationFetch(
   } catch (error) {
     settleActiveAttempt(
       context,
-      context.request.signal?.aborted ? "cancelled" : "failure",
+      context.signal?.aborted ? "cancelled" : "failure",
       failedAttemptUsage(context, error),
       statusCodeFromError(error),
     );
@@ -351,12 +363,14 @@ export async function runGenerationAttempt(
   input: GenerationAttemptInput,
   run: () => Promise<CompletionResult>,
 ): Promise<CompletionResult> {
-  const context: GenerationAttemptContext = { request, input, admissions: 0, startedAt: performance.now() };
+  const { attemptUsage, signal } = request;
+  const context: GenerationAttemptContext = { attemptUsage, signal, input, admissions: 0, startedAt: performance.now() };
   if (input.mode === "stream" && request.onGenerationProgress &&
       (request.purpose === undefined || request.purpose === "turn")) {
     context.progress = new GenerationProgressTracker(request.onGenerationProgress, context.startedAt, request.signal);
   }
-  return generationAttemptContext.run(context, async () => {
+  const scope: AttemptScope = { current: context };
+  return attemptScopes.run(scope, async () => {
     try {
       const result = await run();
       acknowledgeGenerationSubmission();
@@ -365,17 +379,17 @@ export async function runGenerationAttempt(
       return { ...result, generationDurationMs };
     } catch (error) {
       const usage = failedAttemptUsage(context, error);
-      if (request.signal?.aborted) {
-        recordInterruptedGeneration(error, usage, performance.now() - context.startedAt);
-      }
+      const cancelled = signal?.aborted;
+      if (cancelled) recordInterruptedGeneration(error, usage, performance.now() - context.startedAt);
       settleActiveAttempt(
         context,
-        request.signal?.aborted ? "cancelled" : "failure",
+        cancelled ? "cancelled" : "failure",
         usage,
         statusCodeFromError(error),
       );
       throw error;
     } finally {
+      scope.current = undefined;
       context.progress?.close();
     }
   });
