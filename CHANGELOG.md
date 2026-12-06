@@ -1,10 +1,37 @@
 # Changelog
 
-## Unreleased
+## v5.12.0 — 2026-12-06
+
+### Grok (xAI)
+
+- Add the Grok provider on xAI's Responses API (`https://api.x.ai/v1`), with `XAI_API_KEY`, `XAI_BASE_URL`, `clai set grok`, the `xai` alias, and key rotation on authentication, model-access, quota and rate-limit errors.
+- Default to `grok-4.7` and discover language models and aliases from the live catalog, including context limits and advertised efforts; `/model refresh` bypasses the two-minute metadata cache.
+- Take modalities and effort levels from xAI's language catalog and fall back to published model information when the catalog omits limits or efforts; `/effort` offers `off` only when the model accepts `none`.
+- Stream through the Responses API with inline image input and native function calling, send `store: false`, and replay encrypted reasoning and tool calls in their original order.
+- Keep the shared prompt prefix stable and send a hashed session `prompt_cache_key` for cache routing; `/usage` reports cached-input and reasoning tokens when xAI returns them.
+- Document Grok in `PROVIDERS.md` and the README provider table.
+
+### Engagement scope
+
+- Bind scope edits to the current session: `/scope` changes survive resume and do not affect other sessions or the default policy for unbound sessions.
+- Add `/scope status`, `/scope edit`, `/scope set`, `/scope add`, `/scope new`, `/scope clear` and `/scope inherit`, plus `clai scope add --session <id>` and `clai scope show --session <id>` for one-shot updates.
+- Edit **In scope** and **Excluded** together in either terminal UI; exclusions win, and the same rule cannot be saved in both lists.
+- Support `=host` exact matches, `*.domain` descendant wildcards, plain domains, IPv4/IPv6 addresses and CIDRs; an HTTP URL in a target list contributes its host only.
+- Keep the scope in the request context across compaction without replaying stale request metadata, and treat an unreadable policy as invalid until it is repaired or cleared.
+- Check managed `http.fetch` method, destination, DNS addresses, redirects and retries against the scope before each request; public `web.fetch` and `web.search` result fetches honor **Excluded** without treating **In scope** as an allowlist.
+- Keep loopback development reads working with remote-only scope unless explicitly excluded, and reject DNS or redirect escapes.
+- Document the scope model, one-shot commands and its limits in the README and usage guide.
+
+### Memory and rendering
 
 - Large pasted messages use fewer terminal text buffers when expanded. The full text remains available for viewing, searching and copying.
 - Long sessions use less memory during screenshot replay. Delayed callbacks no longer keep completed model requests alive. Image retention limits and provider cache inputs are unchanged.
 - Tables in streaming terminal responses keep their bottom border when the next paragraph starts. Following text is separated by at least one blank line, even when the source has none.
+
+### Tests
+
+- Cover Grok catalog discovery, Responses streaming, replay and request snapshots; session scope isolation, compaction preservation, DNS and redirect enforcement, and the scope modal.
+- Update Codex replay fixtures for route-aware helpers.
 
 ## v5.11.0 — 2026-12-05
 
