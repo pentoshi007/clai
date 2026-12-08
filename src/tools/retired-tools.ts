@@ -5,8 +5,6 @@ const RETIRED_TOOL_GUIDANCE: Readonly<Record<string, string>> = {
     "tool.batch was removed. Emit the calls directly in one response; independent read-only calls run in parallel.",
   "subagent.start_many":
     "subagent.start_many was removed. Call subagent.start once per assignment in the same response.",
-  "subagent.restart":
-    "subagent.restart was removed. Start a new subagent and pass the settled child's findings as context.",
   "terminal.resize":
     "terminal.resize was removed. Set columns and rows when calling terminal.start.",
   "pkg.install":

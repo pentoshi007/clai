@@ -8,6 +8,7 @@ import type { SubagentAssignment, SubagentCheckpoint, SubagentEvent, SubagentFol
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import { scopeContains, scopesOverlap, scopeWithin } from "./scope.js";
 import { isSubagentContextLimit } from "./context-limit.js";
+import { excerpt, TOOL_ACTIVITY_CHARS, TOOL_ACTIVITY_LIMIT } from "./diagnostics.js";
 import {
   integrateSubagentWorkspace,
   prepareSubagentWorkspace,
@@ -41,6 +42,7 @@ type Child = {
   assignment: SubagentAssignment;
   liveSequence?: number | undefined;
   controller?: AbortController | undefined;
+  integrating?: boolean;
   persistenceTimer?: ReturnType<typeof setTimeout> | undefined;
   checkpoint?: SubagentCheckpoint | undefined;
   activity: SubagentEvent[];
@@ -291,9 +293,10 @@ export class SubagentManager {
     } else this.store?.saveAttempt?.(run);
   }
 
-  private child(id: string): Child {
+  private child(id: string, attempt?: number): Child {
     const child = this.children.get(id);
     if (!child) throw new Error("Unknown child ID in this session");
+    if (attempt !== undefined && child.run.attempt !== attempt) throw new Error(`Stale attempt ${attempt}; current attempt is ${child.run.attempt}.`);
     return child;
   }
 
@@ -307,35 +310,64 @@ export class SubagentManager {
     return child.run;
   }
 
-  stop(id: string): void {
-    const child = this.child(id);
-    if (!child.controller || child.run.status !== "running") return;
+  stop(id: string, attempt?: number): void {
+    const child = this.child(id, attempt);
+    if (!child.controller || child.run.status !== "running" || child.integrating) return;
     child.run = { ...child.run, status: "stopping", updatedAt: Date.now(), report: undefined, error: "Stopped by parent" };
     child.controller.abort(new Error("Stopped by parent"));
     this.changed(child, true);
   }
 
-  restart(id: string, value?: SubagentFollowup): SubagentRun {
+  restart(id: string, value?: SubagentFollowup, options: { attempt?: number | undefined; fresh?: boolean } = {}): SubagentRun {
     this.assertAvailable();
-    const child = this.child(id);
-    if (child.controller) throw new Error("Wait for the previous attempt to stop before restarting");
+    const child = this.child(id, options.attempt);
+    if (child.controller || child.integrating) throw new Error("Wait for the previous attempt and any integration to settle before restarting");
     const followup = this.followup(value);
+    if (options.fresh && followup) throw new Error("A fresh restart cannot include a follow-up.");
     this.assertUnique(child.assignment);
     this.assertCapacity(1);
     this.assertScopeAvailable(child.assignment, id);
     this.assertLaunchModels();
-    const previous = child.run;
+    const previous = this.snapshot(child.run);
+    const workspace = this.restartWorkspace(previous, Boolean(options.fresh));
+    this.settledAttempts.set(`${previous.id}:${previous.attempt}`, previous);
+    this.store?.saveAttempt?.(previous);
+    if (options.fresh || followup || child.checkpoint?.finished || workspace !== previous.workspace) child.checkpoint = undefined;
+    child.touched = undefined;
     const now = Date.now();
-    this.settledAttempts.set(`${previous.id}:${previous.attempt}`, this.snapshot(previous));
-    this.store?.saveAttempt?.(this.snapshot(previous));
-    const summary = `Attempt ${previous.attempt}: ${previous.status}\n${previous.report ?? previous.error ?? "No report"}`;
-    const events = [...previous.events, { kind: "notice" as const, text: summary, timestamp: Date.now(), sequence: (previous.events.at(-1)?.sequence ?? 0) + 1 }];
-    if (followup) events.push({ kind: "notice", text: `Parent follow-up for attempt ${previous.attempt + 1}:\n${JSON.stringify(followup)}`, timestamp: Date.now(), sequence: events.at(-1)!.sequence + 1 });
-    if (followup && child.checkpoint) child.checkpoint = { ...child.checkpoint, pendingFollowup: followup };
-    child.run = { ...previous, ...child.assignment, followup: followup ? Object.freeze({ ...previous.followup, ...followup }) : previous.followup, attempt: previous.attempt + 1, status: "running", recovery: child.checkpoint ? "exact" : previous.events.length || previous.report || previous.lastKnownSummary ? "history" : "fresh", report: undefined, resultAcknowledged: false, deliveredReportChars: 0, error: undefined, startedAt: now, updatedAt: now, events: this.boundEvents(events),
-      workspace: previous.integration && FINAL_INTEGRATIONS.has(previous.integration.status) ? undefined : previous.workspace, integration: undefined };
+    const events = options.fresh ? [] : this.restartEvents(previous, now, followup);
+    const recovery = child.checkpoint ? "exact" : events.length ? "history" : "fresh";
+    child.run = { ...previous, ...child.assignment, attempt: previous.attempt + 1, status: "running", recovery, workspace,
+      followup: options.fresh ? undefined : this.nextFollowup(previous, followup),
+      lastKnownSummary: options.fresh ? undefined : previous.lastKnownSummary,
+      startedAt: now, updatedAt: now, events, toolActivity: [], report: undefined, integration: undefined, error: undefined,
+      resultAcknowledged: false, deliveredReportChars: 0, contextTokens: undefined, activeProvider: undefined, activeModel: undefined };
     this.launch(child, followup);
     return this.snapshot(child.run);
+  }
+
+  private restartWorkspace(run: SubagentRun, fresh: boolean): SubagentWorkspace | undefined {
+    const workspace = run.workspace;
+    if (workspace?.isolation !== "worktree") return workspace;
+    if (run.integration && FINAL_INTEGRATIONS.has(run.integration.status)) return undefined;
+    if (fresh) throw new Error("Apply or discard the retained worktree before a fresh restart.");
+    return workspace;
+  }
+
+  private restartEvents(run: SubagentRun, timestamp: number, followup?: SubagentFollowup): readonly SubagentEvent[] {
+    const sequence = (run.events.at(-1)?.sequence ?? 0) + 1;
+    const summary = `Attempt ${run.attempt}: ${run.status}\n${excerpt(run.report ?? run.error ?? "No report", 1024)}`;
+    const events = [...run.events, { kind: "notice" as const, text: summary, timestamp, sequence }];
+    if (run.toolActivity?.length && !run.events.some((event) => event.kind === "tool")) {
+      events.push({ kind: "notice", text: `Prior tool excerpts:\n${run.toolActivity.slice(-4).join("\n")}`, timestamp, sequence: events.at(-1)!.sequence + 1 });
+    }
+    if (followup) events.push({ kind: "notice", text: `Parent follow-up for attempt ${run.attempt + 1}:\n${excerpt(JSON.stringify(followup), 1024)}`, timestamp, sequence: events.at(-1)!.sequence + 1 });
+    return this.boundEvents(events);
+  }
+
+  private nextFollowup(run: SubagentRun, followup?: SubagentFollowup): SubagentFollowup | undefined {
+    if (!followup) return run.followup;
+    return Object.freeze(followup.prompt ? followup : { ...run.followup, ...followup });
   }
 
   private followup(value?: SubagentFollowup): SubagentFollowup | undefined {
@@ -358,75 +390,83 @@ export class SubagentManager {
     return retained.map((event) => ({ ...event, text: event.text.slice(0, SUBAGENT_LIMITS.chars) }));
   }
 
+  private isCurrent(child: Child, controller: AbortController): boolean {
+    return !this.disposed && this.children.get(child.run.id) === child && child.controller === controller && !controller.signal.aborted;
+  }
+
+  private workerHooks(child: Child, controller: AbortController): Pick<Parameters<SubagentWorker>[0], "emit" | "noteRoute" | "noteContextTokens" | "saveSummary" | "saveCheckpoint"> {
+    return {
+      emit: (event) => {
+        if (!this.isCurrent(child, controller)) return;
+        if (!["assistant", "tool", "notice"].includes(event.kind) || typeof event.text !== "string") throw new Error("Invalid subagent event");
+        if (event.live !== undefined && !["delta", "commit", "drop"].includes(event.live)) throw new Error("Invalid subagent event");
+        if (event.live === "delta" && event.kind !== "assistant") throw new Error("Invalid subagent event");
+        const events = this.boundEvents(this.applyEvent(child, event));
+        const toolActivity = event.kind === "tool" ? this.retainToolActivity(child.run, event.text) : child.run.toolActivity;
+        child.run = { ...child.run, updatedAt: Date.now(), events, toolActivity };
+        this.changed(child);
+      },
+      noteRoute: (route) => {
+        if (!this.isCurrent(child, controller)) return;
+        if (child.run.activeProvider === route.provider && child.run.activeModel === route.model) return;
+        child.run = this.snapshot({ ...child.run, activeProvider: route.provider, activeModel: route.model, updatedAt: Date.now() });
+        this.changed(child, true);
+      },
+      noteContextTokens: (tokens) => {
+        if (!this.isCurrent(child, controller) || child.run.contextTokens === tokens) return;
+        child.run = { ...child.run, contextTokens: tokens };
+        this.changed(child);
+      },
+      saveSummary: (report) => {
+        if (!this.isCurrent(child, controller)) return;
+        const status = subagentReportStatus(report, modeOf(child.run));
+        if (!status) throw new Error("Worker returned an invalid summary");
+        child.run = this.snapshot({ ...child.run, lastKnownSummary: { attempt: child.run.attempt, status, report } });
+        this.changed(child, true);
+      },
+      saveCheckpoint: (checkpoint) => {
+        if (!this.isCurrent(child, controller)) return;
+        child.checkpoint = structuredClone(checkpoint);
+        if (child.run.recovery === "exact") return;
+        child.run = { ...child.run, recovery: "exact" };
+        this.changed(child);
+      },
+    };
+  }
+
   private launch(child: Child, followup?: SubagentFollowup): void {
     const controller = new AbortController();
     child.liveSequence = undefined;
     child.liveActivity = undefined;
     child.controller = controller;
-    inFlight.set(controller, fingerprint(this.parentSessionId, child.assignment));
-    const inputRun = this.snapshot(child.run);
+    const id = child.run.id;
     const modelChain = resolveSubagentModelChain();
-    const noteRoute: Parameters<SubagentWorker>[0]["noteRoute"] = (route) => {
-      if (this.disposed || this.children.get(child.run.id) !== child || child.controller !== controller || controller.signal.aborted) return;
-      if (child.run.activeProvider === route.provider && child.run.activeModel === route.model) return;
-      child.run = this.snapshot({ ...child.run, activeProvider: route.provider, activeModel: route.model, updatedAt: Date.now() });
-      this.changed(child, true);
-    };
-    this.changed(child, true);
-    const emit: Parameters<SubagentWorker>[0]["emit"] = (event) => {
-      if (this.disposed || this.children.get(child.run.id) !== child || child.controller !== controller || controller.signal.aborted) return;
-      if (!["assistant", "tool", "notice"].includes(event.kind) || typeof event.text !== "string") throw new Error("Invalid subagent event");
-      if (event.live !== undefined && !["delta", "commit", "drop"].includes(event.live)) throw new Error("Invalid subagent event");
-      if (event.live === "delta" && event.kind !== "assistant") throw new Error("Invalid subagent event");
-      child.run = { ...child.run, updatedAt: Date.now(), events: this.boundEvents(this.applyEvent(child, event)) };
-      this.changed(child);
-    };
+    const hooks = this.workerHooks(child, controller);
     const implement = modeOf(child.run) === "implement";
-    if (implement && child.run.workspace?.isolation !== "worktree") child.touched ??= new Set();
+    inFlight.set(controller, fingerprint(this.parentSessionId, child.assignment));
+    this.changed(child, true);
     void Promise.resolve().then(async () => {
       controller.signal.throwIfAborted();
-      const workspace = implement ? await this.ensureWorkspace(child, controller, emit) : undefined;
+      const workspace = implement ? await this.ensureWorkspace(child, controller, hooks.emit) : undefined;
+      controller.signal.throwIfAborted();
       return this.workerContext.run(true, () => this.worker({
-        run: workspace ? this.snapshot(child.run) : inputRun, signal: controller.signal, emit, followup,
-        modelChain,
-        noteRoute,
-        contextLimitTokens: () => this.children.get(inputRun.id)?.run.contextLimitTokens,
-        noteContextTokens: (tokens) => {
-          if (this.disposed || this.children.get(child.run.id) !== child || child.controller !== controller || controller.signal.aborted) return;
-          if (child.run.contextTokens === tokens) return;
-          child.run = { ...child.run, contextTokens: tokens };
-          this.changed(child);
-        },
-        ...(workspace ? {
-          workspace,
-          authorize: this.authorize,
-          siblings: () => this.siblings(inputRun.id),
-          recordMutation: (path: string) => { (child.touched ??= new Set()).add(path); },
+        ...hooks, run: this.snapshot(child.run), signal: controller.signal, followup, modelChain,
+        contextLimitTokens: () => child.run.contextLimitTokens,
+        ...(workspace ? { workspace, authorize: this.authorize, siblings: () => this.siblings(id),
+          recordMutation: (path: string) => { if (child.controller === controller) (child.touched ??= new Set()).add(path); },
         } : {}),
-        recordOperationUsage: (snapshot) => {
-          if (!this.disposed) this.onOperationUsage?.(snapshot, inputRun.id);
-        },
+        recordOperationUsage: (snapshot) => { if (!this.disposed) this.onOperationUsage?.(snapshot, id); },
         checkpoint: child.checkpoint ? structuredClone(child.checkpoint) : undefined,
-        saveSummary: (report) => {
-          if (this.disposed || this.children.get(child.run.id) !== child || child.controller !== controller || controller.signal.aborted) return;
-          const status = subagentReportStatus(report, modeOf(child.run));
-          if (!status) throw new Error("Worker returned an invalid summary");
-          child.run = this.snapshot({ ...child.run, lastKnownSummary: { attempt: child.run.attempt, status, report } });
-          this.changed(child, true);
-        },
-        saveCheckpoint: (checkpoint) => {
-          if (this.disposed || this.children.get(child.run.id) !== child || child.controller !== controller || controller.signal.aborted) return;
-          child.checkpoint = structuredClone(checkpoint);
-          if (child.run.recovery !== "exact") {
-            child.run = { ...child.run, recovery: "exact" };
-            this.changed(child);
-          }
-        },
       }));
     }).then(
       async (report) => this.settle(child, controller, report, undefined, implement ? await this.finishWorkspace(child, controller, report) : undefined),
       async (error: unknown) => this.settle(child, controller, undefined, error, implement ? await this.finishWorkspace(child, controller) : undefined),
     );
+  }
+
+  private retainToolActivity(run: SubagentRun, output: string): readonly string[] {
+    const clean = excerpt(sanitizeSubagentText(output), TOOL_ACTIVITY_CHARS);
+    return [...(run.toolActivity ?? []), clean].slice(-TOOL_ACTIVITY_LIMIT);
   }
 
   private serialize<T>(task: () => Promise<T>): Promise<T> {
@@ -439,15 +479,16 @@ export class SubagentManager {
     const existing = child.run.workspace;
     if (existing && await this.workspaces.available(existing)) return existing;
     const workspace = await this.workspaces.prepare({ id: child.run.id, cwd: child.run.cwd, signal: controller.signal });
-    const current = this.children.get(child.run.id) === child && child.controller === controller && !controller.signal.aborted && !this.disposed;
+    const current = this.isCurrent(child, controller);
     const contained = scopeWithin(child.run.scope ?? [], workspace.source);
     if (!current || !contained) {
       if (workspace.isolation === "worktree") await this.workspaces.remove(workspace).catch(() => undefined);
       controller.signal.throwIfAborted();
       throw new Error(contained ? "Subagent workspace preparation was superseded" : `Scope must stay inside the project root ${workspace.source}`);
     }
-    if (workspace.isolation === "shared") child.touched ??= new Set();
-    child.run = this.snapshot({ ...child.run, workspace, updatedAt: Date.now() });
+    child.checkpoint = undefined;
+    const recovery = child.run.recovery === "exact" ? "history" : child.run.recovery;
+    child.run = this.snapshot({ ...child.run, recovery, workspace, updatedAt: Date.now() });
     this.changed(child, true);
     emit({ kind: "notice", text: workspace.isolation === "worktree"
       ? `Isolated worktree ready at ${workspace.checkout}; changes merge back into ${workspace.source} when the assignment completes.`
@@ -463,11 +504,14 @@ export class SubagentManager {
         path: relative(workspace.source, path).split(sep).join("/") || path, change: "modified" as const,
       }))) });
     }
-    const completed = typeof report === "string" && !controller.signal.aborted && subagentReportStatus(report, "implement") === "completed";
+    const completed = typeof report === "string" && subagentReportStatus(report, "implement") === "completed";
     return this.serialize(async () => {
+      if (this.children.get(child.run.id) !== child) return undefined;
+      const apply = completed && this.isCurrent(child, controller);
+      child.integrating = apply;
       try {
-        const integration = await this.workspaces.integrate(workspace, { label: `subagent:${child.run.title}`, hold: !completed });
-        if (integration.status === "applied" || integration.status === "none") void this.workspaces.remove(workspace).catch(() => undefined);
+        const integration = await this.workspaces.integrate(workspace, { label: `subagent:${child.run.title}`, hold: !apply });
+        await this.cleanupIntegratedWorkspace(workspace, integration);
         return integration;
       } catch (error) {
         return Object.freeze({ status: "failed" as const, files: Object.freeze([]),
@@ -476,37 +520,52 @@ export class SubagentManager {
     });
   }
 
+  private async cleanupIntegratedWorkspace(workspace: SubagentWorkspace, integration: SubagentIntegration): Promise<void> {
+    if (integration.status === "applied" || integration.status === "none") await this.workspaces.remove(workspace).catch(() => undefined);
+  }
+
   async integrate(id: string, action: "apply" | "discard"): Promise<SubagentRun> {
     if (this.disposed) throw new Error("Subagent manager is disposed");
     const child = this.child(id);
-    if (child.controller) throw new Error("Wait for the subagent to settle before integrating its changes");
+    if (child.controller || child.integrating) throw new Error("Wait for the subagent and any integration to settle before integrating its changes");
     const workspace = child.run.workspace;
     if (!workspace || workspace.isolation !== "worktree") throw new Error("This subagent has no isolated changes to integrate");
     const previous = child.run.integration;
     if (previous && FINAL_INTEGRATIONS.has(previous.status)) throw new Error(`Its changes were already ${previous.status}`);
     const run = child.run;
-    const integration = await this.serialize(async (): Promise<SubagentIntegration> => {
-      if (action === "discard") {
-        await this.workspaces.remove(workspace);
-        return Object.freeze({ status: "discarded", files: previous?.files ?? Object.freeze([]) });
-      }
-      const result = await this.workspaces.integrate(workspace, { label: `subagent:${run.title}`, force: true });
-      if (result.status === "applied" || result.status === "none") await this.workspaces.remove(workspace).catch(() => undefined);
-      return result;
-    });
-    if (this.children.get(id) !== child || child.run.attempt !== run.attempt) throw new Error("Subagent changed while integrating");
-    child.run = this.snapshot({ ...child.run, integration, updatedAt: Date.now() });
-    const key = `${id}:${child.run.attempt}`;
-    this.settledAttempts.set(key, this.snapshot(child.run));
-    if (this.results.has(key)) this.results.set(key, this.snapshot(child.run));
-    this.changed(child, true);
-    return this.snapshot(child.run);
+    child.integrating = true;
+    try {
+      return await this.serialize(async () => {
+        if (this.disposed || this.children.get(id) !== child) throw new Error("Subagent changed before integration");
+        const integration = await this.resolveWorkspace(workspace, run, action);
+        if (this.children.get(id) !== child) throw new Error("Subagent changed while integrating");
+        child.run = this.snapshot({ ...child.run, integration, updatedAt: Date.now() });
+        const key = `${id}:${run.attempt}`;
+        this.settledAttempts.set(key, child.run);
+        if (this.results.has(key)) this.results.set(key, child.run);
+        this.changed(child, true);
+        return child.run;
+      });
+    } finally {
+      child.integrating = false;
+    }
+  }
+
+  private async resolveWorkspace(workspace: SubagentWorkspace, run: SubagentRun, action: "apply" | "discard"): Promise<SubagentIntegration> {
+    if (action === "discard") {
+      await this.workspaces.remove(workspace);
+      return Object.freeze({ status: "discarded", files: run.integration?.files ?? [] });
+    }
+    const result = await this.workspaces.integrate(workspace, { label: `subagent:${run.title}`, force: true });
+    await this.cleanupIntegratedWorkspace(workspace, result);
+    return result;
   }
 
   private settle(child: Child, controller: AbortController, report?: string, error?: unknown, integration?: SubagentIntegration): void {
     inFlight.delete(controller);
     if (child.controller !== controller) return;
     child.controller = undefined;
+    child.integrating = false;
     if (this.children.get(child.run.id) !== child) return;
     this.settleLive(child);
     const stopped = controller.signal.aborted;

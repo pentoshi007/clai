@@ -238,7 +238,7 @@ describe("SubagentManager", () => {
     expect(work[2]!.input.checkpoint).toEqual(original);
   });
 
-  it.each(["completed", "partial", "error", "stopped"] as const)("passes focused follow-ups to %s children without replacing their evidence or native checkpoint", async (status) => {
+  it.each(["completed", "partial", "error", "stopped"] as const)("passes focused follow-ups to %s children with evidence but no replay of their pending calls", async (status) => {
     const { manager, work } = controlled();
     manager.setEnabled(true);
     const run = manager.start({ ...assignment, context: "Original scope" });
@@ -258,12 +258,12 @@ describe("SubagentManager", () => {
     else work[0]!.resolve(status === "partial" ? "Status: partial\n## Findings\nThe original implementation exports the selected handler.\n## Evidence\nsource.ts:12 exports the handler function.\n## Next steps\nInspect the caller before changing the contract.\n## Coverage gaps\nThe caller has not been inspected." : "Original findings");
     expect((await manager.wait(run.id)).status).toBe(status);
     const followup = { prompt: "Check the caller", context: "Focus on the changed route" };
-    expect(manager.restart(run.id, followup)).toMatchObject({ id: run.id, attempt: 2, recovery: "exact", prompt: assignment.prompt, context: "Original scope" });
+    expect(manager.restart(run.id, followup)).toMatchObject({ id: run.id, attempt: 2, recovery: "history", prompt: assignment.prompt, context: "Original scope" });
     followup.prompt = "Mutated by caller";
     await tick();
     expect(work[1]!.input.followup).toEqual({ prompt: "Check the caller", context: "Focus on the changed route" });
     expect(Object.isFrozen(work[1]!.input.followup)).toBe(true);
-    expect(work[1]!.input.checkpoint).toEqual({ ...checkpoint, pendingFollowup: { prompt: "Check the caller", context: "Focus on the changed route" } });
+    expect(work[1]!.input.checkpoint).toBeUndefined();
     expect(work[1]!.input.run.events).toEqual(expect.arrayContaining([
       expect.objectContaining({ text: "source.ts:12: original evidence" }),
       expect.objectContaining({ text: expect.stringContaining(`Attempt 1: ${status}`) }),
@@ -311,9 +311,7 @@ describe("SubagentManager", () => {
     expect(work[2]!.input.run.followup).toEqual(updated.followup);
     work[2]!.resolve("Updated caller findings");
     await manager.wait(run.id);
-    expect(manager.restart(run.id, { prompt: "Inspect the caller tests" }).followup).toEqual({
-      prompt: "Inspect the caller tests", context: "The caller moved to routes.ts",
-    });
+    expect(manager.restart(run.id, { prompt: "Inspect the caller tests" }).followup).toEqual({ prompt: "Inspect the caller tests" });
   });
 
   it("retains queued follow-ups when stopped before the worker starts", async () => {
@@ -332,7 +330,9 @@ describe("SubagentManager", () => {
     manager.restart(run.id);
     await tick();
     expect(work[1]!.input.followup).toBeUndefined();
-    expect(work[1]!.input.checkpoint).toEqual({ ...checkpoint, pendingFollowup: { prompt: "Inspect the caller" } });
+    expect(work[1]!.input.checkpoint).toBeUndefined();
+    expect(work[1]!.input.run.followup).toEqual({ prompt: "Inspect the caller" });
+    expect(work[1]!.input.run.lastKnownSummary?.report).toBe("Prior findings");
   });
 
   it("rejects follow-ups until a stopped attempt actually settles", async () => {

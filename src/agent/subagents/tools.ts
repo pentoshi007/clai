@@ -8,6 +8,7 @@ import { resolveToolPath } from "../project-root.js";
 import { SUBAGENT_TOOL_NAMES } from "../../tools/definitions/subagents.js";
 import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js";
 import { redactSecretsCached } from "../../store/redaction-cache.js";
+import { excerpt, recentToolExchanges } from "./diagnostics.js";
 
 export function isSubagentTool(name: string): boolean {
   return (SUBAGENT_TOOL_NAMES as readonly string[]).includes(name);
@@ -68,11 +69,9 @@ function integrationView(run: SubagentRun) {
 export function subagentResult(run: SubagentRun, offset = 0, length = 24_000, activityArtifact?: string) {
   const evidence = run.report ?? run.lastKnownSummary?.report;
   const report = evidence?.slice(offset, offset + length);
-  const nextOffset = report !== undefined && offset + report.length < evidence!.length ? offset + report.length : undefined;
-  return { ...summary(run), report, reportOffset: offset, reportLength: evidence?.length, nextOffset,
+  return { ...summary(run), report, reportOffset: offset, reportLength: evidence?.length, nextOffset: moreToRead(evidence, offset, length),
     ...(offset === 0 && modeOf(run) === "implement" ? integrationView(run) : {}),
-    ...(!evidence ? { recentActivity: run.events.slice(-4).map((event) => ({ kind: event.kind, text: event.text.slice(0, 1600) })),
-      ...(activityArtifact ? { activityArtifact } : {}) } : {}),
+    ...(!evidence ? { recentActivity: run.events.slice(-3).map((event) => ({ kind: event.kind, text: excerpt(event.text, 480) })), activityArtifact } : {}),
     ...(run.report === undefined && run.lastKnownSummary ? { summaryAttempt: run.lastKnownSummary.attempt, summaryStatus: run.lastKnownSummary.status } : {}) };
 }
 
@@ -105,91 +104,145 @@ function integer(value: unknown, fallback: number, maximum: number): number {
   return value;
 }
 
-export async function runSubagentTool(
-  call: ToolCall,
-  context: { manager?: SubagentManager | undefined; provider: ProviderId; model: string; cwd: string; mode?: string | undefined },
-  signal: AbortSignal,
-): Promise<ToolResult> {
+type ParentContext = { manager?: SubagentManager | undefined; provider: ProviderId; model: string; cwd: string; mode?: string | undefined };
+
+function childId(args: ToolCall["args"]): string {
+  return text(args.id, "id", 128);
+}
+
+function childAttempt(args: ToolCall["args"]): number | undefined {
+  return args.attempt === undefined ? undefined : integer(args.attempt, 1, Number.MAX_SAFE_INTEGER);
+}
+
+function childResult(value: unknown, subagentReceipt?: SubagentResultReceipt): ToolResult {
+  const runs = Array.isArray(value) ? value as Pick<SubagentRun, "mode">[] : value && typeof value === "object" && "mode" in value ? [value as Pick<SubagentRun, "mode">] : [];
+  return { ok: true, output: `${subagentEvidenceHeader(runs)}\n${JSON.stringify(value)}`, ...(subagentReceipt ? { subagentReceipt } : {}) };
+}
+
+function reportReceipt(run: SubagentRun, page: ReturnType<typeof subagentResult>): SubagentResultReceipt | undefined {
+  if (run.status === "running" || run.status === "stopping") return undefined;
+  return { id: run.id, attempt: run.attempt, offset: page.reportOffset, length: page.report?.length ?? 0 };
+}
+
+function startChild(manager: SubagentManager, args: ToolCall["args"], context: ParentContext): ToolResult {
+  const title = text(args.title, "title", 120);
+  const prompt = text(args.prompt, "prompt", 12_000);
+  const details = args.context === undefined ? undefined : text(args.context, "context", 24_000);
+  const mode = args.mode === undefined ? "research" : args.mode;
+  if (mode !== "research" && mode !== "implement") throw new Error("mode must be research or implement.");
+  requireChildMode(mode, context.mode);
+  if (mode === "research" && args.scope !== undefined) throw new Error("scope applies only to mode=implement.");
+  const scope = mode === "implement" ? normalizeScope(args.scope, context.cwd) : undefined;
+  return childResult(summary(manager.start({ title, prompt, context: details, cwd: context.cwd, provider: context.provider, model: context.model,
+    ...(mode === "implement" ? { mode, scope } : {}) })));
+}
+
+function requireChildMode(mode: SubagentMode, parentMode?: string): void {
+  if (mode === "implement" && parentMode !== undefined && parentMode !== "agent") throw new Error(`Implementation subagents can edit files and are unavailable in ${parentMode} mode.`);
+}
+
+function restartChild(manager: SubagentManager, args: ToolCall["args"], parentMode?: string): ToolResult {
+  const id = childId(args);
+  const attempt = childAttempt(args);
+  if (attempt === undefined) throw new Error("attempt is required; use the current attempt from subagent.list or subagent.read.");
+  const run = manager.get(id);
+  if (!run) throw new Error("Unknown child ID in this session.");
+  requireChildMode(modeOf(run), parentMode);
+  const action = args.action === undefined ? "resume" : args.action;
+  if (action !== "resume" && action !== "fresh" && action !== "followup") throw new Error("action must be resume, fresh, or followup.");
+  if (action === "followup") {
+    const prompt = text(args.prompt, "prompt", 2000);
+    const context = args.context === undefined ? undefined : text(args.context, "context", 4000);
+    return childResult(summary(manager.restart(id, { prompt, context }, { attempt })));
+  }
+  if (args.prompt !== undefined || args.context !== undefined) throw new Error("prompt and context apply only to action=followup.");
+  return childResult(summary(manager.restart(id, undefined, { attempt, fresh: action === "fresh" })));
+}
+
+function tailEvents(run: SubagentRun, limit: number) {
+  let remaining = 12_000;
+  return run.events.slice(-limit).reverse().map((event) => {
+    const content = remaining > 0 ? event.text.slice(-remaining) : "";
+    remaining -= content.length;
+    return { ...event, text: content, truncated: content.length < event.text.length };
+  }).reverse();
+}
+
+function readChild(manager: SubagentManager, args: ToolCall["args"]): ToolResult {
+  const id = childId(args);
+  const attempt = childAttempt(args);
+  const view = args.view;
+  const current = view === "summary" ? manager.get(id) : undefined;
+  const run = current?.lastKnownSummary?.attempt === attempt && current ? current : manager.get(id, attempt);
+  if (!run) throw new Error("Unknown child ID or attempt in this session.");
+  const limit = integer(args.limit, 3, 20);
+  if (view === "tools") return childResult({ ...summary(run), calls: recentToolExchanges(run, limit) });
+  if (view === "report" || view === "summary") return readReport(manager, run, args, view === "summary", attempt);
+  if (view !== undefined && view !== "tail") throw new Error("view must be tail, tools, report, or summary.");
+  return childResult({ ...summary(run), events: tailEvents(run, limit) });
+}
+
+function readReport(manager: SubagentManager, run: SubagentRun, args: ToolCall["args"], summaryOnly: boolean, attempt?: number): ToolResult {
+  const saved = run.lastKnownSummary;
+  if (summaryOnly && attempt !== undefined && saved?.attempt !== attempt) throw new Error("No stored summary for that attempt.");
+  const offset = args.offset ?? 0;
+  const length = integer(args.length, 24_000, 24_000);
+  const evidence = summaryOnly ? saved?.report : run.report ?? saved?.report;
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || offset > (evidence?.length ?? 0)) throw new Error("offset must be a valid character position in the report.");
+  if (summaryOnly) {
+    const report = evidence?.slice(offset, offset + length);
+    return childResult({ ...summary(run), summaryAttempt: saved?.attempt, summaryStatus: saved?.status, reportOffset: offset, reportLength: evidence?.length,
+      nextOffset: moreToRead(evidence, offset, length), report: report ?? "No stored summary is recoverable." });
+  }
+  const page = subagentResult(run, offset, length, manager.activityPath?.(run.id));
+  return childResult({ ...page, report: page.report ?? "No report available. Use view=tools to inspect recent calls." }, reportReceipt(run, page));
+}
+
+function moreToRead(evidence: string | undefined, offset: number, length: number): number | undefined {
+  return offset + length < (evidence?.length ?? 0) ? offset + length : undefined;
+}
+
+async function waitChild(manager: SubagentManager, args: ToolCall["args"], signal: AbortSignal): Promise<ToolResult> {
+  const timeout = args.timeoutMs === undefined ? undefined : integer(args.timeoutMs, 0, 2_147_483_647);
+  const run = args.id === undefined ? await manager.waitAny(undefined, timeout, signal) : await manager.wait(childId(args), timeout, signal);
+  signal.throwIfAborted();
+  if (!run) return childResult({ status: "idle", message: "No active children or undelivered results." });
+  const page = subagentResult(run, 0, 24_000, manager.activityPath?.(run.id));
+  return childResult(page, reportReceipt(run, page));
+}
+
+function stopChild(manager: SubagentManager, args: ToolCall["args"]): ToolResult {
+  const id = childId(args);
+  manager.stop(id, childAttempt(args));
+  const run = manager.get(id)!;
+  const message = run.status === "running" ? "Merging completed changes; cancellation is unavailable during integration." : undefined;
+  return childResult({ ...summary(run), message });
+}
+
+async function integrateChild(manager: SubagentManager, args: ToolCall["args"], parentMode?: string): Promise<ToolResult> {
+  if (args.action !== "apply" && args.action !== "discard") throw new Error("action must be apply or discard.");
+  if (args.action === "apply") requireChildMode("implement", parentMode);
+  const run = await manager.integrate(childId(args), args.action);
+  return childResult({ ...summary(run), ...integrationView(run) });
+}
+
+export async function runSubagentTool(call: ToolCall, context: ParentContext, signal: AbortSignal): Promise<ToolResult> {
   const manager = context.manager;
-  if (!manager || (!manager.enabled && call.name !== "subagent.read" && call.name !== "subagent.list")) return { ok: false, exitCode: 1, output: orchestrationContext(false) };
+  const diagnostic = call.name === "subagent.read" || call.name === "subagent.list";
+  if (!manager || (!manager.enabled && !diagnostic)) return { ok: false, exitCode: 1, output: orchestrationContext(false) };
   try {
     signal.throwIfAborted();
     const args = call.args ?? {};
-    let value: unknown;
-    let subagentReceipt: SubagentResultReceipt | undefined;
     switch (call.name) {
-      case "subagent.start": {
-        const title = text(args.title, "title", 120);
-        const prompt = text(args.prompt, "prompt", 12000);
-        const details = args.context === undefined ? undefined : text(args.context, "context", 24000);
-        const mode = args.mode === undefined ? "research" : args.mode;
-        if (mode !== "research" && mode !== "implement") throw new Error("mode must be research or implement.");
-        if (mode === "implement" && context.mode !== undefined && context.mode !== "agent") throw new Error(`Implementation subagents edit files and are unavailable in ${context.mode} mode; use mode=research.`);
-        if (mode === "research" && args.scope !== undefined) throw new Error("scope applies only to mode=implement.");
-        const scope = mode === "implement" ? normalizeScope(args.scope, context.cwd) : undefined;
-        value = summary(manager.start({ title, prompt, context: details, cwd: context.cwd, provider: context.provider, model: context.model,
-          ...(mode === "implement" ? { mode, scope } : {}) }));
-        break;
-      }
-      case "subagent.integrate": {
-        const id = text(args.id, "id", 128);
-        if (args.action !== "apply" && args.action !== "discard") throw new Error("action must be apply or discard.");
-        if (args.action === "apply" && context.mode !== undefined && context.mode !== "agent") throw new Error(`Applying subagent changes is unavailable in ${context.mode} mode.`);
-        const run = await manager.integrate(id, args.action);
-        value = { ...summary(run), ...integrationView(run) };
-        break;
-      }
-      case "subagent.list": value = manager.list().map(summary); break;
-      case "subagent.wait": {
-        const timeout = args.timeoutMs === undefined ? undefined : integer(args.timeoutMs, 0, 2_147_483_647);
-        const run = args.id === undefined
-          ? await manager.waitAny(undefined, timeout, signal)
-          : await manager.wait(text(args.id, "id", 128), timeout, signal);
-        signal.throwIfAborted();
-        value = run ? subagentResult(run, 0, 24_000, manager.activityPath?.(run.id)) : { status: "idle", message: "No active children or undelivered results." };
-        if (run && run.status !== "running" && run.status !== "stopping") {
-          subagentReceipt = { id: run.id, attempt: run.attempt, offset: 0, length: subagentResult(run).report?.length ?? 0 };
-        }
-        break;
-      }
-      default: {
-        const id = text(args.id, "id", 128);
-        const attempt = call.name === "subagent.read" && args.attempt !== undefined ? integer(args.attempt, 1, Number.MAX_SAFE_INTEGER) : undefined;
-        const run = manager.get(id, args.view === "summary" ? undefined : attempt);
-        if (!run) throw new Error("Unknown child ID or attempt in this session.");
-        if (call.name === "subagent.stop") {
-          manager.stop(id);
-          value = summary(manager.get(id)!);
-        } else if (call.name === "subagent.read") {
-          if (args.view !== undefined && args.view !== "tail" && args.view !== "report" && args.view !== "summary") throw new Error("view must be tail, report, or summary.");
-          const limit = integer(args.limit, 3, 20);
-          if (args.view === "report" || args.view === "summary") {
-            const saved = args.view === "summary" ? run.lastKnownSummary : undefined;
-            if (args.view === "summary" && attempt !== undefined && saved?.attempt !== attempt) throw new Error("No stored summary for that attempt.");
-            const reportRun = args.view === "summary" ? { ...run, report: saved?.report, events: [] } : run;
-            const offset = args.offset ?? 0;
-            if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || offset > (reportRun.report ?? reportRun.lastKnownSummary?.report ?? "").length) throw new Error("offset must be a valid character position in the report.");
-            const page = subagentResult(reportRun, offset, integer(args.length, 24_000, 24_000), args.view === "summary" ? undefined : manager.activityPath?.(run.id));
-            value = { ...page, summaryAttempt: saved?.attempt, summaryStatus: saved?.status,
-              report: page.report ?? (args.view === "summary" ? "No stored summary is recoverable." : "No report available. Use view=summary to recover the last usable summary.") };
-            if (args.view === "report" && run.status !== "running" && run.status !== "stopping") {
-              subagentReceipt = { id: run.id, attempt: run.attempt, offset, length: page.report?.length ?? 0 };
-            }
-          } else {
-            let remaining = 12000;
-            const events = run.events.slice(-limit).reverse().map((event) => {
-              const content = remaining > 0 ? event.text.slice(-remaining) : "";
-              remaining -= content.length;
-              return { ...event, text: content, truncated: content.length < event.text.length };
-            }).reverse();
-            value = { ...summary(run), events };
-          }
-        } else throw new Error("Unknown subagent tool.");
-      }
+      case "subagent.start": return startChild(manager, args, context);
+      case "subagent.list": return childResult(manager.list().map(summary));
+      case "subagent.read": return readChild(manager, args);
+      case "subagent.stop": return stopChild(manager, args);
+      case "subagent.restart": return restartChild(manager, args, context.mode);
+      case "subagent.wait": return await waitChild(manager, args, signal);
+      case "subagent.integrate": return await integrateChild(manager, args, context.mode);
+      default: throw new Error("Unknown subagent tool.");
     }
-    const runs = Array.isArray(value) ? value as Pick<SubagentRun, "mode">[] : value && typeof value === "object" && "mode" in value ? [value as Pick<SubagentRun, "mode">] : [];
-    return { ok: true, output: `${subagentEvidenceHeader(runs)}\n${JSON.stringify(value, null, 2)}`,
-      ...(subagentReceipt ? { subagentReceipt } : {}) };
   } catch (error) {
     return { ok: false, exitCode: signal.aborted ? 130 : 1, output: sanitizeDisplayText(redactSecretsCached(error instanceof Error ? error.message : String(error))) };
   }

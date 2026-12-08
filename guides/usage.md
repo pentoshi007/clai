@@ -50,7 +50,7 @@ Evaluation reuses the conversation's prompt cache. The evaluator request repeats
 
 The main agent launches two kinds of child, at most three at a time:
 
-- **Research** children are read-only and run at the lowest reasoning effort.
+- **Research** children gather evidence only for the assigned question and report as soon as it is answered. An attempt gets up to two minutes, 18 model requests, or 24 tool calls, whichever comes first. If it stalls or hits a limit, it gets up to 30 seconds and two requests to report without tools. A partial result records remaining gaps; it does not count as complete.
 - **Implement** children investigate, edit and verify a task end to end at the highest effort the model supports. Each one owns an exclusive scope of files, directories or globs: live scopes cannot overlap, a child's writes outside its scope are rejected, and the main agent cannot edit a running child's scope. Children get their own short system prompt and only coding tools (read, search, web, shell, file edits); they never see plans, tasks, MCP or subagent tools.
 
 In a git repository each implement child works in its own worktree under clai's data directory, created from the current working tree including uncommitted and untracked files. Dependency directories such as `node_modules` and `.venv` are linked rather than copied, and ignored `.env` files are copied. When the child completes, its changes are merged into your working tree with a three-way merge that respects line-ending and filter attributes; your git index, branches and commits are never touched. If your tree changed the same lines, or the child stopped or failed, the changes are held: the main agent, or you with `/subagents apply <id>` or `/subagents discard <id>`, decides. Applying writes conflict markers where both sides changed. Worktrees are removed as soon as their changes are merged, discarded or empty; held worktrees older than seven days are swept automatically. Outside git, implement children edit the project in place and rely on scope ownership.
@@ -61,7 +61,7 @@ In a git repository each implement child works in its own worktree under clai's 
 - **peer**: children take whole tasks, doing their own research and fixes, and the main agent works one task itself instead of re-reading what they found.
 - **tiered**: cheaper research children gather evidence, the main agent decides each fix and writes a detailed specification, and implement children apply it while the main agent reviews.
 
-Each child keeps its own prompt-cache key and an unchanging prompt prefix, so children do not disturb each other's or the main agent's cache.
+Each child keeps its own prompt-cache key and an unchanging prompt prefix during an attempt. The parent can stop unneeded work with `subagent.stop`, inspect a failed attempt's recent tool call and response excerpts with `subagent.read` (`view: "tools"`), or use `subagent.restart` on a settled attempt. `resume` keeps the checkpoint or retained evidence; `fresh` reruns the original brief without history; `followup` asks one related question without replaying pending calls. These start a new attempt under the same ID; older reports remain readable by attempt number. A fresh implementation restart requires resolving any retained worktree first.
 
 The agent can keep development servers and long commands running as background jobs. Use `/jobs` to inspect them and `/output` to browse output. Conversation-owned interactive terminals support SSH, Python/Metasploit REPLs, debuggers, and database consoles across model turns.
 

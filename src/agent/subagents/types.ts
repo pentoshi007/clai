@@ -68,6 +68,7 @@ export interface SubagentRun extends SubagentAssignment {
   readonly startedAt?: number | undefined;
   readonly updatedAt: number;
   readonly events: readonly SubagentEvent[];
+  readonly toolActivity?: readonly string[] | undefined;
   readonly report?: string | undefined;
   readonly lastKnownSummary?: SubagentSummary | undefined;
   readonly resultAcknowledged?: boolean | undefined;
@@ -95,8 +96,8 @@ export interface SubagentCheckpoint {
   readonly nativeTools?: boolean | undefined;
   readonly reportReason?: string | undefined;
   readonly finished?: boolean | undefined;
-  readonly modelOnlyRounds?: number | undefined;
   readonly repeatedEvidence?: readonly [string, number][] | undefined;
+  readonly research?: { readonly readCalls: readonly string[]; readonly evidence: readonly string[] } | undefined;
   readonly pendingFollowup?: SubagentFollowup | undefined;
   readonly pending?: {
     readonly calls: readonly ToolCall[];

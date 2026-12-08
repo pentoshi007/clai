@@ -67,10 +67,9 @@ export class SubagentInbox {
 
   prepareInventory(): void {
     if (!this.available) return;
-    const runs = new Map(this.manager!.settledResults().map((run) => [`${run.id}:${run.attempt}`, run]));
-    for (const run of this.manager!.list()) runs.set(`${run.id}:${run.attempt}`, run);
-    if (!runs.size) return;
-    const entries = [...runs.values()].sort((a, b) => a.id.localeCompare(b.id) || a.attempt - b.attempt).map((run) => ({
+    const runs = this.manager!.list();
+    if (!runs.length) return;
+    const entries = [...runs].sort((a, b) => a.id.localeCompare(b.id)).map((run) => ({
       id: run.id, attempt: run.attempt, title: run.title, assignment: run.prompt.slice(0, 240), status: run.status,
       ...(run.mode === "implement" ? { mode: run.mode, integration: run.integration?.status ?? (run.status === "running" || run.status === "stopping" ? "pending" : "held") } : {}),
       result: run.resultAcknowledged ? "delivered" : run.status === "running" || run.status === "stopping" ? "running" : "pending delivery",
@@ -155,7 +154,7 @@ export class SubagentInbox {
     if (!this.manager!.enabled) return false;
     const active = this.manager!.list().filter((run) => run.status === "running" || run.status === "stopping");
     if (!active.length) return false;
-    if (active.length === 1 && !this.launchCheckpointIssued && onWaiting && this.manager!.enabled) {
+    if (active.length === 1 && active[0]!.attempt === 1 && !this.launchCheckpointIssued && onWaiting) {
       this.launchCheckpointIssued = true;
       this.messages.push({
         role: "user",

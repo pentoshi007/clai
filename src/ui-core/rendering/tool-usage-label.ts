@@ -31,6 +31,7 @@ const LABELS: Readonly<Record<string, string>> = {
   "subagent.wait": "Waited for agents",
   "subagent.list": "Agents",
   "subagent.stop": "Stopped agent",
+  "subagent.restart": "Restarted agent",
   "skill.load": "Loaded skill",
   "skill.list": "Skills",
   "mcp.call": "Called MCP tool",

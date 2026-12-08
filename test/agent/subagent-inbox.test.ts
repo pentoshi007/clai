@@ -214,6 +214,23 @@ describe("SubagentInbox", () => {
     expect(manager.pendingResults()).toHaveLength(1);
   });
 
+  it("joins a lone restarted child without asking for another assignment", async () => {
+    const { manager, work, messages, inbox, start } = setup();
+    const run = start();
+    await tick();
+    work[0]!.resolve("Original evidence");
+    await manager.wait(run.id);
+    manager.acknowledgeResult(run.id, 1);
+    manager.restart(run.id, { prompt: "Clarify the evidence" });
+    await tick();
+    const onWaiting = vi.fn();
+    const waiting = inbox.beforeFinal(undefined, onWaiting);
+    expect(onWaiting).toHaveBeenCalledOnce();
+    expect(messages.some((message) => message.content.startsWith("Parallel subagent checkpoint"))).toBe(false);
+    work[1]!.resolve("Follow-up evidence");
+    await expect(waiting).resolves.toBe(true);
+  });
+
   it.each(["completed", "error", "stopped"] as const)("joins %s without polling or cancelling healthy children", async (status) => {
     const { manager, work, inbox, start } = setup();
     const first = start();

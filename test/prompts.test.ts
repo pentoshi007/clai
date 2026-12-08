@@ -135,7 +135,9 @@ describe("prompt rendering", () => {
     expect(prompt).toMatch(/never the whole conversation or parent system, project, or skill boilerplate/i);
     expect(prompt).toMatch(/own standalone system prompt and tool set/i);
     expect(prompt).toMatch(/Reuse gathered evidence when relevant to avoid needless reads/i);
-    expect(prompt).toMatch(/do not assume calls are deduplicated at runtime/i);
+    expect(prompt).toMatch(/Research children stop once they have enough evidence or reach their budget/i);
+    expect(prompt).toContain("subagent.read view=tools");
+    expect(prompt).toMatch(/subagent\.restart with the current attempt[\s\S]*within the original topic/i);
   });
 
   it("agent prompt preserves explicit whole-program and phase-only boundaries", () => {

@@ -1,0 +1,121 @@
+import { streamWithProvider } from "../../llm/router.js";
+import { retireRejectedReasoningReplay } from "../../llm/routing/attempt-request.js";
+import { markStreamEmittedBytes } from "../../llm/stream-progress.js";
+import { SUBAGENT_LIMITS } from "../../store/subagents.js";
+import type { ChatMessage, CompletionRequest, CompletionResult } from "../../types.js";
+import { markSubagentRouteFailure } from "./model-chain.js";
+import { boundedOutput } from "./read-only-tools.js";
+import type { SubagentWorkerInput } from "./types.js";
+
+const RESEARCH_STOP_GRACE_MS = 2_000;
+
+export async function settleOperation<T>(signal: AbortSignal, operation: () => Promise<T>, deadline?: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  if (!deadline) {
+    try { return await operation(); } finally { signal.throwIfAborted(); }
+  }
+  let rejectExpiry!: (reason: unknown) => void;
+  const expiry = new Promise<never>((_resolve, reject) => { rejectExpiry = reject; });
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  const expire = (): void => rejectExpiry(deadline.reason);
+  const abort = (): void => { grace = setTimeout(() => rejectExpiry(signal.reason), RESEARCH_STOP_GRACE_MS); };
+  deadline.addEventListener("abort", expire, { once: true });
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    return await Promise.race([operation(), expiry]);
+  } finally {
+    clearTimeout(grace);
+    deadline.removeEventListener("abort", expire);
+    signal.removeEventListener("abort", abort);
+    signal.throwIfAborted();
+  }
+}
+
+function checkResponse(value: CompletionResult, request: CompletionRequest): void {
+  if (value.provider !== request.provider || value.model !== request.model) throw new Error("Incomplete report: provider route changed");
+  if (["error", "content_filter"].includes(value.finishReason ?? "")) throw markSubagentRouteFailure(new Error("Incomplete report: provider response failed"));
+  const attachments = JSON.stringify([value.toolCalls, value.reasoningArtifacts, value.reasoningBlock, value.responsesReplay]);
+  if (Buffer.byteLength(value.text) > SUBAGENT_LIMITS.report || Buffer.byteLength(attachments) > SUBAGENT_LIMITS.report) {
+    throw new Error("Incomplete report: response exceeds the transport safety limit");
+  }
+}
+
+export async function streamSubagentReply(
+  request: CompletionRequest & { signal: AbortSignal },
+  input: SubagentWorkerInput,
+  history: ChatMessage[],
+  reporting: boolean,
+  deadline?: AbortSignal,
+): Promise<{ value: CompletionResult; streamedBytes: number }> {
+  const { signal } = request;
+  let streamedBytes = 0;
+  let responseOpen = true;
+  const active = (): boolean => !signal.aborted && responseOpen;
+  const live = liveReply((event) => { if (active() || event.live === "drop") input.emit(event); }, reporting);
+  try {
+    const value = await settleOperation(signal, () => streamWithProvider(request, (text) => {
+      if (!active()) return;
+      streamedBytes += Buffer.byteLength(text);
+      if (streamedBytes > SUBAGENT_LIMITS.report) throw new Error("Incomplete report: response exceeds the transport safety limit");
+      live.push(text);
+    }, {
+      allowProviderFallback: false, adoptFallback: false, maxRetries: 0, retryRateLimits: false,
+      onStatus: (text) => { if (active()) input.emit({ kind: "notice", text: boundedOutput(text) }); },
+      onSuccessfulRequest: (snapshot) => {
+        if (active() && snapshot.forceReasoningReplay === false) retireRejectedReasoningReplay(history, snapshot.provider, snapshot.model);
+      },
+      ...(input.recordOperationUsage ? { onOperationUsage: input.recordOperationUsage } : {}),
+    }), deadline);
+    checkResponse(value, request);
+    return { value, streamedBytes };
+  } catch (error) {
+    live.drop();
+    throw markStreamEmittedBytes(error, streamedBytes);
+  } finally {
+    responseOpen = false;
+    live.close();
+  }
+}
+
+const LIVE_REPLY_INTERVAL_MS = 80;
+const LIVE_REPLY_PROBE_CHARS = 24;
+
+function liveReplyVisibility(text: string, checkpoint: boolean): "pending" | "visible" | "hidden" {
+  const head = text.trimStart();
+  const newline = head.indexOf("\n");
+  if (newline < 0 && head.length < LIVE_REPLY_PROBE_CHARS) return "pending";
+  const first = newline < 0 ? head : head.slice(0, newline);
+  if (/^Status:\s*partial\b/i.test(first)) return "hidden";
+  if (checkpoint && !/^Status:\s*complete\b/i.test(first)) return "hidden";
+  return "visible";
+}
+
+function liveReply(emit: SubagentWorkerInput["emit"], checkpoint: boolean) {
+  let text = "";
+  let shown = "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let open = true;
+  let visibility: ReturnType<typeof liveReplyVisibility> = "pending";
+  const show = (): void => {
+    timer = undefined;
+    if (!open || text === shown) return;
+    shown = text;
+    emit({ kind: "assistant", text, live: "delta" });
+  };
+  return {
+    push(delta: string) {
+      if (!open || !delta || visibility === "hidden") return;
+      text += delta;
+      if (visibility === "pending") visibility = liveReplyVisibility(text, checkpoint);
+      if (visibility === "visible") timer ??= setTimeout(show, shown ? LIVE_REPLY_INTERVAL_MS : 0);
+    },
+    drop() {
+      if (shown) emit({ kind: "assistant", text: "", live: "drop" });
+      shown = "";
+    },
+    close() {
+      open = false;
+      clearTimeout(timer);
+    },
+  };
+}

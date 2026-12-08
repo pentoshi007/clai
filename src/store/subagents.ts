@@ -3,6 +3,7 @@ import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openS
 import { join } from "node:path";
 import { escapeSubagentActivityText, formatSubagentActivityHeader } from "../agent/subagents/activity-framing.js";
 import { isSubagentContextLimit } from "../agent/subagents/context-limit.js";
+import { excerpt, TOOL_ACTIVITY_CHARS, TOOL_ACTIVITY_LIMIT } from "../agent/subagents/diagnostics.js";
 import type { SubagentEvent, SubagentIntegration, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
 import { redactSecrets } from "../llm/provider.js";
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
@@ -87,34 +88,50 @@ function sanitizeIntegration(integration: SubagentIntegration | undefined): Suba
   });
 }
 
+function cleanReport(report?: string): string | undefined {
+  if (report === undefined) return undefined;
+  const clean = sanitizeSubagentText(report);
+  if (Buffer.byteLength(clean) > SUBAGENT_LIMITS.report) throw new Error("Subagent report exceeds the storage safety limit");
+  return clean;
+}
+
+function cleanSummary(run: SubagentRun, report?: string): SubagentRun["lastKnownSummary"] {
+  const summary = run.lastKnownSummary;
+  if (summary) return Object.freeze({ attempt: summary.attempt, status: summary.status, report: cleanReport(summary.report)! });
+  if (report && (run.status === "completed" || run.status === "partial")) return Object.freeze({ attempt: run.attempt, status: run.status, report });
+  return undefined;
+}
+
+function cleanOptional(text: string | undefined, maximum: number): string | undefined {
+  return text === undefined ? undefined : sanitizeSubagentText(text).slice(0, maximum);
+}
+
+function cleanToolActivity(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return Object.freeze(value.slice(-TOOL_ACTIVITY_LIMIT).filter((text): text is string => typeof text === "string")
+    .map((text) => excerpt(sanitizeSubagentText(text), TOOL_ACTIVITY_CHARS)));
+}
+
 export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
   const clean = (value: string, maximum: number): string => sanitizeSubagentText(value).slice(0, maximum);
-  const report = run.report === undefined ? undefined : sanitizeSubagentText(run.report);
-  if (report !== undefined && Buffer.byteLength(report) > SUBAGENT_LIMITS.report) throw new Error("Subagent report exceeds the storage safety limit");
-  const previousSummary = run.lastKnownSummary ?? (report && (run.status === "completed" || run.status === "partial")
-    ? { attempt: run.attempt, status: run.status, report } : undefined);
-  const lastKnownSummary = previousSummary && Object.freeze({
-    attempt: previousSummary.attempt, status: previousSummary.status, report: sanitizeSubagentText(previousSummary.report),
-  });
-  if (lastKnownSummary && Buffer.byteLength(lastKnownSummary.report) > SUBAGENT_LIMITS.report) throw new Error("Subagent summary exceeds the storage safety limit");
+  const report = cleanReport(run.report);
+  const lastKnownSummary = cleanSummary(run, report);
+  const toolActivity = cleanToolActivity(run.toolActivity);
   const base = {
     id: run.id, parentSessionId: run.parentSessionId, attempt: run.attempt,
     status: run.status, createdAt: run.createdAt, startedAt: run.startedAt, updatedAt: run.updatedAt,
     recovery: run.recovery,
     title: clean(run.title, SUBAGENT_LIMITS.title),
     prompt: clean(run.prompt, SUBAGENT_LIMITS.prompt),
-    context: run.context === undefined ? undefined : clean(run.context, SUBAGENT_LIMITS.context),
-    followup: run.followup === undefined ? undefined : Object.freeze({
-      prompt: run.followup.prompt === undefined ? undefined : clean(run.followup.prompt, SUBAGENT_LIMITS.prompt),
-      context: run.followup.context === undefined ? undefined : clean(run.followup.context, SUBAGENT_LIMITS.context),
+    context: cleanOptional(run.context, SUBAGENT_LIMITS.context),
+    followup: run.followup && Object.freeze({
+      prompt: cleanOptional(run.followup.prompt, SUBAGENT_LIMITS.prompt), context: cleanOptional(run.followup.context, SUBAGENT_LIMITS.context),
     }),
     cwd: clean(run.cwd, 4096),
     provider: clean(run.provider, 128) as SubagentRun["provider"],
     model: clean(run.model, 256),
-    activeProvider: run.activeProvider === undefined
-      ? undefined
-      : clean(run.activeProvider, 128) as SubagentRun["activeProvider"],
-    activeModel: run.activeModel === undefined ? undefined : clean(run.activeModel, 256),
+    activeProvider: cleanOptional(run.activeProvider, 128) as SubagentRun["activeProvider"],
+    activeModel: cleanOptional(run.activeModel, 256),
     ...(isSubagentContextLimit(run.contextLimitTokens) ? { contextLimitTokens: run.contextLimitTokens } : {}),
     ...(validTokenCount(run.contextTokens) ? { contextTokens: run.contextTokens } : {}),
     report,
@@ -126,15 +143,20 @@ export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
     ...(run.workspace ? { workspace: sanitizeWorkspace(run.workspace) } : {}),
     ...(run.integration ? { integration: sanitizeIntegration(run.integration) } : {}),
   };
-  let remaining = SUBAGENT_LIMITS.chars - [base.title, base.prompt, base.context, base.followup?.prompt, base.followup?.context, base.cwd, base.provider, base.model, base.error, base.id, base.parentSessionId].reduce<number>((sum, value) => sum + (value?.length ?? 0), 0);
-  const events: SubagentEvent[] = [];
-  for (const event of run.events.slice(-SUBAGENT_LIMITS.events).reverse()) {
+  const metadata = [base.title, base.prompt, base.context, base.followup?.prompt, base.followup?.context, base.cwd, base.provider, base.model, base.error, base.id, base.parentSessionId];
+  const budget = SUBAGENT_LIMITS.chars - metadata.reduce((sum, value) => sum + (value?.length ?? 0), 0);
+  return Object.freeze({ ...base, events: cleanEvents(run.events, budget), ...(toolActivity ? { toolActivity } : {}) });
+}
+
+function cleanEvents(events: readonly SubagentEvent[], remaining: number): readonly SubagentEvent[] {
+  const retained: SubagentEvent[] = [];
+  for (const { sequence, kind, timestamp, text } of events.slice(-SUBAGENT_LIMITS.events).reverse()) {
     if (remaining <= 0) break;
-    const text = clean(event.text, remaining);
-    remaining -= text.length;
-    events.unshift(Object.freeze({ sequence: event.sequence, kind: event.kind, timestamp: event.timestamp, text }));
+    const clean = sanitizeSubagentText(text).slice(0, remaining);
+    remaining -= clean.length;
+    retained.push(Object.freeze({ sequence, kind, timestamp, text: clean }));
   }
-  return Object.freeze({ ...base, events: Object.freeze(events) });
+  return Object.freeze(retained.reverse());
 }
 
 function validTokenCount(value: unknown): value is number {
@@ -187,22 +209,7 @@ function validRun(value: unknown, parentSessionId: string): value is SubagentRun
 
 export function restoreSubagentRun(value: unknown, parentSessionId: string): SubagentRun | undefined {
   if (!validRun(value, parentSessionId)) return undefined;
-  const run: SubagentRun = {
-    id: value.id, parentSessionId, title: value.title, prompt: value.prompt, context: value.context, followup: value.followup,
-    cwd: value.cwd, provider: value.provider, model: value.model,
-    activeProvider: value.activeProvider, activeModel: value.activeModel, attempt: value.attempt,
-    ...(value.contextLimitTokens === undefined ? {} : { contextLimitTokens: value.contextLimitTokens }),
-    ...(value.contextTokens === undefined ? {} : { contextTokens: value.contextTokens }),
-    status: value.status, createdAt: value.createdAt, startedAt: value.startedAt, updatedAt: value.updatedAt,
-    events: value.events.map(({ sequence, kind, text, timestamp }) => ({ sequence, kind, text, timestamp })),
-    report: value.report, error: value.error, lastKnownSummary: value.lastKnownSummary,
-    resultAcknowledged: value.resultAcknowledged,
-    deliveredReportChars: value.deliveredReportChars,
-    recovery: value.events.length || value.report || value.lastKnownSummary ? "history" : "fresh",
-    ...(value.mode === "implement" ? { mode: "implement" as const, scope: value.scope } : {}),
-    ...(value.workspace ? { workspace: value.workspace } : {}),
-    ...(value.integration ? { integration: value.integration } : {}),
-  };
+  const run: SubagentRun = { ...value, recovery: value.events.length || value.report || value.lastKnownSummary ? "history" : "fresh" };
   if (run.status !== "running" && run.status !== "stopping") return sanitizeSubagentRun(run);
   return sanitizeSubagentRun({
     ...run, status: "stopped", report: undefined, resultAcknowledged: false, deliveredReportChars: 0, error: "Interrupted before completion; restart explicitly.",

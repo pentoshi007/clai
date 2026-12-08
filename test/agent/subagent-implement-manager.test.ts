@@ -105,6 +105,48 @@ describe("implementation subagents in the manager", () => {
     expect(manager.start(implement("again", "src/auth/session.ts")).status).toBe("running");
   });
 
+  it("prevents a restart or competing action during manual integration", async () => {
+    const { manager, work, ops } = harness();
+    const run = manager.start(implement("auth", "src/auth"));
+    await settle();
+    work[0]!.reject(new Error("provider failed"));
+    await manager.wait(run.id);
+    let finish!: (value: SubagentIntegration) => void;
+    ops.integrate.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const applying = manager.integrate(run.id, "apply");
+    await settle();
+    expect(() => manager.restart(run.id)).toThrow(/integration to settle/);
+    await expect(manager.integrate(run.id, "discard")).rejects.toThrow(/integration to settle/);
+    finish({ status: "applied", files: [] });
+    expect((await applying).integration?.status).toBe("applied");
+    expect(manager.restart(run.id)).toMatchObject({ status: "running", recovery: "history" });
+    await settle();
+    expect(ops.prepare).toHaveBeenCalledTimes(2);
+    expect(work[1]!.input.checkpoint).toBeUndefined();
+  });
+
+  it("holds an implementation result if stopped while automatic integration is queued", async () => {
+    const { manager, work, ops } = harness();
+    const blocker = manager.start(implement("auth", "src/auth"));
+    const queued = manager.start(implement("db", "src/db"));
+    await settle();
+    let finish!: (value: SubagentIntegration) => void;
+    ops.integrate.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    work[0]!.resolve(REPORT);
+    await settle();
+    manager.stop(blocker.id);
+    expect(manager.get(blocker.id)?.status).toBe("running");
+    work[1]!.resolve(REPORT);
+    await settle();
+    manager.stop(queued.id);
+    expect(manager.get(queued.id)?.status).toBe("stopping");
+    finish({ status: "applied", files: [] });
+    expect(await manager.wait(blocker.id)).toMatchObject({ status: "completed" });
+    expect(await manager.wait(queued.id)).toMatchObject({ status: "stopped", integration: { status: "held" } });
+    expect(ops.integrate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ hold: true }));
+    expect(() => manager.restart(queued.id, undefined, { fresh: true })).toThrow(/retained worktree/);
+  });
+
   it("keeps conflicting changes for review and discards them on request", async () => {
     const { manager, work, ops } = harness({ status: "conflict", files: [{ path: "src/auth/login.ts", change: "modified" }], conflicts: ["src/auth/login.ts"] });
     const run = manager.start(implement("auth", "src/auth"));
