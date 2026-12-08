@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -101,6 +101,28 @@ describe.skipIf(!hasGit)("subagent git workspaces", () => {
     expect(readFileSync(join(repo, "d.txt"), "utf8")).toBe("added by child\n");
     expect(existsSync(join(repo, "c.txt"))).toBe(false);
     expect(existsSync(join(repo, "node_modules", "dep", "index.js"))).toBe(true);
+  });
+
+  it("captures a same-size edit whose Git stat matches the original index", async () => {
+    const workspace = await prepare("racy-1");
+    const path = join(workspace.checkout, "a.txt");
+    const timestamp = new Date("2021-02-03T04:05:06Z");
+    const index = git(workspace.checkout, "rev-parse", "--path-format=absolute", "--git-path", "index");
+    const mainIndex = join(repo, ".git", "index");
+    git(repo, "config", "core.checkStat", "minimal");
+    git(repo, "config", "core.trustctime", "false");
+    utimesSync(path, timestamp, timestamp);
+    git(workspace.checkout, "update-index", "--refresh");
+    utimesSync(index, timestamp, timestamp);
+    const originalIndex = readFileSync(index);
+    const originalMainIndex = readFileSync(mainIndex);
+    writeFileSync(path, "ONE\ntwo\nthree\nfour\nfive\n");
+    utimesSync(path, timestamp, timestamp);
+    const result = await integrateSubagentWorkspace(workspace, { label: "subagent:racy" });
+    expect(result).toMatchObject({ status: "applied", files: [{ path: "a.txt", change: "modified" }] });
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("ONE\ntwo\nthree\nfour\nfive\n");
+    expect(readFileSync(index)).toEqual(originalIndex);
+    expect(readFileSync(mainIndex)).toEqual(originalMainIndex);
   });
 
   it("holds conflicting edits without touching the main tree, then writes markers on forced apply", async () => {

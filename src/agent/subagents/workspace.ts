@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { getDataDir } from "../../store/paths.js";
@@ -91,7 +91,11 @@ async function snapshotTree(top: string, excludes: readonly string[], signal?: A
   const index = join(scratch, randomUUID());
   try {
     const seed = await indexPath(top, signal);
-    if (await exists(seed)) await copyFile(seed, index);
+    if (await exists(seed)) {
+      const seedTimeSeconds = Number((await stat(seed, { bigint: true })).mtimeNs / 1_000_000_000n);
+      await copyFile(seed, index);
+      await utimes(index, seedTimeSeconds, seedTimeSeconds);
+    }
     const env = { GIT_INDEX_FILE: index };
     await git(["add", "-A", "--", ".", ...excludes.map((path) => `:(exclude,literal)${path}`)], { cwd: top, env, signal });
     return await git(["write-tree"], { cwd: top, env, signal });
