@@ -3,8 +3,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { relative, sep } from "node:path";
 import { isValidSubagentParentId, restoreSubagentRun, sanitizeSubagentRun, sanitizeSubagentText, SUBAGENT_LIMITS } from "../../store/subagents.js";
 import { subagentReportStatus } from "./report.js";
+import { acknowledgedDelivery, PAUSE_DECISION } from "./research-handoff.js";
+import { settlementNotice, workerSettlement } from "./settlement.js";
 import { resolveSubagentModelChain, subagentModelChainBlocked } from "./model-chain.js";
-import type { SubagentAssignment, SubagentCheckpoint, SubagentEvent, SubagentFollowup, SubagentIntegration, SubagentRun, SubagentSibling, SubagentStore, SubagentToolAuthorizer, SubagentWorker, SubagentWorkspace } from "./types.js";
+import type { ResearchPause, SubagentAssignment, SubagentCheckpoint, SubagentEvent, SubagentFollowup, SubagentIntegration, SubagentRun, SubagentSibling, SubagentStore, SubagentToolAuthorizer, SubagentWorker, SubagentWorkspace } from "./types.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import { scopeContains, scopesOverlap, scopeWithin } from "./scope.js";
 import { isSubagentContextLimit } from "./context-limit.js";
@@ -128,7 +130,11 @@ export class SubagentManager {
     if (this.disposed) throw new Error("Subagent manager is disposed");
     if (this.active === enabled) return;
     this.active = enabled;
-    if (!enabled) for (const child of this.children.values()) this.stop(child.run.id);
+    if (!enabled) {
+      for (const child of this.children.values()) {
+        if (child.controller) this.stop(child.run.id);
+      }
+    }
     this.notify(true);
   }
 
@@ -260,13 +266,9 @@ export class SubagentManager {
     const key = `${id}:${attempt}`;
     const previous = this.settledAttempts.get(key);
     if (!previous || !terminal(previous.status)) return;
-    const reportLength = (previous.report ?? previous.lastKnownSummary?.report ?? "").length;
-    const delivered = previous.deliveredReportChars ?? (previous.resultAcknowledged ? reportLength : 0);
-    if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset > delivered ||
-        !Number.isSafeInteger(length) || length! < 0 || offset + length! > reportLength)) return;
-    const deliveredReportChars = offset === undefined ? reportLength : Math.max(delivered, offset + length!);
-    if (deliveredReportChars === delivered && previous.resultAcknowledged === (deliveredReportChars >= reportLength)) return;
-    const run = this.snapshot({ ...previous, deliveredReportChars, resultAcknowledged: deliveredReportChars >= reportLength });
+    const receipt = acknowledgedDelivery(previous, offset, length);
+    if (!receipt) return;
+    const run = this.snapshot({ ...previous, ...receipt });
     this.settledAttempts.set(key, run);
     if (run.resultAcknowledged) this.results.delete(key);
     else this.results.set(key, run);
@@ -283,6 +285,7 @@ export class SubagentManager {
     const key = `${id}:${attempt}`;
     const previous = this.settledAttempts.get(key);
     if (!previous) return;
+    if (previous.pause && (previous.status !== "paused" || this.children.get(id)?.run.attempt !== attempt)) return;
     const run = this.snapshot({ ...previous, resultAcknowledged: false, deliveredReportChars: 0 });
     this.settledAttempts.set(key, run);
     this.results.set(key, run);
@@ -312,6 +315,14 @@ export class SubagentManager {
 
   stop(id: string, attempt?: number): void {
     const child = this.child(id, attempt);
+    if (child.run.status === "paused") {
+      const key = `${id}:${child.run.attempt}`;
+      child.run = this.snapshot({ ...child.run, status: "stopped", updatedAt: Date.now(), resultAcknowledged: true, deliveredReportChars: 0, error: "Stopped by parent" });
+      this.settledAttempts.set(key, child.run);
+      this.results.delete(key);
+      this.changed(child, true);
+      return;
+    }
     if (!child.controller || child.run.status !== "running" || child.integrating) return;
     child.run = { ...child.run, status: "stopping", updatedAt: Date.now(), report: undefined, error: "Stopped by parent" };
     child.controller.abort(new Error("Stopped by parent"));
@@ -323,24 +334,35 @@ export class SubagentManager {
     const child = this.child(id, options.attempt);
     if (child.controller || child.integrating) throw new Error("Wait for the previous attempt and any integration to settle before restarting");
     const followup = this.followup(value);
+    if (child.run.status === "paused" && !followup?.prompt) throw new Error(PAUSE_DECISION);
     if (options.fresh && followup) throw new Error("A fresh restart cannot include a follow-up.");
     this.assertUnique(child.assignment);
     this.assertCapacity(1);
     this.assertScopeAvailable(child.assignment, id);
     this.assertLaunchModels();
-    const previous = this.snapshot(child.run);
-    const workspace = this.restartWorkspace(previous, Boolean(options.fresh));
-    this.settledAttempts.set(`${previous.id}:${previous.attempt}`, previous);
+    const workspace = this.restartWorkspace(child.run, Boolean(options.fresh));
+    return this.startNextAttempt(child, workspace, Boolean(options.fresh), followup);
+  }
+
+  private archiveAttempt(run: SubagentRun): SubagentRun {
+    const key = `${run.id}:${run.attempt}`;
+    const previous = this.snapshot(run.status === "paused" ? { ...run, resultAcknowledged: true, deliveredReportChars: 0 } : run);
     this.store?.saveAttempt?.(previous);
-    if (options.fresh || followup || child.checkpoint?.finished || workspace !== previous.workspace) child.checkpoint = undefined;
+    this.settledAttempts.set(key, previous);
+    if (run.status === "paused") this.results.delete(key);
+    return previous;
+  }
+
+  private startNextAttempt(child: Child, workspace: SubagentWorkspace | undefined, fresh: boolean, followup?: SubagentFollowup): SubagentRun {
+    const previous = this.archiveAttempt(child.run);
+    if (fresh || (previous.status !== "paused" && followup) || child.checkpoint?.finished || workspace !== previous.workspace) child.checkpoint = undefined;
     child.touched = undefined;
     const now = Date.now();
-    const events = options.fresh ? [] : this.restartEvents(previous, now, followup);
-    const recovery = child.checkpoint ? "exact" : events.length ? "history" : "fresh";
-    child.run = { ...previous, ...child.assignment, attempt: previous.attempt + 1, status: "running", recovery, workspace,
-      followup: options.fresh ? undefined : this.nextFollowup(previous, followup),
-      lastKnownSummary: options.fresh ? undefined : previous.lastKnownSummary,
-      startedAt: now, updatedAt: now, events, toolActivity: [], report: undefined, integration: undefined, error: undefined,
+    const history = fresh ? { events: [], followup: undefined, lastKnownSummary: undefined }
+      : { events: this.restartEvents(previous, now, followup), followup: this.nextFollowup(previous, followup), lastKnownSummary: previous.lastKnownSummary };
+    const recovery = child.checkpoint ? "exact" : history.events.length ? "history" : "fresh";
+    child.run = { ...previous, ...child.assignment, ...history, attempt: previous.attempt + 1, status: "running", recovery, workspace, pause: undefined,
+      startedAt: now, updatedAt: now, toolActivity: [], report: undefined, integration: undefined, error: undefined,
       resultAcknowledged: false, deliveredReportChars: 0, contextTokens: undefined, activeProvider: undefined, activeModel: undefined };
     this.launch(child, followup);
     return this.snapshot(child.run);
@@ -459,7 +481,7 @@ export class SubagentManager {
         checkpoint: child.checkpoint ? structuredClone(child.checkpoint) : undefined,
       }));
     }).then(
-      async (report) => this.settle(child, controller, report, undefined, implement ? await this.finishWorkspace(child, controller, report) : undefined),
+      async (outcome) => this.settle(child, controller, outcome, undefined, implement ? await this.finishWorkspace(child, controller, outcome) : undefined),
       async (error: unknown) => this.settle(child, controller, undefined, error, implement ? await this.finishWorkspace(child, controller) : undefined),
     );
   }
@@ -496,7 +518,7 @@ export class SubagentManager {
     return workspace;
   }
 
-  private async finishWorkspace(child: Child, controller: AbortController, report?: string): Promise<SubagentIntegration | undefined> {
+  private async finishWorkspace(child: Child, controller: AbortController, report?: string | ResearchPause): Promise<SubagentIntegration | undefined> {
     const workspace = child.run.workspace;
     if (!workspace) return undefined;
     if (workspace.isolation === "shared") {
@@ -561,28 +583,16 @@ export class SubagentManager {
     return result;
   }
 
-  private settle(child: Child, controller: AbortController, report?: string, error?: unknown, integration?: SubagentIntegration): void {
+  private settle(child: Child, controller: AbortController, outcome?: string | ResearchPause, error?: unknown, integration?: SubagentIntegration): void {
     inFlight.delete(controller);
     if (child.controller !== controller) return;
     child.controller = undefined;
     child.integrating = false;
     if (this.children.get(child.run.id) !== child) return;
     this.settleLive(child);
-    const stopped = controller.signal.aborted;
-    const failed = !stopped && (error !== undefined || typeof report !== "string" || !report.trim());
-    const status = typeof report === "string" ? subagentReportStatus(report, modeOf(child.run)) : undefined;
-    const oversized = typeof report === "string" && Buffer.byteLength(report) > SUBAGENT_LIMITS.report;
-    const invalidReport = !failed && typeof report === "string" && /^Status:/i.test(report.trimStart()) && !status;
     try {
-      child.run = this.snapshot({
-        ...child.run, ...(integration ? { integration } : {}), updatedAt: Date.now(), status: stopped ? "stopped" : failed || invalidReport || oversized ? "error" : status ?? "completed",
-        report: stopped || failed || invalidReport || oversized ? undefined : report,
-        lastKnownSummary: stopped || failed || invalidReport || oversized ? child.run.lastKnownSummary
-          : { attempt: child.run.attempt, status: status ?? "completed", report: report! },
-        resultAcknowledged: false,
-        deliveredReportChars: 0,
-        error: stopped ? "Stopped by parent" : oversized ? "Worker report exceeds the storage safety limit" : invalidReport ? "Worker returned an invalid report" : failed ? sanitizeSubagentText(error instanceof Error ? error.message : error === undefined ? "Worker returned no report" : String(error)).slice(0, 4096) : undefined,
-      });
+      const settled = controller.signal.aborted ? { status: "stopped" as const, error: "Stopped by parent" } : workerSettlement(child.run, outcome, error);
+      child.run = this.snapshot({ ...child.run, ...settled, integration, updatedAt: Date.now(), resultAcknowledged: false, deliveredReportChars: 0 });
     } catch (failure) {
       child.run = this.snapshot({
         ...child.run, updatedAt: Date.now(), status: "error", report: undefined,
@@ -590,8 +600,7 @@ export class SubagentManager {
       });
     }
     if (!this.disposed) {
-      child.activity.push({ sequence: (child.run.events.at(-1)?.sequence ?? 0) + 1, kind: "notice", timestamp: Date.now(),
-        text: `${child.run.status} · attempt ${child.run.attempt}${child.run.error ? `\n${child.run.error}` : ""}${child.run.report ? `\n\n## Report\n${child.run.report}` : ""}` });
+      child.activity.push({ sequence: (child.run.events.at(-1)?.sequence ?? 0) + 1, kind: "notice", timestamp: Date.now(), text: settlementNotice(child.run) });
       this.settledAttempts.set(`${child.run.id}:${child.run.attempt}`, this.snapshot(child.run));
       this.results.set(`${child.run.id}:${child.run.attempt}`, this.snapshot(child.run));
       this.changed(child, true);
@@ -734,7 +743,7 @@ export class SubagentManager {
     if (this.disposed) return;
     this.active = false;
     for (const child of this.children.values()) {
-      this.stop(child.run.id);
+      if (child.controller) this.stop(child.run.id);
       this.settleLive(child);
       this.flush(child);
     }

@@ -3,6 +3,7 @@ import type { SessionPlan } from "../../../store/plan.js";
 import { foregroundRemaining } from "../../../store/plan.js";
 import { markDegradedToolModel } from "../../../llm/tool-protocol.js";
 import { TURN_END_CHECK_MESSAGE } from "../turn-completion.js";
+import { MODEL_ONLY_REPAIR_LIMIT } from "../turn-counters.js";
 
 export interface ModelOnlyRoundPorts {
   readonly messages: ChatMessage[];
@@ -66,22 +67,12 @@ const unreadResponderNudge = (unread: readonly string[]): string =>
   `You have ${unread.length} delivered Responder result(s) that remain unread: ${unread.join(", ")}. ` +
   "If analysis is incomplete, call only the bounded evidence tool needed now. If each result has been analyzed and is satisfactory, you MUST call job.read with its jobId or exact notificationId before giving a final response. job.read does not require an active plan; do not create or update a plan merely to acknowledge a result.";
 
-export const handleModelOnlyRound = (
+const repairActionableRound = (
   ports: ModelOnlyRoundPorts,
   input: ModelOnlyRoundInput,
-): ModelOnlyRoundDecision => {
-  const unread = ports.unreadResponderIds();
-  const hasUnread = unread.length > 0;
-  if (!hasUnread && (input.turnEndDeclared || input.turnEndChecked)) {
-    return { kind: "proceed" };
-  }
-  const actionable = input.wantsAction || hasUnread;
-
-  if (
-    actionable &&
-    ports.toolsAttached &&
-    input.consecutiveModelOnlyRounds === 2
-  ) {
+  hasUnread: boolean,
+): ModelOnlyRoundDecision | undefined => {
+  if (ports.toolsAttached && input.consecutiveModelOnlyRounds === 2) {
     markDegradedToolModel(ports.provider, ports.model);
     ports.commitAssistantRetry(input.assistantVisible);
     ports.notify(
@@ -91,17 +82,23 @@ export const handleModelOnlyRound = (
     ports.messages.push(ports.recoveryUserMessage(NATIVE_FALLBACK_NUDGE));
     return { kind: "continue-round" };
   }
+  if (input.consecutiveModelOnlyRounds < MODEL_ONLY_REPAIR_LIMIT) return;
+  ports.commitAssistantRetry(input.assistantVisible);
+  ports.writeAssistantMessage(STALLED_MESSAGE);
+  return { kind: "stop", answer: STALLED_MESSAGE, remainingCriteria: stallRemainingCriteria(input.plan, hasUnread),
+    reason: "The model returned six consecutive responses without executing a tool." };
+};
 
-  if (actionable && input.consecutiveModelOnlyRounds >= 6) {
-    ports.commitAssistantRetry(input.assistantVisible);
-    ports.writeAssistantMessage(STALLED_MESSAGE);
-    return {
-      kind: "stop",
-      answer: STALLED_MESSAGE,
-      remainingCriteria: stallRemainingCriteria(input.plan, hasUnread),
-      reason:
-        "The model returned six consecutive responses without executing a tool.",
-    };
+export const handleModelOnlyRound = (
+  ports: ModelOnlyRoundPorts,
+  input: ModelOnlyRoundInput,
+): ModelOnlyRoundDecision => {
+  const unread = ports.unreadResponderIds();
+  const hasUnread = unread.length > 0;
+  if (!hasUnread && (input.turnEndDeclared || input.turnEndChecked)) return { kind: "proceed" };
+  if (input.wantsAction || hasUnread) {
+    const repair = repairActionableRound(ports, input, hasUnread);
+    if (repair) return repair;
   }
 
   if (hasUnread) {

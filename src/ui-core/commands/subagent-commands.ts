@@ -19,6 +19,7 @@ export const SUBAGENT_STATUS_ICON: Record<string, { icon: string; tone: PickerOp
   stopping: { icon: "⊗", tone: "warn" },
   completed: { icon: "✓", tone: "success" },
   partial: { icon: "◐", tone: "warn" },
+  paused: { icon: "Ⅱ", tone: "warn" },
   stopped: { icon: "■", tone: "muted" },
   error: { icon: "✗", tone: "error" },
 };

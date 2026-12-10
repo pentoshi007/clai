@@ -2,6 +2,7 @@ import type { ChatMessage } from "../../types.js";
 import type { OutcomeEnvelope } from "../outcomes.js";
 import type { SessionPlan } from "../../store/plan.js";
 import type { SubagentRun } from "../subagents/types.js";
+import { deliveryEvidence, pauseDescription } from "../subagents/research-handoff.js";
 import {
   buildDurableEnvelope,
   isDurableEnvelopeContent,
@@ -116,7 +117,8 @@ const findingsDigest = (report: string | undefined): string | undefined => {
 
 const subagentResult = (run: SubagentRun): EnvelopeSubagentState["result"] => {
   if (run.status === "running" || run.status === "stopping") return "running";
-  if (!run.report && !run.lastKnownSummary?.report) return "none";
+  if (run.status === "paused") return "decision";
+  if (!deliveryEvidence(run)) return "none";
   return run.resultAcknowledged ? "read" : "unread";
 };
 
@@ -132,8 +134,11 @@ const subagentChanges = (run: SubagentRun): string | undefined => {
 
 const envelopeSubagent = (run: SubagentRun): EnvelopeSubagentState => {
   const result = subagentResult(run);
-  const digest =
-    result === "read" ? findingsDigest(run.report ?? run.lastKnownSummary?.report) : undefined;
+  let digest = result === "read" ? findingsDigest(deliveryEvidence(run)) : undefined;
+  if (result === "decision" && run.pause) {
+    const calls = run.pause.recentCalls.map((call) => call.replace(/\s+/g, " ").slice(0, 46));
+    digest = `${pauseDescription(run.pause)}. Stop or restart action=followup with the remaining question. Last calls: ${JSON.stringify(calls)}`;
+  }
   return {
     id: run.id,
     title: run.title,

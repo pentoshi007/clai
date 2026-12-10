@@ -3,6 +3,8 @@ import {
   type TurnCompletionState,
 } from "./turn-completion.js";
 
+export const MODEL_ONLY_REPAIR_LIMIT = 6;
+
 export interface TurnCounters {
   productiveSteps: number;
   consecutiveModelOnlyRounds: number;

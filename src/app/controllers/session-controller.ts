@@ -895,7 +895,10 @@ export class SessionController implements Disposable {
   }
 
   restartSubagent(id: string): void {
-    this.subagentsValue.restart(id);
+    const run = this.subagentsValue.get(id);
+    if (run?.status === "paused") {
+      this.subagentsValue.restart(id, { prompt: "Use retained evidence; resolve only the missing part of the original question, then report immediately." }, { attempt: run.attempt });
+    } else this.subagentsValue.restart(id);
     this.subagentDelivery.activate();
   }
 

@@ -52,7 +52,7 @@ export function subagentRunTags(run: SubagentRun): readonly string[] {
 }
 
 export function subagentsBarVisible(runs: readonly SubagentRun[]): boolean {
-  return runs.some((run) => isLiveSubagentRun(run) || !run.resultAcknowledged || subagentAwaitsIntegration(run));
+  return runs.some((run) => run.status === "paused" || isLiveSubagentRun(run) || !run.resultAcknowledged || subagentAwaitsIntegration(run));
 }
 
 export function orderSubagentRuns(runs: readonly SubagentRun[]): readonly SubagentRun[] {

@@ -75,6 +75,20 @@ describe("SessionSubagents", () => {
     expect(runTurn).toHaveBeenCalledOnce();
   });
 
+  it("wakes an idle parent once for a decision without resuming paused research", async () => {
+    const worker = vi.fn(async () => ({ status: "paused" as const, reason: "time" as const, elapsedMs: 360_000, toolCalls: 7, recentCalls: [] }));
+    const { start, manager, delivery, runTurn } = setup(new SubagentManager("parent", { worker }));
+    const { id } = start();
+    await manager.wait(id);
+    await tick();
+    expect(runTurn).toHaveBeenCalledOnce();
+    delivery.scheduleWake();
+    await tick();
+    expect(runTurn).toHaveBeenCalledOnce();
+    expect(worker).toHaveBeenCalledOnce();
+    expect(manager.get(id)).toMatchObject({ status: "paused", resultAcknowledged: true });
+  });
+
   it("defers delivery while a foreground turn or compaction is unsettled", async () => {
     const { start, state, delivery, runTurn } = setup();
     state.busy = true;

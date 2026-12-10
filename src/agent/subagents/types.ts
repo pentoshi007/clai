@@ -3,7 +3,15 @@ import type { RiskDecision } from "../../safety/classifier.js";
 import type { SubagentModelRoute } from "./model-chain.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 
-export type SubagentStatus = "running" | "stopping" | "completed" | "partial" | "stopped" | "error";
+export type SubagentStatus = "running" | "stopping" | "paused" | "completed" | "partial" | "stopped" | "error";
+
+export interface ResearchPause {
+  readonly status: "paused";
+  readonly reason: "time" | "duplicate_reads" | "invalid_replies";
+  readonly elapsedMs: number;
+  readonly toolCalls: number;
+  readonly recentCalls: readonly string[];
+}
 
 export interface SubagentEvent {
   readonly sequence: number;
@@ -69,6 +77,7 @@ export interface SubagentRun extends SubagentAssignment {
   readonly updatedAt: number;
   readonly events: readonly SubagentEvent[];
   readonly toolActivity?: readonly string[] | undefined;
+  readonly pause?: ResearchPause | undefined;
   readonly report?: string | undefined;
   readonly lastKnownSummary?: SubagentSummary | undefined;
   readonly resultAcknowledged?: boolean | undefined;
@@ -94,10 +103,11 @@ export interface SubagentFollowup {
 export interface SubagentCheckpoint {
   readonly messages: readonly ChatMessage[];
   readonly nativeTools?: boolean | undefined;
+  readonly route?: SubagentModelRoute | undefined;
   readonly reportReason?: string | undefined;
   readonly finished?: boolean | undefined;
   readonly repeatedEvidence?: readonly [string, number][] | undefined;
-  readonly research?: { readonly readCalls: readonly string[]; readonly evidence: readonly string[] } | undefined;
+  readonly research?: { readonly reads: readonly [string, string][]; readonly hits: readonly string[] } | undefined;
   readonly pendingFollowup?: SubagentFollowup | undefined;
   readonly pending?: {
     readonly calls: readonly ToolCall[];
@@ -138,7 +148,7 @@ export interface SubagentSibling {
   readonly scope: readonly string[];
 }
 
-export type SubagentWorker = (input: SubagentWorkerInput) => Promise<string>;
+export type SubagentWorker = (input: SubagentWorkerInput) => Promise<string | ResearchPause>;
 
 export interface SubagentStore {
   load(parentSessionId: string): readonly SubagentRun[];

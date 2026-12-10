@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { escapeSubagentActivityText, formatSubagentActivityHeader } from "../agent/subagents/activity-framing.js";
 import { isSubagentContextLimit } from "../agent/subagents/context-limit.js";
 import { excerpt, TOOL_ACTIVITY_CHARS, TOOL_ACTIVITY_LIMIT } from "../agent/subagents/diagnostics.js";
-import type { SubagentEvent, SubagentIntegration, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
+import { deliveryEvidence } from "../agent/subagents/research-handoff.js";
+import type { ResearchPause, SubagentEvent, SubagentIntegration, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
 import { redactSecrets } from "../llm/provider.js";
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
 import { getHistoryDir } from "./paths.js";
@@ -112,15 +113,24 @@ function cleanToolActivity(value: unknown): readonly string[] | undefined {
     .map((text) => excerpt(sanitizeSubagentText(text), TOOL_ACTIVITY_CHARS)));
 }
 
-export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
-  const clean = (value: string, maximum: number): string => sanitizeSubagentText(value).slice(0, maximum);
+function cleanDelivery(run: SubagentRun) {
   const report = cleanReport(run.report);
   const lastKnownSummary = cleanSummary(run, report);
+  const { pause, deliveredReportChars } = run;
+  const available = deliveryEvidence({ pause, report, lastKnownSummary })?.length ?? 0;
+  return { report, lastKnownSummary, resultAcknowledged: run.resultAcknowledged,
+    deliveredReportChars: deliveredReportChars === undefined ? undefined : Math.min(deliveredReportChars, available),
+    ...(pause ? { pause: Object.freeze({ ...pause, recentCalls: Object.freeze(pause.recentCalls.slice(-2).map((call) => sanitizeSubagentText(call).slice(0, 160))) }) } : {}) };
+}
+
+export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
+  const clean = (value: string, maximum: number): string => sanitizeSubagentText(value).slice(0, maximum);
   const toolActivity = cleanToolActivity(run.toolActivity);
   const base = {
     id: run.id, parentSessionId: run.parentSessionId, attempt: run.attempt,
     status: run.status, createdAt: run.createdAt, startedAt: run.startedAt, updatedAt: run.updatedAt,
     recovery: run.recovery,
+    ...cleanDelivery(run),
     title: clean(run.title, SUBAGENT_LIMITS.title),
     prompt: clean(run.prompt, SUBAGENT_LIMITS.prompt),
     context: cleanOptional(run.context, SUBAGENT_LIMITS.context),
@@ -134,11 +144,7 @@ export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
     activeModel: cleanOptional(run.activeModel, 256),
     ...(isSubagentContextLimit(run.contextLimitTokens) ? { contextLimitTokens: run.contextLimitTokens } : {}),
     ...(validTokenCount(run.contextTokens) ? { contextTokens: run.contextTokens } : {}),
-    report,
-    lastKnownSummary,
-    resultAcknowledged: run.resultAcknowledged,
-    deliveredReportChars: run.deliveredReportChars === undefined ? undefined : Math.min(run.deliveredReportChars, (report ?? lastKnownSummary?.report ?? "").length),
-    error: run.error === undefined ? undefined : clean(run.error, 4096),
+    error: cleanOptional(run.error, 4096),
     ...(run.mode === "implement" ? { mode: "implement" as const, scope: Object.freeze([...(run.scope ?? [])]) } : {}),
     ...(run.workspace ? { workspace: sanitizeWorkspace(run.workspace) } : {}),
     ...(run.integration ? { integration: sanitizeIntegration(run.integration) } : {}),
@@ -163,48 +169,84 @@ function validTokenCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+function validPause(pause: ResearchPause): boolean {
+  return pause?.status === "paused" && ["time", "duplicate_reads", "invalid_replies"].includes(pause.reason)
+    && validTokenCount(pause.elapsedMs) && validTokenCount(pause.toolCalls) && Array.isArray(pause.recentCalls)
+    && pause.recentCalls.length <= 2 && pause.recentCalls.every((text) => typeof text === "string" && text.length <= 160);
+}
+
+function validRunStatus(run: SubagentRun): boolean {
+  if (run.pause !== undefined) return run.mode !== "implement" && ["paused", "stopped"].includes(run.status) && validPause(run.pause);
+  return ["running", "stopping", "completed", "partial", "stopped", "error"].includes(run.status);
+}
+
+function needsRetention(run: SubagentRun): boolean {
+  return run.status === "paused" || run.status === "running" || run.status === "stopping" || !run.resultAcknowledged;
+}
+
+const bounded = (value: unknown, maximum: number): value is string => typeof value === "string" && value.length <= maximum;
+const nonblank = (value: unknown, maximum: number): boolean => bounded(value, maximum) && !!value.trim();
+const validReport = (value: unknown): value is string => bounded(value, SUBAGENT_LIMITS.report) && Buffer.byteLength(value) <= SUBAGENT_LIMITS.report;
+const optional = <T>(value: T | undefined, valid: (value: T) => boolean): boolean => value === undefined || valid(value);
+
+function validSummary(summary: SubagentRun["lastKnownSummary"], attempt: number): boolean {
+  if (summary === undefined) return true;
+  return !!summary && validTokenCount(summary.attempt) && summary.attempt >= 1 && summary.attempt <= attempt
+    && ["completed", "partial"].includes(summary.status) && validReport(summary.report) && !!summary.report.trim();
+}
+
+function validFollowup(followup: NonNullable<SubagentRun["followup"]>): boolean {
+  if (!followup || typeof followup !== "object" || Array.isArray(followup)) return false;
+  if (followup.prompt === undefined && followup.context === undefined) return false;
+  return (["prompt", "context"] as const).every((name) => optional(followup[name], (value) => bounded(value, SUBAGENT_LIMITS[name]) && !!sanitizeSubagentText(value).trim()));
+}
+
+function validAssignment(run: SubagentRun): boolean {
+  return nonblank(run.title, SUBAGENT_LIMITS.title) && nonblank(run.prompt, SUBAGENT_LIMITS.prompt) && nonblank(run.cwd, 4096)
+    && optional(run.context, (text) => bounded(text, SUBAGENT_LIMITS.context)) && optional(run.followup, validFollowup);
+}
+
+function validRoute(run: SubagentRun): boolean {
+  return nonblank(run.provider, 128) && nonblank(run.model, 256)
+    && optional(run.activeProvider, (value) => nonblank(value, 128)) && optional(run.activeModel, (value) => nonblank(value, 256))
+    && optional(run.contextLimitTokens, isSubagentContextLimit) && optional(run.contextTokens, validTokenCount);
+}
+
+function validRunScope(run: SubagentRun): boolean {
+  if (!optional(run.workspace, validWorkspace) || !optional(run.integration, validIntegration)) return false;
+  if (run.mode === "implement") return pathList(run.scope, 32) && run.scope.length > 0;
+  return (run.mode === undefined || run.mode === "research") && run.scope === undefined;
+}
+
+function validRunOwner(run: SubagentRun, parentSessionId: string): boolean {
+  return isValidSubagentParentId(parentSessionId) && run.parentSessionId === parentSessionId
+    && typeof run.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(run.id) && sanitizeSubagentText(run.id) === run.id;
+}
+
+function validAttempt(run: SubagentRun): boolean {
+  return validTokenCount(run.attempt) && run.attempt >= 1 && validRunStatus(run)
+    && Number.isFinite(run.createdAt) && Number.isFinite(run.updatedAt) && optional(run.startedAt, Number.isFinite)
+    && optional(run.recovery, (mode) => ["exact", "history", "fresh"].includes(mode));
+}
+
+function validDelivery(run: SubagentRun): boolean {
+  if (!validSummary(run.lastKnownSummary, run.attempt) || !optional(run.report, validReport)) return false;
+  const available = deliveryEvidence(run)?.length ?? 0;
+  return optional(run.error, (text) => bounded(text, 4096)) && optional(run.resultAcknowledged, (value) => typeof value === "boolean")
+    && optional(run.deliveredReportChars, (chars) => validTokenCount(chars) && chars <= available);
+}
+
+function validEvents(events: readonly SubagentEvent[]): boolean {
+  if (!Array.isArray(events) || events.length > SUBAGENT_LIMITS.events) return false;
+  return events.every((event: SubagentEvent) => event && ["assistant", "tool", "notice"].includes(event.kind)
+    && validTokenCount(event.sequence) && Number.isFinite(event.timestamp) && bounded(event.text, SUBAGENT_LIMITS.chars));
+}
+
 function validRun(value: unknown, parentSessionId: string): value is SubagentRun {
   if (!value || typeof value !== "object") return false;
   const run = value as SubagentRun;
-  const bounded = (text: unknown, maximum: number): text is string => typeof text === "string" && text.length <= maximum;
-  const followup = run.followup;
-  const summary = run.lastKnownSummary;
-  if (summary !== undefined && (!summary || typeof summary !== "object" || Array.isArray(summary)
-    || !Number.isSafeInteger(summary.attempt) || summary.attempt < 1 || summary.attempt > run.attempt
-    || !["completed", "partial"].includes(summary.status)
-    || !bounded(summary.report, SUBAGENT_LIMITS.report) || !summary.report.trim()
-    || Buffer.byteLength(summary.report) > SUBAGENT_LIMITS.report)) return false;
-  if (followup !== undefined && (!followup || typeof followup !== "object" || Array.isArray(followup)
-    || (followup.prompt === undefined && followup.context === undefined)
-    || !(["prompt", "context"] as const).every((name) => followup[name] === undefined
-      || (bounded(followup[name], SUBAGENT_LIMITS[name]) && !!sanitizeSubagentText(followup[name]).trim())))) return false;
-  return isValidSubagentParentId(parentSessionId)
-    && run.parentSessionId === parentSessionId && typeof run.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(run.id) && sanitizeSubagentText(run.id) === run.id
-    && Number.isSafeInteger(run.attempt) && run.attempt > 0
-    && Number.isFinite(run.createdAt) && Number.isFinite(run.updatedAt)
-    && (run.startedAt === undefined || Number.isFinite(run.startedAt))
-    && ["running", "stopping", "completed", "partial", "stopped", "error"].includes(run.status)
-    && (run.recovery === undefined || ["exact", "history", "fresh"].includes(run.recovery))
-    && bounded(run.title, SUBAGENT_LIMITS.title) && !!run.title.trim() && bounded(run.prompt, SUBAGENT_LIMITS.prompt) && !!run.prompt.trim()
-    && (run.context === undefined || bounded(run.context, SUBAGENT_LIMITS.context))
-    && bounded(run.cwd, 4096) && !!run.cwd.trim() && bounded(run.provider, 128) && !!run.provider.trim() && bounded(run.model, 256) && !!run.model.trim()
-    && (run.activeProvider === undefined || (bounded(run.activeProvider, 128) && !!run.activeProvider.trim()))
-    && (run.activeModel === undefined || (bounded(run.activeModel, 256) && !!run.activeModel.trim()))
-    && (run.contextLimitTokens === undefined || isSubagentContextLimit(run.contextLimitTokens))
-    && (run.contextTokens === undefined || validTokenCount(run.contextTokens))
-    && (run.report === undefined || (bounded(run.report, SUBAGENT_LIMITS.report) && Buffer.byteLength(run.report) <= SUBAGENT_LIMITS.report))
-    && (run.error === undefined || bounded(run.error, 4096))
-    && (run.resultAcknowledged === undefined || typeof run.resultAcknowledged === "boolean")
-    && (run.deliveredReportChars === undefined || (Number.isSafeInteger(run.deliveredReportChars) && run.deliveredReportChars >= 0 &&
-      run.deliveredReportChars <= (run.report ?? run.lastKnownSummary?.report ?? "").length))
-    && (run.mode === undefined || run.mode === "research" || (run.mode === "implement" && pathList(run.scope, 32) && run.scope.length > 0))
-    && (run.mode === "implement" || run.scope === undefined)
-    && (run.workspace === undefined || validWorkspace(run.workspace))
-    && (run.integration === undefined || validIntegration(run.integration))
-    && Array.isArray(run.events) && run.events.length <= SUBAGENT_LIMITS.events
-    && run.events.every((event) => event && ["assistant", "tool", "notice"].includes(event.kind)
-      && Number.isSafeInteger(event.sequence) && event.sequence >= 0 && Number.isFinite(event.timestamp)
-      && bounded(event.text, SUBAGENT_LIMITS.chars));
+  return validRunOwner(run, parentSessionId) && validAttempt(run) && validAssignment(run) && validRoute(run)
+    && validRunScope(run) && validDelivery(run) && validEvents(run.events);
 }
 
 export function restoreSubagentRun(value: unknown, parentSessionId: string): SubagentRun | undefined {
@@ -290,7 +332,7 @@ export class FileSubagentStore implements SubagentStore {
     }
     let settled = 0;
     return runs.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
-      .filter((run) => run.status === "running" || run.status === "stopping" || !run.resultAcknowledged || settled++ < SUBAGENT_LIMITS.records)
+      .filter((run) => needsRetention(run) || settled++ < SUBAGENT_LIMITS.records)
       .flatMap((run) => restoreSubagentRun(run, parentSessionId) ?? []);
   }
 
@@ -310,7 +352,7 @@ export class FileSubagentStore implements SubagentStore {
     if (names.length <= SUBAGENT_LIMITS.records) return;
     const files = names.map((name) => {
       const record = this.read(directory, name, run.parentSessionId);
-      return { name, active: !!record && (record.status === "running" || record.status === "stopping" || !record.resultAcknowledged), updatedAt: record?.updatedAt ?? -Infinity, createdAt: record?.createdAt ?? -Infinity, id: record?.id ?? "" };
+      return { name, active: !!record && needsRetention(record), updatedAt: record?.updatedAt ?? -Infinity, createdAt: record?.createdAt ?? -Infinity, id: record?.id ?? "" };
     });
     files.sort((a, b) => Number(b.active) - Number(a.active) || Number(b.name === `${hash(run.id)}.json`) - Number(a.name === `${hash(run.id)}.json`) || b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || b.id.localeCompare(a.id));
     for (const file of files.filter((file) => !file.active).slice(SUBAGENT_LIMITS.records)) rmSync(join(directory, file.name), { force: true });

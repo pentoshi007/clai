@@ -52,6 +52,21 @@ Ordinary \path`;
     expect(restoreSubagentRun({ ...run(), startedAt: "5000" }, "parent")).toBeUndefined();
   });
 
+  it("retains an acknowledged pause past the finished-record limit and rejects invalid handoffs", () => {
+    const { store } = fixture();
+    const pause = { status: "paused" as const, reason: "time" as const, elapsedMs: 360_000, toolCalls: 2, recentCalls: ["fs.read file.ts"] };
+    const paused = run({ status: "paused", report: undefined, pause, deliveredReportChars: 0, lastKnownSummary: { attempt: 1, status: "partial", report: "Prior evidence" } });
+    store.save(paused);
+    for (let i = 0; i <= SUBAGENT_LIMITS.records; i++) store.save(run({ id: `done-${i}`, updatedAt: i + 3 }));
+    expect(store.load("parent").find((record) => record.id === paused.id)).toMatchObject({ pause, resultAcknowledged: true });
+    for (const invalid of [{ toolCalls: -1 }, { elapsedMs: 0.5 }, { reason: "finished" }, { recentCalls: ["a", "b", "c"] }]) {
+      expect(restoreSubagentRun({ ...paused, pause: { ...pause, ...invalid } }, "parent")).toBeUndefined();
+    }
+    expect(restoreSubagentRun({ ...paused, pause: undefined }, "parent")).toBeUndefined();
+    expect(restoreSubagentRun({ ...paused, deliveredReportChars: 1 }, "parent")).toBeUndefined();
+    expect(restoreSubagentRun({ ...paused, status: "running" }, "parent")).toBeUndefined();
+  });
+
   it("round-trips the active model route and bounds malformed route fields", () => {
     const { store } = fixture();
     store.save(run({ activeProvider: "bynara", activeModel: "active-model" }));

@@ -100,6 +100,7 @@ const STATUS_TONE: Readonly<Record<SubagentStatus, keyof Theme>> = {
   stopping: "activity",
   completed: "success",
   partial: "activity",
+  paused: "activity",
   stopped: "muted",
   error: "diffDel",
 };
@@ -219,38 +220,40 @@ export function subagentFeedEntries(run: SubagentRun, events: readonly SubagentE
     if (pending) pending.status = status;
     pending = undefined;
   };
-  for (const event of events) {
-    if (event.kind === "assistant") {
-      const entry = assistantEntry(event);
-      if (!entry) continue;
-      const finalReport = report && (entry.text.startsWith(report) || (reportBody && stripReportStatus(entry.text).startsWith(reportBody)));
-      const previous = entries.at(-1);
-      if (!finalReport && !(previous?.kind === "assistant" && previous.text === entry.text)) entries.push(entry);
-    } else if (event.kind === "tool") {
-      const call = subagentToolCall(event.text);
-      if (call) {
-        pending = { kind: "tool", label: call.label, input: call.input, reads: call.reads, status: "running", preview: [], lines: 0 };
-        pendingName = call.name;
-        entries.push(pending);
-        continue;
-      }
-      const result = toolResult(event, pending ? pendingName : "");
-      if (!result) continue;
-      if (!pending) {
-        entries.push(standaloneTool(result));
-        continue;
-      }
-      pending.reads = settledReads(pending.reads, result);
-      pending.preview = result.preview;
-      pending.lines = result.lines;
-      settle(result.status);
-    } else {
-      const settlement = /^(completed|partial|stopped|error) · attempt (\d+)(?:\n|$)/.exec(event.text);
-      if (settlement || /^(?:Attempt \d+:|Parent follow-up for attempt \d+:)/.test(event.text)) settle("missing");
-      if (settlement?.[1] === run.status && Number(settlement[2]) === run.attempt) continue;
-      if (run.error && event.text === `Subagent did not complete: ${run.error}`) continue;
-      entries.push({ kind: "notice", text: event.text });
+  const appendAssistant = (event: SubagentEvent): void => {
+    const entry = assistantEntry(event);
+    if (!entry) return;
+    if (report && (entry.text.startsWith(report) || (reportBody && stripReportStatus(entry.text).startsWith(reportBody)))) return;
+    const previous = entries.at(-1);
+    if (previous?.kind !== "assistant" || previous.text !== entry.text) entries.push(entry);
+  };
+  const appendTool = (event: SubagentEvent): void => {
+    const call = subagentToolCall(event.text);
+    if (call) {
+      pending = { kind: "tool", label: call.label, input: call.input, reads: call.reads, status: "running", preview: [], lines: 0 };
+      pendingName = call.name;
+      entries.push(pending);
+      return;
     }
+    const result = toolResult(event, pending ? pendingName : "");
+    if (!result) return;
+    if (!pending) { entries.push(standaloneTool(result)); return; }
+    pending.reads = settledReads(pending.reads, result);
+    pending.preview = result.preview;
+    pending.lines = result.lines;
+    settle(result.status);
+  };
+  const appendNotice = (event: SubagentEvent): void => {
+    const settlement = /^(completed|partial|paused|stopped|error) · attempt (\d+)(?:\n|$)/.exec(event.text);
+    if (settlement || /^(?:Attempt \d+:|Parent follow-up for attempt \d+:)/.test(event.text)) settle("missing");
+    if (settlement?.[1] === run.status && Number(settlement[2]) === run.attempt) return;
+    if (run.error && event.text === `Subagent did not complete: ${run.error}`) return;
+    entries.push({ kind: "notice", text: event.text });
+  };
+  for (const event of events) {
+    if (event.kind === "assistant") appendAssistant(event);
+    else if (event.kind === "tool") appendTool(event);
+    else appendNotice(event);
   }
   settle(run.status === "running" ? "running" : "missing");
   return entries;

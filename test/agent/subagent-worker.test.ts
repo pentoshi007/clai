@@ -22,7 +22,7 @@ import { customContextLimit } from "../../src/store/context-limits.js";
 import { currentSessionAffinity, withSessionAffinity } from "../../src/llm/session-affinity.js";
 import { createReasoningArtifact } from "../../src/llm/reasoning-artifacts.js";
 import { runSubagent } from "../../src/agent/subagents/worker.js";
-import { RESEARCH_LIMITS } from "../../src/agent/subagents/research-budget.js";
+import { RESEARCH_SLICE_MS } from "../../src/agent/subagents/research-budget.js";
 import { estimateMessagesTokens, estimateToolSchemaTokens } from "../../src/agent/request-accounting.js";
 import { cachePolicyFields } from "../../src/llm/cache-policy-fields.js";
 
@@ -42,6 +42,10 @@ function completion(text = REPORT, toolCalls?: NativeToolCall[]): CompletionResu
 
 function call(name: string, args: Record<string, unknown> = {}, id = "call-1"): NativeToolCall {
   return { id, name, args };
+}
+
+function requestPrefix({ messages, tools, toolChoice }: CompletionRequest) {
+  return structuredClone({ messages, tools, toolChoice });
 }
 
 function isCompacting(request: CompletionRequest): boolean {
@@ -119,7 +123,8 @@ describe("isolated read-only subagent worker", () => {
     expect(requests[0]!.messages[0]!.content).not.toContain(cwd);
     expect(requests[0]!.messages[0]!.content.length).toBeLessThan(1800);
     expect(requests[0]!.messages[0]!.content).not.toMatch(/Available tool schemas|```tool/);
-    expect(requests[0]!.messages[0]!.content).toContain("goal, deliverable, scope and requested technical depth");
+    expect(requests[0]!.messages[0]!.content).toContain("only what is required to answer the assigned question at the requested depth");
+    expect(requests[0]!.messages[0]!.content).toContain("stop and report immediately");
     expect(requests[0]!.messages[1]!.content).toContain(input.run.prompt);
     expect(requests[1]!.messages[2]).toMatchObject({ role: "assistant", toolCalls: [{ id: "native-42" }], reasoningBlock, reasoningArtifacts });
     expect(requests[1]!.messages[3]).toMatchObject({ role: "tool", toolCallId: "native-42", ok: true });
@@ -227,72 +232,85 @@ describe("isolated read-only subagent worker", () => {
     await expect(runSubagent(input)).resolves.toBe(REPORT);
     expect(runToolCall).toHaveBeenCalledTimes(2);
     const results = vi.mocked(streamWithProvider).mock.calls[3]![0].messages.filter((message) => message.role === "tool");
-    expect(results.map((message) => message.ok)).toEqual([true, false, true]);
-    expect(results[1]!.content).toContain("Skipped duplicate read");
+    expect(results.map((message) => message.ok)).toEqual([true, true, true]);
+    expect(results[1]!.content).toContain("Reused earlier read; not run again");
     expect(results.every((message) => message.content.length <= 12_000)).toBe(true);
   });
 
-  it.each([true, false])("bounds exploration with genuinely new evidence: native=%s", async (native) => {
+  it.each([true, false])("allows sustained useful research without changing the request prefix: native=%s", async (native) => {
     vi.mocked(resolveToolDialect).mockReturnValue(native ? "openai" : "none");
-    vi.mocked(runToolCall).mockImplementation(async ({ args }) => ({ ok: true, output: `New source for ${args.query}` }));
+    vi.mocked(runToolCall).mockResolvedValue({ ok: true, output: "(no output)" });
     let round = 0;
-    vi.mocked(streamWithProvider).mockImplementation(async (request) => {
-      if (request.messages.at(-1)?.content.startsWith("Report now:")) return completion();
-      const tool = call("web.search", { query: `query ${++round}` }, `call-${round}`);
-      return native ? completion("", [tool]) : completion(`\`\`\`tool\n${JSON.stringify({ name: tool.name, args: tool.args })}\n\`\`\``);
+    vi.mocked(streamWithProvider).mockImplementation(async () => {
+      if (++round === 41) return completion();
+      const tool = call("web.search", { query: `scope ${round}` }, `call-${round}`);
+      return native ? completion("", [tool]) : completion(["```tool", JSON.stringify({ name: tool.name, args: tool.args }), "```"].join("\n"));
     });
     await expect(runSubagent(input)).resolves.toBe(REPORT);
-    expect(runToolCall).toHaveBeenCalledTimes(RESEARCH_LIMITS.requests);
-    expect(streamWithProvider).toHaveBeenCalledTimes(RESEARCH_LIMITS.requests + 1);
+    expect(runToolCall).toHaveBeenCalledTimes(40);
     const requests = vi.mocked(streamWithProvider).mock.calls.map(([request]) => request);
-    expect(requests.at(-1)?.toolChoice).toBe(native ? "none" : undefined);
+    expect(requests).toHaveLength(41);
+    expect(requests.at(-1)?.toolChoice).toBe(native ? "auto" : undefined);
     expect(requests.at(-1)?.messages.slice(0, 2)).toEqual(requests[0]?.messages);
   });
 
-  it("stops equivalent searches and requests a report without tools", async () => {
-    const command = `grep -Ern 'context_usage|contextUsage' src | head`;
+  it("reuses grep hits and points at the file instead of searching again", async () => {
     const hits = ["src/example.ts:1: contextUsage", "src/example.ts:2: context_usage"];
-    const partial = REPORT.replace("Status: complete", "Status: partial");
-    const commands = [command, command.replace("head", "head -30"), command.replace("-Ern", "-Enr")];
-    let round = 0;
-    vi.mocked(runToolCall).mockResolvedValue({ ok: true, output: hits.join("\n") })
-      .mockResolvedValueOnce({ ok: true, output: [hits[1], hits[0], hits[1]].join("\n") });
-    vi.mocked(streamWithProvider).mockImplementation(async (request) => {
-      if (request.toolChoice === "none") return completion(partial);
-      const args = { command: commands[round % commands.length]! };
-      round += 1;
-      return completion("", [call("shell.exec", args, `search-${round}`)]);
-    });
-    await expect(runSubagent(input)).resolves.toBe(partial);
-    expect(runToolCall).toHaveBeenCalledTimes(3);
-    expect(streamWithProvider).toHaveBeenCalledTimes(4);
-    const results = vi.mocked(streamWithProvider).mock.calls.at(-1)![0].messages.filter((message) => message.role === "tool");
-    expect(results.filter((result) => result.content.includes(hits[0]!))).toHaveLength(1);
-    expect(results.slice(1).every((result) => result.content.includes("No new evidence"))).toBe(true);
-  });
-
-  it("allows a response with more than eight read-only calls", async () => {
-    const calls = Array.from({ length: 12 }, (_, index) => call("web.search", { query: `query ${index}` }, `call-${index}`));
-    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", calls)).mockResolvedValueOnce(completion());
-    await expect(runSubagent(input)).resolves.toBe(REPORT);
-    expect(runToolCall).toHaveBeenCalledTimes(12);
-    expect(vi.mocked(streamWithProvider).mock.calls[1]![0].messages.filter((message) => message.role === "tool").map((message) => message.toolCallId)).toEqual(calls.map((tool) => tool.id));
-  });
-
-  it("cuts off oversized batches and ignores calls attempted during final reporting", async () => {
-    const calls = Array.from({ length: RESEARCH_LIMITS.tools + 5 }, (_, index) => call("web.search", { query: `query ${index}` }, `call-${index}`));
-    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", calls))
-      .mockResolvedValueOnce(completion("", [call("fs.read", { path: "src/example.ts" })]))
+    const command = "grep -Ern 'contextUsage|context_usage' src | head";
+    const commands = [command, command.replace("-Ern", "-Enr"), `${command} -30`];
+    vi.mocked(runToolCall).mockResolvedValueOnce({ ok: true, output: hits.join("\n") })
+      .mockResolvedValueOnce({ ok: true, output: [hits[1], hits[0], hits[1]].join("\n") })
+      .mockResolvedValueOnce({ ok: true, output: "1: const contextUsage = 10" });
+    for (const [i, cmd] of commands.entries()) {
+      vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", [call("shell.exec", { command: cmd }, `s-${i}`)]));
+    }
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", [call("fs.read", { path: "src/example.ts", offset: 1, limit: 5 })]))
       .mockResolvedValueOnce(completion());
     await expect(runSubagent(input)).resolves.toBe(REPORT);
-    expect(runToolCall).toHaveBeenCalledTimes(RESEARCH_LIMITS.tools);
-    const [, report, retry] = vi.mocked(streamWithProvider).mock.calls.map(([request]) => request);
-    expect(report?.toolChoice).toBe("none");
-    expect(retry?.toolChoice).toBe("none");
-    const acceptedIds = calls.slice(0, RESEARCH_LIMITS.tools).map((tool) => tool.id);
-    expect(report?.messages.flatMap((message) => message.toolCalls?.map((tool) => tool.id) ?? [])).toEqual(acceptedIds);
-    expect(report?.messages.flatMap((message) => message.toolCallId ?? [])).toEqual(acceptedIds);
-    expect(retry?.messages.filter((message) => message.role === "tool")).toHaveLength(RESEARCH_LIMITS.tools);
+    expect(runToolCall).toHaveBeenCalledTimes(3);
+    const results = vi.mocked(streamWithProvider).mock.calls.at(-1)![0].messages.filter((message) => message.role === "tool");
+    expect(results[1]).toMatchObject({ ok: true, content: expect.stringContaining("src/example.ts:1") });
+    expect(results[2]!.content).toMatch(/read.*match/i);
+    expect(results[3]!.content).toContain("const contextUsage");
+  });
+
+  it("gives the parent a decision only after six entirely cached rounds", async () => {
+    const tool = call("shell.exec", { command: "rg -n context src" });
+    vi.mocked(streamWithProvider).mockResolvedValue(completion("", [tool]));
+    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "duplicate_reads", toolCalls: 1 });
+    expect(runToolCall).toHaveBeenCalledOnce();
+    expect(streamWithProvider).toHaveBeenCalledTimes(7);
+  });
+
+  it("resets model-only repair on a usable tool result, including a cache hit", async () => {
+    const lookup = completion("", [call("shell.exec", { command: "rg -n answer src" })]);
+    const invalid = Array.from({ length: 5 }, () => completion("Not a report."));
+    const replies = [lookup, ...invalid, lookup, ...invalid];
+    vi.mocked(streamWithProvider).mockImplementation(async () => replies.shift() ?? completion());
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    expect(runToolCall).toHaveBeenCalledOnce();
+    expect(streamWithProvider).toHaveBeenCalledTimes(13);
+  });
+
+  it("does not count a different grep expression returning only known locations as new evidence", async () => {
+    let round = 0;
+    vi.mocked(streamWithProvider).mockImplementation(async () => {
+      if (++round > 7) return completion();
+      return completion("", [call("shell.exec", { command: `grep -rn context src --include=*.ts | head -${round}` })]);
+    });
+    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "duplicate_reads", toolCalls: 7 });
+    expect(streamWithProvider).toHaveBeenCalledTimes(7);
+    expect(runToolCall).toHaveBeenCalledTimes(7);
+  });
+
+  it("finishes a large native batch without cutting off its tool ids", async () => {
+    const calls = Array.from({ length: 36 }, (_, index) => call("web.search", { query: `query ${index}` }, `call-${index}`));
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", calls)).mockResolvedValueOnce(completion());
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    expect(runToolCall).toHaveBeenCalledTimes(36);
+    const next = vi.mocked(streamWithProvider).mock.calls[1]![0];
+    expect(next.toolChoice).toBe("auto");
+    expect(next.messages.flatMap((message) => message.toolCallId ?? [])).toEqual(calls.map((tool) => tool.id));
   });
 
   it("refuses additional tools when report context is all that remains", async () => {
@@ -300,13 +318,13 @@ describe("isolated read-only subagent worker", () => {
     vi.mocked(runToolCall).mockResolvedValue({ ok: true, output: "x".repeat(12_000) });
     let round = 0;
     vi.mocked(streamWithProvider).mockImplementation(async () => completion("", [call("web.search", { query: `query ${++round}` }, `call-${round}`)]));
-    await expect(runSubagent(input)).rejects.toThrow(/no valid report|context budget exhausted/);
+    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "invalid_replies" });
     const requests = vi.mocked(streamWithProvider).mock.calls.map(([request]) => request);
     const reportRequest = requests.find(isCompacting)!;
     expect(reportRequest?.toolChoice).toBe("none");
     expect(requests.slice(requests.indexOf(reportRequest)).every((request) => request.toolChoice === "none")).toBe(true);
     expect(vi.mocked(runToolCall).mock.calls.length).toBe(reportRequest.messages.filter((message) => message.role === "tool" && message.ok).length);
-    expect(input.emit).toHaveBeenCalledWith(expect.objectContaining({ kind: "notice", text: expect.stringContaining("did not complete") }));
+    expect(input.emit).not.toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining("did not complete") }));
   });
 
   it.each([undefined, { prompt: "Verify the consumer only" }])("compacts and continues unfinished research with follow-up %j", async (followup) => {
@@ -401,16 +419,85 @@ describe("isolated read-only subagent worker", () => {
       dispatch();
       return new Promise<CompletionResult>(() => {});
     });
-    const outcome = runSubagent(input).catch((error: unknown) => error);
+    const outcome = runSubagent(input);
     await started;
-    await vi.advanceTimersByTimeAsync(150_000);
-    const requests = vi.mocked(streamWithProvider).mock.calls.map(([request]) => request);
-    expect(requests.every((request) => request.signal?.aborted)).toBe(true);
-    expect(await outcome).toEqual(expect.objectContaining({ message: expect.stringMatching(/time|deadline/i) }));
+    await vi.advanceTimersByTimeAsync(359_999);
+    const request = vi.mocked(streamWithProvider).mock.calls[0]![0];
+    expect(request.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await outcome).toEqual({ status: "paused", reason: "time", elapsedMs: 360_000, toolCalls: 0, recentCalls: [] });
+    expect(request.signal?.aborted).toBe(true);
+    expect(streamWithProvider).toHaveBeenCalledOnce();
     expect(runToolCall).not.toHaveBeenCalled();
   });
 
-  it("aborts a slow tool, excludes late results, and reports the settled evidence", async () => {
+  it("does not mark an overdue model result complete before the timer callback", async () => {
+    vi.useFakeTimers();
+    vi.mocked(streamWithProvider).mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + RESEARCH_SLICE_MS);
+      return completion();
+    });
+    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "time", toolCalls: 0 });
+    expect(checkpoint?.finished).not.toBe(true);
+    expect(streamWithProvider).toHaveBeenCalledOnce();
+  });
+
+  it("appends only the parent direction to a timed-out request on the same route and cache key", async () => {
+    vi.useFakeTimers();
+    let arrived!: () => void;
+    const waiting = new Promise<void>((resolve) => { arrived = resolve; });
+    const keys: (string | undefined)[] = [];
+    vi.mocked(streamWithProvider).mockImplementation(async (request) => {
+      keys.push(cachePolicyFields({ ...request, policy: { kind: "affinity-key", affinityField: "prompt_cache_key" } }).prompt_cache_key);
+      if (keys.length === 1) return completion("", [call("fs.read", { path: "src/example.ts" })]);
+      if (keys.length > 2) return completion();
+      arrived();
+      return new Promise<CompletionResult>(() => {});
+    });
+    const work = runSubagent(input);
+    await waiting;
+    await vi.advanceTimersByTimeAsync(RESEARCH_SLICE_MS);
+    await expect(work).resolves.toMatchObject({ status: "paused", toolCalls: 1 });
+    await vi.advanceTimersByTimeAsync(RESEARCH_SLICE_MS);
+    expect(streamWithProvider).toHaveBeenCalledTimes(2);
+    const prompt = "Verify only the unresolved export and report now.";
+    const modelChain = [{ provider: "openai" as const, model: "other" }, { provider: "openai" as const, model: "gpt-4.1" }];
+    await expect(runSubagent({ ...input, modelChain, checkpoint, followup: { prompt }, run: { ...input.run, attempt: 2, followup: { prompt } } })).resolves.toBe(REPORT);
+    const [, prior, next] = vi.mocked(streamWithProvider).mock.calls.map(([request]) => request);
+    expect(next!.messages.slice(0, -1)).toEqual(prior!.messages);
+    expect(next!.messages.at(-1)?.content).toContain(prompt);
+    expect(next!.model).toBe(prior!.model);
+    expect(next!.tools).toEqual(prior!.tools);
+    expect(new Set(keys).size).toBe(1);
+    expect(keys[0]).toBeTruthy();
+    expect(runToolCall).toHaveBeenCalledOnce();
+  });
+
+  it("resumes on the active fallback route when its first request timed out", async () => {
+    vi.useFakeTimers();
+    const routes = [{ provider: "openai" as const, model: "gpt-4.1" }, { provider: "anthropic" as const, model: "alternate" }];
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    vi.mocked(resolveToolDialect).mockImplementation((provider) => provider === "openai" ? "openai" : "none");
+    vi.mocked(streamWithProvider).mockImplementation(async (request) => {
+      if (request.provider === "openai") throw new Error("provider timeout");
+      entered();
+      return new Promise<CompletionResult>(() => {});
+    });
+    const work = runSubagent({ ...input, modelChain: routes });
+    await started;
+    await vi.advanceTimersByTimeAsync(RESEARCH_SLICE_MS);
+    await expect(work).resolves.toMatchObject({ status: "paused", reason: "time" });
+    expect(checkpoint).toMatchObject({ route: routes[1], nativeTools: false });
+    const prior = vi.mocked(streamWithProvider).mock.calls.at(-1)![0];
+    vi.mocked(streamWithProvider).mockImplementation(async (request) => ({ ...completion(), provider: request.provider!, model: request.model! }));
+    await expect(runSubagent({ ...input, checkpoint, modelChain: routes, followup: { prompt: "Report the export only." } })).resolves.toBe(REPORT);
+    const next = vi.mocked(streamWithProvider).mock.calls.at(-1)![0];
+    expect(next.provider).toBe(prior.provider);
+    expect(next.messages.slice(0, -1)).toEqual(prior.messages);
+  });
+
+  it("aborts a slow tool and seals outstanding calls without running the rest of its batch", async () => {
     vi.useFakeTimers();
     let dispatch!: () => void;
     let release!: (result: ToolResult) => void;
@@ -420,20 +507,46 @@ describe("isolated read-only subagent worker", () => {
       .mockImplementationOnce(() => { dispatch(); return blocked; });
     vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", [
       call("fs.read", { path: "src/example.ts" }, "settled"), call("fs.read", { path: "src" }, "slow"), call("fs.read", { path: "." }, "never"),
-    ])).mockResolvedValueOnce(completion(REPORT.replace("Status: complete", "Status: partial")));
+    ])).mockResolvedValueOnce(completion());
     const pending = runSubagent(input);
     await started;
-    await vi.advanceTimersByTimeAsync(RESEARCH_LIMITS.explorationMs);
-    await expect(pending).resolves.toMatch(/^Status: partial/);
-    const reportRequest = vi.mocked(streamWithProvider).mock.calls[1]![0];
-    expect(reportRequest.toolChoice).toBe("none");
-    expect(reportRequest.messages.filter((message) => message.role === "tool")).toMatchObject([{ toolCallId: "settled" }]);
+    await vi.advanceTimersByTimeAsync(RESEARCH_SLICE_MS);
+    await expect(pending).resolves.toMatchObject({ status: "paused", reason: "time", toolCalls: 2, recentCalls: [expect.stringContaining("src/example.ts"), expect.stringContaining('"src"')] });
+    expect(streamWithProvider).toHaveBeenCalledOnce();
+    expect(checkpoint?.pending).toBeUndefined();
+    expect(checkpoint?.messages.filter((message) => message.role === "tool").map((message) => [message.toolCallId, message.ok])).toEqual([["settled", true], ["slow", false], ["never", false]]);
     expect(vi.mocked(runToolCall).mock.calls[1]![1]?.signal?.aborted).toBe(true);
     expect(runToolCall).toHaveBeenCalledTimes(2);
     vi.mocked(input.emit).mockClear();
     release({ ok: true, output: "late result" });
     await vi.advanceTimersByTimeAsync(0);
     expect(input.emit).not.toHaveBeenCalled();
+  });
+
+  it("does not request a report after a last tool uses the remaining time", async () => {
+    vi.useFakeTimers();
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", [call("fs.read", { path: "src" })])).mockResolvedValue(completion());
+    vi.mocked(runToolCall).mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + RESEARCH_SLICE_MS);
+      return { ok: true, output: "example.ts" };
+    });
+    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "time", toolCalls: 1 });
+    expect(streamWithProvider).toHaveBeenCalledOnce();
+    expect(checkpoint?.messages.at(-1)).toMatchObject({ role: "tool", ok: true });
+  });
+
+  it("does not dispatch another batch item if the deadline timer has not yet run", async () => {
+    vi.useFakeTimers();
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", [
+      call("fs.read", { path: "src" }, "first"), call("fs.read", { path: "src/example.ts" }, "second"),
+    ]));
+    vi.mocked(runToolCall).mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + RESEARCH_SLICE_MS);
+      return { ok: true, output: "example.ts" };
+    });
+    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "time", toolCalls: 1 });
+    expect(runToolCall).toHaveBeenCalledOnce();
+    expect(checkpoint?.messages.at(-1)).toMatchObject({ toolCallId: "second", ok: false });
   });
 
   it("finishes a parent stop after the grace period without opening a report round", async () => {
@@ -493,25 +606,25 @@ describe("isolated read-only subagent worker", () => {
     expect(vi.mocked(streamWithProvider).mock.calls[1]?.[0]).toMatchObject({ toolChoice: "auto" });
   });
 
-  it("stops repeated report repairs before they can resend the context indefinitely", async () => {
-    for (let index = 0; index < 5; index++) vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("I still need evidence"));
-    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", [call("fs.read", { path: "src/example.ts" })])).mockResolvedValueOnce(completion());
-    await expect(runSubagent(input)).rejects.toThrow("no research progress");
-    expect(streamWithProvider).toHaveBeenCalledTimes(3);
-    expect(runToolCall).not.toHaveBeenCalled();
-    expect(vi.mocked(streamWithProvider).mock.calls.every(([request]) => request.toolChoice === "auto")).toBe(true);
+  it("resets consecutive model-only repairs on real work, including empty results", async () => {
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < 5; i++) vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("I still need evidence"));
+      vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", [call("web.search", { query: `scope ${pass}` })]));
+    }
+    vi.mocked(runToolCall).mockResolvedValue({ ok: false, exitCode: 1, output: "(no output)" });
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion());
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    expect(streamWithProvider).toHaveBeenCalledTimes(13);
+    expect(runToolCall).toHaveBeenCalledTimes(2);
   });
 
-  it("continues an evidence-backed partial report until the assignment is complete", async () => {
-    const partial = REPORT.replace("Status: complete", "Status: partial");
-    const saveSummary = vi.fn();
-    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion(partial))
-      .mockResolvedValueOnce(completion("", [call("fs.read", { path: "src/example.ts" })]))
-      .mockResolvedValueOnce(completion());
-    await expect(runSubagent({ ...input, saveSummary })).resolves.toBe(REPORT);
-    expect(saveSummary).toHaveBeenCalledExactlyOnceWith(partial);
-    expect(streamWithProvider).toHaveBeenCalledTimes(3);
-    expect(vi.mocked(streamWithProvider).mock.calls[1]![0].messages.at(-1)!.content).toContain("not finished");
+  it("returns a blocked partial report rather than sending the worker back to search", async () => {
+    const partial = "Status: partial\n## Findings\nNo matching export in src.\n## Evidence\n`rg -n answer src` returned no matches.\n## Next steps\nAsk for the generated module.\n## Coverage gaps\nGenerated sources are unavailable.";
+    vi.mocked(runToolCall).mockResolvedValue({ ok: false, exitCode: 1, output: "" });
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", [call("shell.exec", { command: "rg -n answer src" })])).mockResolvedValue(completion(partial));
+    await expect(runSubagent(input)).resolves.toBe(partial);
+    expect(checkpoint?.finished).toBe(true);
+    expect(streamWithProvider).toHaveBeenCalledTimes(2);
     expect(runToolCall).toHaveBeenCalledOnce();
   });
 
@@ -522,8 +635,8 @@ describe("isolated read-only subagent worker", () => {
   ])("stops repeated invalid reports without exhausting the context", async (text) => {
     vi.mocked(effectiveContextWindowTokens).mockReturnValue(8192);
     vi.mocked(streamWithProvider).mockResolvedValue(completion(text));
-    await expect(runSubagent(input)).rejects.toThrow("no research progress");
-    expect(streamWithProvider).toHaveBeenCalledTimes(3);
+    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "invalid_replies", toolCalls: 0 });
+    expect(streamWithProvider).toHaveBeenCalledTimes(6);
     expect(checkpoint?.finished).not.toBe(true);
   });
 
@@ -568,7 +681,7 @@ describe("isolated read-only subagent worker", () => {
     });
     await expect(runSubagent(input)).rejects.toThrow("Temporary provider outage");
     expect(streamWithProvider).toHaveBeenCalledTimes(2);
-    const failedRequest = structuredClone(vi.mocked(streamWithProvider).mock.calls[1]![0]);
+    const failedRequest = requestPrefix(vi.mocked(streamWithProvider).mock.calls[1]![0]);
     expect(checkpoint?.messages).toEqual(failedRequest.messages);
     expect(checkpoint?.messages.filter((message) => message.role === "tool")).toHaveLength(1);
     expect(checkpoint?.messages[2]).toMatchObject({ reasoningBlock, reasoningArtifacts });
@@ -624,7 +737,7 @@ describe("isolated read-only subagent worker", () => {
       .mockRejectedValueOnce(new Error("Temporary provider outage"))
       .mockResolvedValueOnce(completion());
     await expect(runSubagent(input)).rejects.toThrow("Temporary provider outage");
-    const original = structuredClone(vi.mocked(streamWithProvider).mock.calls[1]![0]);
+    const original = requestPrefix(vi.mocked(streamWithProvider).mock.calls[1]![0]);
     vi.mocked(resolveToolDialect).mockReturnValue(native ? "none" : "openai");
     await expect(runSubagent({ ...input, checkpoint, run: { ...input.run, attempt: 2 } })).resolves.toBe(REPORT);
     const resumed = vi.mocked(streamWithProvider).mock.calls[2]![0];
@@ -869,24 +982,19 @@ describe("isolated read-only subagent worker", () => {
     expect(assistant.at(-1)).toEqual({ kind: "assistant", text: REPORT, live: "commit" });
   });
 
-  it("never streams a partial checkpoint as a visible reply", async () => {
+  it("returns a partial without streaming an unfinished checkpoint as a visible reply", async () => {
     const partial = REPORT.replace("Status: complete", "Status: partial");
-    let round = 0;
     vi.mocked(streamWithProvider).mockImplementation(async (_request, onToken) => {
-      const text = ++round === 1 ? partial : REPORT;
-      onToken(text.slice(0, 40));
+      onToken(partial.slice(0, 40));
       await new Promise((resolve) => setTimeout(resolve, 20));
-      onToken(text.slice(40));
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      return completion(text);
+      onToken(partial.slice(40));
+      return completion(partial);
     });
-    await expect(runSubagent(input)).resolves.toBe(REPORT);
-    const deltas = vi.mocked(input.emit).mock.calls.map(([event]) => event).filter((event) => event.live === "delta");
-    expect(deltas.length).toBeGreaterThan(0);
-    expect(deltas.every((event) => !event.text.includes("Status: partial"))).toBe(true);
+    await expect(runSubagent(input)).resolves.toBe(partial);
+    expect(input.emit).not.toHaveBeenCalledWith(expect.objectContaining({ live: "delta" }));
   });
 
-  it("keeps streamed compaction and spontaneous partial reports internal", async () => {
+  it("keeps streamed compaction internal and reuses searches after compacting", async () => {
     vi.mocked(effectiveContextWindowTokens).mockReturnValue(16_384);
     vi.mocked(runToolCall).mockImplementation(async ({ args }) => ({ ok: true, output: `${args.query} ${"x".repeat(11_980)}` }));
     const partial = REPORT.replace("Status: complete", "Status: partial");
@@ -899,15 +1007,11 @@ describe("isolated read-only subagent worker", () => {
         onToken(partial.slice(10));
         return completion(partial);
       }
-      if (compacted) {
-        onToken(REPORT);
-        return completion();
-      }
-      if (++round === 1) {
-        onToken(partial);
-        return completion(partial);
-      }
-      return completion("", [call("web.search", { query: `query ${round}` })]);
+      if (!compacted) return completion("", [call("web.search", { query: `query ${++round}` })]);
+      if (!request.messages.some((message) => message.role === "tool")) return completion("", [call("web.search", { query: "query 1" })]);
+      expect(request.messages.at(-1)?.content).toContain("Reused earlier read");
+      onToken(REPORT);
+      return completion();
     });
     await expect(runSubagent(input)).resolves.toBe(REPORT);
     expect(compacted).toBe(true);

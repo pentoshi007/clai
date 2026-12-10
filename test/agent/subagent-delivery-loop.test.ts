@@ -19,6 +19,37 @@ afterEach(() => {
 });
 
 describe("parent turn subagent delivery", () => {
+  it.each(["stop", "continue"] as const)("delivers a pause and lets the parent %s the same child", async (decision) => {
+    const route = { provider: "openai" as const, model: "gpt-4o-mini" };
+    const direction = "Verify only the export in index.ts, then report.";
+    const manager = new SubagentManager(`decision-loop-${decision}`, { worker: async (input) => {
+      if (input.run.attempt === 1) return { status: "paused", reason: "time", elapsedMs: 360_000, toolCalls: 31, recentCalls: ["fs.read index.ts"] };
+      expect(input.followup?.prompt).toBe(direction);
+      return "Verified the remaining export.";
+    } });
+    managers.push(manager);
+    manager.setEnabled(true);
+    const { id } = manager.start({ ...route, title: "Research", prompt: "Inspect the export", cwd: process.cwd() });
+    expect((await manager.wait(id)).status).toBe("paused");
+    const session = createSessionPolicy(manager.parentSessionId);
+    session.subagents = manager;
+    let issued = false;
+    stream.mockImplementation(async (request: CompletionRequest): Promise<CompletionResult> => {
+      if (issued) return { ...route, text: "Decision applied.", finishReason: "stop" };
+      const notice = request.messages.find((message) => message.content.includes("Paused, not failed."));
+      expect(notice?.content).toContain("31 tool calls");
+      expect(notice?.content).toContain("fs.read index.ts");
+      issued = true;
+      const tool = decision === "stop" ? { name: "subagent.stop", args: { id, attempt: 1 } }
+        : { name: "subagent.restart", args: { id, attempt: 1, action: "followup", prompt: direction } };
+      return { ...route, text: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", ...tool }] };
+    });
+    expect(await runAgent("Resolve the paused research assignment.", { ...route, session, maxSteps: 6 })).toBe("Decision applied.");
+    expect(manager.get(id)).toMatchObject(decision === "stop" ? { status: "stopped", attempt: 1 } : { status: "completed", attempt: 2, report: "Verified the remaining export." });
+    expect(manager.pendingResults()).toEqual([]);
+    expect(stream.mock.calls.length).toBeLessThanOrEqual(4);
+  });
+
   it.each(["completed", "error"] as const)("suspends a premature final answer until the child is %s", async (status) => {
     let settle: (() => void) | undefined;
     let childSignal: AbortSignal | undefined;

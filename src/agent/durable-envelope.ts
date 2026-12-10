@@ -89,7 +89,7 @@ export interface EnvelopeSubagentState {
   readonly title: string;
   readonly status: string;
   readonly attempt: number;
-  readonly result: "running" | "read" | "unread" | "none";
+  readonly result: "running" | "decision" | "read" | "unread" | "none";
   readonly digest?: string | undefined;
   readonly changes?: string | undefined;
 }
@@ -194,6 +194,7 @@ function conclusionLines(
 
 const SUBAGENT_RESULT_NOTE: Readonly<Record<EnvelopeSubagentState["result"], string>> = {
   running: "",
+  decision: ", decision pending",
   read: ", result read",
   unread: ", result pending delivery",
   none: ", no usable result",

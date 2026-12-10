@@ -31,6 +31,11 @@ describe("subagent report citations", () => {
     expect(subagentReportStatus(report(citation))).toBeUndefined();
   });
 
+  it("accepts a concise cited answer without asking for filler", () => {
+    const short = "Status: complete  \n## Findings\nPort 80.\n## Evidence\nconfig.ts:4\n## Next steps\nNone.\n## Coverage gaps\nNone.";
+    expect(subagentReportStatus(short)).toBe("completed");
+  });
+
   it("still requires all report sections when a filename citation is present", () => {
     expect(subagentReportStatus(report("Dockerfile:12").replace("## Coverage gaps", "## Other notes"))).toBeUndefined();
   });

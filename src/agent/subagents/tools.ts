@@ -9,6 +9,7 @@ import { SUBAGENT_TOOL_NAMES } from "../../tools/definitions/subagents.js";
 import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js";
 import { redactSecretsCached } from "../../store/redaction-cache.js";
 import { excerpt, recentToolExchanges } from "./diagnostics.js";
+import { deliveryEvidence, PAUSE_DECISION, pauseDescription } from "./research-handoff.js";
 
 export function isSubagentTool(name: string): boolean {
   return (SUBAGENT_TOOL_NAMES as readonly string[]).includes(name);
@@ -36,6 +37,7 @@ function summary(run: SubagentRun) {
     id: run.id, title: run.title, mode: modeOf(run), status: run.status, attempt: run.attempt,
     updatedAt: run.updatedAt, reportAvailable: Boolean(run.report), error: run.error, recovery: run.recovery,
     lastKnownSummaryAttempt: run.lastKnownSummary?.attempt,
+    ...(run.status === "paused" && run.pause ? { checkpoint: pauseDescription(run.pause) } : {}),
     ...(run.scope?.length ? { scope: displayScope(run.scope, run.workspace?.source ?? run.cwd) } : {}),
     ...(run.integration ? { integration: run.integration.status } : {}),
   };
@@ -67,8 +69,9 @@ function integrationView(run: SubagentRun) {
 }
 
 export function subagentResult(run: SubagentRun, offset = 0, length = 24_000, activityArtifact?: string) {
-  const evidence = run.report ?? run.lastKnownSummary?.report;
+  const evidence = deliveryEvidence(run);
   const report = evidence?.slice(offset, offset + length);
+  if (run.status === "paused" && run.pause) return { ...summary(run), recentCalls: run.pause.recentCalls, decision: PAUSE_DECISION, report: undefined, reportOffset: 0 };
   return { ...summary(run), report, reportOffset: offset, reportLength: evidence?.length, nextOffset: moreToRead(evidence, offset, length),
     ...(offset === 0 && modeOf(run) === "implement" ? integrationView(run) : {}),
     ...(!evidence ? { recentActivity: run.events.slice(-3).map((event) => ({ kind: event.kind, text: excerpt(event.text, 480) })), activityArtifact } : {}),
