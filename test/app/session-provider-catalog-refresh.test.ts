@@ -69,6 +69,18 @@ afterEach(() => {
 });
 
 describe("SessionController provider catalog refresh", () => {
+  it("waits for the first turn before prefetching the default route of an unbound session", async () => {
+    const session = new SessionController({ agent: new NoopAgent(), persistence: persistence(), emit: () => {} });
+    try {
+      expect(session.getState().provider).toBeUndefined();
+      expect(prefetch).not.toHaveBeenCalled();
+      await expect(session.submit("continue")).resolves.toMatchObject({ status: "completed" });
+      expect(prefetch).toHaveBeenCalledExactlyOnceWith(config.getConfig().defaultProvider);
+    } finally {
+      session.dispose();
+    }
+  });
+
   it("prefetches on model switch and refreshes the effective limit", async () => {
     const session = build();
     session.loadHistory([{ role: "user", content: "resume" }], {
@@ -110,19 +122,19 @@ describe("SessionController provider catalog refresh", () => {
   });
 
   it("does not read configuration after disposal when catalog prefetch completes", async () => {
-    const session = build();
-    let release: (() => void) | undefined;
+    let release!: () => void;
     prefetch.mockImplementationOnce(
       () => new Promise<void>((resolve) => {
         release = resolve;
       }),
     );
+    const session = build();
     session.setProvider(undefined);
     const getConfig = vi.spyOn(config, "getConfig");
     try {
       session.dispose();
       getConfig.mockClear();
-      release?.();
+      release();
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(getConfig).not.toHaveBeenCalled();
     } finally {

@@ -9,6 +9,10 @@
 - Keep the child’s prompt-cache key and retained evidence when continuing on the same route. Unfinished calls are not replayed automatically.
 - Preserve same-size edits during implementation worktree integration, even when Git timestamps have not changed.
 
+### Sessions
+
+- Don’t fetch a model catalog in a fresh unbound session until a provider is selected or the first turn uses the default provider.
+
 ## v5.12.1 — 2026-12-10
 
 ### Subagents

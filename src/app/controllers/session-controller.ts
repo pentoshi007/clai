@@ -83,7 +83,7 @@ import { DEFAULT_PERMISSION_MODE } from "../../safety/permission-mode.js";
 import type { ToolCall } from "../../types.js";
 import type { SecretPort } from "../ports/secret-port.js";
 import type { QuestionPort } from "../ports/question-port.js";
-import { TurnController, type TurnResult } from "./turn-controller.js";
+import { TurnController, type TurnResult, type TurnRunOptions } from "./turn-controller.js";
 import { SessionLoopRecovery } from "./session-loop-recovery.js";
 import { CompositeDisposable, type Disposable } from "./disposable.js";
 import {
@@ -182,6 +182,10 @@ export interface SessionControllerDeps {
 
 export type TurnEndListener = (result: TurnResult) => void;
 export type SessionStateListener = () => void;
+
+type SessionTurnOptions = TurnDisplayOptions & Pick<TurnRunOptions, "onStarted" | "onSubmitted"> & {
+  materializeHistoryImages?: boolean | undefined;
+};
 
 export class SessionController implements Disposable {
   readonly spool = new OutputSpool();
@@ -636,13 +640,15 @@ export class SessionController implements Disposable {
     this.notifyState();
   }
 
-  private refreshProviderCatalog(): void {
-    const provider = this.provider ?? getConfig().defaultProvider;
+  private get effectiveProvider(): ProviderId {
+    return this.provider ?? getConfig().defaultProvider;
+  }
+
+  private refreshProviderCatalog(provider = this.provider): void {
+    if (!provider) return;
     const generation = this.lifecycleGeneration;
     void prefetchProviderCatalog(provider).then(() => {
-      if (generation !== this.lifecycleGeneration) return;
-      const currentProvider = this.provider ?? getConfig().defaultProvider;
-      if (provider !== currentProvider) return;
+      if (generation !== this.lifecycleGeneration || provider !== this.effectiveProvider) return;
       this.setContextSnapshot(this.resolveContextSnapshot());
       this.notifyState();
     });
@@ -1321,23 +1327,13 @@ export class SessionController implements Disposable {
     return this.prompts.drain();
   }
 
-  private async runTurn(
-    prompt: string,
-    opts?: {
-      displayPrompt?: string | null | undefined;
-      materializeHistoryImages?: boolean | undefined;
-      onStarted?: (() => void) | undefined;
-      onSubmitted?: (() => void) | undefined;
-      internal?: boolean | undefined;
-    },
-  ): Promise<TurnResult> {
+  private async runTurn(prompt: string, opts?: SessionTurnOptions): Promise<TurnResult> {
     const config = getConfig();
     const provider = this.provider ?? config.defaultProvider;
     const model = this.model ?? getProviderModel(provider);
-    this.refreshProviderCatalog();
+    this.refreshProviderCatalog(provider);
     this.setContextSnapshot(this.resolveContextSnapshot());
     const providerReportedContextTokens = this.providerReportedContextTokens();
-    const checkpoint = this.continuationCheckpoint();
     const input: TurnRequestInput = {
       prompt,
       mode: this.mode,
@@ -1346,100 +1342,21 @@ export class SessionController implements Disposable {
       history: this.history,
       materializeImages: opts?.materializeHistoryImages !== false,
       displayPrompt: opts?.displayPrompt === null ? null : attachmentDisplayText(opts?.displayPrompt ?? prompt),
-      ...(checkpoint ? { previousTurn: checkpoint } : {}),
-      ...(this.lastMainRequestSnapshot
-        ? { previousSuccessfulRequest: this.lastMainRequestSnapshot }
-        : {}),
-      ...(providerReportedContextTokens !== undefined
-        ? { providerReportedContextTokens }
-        : {}),
-      ...(this.contextLimitTokens
-        ? { contextLimitTokens: this.contextLimitTokens }
-        : {}),
-      getContextLimitTokens: (routeProvider, routeModel) =>
-        customContextLimit(routeProvider, routeModel),
+      previousTurn: this.continuationCheckpoint(),
+      previousSuccessfulRequest: this.lastMainRequestSnapshot,
+      providerReportedContextTokens,
+      contextLimitTokens: this.contextLimitTokens,
+      getContextLimitTokens: customContextLimit,
     };
     const turnGeneration = this.lifecycleGeneration;
-    const userPrompt = opts?.displayPrompt ?? prompt;
-    if (this.isPromptHistoryEnabled() && opts?.displayPrompt !== null && !opts?.internal &&
-        userPrompt.trim() && !isInternalChatMessage({ role: "user", content: userPrompt })) {
-      void this.appendCapturedPrompt({
-        content: userPrompt,
-        timestamp: this.contextTimestamp(),
-        provider,
-        model,
-        effort: config.thinking.enabled ? config.thinking.effort : "off",
-      }).catch(() => undefined);
-    }
+    this.captureTurnPrompt(input, config.thinking.enabled ? config.thinking.effort : "off", opts);
     this.activeTurnGeneration = turnGeneration;
     this.unsettledTurns += 1;
     try {
-      const pending = this.turn.run(input, {
-        prepareRequest: async (signal) => {
-          const built = await buildTurnRequest({ ...input, signal });
-          signal.throwIfAborted();
-          if (built.fallbackReason) this.notice("info", built.fallbackReason);
-          for (const issue of built.imageIssues) this.notice("warn", issue);
-          const lateWorkNote = this.lateWork.takeNote();
-          return lateWorkNote ? { ...built.request, prompt: `${lateWorkNote}\n\n${built.request.prompt}` } : built.request;
-        },
-        confirm: this.deps.confirm,
-        requestSecret: this.deps.requestSecret,
-        askUser: this.deps.askUser,
-        session: this.policy,
-        onMessages: (messages) => {
-          if (turnGeneration !== this.lifecycleGeneration) return;
-          this.history = pathBackedMessages(messages);
-          this.contentVersion += 1;
-          this.notifyState();
-          this.scheduleAutosave();
-        },
-        onSuccessfulRequest: (snapshot) => {
-          if (turnGeneration !== this.lifecycleGeneration) return;
-          this.lastMainRequestSnapshot = snapshot;
-        },
-        onGeneration: (metrics) => {
-          if (!metrics || turnGeneration !== this.lifecycleGeneration ||
-              (this.provider ?? getConfig().defaultProvider) !== provider ||
-              (this.model ?? getProviderModel(provider)) !== model ||
-              generationTokensPerSecond(metrics) === undefined) return;
-          if (this.generation?.outputTokens === metrics.outputTokens &&
-              this.generation.durationMs === metrics.durationMs &&
-              this.generation.estimated === metrics.estimated) return;
-          this.generation = { ...metrics };
-          this.notifyState();
-        },
-        onStarted: opts?.onStarted,
-        onSubmitted: () => {
-          if (turnGeneration === this.lifecycleGeneration) opts?.onSubmitted?.();
-        },
-      });
+      const pending = this.turn.run(input, this.turnOptions(input, turnGeneration, opts));
       this.notifyState();
       const result = await pending;
-      if (this.activeTurnGeneration === turnGeneration) {
-        this.activeTurnGeneration = undefined;
-      }
-      this.notifyState();
-      this.responder?.scheduleWake();
-      const sameGeneration = turnGeneration === this.lifecycleGeneration;
-      if (sameGeneration) {
-        this.lastTurnResult = result;
-        this.restoredPreviousTurn = undefined;
-        if (!this.closing) {
-          this.loopRecovery.handle(result);
-          this.goal.handleTurnEnd(result);
-        }
-      }
-      if (
-        sameGeneration &&
-        (result.status === "completed" ||
-          result.status === "aborted" ||
-          result.status === "error")
-      ) {
-        await this.persistNow();
-      }
-      for (const listener of this.turnEndListeners) listener(result);
-      if (sameGeneration && !this.closing) this.prompts.settle(result);
+      await this.finishTurn(result, turnGeneration);
       return result;
     } finally {
       this.unsettledTurns -= 1;
@@ -1451,6 +1368,76 @@ export class SessionController implements Disposable {
       this.subagentDelivery.scheduleWake();
       this.goal.scheduleWake();
     }
+  }
+
+  private captureTurnPrompt(input: TurnRequestInput, effort: SessionPromptInput["effort"], opts?: SessionTurnOptions): void {
+    if (!this.isPromptHistoryEnabled() || opts?.displayPrompt === null || opts?.internal) return;
+    const content = opts?.displayPrompt ?? input.prompt;
+    if (!content.trim() || isInternalChatMessage({ role: "user", content })) return;
+    void this.appendCapturedPrompt({ content, timestamp: this.contextTimestamp(), provider: input.provider, model: input.model, effort })
+      .catch(() => undefined);
+  }
+
+  private turnOptions(input: TurnRequestInput, turnGeneration: number, opts?: SessionTurnOptions): TurnRunOptions {
+    const { provider, model } = input;
+    return {
+      prepareRequest: async (signal) => {
+        const built = await buildTurnRequest({ ...input, signal });
+        signal.throwIfAborted();
+        if (built.fallbackReason) this.notice("info", built.fallbackReason);
+        for (const issue of built.imageIssues) this.notice("warn", issue);
+        const lateWorkNote = this.lateWork.takeNote();
+        return lateWorkNote ? { ...built.request, prompt: `${lateWorkNote}\n\n${built.request.prompt}` } : built.request;
+      },
+      confirm: this.deps.confirm,
+      requestSecret: this.deps.requestSecret,
+      askUser: this.deps.askUser,
+      session: this.policy,
+      onMessages: (messages) => {
+        if (turnGeneration !== this.lifecycleGeneration) return;
+        this.history = pathBackedMessages(messages);
+        this.contentVersion += 1;
+        this.notifyState();
+        this.scheduleAutosave();
+      },
+      onSuccessfulRequest: (snapshot) => {
+        if (turnGeneration !== this.lifecycleGeneration) return;
+        this.lastMainRequestSnapshot = snapshot;
+      },
+      onGeneration: (metrics) => {
+        if (!metrics || turnGeneration !== this.lifecycleGeneration ||
+            this.effectiveProvider !== provider ||
+            (this.model ?? getProviderModel(provider)) !== model ||
+            generationTokensPerSecond(metrics) === undefined) return;
+        if (this.generation?.outputTokens === metrics.outputTokens &&
+            this.generation.durationMs === metrics.durationMs &&
+            this.generation.estimated === metrics.estimated) return;
+        this.generation = { ...metrics };
+        this.notifyState();
+      },
+      onStarted: opts?.onStarted,
+      onSubmitted: () => {
+        if (turnGeneration === this.lifecycleGeneration) opts?.onSubmitted?.();
+      },
+    };
+  }
+
+  private async finishTurn(result: TurnResult, turnGeneration: number): Promise<void> {
+    if (this.activeTurnGeneration === turnGeneration) this.activeTurnGeneration = undefined;
+    this.notifyState();
+    this.responder?.scheduleWake();
+    const sameGeneration = turnGeneration === this.lifecycleGeneration;
+    if (sameGeneration) {
+      this.lastTurnResult = result;
+      this.restoredPreviousTurn = undefined;
+      if (!this.closing) {
+        this.loopRecovery.handle(result);
+        this.goal.handleTurnEnd(result);
+      }
+      await this.persistNow();
+    }
+    for (const listener of this.turnEndListeners) listener(result);
+    if (sameGeneration && !this.closing) this.prompts.settle(result);
   }
 
   private scheduleAutosave(): void {
