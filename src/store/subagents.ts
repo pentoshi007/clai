@@ -170,7 +170,7 @@ function validTokenCount(value: unknown): value is number {
 }
 
 function validPause(pause: ResearchPause): boolean {
-  return pause?.status === "paused" && ["time", "duplicate_reads", "invalid_replies"].includes(pause.reason)
+  return pause?.status === "paused" && ["time", "tool_calls", "duplicate_reads", "invalid_replies"].includes(pause.reason)
     && validTokenCount(pause.elapsedMs) && validTokenCount(pause.toolCalls) && Array.isArray(pause.recentCalls)
     && pause.recentCalls.length <= 2 && pause.recentCalls.every((text) => typeof text === "string" && text.length <= 160);
 }

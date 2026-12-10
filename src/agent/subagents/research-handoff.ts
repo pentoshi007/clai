@@ -3,7 +3,8 @@ import type { ResearchPause, SubagentRun } from "./types.js";
 export const PAUSE_DECISION = "Decide now: subagent.stop with id and attempt if no more work is needed, or subagent.restart with id, attempt, action=followup and a short prompt naming only the remaining in-scope question. Ask for a prompt report; do not poll or resend prior evidence.";
 
 const causes: Record<ResearchPause["reason"], string> = {
-  time: "six-minute checkpoint",
+  time: "time checkpoint",
+  tool_calls: "tool-call checkpoint",
   duplicate_reads: "only repeated reads after reuse guidance",
   invalid_replies: "no usable report or tool call after repair guidance",
 };

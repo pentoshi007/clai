@@ -245,6 +245,7 @@ class SubagentAttempt {
     const repeats = this.research ? 0 : this.countImplementationResult(call, result);
     const progressed = this.research ? !result.suppressedRepeat : result.ok && repeats === 1;
     this.appendResult(call, result, progressed);
+    this.slice?.checkAfterTool();
     if (repeats >= 8) throw new Error("Implementation subagent repeated the same tool with unchanged output eight times.");
     return progressed;
   }

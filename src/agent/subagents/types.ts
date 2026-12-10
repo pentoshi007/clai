@@ -7,7 +7,7 @@ export type SubagentStatus = "running" | "stopping" | "paused" | "completed" | "
 
 export interface ResearchPause {
   readonly status: "paused";
-  readonly reason: "time" | "duplicate_reads" | "invalid_replies";
+  readonly reason: "time" | "tool_calls" | "duplicate_reads" | "invalid_replies";
   readonly elapsedMs: number;
   readonly toolCalls: number;
   readonly recentCalls: readonly string[];

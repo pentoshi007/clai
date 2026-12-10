@@ -3,7 +3,8 @@ import { sanitizeSubagentText } from "../../store/subagents.js";
 import { excerpt } from "./diagnostics.js";
 import type { ResearchPause } from "./types.js";
 
-export const RESEARCH_SLICE_MS = 6 * 60_000;
+export const RESEARCH_SLICE_MS = 10 * 60_000;
+const RESEARCH_SLICE_TOOL_CALLS = 150;
 
 export class PauseResearch extends Error {
   constructor(readonly reason: ResearchPause["reason"]) {
@@ -32,6 +33,11 @@ export class ResearchSlice {
     this.calls++;
     const label = sanitizeSubagentText(`${call.name} ${JSON.stringify(call.args)}`);
     this.recentCalls = [...this.recentCalls.slice(-1), excerpt(label, 160)];
+  }
+
+  checkAfterTool(): void {
+    this.checkTime();
+    if (this.calls >= RESEARCH_SLICE_TOOL_CALLS) throw new PauseResearch("tool_calls");
   }
 
   pause(reason: ResearchPause["reason"]): ResearchPause {

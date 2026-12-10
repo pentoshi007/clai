@@ -44,6 +44,14 @@ function call(name: string, args: Record<string, unknown> = {}, id = "call-1"): 
   return { id, name, args };
 }
 
+function toolReply(native: boolean, calls: NativeToolCall[]): CompletionResult {
+  return native ? completion("", calls) : completion(calls.map(({ name, args }) => `\`\`\`tool\n${JSON.stringify({ name, args })}\n\`\`\``).join("\n"));
+}
+
+function searchBatch(first: number, count: number): NativeToolCall[] {
+  return Array.from({ length: count }, (_, i) => call("web.search", { query: `scope ${first + i}` }, `search-${first + i}`));
+}
+
 function requestPrefix({ messages, tools, toolChoice }: CompletionRequest) {
   return structuredClone({ messages, tools, toolChoice });
 }
@@ -244,7 +252,7 @@ describe("isolated read-only subagent worker", () => {
     vi.mocked(streamWithProvider).mockImplementation(async () => {
       if (++round === 41) return completion();
       const tool = call("web.search", { query: `scope ${round}` }, `call-${round}`);
-      return native ? completion("", [tool]) : completion(["```tool", JSON.stringify({ name: tool.name, args: tool.args }), "```"].join("\n"));
+      return toolReply(native, [tool]);
     });
     await expect(runSubagent(input)).resolves.toBe(REPORT);
     expect(runToolCall).toHaveBeenCalledTimes(40);
@@ -311,6 +319,69 @@ describe("isolated read-only subagent worker", () => {
     const next = vi.mocked(streamWithProvider).mock.calls[1]![0];
     expect(next.toolChoice).toBe("auto");
     expect(next.messages.flatMap((message) => message.toolCallId ?? [])).toEqual(calls.map((tool) => tool.id));
+  });
+
+  it.each([true, false])("pauses after 150 dispatches, not cached reads, and resumes only with direction: native=%s", async (native) => {
+    vi.mocked(resolveToolDialect).mockReturnValue(native ? "openai" : "none");
+    vi.mocked(runToolCall).mockImplementation(async ({ args }) => ({ ok: true, output: `Found ${args.query}` }));
+    const stream = vi.mocked(streamWithProvider);
+    for (let first = 0; first < 149; first += 5) {
+      stream.mockResolvedValueOnce(toolReply(native, searchBatch(first, Math.min(5, 149 - first))));
+    }
+    const [cached] = searchBatch(148, 1);
+    stream.mockResolvedValueOnce(toolReply(native, [{ ...cached!, id: "reuse" }, ...searchBatch(149, 2)])).mockResolvedValue(completion());
+    await expect(runSubagent(input)).resolves.toMatchObject({
+      status: "paused", reason: "tool_calls", toolCalls: 150,
+      recentCalls: [expect.stringContaining('"scope 148"'), expect.stringContaining('"scope 149"')],
+    });
+    expect(runToolCall).toHaveBeenCalledTimes(150);
+    expect(stream).toHaveBeenCalledTimes(31);
+    const saved = checkpoint!;
+    expect(saved.pending).toBeUndefined();
+    const results = saved.messages.slice(-3);
+    expect(results[0]?.content).toContain("Reused earlier read");
+    expect(results[1]?.content).toContain("Found scope 149");
+    expect(results[2]?.content).toContain("Paused without a result");
+    if (native) expect(results[2]).toMatchObject({ toolCallId: "search-150", ok: false });
+    const followup = { prompt: "Check only scope 151 and report." };
+    stream.mockResolvedValueOnce(toolReply(native, searchBatch(151, 1)));
+    await expect(runSubagent({ ...input, run: { ...input.run, attempt: 2 }, checkpoint: saved, followup })).resolves.toBe(REPORT);
+    expect(runToolCall).toHaveBeenCalledTimes(151);
+    expect(vi.mocked(runToolCall).mock.lastCall?.[0].args.query).toBe("scope 151");
+    const requests = stream.mock.calls;
+    const resumed = requests[31]![0];
+    expect(resumed.messages.slice(0, -1)).toEqual(saved.messages);
+    expect(resumed.messages.at(-1)?.content).toContain(followup.prompt);
+    expect(resumed.tools).toEqual(requests[0]![0].tools);
+  });
+
+  it("pauses before another model round when the final dispatched tool returns an error", async () => {
+    vi.mocked(runToolCall).mockImplementation(async ({ args }) => args.query === "scope 149"
+      ? { ok: false, output: "Search unavailable" }
+      : { ok: true, output: `Found ${args.query}` });
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(toolReply(true, searchBatch(0, 150))).mockResolvedValue(completion());
+    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "tool_calls", toolCalls: 150 });
+    expect(runToolCall).toHaveBeenCalledTimes(150);
+    expect(streamWithProvider).toHaveBeenCalledOnce();
+    expect(checkpoint?.messages.at(-1)).toMatchObject({ toolCallId: "search-149", ok: false, content: "Error: Search unavailable" });
+  });
+
+  it("counts a tool from before compaction toward the same call checkpoint", async () => {
+    vi.mocked(effectiveContextWindowTokens).mockReturnValue(8192);
+    vi.mocked(runToolCall).mockResolvedValueOnce({ ok: true, output: "x".repeat(12_000) });
+    vi.mocked(streamWithProvider)
+      .mockResolvedValueOnce(toolReply(true, searchBatch(0, 1)))
+      .mockImplementationOnce(async (request) => {
+        expect(isCompacting(request)).toBe(true);
+        vi.mocked(effectiveContextWindowTokens).mockReturnValue(128_000);
+        return completion(REPORT.replace("Status: complete", "Status: partial"));
+      })
+      .mockResolvedValueOnce(toolReply(true, searchBatch(1, 150)))
+      .mockResolvedValue(completion());
+    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "tool_calls", toolCalls: 150 });
+    expect(runToolCall).toHaveBeenCalledTimes(150);
+    expect(streamWithProvider).toHaveBeenCalledTimes(3);
+    expect(checkpoint?.messages.at(-1)).toMatchObject({ toolCallId: "search-150", ok: false });
   });
 
   it("refuses additional tools when report context is all that remains", async () => {
@@ -421,11 +492,11 @@ describe("isolated read-only subagent worker", () => {
     });
     const outcome = runSubagent(input);
     await started;
-    await vi.advanceTimersByTimeAsync(359_999);
+    await vi.advanceTimersByTimeAsync(599_999);
     const request = vi.mocked(streamWithProvider).mock.calls[0]![0];
     expect(request.signal?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    expect(await outcome).toEqual({ status: "paused", reason: "time", elapsedMs: 360_000, toolCalls: 0, recentCalls: [] });
+    expect(await outcome).toEqual({ status: "paused", reason: "time", elapsedMs: 600_000, toolCalls: 0, recentCalls: [] });
     expect(request.signal?.aborted).toBe(true);
     expect(streamWithProvider).toHaveBeenCalledOnce();
     expect(runToolCall).not.toHaveBeenCalled();
