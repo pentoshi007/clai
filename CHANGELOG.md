@@ -1,5 +1,14 @@
 # Changelog
 
+## v5.12.1 — 2026-12-10
+
+### Subagents
+
+- Skip equivalent searches and reuse known matches across compaction. A new search scope or a new matching line remains eligible for investigation.
+- Replace fixed request and tool-call limits with a six-minute research checkpoint. The parent sees elapsed time, the dispatch count, and up to two recent calls, then decides whether to stop or continue with a focused prompt.
+- Preserve the child’s checkpoint and prompt-cache key when continuing in the same process. Recover retained findings and redacted recent tool activity after a process restart.
+- Preserve same-size edits in implementation subagent worktrees, even when Git timestamps have not changed.
+
 ## v5.12.0 — 2026-12-06
 
 ### Grok (xAI)
