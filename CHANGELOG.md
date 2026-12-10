@@ -1,5 +1,14 @@
 # Changelog
 
+## v5.12.2 — 2026-12-10
+
+### Subagents
+
+- Pause research at ten minutes or after 150 actual tool calls, whichever comes first. Cached reads do not count. The parent sees elapsed time, the dispatch count, and up to two recent calls, then decides whether to stop or continue with a focused prompt.
+- Skip equivalent searches and reuse known matches across compaction without hiding new matches or blocking searches in a different scope.
+- Keep the child’s prompt-cache key and retained evidence when continuing on the same route. Unfinished calls are not replayed automatically.
+- Preserve same-size edits during implementation worktree integration, even when Git timestamps have not changed.
+
 ## v5.12.1 — 2026-12-10
 
 ### Subagents
