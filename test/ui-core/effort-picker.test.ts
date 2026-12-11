@@ -220,19 +220,17 @@ it("refreshes River effort choices from catalog metadata", () => {
 
 it.each(["high", "none"] as const)("marks the discovered River effort %s as active instead of a stale preference", (effort) => {
   const services = makeServices();
-  const previous = { ...getConfig().thinking };
   const model = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
   try {
     resetReasoningKnowledge();
     rememberMainEffort("river", model, "max", effort);
     registerWireRejectionEfforts("river", model, [effort]);
-    setThinking({ enabled: true, effort: "max" });
+    services.session.setSessionThinking({ enabled: true, effort: "max" });
     const picker = openEffortPicker(services, "river", model);
     expect(picker.options.filter((option) => option.active).map((option) => option.value)).toEqual([
       effort === "none" ? "off" : effort,
     ]);
   } finally {
-    setThinking(previous);
     resetReasoningKnowledge();
     services.dispose();
   }
@@ -264,13 +262,31 @@ describe("/effort ultra", () => {
     services.session.setModel?.("llama3.1:8b");
     expect(services.session.subagents.enabled).toBe(false);
     handleReasoning(services, { name: "effort", args: "ultra" });
-    expect(getConfig().thinking).toMatchObject({ enabled: true, effort: "max", ultra: true });
+    expect(services.session.getState().thinking).toMatchObject({ enabled: true, effort: "max", ultra: true });
     expect(services.session.subagents.enabled).toBe(true);
     expect(notices.mock.calls.map(([, text]) => text).join("\n")).toMatch(/ultra · highest that works[\s\S]*cost noticeably more/);
     handleReasoning(services, { name: "effort", args: "high" });
-    expect(getConfig().thinking).toEqual({ enabled: true, effort: "high" });
+    expect(services.session.getState().thinking).toEqual({ enabled: true, effort: "high" });
     expect(services.session.subagents.enabled).toBe(false);
-    setThinking({ enabled: false, effort: "medium" });
+    services.dispose();
+  });
+
+  it("keeps ultra isolated from another open session and a subsequently opened one", () => {
+    const initial = getConfig().thinking;
+    const a = makeServices();
+    const b = makeServices();
+    try {
+      handleReasoning(a, { name: "effort", args: "ultra" });
+      expect(getConfig().thinking).toEqual(initial);
+      const c = makeServices();
+      try {
+        for (const session of [b, c]) {
+          expect(openEffortPicker(session, "ollama", "llama3.1:8b").ultra?.active).toBe(false);
+          expect(session.session.subagents.enabled).toBe(false);
+        }
+        expect(openEffortPicker(a, "ollama", "llama3.1:8b").ultra?.active).toBe(true);
+      } finally { c.dispose(); }
+    } finally { a.dispose(); b.dispose(); }
   });
 
   it("names the resolved level for routes with a known ceiling", () => {
@@ -281,8 +297,8 @@ describe("/effort ultra", () => {
     handleReasoning(services, { name: "effort", args: "ultra" });
     expect(notices.mock.calls[0]?.[1]).toBe("thinking → ultra · max for tokenrouter/moonshotai/kimi-k3 · orchestration on");
     handleReasoning(services, { name: "effort", args: "off" });
-    expect(getConfig().thinking.ultra).toBeUndefined();
-    setThinking({ enabled: false, effort: "medium" });
+    expect(services.session.getState().thinking.ultra).toBeUndefined();
+    services.dispose();
   });
 
   it("keeps orchestration the user enabled when ultra is switched off", () => {
@@ -291,7 +307,7 @@ describe("/effort ultra", () => {
     handleReasoning(services, { name: "effort", args: "ultra" });
     handleReasoning(services, { name: "effort", args: "medium" });
     expect(services.session.subagents.enabled).toBe(true);
-    setThinking({ enabled: false, effort: "medium" });
+    services.dispose();
   });
 
   it("enables orchestration for sessions created while ultra is selected", () => {

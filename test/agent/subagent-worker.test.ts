@@ -132,6 +132,7 @@ describe("isolated read-only subagent worker", () => {
     expect(requests[0]!.messages[0]!.content.length).toBeLessThan(1800);
     expect(requests[0]!.messages[0]!.content).not.toMatch(/Available tool schemas|```tool/);
     expect(requests[0]!.messages[0]!.content).toContain("only what is required to answer the assigned question at the requested depth");
+    expect(requests[0]!.messages[0]!.content).toContain("do not perform unnecessary reads to fill a batch");
     expect(requests[0]!.messages[0]!.content).toContain("stop and report immediately");
     expect(requests[0]!.messages[1]!.content).toContain(input.run.prompt);
     expect(requests[1]!.messages[2]).toMatchObject({ role: "assistant", toolCalls: [{ id: "native-42" }], reasoningBlock, reasoningArtifacts });

@@ -63,7 +63,7 @@ import { useOverlayState } from "../../ui-core/react/use-overlay.js";
 import { useSessionState } from "../../ui-core/react/use-session-state.js";
 import { clipComposerMeta, composerEffortLabel, formatComposerMeta } from "../../ui-core/composer/composer-meta.js";
 import { transcriptScrollPort } from "../components/transcript/transcript-scroll-port.js";
-import { consumePlanSuggestionInput } from "../../ui-core/plan/plan-lifecycle.js";
+import { submitComposerPrompt } from "../../ui-core/composer/submit-composer-prompt.js";
 import {
   countComposerVisualLines,
   resolveComposerTextRows,
@@ -149,7 +149,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
     activeProvider,
     activeModel,
     cfg.permissions,
-    composerEffortLabel(activeProvider, activeModel, cfg.thinking),
+    composerEffortLabel(activeProvider, activeModel, session.thinking),
   );
 
   const shouldOwnKeyboard =
@@ -519,24 +519,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
       }
       return;
     }
-    const revision = consumePlanSuggestionInput(services, prompt);
-    if (revision) {
-      if (services.session.getState().running) {
-        services.session.enqueue(revision.modelPrompt, {
-          displayPrompt: revision.displayPrompt,
-        });
-      } else {
-        await services.session.submit(revision.modelPrompt, {
-          displayPrompt: revision.displayPrompt,
-        });
-      }
-      return;
-    }
-    if (services.session.getState().running) {
-      services.session.enqueue(prompt);
-    } else {
-      await services.session.submit(prompt);
-    }
+    await submitComposerPrompt(services, prompt);
   }
 
   function onComposerWheel(event: MouseEvent): void {
@@ -713,6 +696,10 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
   function onKeyDown(key: KeyEvent): void {
     if (props.inputSuspended) return;
     if (!shouldOwnKeyboard && menuKindRef.current === "none") return;
+    if (shouldOwnKeyboard && chordFromKeyEvent(key) === "tab" && refreshMenu().kind === "none" && services.session.toggleFollowUpMode()) {
+      key.preventDefault();
+      return;
+    }
     handleMenuOrComposerKey(key);
   }
 
@@ -727,7 +714,8 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
   const previewRows = hoveredPaste ? Math.min(4, hoveredPaste.lines + 1, Math.max(0, props.height - 1)) : 0;
   const textRows = resolveComposerTextRows(contentRows, props.height - previewRows);
   const boxHeight = textRows + previewRows + 2;
-  const metaShown = clipComposerMeta(metaLabel, inputWidth);
+  const delivery = props.running && !props.inputSuspended ? session.followUpMode : undefined;
+  const metaShown = clipComposerMeta(metaLabel, inputWidth, delivery);
   const chromeFg = shouldOwnKeyboard ? theme.inputBorder : theme.muted;
 
   function focusComposer(): boolean {
@@ -813,6 +801,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
         mode={session.mode}
         placeholder={composerPlaceholder({
           phase: props.inputSuspended ? "suspended" : props.running ? "running" : "idle",
+          followUpMode: delivery,
           width: inputWidth - COMPOSER_CHROME_COLUMNS,
           newlineLabel: resolveNewlineHint(services.capabilities).label,
         })}

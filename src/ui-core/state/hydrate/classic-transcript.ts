@@ -145,7 +145,7 @@ export function hydrateFromClassicTranscript(
           kind: "compacted",
           summary: raw.summary ?? "Compacted context",
           beforeTokens: raw.beforeTokens ?? 0,
-          afterTokens: raw.afterTokens ?? raw.beforeTokens ?? 0,
+          afterTokens: raw.afterTokens,
           ...(raw.measurement ? { measurement: raw.measurement } : {}),
           ...(raw.error ? { error: raw.error } : {}),
           ...(endedAt !== undefined ? { endedAt } : {}),

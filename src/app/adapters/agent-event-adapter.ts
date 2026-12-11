@@ -101,6 +101,15 @@ export class AgentEventAdapter {
         this.generationStartSequence = this.sequencer.current;
         this.deferredReasoningText = undefined;
         return;
+      case "user-steer":
+        this.closeReasoningSpan();
+        this.push("user-steer", {
+          text: event.text,
+          ...(event.displayPrompt !== undefined
+            ? { displayPrompt: event.displayPrompt }
+            : {}),
+        });
+        return;
       case "turn-start":
         this.push("turn-started", {
           prompt: event.prompt,

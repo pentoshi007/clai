@@ -17,7 +17,7 @@ function sections(text: string): Map<string, string> {
 }
 
 export function subagentReportStatus(text: string, mode: SubagentMode = "research"): "completed" | "partial" | undefined {
-  const status = /^Status:[ \t]*(complete|partial)[ \t]*\r?\n/i.exec(text.trimStart())?.[1]?.toLowerCase();
+  const status = /^Status:[ \t]*(complete|partial)[.;]?[ \t]*\r?\n/i.exec(text.trimStart())?.[1]?.toLowerCase();
   if (!status || Buffer.byteLength(text) > SUBAGENT_LIMITS.report) return undefined;
   const found = sections(text);
   if (!REPORT_SECTIONS[mode].every((heading) => found.get(heading))) return undefined;

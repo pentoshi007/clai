@@ -74,6 +74,15 @@ function applyTurnStarted(state: TranscriptState, event: EventFor<"turn-started"
   });
 }
 
+function applyUserSteer(state: TranscriptState, event: EventFor<"user-steer">): TranscriptState {
+  const display = event.payload.displayPrompt !== undefined ? event.payload.displayPrompt : event.payload.text;
+  if (display === null || display === "") return state;
+  return appendItem(state, {
+    id: `user-${event.id}`, sequence: event.sequence, turnId: event.turnId,
+    timestamp: event.timestamp, kind: "user", text: display,
+  });
+}
+
 function applyStatus(state: TranscriptState, event: EventFor<"status">): TranscriptState {
   const raw = event.payload.text ?? "";
   const trimmed = raw.replace(/\s+/g, " ").trim();
@@ -141,14 +150,14 @@ function applyCompactionStarted(state: TranscriptState, event: EventFor<"compact
       const compacted = item as CompactedItem;
       return {
         ...compacted, streaming: true, error: undefined, beforeTokens: event.payload.beforeTokens,
-        ...(event.payload.measurement ? { measurement: event.payload.measurement } : {}),
+        afterTokens: undefined, measurement: event.payload.measurement,
         startedAt: compacted.startedAt ?? event.timestamp, endedAt: undefined,
       };
     });
   }
   return appendItem(state, {
     id, sequence: event.sequence, turnId: event.turnId, timestamp: event.timestamp,
-    kind: "compacted", summary: "", beforeTokens: event.payload.beforeTokens, afterTokens: event.payload.beforeTokens,
+    kind: "compacted", summary: "", beforeTokens: event.payload.beforeTokens,
     ...(event.payload.measurement ? { measurement: event.payload.measurement } : {}),
     streaming: true, startedAt: event.timestamp,
   });
@@ -188,6 +197,7 @@ function applyCompactionFailed(state: TranscriptState, event: EventFor<"compacti
   const failed: CompactedItem = {
     ...(existing?.kind === "compacted" ? existing : {
       id, timestamp: event.timestamp, kind: "compacted" as const, beforeTokens: retainedTokens,
+      measurement: event.payload.measurement,
     }),
     sequence: event.sequence, turnId: event.turnId, summary: "", afterTokens: retainedTokens,
     streaming: false, error: event.payload.message,
@@ -225,6 +235,7 @@ const eventHandlers: { [K in AppEventType]: (state: TranscriptState, event: AppE
   "turn-started": applyTurnStarted,
   status: applyStatus,
   "assistant-delta": applyAssistantDelta,
+  "user-steer": applyUserSteer,
   "assistant-message": applyAssistantMessage,
   "thinking-delta": applyThinkingDelta,
   "thinking-block": applyThinkingBlock,

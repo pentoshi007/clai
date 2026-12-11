@@ -1,3 +1,4 @@
+import type { FollowUpMode } from "../../app/follow-up-mode.js";
 import type { Mode } from "../../types.js";
 import {
   COMPOSER_CHROME_COLUMNS,
@@ -21,6 +22,7 @@ export interface ComposerFrameInput {
   readonly text: string;
   readonly mode: Mode;
   readonly phase: ComposerPhase;
+  readonly followUpMode?: FollowUpMode;
   readonly unicode: boolean;
   readonly metaLabel?: string | undefined;
 }
@@ -61,6 +63,7 @@ export function composerFrame(input: ComposerFrameInput): ComposerFrame {
     budget,
   );
   const suspended = input.phase === "suspended";
+  const delivery = input.phase === "running" ? input.followUpMode ?? "steer" : undefined;
 
   return {
     width,
@@ -73,12 +76,13 @@ export function composerFrame(input: ComposerFrameInput): ComposerFrame {
     mode: input.mode,
     placeholder: composerPlaceholder({
       phase: input.phase,
+      followUpMode: delivery,
       width: textWidth,
       newlineLabel: CLASSIC_NEWLINE_LABEL,
       unicode: input.unicode,
     }),
     showCaret: !suspended,
-    meta: clipComposerMeta(input.metaLabel ?? "", width),
+    meta: clipComposerMeta(input.metaLabel ?? "", width, delivery),
   };
 }
 

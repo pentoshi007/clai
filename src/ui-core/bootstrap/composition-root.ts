@@ -1,5 +1,5 @@
 
-import type { Mode, ProviderId } from "../../types.js";
+import type { Mode, ProviderId, ReasoningPreference } from "../../types.js";
 import type { AnyAppEvent } from "../../app/events/app-event.js";
 import type { Clock, IdFactory } from "../../app/events/sequencer.js";
 import type { AgentPort } from "../../app/ports/agent-port.js";
@@ -91,6 +91,7 @@ export interface CompositionOptions {
   readonly requestSessionSwitch?: ((sessionId: string, closeCurrent: boolean, fresh?: boolean) => boolean) | undefined;
   readonly provider?: ProviderId | undefined;
   readonly model?: string | undefined;
+  readonly thinking?: ReasoningPreference | undefined;
   readonly mode?: Mode | undefined;
   readonly noHistory?: boolean | undefined;
   readonly sessionId?: string | undefined;
@@ -338,6 +339,7 @@ export function createCompositionRoot(
     askUser: ports.askUser,
     provider: options.provider,
     model: options.model,
+    thinking: options.thinking,
     mode: options.mode,
     sessionId: options.sessionId,
     idFactory: options.idFactory,

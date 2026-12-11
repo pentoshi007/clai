@@ -116,6 +116,12 @@ function reply(step: Step, round: number, reasoning: boolean, body: Record<strin
   ]);
 }
 
+function isPreflight(headers: Record<string, string>, body: Record<string, unknown>): boolean {
+  if (headers["x-clai-session"]?.startsWith("preflight-")) return true;
+  const messages = body.messages;
+  return Array.isArray(messages) && messages.length === 1 && messages[0]?.role === "user" && messages[0]?.content === "Reply with exactly: ok";
+}
+
 function lowercaseHeaders(raw: HeadersInit | undefined): Record<string, string> {
   const headers: Record<string, string> = {};
   if (raw instanceof Headers) raw.forEach((value, key) => (headers[key.toLowerCase()] = value));
@@ -138,13 +144,8 @@ async function runSession(provider: ProviderId, model: string, reasoning: boolea
       }
       const headers = lowercaseHeaders(init?.headers);
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      if (String(headers["x-clai-session"] ?? "").startsWith("preflight-")) {
-        return responsesWire
-          ? buildWireResponse("meta_responses", "stream", "answer", model)
-          : streamResponse([
-              sse({ id: "p", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }),
-              "data: [DONE]\n\n",
-            ]);
+      if (isPreflight(headers, body)) {
+        return buildWireResponse(responsesWire ? "meta_responses" : "chat_completions", body.stream === true ? "stream" : "complete", "answer", model);
       }
       const steps = TURNS[turn]!.steps;
       const step = steps[Math.min(round, steps.length - 1)]!;

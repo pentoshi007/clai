@@ -80,7 +80,7 @@ import { confirmToolExecution } from "../../agent/confirm-port.js";
 import { createPromptMutex } from "../../agent/turn/tool-call-preparation.js";
 import { isPentestToolCall } from "../../safety/classifier.js";
 import { DEFAULT_PERMISSION_MODE } from "../../safety/permission-mode.js";
-import type { ToolCall } from "../../types.js";
+import type { ReasoningPreference, ToolCall } from "../../types.js";
 import type { SecretPort } from "../ports/secret-port.js";
 import type { QuestionPort } from "../ports/question-port.js";
 import { TurnController, type TurnResult, type TurnRunOptions } from "./turn-controller.js";
@@ -93,8 +93,10 @@ import {
   persistedContextUsage,
   SessionPersistenceQueue,
 } from "./session-persistence.js";
+import { otherFollowUpMode, type FollowUpMode } from "../follow-up-mode.js";
 import {
   SessionPromptQueue,
+  type QueuedPromptOptions,
   type TurnDisplayOptions,
 } from "./session-prompt-queue.js";
 import {
@@ -138,6 +140,8 @@ export interface SessionState {
   readonly provider: ProviderId | undefined;
   readonly model: string | undefined;
   readonly running: boolean;
+  readonly followUpMode: FollowUpMode;
+  readonly thinking: Readonly<ReasoningPreference>;
   readonly compacting: boolean;
   readonly historyLength: number;
   readonly queued: readonly string[];
@@ -161,6 +165,7 @@ export interface SessionControllerDeps {
   readonly interactiveSessions?: InteractiveSessionsPort | undefined;
   readonly emit: (event: AnyAppEvent) => void;
   readonly sessionId?: string | undefined;
+  readonly thinking?: ReasoningPreference | undefined;
   readonly provider?: ProviderId | undefined;
   readonly model?: string | undefined;
   readonly mode?: Mode | undefined;
@@ -197,6 +202,7 @@ export class SessionController implements Disposable {
   private subagentsValue: SubagentManager;
   private readonly subagentDelivery: SessionSubagents;
   private ultraOrchestration = false;
+  private thinkingValue: Readonly<ReasoningPreference>;
   private unsettledTurns = 0;
   private readonly disposables = new CompositeDisposable();
   private readonly turnEndListeners = new Set<TurnEndListener>();
@@ -210,6 +216,7 @@ export class SessionController implements Disposable {
   private provider: ProviderId | undefined;
   private model: string | undefined;
   private mode: Mode;
+  private followUpMode: FollowUpMode = "steer";
   private compactingFlag = false;
   private readonly activeCompactions = new Set<string>();
   private compactAbort: AbortController | undefined;
@@ -262,6 +269,7 @@ export class SessionController implements Disposable {
     this.provider = deps.provider;
     this.model = deps.model;
     this.mode = deps.mode ?? "agent";
+    this.thinkingValue = Object.freeze({ ...(deps.thinking ?? getConfig().thinking) });
     this.policy = createSessionPolicy(this.sessionIdValue);
     this.subagentsValue = this.createSubagents();
     this.policy.subagents = this.subagentsValue;
@@ -456,6 +464,8 @@ export class SessionController implements Disposable {
       provider: this.provider,
       model: this.model,
       running: this.turn.running,
+      followUpMode: this.followUpMode,
+      thinking: this.thinkingValue,
       compacting:
         this.compactingFlag ||
         (this.turn.running && this.activeCompactions.size > 0),
@@ -665,6 +675,7 @@ export class SessionController implements Disposable {
     options: {
       sessionId?: string;
       title?: string | undefined;
+      thinking?: ReasoningPreference | undefined;
       contextUsage?: ContextUsageSnapshot | PartialUsageSnapshot | undefined;
       persistenceRevision?: number | undefined;
       previousTurn?: PreviousTurnSignal | undefined;
@@ -679,6 +690,8 @@ export class SessionController implements Disposable {
     } = {},
   ): void {
     this.beginLifecycleGeneration();
+    const switching = options.sessionId !== undefined && options.sessionId !== this.sessionIdValue;
+    this.thinkingValue = Object.freeze({ ...(options.thinking ?? (switching ? getConfig().thinking : this.thinkingValue)) });
     this.applyRestoredModel(options.provider, options.model);
     const healed: ChatMessage[] = messages.map((m) => ({ ...m }));
     repairToolProtocol(healed);
@@ -805,7 +818,7 @@ export class SessionController implements Disposable {
         baseRequest: base,
         provider,
         model,
-        ...(provider === "codex" ? { thinking: { ...config.thinking } } : {}),
+        ...(provider === "codex" ? { thinking: { ...this.thinkingValue } } : {}),
         contextLimitTokens: effectiveContextWindowTokens(provider, model, customContextLimit(provider, model)),
         signal,
         onUsage: (result) => {
@@ -875,7 +888,16 @@ export class SessionController implements Disposable {
     this.applyOrchestration(enabled);
   }
 
-  setUltraOrchestration(active: boolean): boolean {
+  setSessionThinking(preference: ReasoningPreference): boolean {
+    const { enabled, effort, ultra } = preference;
+    this.thinkingValue = Object.freeze({ enabled, effort, ...(ultra ? { ultra: true } : {}) });
+    this.contentVersion++;
+    const changedOrchestration = this.setUltraOrchestration(ultra === true);
+    this.notifyState();
+    return changedOrchestration;
+  }
+
+  private setUltraOrchestration(active: boolean): boolean {
     if (active) {
       if (this.subagentsValue.enabled) return false;
       this.applyOrchestration(true);
@@ -914,7 +936,7 @@ export class SessionController implements Disposable {
       onOperationUsage: (snapshot, subagentId) => this.recordAuxiliaryOperation(snapshot, subagentId),
       authorize: (call, decision) => this.authorizeSubagentTool(call, decision.reason),
     });
-    this.ultraOrchestration = getConfig().thinking.ultra === true;
+    this.ultraOrchestration = this.thinkingValue.ultra === true;
     if (this.ultraOrchestration) manager.setEnabled(true);
     return manager;
   }
@@ -972,6 +994,7 @@ export class SessionController implements Disposable {
       beginSessionWorkspace();
       this.provider = undefined;
       this.model = undefined;
+      this.thinkingValue = Object.freeze(getConfig().thinking);
       this.lastMainRequestSnapshot = undefined;
       publishRouteReasoningVocabulary(this.provider, this.model);
     }
@@ -1034,7 +1057,7 @@ export class SessionController implements Disposable {
     this.notifyState();
 
     const requestSettings: Omit<SuccessfulRequestSnapshot, "messages"> | undefined = provider === "codex"
-      ? { provider, model, thinking: { ...cfg.thinking } }
+      ? { provider, model, thinking: { ...this.thinkingValue } }
       : undefined;
     const resumedRequest: SuccessfulRequestSnapshot | undefined =
       this.lastMainRequestSnapshot ??
@@ -1057,7 +1080,7 @@ export class SessionController implements Disposable {
           ...(resumedRequest ? { successfulRequest: resumedRequest } : {}),
           ...(requestSettings ? { requestSettings } : {}),
           requestPrefix: this.deps.agent.requestPrefix?.(
-            { provider, model, mode: this.mode, contextLimitTokens },
+            { provider, model, mode: this.mode, contextLimitTokens, thinking: this.thinkingValue },
             this.policy,
           ),
           contextLimitTokens,
@@ -1210,7 +1233,7 @@ export class SessionController implements Disposable {
       previousTurn: this.continuationCheckpoint() ?? null,
       ...(this.provider ? { provider: this.provider } : {}),
       ...(this.model ? { model: this.model } : {}),
-      thinking: { ...getConfig().thinking },
+      thinking: { ...this.thinkingValue },
       location: {
         cwd: safeCwd(),
         ...(workspace ? { workspaceFolder: workspace.folderName, workspaceCode: workspace.code } : {}),
@@ -1264,7 +1287,14 @@ export class SessionController implements Disposable {
       .catch(() => undefined);
   }
 
-  enqueue(prompt: string, opts?: TurnDisplayOptions): void {
+  toggleFollowUpMode(): boolean {
+    if (!this.turn.running) return false;
+    this.followUpMode = otherFollowUpMode(this.followUpMode);
+    this.notifyState();
+    return true;
+  }
+
+  enqueue(prompt: string, opts?: QueuedPromptOptions): void {
     this.goal.noteUserPrompt();
     this.prompts.enqueue(prompt, opts);
   }
@@ -1336,6 +1366,7 @@ export class SessionController implements Disposable {
     const providerReportedContextTokens = this.providerReportedContextTokens();
     const input: TurnRequestInput = {
       prompt,
+      thinking: this.thinkingValue,
       mode: this.mode,
       provider,
       model,
@@ -1349,16 +1380,22 @@ export class SessionController implements Disposable {
       getContextLimitTokens: customContextLimit,
     };
     const turnGeneration = this.lifecycleGeneration;
-    this.captureTurnPrompt(input, config.thinking.enabled ? config.thinking.effort : "off", opts);
+    const effort = this.thinkingValue.enabled ? this.thinkingValue.effort : "off";
+    this.captureTurnPrompt(input, effort, opts);
     this.activeTurnGeneration = turnGeneration;
+    this.followUpMode = "steer";
+    const steering = this.prompts.beginSteering((entry) =>
+      this.captureTurnPrompt({ ...input, prompt: entry.text }, effort, entry));
+    const steerable: TurnRequestInput = { ...input, steering };
     this.unsettledTurns += 1;
     try {
-      const pending = this.turn.run(input, this.turnOptions(input, turnGeneration, opts));
+      const pending = this.turn.run(steerable, this.turnOptions(steerable, turnGeneration, opts));
       this.notifyState();
       const result = await pending;
       await this.finishTurn(result, turnGeneration);
       return result;
     } finally {
+      steering.dispose();
       this.unsettledTurns -= 1;
       if (this.unsettledTurns === 0) {
         for (const finish of this.settledWaiters) finish();

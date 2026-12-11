@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { act, createElement } from "react";
+import { testRender } from "@opentui/react/test-utils";
+import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-root.js";
+import { composerActionPort } from "../../src/ui-core/composer/composer-action-port.js";
+import { ServicesProvider } from "../../src/ui-core/react/providers.js";
+import { App } from "../../src/tui-v2/app/App.js";
+import { heldComposerTurn } from "../fixtures/held-composer-turn.js";
+
+const services = createCompositionRoot({ noHistory: true, mode: "agent", agent: heldComposerTurn });
+const { session } = services;
+const setup = await testRender(createElement(ServicesProvider, { services, children: createElement(App) }), {
+  width: 80, height: 24, useThread: false, kittyKeyboard: process.argv.includes("--kitty"),
+});
+
+async function input(action: () => unknown): Promise<string> {
+  await act(async () => { await action(); });
+  await act(async () => { await setup.flush(); });
+  return setup.captureCharFrame();
+}
+
+let active: ReturnType<typeof session.submit> | undefined;
+try {
+  const initial = await input(() => { active = session.submit("hold this turn"); });
+  assert.match(initial, /type to steer a message/);
+  assert.match(initial, /Tab to queue/);
+  await input(() => setup.mockInput.typeText("revise this"));
+  await input(() => setup.mockInput.pressEnter());
+  await input(() => setup.mockInput.typeText("do this later"));
+  const switched = await input(() => setup.mockInput.pressTab());
+  assert.match(switched, /Tab to steer/);
+  assert.match(switched, /do this later/);
+  const queued = await input(() => setup.mockInput.pressEnter());
+  assert.match(queued, /type to queue a message/);
+  assert.deepEqual(session.queued(), ["revise this", "do this later"]);
+  await input(() => setup.mockInput.typeText("/hel"));
+  await input(() => setup.mockInput.pressTab());
+  assert.equal(session.getState().followUpMode, "queue");
+  await input(() => composerActionPort.clear());
+  const back = await input(() => setup.mockInput.pressTab());
+  assert.match(back, /type to steer a message/);
+  assert.equal(session.getState().running, true);
+  const idle = await input(async () => { session.abort(); await active; });
+  assert.match(idle, /ask anything/);
+  assert.doesNotMatch(idle, /Tab to (steer|queue)/);
+} finally {
+  session.abort();
+  await active;
+  await act(async () => { services.dispose(); setup.renderer.destroy(); });
+  await setup.renderer.idle();
+}

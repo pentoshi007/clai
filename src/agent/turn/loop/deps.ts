@@ -1,6 +1,7 @@
 import type {
   ChatMessage,
   CompletionResult,
+  Mode,
   ProviderId,
   ReasoningPreference,
   SuccessfulRequestSnapshot,
@@ -33,6 +34,7 @@ import type { CompactionAdmissionOptions } from "../compaction-admission.js";
 import type { WireOccurrenceLedger } from "./wire-occurrences.js";
 import type { StreamRecoveryState } from "../../stream-recovery.js";
 import type { TurnLoopState } from "./state.js";
+import type { SteerInbox } from "../steering.js";
 
 import type { SalvagedWrite } from "../../tool-call-parser.js";
 import type { SalvagedWriteReceipt } from "../tool-call-preparation.js";
@@ -44,6 +46,7 @@ export interface ResponderDelivery {
 }
 
 export interface LoopOptions {
+  readonly mode?: Mode | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly onMessages?: ((messages: ChatMessage[]) => void) | undefined;
   readonly onSuccessfulRequest?:
@@ -58,6 +61,7 @@ export interface TurnLoopDeps extends TurnWriters {
   readonly evidenceFlags: TurnEvidenceFlags;
   readonly session: SessionPolicy;
   readonly options: LoopOptions;
+  readonly steering?: SteerInbox | undefined;
   readonly emit: (event: AgentEvent) => void;
   readonly messages: ChatMessage[];
   readonly prompt: string;

@@ -1,6 +1,6 @@
 import type { CommandInvocation } from "../../../app/commands/command.js";
 import { clearReasoningRejection, displayReasoningEfforts, effectiveThinkingEffort, modelCatalogFacts, modelReasoningEvidence, modelReasoningIsMandatory, modelSupportsThinking, routeReasoningIsMandatory } from "../../../llm/capabilities.js";
-import { getConfig, getExaSearchType, getProviderModel, setActiveSearchProvider, setExaSearchType, setThinking } from "../../../store/config.js";
+import { getConfig, getExaSearchType, getProviderModel, setActiveSearchProvider, setExaSearchType } from "../../../store/config.js";
 import { saveSessionModel as saveSessionThinking } from "../../../store/session-model.js";
 import { listProviderModels } from "../../../llm/model-discovery.js";
 import { hasMainEffortKnowledge, resolvedMainEffort } from "../../../llm/main-effort-discovery.js";
@@ -8,7 +8,7 @@ import { getSearchProviderKey, setSecret } from "../../../store/keys.js";
 import { assertSearchProvider, searchProviders } from "../../../tools/web/providers/provider.js";
 import { asExaSearchType, exaSearchTypeDescriptions, exaSearchTypes, searchProviderIds } from "../../../tools/web/types.js";
 import type { ExaSearchType, SearchProviderId } from "../../../tools/web/types.js";
-import type { ProviderId, ReasoningEffort } from "../../../types.js";
+import type { ProviderId, ReasoningEffort, ReasoningPreference } from "../../../types.js";
 import type { AppServices } from "../../bootstrap/composition-root.js";
 import type { PickerOption } from "../../rendering/picker-filter.js";
 
@@ -118,8 +118,7 @@ function applyExaSearchType(services: AppServices, type: ExaSearchType): void {
   services.session.notice("info", `exa search type → ${type}`);
 }
 
-function reasoningOptions(provider: ProviderId, model: string, values: readonly string[]): PickerOption[] {
-  const current = getConfig().thinking;
+function reasoningOptions(provider: ProviderId, model: string, values: readonly string[], current: ReasoningPreference): PickerOption[] {
   const effective = effectiveThinkingEffort(provider, model, current);
   const showUltra = provider !== "subq" && values.some((value) => EFFORT_LEVELS.includes(value));
   const usesUltra = showUltra && current.enabled && current.ultra;
@@ -168,7 +167,7 @@ function showReasoningPicker(services: AppServices, invocation: CommandInvocatio
     applyReasoning(services, value);
     return;
   }
-  const options = reasoningOptions(provider, model, values);
+  const options = reasoningOptions(provider, model, values, services.session.getState().thinking);
   if (options.length === 0) {
     const detail = provider === "grok" ? "has no advertised effort controls" : "uses reasoning without adjustable effort controls";
     services.session.notice("info", `${provider}/${model} ${detail}`);
@@ -255,7 +254,7 @@ function applyReasoning(services: AppServices, value: string): void {
     clearRouteReasoningRejection(services);
     const leftUltra = leaveUltra(services, { enabled: true });
     persistSessionThinking(services);
-    services.session.notice("info", `thinking → ${getConfig().thinking.effort}${leftUltra}`);
+    services.session.notice("info", `thinking → ${services.session.getState().thinking.effort}${leftUltra}`);
     return;
   }
   if (["off", "none", "disable", "false"].includes(lower)) {
@@ -280,11 +279,10 @@ function applyUltra(services: AppServices): void {
   const provider = services.session.getState().provider ?? getConfig().defaultProvider;
   const model = services.session.getState().model ?? "";
   clearRouteReasoningRejection(services);
-  setThinking({ enabled: true, effort: "max", ultra: true });
   const orchestration = services.session.subagents.enabled;
-  services.session.setUltraOrchestration(true);
+  services.session.setSessionThinking({ enabled: true, effort: "max", ultra: true });
   persistSessionThinking(services);
-  const resolved = model ? effectiveThinkingEffort(provider, model, getConfig().thinking) : undefined;
+  const resolved = model ? effectiveThinkingEffort(provider, model, services.session.getState().thinking) : undefined;
   const effort = resolved && resolved !== "none" && hasKnownEffortCeiling(provider, model)
     ? resolved
     : "highest that works";
@@ -299,10 +297,11 @@ function applyUltra(services: AppServices): void {
 }
 
 function leaveUltra(services: AppServices, patch: { enabled: boolean; effort?: ReasoningEffort }): string {
-  const wasUltra = getConfig().thinking.ultra === true;
-  setThinking({ ...patch, ultra: false });
+  const current = services.session.getState().thinking;
+  const wasUltra = current.ultra === true;
+  const disabled = services.session.setSessionThinking({ effort: current.effort, ...patch });
   if (!wasUltra) return "";
-  return services.session.setUltraOrchestration(false) ? " · ultra off, orchestration off" : " · ultra off";
+  return disabled ? " · ultra off, orchestration off" : " · ultra off";
 }
 
 function hasKnownEffortCeiling(provider: ProviderId, model: string): boolean {
@@ -311,10 +310,11 @@ function hasKnownEffortCeiling(provider: ProviderId, model: string): boolean {
 
 function persistSessionThinking(services: AppServices): void {
   const state = services.session.getState();
+  if (!services.session.isPromptHistoryEnabled()) return;
   void saveSessionThinking(services.session.sessionId, {
     ...(state.provider ? { provider: state.provider } : {}),
     ...(state.model ? { model: state.model } : {}),
-    thinking: { ...getConfig().thinking },
+    thinking: state.thinking,
   }).catch(() => undefined);
   void services.session.persistNow().catch(() => undefined);
 }

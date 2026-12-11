@@ -31,8 +31,8 @@ export function IntroCard(props: IntroCardProps): ReactNode {
 
   const provider = session.provider ?? cfg.defaultProvider;
   const model = session.model ?? getProviderModel(provider);
-  const variant = effectiveThinkingEffort(provider, model, cfg.thinking) ?? "off";
-  const ultra = cfg.thinking.enabled && cfg.thinking.ultra === true;
+  const variant = effectiveThinkingEffort(provider, model, session.thinking) ?? "off";
+  const ultra = session.thinking.enabled && session.thinking.ultra === true;
 
   const lines = useMemo(
     () =>

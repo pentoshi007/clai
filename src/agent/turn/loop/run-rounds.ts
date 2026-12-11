@@ -510,7 +510,7 @@ export const runTurnRounds = async (
       if (!call) {
         if (await subagentInbox.beforeFinal(deps.options.signal, () => {
           deps.emit({ type: "status", text: "waiting for delegated work" });
-        })) {
+        }, deps.steering)) {
           commitAssistantRetry(assistantText.visible);
           deps.counters.consecutiveModelOnlyRounds = 0;
           continue;
@@ -928,7 +928,7 @@ export const runTurnRounds = async (
       } else if (declaredTurnEnd.kind === "finish") {
         if (!(await subagentInbox.beforeFinal(deps.options.signal, () => {
           deps.emit({ type: "status", text: "waiting for delegated work" });
-        }))) {
+        }, deps.steering))) {
           return finishWithAnswer(deps, {
             answer: declaredTurnEnd.answer,
             displayAnswer: trailingDeclaredText,

@@ -156,8 +156,7 @@ export async function startTuiV2(
     current: undefined,
   };
   const services = createCompositionRoot({
-    provider: seeded.provider,
-    model: seeded.model,
+    ...seeded,
     mode: options.mode,
     noHistory: options.noHistory,
     sessionId: options.sessionId,

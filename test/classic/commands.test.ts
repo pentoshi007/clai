@@ -218,14 +218,16 @@ describe("classic command parity (W12)", () => {
     },
   );
 
-  spec(["effort", "reasoning"], "/effort <level> writes the thinking config", async () => {
+  spec(["effort", "reasoning"], "/effort <level> changes only this session's thinking preference", async () => {
     const { services } = open();
+    const defaults = { ...getConfig().thinking };
     expect(services.commands.resolve("reasoning")).toBe("effort");
     await run(services, "reasoning", "high");
-    expect(getConfig().thinking.enabled).toBe(true);
-    expect(getConfig().thinking.effort).toBe("high");
+    expect(services.session.getState().thinking).toMatchObject({ enabled: true, effort: "high" });
+    expect(getConfig().thinking).toEqual(defaults);
     await run(services, "effort", "off");
-    expect(getConfig().thinking.enabled).toBe(false);
+    expect(services.session.getState().thinking.enabled).toBe(false);
+    expect(getConfig().thinking).toEqual(defaults);
   });
 
   spec(["clear"], "/clear empties the transcript and abandons the session id", async () => {

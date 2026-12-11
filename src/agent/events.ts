@@ -12,6 +12,7 @@ export type AgentEvent =
       displayPrompt?: string | null;
     }
   | { type: "model-submitted" }
+  | { type: "user-steer"; text: string; displayPrompt?: string | null | undefined }
   | { type: "status"; text: string }
   | { type: "thinking-delta"; text: string; deferred?: DeferredReasoning | undefined }
   | { type: "thinking-block"; content: string }

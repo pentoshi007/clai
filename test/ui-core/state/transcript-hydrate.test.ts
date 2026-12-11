@@ -453,6 +453,12 @@ describe("serializeForHistory", () => {
     expect(again.state.order).toHaveLength(2);
   });
 
+  it("does not invent an after count when replaying a compaction", () => {
+    const saved: ClassicItem = { kind: "compacted", id: "before-only", summary: "note", beforeTokens: 123, done: true, originalItems: [] };
+    const { state } = hydrateFromClassicTranscript([saved]);
+    expect(state.byId.get(saved.id)).toMatchObject({ beforeTokens: 123, afterTokens: undefined });
+  });
+
   it("preserves failed compaction status across save and reload", () => {
     const classic: ClassicItem[] = [
       { kind: "user", id: "u1", text: "original context", done: true },

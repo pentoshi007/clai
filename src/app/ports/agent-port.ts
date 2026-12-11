@@ -3,6 +3,7 @@ import type {
   ChatMessage,
   Mode,
   ProviderId,
+  ReasoningPreference,
   SuccessfulRequestSnapshot,
 } from "../../types.js";
 import type { Attachment } from "../../ui/mentions.js";
@@ -12,10 +13,12 @@ import type { ConfirmationPort } from "./confirm-port.js";
 import type { SecretPort } from "./secret-port.js";
 import type { QuestionPort } from "./question-port.js";
 import type { TurnOutcome } from "../../agent/turn-outcome.js";
+import type { SteerInbox } from "../../agent/turn/steering.js";
 import type { PreviousTurnSignal } from "../../agent/continue-orient.js";
 
 export interface RunTurnRequest {
   readonly prompt: string;
+  readonly thinking?: ReasoningPreference | undefined;
   readonly displayPrompt?: string | null | undefined;
   readonly mode: Mode;
   readonly provider?: ProviderId | undefined;
@@ -28,6 +31,7 @@ export interface RunTurnRequest {
   readonly maxSteps?: number | undefined;
   readonly previousTurn?: PreviousTurnSignal | undefined;
   readonly previousSuccessfulRequest?: SuccessfulRequestSnapshot | undefined;
+  readonly steering?: SteerInbox | undefined;
   readonly providerReportedContextTokens?: number | undefined;
   readonly contextLimitTokens?: number | undefined;
   readonly getContextLimitTokens?: (
@@ -58,7 +62,7 @@ export type AgentRequestPrefix = Pick<SuccessfulRequestSnapshot, "tools" | "thin
 export interface AgentPort {
   readonly reportsModelSubmission?: boolean;
   requestPrefix?(
-    target: Pick<RunTurnRequest, "mode" | "contextLimitTokens"> & { provider: ProviderId; model: string },
+    target: Pick<RunTurnRequest, "mode" | "contextLimitTokens" | "thinking"> & { provider: ProviderId; model: string },
     session: SessionPolicy,
   ): AgentRequestPrefix;
   runTurn(request: RunTurnRequest, handlers: RunTurnHandlers): Promise<TurnOutcome>;

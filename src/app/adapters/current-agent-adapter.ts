@@ -14,7 +14,7 @@ export function createCurrentAgentPort(
 ): AgentPort {
   return {
     reportsModelSubmission: true,
-    requestPrefix({ provider, model, mode, contextLimitTokens }, session) {
+    requestPrefix({ provider, model, mode, contextLimitTokens, thinking }, session) {
       const config = getConfig();
       const useCompactSystemPrompt = shouldUseCompactSystemPrompt(
         providerInputTokenBudget(provider, model),
@@ -32,13 +32,14 @@ export function createCurrentAgentPort(
       return {
         systemPrompt: routing.buildStableSystemContent(native, provider, model),
         tools: routing.selectToolDefs(native, useCompactSystemPrompt, provider, model),
-        thinking: config.thinking,
+        thinking: thinking ?? config.thinking,
       };
     },
     runTurn(request, handlers) {
       return runAgentTurn(request.prompt, {
         ...(options.mcp ? { mcp: options.mcp } : {}),
         provider: request.provider,
+        thinking: request.thinking,
         model: request.model,
         history: request.history ? [...request.history] : undefined,
         images: request.images ? [...request.images] : undefined,
@@ -56,6 +57,7 @@ export function createCurrentAgentPort(
         mode: request.mode,
         displayPrompt: request.displayPrompt,
         previousTurn: request.previousTurn,
+        ...(request.steering ? { steering: request.steering } : {}),
         ...(request.previousSuccessfulRequest
           ? { previousSuccessfulRequest: request.previousSuccessfulRequest }
           : {}),

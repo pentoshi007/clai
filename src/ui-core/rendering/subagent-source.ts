@@ -22,12 +22,9 @@ import {
 } from "./subagent-feed.js";
 import { formatFsReadSection, parseFsReadSections } from "../../tools/fs/read-sections.js";
 
-export const isLiveSubagentRun = (run: SubagentRun): boolean => run.status === "running" || run.status === "stopping";
+import { isLiveSubagentRun, needsSubagentAttention, subagentAwaitsIntegration } from "../../agent/subagents/attention.js";
 
-export function subagentAwaitsIntegration(run: SubagentRun): boolean {
-  if (run.mode !== "implement" || isLiveSubagentRun(run) || run.workspace?.isolation !== "worktree") return false;
-  return !run.integration || run.integration.status === "held" || run.integration.status === "conflict";
-}
+export { isLiveSubagentRun, subagentAwaitsIntegration };
 
 export function subagentRunTags(run: SubagentRun): readonly string[] {
   if (run.mode !== "implement") return [];
@@ -52,7 +49,7 @@ export function subagentRunTags(run: SubagentRun): readonly string[] {
 }
 
 export function subagentsBarVisible(runs: readonly SubagentRun[]): boolean {
-  return runs.some((run) => run.status === "paused" || isLiveSubagentRun(run) || !run.resultAcknowledged || subagentAwaitsIntegration(run));
+  return runs.some(needsSubagentAttention);
 }
 
 export function orderSubagentRuns(runs: readonly SubagentRun[]): readonly SubagentRun[] {

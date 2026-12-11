@@ -2,7 +2,9 @@ import type { ChatMessage, SubagentResultReceipt } from "../../types.js";
 import type { SubagentManager } from "../subagents/manager.js";
 import { subagentEvidenceHeader, subagentResult } from "../subagents/tools.js";
 import type { SubagentRun } from "../subagents/types.js";
+import { needsSubagentAttention } from "../subagents/attention.js";
 import { deliveryEvidence, PAUSE_DECISION } from "../subagents/research-handoff.js";
+import type { SteerInbox } from "./steering.js";
 
 interface SubagentDelivery extends SubagentResultReceipt {
   readonly message: ChatMessage;
@@ -40,15 +42,12 @@ export class SubagentInbox {
   ) {
     if (!this.available) return;
     for (const run of this.manager!.settledResults()) {
-      if (run.pause || (!run.resultAcknowledged && !run.deliveredReportChars)) continue;
+      if (run.pause || !run.resultAcknowledged || run.deliveredReportChars !== undefined) continue;
       const retainedReceipt = messages.some((message) => {
         const receipt = this.receipt(message, run);
-        return receipt && receipt.offset + receipt.length >= (run.deliveredReportChars ?? evidence(run).length);
+        return receipt && receipt.offset + receipt.length >= evidence(run).length;
       });
-      const retainedConclusion = run.deliveredReportChars !== undefined && messages.some((message) => message.role === "system" &&
-        message.content.startsWith("DURABLE WORK ENVELOPE") && message.content.split("\n").some((line) =>
-          line.includes(`[${run.id}]`) && line.includes(`attempt ${run.attempt}, result read)`)));
-      if (!retainedReceipt && !retainedConclusion) this.manager!.requeueResult(run.id, run.attempt);
+      if (!retainedReceipt) this.manager!.requeueResult(run.id, run.attempt);
     }
   }
 
@@ -88,7 +87,7 @@ export class SubagentInbox {
 
   prepareInventory(): void {
     if (!this.available) return;
-    const runs = this.manager!.list();
+    const runs = this.manager!.list().filter(needsSubagentAttention);
     if (!runs.length) return;
     const entries = [...runs].sort((a, b) => a.id.localeCompare(b.id)).map((run) => ({
       id: run.id, attempt: run.attempt, title: run.title, assignment: run.prompt.slice(0, 240), status: run.status,
@@ -112,6 +111,10 @@ export class SubagentInbox {
     let low = 0;
     const remaining = evidence(run).length - offset;
     let high = Math.min(remaining, 24_000);
+    const fullPage = messageFor(high);
+    if (fits(fullPage)) return fullPage;
+    if (high === 0) return;
+    high--;
     let message = messageFor(0);
     if (!fits(message)) return;
     while (low < high) {
@@ -178,27 +181,48 @@ export class SubagentInbox {
     return true;
   }
 
-  async beforeFinal(signal?: AbortSignal, onWaiting?: () => void): Promise<boolean> {
+  private suggestParallelLaunch(active: readonly SubagentRun[]): boolean {
+    if (active.length !== 1 || active[0]!.attempt !== 1 || this.launchCheckpointIssued) return false;
+    this.launchCheckpointIssued = true;
+    this.messages.push({
+      role: "user",
+      internal: true,
+      content: "Parallel subagent checkpoint: one subagent is active. Before waiting for it or finalizing, launch every other independent subagent assignment now with one subagent.start call per assignment in the same response. If no sibling assignment exists, continue; the next final boundary will wait for this subagent.",
+    });
+    return true;
+  }
+
+  async beforeFinal(signal?: AbortSignal, onWaiting?: () => void, steering?: SteerInbox): Promise<boolean> {
     signal?.throwIfAborted();
+    if (steering?.pending()) return true;
     if (!this.available) return false;
-    if (this.manager!.pendingResults().length) return true;
-    if (!this.manager!.enabled) return false;
-    const runs = this.manager!.list();
+    const manager = this.manager!;
+    if (manager.pendingResults().length) return true;
+    if (!manager.enabled) return false;
+    const runs = manager.list();
     if (this.remindPaused(runs)) return true;
     const active = runs.filter((run) => run.status === "running" || run.status === "stopping");
     if (!active.length) return false;
-    if (active.length === 1 && active[0]!.attempt === 1 && !this.launchCheckpointIssued && onWaiting) {
-      this.launchCheckpointIssued = true;
-      this.messages.push({
-        role: "user",
-        internal: true,
-        content: "Parallel subagent checkpoint: one subagent is active. Before waiting for it or finalizing, launch every other independent subagent assignment now with one subagent.start call per assignment in the same response. If no sibling assignment exists, continue; the next final boundary will wait for this subagent.",
-      });
-      return true;
-    }
+    if (onWaiting && this.suggestParallelLaunch(active)) return true;
     onWaiting?.();
-    await this.manager!.waitAny(undefined, undefined, signal);
-    signal?.throwIfAborted();
-    return this.manager!.pendingResults().length > 0;
+    return this.waitAtFinalBoundary(manager, signal, steering);
+  }
+
+  private async waitAtFinalBoundary(manager: SubagentManager, signal?: AbortSignal, steering?: SteerInbox): Promise<boolean> {
+    const wake = new AbortController();
+    const unsubscribe = steering?.subscribe(() => { if (steering.pending()) wake.abort(); });
+    try {
+      signal?.throwIfAborted();
+      if (steering?.pending()) return true;
+      await manager.waitAny(undefined, undefined, signal ? AbortSignal.any([signal, wake.signal]) : wake.signal);
+      signal?.throwIfAborted();
+      return manager.pendingResults().length > 0 || !!steering?.pending();
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!wake.signal.aborted) throw error;
+      return true;
+    } finally {
+      unsubscribe?.();
+    }
   }
 }

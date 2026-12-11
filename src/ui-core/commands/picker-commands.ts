@@ -231,7 +231,7 @@ function persistSessionModel(
   return saveSessionModel(services.session.sessionId, {
     provider,
     model,
-    thinking: { ...getConfig().thinking },
+    thinking: services.session.getState().thinking,
   });
 }
 

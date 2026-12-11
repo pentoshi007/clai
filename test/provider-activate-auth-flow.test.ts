@@ -122,6 +122,7 @@ function makeServices(answers?: {
       notice: (_level: string, text: string) => {
         notices.push(text);
       },
+      getState: () => ({ thinking: { enabled: true, effort: "medium" as const } }),
       setProvider: () => undefined,
       setModel: () => undefined,
       sessionId: "test-session",

@@ -12,6 +12,7 @@ import {
 import { getConfig, setThinking } from "../../src/store/config.js";
 import { clearActiveSessionWorkspace } from "../../src/store/session-workspace.js";
 import { applySessionResume } from "../../src/ui-core/bootstrap/session-resume.js";
+import { createCompositionRoot, type AppServices } from "../../src/ui-core/bootstrap/composition-root.js";
 import type { ChatMessage } from "../../src/types.js";
 
 const dataEnvKeys = [
@@ -45,6 +46,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  for (const root of roots.splice(0)) root.dispose();
   clearActiveSessionWorkspace();
   resetSessionModelCache();
   for (const key of dataEnvKeys) {
@@ -59,27 +61,11 @@ const MESSAGES: ChatMessage[] = [
   { role: "assistant", content: "hi" },
 ];
 
-function stubServices() {
-  const loaded: unknown[] = [];
-  return {
-    services: {
-      plan: {
-        clear: () => undefined,
-        load: async () => undefined,
-      },
-      session: {
-        loadHistory: (...args: unknown[]) => {
-          loaded.push(args);
-        },
-        spool: { replace: () => undefined },
-        setPlanApproved: () => undefined,
-      },
-      transcript: {
-        hydrate: () => undefined,
-      },
-    } as never,
-    loaded,
-  };
+const roots: AppServices[] = [];
+function makeServices(): AppServices {
+  const services = createCompositionRoot({ noHistory: true });
+  roots.push(services);
+  return services;
 }
 
 describe("per-session thinking", () => {
@@ -178,9 +164,10 @@ describe("per-session thinking", () => {
     const stored = await getSession(record.id);
     expect(stored).toBeDefined();
 
-    const { services } = stubServices();
+    const services = makeServices();
     await applySessionResume(services, stored!);
-    expect(getConfig().thinking).toEqual({ enabled: true, effort: "low" });
+    expect(services.session.getState().thinking).toEqual({ enabled: true, effort: "low" });
+    expect(getConfig().thinking.effort).toBe("max");
   });
 
   it("leaves thinking alone when the resumed session never stored any", async () => {
@@ -189,13 +176,13 @@ describe("per-session thinking", () => {
     const stored = await getSession(record.id);
     expect(stored).toBeDefined();
 
-    const { services } = stubServices();
+    const services = makeServices();
     await applySessionResume(services, stored!);
-    expect(getConfig().thinking).toEqual({ enabled: false, effort: "medium" });
+    expect(services.session.getState().thinking).toEqual({ enabled: false, effort: "medium" });
   });
 
   it("keeps each session effort across a full switch round-trip", async () => {
-    const { services } = stubServices();
+    const services = makeServices();
     setThinking({ enabled: true, effort: "xhigh" });
     const recordA = await saveSession(
       MESSAGES,
@@ -228,12 +215,12 @@ describe("per-session thinking", () => {
     );
 
     await applySessionResume(services, (await getSession(recordA.id))!);
-    expect(getConfig().thinking).toEqual({ enabled: true, effort: "xhigh" });
+    expect(services.session.getState().thinking).toEqual({ enabled: true, effort: "xhigh" });
 
     await applySessionResume(services, (await getSession(recordB.id))!);
-    expect(getConfig().thinking).toEqual({ enabled: true, effort: "high" });
+    expect(services.session.getState().thinking).toEqual({ enabled: true, effort: "high" });
 
     await applySessionResume(services, (await getSession(recordA.id))!);
-    expect(getConfig().thinking).toEqual({ enabled: true, effort: "xhigh" });
+    expect(services.session.getState().thinking).toEqual({ enabled: true, effort: "xhigh" });
   });
 });

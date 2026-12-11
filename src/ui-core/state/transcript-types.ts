@@ -84,33 +84,18 @@ export function compactionTokenLabel(
     "streaming" | "error" | "beforeTokens" | "afterTokens" | "measurement"
   >,
 ): string {
-  const providerReported = item.measurement === "provider-reported";
-  const before = item.beforeTokens.toLocaleString();
-  if (item.streaming) {
-    return item.beforeTokens > 0
-      ? providerReported
-        ? `${before} provider-reported tokens before`
-        : `~${before} tokens before`
-      : "";
-  }
+  const estimateMark = item.measurement === "provider-reported" ? "" : "~";
+  const before = item.beforeTokens > 0 ? estimateMark + item.beforeTokens.toLocaleString() : "";
   if (item.error) {
-    if (providerReported) return `${before} provider-reported tokens · original context retained`;
-    const retainedTokens = item.afterTokens || item.beforeTokens;
-    return retainedTokens > 0
-      ? `~${retainedTokens.toLocaleString()} tokens · original context retained`
-      : "original context retained";
+    return before ? `${before} tokens → original retained` : "original retained";
   }
-  if (providerReported) {
-    if (item.beforeTokens > 0 && (item.afterTokens ?? 0) > 0) {
-      return `${before} tokens → ~${item.afterTokens!.toLocaleString()} tokens`;
-    }
-    return item.beforeTokens > 0
-      ? `${before} provider-reported tokens before`
-      : "";
+  const after = item.afterTokens ?? 0;
+  if (item.streaming || after <= 0) {
+    return before ? `${before} tokens before` : "";
   }
-  return item.beforeTokens > 0 || (item.afterTokens ?? 0) > 0
-    ? `~${before} → ~${(item.afterTokens ?? 0).toLocaleString()} tokens`
-    : "";
+  return before
+    ? `${before} → ~${after.toLocaleString()} tokens`
+    : `~${after.toLocaleString()} tokens`;
 }
 
 export interface TurnSummaryItem extends ItemBase {

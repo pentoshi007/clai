@@ -40,7 +40,9 @@ describe("SubagentInbox", () => {
     await tick();
     work[0]!.resolve("Verified report");
     await manager.wait(run.id);
-    const deliveries = inbox.prepare({ maxRequestTokens: 10_000, estimateTokens });
+    const estimate = vi.fn(estimateTokens);
+    const deliveries = inbox.prepare({ maxRequestTokens: 10_000, estimateTokens: estimate });
+    expect(estimate).toHaveBeenCalledTimes(1);
     expect(messages.slice(0, 2)).toEqual(prefix);
     expect(messages[2]).toMatchObject({ role: "user", internal: true });
     expect(messages[2]!.content).toContain("Verified report");
@@ -109,7 +111,7 @@ describe("SubagentInbox", () => {
     expect(manager.pendingResults()).toEqual([]);
   });
 
-  it("redelivers an acknowledgement whose parent history was lost before persistence", async () => {
+  it("does not reopen delivered work on the next prompt when its internal receipt is no longer in history", async () => {
     const { manager, work, messages, inbox, start } = setup();
     const run = start();
     await tick();
@@ -119,8 +121,11 @@ describe("SubagentInbox", () => {
     expect(manager.pendingResults()).toEqual([]);
     messages.splice(2);
     const resumed = new SubagentInbox(manager, "parent", messages);
-    expect(manager.pendingResults()).toHaveLength(1);
-    expect(resumed.prepare({ maxRequestTokens: 10_000, estimateTokens })[0]?.message.content).toContain("Durable evidence");
+    expect(manager.pendingResults()).toHaveLength(0);
+    expect(resumed.prepare({ maxRequestTokens: 10_000, estimateTokens })).toEqual([]);
+    resumed.prepareInventory();
+    expect(messages).toHaveLength(2);
+    expect(manager.get(run.id)?.report).toBe("Durable evidence");
   });
 
   it("keeps delivered conclusions after compaction without re-reading the report", async () => {
@@ -136,12 +141,8 @@ describe("SubagentInbox", () => {
     expect(resumed.prepare({ maxRequestTokens: 10_000, estimateTokens })).toEqual([]);
     const prefix = structuredClone(messages);
     resumed.prepareInventory();
-    expect(messages.slice(0, prefix.length)).toEqual(prefix);
-    expect(messages.at(-1)?.content).toContain("src/main.ts:42");
-    expect(messages.at(-1)?.content).toContain("Reuse subagent findings");
-    expect(messages.at(-1)?.content).toContain("subagent.read with id, attempt");
-    resumed.prepareInventory();
-    expect(messages).toHaveLength(prefix.length + 1);
+    expect(messages).toEqual(prefix);
+    expect(manager.get(run.id)?.report).toContain("src/main.ts:42");
   });
 
   it("recovers legacy acknowledgements that cannot prove the whole report was delivered", () => {
@@ -334,6 +335,45 @@ describe("SubagentInbox", () => {
     ]);
     expect(messages.slice(0, 2)).toEqual(prefix);
     expect(messages).toHaveLength(4);
+  });
+
+  it("does not enter the child wait if a steer already arrived", async () => {
+    const { manager, inbox, start } = setup();
+    const run = start();
+    const wait = vi.spyOn(manager, "waitAny");
+    const subscribe = vi.fn(() => () => {});
+    const steering = { pending: () => true, claim: () => undefined, subscribe };
+    await expect(inbox.beforeFinal(undefined, undefined, steering)).resolves.toBe(true);
+    expect(wait).not.toHaveBeenCalled();
+    expect(subscribe).not.toHaveBeenCalled();
+    expect(manager.get(run.id)?.status).toBe("running");
+  });
+
+  it.each(["steer", "child", "abort"] as const)("unsubscribes after %s ends a delegated wait without stopping the child", async (winner) => {
+    const { manager, work, inbox, start } = setup();
+    start();
+    await tick();
+    const parent = new AbortController();
+    const listeners = new Set<() => void>();
+    const wait = vi.spyOn(manager, "waitAny");
+    let pending = false;
+    const steering = {
+      pending: () => pending, claim: () => undefined,
+      subscribe(notify: () => void) { listeners.add(notify); return () => { listeners.delete(notify); }; },
+    };
+    const boundary = inbox.beforeFinal(parent.signal, undefined, steering);
+    expect(listeners.size).toBe(1);
+    if (winner === "steer") {
+      pending = true;
+      listeners.forEach(notify => notify());
+    } else if (winner === "child") work[0]!.resolve("Done");
+    else parent.abort(new Error("parent cancelled"));
+    if (winner === "abort") await expect(boundary).rejects.toThrow("parent cancelled");
+    else await expect(boundary).resolves.toBe(true);
+    expect(listeners.size).toBe(0);
+    expect(wait.mock.calls[0]![2]!.aborted).toBe(winner !== "child");
+    expect(parent.signal.aborted).toBe(winner === "abort");
+    expect(work[0]!.input.signal.aborted).toBe(false);
   });
 
   it("ignores disabled or foreign-session managers", async () => {

@@ -62,7 +62,7 @@ describe("session prompt capture and naming", () => {
     await expect.poll(() => namingCalls.length).toBe(1);
     session.setProvider("openai");
     session.setModel("second-model");
-    updateConfig({ thinking: { enabled: false, effort: "high" } });
+    session.setSessionThinking({ enabled: false, effort: "high" });
     await session.submit("Research compaction only");
     await expect.poll(() => namingCalls.length).toBe(2);
     await expect.poll(() => names.includes("User prompt tasks")).toBe(true);
@@ -217,7 +217,7 @@ describe("session prompt capture and naming", () => {
     await session.submit("automatic recovery", { displayPrompt: "Recovery", internal: true });
     session.setProvider("openai");
     session.setModel("later-model");
-    updateConfig({ thinking: { enabled: false, effort: "high" } });
+    session.setSessionThinking({ enabled: false, effort: "high" });
     await session.submit("Later user request");
     await session.ensurePromptHistory();
     const body = await readFile(session.promptHistory.path, "utf8");

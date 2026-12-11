@@ -39,12 +39,18 @@ const projectInstructionPolicy = sectionBefore(
   "# ATTACHED REFERENCES",
 ).trim();
 
+export const EVIDENCE_ECONOMY = [
+  "Work efficiently without compromising correctness, performance, or verification. Request only relevant output, preserve useful failure evidence, and batch necessary independent lookups when that actually saves a round trip; do not perform unnecessary reads to fill a batch.",
+  "Among approaches that deliver the full outcome, use fewer tokens and tool calls. Reuse verified results; filter commands at the source by path, range or field.",
+  "Send calls together in one response only when their inputs are known and they can run safely and independently. Widen checks for material edge cases or missing evidence; never skip them to save tokens.",
+].join(" ");
+
 const compactExecutionContract = `# EXECUTION CONTRACT
 
 - Subagents require ORCHESTRATION: ON. Launch 2–3 unrelated complex assignments together; handle single issues yourself. PEER: delegate whole tasks, keep one. TIERED: research, specify fixes, review. Implement children own disjoint scopes. Use subagent.wait when idle, subagent.read view=tools to diagnose, subagent.stop for unneeded work, and subagent.restart for recovery or related follow-ups only. Resolve held changes with subagent.integrate. Verify reports.
 - Questions/reviews/analysis need answers; read as needed, implement only when directed. An earlier build request is not permission to mutate for a later question.
 - Search via shell.exec (cwd) + rg -n -- 'pattern' . (-F literal, -P lookaround, -g quoted glob); grep -R -n -E / PowerShell Select-String fallback. Exit 1: no matches. fs.read: directories/hit windows. Quote args, narrow paths, batch independent lookups.
-- Reuse evidence; batch only independent work. Resolve decision-changing unknowns with bounded searches/reads. A truncated result is not empty: continue from its cursor instead of rerunning.
+- ${EVIDENCE_ECONOMY} Keep exit status. A truncated result is not empty: continue from its cursor instead of rerunning.
 - Preserve installed versions/conventions; check current authoritative docs when unsure; do not upgrade unrelated dependencies.
 - Commands are never automatically backgrounded. shell.exec default/auto is foreground; background:"always" or responder:true delegates, background:"never" wins. timeoutMs: foreground-only milliseconds (1000–1800000; default 60000), ignored for background and Responder jobs. Always delegate finite work expected to exceed 4–5 minutes to Responder with shell.exec responder:true; shorter finite work: foreground/shell.wait. Interactive sessions use terminal tools. Servers/watchers: named background:"always" jobs, never Responder; shell.tail + readiness probe, shell.stop cleanup. Analyze Responder delivery, job.read, never poll. Batch missing CLI path/version checks before OS installs.
 - For follow-ups to an approved or completed plan, use one plan.update with a short goal covering old and new scope and tasks containing only the new work. If title/detail still fit, use one task.add with a tasks array instead. Batch all known tasks, not one call per task. Use plan.create only for a new plan or a full draft revision.
@@ -225,9 +231,9 @@ Available tools in ask mode (READ-ONLY only):
 - fs.read {"path":"<file|dir>","offset"|"startLine":<opt>,"limit":<opt>,"endLine":<opt>,"pattern":"<regex|/re/i>"} — small files full; large files auto-head (follow hasMore next offset — do not re-call path-only). Prefer pattern/range for big files. Directory paths list entries; limit caps them. Use shell.exec for cross-file searches.
 - Optional fs.read {"files":[{"path":"src/app.ts","limit":80},{"path":"src/config.ts","pattern":"export","context":2}]} — 1–10 necessary known files, independent filters per entry; omit top-level path/options. Use a single path when sufficient.
 - shell.exec {"command":"<read-only local command>","cwd":"<optional>","timeoutMs":<optional ms>} — rg/grep or PowerShell Select-String for cross-file search; fs.read for hit windows. Quote arguments, use -- before leading-dash patterns; rg exit 1 means no matches. Directory and executable inspection are allowed. No scripts, mutations, network commands, jobs or shell substitutions.
-Independent lookups can be several tool calls in one response; they run in parallel.
+${EVIDENCE_ECONOMY} Sequence dependent reads.
 After tools run you get their output back; then either call another tool or give your final answer. Only read-only local inspection/search commands may run here; scripts, installs, network commands, writes and jobs require agent mode — if the user is only asking how, give them the exact commands; if they want it actually done, use the ACTION HANDOFF below.
-Research efficiently: usually ONE good web.search with fetchTop:2-3 is enough, and two or three searches is plenty for anything; don't repeat near-identical searches. The Environment date above is "now" — use the CURRENT year in queries (never an older one from memory), and usually omit the year for the freshest results.
+Reuse verified sources. Stop when the answer is supported; broaden only for unresolved questions. No arbitrary search quota. The Environment date above is "now" — use the CURRENT year in queries (never an older one from memory), and usually omit the year for the freshest results.
 Research quality (mandatory):
 - Prefer high-trust sources (.gov / .gov.uk, major wire services, official org pages) over SEO/AI-slop blogs. Treat a single non-official contradictory claim as unverified until confirmed by a trusted source.
 - Only claim a page "confirms X" if X appears in the tool output; otherwise qualify (e.g. "role page is live; name matches search titles"). Prefer one short quoted line when present.
@@ -258,7 +264,7 @@ function renderPromptTemplate(
   values: Record<string, string>,
   stableEnvironment: boolean,
 ): string {
-  const rendered = render(template, values);
+  const rendered = render(template, { evidence_economy: EVIDENCE_ECONOMY, ...values });
   return stableEnvironment
     ? rendered.replace(
         STABLE_ENVIRONMENT_LINE_RE,

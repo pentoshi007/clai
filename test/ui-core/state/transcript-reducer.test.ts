@@ -898,7 +898,7 @@ describe("transcript reducer (V2-050)", () => {
       afterTokens: 300,
     });
     expect(compactionTokenLabel(transcriptItems(state)[0] as CompactedItem)).toBe(
-      "900 tokens → ~300 tokens",
+      "900 → ~300 tokens",
     );
   });
 
@@ -968,7 +968,7 @@ describe("transcript reducer (V2-050)", () => {
       error: "model returned an empty summary",
     });
     expect(compactionTokenLabel(item)).toBe(
-      "~24,240 tokens · original context retained",
+      "~24,240 tokens → original retained",
     );
     expect(compactionTokenLabel(item)).not.toContain("→ ~0");
   });
@@ -983,6 +983,7 @@ describe("transcript reducer (V2-050)", () => {
           compactionId: "late-failure",
           message: "summary rejected",
           retainedTokens: 8_000,
+          measurement: "provider-reported",
         },
         undefined,
       ),
@@ -991,6 +992,7 @@ describe("transcript reducer (V2-050)", () => {
       kind: "compacted",
       id: "compacted-late-failure",
       summary: "",
+      measurement: "provider-reported",
       beforeTokens: 8_000,
       afterTokens: 8_000,
       error: "summary rejected",
@@ -1356,6 +1358,7 @@ describe("thinking and compaction lifecycle timing", () => {
     compacted = transcriptItems(state)[0] as CompactedItem;
     expect(compacted.startedAt).toBe(2_000);
     expect(compacted.endedAt).toBeUndefined();
+    expect(compacted.afterTokens).toBeUndefined();
 
     now = 29_000;
     state = applyAppEvent(
@@ -1373,5 +1376,27 @@ describe("thinking and compaction lifecycle timing", () => {
     compacted = transcriptItems(state)[0] as CompactedItem;
     expect(compacted.startedAt).toBe(2_000);
     expect(compacted.endedAt).toBe(29_000);
+  });
+});
+
+describe("compactionTokenLabel", () => {
+  const base = { streaming: false as const, error: undefined, beforeTokens: 0, afterTokens: undefined, measurement: undefined };
+
+  it("marks an estimated before count and keeps a provider-reported one bare", () => {
+    expect(compactionTokenLabel({ ...base, beforeTokens: 226_009, afterTokens: 9_100, measurement: "estimated" })).toBe("~226,009 → ~9,100 tokens");
+    expect(compactionTokenLabel({ ...base, beforeTokens: 226_009, afterTokens: 9_100, measurement: "provider-reported" })).toBe("226,009 → ~9,100 tokens");
+  });
+
+  it("never fabricates an after count while streaming or without one", () => {
+    expect(compactionTokenLabel({ ...base, beforeTokens: 226_009, streaming: true })).toBe("~226,009 tokens before");
+    expect(compactionTokenLabel({ ...base, beforeTokens: 226_009 })).toBe("~226,009 tokens before");
+    expect(compactionTokenLabel({ ...base, beforeTokens: 226_009, afterTokens: 0 })).not.toContain("→");
+    expect(compactionTokenLabel({ ...base, streaming: true })).toBe("");
+  });
+
+  it("reports a failure from the before count and keeps the no-data case short", () => {
+    expect(compactionTokenLabel({ ...base, beforeTokens: 226_009, afterTokens: 9_100, error: "empty summary" })).toBe("~226,009 tokens → original retained");
+    expect(compactionTokenLabel({ ...base, beforeTokens: 226_009, error: "empty summary", measurement: "provider-reported" })).toBe("226,009 tokens → original retained");
+    expect(compactionTokenLabel({ ...base, afterTokens: 226_009, error: "empty summary" })).toBe("original retained");
   });
 });

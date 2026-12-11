@@ -2,6 +2,7 @@ import type {
   ChatMessage,
   Mode,
   ProviderId,
+  ReasoningPreference,
   SuccessfulRequestSnapshot,
 } from "../../types.js";
 import { materializeHistoryImages } from "../../store/history.js";
@@ -9,9 +10,11 @@ import { resolveTurnInput } from "../../attachments/service.js";
 import { imageBudgetFor } from "../../attachments/image-content.js";
 import { imagePayloadBytes, imageRetentionLimits } from "../../attachments/image-retention.js";
 import type { PreviousTurnSignal, RunTurnRequest } from "../ports/agent-port.js";
+import type { SteerInbox } from "../../agent/turn/steering.js";
 
 export interface TurnRequestInput {
   readonly prompt: string;
+  readonly thinking?: ReasoningPreference | undefined;
   readonly mode: Mode;
   readonly provider: ProviderId;
   readonly model: string;
@@ -19,6 +22,7 @@ export interface TurnRequestInput {
   readonly materializeImages: boolean;
   readonly signal?: AbortSignal | undefined;
   readonly displayPrompt?: string | null | undefined;
+  readonly steering?: SteerInbox | undefined;
   readonly previousTurn?: PreviousTurnSignal | undefined;
   readonly previousSuccessfulRequest?: SuccessfulRequestSnapshot | undefined;
   readonly providerReportedContextTokens?: number | undefined;
@@ -54,6 +58,7 @@ export async function buildTurnRequest(input: TurnRequestInput): Promise<BuiltTu
   };
   const request: RunTurnRequest = {
     prompt: resolved.prompt,
+    thinking: input.thinking,
     mode: resolved.mode,
     provider: resolved.provider,
     model: resolved.model,
@@ -70,6 +75,7 @@ export async function buildTurnRequest(input: TurnRequestInput): Promise<BuiltTu
     ...(input.displayPrompt !== undefined
       ? { displayPrompt: input.displayPrompt }
       : {}),
+    ...(input.steering ? { steering: input.steering } : {}),
     ...(input.previousTurn ? { previousTurn: input.previousTurn } : {}),
     ...(input.previousSuccessfulRequest
       ? { previousSuccessfulRequest: input.previousSuccessfulRequest }

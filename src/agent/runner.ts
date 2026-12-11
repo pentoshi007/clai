@@ -8,6 +8,7 @@ import type {
   ChatImage,
   Mode,
   ProviderId,
+  ReasoningPreference,
   SuccessfulRequestSnapshot,
   ToolCall,
   ToolDefinition,
@@ -50,6 +51,7 @@ import { createToolRouting, shouldUseCompactSystemPrompt } from "./turn/tool-rou
 import { runSingleTool } from "./turn/tool-execution/single-tool.js";
 import { runTurnRounds } from "./turn/loop/run-rounds.js";
 import type { TurnLoopDeps } from "./turn/loop/deps.js";
+import type { SteerInbox } from "./turn/steering.js";
 import type { SingleToolDeps } from "./turn/tool-execution/deps.js";
 import { createToolExecutionState } from "./turn/tool-execution/state.js";
 import { createTurnLoopState } from "./turn/loop/state.js";
@@ -195,6 +197,7 @@ export function shouldYieldForDeclaredResponderDependency(
 }
 
 export interface AgentRunOptions {
+  thinking?: ReasoningPreference | undefined;
   mcp?: McpRuntime | undefined;
   provider?: ProviderId | undefined;
   model?: string | undefined;
@@ -227,6 +230,7 @@ export interface AgentRunOptions {
   mode?: Mode | undefined;
   displayPrompt?: string | null | undefined;
   previousTurn?: PreviousTurnSignal | undefined;
+  steering?: SteerInbox | undefined;
   contextLimitTokens?: number | undefined;
   getContextLimitTokens?: (
     provider: ProviderId | undefined,
@@ -322,6 +326,7 @@ export async function runAgentTurn(
         : {}),
     });
     const config = getConfig();
+    const thinking = options.thinking ?? config.thinking;
     const mcpRuntime = options.mcp;
     const mcpMentioned = hasMcpMentionSyntax(prompt);
     if (
@@ -759,7 +764,7 @@ export async function runAgentTurn(
         subagents: () => session.subagents?.list() ?? [],
         requestSnapshot: () => loop.lastSuccessfulRequestSnapshot,
         measureRequestTokens,
-        thinking: () => config.thinking,
+        thinking: () => thinking,
         clearRequestSnapshot: () => {
           loop.lastSuccessfulRequestSnapshot = undefined;
         },
@@ -809,6 +814,7 @@ export async function runAgentTurn(
     const loopDeps: TurnLoopDeps = {
       ...singleToolDeps,
       options,
+      steering: options.steering,
       ...turnWriters,
       loop,
       counters,
@@ -824,7 +830,7 @@ export async function runAgentTurn(
       informationalQuery,
       idleOrSocialPrompt,
       useCompactSystemPrompt,
-      thinking: config.thinking,
+      thinking,
       mcpLease,
       wireOccurrences,
       recoveryState,

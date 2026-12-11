@@ -1,3 +1,4 @@
+import { otherFollowUpMode, type FollowUpMode } from "../../app/follow-up-mode.js";
 import { effectiveThinkingEffort } from "../../llm/capabilities.js";
 import { permissionModeLabel } from "../../safety/permission-mode.js";
 import type { ProviderId, ReasoningPreference } from "../../types.js";
@@ -36,9 +37,11 @@ export function formatComposerMeta(
   return parts.join(" · ");
 }
 
-export function clipComposerMeta(label: string, inputWidth: number): string {
-  if (!label) return "";
+export function clipComposerMeta(label: string, inputWidth: number, delivery?: FollowUpMode): string {
+  const hint = delivery && `Tab to ${otherFollowUpMode(delivery)}`;
+  const text = [hint, label].filter(Boolean).join(" · ");
   const max = Math.max(12, inputWidth - 6);
-  if (label.length <= max) return label;
-  return `${label.slice(0, Math.max(8, max - 1))}…`;
+  if (text.length <= max) return text;
+  if (hint && max <= hint.length + 3) return hint;
+  return `${text.slice(0, max - 1)}…`;
 }

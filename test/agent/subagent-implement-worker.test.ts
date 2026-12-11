@@ -80,6 +80,7 @@ describe("implementation subagent worker", () => {
     expect(names.some((name) => /^(?:plan|task|subagent|mcp|terminal|job|turn|user|agent|creds|rea)\./.test(name))).toBe(false);
     const system = requests[0]!.messages[0]!.content;
     expect(system).toMatch(/^You are an isolated implementation subagent/);
+    expect(system).toContain("without compromising correctness, performance, or verification");
     expect(system).not.toMatch(/ACTIVE PLAN|ORCHESTRATION|# TOOLS|BACKGROUND \/ LONG-RUNNING/);
     expect(requests[0]).toMatchObject({ purpose: "turn", thinking: highestReasoningPreference("openai", "gpt-4.1") });
     expect(requests[1]!.messages.slice(0, requests[0]!.messages.length)).toEqual(requests[0]!.messages);
@@ -119,6 +120,20 @@ describe("implementation subagent worker", () => {
     expect(input.authorize).toHaveBeenCalledWith(expect.objectContaining({ name: "fs.write" }), expect.objectContaining({ level: "confirm" }));
     expect(vi.mocked(runToolCall)).not.toHaveBeenCalled();
     expect(requests[1]!.messages.find((message) => message.role === "tool")?.content).toMatch(/Denied by the session permission policy/);
+  });
+
+  it("settles a punctuated completion on the first reply", async () => {
+    const report = REPORT.replace("complete\n", "complete;\r\n");
+    vi.mocked(streamWithProvider).mockResolvedValue(completion(report));
+    await expect(runSubagent(input)).resolves.toBe(report);
+    expect(streamWithProvider).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not settle a completion missing verification", async () => {
+    const report = REPORT.replace("complete\n", "complete;\n").replace("## Verification", "## Notes");
+    vi.mocked(streamWithProvider).mockResolvedValue(completion(report));
+    await expect(runSubagent(input)).rejects.toThrow(/invalid report/i);
+    expect(streamWithProvider).toHaveBeenCalledTimes(3);
   });
 
   it("requires a prepared workspace and scope", async () => {

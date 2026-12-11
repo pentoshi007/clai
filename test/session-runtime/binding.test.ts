@@ -14,6 +14,7 @@ function state(overrides: Partial<SessionState> = {}): SessionState {
     provider: undefined,
     model: undefined,
     running: false,
+    followUpMode: "steer",
     compacting: false,
     historyLength: 0,
     queued: [],

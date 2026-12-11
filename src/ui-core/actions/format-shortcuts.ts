@@ -156,6 +156,10 @@ function escapeCell(text: string): string {
 
 const COMPOSER_TEXTAREA_NOTES: readonly { chord: string; label: string }[] = [
   {
+    chord: "Tab",
+    label: "While the agent runs, switch between steering and queueing. Open suggestions take priority.",
+  },
+  {
     chord: "Option/Alt+Backspace",
     label: "Delete previous word",
   },

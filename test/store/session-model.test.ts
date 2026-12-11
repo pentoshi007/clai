@@ -199,6 +199,13 @@ describe("seedSessionModel", () => {
     expect(seeded).toEqual({ provider: "gemini", model: "bound-model" });
   });
 
+  it("seeds effort only for the matching session, not a new one inheriting its model", async () => {
+    const thinking = { enabled: true, effort: "max", ultra: true } as const;
+    await saveSessionModel(SESSION_A, { provider: "gemini", model: "bound-model", thinking });
+    expect((await seedSessionModel(SESSION_A, {})).thinking).toEqual(thinking);
+    expect(await seedSessionModel(SESSION_B, { inheritLastUsed: true })).toEqual({ provider: "gemini", model: "bound-model" });
+  });
+
   it("uses the fallback when the session is unbound", async () => {
     const seeded = await seedSessionModel(SESSION_B, {
       provider: "nvidia",

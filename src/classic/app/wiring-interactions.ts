@@ -1,4 +1,4 @@
-import { consumePlanSuggestionInput } from "../../ui-core/plan/plan-lifecycle.js";
+import { submitComposerPrompt } from "../../ui-core/composer/submit-composer-prompt.js";
 import { notify } from "../../ui-core/notify.js";
 import { contextLimitChipPressed, contextLimitInput } from "../chrome/context-limit-editor.js";
 import { formatPlanPagerDocument } from "../../ui-core/rendering/plan-view.js";
@@ -181,7 +181,10 @@ export function handlePanelKey(
   chord: string,
   context: string,
 ): void {
-  if (context === "composer" && host.composer.handleChord(chord)) return;
+  if (context === "composer") {
+    if (host.composer.handleChord(chord)) return;
+    if (chord === "tab" && host.services.session.toggleFollowUpMode()) return;
+  }
   if (context === "plan" && host.panels.handlePlanKey(chord, true)) return;
   host.panels.handleKey(chord, text);
 }
@@ -225,14 +228,7 @@ export function submit(host: WiringHost, prompt: string): void {
       });
     return;
   }
-  const suggestion = consumePlanSuggestionInput(host.services, trimmed);
-  const modelPrompt = suggestion?.modelPrompt ?? trimmed;
-  const displayPrompt = suggestion?.displayPrompt;
-  if (host.services.session.getState().running) {
-    host.services.session.enqueue(modelPrompt, displayPrompt === undefined ? undefined : { displayPrompt });
-  } else {
-    void host.services.session.submit(modelPrompt, displayPrompt === undefined ? undefined : { displayPrompt });
-  }
+  void submitComposerPrompt(host.services, trimmed);
 }
 
 export function togglePlan(host: WiringHost): void {

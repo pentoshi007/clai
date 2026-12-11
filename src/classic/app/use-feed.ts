@@ -39,8 +39,8 @@ export function introInputFor(services: AppServices): IntroBlockInput {
     model,
     permissions: cfg.permissions ?? DEFAULT_PERMISSION_MODE,
     workdir: displayWorkdir(safeCwd()),
-    variant: effectiveThinkingEffort(provider, model, cfg.thinking) ?? "off",
-    ultra: cfg.thinking.enabled && cfg.thinking.ultra === true,
+    variant: effectiveThinkingEffort(provider, model, session.thinking) ?? "off",
+    ultra: session.thinking.enabled && session.thinking.ultra === true,
   };
 }
 

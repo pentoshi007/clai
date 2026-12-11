@@ -1,9 +1,11 @@
+import type { FollowUpMode } from "../../app/follow-up-mode.js";
 import { renderColumns } from "../rendering/text-width.js";
 
 export type ComposerPhase = "idle" | "running" | "suspended";
 
 export interface ComposerPlaceholderInput {
   readonly phase: ComposerPhase;
+  readonly followUpMode?: FollowUpMode | undefined;
   /** Columns available to the placeholder; trailing hints drop to fit. */
   readonly width: number;
   /** How this frontend inserts a newline, e.g. `Shift+Enter newline`. */
@@ -19,7 +21,7 @@ export interface ComposerPlaceholderInput {
 export function composerPlaceholder(input: ComposerPlaceholderInput): string {
   const unicode = input.unicode ?? true;
   if (input.phase === "suspended") return "input locked";
-  if (input.phase === "running") return unicode ? "type to queue a message…" : "type to queue a message...";
+  if (input.phase === "running") return `type to ${input.followUpMode ?? "steer"} a message${unicode ? "…" : "..."}`;
 
   const separator = unicode ? " · " : " - ";
   const hints = [

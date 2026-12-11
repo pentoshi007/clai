@@ -1,3 +1,5 @@
+import type { FollowUpMode } from "../follow-up-mode.js";
+import type { SteerBatch, SteerEntry, SteerInbox } from "../../agent/turn/steering.js";
 import type { PersistedQueuedPrompt } from "../ports/persistence-port.js";
 import type { TurnResult } from "./turn-controller.js";
 import {
@@ -9,6 +11,13 @@ export interface TurnDisplayOptions {
   displayPrompt?: string | null | undefined;
   internal?: boolean | undefined;
 }
+
+export interface QueuedPromptOptions extends TurnDisplayOptions {
+  readonly delivery?: FollowUpMode;
+}
+
+type SteerScope = Set<() => void>;
+type SteerInboxHandle = SteerInbox & { dispose(): void };
 
 interface SessionPromptQueueDeps {
   readonly isRunning: () => boolean;
@@ -29,6 +38,17 @@ interface PromptEntry {
   text: string;
   readonly options?: TurnDisplayOptions | undefined;
   readonly preserveOnCancel: boolean;
+  steer?: SteerScope | undefined;
+}
+
+function toSteerEntry(entry: PromptEntry): SteerEntry {
+  return {
+    id: entry.id,
+    text: entry.text,
+    ...(entry.options?.displayPrompt !== undefined
+      ? { displayPrompt: entry.options.displayPrompt }
+      : {}),
+  };
 }
 
 function pausedQueueNotice(decision: ContinuationDecision): string {
@@ -38,6 +58,8 @@ function pausedQueueNotice(decision: ContinuationDecision): string {
 
 export class SessionPromptQueue {
   private readonly items: PromptEntry[] = [];
+  private readonly reserved = new Set<PromptEntry>();
+  private steering: SteerScope | undefined;
   private priorityId: number | undefined;
   private nextId = 0;
   private activeDrain: Promise<TurnResult[]> | undefined;
@@ -58,6 +80,9 @@ export class SessionPromptQueue {
   }
 
   detach(): void {
+    this.steering?.clear();
+    this.steering = undefined;
+    this.reserved.clear();
     this.generation += 1;
     this.items.length = 0;
     this.inFlight = undefined;
@@ -80,6 +105,11 @@ export class SessionPromptQueue {
     this.deps.notifyState();
   }
 
+  private editableAt(index: number): PromptEntry | undefined {
+    const entry = this.items[index];
+    return entry && !this.reserved.has(entry) ? entry : undefined;
+  }
+
   snapshot(): readonly string[] {
     return this.items.map((entry) => entry.text);
   }
@@ -93,54 +123,112 @@ export class SessionPromptQueue {
     this.changed();
   }
 
-  enqueue(prompt: string, options?: TurnDisplayOptions): void {
-    const entry = this.editedEntry(prompt, options) ?? this.createEntry(prompt, options, true);
+  enqueue(prompt: string, options?: QueuedPromptOptions): void {
+    const steer = options?.delivery === "steer" && !options.internal && this.deps.isRunning() ? this.steering : undefined;
+    const entry = this.editedEntry(prompt, options, steer) ?? this.createEntry(prompt, options, true, steer);
     if (!entry) return;
     this.items.push(entry);
     this.changed();
+    steer?.forEach((notify) => notify());
+  }
+
+  beginSteering(onAccepted: (entry: SteerEntry) => void): SteerInboxHandle {
+    const scope: SteerScope = new Set();
+    this.steering?.clear();
+    this.steering = scope;
+    this.reserved.clear();
+    const eligible = (entry: PromptEntry): boolean => entry.steer === scope && !this.reserved.has(entry);
+    return {
+      pending: () => this.steering === scope && this.items.some(eligible),
+      claim: () => this.steering === scope ? this.claimSteers(scope, this.items.filter(eligible), onAccepted) : undefined,
+      subscribe: (listener) => {
+        if (this.steering === scope) scope.add(listener);
+        return () => { scope.delete(listener); };
+      },
+      dispose: () => {
+        scope.clear();
+        if (this.steering !== scope) return;
+        this.steering = undefined;
+        this.reserved.clear();
+        this.deps.notifyState();
+      },
+    };
+  }
+
+  private claimSteers(scope: SteerScope, entries: PromptEntry[], onAccepted: (entry: SteerEntry) => void): SteerBatch | undefined {
+    if (!entries.length) return undefined;
+    const claimed = new Map(entries.map((entry) => [entry.id, entry]));
+    for (const entry of entries) this.reserved.add(entry);
+    this.deps.notifyState();
+    const finish = (submitted: boolean): void => {
+      if (scope !== this.steering || !claimed.size) return;
+      const remaining = [...claimed.values()];
+      claimed.clear();
+      for (const entry of remaining) this.reserved.delete(entry);
+      if (!submitted) { this.deps.notifyState(); return; }
+      for (const entry of remaining) {
+        this.removeEntry(entry);
+        onAccepted(toSteerEntry(entry));
+      }
+      this.changed();
+    };
+    return {
+      entries: entries.map(toSteerEntry),
+      settle: () => finish(true),
+      release: () => finish(false),
+      keepQueued: (id) => {
+        const entry = claimed.get(id);
+        if (!entry || scope !== this.steering) return;
+        entry.steer = undefined;
+        claimed.delete(id);
+        this.reserved.delete(entry);
+        this.deps.notifyState();
+      },
+    };
+  }
+
+  private removeEntry(entry: PromptEntry): void {
+    this.items.splice(this.items.indexOf(entry), 1);
+    if (entry.id === this.priorityId) this.priorityId = undefined;
   }
 
   remove(index: number): void {
-    if (index < 0 || index >= this.items.length) return;
-    const [removed] = this.items.splice(index, 1);
-    if (removed?.id === this.priorityId) this.priorityId = undefined;
+    const entry = this.editableAt(index);
+    if (!entry) return;
+    this.removeEntry(entry);
     this.changed();
   }
 
   take(index: number): string | undefined {
-    if (index < 0 || index >= this.items.length) return undefined;
-    const [entry] = this.items.splice(index, 1);
-    if (entry?.id === this.priorityId) this.priorityId = undefined;
+    const entry = this.editableAt(index);
+    if (!entry) return undefined;
+    this.removeEntry(entry);
     if (this.editing) this.items.unshift(this.editing);
     this.editing = entry;
     this.changed();
-    return entry?.text;
+    return entry.text;
   }
 
   edit(index: number, text: string): void {
-    if (index < 0 || index >= this.items.length) return;
+    const entry = this.editableAt(index);
+    if (!entry) return;
     if (!text.trim()) { this.remove(index); return; }
-    this.items[index]!.text = text;
+    this.items[this.items.indexOf(entry)] = { ...entry, text, options: entry.options?.internal ? entry.options : undefined };
     this.changed();
   }
 
   reorder(fromIndex: number, toIndex: number): void {
-    if (
-      fromIndex < 0 ||
-      fromIndex >= this.items.length ||
-      toIndex < 0 ||
-      toIndex >= this.items.length ||
-      fromIndex === toIndex
-    ) {
-      return;
-    }
-    const [moved] = this.items.splice(fromIndex, 1);
-    if (moved) this.items.splice(toIndex, 0, moved);
+    const from = this.editableAt(fromIndex);
+    const to = this.editableAt(toIndex);
+    if (!from || !to || from === to) return;
+    const destination = this.items.indexOf(to);
+    this.items.splice(this.items.indexOf(from), 1);
+    this.items.splice(destination, 0, from);
     this.changed();
   }
 
   sendNow(index: number): void {
-    const entry = this.items[index];
+    const entry = this.editableAt(index);
     if (!entry) return;
     if (this.deps.isRunning()) {
       this.priorityId = entry.id;
@@ -195,7 +283,7 @@ export class SessionPromptQueue {
     if (this.deps.isRunning()) {
       throw new Error("a turn is already running; enqueue() while busy");
     }
-    const edited = this.editedEntry(prompt, options);
+    const edited = this.editedEntry(prompt, options, undefined);
     return edited ? this.submitEntry(edited) : this.deps.runTurn(prompt, options);
   }
 
@@ -275,9 +363,13 @@ export class SessionPromptQueue {
     }
   }
 
-  private editedEntry(prompt: string, options?: TurnDisplayOptions): PromptEntry | undefined {
+  private editedEntry(
+    prompt: string,
+    options: TurnDisplayOptions | undefined,
+    steer: SteerScope | undefined,
+  ): PromptEntry | undefined {
     if (!this.editing || options?.internal || !prompt.trim()) return undefined;
-    const entry: PromptEntry = { ...this.editing, text: prompt.trim(), options };
+    const entry: PromptEntry = { ...this.editing, text: prompt.trim(), options, steer };
     this.editing = undefined;
     return entry;
   }
@@ -286,6 +378,7 @@ export class SessionPromptQueue {
     prompt: string,
     options: TurnDisplayOptions | undefined,
     preserveOnCancel: boolean,
+    steer?: SteerScope | undefined,
   ): PromptEntry | undefined {
     const text = prompt.trim();
     if (!text) return undefined;
@@ -295,6 +388,7 @@ export class SessionPromptQueue {
       text,
       ...(options ? { options: { ...options } } : {}),
       preserveOnCancel,
+      steer,
     };
   }
 }

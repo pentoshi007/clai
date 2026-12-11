@@ -34,7 +34,8 @@ In OpenTUI, the compact `esc: cancel` button stays the same width on hover. Clic
 
 | Action | Shortcut |
 | --- | --- |
-| Send prompt | `Enter` |
+| Send prompt using the current delivery mode | `Enter` |
+| Switch between steering and queueing while the agent runs (composer, suggestions closed) | `Tab` |
 | Insert newline | `Shift+Enter`, `Alt+Enter`, or `Ctrl+N` |
 | Expand shortened paste nearest the cursor | `Ctrl+E` or `Alt+E` |
 | Stop the main agent; background jobs, responders and subagents continue | `Esc` twice |
@@ -48,6 +49,12 @@ In OpenTUI, the compact `esc: cancel` button stays the same width on hover. Clic
 | Search the transcript or the open pager | `Ctrl+R` |
 | Repaint screen | `F5` or `/redraw` |
 | Help / full shortcut reference | `Ctrl+G` / `/shortcuts` |
+
+A running turn starts in **steer** mode. Press `Enter` to send a follow-up at the next model request; any response stream or tool batch already in progress finishes first. To save a prompt for a separate turn, press `Tab` to switch to **queue**, then `Enter`. `Tab` switches back without changing your draft. When suggestions are open, `Tab` still completes the selected suggestion.
+
+Steers stay in submission order. While a steer is being sent, it stays visible in the queue and cannot be edited. Once submitted, it appears in the current turn’s transcript. A follow-up that needs different tools or an image the active model cannot accept stays queued for normal turn setup. If you stop the turn or the provider rejects the request, unsubmitted prompts remain in the queue; prompts already accepted are not sent again as separate turns.
+
+`/effort` changes only the current session. Resuming a saved session restores its effort; a new session uses the configured default even if it inherits the last-used model. To revisit an already delivered subagent report, use `/subagents`.
 
 Type `/` for command suggestions and `@` for file mentions. Terminal support affects which modified key combinations are available; `/shortcuts` lists bindings by context.
 

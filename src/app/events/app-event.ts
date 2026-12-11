@@ -55,6 +55,10 @@ export interface AppEventPayloads {
     readonly beforeOutput?: { readonly afterSequence: number; readonly privateReasoningTokens?: number | undefined } | undefined;
   };
   "assistant-delta": { readonly text: string };
+  "user-steer": {
+    readonly text: string;
+    readonly displayPrompt?: string | null | undefined;
+  };
   "assistant-message": { readonly messageId: MessageId; readonly text: string };
   notice: { readonly level: "info" | "warn"; readonly text: string };
   "tool-call": {

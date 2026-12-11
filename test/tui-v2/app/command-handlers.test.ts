@@ -62,15 +62,16 @@ describe("command handlers (V2-072..075)", () => {
       expect(state.request.title).toContain("Reasoning");
       services.overlay.selectPicker("high");
     }
-    expect(getConfig().thinking).toEqual({ enabled: true, effort: "high" });
+    expect(services.session.getState().thinking).toEqual({ enabled: true, effort: "high" });
     expect(services.overlay.getState().kind).toBe("none");
   });
 
   it("/effort off disables thinking directly, without opening a picker", async () => {
-    const services = buildServices();
     updateConfig({ thinking: { enabled: true, effort: "medium" } });
+    const services = buildServices();
     await services.commands.dispatch({ name: "effort", args: "off" });
-    expect(getConfig().thinking.enabled).toBe(false);
+    expect(services.session.getState().thinking.enabled).toBe(false);
+    expect(getConfig().thinking.enabled).toBe(true);
     expect(services.overlay.getState().kind).toBe("none");
   });
 

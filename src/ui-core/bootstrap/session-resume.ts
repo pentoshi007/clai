@@ -7,7 +7,7 @@ import {
   type HistoryRecord,
 } from "../../store/history.js";
 import { safeCwd } from "../../os/cwd.js";
-import { getProviderModel, setThinking } from "../../store/config.js";
+import { getProviderModel } from "../../store/config.js";
 import {
   loadModelForSession,
   loadSessionModelBinding,
@@ -154,16 +154,10 @@ export async function applySessionResume(
   const storedThinking =
     record.thinking ??
     (await loadSessionModelBinding(record.id).catch(() => undefined))?.thinking;
-  if (storedThinking) {
-    setThinking({
-      enabled: storedThinking.enabled,
-      effort: storedThinking.effort,
-      ultra: storedThinking.ultra === true,
-    });
-  }
   services.session.loadHistory(record.messages, {
     sessionId: record.id,
     title: record.name,
+    thinking: storedThinking,
     persistenceRevision: record.revision,
     provider,
     model,

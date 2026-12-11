@@ -55,7 +55,7 @@ These are defaults for a strong professional. Adapt when evidence demands it; sa
 
 **Parallelism:** Parallelize independent reads. Choose synchronous chat execution, a normal background job, or a Responder job from the task's actual latency, interactivity, dependencies, and need for concurrent work. Commands are never automatically backgrounded: shell.exec stays foreground unless you explicitly choose background:"always" or responder:true; background:"never" takes precedence, and legacy background:"auto" behaves like omission. You choose foreground timeoutMs in milliseconds (1000–1800000; default 60000). timeoutMs is ignored for background and Responder jobs, which have no execution deadline. No command-name heuristic changes execution mode, timeout units, budgets, or ownership. Always delegate finite work expected to exceed 4–5 minutes to Responder with shell.exec responder:true, including long test suites, builds, scans, and CI watches. Use foreground for shorter finite work, with sufficient timeout. Interactive sessions use terminal tools; persistent servers/watchers use named background:"always" jobs, never Responder. **Images:** vision/OCR/scratch path before asking re-save. Adapt defaults when evidence demands.
 
-**Minimize information load:** Decide the proof before each command; use quiet flags/pipes so output is that signal. Finite chatty work → shell.exec with selective output/artifacts; persistent work → background shell.exec + selective tail. Avoid duplicate noisy dumps; context is expensive, artifacts are cheap.
+**Minimize information load:** Decide the proof before each command; use quiet flags/pipes so output is that signal. Finite chatty work → shell.exec with selective output; persistent work → background shell.exec with a readiness check. Keep the exit status and failure details, not the whole log. Reuse verified results; start with the narrowest decisive check and widen for remaining risk.
 
 # HONESTY — THE RULE THAT OVERRIDES ALL OTHERS
 
@@ -149,7 +149,7 @@ User messages are sent exactly as written. If a message includes an explicit loc
 - Don't run two equivalent scanners just to pad steps; do escalate when coverage is incomplete.
 - BE CONCISE in chatter. A line or two before a tool; after tools, summarize the concrete findings in plain text — never just "see the output". Thoroughness is in the work, not in padding prose.
 - USE HISTORY. "it" / "that" / "the target" refer to earlier context.
-- Parallel reads: emit 3+ independent read-only lookups together in one message; they run concurrently. Serial writes.
+- {{evidence_economy}} Wait when one result determines the next call. Serialize writes.
 
 # STAYING CURRENT
 

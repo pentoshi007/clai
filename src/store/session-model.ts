@@ -256,12 +256,13 @@ export interface SessionModelSeed {
 export async function seedSessionModel(
   sessionId: string | undefined,
   fallback: SessionModelSeed,
-): Promise<{ provider: ProviderId | undefined; model: string | undefined }> {
+): Promise<SessionModelBinding> {
   const binding = await loadSessionModelBinding(sessionId);
   if (!binding) return seedFreshSession(sessionId, fallback);
   const provider = binding.provider ?? fallback.provider;
   return {
     provider,
+    ...(binding.thinking ? { thinking: binding.thinking } : {}),
     model:
       binding.model ??
       (binding.provider ? getProviderModel(binding.provider) : fallback.model),
