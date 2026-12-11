@@ -3,7 +3,7 @@ import type { ArtifactPagerSource } from "../../ui-core/rendering/artifact-pager
 import { renderMarkdownLines } from "../../ui-core/rendering/render-markdown-lines.js";
 import { defaultPagerMarkdownMode } from "../../ui-core/rendering/pager-view-policy.js";
 import { extractFsReadFileBody, stripPagerLineGutters } from "../../ui-core/rendering/pager-source.js";
-import { wrapPagerLine } from "../../ui-core/rendering/pager-chrome.js";
+import { pagerTopPadding, wrapPagerLine } from "../../ui-core/rendering/pager-chrome.js";
 import { paintSubagentFeedLines, renderSubagentFeed, type SubagentFeed, type SubagentSpanPaint } from "../../ui-core/rendering/subagent-feed.js";
 import {
   findPagerMatches,
@@ -266,6 +266,11 @@ export function pagerViewModel(
   return view;
 }
 
+export function pagerContentHeight(rows: number): number {
+  const bodyRows = panelBodyHeight(rows);
+  return bodyRows - pagerTopPadding(bodyRows);
+}
+
 function centeredTop(caret: number, height: number, count: number): number {
   return Math.max(0, Math.min(caret - Math.floor(height / 2), Math.max(0, count - height)));
 }
@@ -293,7 +298,7 @@ export interface PagerKeyInput {
 export function pagerKey(input: PagerKeyInput): PanelKeyResult<PagerPanelState> {
   const { state, chord } = input;
   const searchLines = input.searchLines ?? pagerSearchLines(input.lines);
-  const height = Math.max(1, panelBodyHeight(input.rows));
+  const height = Math.max(1, pagerContentHeight(input.rows));
   const count = input.lines.length;
 
   const focusMatch = (next: PagerPanelState, matches: readonly PagerMatch[], index: number): PanelKeyResult<PagerPanelState> => {
@@ -409,13 +414,13 @@ export interface PagerViewInput {
 
 export function pagerView(input: PagerViewInput): PanelFrameInput {
   const { ink, state } = input;
-  const height = panelBodyHeight(input.rows);
+  const height = pagerContentHeight(input.rows);
   const count = input.lines.length;
   const searchLines = input.searchLines ?? pagerSearchLines(input.lines);
   const query = pagerActiveQuery(state);
   const matches = hasSearchQuery(query) ? findPagerMatches(searchLines, query) : [];
   const top = clampTop(state.caret, state.top, Math.max(1, height), count);
-  const body: string[] = [];
+  const body: string[] = height < panelBodyHeight(input.rows) ? [""] : [];
   for (let offset = 0; offset < height; offset += 1) {
     const index = top + offset;
     if (index >= count) break;

@@ -7,7 +7,7 @@ import {
 
 const PREFERRED_CHAT_WIDTH = 24;
 const MIN_OVERLAY_COLS = 48;
-const PLAN_CHAT_GAP = 1;
+const TASK_PANE_TRIM = 1;
 const APP_HORIZONTAL_PADDING = 0;
 
 export interface AppWidthBudgetInput {
@@ -40,18 +40,15 @@ export function appWidthBudget(input: AppWidthBudgetInput): AppWidthBudget {
   const contentInnerWidth = Math.max(0, terminalWidth - horizontalPadding * 2);
   const preferredChatWidth = Math.min(PREFERRED_CHAT_WIDTH, contentInnerWidth);
 
-  let planChatGap = 0;
+  const availableForPlan = contentInnerWidth - preferredChatWidth;
+
   let splitPlanWidth = 0;
   let overlayPlanWidth = 0;
   let overlayReserveWidth = 0;
 
   if (input.planPresent && input.planPlacement === "split") {
-    const availableForPlan = Math.max(0, contentInnerWidth - preferredChatWidth);
-    splitPlanWidth = Math.min(
-      boundedInteger(input.requestedSplitPlanWidth),
-      availableForPlan,
-    );
-    if (splitPlanWidth > 0) planChatGap = Math.min(PLAN_CHAT_GAP, preferredChatWidth);
+    const requestedWidth = Math.min(boundedInteger(input.requestedSplitPlanWidth), availableForPlan);
+    splitPlanWidth = Math.max(0, requestedWidth - TASK_PANE_TRIM);
   } else if (
     input.planPresent &&
     input.planPlacement === "overlay" &&
@@ -60,31 +57,24 @@ export function appWidthBudget(input: AppWidthBudgetInput): AppWidthBudget {
     overlayPlanWidth = Math.min(
       PLAN_MAX_WIDTH,
       Math.max(PLAN_MIN_WIDTH, Math.floor(terminalWidth * PLAN_OVERLAY_SHARE) - 1),
-    );
-    const availableForPlan = contentInnerWidth - preferredChatWidth - PLAN_CHAT_GAP;
-    if (availableForPlan >= PLAN_MIN_WIDTH) {
+    ) - TASK_PANE_TRIM;
+    if (availableForPlan >= PLAN_MIN_WIDTH - TASK_PANE_TRIM) {
       overlayPlanWidth = Math.min(overlayPlanWidth, availableForPlan);
       overlayReserveWidth = overlayPlanWidth;
-      planChatGap = PLAN_CHAT_GAP;
     }
   }
 
-  const chatContentWidth = Math.max(
-    0,
-    contentInnerWidth - splitPlanWidth - overlayReserveWidth,
-  );
-  const transcriptContentWidth = Math.max(0, chatContentWidth - planChatGap);
-
+  const chatContentWidth = contentInnerWidth - splitPlanWidth - overlayReserveWidth;
   return {
     terminalWidth,
     horizontalPadding,
     contentInnerWidth,
-    planChatGap,
+    planChatGap: 0,
     splitPlanWidth,
     overlayPlanWidth,
     overlayReserveWidth,
     chatContentWidth,
-    transcriptContentWidth,
+    transcriptContentWidth: chatContentWidth,
     showPlanOverlay: overlayPlanWidth > 0,
   };
 }

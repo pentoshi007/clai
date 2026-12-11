@@ -6,6 +6,7 @@ import { buildToolBodyLines, toolGlyph, toolHeaderLines } from "../../../src/cla
 import { blockContextFor } from "../../../src/classic/feed/feed-blocks.js";
 import { createInkTheme, type ThemeToken } from "../../../src/classic/render/ink-theme.js";
 import { stripAnsi } from "../../../src/classic/render/measure.js";
+import { formatFsReadSection } from "../../../src/tools/fs/read-sections.js";
 import { transcriptItems, type ToolItem, type ToolStatus } from "../../../src/ui-core/state/transcript-types.js";
 import { feedView, scriptedTurn } from "../feed/fixture.js";
 
@@ -41,7 +42,7 @@ describe.each(["dark", "light"] as const)("classic tool colors in the %s theme",
       const header = toolHeaderLines(ctx, tool).join("\n");
       expect(header).toContain(toolGlyph(ctx, status));
       expect(header).toContain(ctx.ink.style("Shell", { fg: STATUS_COLORS[status], bold: true }));
-      expect(header).toContain(ctx.ink.fg("inputBorder", "echo COLOR_INPUT"));
+      expect(header).toContain(ctx.ink.fg("foreground", "echo COLOR_INPUT"));
       const output = buildToolBodyLines(ctx, tool).join("\n");
       expect(output).toContain(ctx.ink.fg("toolOutput", "COLOR_OUTPUT"));
       expect(output).toContain(ctx.ink.fg("toolOutput", `  ${ctx.glyphs.bodyBranch} `));
@@ -53,19 +54,22 @@ describe.each(["dark", "light"] as const)("classic tool colors in the %s theme",
     for (const expanded of [false, true]) {
       const { ctx, item } = fixture(themeHint, colorMode, expanded);
       const header = toolHeaderLines(ctx, { ...item, argsDisplay: "FIRST_INPUT\nSECOND_INPUT\nTHIRD_INPUT" });
-      expect(header[0]).toContain(ctx.ink.fg("inputBorder", "FIRST_INPUT …"));
-      expect(header.join("\n").includes(ctx.ink.fg("inputBorder", "SECOND_INPUT"))).toBe(expanded);
+      expect(header[0]).toContain(ctx.ink.fg("foreground", "FIRST_INPUT …"));
+      expect(header.join("\n").includes(ctx.ink.fg("foreground", "SECOND_INPUT"))).toBe(expanded);
       expect(header.map(stripAnsi).join("\n").includes("THIRD_INPUT")).toBe(expanded);
     }
   });
 
-  it.each(COLOR_MODES)("preserves fs.read field colors in %s", (colorMode) => {
-    const { ctx, item } = fixture(themeHint, colorMode);
-    const header = toolHeaderLines(ctx, {
-      ...item, name: "fs.read", argsDisplay: JSON.stringify({ path: "src/app.ts", limit: 8 }),
-    }).join("\n");
+  it.each(COLOR_MODES)("uses normal text for fs.read paths and keeps failed paths red in %s", (colorMode) => {
+    const { ctx, item, turn } = fixture(themeHint, colorMode);
+    const files = [{ path: "src/app.ts", limit: 8 }, { path: "src/missing.ts" }];
+    turn.spool.replace(item.toolCallId, formatFsReadSection({
+      index: 2, total: 2, path: "src/missing.ts", ok: false, body: "ENOENT: missing file",
+    }));
+    const header = toolHeaderLines(ctx, { ...item, name: "fs.read", argsDisplay: JSON.stringify({ files }) }).join("\n");
     expect(header).toContain(ctx.ink.fg("toolOutput", "Read"));
-    expect(header).toContain(ctx.ink.fg("inputBorder", "src/app.ts"));
+    expect(header).toContain(ctx.ink.fg("foreground", "src/app.ts"));
+    expect(header).toContain(ctx.ink.fg("diffDel", "src/missing.ts"));
     expect(stripAnsi(header)).not.toMatch(/options|limit=8|file:/);
   });
 

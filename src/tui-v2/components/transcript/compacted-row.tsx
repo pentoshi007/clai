@@ -71,7 +71,7 @@ export function CompactedRow(props: {
   const click = useClickWithoutDrag(() => openCompaction(services, item, title, summary));
   return (
     <box id={item.id} border borderStyle="rounded" onMouseDown={click.onMouseDown} onMouseUp={click.onMouseUp}
-      style={{ flexDirection: "column", width: "100%", marginBottom: 1, borderColor: theme.activity,
+      style={{ flexDirection: "column", width: "100%", marginBottom: 1, borderColor: theme.aqua,
         backgroundColor: theme.statusBackground, paddingLeft: 1, paddingRight: 1 }}>
       <text selectable style={{ width: "100%" }}>
         <span style={{ fg: theme.activity, attributes: TextAttributes.BOLD }}>

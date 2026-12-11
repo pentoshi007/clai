@@ -70,8 +70,8 @@ for (const [width, cardWidth] of [[120, 116], [80, 76], [40, 38], [120, 40]] as 
         assert.doesNotMatch(batchHeading, /\btool\.batch\b/);
       }
       for (let index = 0; index < files.length; index += 1) assert.ok(frame.includes(`file-${index + 1}.ts`), frame);
+      if (mode !== "batch") assert.doesNotMatch(frame, /\boptions:|\b(?:offset|limit|pattern|context|lines)=/);
       if (mode === "single") {
-        assert.match(frame, /options: lines=1–8/);
         assert.match(frame, /file: src\/.*….*file-1.ts/);
       } else {
         assert.match(frame, /file 6\/6/);
@@ -80,8 +80,6 @@ for (const [width, cardWidth] of [[120, 116], [80, 76], [40, 38], [120, 40]] as 
         if (mode === "multiple") {
           assert.ok(frame.includes(files[0]!.path), `path that fits was clipped\n${frame}`);
           assert.ok(!frame.includes(files[1]!.path), `overflowing path was not clipped\n${frame}`);
-          assert.match(frame, /pattern="export"/);
-          assert.match(frame, /options: offset=6/);
         }
       }
       assert.ok(!frame.includes("PRIVATE_FILE_BODY"), frame);
@@ -97,6 +95,16 @@ for (const [width, cardWidth] of [[120, 116], [80, 76], [40, 38], [120, 40]] as 
           assert.equal(at(box.x + box.width - 1), "│".codePointAt(0), `right border overwritten: ${context}`);
           assert.equal(at(box.x + box.width - 2), " ".codePointAt(0), `right padding overwritten: ${context}`);
         }
+      }
+      if (mode === "multiple" && width === 80) {
+        await act(async () => {
+          await setup.mockMouse.click(card.x + 2, card.y + 1);
+          await setup.waitFor(() => services.overlay.getState().kind === "pager");
+        });
+        const pager = services.overlay.getState();
+        assert.equal(pager.kind, "pager");
+        assert.match(pager.body, /PRIVATE_FILE_BODY/);
+        assert.match(pager.body, /ENOENT: missing file/);
       }
       assert.ok(setup.renderer.root.getChildren().length > 0);
     } finally {

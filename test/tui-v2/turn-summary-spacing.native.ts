@@ -31,6 +31,10 @@ const services = createCompositionRoot({
 });
 const theme = themeFor(services.capabilities.themeHint);
 const turnId = asTurnId("spacing-turn");
+const response: TranscriptItem = {
+  id: "response-row", kind: "assistant", sequence: 0, turnId, timestamp: 0,
+  text: "Final line of the response", streaming: false,
+};
 const summary: TranscriptItem = {
   id: "summary-row",
   kind: "turn-summary",
@@ -59,8 +63,9 @@ const setup = await testRender(
       children: createElement(
         "box",
         { style: { flexDirection: "column", width: "100%" } },
-        createElement(TranscriptRow, {
-          item: summary,
+        [response, summary, message].map(item => createElement(TranscriptRow, {
+          key: item.id,
+          item,
           theme,
           store: services.transcript,
           spool: services.session.spool,
@@ -72,21 +77,7 @@ const setup = await testRender(
           expandOutputGlobal: false,
           expandFileDiffsGlobal: false,
           contentWidth: width - 4,
-        }),
-        createElement(TranscriptRow, {
-          item: message,
-          theme,
-          store: services.transcript,
-          spool: services.session.spool,
-          services,
-          onOpenUserPrompt: () => {},
-          expanded: false,
-          fileDiffExpanded: false,
-          expandThinkingGlobal: false,
-          expandOutputGlobal: false,
-          expandFileDiffsGlobal: false,
-          contentWidth: width - 4,
-        }),
+        })),
       ),
     }),
   }),
@@ -98,8 +89,10 @@ try {
     await setup.flush();
   });
   const rows = setup.captureCharFrame().split("\n");
+  const responseIndex = rows.findIndex((row) => row.includes("Final line of the response"));
   const summaryIndex = rows.findIndex((row) => row.includes("Worked for"));
-  assert.ok(summaryIndex >= 0, rows.join("\n"));
+  assert.ok(responseIndex >= 0 && summaryIndex > responseIndex, rows.join("\n"));
+  assert.deepEqual(rows.slice(responseIndex + 1, summaryIndex).map(row => row.trim()), ["", ""], rows.join("\n"));
   const messageIndex = rows.findIndex((row) => row.includes("next prompt after the summary"));
   assert.ok(messageIndex > summaryIndex, rows.join("\n"));
   const between = rows[summaryIndex + 1] ?? "";

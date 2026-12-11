@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
+import { RGBA } from "@opentui/core";
 import { testRender } from "@opentui/react/test-utils";
 import { CompactedRow } from "../../src/tui-v2/components/transcript/compacted-row.js";
 import { TerminalDimensionsContext } from "../../src/tui-v2/hooks/terminal-dimensions.js";
@@ -37,12 +38,13 @@ for (const scenario of scenarios) {
         persistence: { async saveSession() {}, async loadPlan() { return undefined; }, async savePlan() {}, async deletePlan() {} },
         capabilities: detectCapabilities({ env: { COLORTERM: "truecolor" }, stdoutIsTTY: true, stdinIsTTY: true, columns: width, rows: 30 }),
       });
+      const theme = themeFor(services.capabilities.themeHint);
       const setup = await testRender(createElement(ServicesProvider, {
         services,
         children: createElement(TerminalDimensionsContext.Provider, {
           value: { width, height: 30 },
           children: createElement(CompactedRow, {
-            item: scenario.item, theme: themeFor(services.capabilities.themeHint), services,
+            item: scenario.item, theme, services,
             contentWidth: width - 4, expanded,
           }),
         }),
@@ -51,6 +53,9 @@ for (const scenario of scenarios) {
       try {
         await act(async () => { await setup.flush(); });
         const frame = setup.captureCharFrame();
+        const corners = setup.captureSpans().lines.flatMap(line => line.spans).filter(span => /[╭╰]/u.test(span.text));
+        const aqua = RGBA.fromHex(theme.aqua).toInts();
+        assert.deepEqual(corners.map(corner => corner.fg.toInts()), [aqua, aqua], context);
         const flat = frame.replace(/[│╭╰]/g, " ").replace(/\s+/g, " ");
         assert.ok(flat.includes(scenario.heading), `${context}\n${frame}`);
         if (width >= 80) {

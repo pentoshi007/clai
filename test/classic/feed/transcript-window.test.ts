@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FeedBlock } from "../../../src/classic/feed/feed-blocks.js";
-import { planTranscriptWindow, totalTranscriptRows } from "../../../src/classic/feed/transcript-window.js";
+import { offsetForTranscriptAnchor, planTranscriptWindow, totalTranscriptRows } from "../../../src/classic/feed/transcript-window.js";
 
 function block(id: number, lines: readonly string[]): FeedBlock {
   return {
@@ -22,6 +22,21 @@ function flattened(blocks: readonly FeedBlock[]): string[] {
 }
 
 describe("indexed transcript windows", () => {
+  it("accounts for the extra response-to-summary row and anchors either gap independently", () => {
+    const summary = { ...block(2, ["Worked for 1s"]), kind: "turn-summary" } as const;
+    const blocks = [block(1, ["Answer"]), summary];
+    const window = planTranscriptWindow(blocks, 4, 0);
+    expect(window.rows.map(row => row.line)).toEqual(["Answer", "", "", "Worked for 1s"]);
+    expect(window.totalRows).toBe(4);
+    expect(new Set(window.rows.map(row => row.key)).size).toBe(4);
+    for (const row of window.rows.slice(1, 3)) {
+      const offset = offsetForTranscriptAnchor(blocks, 1, { blockKey: row.block.key, lineIndex: row.lineIndex, gapOffset: row.gapOffset });
+      expect(planTranscriptWindow(blocks, 1, offset!).rows[0]?.key).toBe(row.key);
+    }
+    const noResponse = planTranscriptWindow([{ ...block(1, ["Prompt"]), kind: "user" }, summary], 4, 0);
+    expect(noResponse.rows.map(row => row.line)).toEqual(["Prompt", "", "Worked for 1s"]);
+  });
+
   it("does not rescan offscreen blocks on each scroll", () => {
     const readLines = vi.fn(() => ["first", "second", "third"]);
     const blocks = Array.from({ length: 5_000 }, (_, index) => ({

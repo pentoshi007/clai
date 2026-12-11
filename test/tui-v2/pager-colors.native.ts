@@ -12,6 +12,7 @@ import { ServicesProvider } from "../../src/ui-core/react/providers.js";
 import { openToolOutputPager } from "../../src/ui-core/rendering/open-tool-output.js";
 import { colorHex, themeFor } from "../../src/ui-core/rendering/theme.js";
 import { asToolCallId } from "../../src/app/events/app-event.js";
+import { formatFsReadSection } from "../../src/tools/fs/read-sections.js";
 
 const directory = mkdtempSync(join(tmpdir(), "clai-pager-colors-"));
 const source = join(directory, "sample.ts");
@@ -57,6 +58,12 @@ try {
           toolCallId: shell, name: "shell.exec", argsDisplay: "printf INPUT_FIRST\n\nprintf INPUT_AFTER_BLANK", artifactPath: undefined, status,
         }));
         await waitFor("INPUT_FIRST");
+        const rows = setup.captureCharFrame().split("\n");
+        const hints = rows.findIndex(row => row.includes("ctrl+R:search"));
+        const content = rows.findIndex(row => row.includes("command: printf INPUT_FIRST"));
+        assert.ok(hints >= 0, rows.join("\n"));
+        assert.equal(content, hints + 2, "one blank row separates shortcuts from content");
+        assert.match(rows[hints + 1]!, /^\s*│ +│\s*$/u);
         const border = setup.captureSpans().lines.find((line) => line.spans.some((span) => span.text.includes("╭")));
         assert.ok(border, setup.captureCharFrame());
         const borderText = border.spans.map((span) => span.text).join("");
@@ -72,11 +79,28 @@ try {
       }
 
       const read = asToolCallId("call-read");
+      const readResult = [
+        '# fs.read path=/repo/src/sample.ts pattern="SOURCE_SCAN" matches=10+ context=2 bytes=8058',
+        "1: SOURCE_EXCERPT",
+      ].join("\n");
+      services.session.spool.replace(read, formatFsReadSection({
+        index: 1, total: 3, path: "src/sample.ts", ok: true, body: readResult,
+      }));
+      await settle(() => openToolOutputPager(services, {
+        toolCallId: read, name: "fs.read", artifactPath: undefined,
+        argsDisplay: JSON.stringify({ files: ["src/sample.ts", "src/other.ts", "src/last.ts"] }),
+      }));
+      for (const label of ["path: 3 files", "# fs.read file=1/3", "# fs.read path=", "context=2"]) {
+        assert.deepEqual((await waitFor(label)).fg.toInts(), color(theme.aqua), label);
+      }
+      assert.deepEqual((await waitFor("SOURCE_EXCERPT")).fg.toInts(), color(theme.foreground), "read output stays foreground");
+      await settle(() => services.overlay.close());
       services.session.spool.replace(read, "ok\nread");
       await settle(() => openToolOutputPager(services, {
         toolCallId: read, name: "fs.read", argsDisplay: source, artifactPath: undefined,
       }));
       await waitFor("SOURCE_ANSWER");
+      assert.deepEqual((await waitFor("file: ")).fg.toInts(), color(theme.aqua), "source file header is aqua");
       const keyword = bodySpans().find((span) => span.text.trim() === "export");
       assert.ok(keyword, setup.captureCharFrame());
       assert.deepEqual(keyword.fg.toInts(), color(theme.synKeyword), "fs.read keywords are highlighted");

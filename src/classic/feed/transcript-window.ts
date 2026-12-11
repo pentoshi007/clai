@@ -6,6 +6,7 @@ export interface TranscriptWindowRow {
   readonly line: string;
   readonly block: FeedBlock;
   readonly lineIndex: number | undefined;
+  readonly gapOffset?: number | undefined;
 }
 
 export interface TranscriptWindow {
@@ -26,6 +27,7 @@ export interface TranscriptWindow {
 export interface TranscriptRowAnchor {
   readonly blockKey: string;
   readonly lineIndex: number | undefined;
+  readonly gapOffset?: number | undefined;
 }
 
 interface TranscriptIndex {
@@ -38,7 +40,11 @@ interface TranscriptIndex {
 const transcriptIndexes = new WeakMap<readonly FeedBlock[], TranscriptIndex>();
 
 function gapAfter(blocks: readonly FeedBlock[], index: number): number {
-  return index < blocks.length - 1 ? BLOCK_GAP_ROWS : 0;
+  const next = blocks[index + 1];
+  if (!next) return 0;
+  const current = blocks[index]!;
+  const responseEndsTurn = next.kind === "turn-summary" && current.kind === "assistant" && !current.open && blockRows(current) > 0;
+  return BLOCK_GAP_ROWS + Number(responseEndsTurn);
 }
 
 function blockRows(block: FeedBlock): number {
@@ -78,7 +84,7 @@ export function offsetForTranscriptAnchor(
   const block = blocks[position]!;
   const height = blockRows(block);
   const gap = gapAfter(blocks, position);
-  const line = Math.max(0, Math.min(anchor.lineIndex ?? height, height + gap - 1));
+  const line = Math.max(0, Math.min(anchor.lineIndex ?? height + (anchor.gapOffset ?? 0), height + gap - 1));
   return index.totalRows - index.starts[position]! - line - Math.max(0, Math.floor(budget));
 }
 
@@ -110,11 +116,13 @@ function sliceRows(
     const from = Math.max(0, start - cursor);
     const to = Math.min(span, end - cursor);
     for (let offset = from; offset < to; offset += 1) {
-      rows.push(
-        offset < lines.length
-          ? { key: `${block.key}:${offset}`, line: lines[offset]!, block, lineIndex: offset }
-          : { key: `${block.key}:gap`, line: "", block, lineIndex: undefined },
-      );
+      if (offset < lines.length) {
+        rows.push({ key: `${block.key}:${offset}`, line: lines[offset]!, block, lineIndex: offset });
+      } else {
+        const gapOffset = offset - lines.length;
+        const key = gapOffset === 0 ? `${block.key}:gap` : `${block.key}:gap:${gapOffset}`;
+        rows.push({ key, line: "", block, lineIndex: undefined, gapOffset });
+      }
     }
     cursor += span;
   }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
+import { RGBA } from "@opentui/core";
 import { testRender } from "@opentui/react/test-utils";
 import { ToolCard } from "../../src/tui-v2/components/transcript/tool-card.js";
 import { TerminalDimensionsContext } from "../../src/tui-v2/hooks/terminal-dimensions.js";
@@ -22,7 +23,7 @@ const commands = [
 ];
 
 let scenarios = 0;
-for (const width of [220, 100, 60]) {
+for (const [width, themeHint] of [[220, "dark"], [100, "light"], [60, "dark"]] as const) {
   for (const testCase of commands) {
     const services = createCompositionRoot({
       noHistory: true,
@@ -35,12 +36,13 @@ for (const width of [220, 100, 60]) {
       artifactPath: undefined, reason: undefined, outputBytes: 12, fileChanges: undefined,
     };
     services.session.spool.replace(item.toolCallId, "OUTPUT_LINE");
+    const theme = themeFor(themeHint);
     const setup = await testRender(createElement(ServicesProvider, {
       services,
       children: createElement(TerminalDimensionsContext.Provider, {
         value: { width, height: 50 },
         children: createElement(ToolCard, {
-          item, theme: themeFor(services.capabilities.themeHint), spool: services.session.spool,
+          item, theme, spool: services.session.spool,
           expanded: false, services, onToggle() {}, contentWidth: width - 4,
         }),
       }),
@@ -50,6 +52,8 @@ for (const width of [220, 100, 60]) {
       const frame = setup.captureCharFrame().split("\n");
       const first = frame.findIndex((row) => row.includes("command:"));
       assert.ok(first >= 0, frame.join("\n"));
+      const inputSpan = setup.captureSpans().lines[first]?.spans.find(span => span.text.includes(testCase.command.slice(0, 6)));
+      assert.deepEqual(inputSpan?.fg.toInts(), RGBA.fromHex(theme.foreground).toInts(), `${themeHint} command text foreground`);
       const hint = frame.findIndex((row, index) => index >= first && row.includes("click for full"));
       assert.ok(hint > first, `${testCase.label} at ${width}: expected a pager hint\n${frame.join("\n")}`);
       assert.ok(hint - first <= 2, `${testCase.label} at ${width}: input and hint exceeded three rows\n${frame.join("\n")}`);

@@ -22,16 +22,45 @@ describe("continuous pager rows", () => {
 
   const plainRows = (
     body: string,
-    options: { highlightPath?: string; regions?: Parameters<typeof buildPagerRows>[0]["regions"]; contentCols?: number } = {},
+    options: Pick<Parameters<typeof buildPagerRows>[0], "regions" | "readPage"> & { highlightPath?: string; contentCols?: number } = {},
   ) => {
     const display = preparePagerDisplay({ body, width: 80, mode: "plain", defaultFg: "#ffffff", theme: {} as never, colorMode: "truecolor" } as never);
     const lines = display.lines.map((line) => line.plain);
     return buildPagerRows({
       display, lines, contentCols: options.contentCols ?? 80,
       useDiffGutters: Boolean(options.highlightPath), isSubagent: false,
-      highlightPath: options.highlightPath ?? "", regions: options.regions,
+      highlightPath: options.highlightPath ?? "", regions: options.regions, readPage: options.readPage,
     });
   };
+
+  it("keeps wrapped fs.read metadata separate from excerpt text", () => {
+    const lines = [
+      "path: 3 files",
+      '# fs.read file=1/3 path="src/example.ts" status=ok',
+      '# fs.read path=/repo/src/example.ts pattern="probe" matches=10+ context=2 bytes=8058',
+      '1: pattern="source content"',
+      "ENOENT: missing file",
+    ];
+    const rows = plainRows(lines.join("\n"), { readPage: "first", contentCols: 22 });
+    const metadata = rows.filter(row => row.kind === "read-metadata");
+    expect(metadata).toEqual(rows.filter(row => row.index <= 2));
+    const wrapped = metadata.filter(row => row.index === 2);
+    expect(wrapped.length).toBeGreaterThan(1);
+    expect(wrapped.map(row => row.line).join("")).toBe(lines[2]);
+    expect(plainRows(lines.join("\n")).every(row => row.kind === "plain")).toBe(true);
+  });
+
+  it("does not style source text or a later page's first path line as a pager heading", () => {
+    const text = "path: content\n# fs.read path=/src/example.ts";
+    const excerpt = plainRows(text, { readPage: "continued" });
+    expect(excerpt.map(row => row.kind)).toEqual(["plain", "read-metadata"]);
+    const file = plainRows(`file: /r/sample.ts\n\n${text}`, {
+      readPage: "first", highlightPath: "/r/sample.ts", regions: { codeStart: 2 },
+    });
+    expect(file.map(row => row.kind)).toEqual(["read-metadata", "plain", "plain", "plain"]);
+    const pagedFile = plainRows(text, { readPage: "continued", highlightPath: "/r/sample.ts", regions: { codeStart: 0 } });
+    expect(pagedFile.every(row => row.kind === "plain" && row.spans !== undefined)).toBe(true);
+  });
 
   it("tones every shell.exec command line, including blank heredoc lines, and leaves output untoned", () => {
     const body = "command: cat > /tmp/x.sh <<'EOF'\necho one\n\necho two\nEOF\n\nfile1.txt\nfile2.txt";

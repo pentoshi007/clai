@@ -2,12 +2,35 @@ import { createElement } from "react";
 import { render } from "ink-testing-library";
 import { describe, expect, it } from "vitest";
 import { ClassicApp } from "../../../src/classic/app/ClassicApp.js";
+import { stripAnsi } from "../../../src/classic/render/measure.js";
 import { ServicesProvider } from "../../../src/ui-core/react/providers.js";
 import { hydrateFromClassicTranscript } from "../../../src/ui-core/state/transcript-hydrate.js";
 import { createHarness } from "./harness.js";
 import { diffedChangeTranscript, largeChangeTranscript, savedChanges, savedChangeTranscript } from "../../fixtures/session-changes.js";
 
 describe("Classic session changes", () => {
+  it("leaves two blank rows between a completed response and its turn summary", async () => {
+    const h = createHarness({ columns: 100, rows: 32 });
+    const response = "Final line of the response";
+    h.services.transcript.hydrate(hydrateFromClassicTranscript([
+      savedChangeTranscript[0]!,
+      { kind: "assistant", id: "response", text: response, done: true },
+      savedChangeTranscript[1]!,
+    ]).state);
+    const view = render(createElement(ServicesProvider, {
+      services: h.services, children: createElement(ClassicApp, { wiring: h.wiring }),
+    }));
+    try {
+      await expect.poll(() => view.lastFrame()).toContain("Worked for 1m16s");
+      const rows = stripAnsi(view.lastFrame() ?? "").split("\n");
+      const end = rows.findIndex(row => row.includes(response));
+      const summary = rows.findIndex(row => row.includes("Worked for 1m16s"));
+      expect(end).toBeGreaterThanOrEqual(0);
+      expect(summary).toBeGreaterThan(end);
+      expect(rows.slice(end + 1, summary).map(row => row.trim())).toEqual(["", ""]);
+    } finally { view.unmount(); h.dispose(); }
+  });
+
   it.each([120, 80, 40])("renders saved run totals and /changes at %s columns", async (columns) => {
     const h = createHarness({ columns, rows: 35, commands: true });
     h.services.session.loadHistory([], { sessionId: `saved-change-${columns}`, changes: savedChanges });

@@ -36,7 +36,9 @@ export class TranscriptViewport {
     else if (budget > 0) offset = anchoredOffset ?? offset;
     const window = planTranscriptWindow(blocks, budget, offset);
     const first = window.rows[0];
-    let row = first ? { blockKey: first.block.key, lineIndex: first.lineIndex } : undefined;
+    let row: TranscriptRowAnchor | undefined = first
+      ? { blockKey: first.block.key, lineIndex: first.lineIndex, gapOffset: first.gapOffset }
+      : undefined;
     if (stationary && previous.row && (budget <= 0 || anchoredOffset !== undefined)) row = previous.row;
     this.previous = { ...input, following, row };
     return window;

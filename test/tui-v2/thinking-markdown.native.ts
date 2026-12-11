@@ -98,6 +98,7 @@ try {
         for (const streaming of [true, false]) {
           await render({ theme, colorMode, width, expanded: true, item: { ...view.item, streaming } });
           const frame = setup.captureCharFrame();
+          assert.match(frame, /╭.*╮[\s\S]*╰.*╯/, frame);
           assert.ok(frame.includes("BOLD"), frame);
           assert.ok(frame.includes("italic"), frame);
           assert.ok(!frame.includes("**"), frame);

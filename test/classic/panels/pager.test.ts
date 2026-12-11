@@ -82,8 +82,11 @@ describe("pager rows", () => {
     expect(raw.join("\n")).toContain(colorInk.style("  └ offline", { fg: "diffDel" }));
   });
 
-  it("renders lines without number gutter", () => {
-    expect(render(PAGER_INITIAL_STATE).rows[1]).toMatch(/^│ line 1/);
+  it("adds a blank row before the unnumbered content except in tiny panes", () => {
+    const { rows } = render(PAGER_INITIAL_STATE);
+    expect(rows[1]).toMatch(/^│ +│$/);
+    expect(rows[2]).toMatch(/^│ line 1/);
+    expect(render(PAGER_INITIAL_STATE, 4).rows[1]).toMatch(/^│ line 1/);
     const short = pagerView({
       ink,
       columns: 80,
@@ -92,7 +95,7 @@ describe("pager rows", () => {
       lines: pagerLines("a\nb", 80, 20, PAGER_INITIAL_STATE.format),
       state: PAGER_INITIAL_STATE,
     });
-    expect(rowsOf(panelFrameRows(short).rows)[1]).toMatch(/^│ a /);
+    expect(rowsOf(panelFrameRows(short).rows)[2]).toMatch(/^│ a /);
     expect(rowsOf(panelFrameRows(short).rows).join("\n")).not.toContain("▎");
   });
 
@@ -128,8 +131,8 @@ describe("pager rows", () => {
 
   it("shows no position marker and counts the last visible row over total", () => {
     const { frame, rows } = render({ ...PAGER_INITIAL_STATE, caret: 2, top: 0 });
-    expect(frame.counter).toBe("6/12");
-    expect(rows[3]).toMatch(/^│ line 3/);
+    expect(frame.counter).toBe("5/12");
+    expect(rows[4]).toMatch(/^│ line 3/);
     expect(rows.join("\n")).not.toContain("▎");
     expect(render({ ...PAGER_INITIAL_STATE, caret: 11, top: 6 }).frame.counter).toBe("12/12");
   });
@@ -187,7 +190,9 @@ describe("pager source normalization and width", () => {
     for (let i = 0; i <= lines.length; i++) {
       const frame = pagerView({ ink, columns, rows, title: "Output", lines, state });
       for (const row of panelFrameRows(frame).rows) expect(displayWidth(row)).toBeLessThanOrEqual(columns);
-      for (let offset = 0; offset < frame.body.length; offset++) visited.add(state.top + offset);
+      const visible = frame.body.slice(rows >= 7 ? 1 : 0).map(stripAnsi);
+      expect(visible).toEqual(lines.slice(state.top, state.top + visible.length));
+      for (let offset = 0; offset < visible.length; offset++) visited.add(state.top + offset);
       state = pagerKey({ state, chord: "down", lines, rows, live: false, body }).state;
     }
     expect(visited.size).toBe(lines.length);
@@ -277,7 +282,7 @@ describe("pager source normalization and width", () => {
       lines,
       state,
     });
-    expect(panelFrameRows(frame).rows[1]).toContain(SEARCH_ACTIVE_OPEN);
+    expect(panelFrameRows(frame).rows[2]).toContain(SEARCH_ACTIVE_OPEN);
   });
 });
 
@@ -286,19 +291,19 @@ describe("pager keys", () => {
     expect(press(PAGER_INITIAL_STATE, "j").state.top).toBe(1);
     expect(press(PAGER_INITIAL_STATE, "down").state.top).toBe(1);
     expect(press({ ...PAGER_INITIAL_STATE, top: 3, caret: 3 }, "k").state.top).toBe(2);
-    expect(press(PAGER_INITIAL_STATE, "pagedown").state.top).toBe(6);
-    expect(press(PAGER_INITIAL_STATE, "shift+g").state).toMatchObject({ top: 6, caret: 11 });
+    expect(press(PAGER_INITIAL_STATE, "pagedown").state.top).toBe(5);
+    expect(press(PAGER_INITIAL_STATE, "shift+g").state).toMatchObject({ top: 7, caret: 11 });
     expect(press({ ...PAGER_INITIAL_STATE, top: 5, caret: 5 }, "g").state).toMatchObject({ top: 0, caret: 0 });
-    expect(press(PAGER_INITIAL_STATE, "ctrl+d").state).toMatchObject({ top: 6, caret: 11 });
+    expect(press(PAGER_INITIAL_STATE, "ctrl+d").state).toMatchObject({ top: 7, caret: 11 });
     expect(press({ ...PAGER_INITIAL_STATE, top: 5, caret: 5 }, "ctrl+u").state).toMatchObject({ top: 0, caret: 0 });
   });
 
   it("tracks the leading edge row so paging prefetch sees the travel direction", () => {
     let state = PAGER_INITIAL_STATE;
     for (let i = 0; i < 11; i += 1) state = press(state, "j").state;
-    expect(state).toMatchObject({ top: 6, caret: 11 });
+    expect(state).toMatchObject({ top: 7, caret: 11 });
     state = press(state, "k").state;
-    expect(state).toMatchObject({ top: 5, caret: 5 });
+    expect(state).toMatchObject({ top: 6, caret: 6 });
   });
 
   it("runs a find and steps matches with n and N", () => {
@@ -335,7 +340,7 @@ describe("pager keys", () => {
       lines: pagerLines(BODY, 80, 8, PAGER_INITIAL_STATE.format),
       state: { ...PAGER_INITIAL_STATE, query: "line 1" },
     });
-    expect(panelFrameRows(colored).rows[1]).toContain(SEARCH_MATCH_OPEN);
+    expect(panelFrameRows(colored).rows[2]).toContain(SEARCH_MATCH_OPEN);
   });
 
   it("toggles format and follow", () => {

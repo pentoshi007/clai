@@ -11,7 +11,9 @@ import { parseDiffLine } from "./pager-line.js";
 
 type PagerDisplay = ReturnType<typeof preparePagerDisplay>;
 
-export type PagerRowKind = "markdown" | "diff" | "subagent" | "plain";
+export type PagerRowKind = "markdown" | "diff" | "subagent" | "read-metadata" | "plain";
+
+type FileReadPage = "first" | "continued";
 
 export interface PagerRow {
   readonly key: string;
@@ -31,6 +33,12 @@ export interface LineSearch {
 
 export const NO_MATCHES: readonly PagerMatch[] = [];
 
+function isReadMetadata(line: string, index: number, page: FileReadPage | undefined, codeStart: number | undefined): boolean {
+  if (!page || codeStart === 0) return false;
+  if (page === "first" && index === 0 && /^(?:path|file): /.test(line)) return true;
+  return codeStart === undefined && /^# fs\.read (?:path=|file=\d+\/\d+ path=)/.test(line);
+}
+
 export function buildPagerRows(input: {
   readonly display: PagerDisplay;
   readonly lines: readonly string[];
@@ -40,6 +48,7 @@ export function buildPagerRows(input: {
   readonly highlightPath: string;
   readonly wrapRows?: boolean | undefined;
   readonly regions?: PagerBodyRegions | undefined;
+  readonly readPage?: FileReadPage | undefined;
 }): PagerRow[] {
   const { display, lines, contentCols, useDiffGutters, isSubagent, highlightPath } = input;
   const rows: PagerRow[] = [];
@@ -100,13 +109,14 @@ export function buildPagerRows(input: {
       codeStart !== undefined && index >= codeStart && index < codeEnd
         ? highlightLineForPath(line, highlightPath, carry)
         : undefined;
+    const kind = isReadMetadata(line, index, input.readPage, codeStart) ? "read-metadata" : "plain";
     let spanOffset = 0;
     wrapPagerLine(line, contentCols, { preserveWhitespace: true }).forEach((chunk, part) => {
       rows.push({
         key: `${index}-${part}`,
         index,
         line: chunk,
-        kind: "plain",
+        kind,
         textOffset: spanOffset,
         ...(tone ? { tone } : {}),
         ...(spans ? { spans: slicePagerSpans(spans, spanOffset, chunk.length) } : {}),

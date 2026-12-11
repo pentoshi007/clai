@@ -93,6 +93,7 @@ function PagerLineImpl(props: {
   diffGutters?: boolean | undefined;
   subagent?: boolean | undefined;
   tone?: PagerCommandTone | undefined;
+  fg?: string | undefined;
 }): ReactNode {
   const {
     id: rowId,
@@ -259,7 +260,7 @@ function PagerLineImpl(props: {
   }
 
   const codeSpans = props.tone ? undefined : precomputedSpans;
-  const baseFg = props.tone ? theme[pagerCommandColor(props.tone)] : baseLineFg(line, theme);
+  const baseFg = props.fg ?? (props.tone ? theme[pagerCommandColor(props.tone)] : baseLineFg(line, theme));
   const wrapProps = props.subagent ? { wrapMode: "word" as const } : {};
   if (!hasQuery || matches.length === 0) {
     if (codeSpans && codeSpans.length > 0) {

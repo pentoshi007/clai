@@ -57,7 +57,7 @@ for (const width of [100, 140]) {
     const queueTop = frame.findIndex(line => line.includes("╭─ queued"));
     assert.equal(frame[queueTop]!.indexOf("╮"), cardRight, "queue panel matches the transcript width");
     const composerRow = frame.findIndex(line => line.includes("┏"));
-    if (width >= 120) assert.match(frame[composerRow - 1]!, /╰─+╯\s+╰─+╯/, "tasks pane reaches the composer beside the queue");
+    if (width >= 120) assert.match(frame[composerRow - 1]!, /╰─+╯╰─+╯/, "Tasks reaches the composer beside the queue with no spacer");
 
     const target = disclosure()!;
     frame = await settle(() => setup.mockMouse.click(target.x, target.y));
@@ -80,11 +80,12 @@ for (const width of [100, 140]) {
   }
 }
 async function cardLayout(text: string): Promise<{ height: number; rows: readonly string[]; background: boolean }> {
+  const theme = themeFor("dark");
   const setup = await testRender(createElement(TerminalDimensionsContext.Provider, {
     value: { width: 80, height: 8 },
     children: createElement(UserMessage, {
       item: { kind: "user", id: "card", text, done: true },
-      theme: themeFor("dark"),
+      theme,
       onOpen() {},
       contentWidth: 60,
     }),
@@ -93,11 +94,15 @@ async function cardLayout(text: string): Promise<{ height: number; rows: readonl
     await act(async () => { await setup.flush(); });
     const card = setup.renderer.root.findDescendantById("card")!;
     const frame = setup.captureSpans();
-    const userBg = RGBA.fromHex(themeFor("dark").userBg).toInts().join();
-    const rows = Array.from({ length: card.height }, (_, offset) =>
-      frame.lines[card.y + offset]!.spans.map(span => span.text).join("").slice(card.x, card.x + card.width).trimEnd());
-    const background = Array.from({ length: card.height }, (_, offset) => frame.lines[card.y + offset]!.spans)
-      .every(spans => spans.every(span => span.bg.toInts().join() === userBg));
+    const userBg = RGBA.fromHex(theme.userBg).toInts().join();
+    const foreground = RGBA.fromHex(theme.foreground).toInts();
+    const spansByRow = frame.lines.slice(card.y, card.y + card.height).map(line => line.spans);
+    for (const spans of spansByRow) {
+      const promptSpan = spans.find(span => /\w/.test(span.text));
+      assert.deepEqual(promptSpan?.fg.toInts(), foreground, "prompt uses the theme foreground");
+    }
+    const rows = spansByRow.map(spans => spans.map(span => span.text).join("").slice(card.x, card.x + card.width).trimEnd());
+    const background = spansByRow.every(spans => spans.every(span => span.bg.toInts().join() === userBg));
     return { height: card.height, rows, background };
   } finally {
     await act(async () => { setup.renderer.destroy(); });

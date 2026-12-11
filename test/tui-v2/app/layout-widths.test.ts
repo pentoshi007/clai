@@ -60,17 +60,20 @@ describe("OpenTUI App width budget", () => {
       planPlacement: "overlay",
       requestedSplitPlanWidth: 0,
     });
-    expect(usable.showPlanOverlay).toBe(true);
-    expect(usable.overlayPlanWidth).toBe(33);
-    expect(usable.chatContentWidth).toBe(31);
-    expect(usable.transcriptContentWidth).toBe(30);
+    expect(usable).toMatchObject({
+      showPlanOverlay: true,
+      overlayPlanWidth: 32,
+      chatContentWidth: 32,
+      transcriptContentWidth: 32,
+      planChatGap: 0,
+    });
   });
 
   it.each([
-    { terminalWidth: 120, planWidth: 38, transcriptWidth: 81 },
-    { terminalWidth: 128, planWidth: 40, transcriptWidth: 87 },
-    { terminalWidth: 160, planWidth: 48, transcriptWidth: 111 },
-  ])("gives the transcript one extra column at $terminalWidth columns", ({ terminalWidth, planWidth, transcriptWidth }) => {
+    { terminalWidth: 120, planWidth: 37, transcriptWidth: 83 },
+    { terminalWidth: 128, planWidth: 39, transcriptWidth: 89 },
+    { terminalWidth: 160, planWidth: 47, transcriptWidth: 113 },
+  ])("gives the transcript the trimmed pane column and the former gap at $terminalWidth columns", ({ terminalWidth, planWidth, transcriptWidth }) => {
     const layout = computeLayout({ columns: terminalWidth, rows: 40, planVisible: true, splitEnabled: true });
     const budget = appWidthBudget({
       terminalWidth,
@@ -80,7 +83,8 @@ describe("OpenTUI App width budget", () => {
     });
     expect(budget.splitPlanWidth).toBe(planWidth);
     expect(budget.transcriptContentWidth).toBe(transcriptWidth);
-    expect(budget.splitPlanWidth + budget.planChatGap + budget.transcriptContentWidth).toBe(terminalWidth);
+    expect(budget.planChatGap).toBe(0);
+    expect(budget.splitPlanWidth + budget.transcriptContentWidth).toBe(terminalWidth);
   });
 
   it("overlays chat when a manual pane fits but there is no room to reserve columns for it", () => {
@@ -88,9 +92,9 @@ describe("OpenTUI App width budget", () => {
       terminalWidth, planPresent: true, planPlacement: "overlay", requestedSplitPlanWidth: 0,
     });
     expect(budget(47).showPlanOverlay).toBe(false);
-    expect(budget(48)).toMatchObject({ showPlanOverlay: true, overlayPlanWidth: 33, overlayReserveWidth: 0, transcriptContentWidth: 48 });
-    expect(budget(57)).toMatchObject({ showPlanOverlay: true, overlayPlanWidth: 33, overlayReserveWidth: 0, transcriptContentWidth: 57 });
-    expect(budget(58)).toMatchObject({ showPlanOverlay: true, overlayPlanWidth: 33, overlayReserveWidth: 33, transcriptContentWidth: 24 });
+    expect(budget(48)).toMatchObject({ showPlanOverlay: true, overlayPlanWidth: 32, overlayReserveWidth: 0, transcriptContentWidth: 48 });
+    expect(budget(55)).toMatchObject({ showPlanOverlay: true, overlayPlanWidth: 32, overlayReserveWidth: 0, transcriptContentWidth: 55 });
+    expect(budget(56)).toMatchObject({ showPlanOverlay: true, overlayPlanWidth: 32, overlayReserveWidth: 32, transcriptContentWidth: 24 });
   });
 
   it("moves focus away from a plan hidden by a narrow resize", () => {
@@ -113,10 +117,10 @@ describe("OpenTUI App width budget", () => {
     expect(transition[1]?.chatContentWidth).toBe(20);
     expect(transition[2]).toMatchObject({
       contentInnerWidth: 100,
-      overlayPlanWidth: 36,
-      overlayReserveWidth: 36,
-      chatContentWidth: 64,
-      transcriptContentWidth: 63,
+      overlayPlanWidth: 35,
+      overlayReserveWidth: 35,
+      chatContentWidth: 65,
+      transcriptContentWidth: 65,
     });
     expect(transition[3]?.chatContentWidth).toBe(20);
     expect(transition[4]).toEqual(transition[2]);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
+import { RGBA } from "@opentui/core";
 import { testRender } from "@opentui/react/test-utils";
 import { ToolCard } from "../../src/tui-v2/components/transcript/tool-card.js";
 import { TerminalDimensionsContext } from "../../src/tui-v2/hooks/terminal-dimensions.js";
@@ -49,12 +50,13 @@ for (const width of [120, 80, 40]) {
       };
       services.session.spool.replace(item.toolCallId, testCase.body);
       let toggles = 0;
+      const theme = themeFor(services.capabilities.themeHint);
       const setup = await testRender(createElement(ServicesProvider, {
         services,
         children: createElement(TerminalDimensionsContext.Provider, {
           value: { width, height: 60 },
           children: createElement(ToolCard, {
-            item, theme: themeFor(services.capabilities.themeHint), spool: services.session.spool,
+            item, theme, spool: services.session.spool,
             expanded, services, onToggle() { toggles += 1; }, contentWidth: width - 4,
           }),
         }),
@@ -62,6 +64,10 @@ for (const width of [120, 80, 40]) {
       try {
         await act(async () => { await setup.flush(); });
         const frame = setup.captureCharFrame();
+        const corners = setup.captureSpans().lines.flatMap(line => line.spans).filter(span => /[╭╰]/u.test(span.text));
+        assert.equal(corners.length, testCase.name === "tool.batch" ? 4 : 2, frame);
+        const aqua = RGBA.fromHex(theme.aqua).toInts();
+        for (const corner of corners) assert.deepEqual(corner.fg.toInts(), aqua, `${item.name} ${item.status} outline`);
         for (const row of rows.slice(0, 3)) assert.equal(frame.includes(row), Boolean(testCase.body), frame);
         for (const row of rows.slice(3)) assert.equal(frame.includes(row), Boolean(testCase.body) && expanded, frame);
         const frameRows = frame.split("\n");

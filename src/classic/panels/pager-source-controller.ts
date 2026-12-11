@@ -3,8 +3,7 @@ import { canExtend, refreshReadingWindow, shiftReadingWindow, type ReadingWindow
 import { findPagerMatches } from "../../ui-core/state/pager-search.js";
 import type { OverlayState } from "../../ui-core/controllers/overlay-controller.js";
 import type { PanelControllerDeps, PanelSnapshot } from "./panel-types.js";
-import type { PagerViewModel } from "./pager-panel.js";
-import { panelBodyHeight } from "./panel-frame.js";
+import { pagerContentHeight, type PagerViewModel } from "./pager-panel.js";
 
 type PagerSourceControllerDeps = Pick<
   PanelControllerDeps,
@@ -153,7 +152,7 @@ export class PagerSourceController {
       pager: {
         ...snapshot.pager,
         caret,
-        top: bottom ? Math.max(0, caret - panelBodyHeight(this.deps.rows()) + 1) : 0,
+        top: bottom ? Math.max(0, caret - pagerContentHeight(this.deps.rows()) + 1) : 0,
         follow: false,
       },
     });
@@ -180,7 +179,7 @@ export class PagerSourceController {
         ...snapshot.pager,
         matchIndex,
         caret,
-        top: Math.max(0, caret - Math.floor(panelBodyHeight(this.deps.rows()) / 2)),
+        top: Math.max(0, caret - Math.floor(pagerContentHeight(this.deps.rows()) / 2)),
       } });
     } catch {
       if (this.deps.overlay.getState() === state) this.deps.onToast("could not search saved prompts");

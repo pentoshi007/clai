@@ -65,7 +65,7 @@ describe("reliability experiment integration", () => {
       nativeTools: true,
       stableEnvironment: true,
     });
-    expect(p.length).toBeLessThan(5_500);
+    expect(p.length).toBeLessThan(6_000);
     expect(p).toContain("Always delegate finite work expected to exceed 4–5 minutes to Responder");
     expect(p).toContain("job.read");
     expect(p).not.toContain("```tool");

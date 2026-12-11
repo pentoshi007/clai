@@ -133,7 +133,7 @@ function BatchSubCard(props: {
   const statusText = toolStatusText(presented.statusLabel);
   const hasBody = section.body.trim().length > 0;
   const status = section.status ?? (section.ok ? "ok" : "fail");
-  const borderFg =
+  const statusFg =
     status === "running"
       ? theme.activity
       : status === "ok"
@@ -141,7 +141,6 @@ function BatchSubCard(props: {
         : status === "cancelled"
           ? theme.muted
           : theme.diffDel;
-  const statusFg = borderFg;
 
   const click = useClickWithoutDrag(() => {
     if (parentExpanded) return;
@@ -168,7 +167,7 @@ function BatchSubCard(props: {
         width: "100%",
         marginTop: 1,
         marginBottom: 0,
-        borderColor: borderFg,
+        borderColor: theme.aqua,
         backgroundColor: theme.statusBackground,
         paddingLeft: 1,
         paddingRight: 1,
@@ -229,14 +228,14 @@ interface ArgsPathRow {
 
 function buildArgsPathRows(
   entries: readonly PathArgsRow[],
-  noun: string,
+  kind: "file" | "image",
   numbered: boolean,
   outcomes: readonly (boolean | undefined)[] = [],
 ): readonly ArgsPathRow[] {
   return entries.map((entry, index) => ({
-    label: numbered ? `${noun} ${index + 1}/${entries.length}` : noun,
+    label: numbered ? `${kind} ${index + 1}/${entries.length}` : kind,
     path: entry.path,
-    options: entry.options,
+    options: kind === "image" ? entry.options : undefined,
     ok: outcomes[index],
   }));
 }
@@ -459,7 +458,6 @@ export function ToolCard(props: {
     (lines.length > 0 || Boolean(mdPreview?.length));
   const argumentStem = hasOutputBranch ? "\n│".repeat((boundedArgs?.split("\n").length ?? 1) - 1) : "";
   const statusFg = colorHex(theme[STATUS_COLOR[item.status]]);
-  const highlight = statusFg;
   const statusBadgeBg =
     item.status === "ok"
       ? theme.successBg
@@ -576,7 +574,7 @@ export function ToolCard(props: {
         flexDirection: "column",
         width: "100%",
         marginBottom: 1,
-        borderColor: highlight,
+        borderColor: theme.aqua,
         backgroundColor: theme.statusBackground,
         paddingLeft: 1,
         paddingRight: 1,
@@ -716,7 +714,7 @@ export function ToolCard(props: {
           <text selectable style={{ fg: theme.muted, width: argsLabel.length + 2, flexShrink: 0 }}>
             {argsLabel}:{" "}<span style={{ fg: theme.toolOutput }}>{argumentStem}</span>
           </text>
-          <text selectable wrapMode="none" style={{ fg: theme.inputBorder, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+          <text selectable wrapMode="none" style={{ fg: theme.foreground, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
             {boundedArgs}
           </text>
         </box>

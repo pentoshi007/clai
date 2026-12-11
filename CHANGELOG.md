@@ -1,5 +1,23 @@
 # Changelog
 
+## v5.12.3 — 2026-12-11
+
+### Steering and sessions
+
+- Steer active turns without interrupting in-flight work. Tab switches between steering and the queue, and a steer stays visible until it reaches the transcript.
+- Keep `/effort`, including `ultra`, local to the current session without changing other instances or the configured default.
+
+### Agent handoffs
+
+- Accept valid completed subagent reports with trailing status punctuation, while retaining report validation. Settled reports no longer reappear or resend on the next prompt.
+- Make focused lookups, useful failure evidence, and safe batching defaults for the agent and subagents without dropping verification.
+
+### Terminal UI
+
+- Narrow OpenTUI’s Tasks pane slightly and give the old spacer to the transcript. Restore rounded aqua tool outlines without changing status colors.
+- Keep user prompts and tool inputs in the normal text color. Simplify `fs.read` previews and color read metadata aqua in the OpenTUI pager.
+- Keep compaction summaries visible under concise headers. Match Classic’s response-to-summary spacing to OpenTUI and give pager text a blank row below the top controls when there is room.
+
 ## v5.12.2 — 2026-12-10
 
 ### Subagents

@@ -58,7 +58,7 @@ function headline(ctx: BlockContext, item: ToolItem, input = ""): string {
   const suffix = toolSuffix(ctx, item, statusLabel);
   const meta = suffix ? `${ctx.ink.fg("hint", separator(ctx))}${suffix}` : "";
   const budget = Math.max(1, ctx.width - layoutWidth(meta));
-  const args = input ? ` ${ctx.ink.fg("inputBorder", input)}` : "";
+  const args = input ? ` ${ctx.ink.fg("foreground", input)}` : "";
   const head = clipToWidth(`${title}${args}`, budget, ctx.glyphs.ellipsis);
   return clipRow(ctx, `${head}${meta}`);
 }
@@ -71,7 +71,7 @@ function readHeaderLines(ctx: BlockContext, item: ToolItem, expanded: boolean): 
   for (const [index, file] of files.entries()) {
     if (!file.path) continue;
     const section = sections.find((entry) => entry.index === index + 1);
-    const token = section?.ok === false ? "diffDel" : "inputBorder";
+    const token = section?.ok === false ? "diffDel" : "foreground";
     const body = `${ctx.ink.fg("toolOutput", "Read")} ${ctx.ink.fg(token, file.path)}`;
     const prefix = index === 0 ? `  ${ctx.glyphs.bodyBranch} ` : "    ";
     const width = Math.max(1, ctx.width - 4);
@@ -80,7 +80,7 @@ function readHeaderLines(ctx: BlockContext, item: ToolItem, expanded: boolean): 
   }
   if (expanded && item.argsDisplay.trim()) {
     lines.push(...hintRows(ctx, "    ", "Input"));
-    lines.push(...outputBodyRows(ctx, logicalOutputLines(inputSource(item)), true, { token: "inputBorder", branch: false }));
+    lines.push(...outputBodyRows(ctx, logicalOutputLines(inputSource(item)), true, { token: "foreground", branch: false }));
   }
   return lines;
 }
@@ -125,7 +125,7 @@ export function toolHeaderLines(ctx: BlockContext, item: ToolItem): string[] {
   const inputBudget = Math.max(0, ctx.width - layoutWidth(headline(ctx, item)) - 1);
   if (expanded && input && (multiline || layoutWidth(first) > inputBudget)) {
     lines.push(...hintRows(ctx, "    ", "Input"));
-    lines.push(...outputBodyRows(ctx, logicalOutputLines(input), true, { token: "inputBorder", branch: false }));
+    lines.push(...outputBodyRows(ctx, logicalOutputLines(input), true, { token: "foreground", branch: false }));
   }
   return lines;
 }

@@ -323,6 +323,8 @@ describe("block builders", () => {
     };
     const lines = buildUserLines(ctx, item);
     expect(lines).toHaveLength(6);
+    expect(lines[0]).toContain(ctx.ink.fg("foreground", "paragraph number 0 of the prompt"));
+    expect(lines[1]).toContain(ctx.ink.fg("foreground", "paragraph number 1 of the prompt"));
     expect(lines[5]).toContain("+");
     for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(ctx.width);
   });

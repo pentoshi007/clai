@@ -92,12 +92,16 @@ try {
   assert.equal(setup.renderer.root.findDescendantById("plan-pane"), undefined);
   await click("status-tasks-toggle");
   await settle(() => services.toast.clear());
-  for (const [width, paneWidth] of [[64, 33], [92, 33], [120, 38], [128, 40], [140, 44], [160, 48]] as const) {
+  for (const [width, paneWidth] of [[64, 32], [92, 32], [120, 37], [128, 39], [140, 43], [160, 47]] as const) {
     await settle(() => setup.resize(width, 40));
-    const pane = setup.renderer.root.findDescendantById("plan-pane");
+    const pane = setup.renderer.root.findDescendantById("tasks-pane");
     assert.ok(pane);
-    assert.equal(pane.width, paneWidth - 2, `The task pane must yield one column to chat at ${width} columns`);
-    assert.equal(pane.x, width - paneWidth + 1, "The task pane must retain its right-side docking");
+    const transcript = pane.parent?.getChildren().find((child) => child !== pane)?.getChildren()[0];
+    assert.ok(transcript);
+    assert.equal(pane.width, paneWidth, `The Tasks pane must be narrower at ${width} columns`);
+    assert.equal(pane.x + pane.width, width, "The Tasks pane must remain right-docked");
+    assert.equal(transcript.width, width - paneWidth, "The transcript must fill the remaining width");
+    assert.equal(transcript.x + transcript.width, pane.x, "No unused column should separate chat and Tasks");
     await capture(`app-task-width-${width}`);
   }
   await settle(() => setup.resize(140, 40));

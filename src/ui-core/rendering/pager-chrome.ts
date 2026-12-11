@@ -9,6 +9,10 @@ export const PAGER_HELP_SHORT =
   "↑↓ · ctrl+U:top · ctrl+D:bottom · ctrl+R:search · q:close";
 export const PAGER_HELP_MIN = "ctrl+R:search  ·  q/esc:close";
 
+export function pagerTopPadding(bodyRows: number): number {
+  return Number(bodyRows >= 5);
+}
+
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, {
   granularity: "grapheme",
 });
