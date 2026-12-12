@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import type { ResumeTarget } from "../ui-core/bootstrap/resume-option.js";
+import { readCapabilitiesFromProcess } from "../ui-core/bootstrap/capabilities.js";
+import { matchTerminalBackground } from "../ui-core/bootstrap/terminal-background.js";
+import { measureTerminal, type TerminalSize } from "../ui-core/layout/terminal-size.js";
 import { mintSessionId } from "../app/controllers/session-id.js";
 import { setRuntimeDetachUnavailableReason } from "./availability.js";
 import { safeCwd } from "../os/cwd.js";
@@ -67,13 +70,14 @@ export interface DurableInteractiveOptions {
   readonly ui?: RuntimeTerminalOptions["ui"] | undefined;
 }
 
-function terminalColumns(): number {
-  return Math.max(20, Math.min(1_000, process.stdout.columns ?? 100));
+function terminalDimensions(): TerminalSize {
+  const { columns, rows } = measureTerminal(process.stdout, { columns: 100, rows: 30 });
+  return {
+    columns: Math.max(20, Math.min(1_000, columns)),
+    rows: Math.max(5, Math.min(500, rows)),
+  };
 }
 
-function terminalRows(): number {
-  return Math.max(5, Math.min(500, process.stdout.rows ?? 30));
-}
 function hostFrame(value: unknown): RuntimeHostFrame | undefined {
   if (!value || typeof value !== "object") return undefined;
   const frame = value as Partial<RuntimeHostFrame>;
@@ -290,10 +294,7 @@ async function attachRuntime(
 ): Promise<AttachOutcome> {
   const clientId = `${process.pid}-${randomUUID()}`;
   const terminalOutput = new TerminalSgrCompactor();
-  const dimensions = {
-    columns: terminalColumns(),
-    rows: terminalRows(),
-  };
+  const dimensions = terminalDimensions();
   const controlConnection = await openChannel(
     metadata,
     "client-control",
@@ -451,12 +452,12 @@ async function attachRuntime(
       sessionId: metadata.sessionId,
     });
   };
+  let lastSize: TerminalSize | undefined;
   const sendResize = (): void => {
-    channel?.send({
-      type: "resize",
-      columns: terminalColumns(),
-      rows: terminalRows(),
-    });
+    const size = terminalDimensions();
+    if (size.columns === lastSize?.columns && size.rows === lastSize.rows) return;
+    lastSize = size;
+    channel?.send({ type: "resize", ...size });
   };
   const onTerminate = (): void => onInputEnd();
 
@@ -475,6 +476,7 @@ async function attachRuntime(
     terminal.on("error", onTerminalError);
     terminal.on("data", onOutput);
     process.stdout.on("drain", onStdoutDrain);
+    process.stdout.on("resize", sendResize);
     process.on("SIGWINCH", sendResize);
     signal.addEventListener("abort", onTerminate, { once: true });
     if (signal.aborted) onTerminate();
@@ -501,6 +503,7 @@ async function attachRuntime(
     const remaining = terminalOutput.finish();
     if (remaining.byteLength > 0) writeOutput(altScreen, remaining);
     process.stdout.off("drain", onStdoutDrain);
+    process.stdout.off("resize", sendResize);
     process.off("SIGWINCH", sendResize);
     signal.removeEventListener("abort", onTerminate);
     control.destroy();
@@ -514,6 +517,7 @@ async function runRuntimeClient(
 ): Promise<Exclude<AttachOutcome, { kind: "switch" }>> {
   const stdin = process.stdin;
   const previousRaw = stdin.isRaw;
+  let restoreBackground: (() => void) | undefined;
   const altScreen = new AltScreenTracker();
   const discardInput = (): void => undefined;
   const controller = new AbortController();
@@ -530,6 +534,7 @@ async function runRuntimeClient(
     stdin.on("data", discardInput);
     stdin.setRawMode?.(true);
     stdin.resume();
+    restoreBackground = matchTerminalBackground(readCapabilitiesFromProcess());
     process.stdout.write("Loading session…\r\n");
     let target = await initialTarget(options.resume);
     for (;;) {
@@ -564,6 +569,7 @@ async function runRuntimeClient(
     throw error;
   } finally {
     try {
+      restoreBackground?.();
       await resetTerminal(altScreen);
     } finally {
       stdin.pause();

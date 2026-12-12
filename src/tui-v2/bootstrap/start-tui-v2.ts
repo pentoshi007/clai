@@ -15,6 +15,7 @@ import {
 } from "../../ui-core/bootstrap/theme-mode-cache.js";
 import { createCompositionRoot } from "../../ui-core/bootstrap/composition-root.js";
 import { RendererLifecycle } from "../../ui-core/bootstrap/lifecycle.js";
+import { matchTerminalBackground } from "../../ui-core/bootstrap/terminal-background.js";
 import { reportFatalError } from "../../ui-core/bootstrap/fatal-diagnostics.js";
 import { formatRuntimeError } from "../../os/runtime-error.js";
 import { shutdownServices } from "../../ui-core/bootstrap/shutdown-services.js";
@@ -204,6 +205,7 @@ export async function startTuiV2(
   const disposePasteBurstGuard = installPasteBurstGuard<KeyEvent>(renderer.keyInput, {
     enabled: () => services.focus.activeContext() !== "picker",
   });
+  let restoreBackground: (() => void) | undefined;
   const lifecycle = new RendererLifecycle({
     handle,
     disposers: [
@@ -213,6 +215,7 @@ export async function startTuiV2(
       epilogue.capture,
       restoreConsole,
       () => shutdownServices(services),
+      () => restoreBackground?.(),
     ],
     epilogue: () => runFreebuffSessionShutdownCleanup(epilogue.run),
     onSigint: () => {
@@ -235,6 +238,7 @@ export async function startTuiV2(
   lifecycleRef.current = lifecycle;
 
   await lifecycle.start();
+  if (!runtimeBridge) restoreBackground = matchTerminalBackground(capabilities);
   if (runtimeBridge) {
     disposeRuntimeBridge = bindRuntimeChildBridge(
       runtimeBridge,

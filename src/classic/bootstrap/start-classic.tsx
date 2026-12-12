@@ -12,6 +12,7 @@ import { createExitEpilogue } from "../../ui-core/bootstrap/exit-epilogue.js";
 import { EXIT_SUMMARY_RESET } from "../../os/screen-sequences.js";
 import { writeTerminalAndWait } from "../../os/terminal-write.js";
 import { RendererLifecycle } from "../../ui-core/bootstrap/lifecycle.js";
+import { matchTerminalBackground } from "../../ui-core/bootstrap/terminal-background.js";
 import { reportFatalError } from "../../ui-core/bootstrap/fatal-diagnostics.js";
 import { formatRuntimeError } from "../../os/runtime-error.js";
 import { shutdownServices } from "../../ui-core/bootstrap/shutdown-services.js";
@@ -160,6 +161,7 @@ export async function startClassic(
     },
   });
 
+  let restoreBackground: (() => void) | undefined;
   const lifecycle = new RendererLifecycle({
     handle,
     disposers: [
@@ -167,6 +169,7 @@ export async function startClassic(
       epilogue.capture,
       restoreConsole,
       () => shutdownServices(services),
+      () => restoreBackground?.(),
     ],
     epilogue: () => runFreebuffSessionShutdownCleanup(epilogue.run),
     onSigint: () => {
@@ -197,6 +200,7 @@ export async function startClassic(
   }
 
   await lifecycle.start();
+  if (!runtimeBridge) restoreBackground = matchTerminalBackground(capabilities);
   await applyResumeResolution(services, pendingResume);
   await done;
 }
