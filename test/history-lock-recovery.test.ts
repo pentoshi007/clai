@@ -60,6 +60,23 @@ describe("history lock crash recovery", () => {
 });
 
 describe("history lock ownership", () => {
+  it("leaves recovery files untouched while the writer is alive", async () => {
+    const { acquireJsonlWriteLock } = await import("../src/store/history/jsonl-lock.js");
+    const held = await acquireJsonlWriteLock();
+    const recovery = join(directory, "history.jsonl.lock.reaper");
+    const token = deadToken();
+    await writeFile(recovery, token);
+    const pending = acquireJsonlWriteLock();
+    try {
+      await new Promise<void>((resolve) => setTimeout(resolve, 150));
+      expect(await readFile(recovery, "utf8")).toBe(token);
+    } finally {
+      await held();
+      const release = await pending;
+      await release();
+    }
+  });
+
   it("does not steal a writer while its token is being initialized", async () => {
     const path = join(directory, "history.jsonl.lock");
     await writeFile(path, "");

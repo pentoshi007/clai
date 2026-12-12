@@ -103,7 +103,7 @@ export function CompletionMenuView(props: CompletionMenuViewProps): ReactNode {
       {before > 0 ? (
         <text
           content={padLine(`  ↑ ${before} earlier match${before === 1 ? "" : "es"}`, contentWidth)}
-          style={{ fg: theme.muted, bg: theme.rowB }}
+          style={{ fg: theme.muted, bg: bgColor(theme.background) }}
         />
       ) : null}
       {items.map((item, i) => {
@@ -115,13 +115,7 @@ export function CompletionMenuView(props: CompletionMenuViewProps): ReactNode {
         )!;
         const focused = itemIndex === selected;
         const hovered = itemIndex === hoveredIndex;
-        const bg = focused
-          ? theme.chipTeal
-          : hovered
-            ? theme.chip
-            : i % 2 === 0
-              ? theme.rowA
-              : theme.rowB;
+        const bg = focused ? theme.chipTeal : hovered ? theme.chip : bgColor(theme.background);
         const line =
           menu.kind === "slash"
             ? formatSlash(item as CommandDefinition, focused, contentWidth)
@@ -170,7 +164,7 @@ export function CompletionMenuView(props: CompletionMenuViewProps): ReactNode {
       {after > 0 ? (
         <text
           content={padLine(`  ↓ ${after} more match${after === 1 ? "" : "es"}`, contentWidth)}
-          style={{ fg: theme.muted, bg: theme.rowB }}
+          style={{ fg: theme.muted, bg: bgColor(theme.background) }}
         />
       ) : null}
     </box>

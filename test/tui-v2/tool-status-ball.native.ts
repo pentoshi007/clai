@@ -8,7 +8,7 @@ import { TerminalDimensionsContext } from "../../src/tui-v2/hooks/terminal-dimen
 import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-root.js";
 import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
 import { ServicesProvider } from "../../src/ui-core/react/providers.js";
-import { themeFor } from "../../src/ui-core/rendering/theme.js";
+import { colorHex, themeFor } from "../../src/ui-core/rendering/theme.js";
 import { TOOL_BALL_INTERVAL_MS, TOOL_BALL_WIDTH } from "../../src/ui-core/rendering/tool-status-ball.js";
 import { asToolCallId } from "../../src/app/events/app-event.js";
 import type { ToolItem } from "../../src/ui-core/state/transcript-types.js";
@@ -56,6 +56,9 @@ for (const width of [40, 80, 120]) {
     const rows = frame.split("\n");
     const row = rows.findIndex((line) => /\bShell\b/.test(line));
     assert.ok(row >= 0, frame);
+    const heading = lines[row]!.spans.find((span) => span.text.includes("Shell"));
+    assert.ok(heading);
+    assert.deepEqual(heading.bg.toInts(), RGBA.fromHex(colorHex(theme.background)).toInts());
     assert.doesNotMatch(rows[row]!, /\bshell\.exec\b/);
     const span = lines[row]!.spans.find((candidate) => candidate.text.includes("●"));
     assert.ok(span, `Row ${row} carries the ball: ${setup.captureCharFrame()}`);

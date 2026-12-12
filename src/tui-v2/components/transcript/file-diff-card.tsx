@@ -3,7 +3,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { TextAttributes } from "@opentui/core";
 import type { MouseEvent } from "@opentui/core";
-import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import {
   clipDiffCardText,
   collapsedFileChangesLabel,
@@ -41,7 +41,7 @@ export function DiffActionButton(props: {
   const { label, theme, onClick } = props;
   const [hovered, setHovered] = useState(false);
   const fg = hovered ? theme.white : theme.muted;
-  const bg = hovered ? theme.selection : theme.statusBackground;
+  const bg = hovered ? theme.selection : colorHex(theme.background);
   return (
     <box
       onMouseDown={(event: MouseEvent) => {
@@ -99,7 +99,7 @@ function DiffCodeRow(props: {
         width: "100%",
         height: 1,
         flexShrink: 0,
-        backgroundColor: bg ?? theme.statusBackground,
+        backgroundColor: bg ?? colorHex(theme.background),
       }}
     >
       <text selectable={false} style={{ height: 1 }}>

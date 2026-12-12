@@ -209,7 +209,7 @@ function PagerHeader({ v }: { v: View }): ReactNode {
     return <box style={{ flexDirection: "row", width: "100%", height: 1, minWidth: 0 }}>
       <text selectable={false} content=" ctrl+R " style={{ fg: colorHex(theme.background), bg: theme.cyan, attributes: TextAttributes.BOLD, height: 1 }} />
       <text selectable={false} content=" " style={{ height: 1 }} />
-      <input focused value={find.query} onInput={find.change} onSubmit={find.submit} textColor={theme.foreground} backgroundColor={theme.rowB} style={{ flexGrow: 1, minWidth: 0 }} />
+      <input focused value={find.query} onInput={find.change} onSubmit={find.submit} textColor={theme.foreground} backgroundColor={colorHex(theme.background)} style={{ flexGrow: 1, minWidth: 0 }} />
       <text selectable={false} content={hint} style={{ fg: theme.muted, flexShrink: 0, height: 1 }} />
     </box>;
   }
@@ -266,7 +266,7 @@ function PagerFooter({ v, bar }: { v: View; bar: Record<string, unknown> }): Rea
       style={{ fg: v.doc.error ? theme.mode : theme.muted, height: 1, flexGrow: 1, flexShrink: 1, minWidth: 0 }} />
     {showChip ? <>
       <text selectable={false} content={" ".repeat(CONTEXT_CHIP_GAP)} style={{ height: 1, flexShrink: 0 }} />
-      <ContextLimitChip chip={contextLimit.chip} theme={theme} limit={usage.limit} onChange={contextLimit.set} background={theme.rowB}
+      <ContextLimitChip chip={contextLimit.chip} theme={theme} limit={usage.limit} onChange={contextLimit.set} background={colorHex(theme.background)}
         openRequest={contextLimit.openRequest} onEditingStart={contextLimit.editingStarted} onEditingDone={contextLimit.editingDone} />
     </> : null}
   </box>;
@@ -276,10 +276,10 @@ export function Pager(props: PagerProps): ReactNode {
   const v = usePagerView(props);
   usePagerKeys(v);
   const { theme, geometry } = v;
-  const bar = { width: "100%", height: 1, flexShrink: 0, backgroundColor: theme.rowB, paddingLeft: geometry.padding, paddingRight: geometry.padding } as const;
+  const bar = { width: "100%", height: 1, flexShrink: 0, backgroundColor: colorHex(theme.background), paddingLeft: geometry.padding, paddingRight: geometry.padding } as const;
   const title = ` ${fitOneLine([sanitizeDisplayText(v.title)], Math.max(1, geometry.size.width - 4))} `;
   return <box border={geometry.border} borderStyle="rounded" title={title} titleAlignment="left" titleColor={theme.cyan}
-    style={{ flexDirection: "column", width: geometry.size.width, height: geometry.size.height, marginTop: geometry.size.marginTop, borderColor: theme.border, backgroundColor: theme.statusBackground }}>
+    style={{ flexDirection: "column", width: geometry.size.width, height: geometry.size.height, marginTop: geometry.size.marginTop, borderColor: theme.border, backgroundColor: colorHex(theme.background) }}>
     {geometry.innerH >= 3 ? <box style={bar}><PagerHeader v={v} /></box> : null}
     <PagerContent v={v} />
     {geometry.innerH >= 2 ? <PagerFooter v={v} bar={bar} /> : null}

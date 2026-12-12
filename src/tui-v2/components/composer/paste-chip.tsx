@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, type ReactNode } from "react";
 import { TextAttributes } from "@opentui/core";
-import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import {
   pastePreviewLines,
   type PastePlaceholderEntry,
@@ -32,7 +32,7 @@ export function PastePreview(props: {
         width: "100%",
         height: rows.length,
         flexShrink: 0,
-        backgroundColor: theme.statusBackground,
+        backgroundColor: colorHex(theme.background),
       }}
       onMouseDown={(event) => {
         event.preventDefault();

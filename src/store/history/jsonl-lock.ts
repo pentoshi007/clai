@@ -2,8 +2,9 @@ import { getHistoryDir } from "../paths.js";
 import { fixOwner } from "../../os/permissions.js";
 import { processIdentity, processIdentityTracker } from "../../os/process-identity.js";
 import { processAlive } from "../../os/process-tree.js";
-import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, open, readFile, rm, stat, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 export function historyDirPath(): string {
   return getHistoryDir();
@@ -65,12 +66,26 @@ async function removeIfUnchanged(path: string, observed: LockObservation): Promi
   await rm(path, { force: true });
 }
 
+async function createLock(path: string): Promise<FileHandle> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await open(path, "wx", 0o600);
+    } catch (error) {
+      const code = errorCode(error);
+      if (process.platform !== "win32" || attempt >= 3 || (code !== "EPERM" && code !== "EBUSY")) throw error;
+      await delay(10 * (attempt + 1));
+    }
+  }
+}
+
 async function reapStaleLock(path: string): Promise<void> {
+  const observed = await observeLock(path);
+  if (!observed || !(await lockIsAbandoned(observed))) return;
   const reaperPath = `${path}.reaper`;
-  let reaper: Awaited<ReturnType<typeof open>>;
+  let reaper: FileHandle;
   const reaperToken = lockToken();
   try {
-    reaper = await open(reaperPath, "wx", 0o600);
+    reaper = await createLock(reaperPath);
     try {
       await reaper.writeFile(reaperToken);
       await fixOwner(reaperPath);
@@ -87,8 +102,10 @@ async function reapStaleLock(path: string): Promise<void> {
     return;
   }
   try {
-    const observed = await observeLock(path);
-    if (observed && await lockIsAbandoned(observed)) await removeIfUnchanged(path, observed);
+    const current = await observeLock(path);
+    if (current && current.ino === observed.ino && current.token === observed.token && await lockIsAbandoned(current)) {
+      await removeIfUnchanged(path, current);
+    }
   } finally {
     await reaper.close().catch(() => undefined);
     const current = await readFile(reaperPath, "utf8").catch(() => undefined);
@@ -104,7 +121,7 @@ export async function acquireStorageWriteLock(path: string, label = "history"): 
   for (let attempt = 0; attempt < LOCK_RETRIES; attempt += 1) {
     try {
       const token = lockToken();
-      const handle = await open(path, "wx", 0o600);
+      const handle = await createLock(path);
       try {
         await handle.writeFile(token);
         await fixOwner(path);
