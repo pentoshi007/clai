@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { testRender } from "@opentui/react/test-utils";
+import { ManualClock } from "@opentui/core/testing";
 import { ScrollBoxRenderable, type Renderable } from "@opentui/core";
 import { App } from "../../src/tui-v2/app/App.js";
 import { ServicesProvider } from "../../src/ui-core/react/providers.js";
@@ -31,7 +32,7 @@ services.transcript.dispatch(seq.build("assistant-message", {
   text: Array.from({ length: 600 }, (_, row) => `ROW_${String(row).padStart(3, "0")} scroll proof`).join("\n"),
 }, asTurnId("wheel-turn")));
 const setup = await testRender(createElement(ServicesProvider, { services, children: createElement(App) }), {
-  width: 90, height: 30, useThread: false, useMouse: true,
+  width: 90, height: 30, useThread: false, useMouse: true, clock: new ManualClock(),
 });
 const requestFrame = globalThis.requestAnimationFrame;
 let animationFrames = 0;
@@ -55,7 +56,7 @@ async function paint(): Promise<string> {
 }
 
 try {
-  await act(async () => { await setup.waitForFrame((view) => view.includes("ROW_599")); });
+  assert.ok((await paint()).includes("ROW_599"));
   const sb = findScrollBox(setup.renderer.root)!;
   const order = services.transcript.getState().order;
   await deliver(wheelReports(1, "up"));
