@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdir, open } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import semver from "semver";
@@ -25,12 +25,15 @@ export function officialUrl(value: string): URL {
   return url;
 }
 
-export async function fetchBytes(
+type Progress = (received: number, total?: number) => void;
+
+async function readDownload(
   url: string,
   limit: number,
+  consume: (chunk: Uint8Array, offset: number, length: number) => void | Promise<void>,
   signal?: AbortSignal,
-  onProgress?: (received: number, total?: number) => void,
-): Promise<Buffer> {
+  onProgress?: Progress,
+): Promise<number> {
   const stall = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   const watch = (): void => {
@@ -50,15 +53,14 @@ export async function fetchBytes(
     if (!response.ok) throw new Error(`Download failed: HTTP ${response.status} (${url})`);
     const encoding = response.headers.get("content-encoding")?.toLowerCase();
     const declared = Number(response.headers.get("content-length"));
-    const length = encoding && encoding !== "identity" ? 0 : declared;
+    const exact = !encoding || encoding === "identity";
+    const length = exact && Number.isSafeInteger(declared) && declared > 0 ? declared : 0;
     if (declared > limit) {
       await response.body?.cancel();
       throw new Error(`Download exceeds ${limit} bytes`);
     }
     const reader = response.body?.getReader();
     if (!reader) throw new Error(`Empty download: ${url}`);
-    const exact = length > 0 ? Buffer.allocUnsafe(length) : undefined;
-    const chunks: Uint8Array[] = [];
     let received = 0;
     let reported = 0;
     try {
@@ -67,19 +69,17 @@ export async function fetchBytes(
         if (done) break;
         watch();
         if (received + value.byteLength > limit) throw new Error(`Download exceeds ${limit} bytes`);
-        if (exact) {
-          if (received + value.byteLength > exact.byteLength) throw new Error("Download exceeds its declared length");
-          exact.set(value, received);
-        } else chunks.push(value);
+        if (length && received + value.byteLength > length) throw new Error("Download exceeds its declared length");
+        await consume(value, received, length);
         received += value.byteLength;
         if (received - reported >= PROGRESS_STEP_BYTES) {
           reported = received;
           onProgress?.(received, length > 0 ? length : undefined);
         }
       }
-      if (received === 0 || (exact && received !== exact.byteLength)) throw new Error("Incomplete download");
+      if (received === 0 || (length && received !== length)) throw new Error("Incomplete download");
       onProgress?.(received, length > 0 ? length : undefined);
-      return exact ?? Buffer.concat(chunks, received);
+      return received;
     } finally {
       await reader.cancel().catch(() => undefined);
       reader.releaseLock();
@@ -87,6 +87,20 @@ export async function fetchBytes(
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function fetchBytes(url: string, limit: number, signal?: AbortSignal, onProgress?: Progress): Promise<Buffer> {
+  let exact: Buffer | undefined;
+  const chunks: Uint8Array[] = [];
+  const received = await readDownload(url, limit, (chunk, offset, length) => {
+    if (length === 0) {
+      chunks.push(chunk);
+    } else {
+      exact ??= Buffer.allocUnsafe(length);
+      exact.set(chunk, offset);
+    }
+  }, signal, onProgress);
+  return exact ?? Buffer.concat(chunks, received);
 }
 
 export async function fetchJson(url: string, signal?: AbortSignal): Promise<unknown> {
@@ -117,12 +131,38 @@ export async function npmRelease(name: "rea-agents" | "npm", tag = "latest", sig
   return { name, version: metadata.version, tarball: url.href, integrity: dist.integrity, ...(nodeRange === undefined ? {} : { nodeRange }) };
 }
 
-export function verifyIntegrity(bytes: Buffer, integrity: string): void {
+function packageChecksum(integrity: string) {
   const match = /^sha(256|512)-([A-Za-z0-9+/]+={0,2})$/.exec(integrity);
   if (!match) throw new Error("A SHA-256 or SHA-512 package checksum is required");
-  const actual = createHash(`sha${match[1]}`).update(bytes).digest();
+  const hash = createHash(`sha${match[1]}`);
   const expected = Buffer.from(match[2]!, "base64");
-  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new Error("Downloaded package checksum mismatch");
+  return {
+    update(bytes: Uint8Array) { hash.update(bytes); },
+    verify() {
+      const actual = hash.digest();
+      if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new Error("Downloaded package checksum mismatch");
+    },
+  };
+}
+
+export function verifyIntegrity(bytes: Buffer, integrity: string): void {
+  const checksum = packageChecksum(integrity);
+  checksum.update(bytes);
+  checksum.verify();
+}
+
+export async function downloadReaPackage(release: NpmRelease, archive: string, signal?: AbortSignal, onProgress?: Progress): Promise<void> {
+  const checksum = packageChecksum(release.integrity);
+  const file = await open(archive, "wx", 0o600);
+  try {
+    await readDownload(release.tarball, 64 * 1024 * 1024, (chunk) => {
+      checksum.update(chunk);
+      return file.writeFile(chunk);
+    }, signal, onProgress);
+    checksum.verify();
+  } finally {
+    await file.close();
+  }
 }
 
 export async function extractPackage(bytes: Buffer, destination: string, archiveRoot: string): Promise<void> {

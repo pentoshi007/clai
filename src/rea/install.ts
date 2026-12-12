@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { withMcpStorageLock } from "../mcp/storage-lock.js";
 import { McpTransportError } from "../mcp/transport.js";
 import { getDataDir } from "../store/paths.js";
-import { fetchBytes, jsonObject, npmRelease, verifyIntegrity } from "./distribution.js";
+import { downloadReaPackage, jsonObject, npmRelease } from "./distribution.js";
 import { resolveReaNode, runReaNode } from "./node.js";
 import type { ReaInstallation, ReaInstallOptions, ReaMaintenanceAction, ReaMaintenanceResult, ReaProgress, ReaStatus } from "./types.js";
 
@@ -123,15 +123,13 @@ async function install(action: ReaMaintenanceAction, root: string, options: ReaI
     const runtime = await resolveReaNode(join(directory, "runtime"), { ...options, nodeRange: release.nodeRange });
     signal?.throwIfAborted();
     onProgress?.({ phase: "downloading", message: `Downloading REA ${release.version}` });
-    const bytes = await fetchBytes(release.tarball, 64 * 1024 * 1024, signal, (receivedBytes, totalBytes) => {
+    const archive = join(directory, "rea.tgz");
+    await downloadReaPackage(release, archive, signal, (receivedBytes, totalBytes) => {
       onProgress?.({ phase: "downloading", message: `Downloading REA ${release.version}`, receivedBytes, ...(totalBytes ? { totalBytes } : {}) });
     });
-    verifyIntegrity(bytes, release.integrity);
-    const archive = join(directory, "rea.tgz");
     const userConfig = join(directory, "user.npmrc");
     const globalConfig = join(directory, "global.npmrc");
     await Promise.all([
-      writeFile(archive, bytes, { mode: 0o600, flag: "wx" }),
       writeFile(join(directory, "package.json"), JSON.stringify({ private: true }), { mode: 0o600, flag: "wx" }),
       writeFile(userConfig, "", { mode: 0o600, flag: "wx" }),
       writeFile(globalConfig, "", { mode: 0o600, flag: "wx" }),
