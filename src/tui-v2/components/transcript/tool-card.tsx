@@ -101,7 +101,7 @@ function OutputLines(props: {
             key={i}
             selectable
             wrapMode="none"
-            style={{ height: 1, width: "100%", bg: theme.statusBackground }}
+            style={{ height: 1, width: "100%", bg: colorHex(theme.background) }}
           >
             <span style={{ fg: isGap ? theme.muted : gutterFg }}>{"│ "}</span>
             <span
@@ -168,7 +168,7 @@ function BatchSubCard(props: {
         marginTop: 1,
         marginBottom: 0,
         borderColor: theme.aqua,
-        backgroundColor: theme.statusBackground,
+        backgroundColor: colorHex(theme.background),
         paddingLeft: 1,
         paddingRight: 1,
         paddingTop: 0,
@@ -575,7 +575,7 @@ export function ToolCard(props: {
         width: "100%",
         marginBottom: 1,
         borderColor: theme.aqua,
-        backgroundColor: theme.statusBackground,
+        backgroundColor: colorHex(theme.background),
         paddingLeft: 1,
         paddingRight: 1,
         paddingTop: 0,

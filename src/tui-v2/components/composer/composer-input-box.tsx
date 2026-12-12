@@ -31,13 +31,13 @@ function ComposerModeBadge(props: { readonly mode: Mode; readonly theme: Theme }
         alignSelf: "flex-start",
       }}
     >
-      <text selectable={false} content={cap} style={{ fg: badge, bg: theme.statusBackground }} />
+      <text selectable={false} content={cap} style={{ fg: badge, bg: colorHex(theme.background) }} />
       <text
         selectable={false}
         content={plate}
         style={{ fg: theme.white, bg: badge, attributes: TextAttributes.BOLD }}
       />
-      <text selectable={false} content={modeGutterPadding(mode)} style={{ bg: theme.statusBackground }} />
+      <text selectable={false} content={modeGutterPadding(mode)} style={{ bg: colorHex(theme.background) }} />
     </box>
   );
 }
@@ -105,7 +105,7 @@ export function ComposerInputBox(props: {
         height: boxHeight,
         width,
         borderColor: chromeFg,
-        backgroundColor: theme.statusBackground,
+        backgroundColor: colorHex(theme.background),
         paddingLeft: 1,
         paddingRight: 1,
         flexDirection: "column",
@@ -146,7 +146,7 @@ export function ComposerInputBox(props: {
           placeholder={placeholder}
           placeholderColor={theme.muted}
           textColor={theme.foreground}
-          backgroundColor={theme.statusBackground}
+          backgroundColor={colorHex(theme.background)}
           cursorColor={chromeFg}
           keyBindings={keyBindings}
           wrapMode="word"

@@ -50,7 +50,15 @@ try {
       throw new Error(`Missing ${text}: ${setup.captureCharFrame()}`);
     };
     const color = (hex: string) => RGBA.fromHex(hex).toInts();
+    const assertPlain = (text: string) => {
+      const span = setup.captureSpans().lines.flatMap((line) => line.spans).find((item) => item.text.includes(text));
+      assert.ok(span, `Missing ${text}`);
+      assert.deepEqual(span.bg.toInts(), color(colorHex(theme.background)), text);
+    };
     try {
+      await settle();
+      assertPlain("ask anything");
+      assertPlain("❯");
       const shell = asToolCallId("call-shell");
       services.session.spool.replace(shell, "SHELL_OUTPUT_ONE\nSHELL_OUTPUT_TWO");
       for (const [status, token] of [[undefined, "userBorder"], ["ok", "success"], ["failed", "diffDel"], ["blocked", "diffDel"]] as const) {
@@ -63,6 +71,8 @@ try {
         const content = rows.findIndex(row => row.includes("command: printf INPUT_FIRST"));
         assert.ok(hints >= 0, rows.join("\n"));
         assert.equal(content, hints + 1, "the first content row follows the shortcuts directly");
+        assertPlain("ctrl+R:search");
+        assertPlain("r:raw");
         const border = setup.captureSpans().lines.find((line) => line.spans.some((span) => span.text.includes("╭")));
         assert.ok(border, setup.captureCharFrame());
         const borderText = border.spans.map((span) => span.text).join("");

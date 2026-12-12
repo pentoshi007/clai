@@ -25,5 +25,5 @@ export function ToolOutputBranch(props: {
       ])),
     ];
   }, [lines, formatted, theme]);
-  return createElement(StyledTextBlock, { lines: rows, background: theme.statusBackground });
+  return createElement(StyledTextBlock, { lines: rows, background: theme.background });
 }
