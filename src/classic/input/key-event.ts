@@ -1,5 +1,6 @@
 export interface KeyEvent {
   readonly name: string;
+  readonly raw?: string;
   readonly ctrl: boolean;
   readonly alt: boolean;
   readonly shift: boolean;

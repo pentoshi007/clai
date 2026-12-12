@@ -229,7 +229,7 @@ export class RawDecoder {
     if (next === "O") return this.consumeSs3(events, final);
     if (STRING_SEQUENCE_STARTERS.has(next)) return this.consumeStringSequence(final);
     this.buffer = this.buffer.slice(2);
-    events.push({ type: "key", key: altKey(next) });
+    events.push({ type: "key", key: { ...altKey(next), raw: ESC + next } });
     return true;
   }
 

@@ -104,13 +104,16 @@ export class InputRouter {
     }
 
     if (OVERLAY_CONTEXTS.has(context)) {
-      if (chord === "escape" && this.deps.onOverlayEscape?.()) {
+      const escapeSlash = key.raw === "\x1b/" && (context === "pager" || context === "picker") &&
+        !this.deps.focus.inputCaptured && !this.deps.router.resolve(chord, context);
+      if ((chord === "escape" || escapeSlash) && this.deps.onOverlayEscape?.()) {
         this.deps.ladder.disarmEscape();
         return;
       }
-      if (chord === "ctrl+c" || chord === "escape") {
+      if (chord === "ctrl+c" || chord === "escape" || escapeSlash) {
         this.deps.ladder.disarmEscape();
         this.deps.closeOverlay();
+        if (escapeSlash && !this.deps.focus.hasOverlay() && this.deps.acceptsText()) this.deps.onText("/");
         return;
       }
       this.dispatchOrPanel(key, chord, context);

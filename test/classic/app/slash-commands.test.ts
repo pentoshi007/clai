@@ -70,15 +70,35 @@ describe("Classic slash command input", () => {
     expect(prompts).toEqual([]);
   });
 
-  it("routes a slash in the same read as a pager close back to the composer", async () => {
+  it.each(["q/", "\u001b/"])("routes %j in one read from a pager back to the composer", async (keys) => {
     harness.services.focus.focusRegion("transcript");
     harness.services.overlay.openPager("Output", "line\n".repeat(70));
-    harness.wiring.handleData("q/");
+    harness.wiring.handleData(keys);
     await vi.advanceTimersByTimeAsync(PASTE_BURST_SETTLE_MS + 50);
     expect(harness.services.overlay.getState().kind).toBe("none");
     expect(harness.wiring.composer.text).toBe("/");
     expect(harness.wiring.composer.menuOpen()).toBe(true);
     expect(prompts).toEqual([]);
+  });
+
+  it("distinguishes a combined Escape and slash from an explicit Alt+/ in pickers", async () => {
+    harness.services.overlay.openPicker({ title: "Options", options: [{ value: "one", label: "Option" }] }, () => {});
+    harness.wiring.handleData("\u001b[47;3u");
+    expect(harness.services.overlay.getState().kind).toBe("picker");
+    harness.wiring.handleData("\u001b/he");
+    await vi.advanceTimersByTimeAsync(PASTE_BURST_SETTLE_MS + 50);
+    expect(harness.services.overlay.getState().kind).toBe("none");
+    expect(harness.wiring.composer.text).toBe("/he");
+    expect(harness.wiring.composer.menuOpen()).toBe(true);
+  });
+
+  it("does not forward the slash when closing a pager restores a protected prompt", () => {
+    void harness.services.overlay.openSecret({ title: "Protected", prompt: "Input" });
+    harness.services.overlay.openPager("Review", "details");
+    harness.wiring.handleData("\u001b/");
+    expect(harness.services.overlay.getState().kind).toBe("secret");
+    expect(harness.wiring.composer.text).toBe("");
+    expect(harness.wiring.composer.menuOpen()).toBe(false);
   });
 
   it("opens the catalogue for / and filters each following keystroke", () => {
