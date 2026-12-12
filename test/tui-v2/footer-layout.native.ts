@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { act, createElement } from "react";
 import { testRender } from "@opentui/react/test-utils";
 import { App } from "../../src/tui-v2/app/App.js";
+import { installShrinkResizeGuard } from "../../src/tui-v2/bootstrap/shrink-resize-guard.js";
 import { ServicesProvider } from "../../src/ui-core/react/providers.js";
 import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-root.js";
 import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
@@ -40,6 +42,20 @@ function assertFooterLast(height: number): void {
 }
 
 try {
+  const signals = new EventEmitter();
+  const terminal = { columns: 120, rows: 40 };
+  const dispose = installShrinkResizeGuard({ renderer: setup.renderer, terminal, signals });
+  try {
+    await settle(() => {
+      terminal.rows = 39;
+      signals.emit("SIGWINCH");
+      terminal.rows = 40;
+      signals.emit("SIGWINCH");
+    });
+    assertFooterLast(40);
+  } finally {
+    dispose();
+  }
   for (const [width, height] of [[120, 40], [80, 24], [40, 12], [160, 50], [80, 16], [120, 40]] as const) {
     await settle(() => setup.resize(width, height));
     assertFooterLast(height);

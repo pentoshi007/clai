@@ -9,7 +9,7 @@ import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js
 import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import { chordFromKeyEvent } from "../../input/chord-from-opentui-key.js";
 import type { ArtifactPagerSource } from "../../../ui-core/rendering/artifact-pager-source.js";
-import { fitOneLine, padChromeRow, pagerTopPadding, PAGER_HELP_FULL, PAGER_HELP_MED, PAGER_HELP_MIN, PAGER_HELP_SHORT } from "../../../ui-core/rendering/pager-chrome.js";
+import { fitOneLine, padChromeRow, PAGER_HELP_FULL, PAGER_HELP_MED, PAGER_HELP_MIN, PAGER_HELP_SHORT } from "../../../ui-core/rendering/pager-chrome.js";
 import { preparePagerDisplay, type PagerMarkdownMode } from "../../rendering/pager-markdown.js";
 import { subagentAnsiPaint } from "../../rendering/subagent-ansi.js";
 import { extractFsReadFileBody, stripPagerLineGutters } from "../../../ui-core/rendering/pager-source.js";
@@ -47,8 +47,7 @@ function useGeometry() {
   const padding = size.width >= 8 ? 1 : 0;
   const cols = Math.max(1, size.width - (border ? 2 : 0) - padding * 2);
   const bodyRows = Math.max(1, innerH - Number(innerH >= 3) - Number(innerH >= 2));
-  const topPadding = pagerTopPadding(bodyRows);
-  return { size, border, padding, innerH, cols, height: bodyRows - topPadding, topPadding };
+  return { size, border, padding, innerH, cols, height: bodyRows };
 }
 
 function formatBody(body: string): string {
@@ -281,7 +280,7 @@ export function Pager(props: PagerProps): ReactNode {
   const title = ` ${fitOneLine([sanitizeDisplayText(v.title)], Math.max(1, geometry.size.width - 4))} `;
   return <box border={geometry.border} borderStyle="rounded" title={title} titleAlignment="left" titleColor={theme.cyan}
     style={{ flexDirection: "column", width: geometry.size.width, height: geometry.size.height, marginTop: geometry.size.marginTop, borderColor: theme.border, backgroundColor: theme.statusBackground }}>
-    {geometry.innerH >= 3 ? <box style={{ ...bar, marginBottom: geometry.topPadding }}><PagerHeader v={v} /></box> : null}
+    {geometry.innerH >= 3 ? <box style={bar}><PagerHeader v={v} /></box> : null}
     <PagerContent v={v} />
     {geometry.innerH >= 2 ? <PagerFooter v={v} bar={bar} /> : null}
   </box>;

@@ -62,8 +62,7 @@ try {
         const hints = rows.findIndex(row => row.includes("ctrl+R:search"));
         const content = rows.findIndex(row => row.includes("command: printf INPUT_FIRST"));
         assert.ok(hints >= 0, rows.join("\n"));
-        assert.equal(content, hints + 2, "one blank row separates shortcuts from content");
-        assert.match(rows[hints + 1]!, /^\s*│ +│\s*$/u);
+        assert.equal(content, hints + 1, "the first content row follows the shortcuts directly");
         const border = setup.captureSpans().lines.find((line) => line.spans.some((span) => span.text.includes("╭")));
         assert.ok(border, setup.captureCharFrame());
         const borderText = border.spans.map((span) => span.text).join("");
