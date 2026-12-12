@@ -24,8 +24,12 @@ interface DecodeResult {
   readonly loss: boolean;
 }
 
+function asBuffer(bytes: Uint8Array): Buffer {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
 function decodeUtf8(bytes: Uint8Array): DecodeResult {
-  const text = Buffer.from(bytes).toString("utf8");
+  const text = asBuffer(bytes).toString("utf8");
   return { text, loss: text.includes(REPLACEMENT) };
 }
 
@@ -36,6 +40,7 @@ function controlToken(code: number): string {
 }
 
 export function neutralizeTerminalControls(input: string): string {
+  if (!/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(input)) return input;
   let out = "";
   let index = 0;
   while (index < input.length) {
@@ -118,7 +123,7 @@ export function presentEvent(
       endCursor: event.endCursor,
       stream: event.stream,
       observedAt: event.observedAt,
-      content: Buffer.from(event.bytes).toString("base64"),
+      content: asBuffer(event.bytes).toString("base64"),
     };
   }
   const decoded = decodeUtf8(event.bytes);
@@ -141,11 +146,12 @@ export function presentEvents(
   const flush = (): void => {
     const first = group[0];
     if (!first) return;
-    presented.push(presentEvent({
+    const combined = group.length === 1 ? first : {
       ...first,
       endCursor: group.at(-1)!.endCursor,
-      bytes: Buffer.concat(group.map(event => Buffer.from(event.bytes))),
-    }, view));
+      bytes: Buffer.concat(group.map(event => event.bytes)),
+    };
+    presented.push(presentEvent(combined, view));
     group = [];
   };
   for (const event of events) {

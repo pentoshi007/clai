@@ -684,6 +684,7 @@ export class InteractiveSessionManager {
       deliveredBytes: delivery.deliveredBytes,
       state: runtime.record.state,
       page: pageOutcome.page,
+      ...(runtime.record.processOutcome ? { processOutcome: runtime.record.processOutcome } : {}),
       ...(error ? { error } : {}),
     };
   }
@@ -907,12 +908,19 @@ export class InteractiveSessionManager {
         message: "read requires a non-negative integer cursor.", details: { field: "cursor" },
       });
     }
+    const { maxBytes } = request;
+    if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 1)) {
+      throwSessionError({
+        code: "INVALID_REQUEST", operation: "read", sessionId: record.id,
+        message: "maxBytes must be a positive integer.", details: { field: "maxBytes" },
+      });
+    }
     const waitMs = clampReadWait(request.waitMs);
     let stop: GatherStop = "quiet";
     if (runtime && record.state === "running" && waitMs > 0 && request.cursor === output.latestCursor) {
       stop = await this.waitForOutput(runtime, request.cursor, waitMs, request.signal);
     }
-    const pageOutcome = output.page({ cursor: request.cursor, view, operation: "read", sessionId: record.id });
+    const pageOutcome = output.page({ cursor: request.cursor, view, maxBytes, operation: "read", sessionId: record.id });
     const error = stop === "cancelled"
       ? sessionError({
           code: "CANCELLED", operation: "read", sessionId: record.id, state: record.state,

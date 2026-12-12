@@ -18,6 +18,7 @@ import {
   type InteractiveSessionToolResult,
   type OutputPage,
   type OutputView,
+  type ProcessOutcome,
   type SessionInput,
   type SessionOperation,
   type StableError,
@@ -181,6 +182,11 @@ function describeError(error: StableError): string {
   return `[${error.code}] ${error.message} (retryable=${error.retryable})`;
 }
 
+function processSummary(outcome: ProcessOutcome | undefined): string {
+  const code = outcome?.exitCode === undefined ? "" : ` processExit=${outcome.exitCode}`;
+  return outcome?.signal ? `${code} signal=${outcome.signal}` : code;
+}
+
 function project(result: InteractiveSessionToolResult): ToolResult {
   const lines: string[] = [];
   let ok = true;
@@ -218,7 +224,8 @@ function project(result: InteractiveSessionToolResult): ToolResult {
       lines.push(
         `${session.id} ${session.state} transport=${session.transport} cursor=${session.earliestCursor}..${session.latestCursor}` +
           (session.inputClosed ? " input=closed" : "") +
-          (session.terminationReason ? ` reason=${session.terminationReason}` : ""),
+          (session.terminationReason ? ` reason=${session.terminationReason}` : "") +
+          processSummary(session.processOutcome),
       );
       break;
     }
@@ -229,7 +236,8 @@ function project(result: InteractiveSessionToolResult): ToolResult {
           : result.sessions
               .map(
                 (session) =>
-                  `${session.id} ${session.state} transport=${session.transport} latestCursor=${session.latestCursor}`,
+                  `${session.id} ${session.state} transport=${session.transport} latestCursor=${session.latestCursor}` +
+                  processSummary(session.processOutcome),
               )
               .join("\n"),
       );
@@ -252,9 +260,7 @@ function project(result: InteractiveSessionToolResult): ToolResult {
       break;
   }
   lines[0] = `[terminal.${result.operation}] ${lines[0] ?? ""}`;
-  const outcome = "processOutcome" in result ? result.processOutcome : undefined;
-  if (outcome?.exitCode !== undefined) lines[0] += ` processExit=${outcome.exitCode}`;
-  if (outcome?.signal) lines[0] += ` signal=${outcome.signal}`;
+  if ("processOutcome" in result) lines[0] += processSummary(result.processOutcome);
   return { ok, output: lines.filter((line) => line.length > 0).join("\n"), interactiveSession: result };
 }
 
@@ -308,9 +314,14 @@ export function createInteractiveSessionHandlers(
           confirm: confirmPort(options),
           scope: await activeScope(options),
         });
-        const initial = await manager.read({
+        let initial = await manager.read({
           ownerId, id: started.sessionId, cursor: 0, waitMs: 1_000, signal: options?.signal,
         });
+        if (initial.error?.code === "OUTPUT_GAP" && initial.page) {
+          initial = await manager.read({
+            ownerId, id: started.sessionId, cursor: initial.page.earliestAvailableCursor, signal: options?.signal,
+          });
+        }
         return {
           ...started, state: initial.state, page: initial.page,
           cursor: initial.page?.nextCursor ?? started.cursor,
@@ -345,6 +356,7 @@ export function createInteractiveSessionHandlers(
           ownerId,
           id: requireString(args, "id"),
           cursor,
+          maxBytes: optionalNumber(args, "maxBytes"),
           waitMs: optionalNumber(args, "waitMs"),
           view: optionalView(args),
           signal: options?.signal,

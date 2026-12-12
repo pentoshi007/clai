@@ -73,6 +73,8 @@ Interactive tools use `terminal.start` → observe the prompt → `terminal.send
 
 `terminal.start.deadlineMs` limits startup only (100–120000 ms, default 10000); it does not keep an SSH session alive. Optional `idleTimeoutMs` (1000–86400000) and `lifetimeTimeoutMs` (1000–604800000) control inactivity and total lifetime and are unset by default. Send uses a 25–5000 ms quiet interval (default 250) and 100–120000 ms deadline (default 30000); read waits at most 30000 ms. Finite commands and SSH version/config probes still use `shell.exec`; unattended services use explicit background jobs.
 
+Use `terminal.read` with an optional `maxBytes` to request a smaller page of redacted output. Larger values stop at the session page limit. Plain text keeps a complete first character even if it needs up to three extra bytes. Continue from `nextCursor` while `hasMore` is true. If earlier output was evicted, resume at `earliestAvailableCursor` or use the saved artifact. `terminal.status` and `terminal.list` show the exit code or signal when available.
+
 `/rtk on` optionally compresses eligible foreground shell output through [rtk](https://github.com/rtk-ai/rtk). It is off by default; `/rtk install`, `/rtk update`, and `/rtk status` manage the integration. `/rtk` reports executions and estimated token savings for the current conversation. Each session has its own RTK tracking database, shared by its attachments and retained when resumed; unrelated RTK activity is excluded.
 
 ## Authorized security testing

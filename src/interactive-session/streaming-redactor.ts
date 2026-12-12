@@ -62,7 +62,7 @@ export function splitUtf8Runs(bytes: Uint8Array): Utf8Run[] {
   return runs;
 }
 
-function utf8SequenceWidth(bytes: Uint8Array, index: number): number {
+export function utf8SequenceWidth(bytes: Uint8Array, index: number): number {
   const byte = bytes[index]!;
   if (byte < 0x80) return 1;
   let width = 0;
