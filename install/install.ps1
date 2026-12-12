@@ -28,75 +28,99 @@ $ghSumUrl = "https://github.com/${repo}/releases/latest/download/${sumName}"
 $mirrorUrl = "${mirrorBase}/latest/${name}"
 $mirrorSumUrl = "${mirrorBase}/latest/${sumName}"
 
-$tmp = Join-Path $env:TEMP "clai-download.exe"
-$sumTmp = Join-Path $env:TEMP "clai-download.exe.sha256"
-
 $headers = @{
     "Cache-Control" = "no-cache, no-store"
     "Pragma" = "no-cache"
 }
 
-$downloaded = $false
-if (-not $noMirror) {
-    Write-Host "Downloading clai for windows-${arch} from the Cloudflare R2 mirror..." -ForegroundColor Cyan
+function Get-ClaiFile($primary, $fallback, $destination) {
     try {
-        Invoke-WebRequest -Uri $mirrorUrl -OutFile $tmp -UseBasicParsing -Headers $headers
-        $downloaded = $true
+        Invoke-WebRequest -Uri $primary -OutFile $destination -UseBasicParsing -Headers $headers
     } catch {
-        Write-Host "Mirror unavailable, falling back to GitHub releases..." -ForegroundColor Yellow
+        if ($noMirror) { throw }
+        Invoke-WebRequest -Uri $fallback -OutFile $destination -UseBasicParsing -Headers $headers
     }
 }
-if (-not $downloaded) {
-    Write-Host "Downloading clai for windows-${arch} from GitHub..." -ForegroundColor Cyan
-    Invoke-WebRequest -Uri $ghUrl -OutFile $tmp -UseBasicParsing -Headers $headers
+
+function Get-ClaiChecksum($primary, $fallback) {
+    Get-ClaiFile $primary $fallback $sumTmp
+    $hash = (Get-Content -LiteralPath $sumTmp -TotalCount 1).Trim().Split()[0]
+    if ($hash -notmatch '^[0-9a-fA-F]{64}$') { throw "Invalid checksum from $primary." }
+    return $hash
 }
 
-if (-not $skipChecksum) {
-    Write-Host "Verifying SHA256..." -ForegroundColor Cyan
-    $sumFetched = $false
+function Get-ClaiExecutable($suffix, $destination) {
+    if ($noMirror) {
+        Get-ClaiFile "$ghUrl$suffix" $null $destination
+    } else {
+        Get-ClaiFile "$mirrorUrl$suffix" "$ghUrl$suffix" $destination
+    }
+}
+
+function Get-ClaiDigest($path) {
+    if (Get-Command Get-FileHash -ErrorAction SilentlyContinue) {
+        return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
     try {
-        Invoke-WebRequest -Uri $ghSumUrl -OutFile $sumTmp -UseBasicParsing -Headers $headers
-        $sumFetched = $true
-    } catch {
-        if (-not $noMirror) {
-            try {
-                Invoke-WebRequest -Uri $mirrorSumUrl -OutFile $sumTmp -UseBasicParsing -Headers $headers
-                $sumFetched = $true
-            } catch {
-                $sumFetched = $false
+        $stream = [IO.File]::OpenRead($path)
+        try {
+            return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace("-", "")
+        } finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
+function Expand-ClaiDownload($archive, $destination) {
+    $source = [IO.File]::OpenRead($archive)
+    try {
+        $gzip = [IO.Compression.GZipStream]::new($source, [IO.Compression.CompressionMode]::Decompress)
+        try {
+            $output = [IO.File]::Create($destination)
+            try { $gzip.CopyTo($output) } finally { $output.Dispose() }
+        } finally { $gzip.Dispose() }
+    } finally { $source.Dispose() }
+}
+
+$work = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+$null = New-Item -ItemType Directory -Path $work
+$tmp = Join-Path $work "clai.exe"
+$sumTmp = Join-Path $work "checksum"
+$archive = Join-Path $work "download.gz"
+$dest = Join-Path $installDir "clai.exe"
+
+try {
+    Write-Host "Downloading clai for windows-${arch}..." -ForegroundColor Cyan
+    if ($skipChecksum) {
+        Get-ClaiExecutable "" $tmp
+    } else {
+        $expected = Get-ClaiChecksum $ghSumUrl $mirrorSumUrl
+        try {
+            $compressed = Get-ClaiChecksum "$ghUrl.gz.sha256" "$mirrorUrl.gz.sha256"
+            Get-ClaiExecutable ".gz" $archive
+            if ((Get-ClaiDigest $archive) -ne $compressed) {
+                throw "Compressed download checksum mismatch."
+            }
+            Expand-ClaiDownload $archive $tmp
+            if ((Get-ClaiDigest $tmp) -ne $expected) {
+                throw "Expanded executable checksum mismatch."
+            }
+        } catch {
+            Write-Host "Using the uncompressed executable..." -ForegroundColor Yellow
+            Remove-Item -LiteralPath $archive, $tmp -Force -ErrorAction SilentlyContinue
+            Get-ClaiExecutable "" $tmp
+            if ((Get-ClaiDigest $tmp) -ne $expected) {
+                throw "Checksum mismatch!"
             }
         }
+        Write-Host "Checksum ok ($expected)" -ForegroundColor Green
     }
-    if (-not $sumFetched) {
-        Remove-Item $tmp -Force -ErrorAction SilentlyContinue
-        throw "Could not fetch checksum file from $ghSumUrl. Re-run with `$env:CLAI_SKIP_CHECKSUM=1` to bypass (not recommended)."
+    if (-not (Test-Path -LiteralPath $installDir)) {
+        $null = New-Item -ItemType Directory -Path $installDir -Force
     }
-
-    $expected = (Get-Content -Path $sumTmp -TotalCount 1).Split()[0].Trim()
-    if ([string]::IsNullOrEmpty($expected)) {
-        Remove-Item $tmp -Force -ErrorAction SilentlyContinue
-        throw "Empty checksum file."
-    }
-    $actual = (Get-FileHash -Path $tmp -Algorithm SHA256).Hash.ToLower()
-    $expectedLower = $expected.ToLower()
-
-    if ($expectedLower -ne $actual) {
-        Remove-Item $tmp -Force -ErrorAction SilentlyContinue
-        Remove-Item $sumTmp -Force -ErrorAction SilentlyContinue
-        throw "Checksum mismatch! expected=$expectedLower actual=$actual"
-    }
-    Write-Host "checksum ok ($actual)" -ForegroundColor Green
-    Remove-Item $sumTmp -Force -ErrorAction SilentlyContinue
+    Move-Item -LiteralPath $tmp -Destination $dest -Force
+} finally {
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
-
-# Create install directory
-if (-not (Test-Path $installDir)) {
-    New-Item -ItemType Directory -Path $installDir -Force | Out-Null
-}
-
-# Move binary
-$dest = Join-Path $installDir "clai.exe"
-Move-Item -Path $tmp -Destination $dest -Force
 
 # Add to PATH if not already there
 $currentPath = [Environment]::GetEnvironmentVariable("Path", "User")

@@ -56,7 +56,9 @@ npm (Node.js 22 or later):
 npm install -g @pentoshi/clai
 ```
 
-The install script verifies the binary's SHA256 checksum and installs to `/usr/local/bin`; set `CLAI_BIN_DIR` to change it. Native releases bundle the runtime, so Node.js is only needed for the npm package. On macOS and Linux the npm installer sets up Bun for the OpenTUI interface when needed; set `CLAI_NO_BUN_AUTO_INSTALL=1` to skip it and use `clai --classic`. Manual downloads are on [GitHub Releases](https://github.com/pentoshi007/clai/releases).
+The shell and PowerShell installers prefer a compressed download and fall back to the original executable when needed. They verify SHA256 before decompression and again before installation. Set `CLAI_BIN_DIR` to change the installation directory.
+
+Native releases bundle the runtime, so Node.js is only needed for the npm package. On macOS and Linux the npm installer sets up Bun for the OpenTUI interface when needed. Set `CLAI_NO_BUN_AUTO_INSTALL=1` to skip it and use `clai --classic`. Manual downloads are on [GitHub Releases](https://github.com/pentoshi007/clai/releases).
 
 This README tracks `main`; packaged releases can lag behind it. See [source setup](CONTRIBUTING.md#source-setup) to run the development version and [updating](guides/updating.md) for how `clai update` works.
 

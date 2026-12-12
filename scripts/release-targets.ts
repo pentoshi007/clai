@@ -36,6 +36,7 @@ export function targetBuildArguments(target: ReleaseTarget, output: string): str
   const [, platform, arch] = target.split("-");
   const keep = new Set(targetNativePackages(target));
   const exclude: string[] = nativePackages.filter((name) => !keep.has(name));
+  exclude.push("react-devtools-core");
   if (platform === "windows") exclude.push("@opentui/core", "@opentui/react");
   return [
     "build", "./src/index.ts", "--compile", "--target", target, "--outfile", output,
