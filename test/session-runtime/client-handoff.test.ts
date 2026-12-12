@@ -32,8 +32,7 @@ vi.mock("../../src/session-runtime/discovery.js", async (importOriginal) => ({
   latestLiveRuntime: mocks.latestLiveRuntime,
 }));
 
-vi.mock("../../src/store/history.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../src/store/history.js")>()),
+vi.mock("../../src/store/history.js", () => ({
   listSessionSummaries: mocks.listSessionSummaries,
 }));
 
