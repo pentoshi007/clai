@@ -9,6 +9,7 @@ describe("target-specific release bundles", () => {
     for (const name of nativePackages) expect(args.includes(name)).toBe(!keep.includes(name));
     expect(args).toContain("--production");
     expect(args).toContain("--splitting");
+    expect(args).toContain("react-devtools-core");
     expect(args).toContain(target);
     if (target.includes("linux")) {
       expect(keep).toEqual([`@opentui/core-linux-${target.split("-")[2]}`]);

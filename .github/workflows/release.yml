@@ -97,16 +97,31 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --ignore-scripts
+      - name: Strip Linux OpenTUI debug sections in the release checkout
+        if: startsWith(matrix.target, 'bun-linux-')
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          native="@opentui/core-${TARGET#bun-}"
+          node scripts/install-opentui-platforms.mjs "$native"
+          if ! command -v llvm-strip >/dev/null; then
+            sudo apt-get install -y llvm
+          fi
+          llvm-strip --strip-debug "node_modules/$native/libopentui.so"
       - name: Build target-specific binary
         run: bun run scripts/build.ts --target ${{ matrix.target }}
-      - name: Compute SHA256 sidecar
+      - name: Compress and verify downloads and generate SHA256 sidecars
         run: |
           set -euo pipefail
           cd release
           for asset in clai-*; do
-            if [[ "$asset" == *.sha256 ]]; then continue; fi
-            sha256sum "$asset" | awk '{print $1}' > "${asset}.sha256"
-            cat "${asset}.sha256"
+            case "$asset" in *.gz|*.sha256) continue ;; esac
+            gzip -n -c "$asset" > "$asset.gz"
+            gzip -dc "$asset.gz" | cmp - "$asset"
+            for file in "$asset" "$asset.gz"; do
+              sha256sum "$file" | awk '{print $1}' > "$file.sha256"
+            done
           done
       - name: Validate built asset and checksum
         run: npm run release:verify -- "release/clai-${{ matrix.target }}${{ contains(matrix.target, 'windows') && '.exe' || '' }}" "release/clai-${{ matrix.target }}${{ contains(matrix.target, 'windows') && '.exe' || '' }}.sha256"
