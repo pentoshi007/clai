@@ -60,7 +60,7 @@ function readProposal(args: ToolCall["args"], options: PlanCreateOptions): Propo
   }
   return {
     goal,
-    detail: options.autoApprove ? "" : normalizePlanDetail(args),
+    detail: normalizePlanDetail(args),
     kind: normalizePlanKind(args, options.autoApprove ? options.taskKind : undefined),
     entries,
   };
@@ -158,7 +158,7 @@ function buildDraft(sessionId: string, proposal: Proposal, previous: SessionPlan
   const plan = createPlan({
     sessionId,
     goal: proposal.goal,
-    detail: proposal.detail,
+    detail: autoApprove ? "" : proposal.detail,
     kind: proposal.kind,
     taskTitles: proposal.entries.map(entry => entry.title),
     meta: {
@@ -218,7 +218,10 @@ export async function handlePlanCreate(call: ToolCall, session: SessionPolicy, o
   if (typeof proposal === "string") return createFailure(proposal);
   const previous = await loadPlan(session.sessionId);
   if (previous && previous.status !== "draft") {
-    if (isPlanTerminal(previous) && looksLikeRunOnlyGoal(proposal.goal, proposal.detail)) {
+    const runOnly = looksLikeRunOnlyGoal(proposal.goal, proposal.detail) ||
+      (autoApprove && !normalizePlanGoal(call.args) && !proposal.detail &&
+        proposal.entries.every(entry => looksLikeRunOnlyGoal(proposal.goal, entry.title)));
+    if (isPlanTerminal(previous) && runOnly) {
       return createFailure("Do NOT create a new plan just to run or verify the existing app. Use the runtime tools and preserve completed work.");
     }
     return extendExistingPlan(session, proposal.entries);

@@ -10,13 +10,12 @@
  * cannot block Close.
  */
 
-import { presentEvents } from "./output-view.js";
+import { controlStateAfter, presentEvents, type ControlState, type RetainedEvent } from "./output-view.js";
 import { Notifier, type Unsubscribe } from "./runtime.js";
 import { StreamingSecretRedactor, trailingIncompleteUtf8Bytes, utf8SequenceWidth } from "./streaming-redactor.js";
 import {
   sessionError,
   type ArtifactReference,
-  type OutputEvent,
   type OutputPage,
   type OutputStream,
   type OutputView,
@@ -56,7 +55,9 @@ export type PageOutcome =
   | { readonly ok: false; readonly error: StableError; readonly page: OutputPage };
 
 export class OutputStore {
-  private readonly events: (OutputEvent | undefined)[] = [];
+  private readonly events: (RetainedEvent | undefined)[] = [];
+  private readonly controls = new Map<OutputStream, ControlState>();
+  private readonly pageStates = new WeakMap<RetainedEvent, { offset: number; state: ControlState }>();
   private head = 0;
   private readonly redactors = new Map<OutputStream, StreamingSecretRedactor>();
   private readonly notifier = new Notifier();
@@ -125,7 +126,11 @@ export class OutputStore {
     if (bytes.length === 0) return;
     const startCursor = this.latest;
     this.latest += bytes.length;
+    const initialState = this.controls.get(stream);
+    const state = controlStateAfter(bytes, initialState);
+    if (initialState !== state) this.controls.set(stream, state);
     this.events.push({
+      initialState,
       startCursor,
       endCursor: this.latest,
       stream,
@@ -156,6 +161,7 @@ export class OutputStore {
       const drop = overflow;
       this.events[this.head] = {
         ...oldest,
+        initialState: controlStateAfter(oldest.bytes.subarray(0, drop), oldest.initialState),
         startCursor: oldest.startCursor + drop,
         bytes: oldest.bytes.subarray(drop),
       };
@@ -180,6 +186,15 @@ export class OutputStore {
       else high = mid;
     }
     return low;
+  }
+
+  private controlStateAt(event: RetainedEvent, offset: number): ControlState {
+    const previous = this.pageStates.get(event);
+    const checkpoint = previous && previous.offset <= offset ? previous : undefined;
+    const bytes = event.bytes.subarray(checkpoint?.offset ?? 0, offset);
+    const state = controlStateAfter(bytes, checkpoint?.state ?? event.initialState);
+    this.pageStates.set(event, { offset, state });
+    return state;
   }
 
   private persist(bytes: Uint8Array): void {
@@ -240,7 +255,7 @@ export class OutputStore {
       };
     }
 
-    const selected: OutputEvent[] = [];
+    const selected: RetainedEvent[] = [];
     let cursor = requested;
     const end = requested + limit;
     for (let i = this.firstEventAfter(cursor); i < this.events.length && cursor < end; i++) {
@@ -265,6 +280,7 @@ export class OutputStore {
       }
       if (slice.length === 0) break;
       selected.push({
+        initialState: offset && options.view === "plain" ? this.controlStateAt(event, offset) : event.initialState,
         startCursor: cursor,
         endCursor: cursor + slice.length,
         stream: event.stream,
@@ -279,7 +295,7 @@ export class OutputStore {
   }
 
   private buildPage(
-    events: readonly OutputEvent[],
+    events: readonly RetainedEvent[],
     requestedCursor: number,
     nextCursor: number,
     view: OutputView,
@@ -309,6 +325,7 @@ export class OutputStore {
     this.finish();
     this.notifier.clear();
     this.redactors.clear();
+    this.controls.clear();
     if (retainOutput) return;
     this.events.length = 0;
     this.head = 0;

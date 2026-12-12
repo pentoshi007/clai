@@ -6,7 +6,7 @@ import { PLAN_DETAIL_MIN_CHARS, planDraftGaps } from "../../src/agent/plan/quali
 import { LoopGuard } from "../../src/agent/loop-guard.js";
 import { createSessionPolicy } from "../../src/agent/session-policy.js";
 import { formatPlanPagerDocument } from "../../src/ui-core/rendering/plan-view.js";
-import { clearAllPlans, loadPlan } from "../../src/store/plan.js";
+import { clearAllPlans, loadPlan, savePlan } from "../../src/store/plan.js";
 import type { ToolCall } from "../../src/types.js";
 
 const detail = `SCOPE: retry webhook deliveries. EVIDENCE: src/webhooks/deliver.ts sends once. ${"Risks and validation are listed. ".repeat(10)}`;
@@ -102,6 +102,23 @@ describe("plan draft quality", () => {
     expect(stored.meta?.tasksOnly).toBe(true);
     expect(stored.tasks.slice(0, 2)).toEqual(created.plan!.tasks);
     expect(stored.tasks[2]).toMatchObject({ id: "t3", dependencies: ["t1"], resourceLocks: ["metrics"] });
+  });
+
+  it("keeps completed work closed for run-only requests with or without a legacy brief", async () => {
+    const { plan } = await run("ready", planCreate({ tasks: completeTasks }), true, true);
+    plan!.status = "completed";
+    for (const task of plan!.tasks) task.state = "done";
+    await savePlan(plan!);
+    const completed = await loadPlan("ready");
+    for (const args of [
+      { goal: "Runtime check", detail: "Run existing app", tasks: ["Check the homepage"] },
+      { tasks: ["Start the existing app"] },
+    ]) {
+      const result = await run("ready", planCreate(args), true, true);
+      expect(result.ok).toBe(false);
+      expect(result.modelNote).toContain("preserve completed work");
+      expect(await loadPlan("ready")).toEqual(completed);
+    }
   });
 
   it("keeps legacy Agent calls usable without persisting a separate brief", async () => {

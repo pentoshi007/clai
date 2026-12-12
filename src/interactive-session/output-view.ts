@@ -39,82 +39,67 @@ function controlToken(code: number): string {
   return `^[0x${code.toString(16).padStart(2, "0")}]`;
 }
 
-export function neutralizeTerminalControls(input: string): string {
-  if (!/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(input)) return input;
-  let out = "";
-  let index = 0;
-  while (index < input.length) {
-    const char = input[index]!;
-    const code = char.codePointAt(0)!;
+export type ControlState = "text" | "escape" | "csi" | "string" | "terminator" | "cr";
 
-    if (code === 0x1b) {
-      const next = input[index + 1];
-      if (next === "[") {
-        let cursor = index + 2;
-        while (cursor < input.length && /[\d;?<>=: ]/.test(input[cursor]!)) cursor += 1;
-        if (cursor < input.length) cursor += 1;
-        index = cursor;
-        continue;
-      }
-      if (next === "]") {
-        index = consumeStringSequence(input, index + 2);
-        out += PLAIN_TOKENS.osc;
-        continue;
-      }
-      if (next === "P" || next === "X" || next === "^" || next === "_") {
-        index = consumeStringSequence(input, index + 2);
-        out += PLAIN_TOKENS.dcs;
-        continue;
-      }
-      index += next === undefined ? 1 : 2;
-      continue;
-    }
-
-    if (char === "\r") {
-      if (input[index + 1] === "\n") {
-        out += "\n";
-        index += 2;
-      } else {
-        out += "\n";
-        index += 1;
-      }
-      continue;
-    }
-    if (char === "\b") {
-      out += PLAIN_TOKENS.backspace;
-      index += 1;
-      continue;
-    }
-    if (char === "\n" || char === "\t") {
-      out += char;
-      index += 1;
-      continue;
-    }
-    if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) {
-      out += controlToken(code);
-      index += 1;
-      continue;
-    }
-    out += char;
-    index += char.length;
-  }
-  return out;
+export interface RetainedEvent extends OutputEvent {
+  readonly initialState?: ControlState | undefined;
 }
 
-function consumeStringSequence(input: string, start: number): number {
-  let index = start;
-  while (index < input.length) {
-    const char = input[index]!;
-    if (char === "\u0007") return index + 1;
-    if (char === "\u001b" && input[index + 1] === "\\") return index + 2;
-    if (char === "\u009c") return index + 1;
-    index += 1;
+function scanControls(input: string, state: ControlState, render: boolean): { text: string; state: ControlState } {
+  if (state === "text" && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(input)) return { text: input, state };
+  let text = "";
+  for (let i = 0; i < input.length; i++) {
+    const char = input[i]!;
+    if (state === "string" || state === "terminator") {
+      if (char === "\x07" || char === "\x9c" || (state === "terminator" && char === "\\")) state = "text";
+      else state = char === "\x1b" ? "terminator" : "string";
+      continue;
+    }
+    if (state === "escape") {
+      if (char === "[") state = "csi";
+      else if (char === "]" || char === "P" || char === "X" || char === "^" || char === "_") {
+        state = "string";
+        if (render) text += char === "]" ? PLAIN_TOKENS.osc : PLAIN_TOKENS.dcs;
+      } else state = "text";
+      continue;
+    }
+    if (state === "csi") {
+      if (!/[\x20-\x3f]/.test(char)) state = "text";
+      continue;
+    }
+    if (state === "cr") {
+      state = "text";
+      if (char === "\n") continue;
+    }
+    if (char === "\x1b") state = "escape";
+    else if (char === "\r") {
+      state = "cr";
+      if (render) text += "\n";
+    } else if (render) {
+      const code = input.charCodeAt(i);
+      if (char === "\b") text += PLAIN_TOKENS.backspace;
+      else if (char === "\n" || char === "\t") text += char;
+      else if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) text += controlToken(code);
+      else text += char;
+    }
   }
-  return index;
+  return { text, state };
+}
+
+export function controlStateAfter(bytes: Uint8Array, state: ControlState = "text"): ControlState {
+  if (!bytes.length) return state;
+  if ((state === "text" || state === "cr") && !bytes.includes(0x1b)) {
+    return bytes.at(-1) === 0x0d ? "cr" : "text";
+  }
+  return scanControls(asBuffer(bytes).toString("utf8"), state, false).state;
+}
+
+export function neutralizeTerminalControls(input: string, state: ControlState = "text"): string {
+  return scanControls(input, state, true).text;
 }
 
 export function presentEvent(
-  event: OutputEvent,
+  event: RetainedEvent,
   view: OutputView,
 ): PresentedOutputEvent {
   if (view === "encoded") {
@@ -132,17 +117,17 @@ export function presentEvent(
     endCursor: event.endCursor,
     stream: event.stream,
     observedAt: event.observedAt,
-    content: neutralizeTerminalControls(decoded.text),
+    content: neutralizeTerminalControls(decoded.text, event.initialState),
     ...(decoded.loss ? { decodingLoss: true } : {}),
   };
 }
 
 export function presentEvents(
-  events: readonly OutputEvent[],
+  events: readonly RetainedEvent[],
   view: OutputView,
 ): { events: PresentedOutputEvent[]; decodingLoss: boolean } {
   const presented: PresentedOutputEvent[] = [];
-  let group: OutputEvent[] = [];
+  let group: RetainedEvent[] = [];
   const flush = (): void => {
     const first = group[0];
     if (!first) return;
