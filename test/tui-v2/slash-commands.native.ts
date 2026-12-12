@@ -111,6 +111,31 @@ try {
   assert.ok(menuCount(), "selection and slash in the same read open commands");
   await deliver("\u0011");
 
+  await settle(openPicker);
+  await deliver("\u001b[47;3u");
+  assert.equal(services.overlay.getState().kind, "picker", "explicit Alt+/ stays in the picker");
+  await deliver("\u001b/");
+  assert.equal(services.overlay.getState().kind, "none");
+  assert.equal(editor().plainText, "/");
+  assert.ok(menuCount(), "a combined Escape and slash opens commands from a picker");
+  await deliver("\u0011");
+
+  await deliver("draft ");
+  await settle(() => services.overlay.openPager("Output", "example"));
+  await deliver("\u001b/he");
+  assert.equal(services.overlay.getState().kind, "none");
+  assert.equal(editor().plainText, "draft /he", "the slash precedes the rest of the input at the draft cursor");
+  assert.ok(menuCount());
+  await deliver("\u0011");
+
+  await settle(() => { void services.overlay.openSecret({ title: "Protected", prompt: "Input" }); });
+  await settle(() => services.overlay.openPager("Review", "details"));
+  await deliver("\u001b/");
+  assert.equal(services.overlay.getState().kind, "secret");
+  assert.equal(editor().plainText, "");
+  assert.equal(menuCount(), undefined);
+  await settle(() => services.overlay.cancelBlockingPrompt());
+
   await deliver("/");
   await deliver("h");
   await deliver("i");

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { countRender } from "../perf/render-counters.js";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { TerminalDimensionsContext } from "../hooks/terminal-dimensions.js";
-import type { MouseEvent, ScrollBoxRenderable } from "@opentui/core";
+import { parseKeypress, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core";
 import {
   COMPOSER_MAX_HEIGHT,
   MIN_CHAT_ROWS,
@@ -251,11 +251,18 @@ export function App(): ReactNode {
     }
 
     if (overlay.kind !== "none") {
-      if (chord === "escape") {
+      const escapeSlash = key.source === "raw" && !key.name && key.raw === "\x1b/" &&
+        (overlay.kind === "picker" || overlay.kind === "pager") &&
+        services.overlay.getState() === overlay && !contextLimitEditing && !services.focus.inputCaptured;
+      if (chord === "escape" || escapeSlash) {
         key.preventDefault();
         if (overlay.kind === "pager" && consumePagerEscape()) return;
         services.overlay.close();
         handleEscapeCancellation(true);
+        if (escapeSlash && !services.overlay.isOpen()) {
+          const slash = parseKeypress("/");
+          if (slash) renderer.keyInput.processParsedKey(slash);
+        }
         return;
       }
       if (chord === "ctrl+c") {
