@@ -1,5 +1,33 @@
 # Changelog
 
+## v5.13.0 — 2026-12-12
+
+### Agent sessions and caching
+
+- Finish a turn with its answer and completion status in the same response. Keep unfinished work visible instead of treating a promise as completion.
+- Let users type an answer for a choice that needs more detail. Keep masked answers out of the transcript.
+- Keep Agent-mode task lists lightweight and cumulative as follow-ups expand the work; reserve detailed proposals and approval for Plan mode.
+- Reuse retained file reads and unchanged MCP catalogs across turns. Append new context without rewriting the provider's cached request prefix.
+
+### MCP and REA
+
+- Connect Classic and OpenTUI directly to Burp Suite DAST for read-only review of existing findings. Run `/mcp add burp-dast` and use `DAST_API_KEY` or a masked session-only key. No bridge is needed.
+- Reuse catalog signatures and resolve exact MCP tool names without scanning unrelated schemas.
+- Keep live REA 7.1 tool contracts visible, serialize connection changes, and stream installer downloads to disk while checking integrity.
+
+### Terminal and interface
+
+- Use the normal text color for `fs.read` filenames, including linked segments, clipped paths, nested batch previews, and wrapped pager headers. Keep metadata accents and failure indicators distinct.
+- Handle Escape followed by `/` reliably when closing a picker or pager. Keep picker row striping on items without tinting headers or hints.
+- Use live terminal dimensions to keep the composer and status visible on the last usable rows. Match terminal padding to the canvas where supported and restore the terminal background when detaching or exiting.
+- Add `maxBytes` to `terminal.read`. Preserve complete characters and terminal control sequences across output pages, and show exit codes or signals when available.
+- Avoid competing recovery files while another process is writing history, and retry transient file-delete races on Windows.
+
+### Install and update
+
+- Ship smaller standalone binaries and checksum-verified gzip downloads. Keep the raw binaries available for existing installers.
+- Verify Windows downloads on PowerShell installations that do not provide `Get-FileHash`.
+
 ## v5.12.3 — 2026-12-11
 
 ### Steering and sessions
