@@ -15,6 +15,7 @@ const terminalBackground = (hex: string): TerminalColor => Object.freeze({ hex, 
 export interface Theme {
   readonly background: TerminalColor;
   readonly foreground: string;
+  readonly strongForeground: string;
   readonly muted: string;
   readonly accent: string;
   readonly border: string;
@@ -78,6 +79,7 @@ export interface Theme {
 const DARK_THEME: Theme = {
   background: terminalBackground("#000000"),
   foreground: "#F4F4F5",
+  strongForeground: "#FFFFFF",
   muted: "#A1A1AA",
   accent: "#5cc8ff",
   border: "#22D3EE",
@@ -139,6 +141,7 @@ const DARK_THEME: Theme = {
 const LIGHT_THEME: Theme = {
   background: terminalBackground("#fdfdfd"),
   foreground: "#1c1f24",
+  strongForeground: "#1c1f24",
   muted: "#6b7280",
   accent: "#0969da",
   border: "#0891B2",

@@ -11,7 +11,7 @@ import {
 } from "../../../ui-core/composer/completion-viewport.js";
 import type { CommandDefinition } from "../../../app/commands/command.js";
 import type { FileSuggestion } from "../../../ui/mentions.js";
-import { bgColor } from "../../rendering/terminal-color.js";
+import { bgColor, optionRowBackground } from "../../rendering/terminal-color.js";
 
 export interface CompletionMenuViewProps {
   readonly menu: CompletionMenu;
@@ -93,9 +93,8 @@ export function CompletionMenuView(props: CompletionMenuViewProps): ReactNode {
             : `  files & dirs · ${menu.items.length}  ·  ↑↓:select  ·  wheel:scroll  ·  enter:attach  ·  click:open/attach  ·  esc:dismiss`,
           contentWidth,
         )}
-        style={{ fg: theme.white }}
+        style={{ fg: theme.strongForeground }}
       />
-      {}
       <text
         content={padLine("─".repeat(Math.max(8, contentWidth)), contentWidth)}
         style={{ fg: theme.chip, bg: bgColor(theme.background) }}
@@ -115,7 +114,7 @@ export function CompletionMenuView(props: CompletionMenuViewProps): ReactNode {
         )!;
         const focused = itemIndex === selected;
         const hovered = itemIndex === hoveredIndex;
-        const bg = focused ? theme.chipTeal : hovered ? theme.chip : bgColor(theme.background);
+        const bg = optionRowBackground(theme, itemIndex, focused, hovered);
         const line =
           menu.kind === "slash"
             ? formatSlash(item as CommandDefinition, focused, contentWidth)
@@ -154,7 +153,7 @@ export function CompletionMenuView(props: CompletionMenuViewProps): ReactNode {
             <text
               content={line}
               style={{
-                fg: focused ? theme.white : hovered ? theme.white : theme.foreground,
+                fg: focused ? theme.white : hovered ? theme.strongForeground : theme.foreground,
                 bg,
               }}
             />

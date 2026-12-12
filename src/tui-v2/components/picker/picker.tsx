@@ -14,7 +14,7 @@ import { layoutPickerOptions, pickerCursorStep, pickerScrollTop, pickerSelection
 import { centerChromeRow, fitOneLine } from "../../../ui-core/rendering/pager-chrome.js";
 import { overlaySize } from "../../../ui-core/layout/overlay-size.js";
 import type { PickerRequest } from "../../../ui-core/controllers/overlay-controller.js";
-import { bgColor } from "../../rendering/terminal-color.js";
+import { bgColor, optionRowBackground } from "../../rendering/terminal-color.js";
 
 export interface PickerProps {
   readonly services: AppServices;
@@ -193,14 +193,14 @@ export function Picker(props: PickerProps): ReactNode {
       border,
       borderStyle: "rounded",
       borderColor: theme.modalBorder,
-      backgroundColor: theme.statusBackground,
+      backgroundColor: bgColor(theme.background),
     }}>
       {showTitle ? (
         <text
           id="picker-title"
           selectable={false}
           content={centerChromeRow(request.title, innerW)}
-          style={{ fg: theme.white, width: "100%", height: 1, flexShrink: 0 }}
+          style={{ fg: theme.strongForeground, width: "100%", height: 1, flexShrink: 0 }}
         />
       ) : null}
       {showFilter ? (
@@ -233,13 +233,12 @@ export function Picker(props: PickerProps): ReactNode {
           const focused = index === selected;
           const option = filtered[index]!;
           const firstLine = lineIndex === 0;
-          const bg = bgColor(focused ? theme.chipTeal : index % 2 === 1 ? theme.rowB : theme.background);
+          const bg = optionRowBackground(theme, index, focused);
           const gutter = innerW >= 3 ? (focused && firstLine ? "❯ " : " ") : "";
           const icon = firstLine && option.icon && line.text.startsWith(option.icon) ? option.icon : undefined;
           const body = icon ? line.text.slice(icon.length) : line.text;
-          const bodyFg = line.description
-            ? focused ? theme.white : theme.muted
-            : focused ? theme.white : option.active ? theme.white : theme.foreground;
+          const labelFg = option.active ? theme.strongForeground : theme.foreground;
+          const bodyFg = focused ? theme.white : line.description ? theme.muted : labelFg;
           const inlineTail = !twoLineLayout && !line.description && option.description && body.endsWith(option.description)
             ? option.description
             : undefined;
@@ -291,7 +290,7 @@ export function Picker(props: PickerProps): ReactNode {
         <text
           selectable={false}
           content={fitOneLine([hints, "↑↓ move · pg↑↓ scroll · enter select · esc close", "↑↓ · enter · esc"], innerW)}
-          style={{ fg: theme.muted, bg: theme.rowB, width: "100%", height: 1, flexShrink: 0 }}
+          style={{ fg: theme.muted, bg: bgColor(theme.background), width: "100%", height: 1, flexShrink: 0 }}
         />
       ) : null}
     </box>
