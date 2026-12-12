@@ -42,6 +42,19 @@ describe("mcp.tools exact-name lookup", () => {
     expect(names(page("open_binary").output)).toEqual(["mcp.rea.open_binary", "mcp.docs.open_binary"]);
   });
 
+  it("does not read unrelated descriptions or serialize schemas for an exact single-page result", () => {
+    const unrelated = {
+      ...meta("docs", "other", ""),
+      get description(): string { throw new Error("unrelated description"); },
+    };
+    const target = {
+      ...meta("docs", "selected", "Use this tool"),
+      toJSON() { throw new Error("unnecessary cursor hash"); },
+    };
+    const page = toolCatalogPage([unrelated, target], { query: "selected" }, tool => tool.canonicalName);
+    expect(page.output).toContain("mcp.docs.selected");
+  });
+
   it("accepts the canonical name, the wire name and the title", () => {
     expect(names(page("mcp.rea.find_strings").output)).toEqual(["mcp.rea.find_strings"]);
     expect(names(page("mcp_rea_find_strings").output)).toEqual(["mcp.rea.find_strings"]);

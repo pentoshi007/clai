@@ -8,12 +8,22 @@ function label(key: string): string {
   return IDENTIFIER.test(key) ? key : "<field>";
 }
 
-function scalarMismatch(schema: unknown, value: unknown): string | undefined {
+function fieldMismatch(schema: unknown, value: unknown): string | undefined {
   if (typeof schema !== "object" || schema === null) return undefined;
   if ("type" in schema) {
     const type = schema.type;
     if ((type === "string" || type === "boolean" || type === "number") && typeof value !== type) return type;
     if (type === "integer" && !Number.isInteger(value)) return type;
+    if (type === "array" && !Array.isArray(value)) return type;
+    if (type === "object" && (value === null || typeof value !== "object" || Array.isArray(value))) return type;
+  }
+  if (typeof value === "number") {
+    if ("minimum" in schema && typeof schema.minimum === "number" && value < schema.minimum) return `at least ${schema.minimum}`;
+    if ("maximum" in schema && typeof schema.maximum === "number" && value > schema.maximum) return `at most ${schema.maximum}`;
+  }
+  if (Array.isArray(value)) {
+    if ("minItems" in schema && typeof schema.minItems === "number" && value.length < schema.minItems) return `at least ${schema.minItems} items`;
+    if ("maxItems" in schema && typeof schema.maxItems === "number" && value.length > schema.maxItems) return `at most ${schema.maxItems} items`;
   }
   if (value === "" && "minLength" in schema && schema.minLength === 1) return "a non-empty string";
   if (!("enum" in schema) || !Array.isArray(schema.enum) || schema.enum.includes(value)) return undefined;
@@ -32,7 +42,7 @@ export function reaInputIssue(tool: McpToolMetadata, args: Record<string, unknow
       if (!schema.patternProperties) issues.push(`unknown ${label(key)}${key === "path" && needsOpenTarget ? " (use the target from open_binary)" : ""}`);
       continue;
     }
-    const expected = scalarMismatch(schema.properties[key], value);
+    const expected = fieldMismatch(schema.properties[key], value);
     if (expected) issues.push(`${label(key)} expects ${expected}`);
   }
   return issues.length ? `${argumentHint(tool)}\nNot sent: ${issues.join("; ")}.` : undefined;

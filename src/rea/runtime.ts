@@ -16,7 +16,8 @@ import { REA_ENABLE_CALL, REA_SERVER, REA_SETUP_CALL, reaWorkflowContext } from 
 
 export const REA_ACTIONS = ["status", "install", "setup", "update", "enable", "disable", "reconnect", "guide"] as const;
 export type ReaAction = typeof REA_ACTIONS[number];
-const activations = new WeakMap<McpRuntime, Promise<ToolResult>>();
+type ConnectionAction = "enable" | "disable" | "reconnect" | "setup";
+const transitions = new WeakMap<McpRuntime, { action: ConnectionAction; pending: Promise<ToolResult> }>();
 const running = new WeakMap<McpRuntime, ReaInstallation>();
 const PROBE_TIMEOUT_MS = 30_000;
 const availabilities = new WeakMap<McpRuntime, Promise<ReaAvailability | undefined>>();
@@ -167,22 +168,45 @@ export async function reaMentionContext(runtime: McpRuntime, options: ReaInstall
   return connectedWorkflow(runtime);
 }
 
-function activate(runtime: McpRuntime, options: ReaInstallOptions, reconnect = false): Promise<ToolResult> {
-  const pending = activations.get(runtime);
-  if (pending && !reconnect) return pending;
-  const run = (): Promise<ToolResult> => enable(runtime, reconnect, options);
-  const operation = (pending ? pending.catch(() => undefined).then(run) : run()).finally(() => {
-    if (activations.get(runtime) === operation) activations.delete(runtime);
+async function changeConnection(runtime: McpRuntime, action: ConnectionAction, options: ReaInstallOptions): Promise<ToolResult> {
+  options.signal?.throwIfAborted();
+  if (!canManageRea(runtime.getState().snapshot, options.root)) return result(false, UNMANAGED);
+  if (action === "disable") {
+    if (reaConnection(runtime).server) {
+      const state = await runtime.stopServer(REA_SERVER);
+      if (state.error) return result(false, `REA did not stop: ${state.error}`);
+    }
+    running.delete(runtime);
+    forgetAvailability(runtime);
+    return result(true, "REA disabled and its managed server stopped for this session. Other MCP servers and installed files are unchanged.");
+  }
+  if (action === "setup") {
+    const installed = await runReaMaintenance("install", options);
+    if (!installed.ok) return result(false, `REA setup failed: ${installed.reason}. Previous installations were not replaced.`);
+    if (!canManageRea(runtime.getState().snapshot, options.root)) return result(false, UNMANAGED);
+  }
+  return enable(runtime, action === "reconnect", options);
+}
+
+function scheduleConnection(runtime: McpRuntime, action: ConnectionAction, options: ReaInstallOptions): Promise<ToolResult> {
+  const previous = transitions.get(runtime);
+  if (previous && (action === previous.action || (action === "enable" && previous.action !== "disable"))) {
+    if (!canManageRea(runtime.getState().snapshot, options.root)) return Promise.resolve(result(false, UNMANAGED));
+    return previous.pending;
+  }
+  const run = () => changeConnection(runtime, action, options);
+  const pending = (previous ? previous.pending.then(run, run) : run()).finally(() => {
+    if (transitions.get(runtime)?.pending === pending) transitions.delete(runtime);
   });
-  activations.set(runtime, operation);
-  return operation;
+  transitions.set(runtime, { action, pending });
+  return pending;
 }
 
 export async function manageRea(runtime: McpRuntime, action: string, options: ReaInstallOptions = {}): Promise<ToolResult> {
   try {
     options.signal?.throwIfAborted();
-    if (["enable", "setup", "reconnect", "disable"].includes(action) && !canManageRea(runtime.getState().snapshot, options.root)) {
-      return result(false, UNMANAGED);
+    if (action === "enable" || action === "setup" || action === "reconnect" || action === "disable") {
+      return await scheduleConnection(runtime, action, options);
     }
     if (action === "status") {
       const status = await detectRea(options.root);
@@ -194,21 +218,15 @@ export async function manageRea(runtime: McpRuntime, action: string, options: Re
       return result(true, `${installation} · ${selected ? "enabled" : "inactive"}${server ? ` · ${server.status} (${server.toolCount} tools)${server.detail ? `: ${server.detail}` : ""}` : " · not started (lazy)"}${engine}${maintenance ? ` · ${maintenance.action} in progress` : ""}`);
     }
     if (action === "guide") {
-      if (reaConnection(runtime).server?.status === "ready") return result(true, connectedWorkflow(runtime));
+      if (reaConnection(runtime).server?.status === "ready") {
+        return result(true, reaWorkflowContext(running.get(runtime), reaTools(runtime), resolved.get(runtime), true));
+      }
       const status = await detectRea(options.root);
       return result(true, `${reaWorkflowContext(status.state === "ready" ? status.installation : undefined)}\nThe live REA TOOLS index is available after activation.`);
     }
-    if (action === "disable") {
-      if (runtime.getState().snapshot.statuses.some((server) => server.name === REA_SERVER)) await runtime.stopServer(REA_SERVER);
-      running.delete(runtime);
-      forgetAvailability(runtime);
-      return result(true, "REA disabled and its managed server stopped for this session. Other MCP servers and installed files are unchanged.");
-    }
-    if (action === "enable" || action === "reconnect") return await activate(runtime, options, action === "reconnect");
-    if (action !== "install" && action !== "setup" && action !== "update") return result(false, `Unknown REA action. Choose: ${REA_ACTIONS.join(", ")}.`);
-    const installed = await runReaMaintenance(action === "update" ? "update" : "install", options);
+    if (action !== "install" && action !== "update") return result(false, `Unknown REA action. Choose: ${REA_ACTIONS.join(", ")}.`);
+    const installed = await runReaMaintenance(action, options);
     if (!installed.ok) return result(false, `REA ${action} failed: ${installed.reason}. Previous installations were not replaced.`);
-    if (action === "setup") return await activate(runtime, options);
     const active = runtime.getState().snapshot.statuses.some((server) => server.name === REA_SERVER && server.status === "ready");
     return result(true, `REA ${installed.installation.version} ${installed.changed ? action === "update" ? "updated" : "installed" : action === "update" ? "is already the latest" : "is already installed"}. ${active ? "Existing analysis stays on its current version; use /rea reconnect when safe to switch." : `Use /rea use or call ${REA_ENABLE_CALL} to start it.`} No other agent configuration was changed.`);
   } catch (error) {

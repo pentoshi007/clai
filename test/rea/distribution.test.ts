@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { extractPackage, fetchBytes, npmRelease, officialUrl, verifyIntegrity } from "../../src/rea/distribution.js";
+import { downloadReaPackage, extractPackage, fetchBytes, npmRelease, officialUrl, verifyIntegrity } from "../../src/rea/distribution.js";
 
 export function tarBytes(path: string, content = "data", type = "0"): Buffer {
   const header = Buffer.alloc(512);
@@ -60,6 +60,27 @@ describe("REA verified distribution", () => {
     fetch.mockResolvedValue(new Response("abc", { headers: { "content-length": "5" } }));
     await expect(fetchBytes("https://nodejs.org/test", 10)).rejects.toThrow(/Incomplete/);
     expect(fetch.mock.calls[0]?.[1].redirect).toBe("error");
+  });
+
+  it.each(["sha256", "sha512"])("streams the archive to disk and checks every chunk with %s", async (algorithm) => {
+    const archive = join(await directory(), "release.tgz");
+    const contents = Buffer.from("chunk one and chunk two");
+    const integrity = `${algorithm}-${createHash(algorithm).update(contents).digest("base64")}`;
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(contents.subarray(0, 9));
+        controller.enqueue(contents.subarray(9));
+        controller.close();
+      },
+    }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+    const progress = vi.fn();
+    await downloadReaPackage({
+      name: "rea-agents", version: "7.1.0", integrity,
+      tarball: "https://registry.npmjs.org/rea-agents/-/rea-agents-7.1.0.tgz",
+    }, archive, undefined, progress);
+    expect(await readFile(archive)).toEqual(contents);
+    expect(progress).toHaveBeenLastCalledWith(contents.length, undefined);
   });
 
   it("streams exact-length downloads into one buffer and reports progress", async () => {

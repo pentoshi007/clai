@@ -277,6 +277,9 @@ describe("router retries without reasoning when a knob is rejected", () => {
     const requests: CompletionRequest[] = [];
     providers.nvidia = {
       ...originalNvidia,
+      async complete() {
+        throw new ProviderError("upstream 503", 503);
+      },
       async stream(request) {
         requests.push(request);
         if (request.thinking?.enabled) {

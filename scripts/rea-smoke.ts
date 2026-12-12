@@ -8,7 +8,8 @@ import { McpRuntime } from "../src/mcp/runtime.js";
 import { detectRea, runReaMaintenance } from "../src/rea/install.js";
 import { runReaNode } from "../src/rea/node.js";
 import { reaTools } from "../src/rea/connection.js";
-import { manageRea } from "../src/rea/runtime.js";
+import { manageRea, reaAvailability } from "../src/rea/runtime.js";
+import { REA_INDEX_CHARS, reaToolIndex } from "../src/rea/tool-index.js";
 import { REA_SERVER } from "../src/rea/workflow.js";
 
 async function sha256File(path: string): Promise<string> {
@@ -36,12 +37,20 @@ try {
   const enabled = await runtime.agentEnable(REA_SERVER);
   if (!enabled.ok) throw new Error(enabled.output);
   const tools = reaTools(runtime);
-  const index = enabled.output.slice(enabled.output.indexOf("REA TOOLS ("));
-  const unlisted = tools.filter((tool) => !new RegExp(`(?:^|[ :])${tool.toolName}(?=[ (!~#^%\\n]|$)`).test(index));
+  const index = reaToolIndex(tools, REA_INDEX_CHARS, reaAvailability(runtime));
+  if (!enabled.output.includes(index) || index.length > REA_INDEX_CHARS) throw new Error("Invalid REA index");
+  const names = new Set(index.split("\n").slice(1).flatMap(line => line.split(" ").map(item => item.split(/[(!~#^%@]/, 1)[0])));
+  const unlisted = tools.filter(tool => !names.has(tool.toolName));
   if (tools.length < 100 || unlisted.length > 0) throw new Error(`Tool index lists ${tools.length - unlisted.length} of ${tools.length} tools`);
-  const catalog = await runtime.agentTools(REA_SERVER, { query: "inspect_go_binary" });
+  const lookup = performance.now();
+  for (const tool of tools) {
+    const catalog = await runtime.agentTools(REA_SERVER, { query: tool.toolName });
+    if (!catalog.ok || !catalog.output.includes(`- ${tool.canonicalName} [`) || (catalog.output.match(/^- mcp\./gm) ?? []).length !== 1) {
+      throw new Error(`Exact schema lookup failed for ${tool.toolName}`);
+    }
+  }
+  console.log(JSON.stringify({ phase: "catalog", tools: tools.length, ms: Math.round(performance.now() - lookup) }));
   const name = `mcp.${REA_SERVER}.inspect_go_binary`;
-  if (!catalog.ok || !catalog.output.includes(name) || (catalog.output.match(/^- mcp\./gm) ?? []).length !== 1) throw new Error(catalog.output);
   const rejected = await runtime.callTool(name, { path: installed.installation.node, remembered_option: true });
   if (rejected.ok || !rejected.output.includes(`Accepted arguments for ${name}`)) throw new Error(rejected.output);
   const analysis = await runtime.callTool(name, { path: installed.installation.node });
