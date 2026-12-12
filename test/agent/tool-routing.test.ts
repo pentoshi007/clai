@@ -26,7 +26,7 @@ describe("tool routing", () => {
     for (const native of [true, false]) {
       const system = agent.buildStableSystemContent(native, "openai", "gpt-4o-mini");
       expect(system).toBe(plan.buildStableSystemContent(native, "openai", "gpt-4o-mini"));
-      expect(system).toContain('plan.create with only {"tasks":');
+      expect(system).toContain('plan.create with {"goal":"<short outcome>","tasks":');
     }
   });
 

@@ -35,6 +35,7 @@ describe("plan context tracker", () => {
     const before = structuredClone(messages);
     tracker.emit(messages, tasksOnly(["in_progress", "pending"]), true);
     const expanded = tasksOnly(["done", "in_progress", "pending"]);
+    expanded.goal = "Editor navigation and keyboard focus";
     expanded.tasks[2] = {
       ...expanded.tasks[2]!, title: "Check focus", dependencies: ["t2"], resourceLocks: ["display"],
       acceptanceCriteria: "Keyboard focus stays visible", steps: ["Check a narrow layout"],
@@ -50,14 +51,32 @@ describe("plan context tracker", () => {
     expect(blocks[0]).not.toContain("The user APPROVED");
     expect(blocks[1]).toContain("status: in_progress");
     expect(blocks[1]).toContain("t1: pending → in_progress");
+    expect(blocks[2]).toContain("Goal: Editor navigation and keyboard focus");
     expect(blocks[2]).toContain("[t3] (pending) Check focus");
     expect(blocks[2]).toContain("depends: t2");
     expect(blocks[2]).toContain("locks: display");
     expect(blocks[2]).toContain("Keyboard focus stays visible");
     expect(blocks[2]).toContain("Check a narrow layout");
     expect(blocks[3]).toContain("status: completed");
+    expect(blocks[3]).not.toContain("Goal:");
     expect(blocks[3]).not.toContain("Next:");
     expect(blocks.slice(1).every(block => block.startsWith(PLAN_UPDATE_PREFIX) && !block.includes("Task 1"))).toBe(true);
+  });
+
+  it("sends a title change once and restores the latest goal after compaction", () => {
+    const tracker = createPlanContextTracker();
+    const messages: ChatMessage[] = [];
+    const list = tasksOnly(["done", "pending"]);
+    tracker.emit(messages, list, true);
+    list.goal = "Editor layout and keyboard shortcuts";
+    tracker.emit(messages, list, true);
+    tracker.emit(messages, list, true);
+    expect(messages).toHaveLength(2);
+    expect(messages[1]?.content).toContain(`Goal: ${list.goal}`);
+    expect(messages[1]?.content).not.toContain("Task 1");
+    messages.shift();
+    tracker.emit(messages, list, true);
+    expect(messages.at(-1)?.content).toBe(planContextMessage(list, true));
   });
 
   it.each(["baseline", "delta", "edited baseline"])("restores a full checklist for a missing or changed %s, even with a retained latest update", (missing) => {

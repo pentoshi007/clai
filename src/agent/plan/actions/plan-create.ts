@@ -51,10 +51,10 @@ function entryDetails(entry: NormalizedPlanTask): Pick<PlanTask, "acceptanceCrit
 }
 
 function readProposal(args: ToolCall["args"], options: PlanCreateOptions): Proposal | string {
-  const goal = normalizePlanGoal(args) || (options.autoApprove ? "Tasks" : "");
+  const goal = normalizePlanGoal(args);
   const entries = normalizePlanTaskEntries(args).filter(entry => !isBareTaskIdTitle(entry.title));
   if (!entries.length) return "provide a non-empty tasks array with descriptive titles.";
-  if (!goal) return "provide a string goal and a non-empty tasks array.";
+  if (!goal && !options.autoApprove) return "provide a string goal and a non-empty tasks array.";
   if (isLumpedSingleTask(entries.map(task => task.title))) {
     return "that single task lumps the whole build into one step. Break it into distinct outcomes (implementation, checks, and runtime verification).";
   }
@@ -157,13 +157,14 @@ function buildDraft(sessionId: string, proposal: Proposal, previous: SessionPlan
   const packageManager = projectRoot ? detectPackageManager(projectRoot) : undefined;
   const plan = createPlan({
     sessionId,
-    goal: proposal.goal,
+    goal: proposal.goal || proposal.entries[0]!.title,
     detail: autoApprove ? "" : proposal.detail,
     kind: proposal.kind,
     taskTitles: proposal.entries.map(entry => entry.title),
     meta: {
       ...previous?.meta,
       ...(autoApprove ? { tasksOnly: true } : {}),
+      ...(!proposal.goal ? { inferredGoal: true } : {}),
       ...(projectRoot ? { projectRoot } : {}),
       ...(packageManager ? { packageManager } : {}),
     },
@@ -219,7 +220,7 @@ export async function handlePlanCreate(call: ToolCall, session: SessionPolicy, o
   const previous = await loadPlan(session.sessionId);
   if (previous && previous.status !== "draft") {
     const runOnly = looksLikeRunOnlyGoal(proposal.goal, proposal.detail) ||
-      (autoApprove && !normalizePlanGoal(call.args) && !proposal.detail &&
+      (autoApprove && !proposal.goal && !proposal.detail &&
         proposal.entries.every(entry => looksLikeRunOnlyGoal(proposal.goal, entry.title)));
     if (isPlanTerminal(previous) && runOnly) {
       return createFailure("Do NOT create a new plan just to run or verify the existing app. Use the runtime tools and preserve completed work.");

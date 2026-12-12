@@ -355,7 +355,7 @@ export function ThinkingBlock(props: {
         height: bodyRows.length + 2,
         marginBottom: 1,
         borderColor: focused ? theme.thinking : theme.muted,
-        backgroundColor: theme.thinkingBg,
+        backgroundColor: theme.background.hex,
         paddingLeft: 1,
         paddingRight: 1,
         paddingTop: 0,
@@ -374,7 +374,7 @@ export function ThinkingBlock(props: {
             height: 1,
             flexShrink: 0,
             fg: bodyColor,
-            bg: theme.thinkingBg,
+            bg: theme.background.hex,
           }}
         />
       ))}

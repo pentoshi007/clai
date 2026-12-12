@@ -5,7 +5,7 @@ import type {
   SessionPlan,
   TaskState,
 } from "../../store/plan.js";
-import { foregroundActiveTask, isAgentTaskList, planProgress } from "../../store/plan.js";
+import { foregroundActiveTask, isAgentTaskList, planProgress, shortenPlanGoal } from "../../store/plan.js";
 import { DEFAULT_JOB_TITLE, LEGACY_RESPONDER_TITLE_PREFIX, looksLikeCommandLabel } from "../../tools/jobs/title.js";
 import { terminalWidth } from "./text-width.js";
 import { sanitizeDisplayText } from "./sanitize-display.js";
@@ -254,9 +254,32 @@ function taskDetailBlock(task: PlanTask, index: number): string[] {
   ];
 }
 
-export function formatPlanPagerDocument(plan: SessionPlan): string {
+interface SessionHeading {
+  readonly sessionId: string;
+  readonly title?: string | undefined;
+}
+
+export function planDisplayGoal(plan: SessionPlan, session?: SessionHeading): string {
+  const goal = plan.goal.trim();
+  const placeholder = !goal || /^tasks?$/i.test(goal);
+  if (isAgentTaskList(plan) && (placeholder || plan.meta?.inferredGoal)) {
+    const title = session?.sessionId === plan.sessionId && session.title ? sanitizeDisplayText(session.title).trim() : "";
+    if (title && !/^tasks?$/i.test(title)) return shortenPlanGoal(title);
+    if (placeholder) {
+      const first = plan.tasks.find(task => !task.responderOwned && !task.parentTaskId);
+      if (first) return shortenPlanGoal(cleanTaskTitle(first));
+    }
+  }
+  return goal || "Untitled plan";
+}
+
+export function planPagerContent(plan: SessionPlan, session: SessionHeading): { title: string; body: string } {
+  const goal = planDisplayGoal(plan, session);
+  return { title: `Plan · ${goal}`, body: formatPlanPagerDocument(plan, goal) };
+}
+
+export function formatPlanPagerDocument(plan: SessionPlan, goal = planDisplayGoal(plan)): string {
   const { done, total } = planProgress(plan);
-  const goal = plan.goal.trim() || "Untitled plan";
   const tasksOnly = isAgentTaskList(plan);
   const updated = plan.updatedAt.replace("T", " ").slice(0, 19);
   const lines: string[] = [];

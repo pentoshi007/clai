@@ -135,7 +135,10 @@ function applyPlanEdit(draft: SessionPlan, edit: PlanEdit, approved: boolean): A
     const report = deferUnfinishedReport(draft, task);
     if (report) reports.add(report);
   }
-  draft.goal = edit.goal ?? draft.goal;
+  if (edit.goal !== undefined) {
+    draft.goal = edit.goal;
+    if (draft.meta?.inferredGoal) delete draft.meta.inferredGoal;
+  }
   draft.detail = edit.detail ?? draft.detail;
   if (added.length && approved && draft.status === "approved") draft.status = "in_progress";
   const validation = validateSessionPlan(draft);

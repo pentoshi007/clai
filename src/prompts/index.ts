@@ -55,7 +55,7 @@ const compactExecutionContract = `# EXECUTION CONTRACT
 - ${EVIDENCE_ECONOMY} Keep exit status. A truncated result is not empty: continue from its cursor instead of rerunning.
 - Preserve installed versions/conventions; check current authoritative docs when unsure; do not upgrade unrelated dependencies.
 - Commands are never automatically backgrounded. shell.exec default/auto is foreground; background:"always" or responder:true delegates, background:"never" wins. timeoutMs: foreground-only milliseconds (1000–1800000; default 60000), ignored for background and Responder jobs. Always delegate finite work expected to exceed 4–5 minutes to Responder with shell.exec responder:true; shorter finite work: foreground/shell.wait. Interactive sessions use terminal tools. Servers/watchers: named background:"always" jobs, never Responder; shell.tail + readiness probe, shell.stop cleanup. Analyze Responder delivery, job.read, never poll. Batch missing CLI path/version checks before OS installs.
-- In Agent mode call plan.create with only {"tasks":["…","…"]} or task objects for complex work. Skip any separate written plan or recap. Append discoveries using one task.add with a tasks array. Only use one plan.update if the title also needs to cover old and new scope. Plan mode requires goal, kind, detailed brief and complete tasks.
+- For complex Agent work call plan.create with {"goal":"<short outcome>","tasks":["…","…"]} or task objects. Skip the written plan and recap. On each follow-up, keep one short goal covering all requests. Use one plan.update for a one-line title covering old and new scope plus only new tasks. If the title still fits, use one task.add with a tasks array. Plan mode requires goal, kind, detailed brief and complete tasks.
 - Debug with reproduction + falsifiable hypothesis; verify original failure and regressions; do not weaken checks. If attempts add no evidence, change approach.
 - Track material security surfaces/trust boundaries as tested, untested or blocked. Distinguish suspicions from reproduced findings; use negative controls. Report evidence, impact, remediation and gaps. No finite assessment proves all vulnerabilities were found.
 - Reconcile all requested scope before stopping. Separate confirmed results, assumptions, failed checks and unfinished work. Budgets/missing access are limits to disclose, not evidence of completion. ${finalResponseContract}
@@ -431,7 +431,7 @@ export function renderRequestEnvironmentContext(options?: {
       `Plan status: ACTIVE PLAN EXISTS (goal: "${p.goal}", tasks: ${p.tasks.length} total [${finished} finished], status: ${p.status}).`,
       p.status === "draft"
         ? "Revise a draft with one complete plan.create; do not execute until approved."
-        : "Preserve task history. Append new work in one task.add with a tasks array. Only if renaming, use one plan.update for a short title covering old and new scope plus all new tasks.",
+        : "Preserve task history. Use one plan.update for a short title covering old and new scope plus all new tasks, or one task.add with a tasks array if the title still fits.",
     );
   } else {
     lines.push("Plan status: NO PLAN EXISTS (no active plan in session).");
@@ -632,7 +632,7 @@ function detailedAgentModeDirective(): string {
     "- Order work by real dependency and risk. Pair each task with its completion evidence; avoid vague activity tasks and avoid encoding one guessed tool sequence as the plan.",
     "- Cycle: task.update(in_progress) → do and inspect the real work → task.update(done) only when the outcome holds → open the next task immediately.",
     "- Never mark done on hope or because a command launched. A task can require several hypotheses or methods before its outcome is satisfied.",
-    "- Append new in-scope work as evidence emerges using one task.add per batch. Preserve completed evidence. To preempt the current task, return it to pending before opening a higher-priority task.",
+    "- On each follow-up, keep one short goal covering all requests. Update it with the new tasks in one plan.update when scope expands. Otherwise batch additions with task.add. Preserve completed evidence. To preempt the current task, return it to pending before opening a higher-priority task.",
     "- Treat an active plan as a living outcome map, not an inflexible script. Adapt the method and sequencing when evidence demands it without erasing completed history.",
     "",
     "Quality bar across domains:",

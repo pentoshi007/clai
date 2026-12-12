@@ -172,13 +172,13 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   ),
   def(
     "plan.create",
-    "Agent mode: pass only tasks for substantial work. Plan mode: submit or revise goal, kind, detail and complete tasks with steps and acceptanceCriteria. Append with task.add.",
+    "Agent mode: short goal and tasks only. Plan mode: submit or revise goal, kind, detail and complete tasks with steps and acceptanceCriteria. Append with task.add.",
     {
       type: "object",
       properties: {
         goal: {
           type: "string",
-          description: "Plan mode title, about eight words.",
+          description: "Task list title, about eight words.",
           maxLength: 80,
         },
         detail: {

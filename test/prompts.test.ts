@@ -217,6 +217,7 @@ describe("prompt rendering", () => {
     const tools = "plan.create, plan.update, task.add";
     for (const render of [renderAgentSystemPrompt, renderCompactAgentSystemPrompt]) {
       const prompt = render(tools, { nativeTools });
+      expect(prompt).toContain("On each follow-up, keep one short goal covering all requests");
       expect(prompt).toMatch(/one plan\.update[^\n]*old and new scope/);
       expect(prompt).toMatch(/one task\.add[^\n]*(new tasks|tasks array)/);
       expect(prompt).not.toContain("task.add once per genuinely new task");

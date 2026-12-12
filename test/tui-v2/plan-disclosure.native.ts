@@ -135,10 +135,10 @@ function assertOriginalStyle(): void {
   assert.ok(title);
   assert.ok(note);
   assert.deepEqual(title.fg.toInts(), RGBA.fromHex(theme.activity).toInts());
-  assert.deepEqual(title.bg.toInts(), RGBA.fromHex(theme.rowA).toInts());
+  assert.deepEqual(title.bg.toInts(), RGBA.fromHex(theme.rowB).toInts());
   assert.equal(title.attributes, TextAttributes.BOLD);
   assert.deepEqual(note.fg.toInts(), RGBA.fromHex(theme.muted).toInts());
-  assert.deepEqual(note.bg.toInts(), RGBA.fromHex(theme.rowA).toInts());
+  assert.deepEqual(note.bg.toInts(), RGBA.fromHex(theme.rowB).toInts());
   assert.equal(note.attributes, TextAttributes.DIM);
   assert.doesNotMatch(setup.captureCharFrame(), /\bNotes\b|\bDependencies\b|\bAcceptance\b|\bExecution\b|\bResources\b|\bDetails\b|Hidden .* field/);
 }
@@ -153,6 +153,20 @@ try {
   let frame = await settle();
   assert.match(frame, /Inspect the task contracts/);
   assert.match(frame, /Verify the responsive controls/);
+  const palette = themeFor(view.theme);
+  const spans = setup.captureSpans().lines.flatMap(line => line.spans);
+  for (const [label, expected] of [
+    ["Reliable task disclosure", palette.background.hex],
+    ["ACTIVE", palette.background.hex],
+    ["Hide", palette.background.hex],
+    ["Inspect the task contracts", palette.rowB],
+    ["Verify the responsive controls", palette.background.hex],
+    ["No extra details", palette.rowB],
+  ] as const) {
+    const span = spans.find(part => part.text.includes(label));
+    assert.ok(span, label);
+    assert.deepEqual(span.bg.toInts(), RGBA.fromHex(expected).toInts(), label);
+  }
   assert.match(frame, /Inspect the task contracts \+ /, "Exactly one blank cell must separate the task title and bracketless icon");
   assert.doesNotMatch(frame, /Unique finding alpha/, "Task findings must be collapsed by default");
   assert.doesNotMatch(frame, /Unique finding beta/, "Task findings must be collapsed by default");

@@ -309,9 +309,10 @@ function toolReply(
 describe("stable skill and MCP catalogs preserve agent request cache prefixes", () => {
   it.each(["native", "text"] as const)("appends Agent task changes to a stable %s request prefix", async (toolCalling) => {
     const calls = [
-      { name: "plan.create", args: { tasks: ["Diagnose the editor issue", "Fix keyboard navigation"] } },
+      { name: "plan.create", args: { goal: "Editor navigation and focus", tasks: ["Diagnose the editor issue", "Fix keyboard navigation"] } },
       { name: "task.update", args: { taskId: "t1", state: "in_progress" } },
       { name: "task.add", args: { tasks: [{ title: "Check focus on close", dependencies: ["t2"] }] } },
+      { name: "plan.update", args: { goal: "Editor navigation, focus and resizing", tasks: ["Verify narrow terminals"] } },
     ];
     const requests: CapturedRequest[] = [];
     streamMock.mockImplementation(async (request: CompletionRequest, onToken: (token: string) => void) => {
@@ -321,15 +322,18 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
     });
     await runAgentTurn("Track the editor fix. Open the first task, add a focus check and stop before making edits.", {
       provider: "openai", model: "gpt-4o-mini", session: createSessionPolicy(`task-cache-${toolCalling}`),
-      maxSteps: 5, toolCalling, autoConfirm: true,
+      maxSteps: 6, toolCalling, autoConfirm: true,
     });
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(5);
     const blocks = requests.at(-1)!.messages.filter(message => message.content.startsWith("ACTIVE PLAN"));
-    expect(blocks).toHaveLength(3);
+    expect(blocks).toHaveLength(4);
     expect(blocks[0]!.content).toContain("[t1] (pending) Diagnose the editor issue");
     expect(blocks[1]!.content).toContain("t1: pending → in_progress");
     expect(blocks[2]!.content).toContain("[t3] (pending) Check focus on close");
     expect(blocks[2]!.content).toContain("[depends: t2]");
+    expect(blocks[3]!.content).toContain("Goal: Editor navigation, focus and resizing");
+    expect(blocks[3]!.content).toContain("[t4] (pending) Verify narrow terminals");
+    expect(blocks[3]!.content).not.toContain("Diagnose the editor issue");
     expect(blocks.slice(1).every(block => block.content.startsWith("ACTIVE PLAN UPDATE"))).toBe(true);
     expectWirePrefixes(requests);
   });

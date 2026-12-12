@@ -11,8 +11,10 @@ patchOpenTuiSelection();
 import type { PlanTask, SessionPlan } from "../../../store/plan.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
+import { useSessionField } from "../../../ui-core/react/use-transcript-meta.js";
 import {
   activeTaskId,
+  planDisplayGoal,
   planStatusChip,
   planStatusColor,
   progressBar,
@@ -149,13 +151,13 @@ function PlanViewImpl(props: PlanViewProps): ReactNode {
     <box
       id="plan-pane"
       ref={paneRef}
-      style={{ flexDirection: "column", flexGrow: 1, width: "100%", height: "100%", backgroundColor: theme.statusBackground }}
+      style={{ flexDirection: "column", flexGrow: 1, width: "100%", height: "100%", backgroundColor: theme.background.hex }}
       onMouseDown={onPaneMouseDown}
       onMouseScroll={trapWheel}
     >
       {!plan ? (
         <box style={{ alignItems: "flex-end", paddingTop: 1, paddingRight: 1, flexShrink: 0 }}>
-          <ActionChip id="plan-hide" label="Hide" fg={theme.foreground} bg={theme.chip} onClick={onHide} />
+          <ActionChip id="plan-hide" label="Hide" fg={theme.cyan} bg={theme.background.hex} onClick={onHide} />
         </box>
       ) : null}
       {plan ? (
@@ -170,7 +172,7 @@ function PlanViewImpl(props: PlanViewProps): ReactNode {
             scrollX={false}
             scrollbarOptions={{ visible: false, showArrows: false }}
             onMouseScroll={trapWheel}
-            style={{ flexGrow: 1, flexShrink: 1, width: "100%", minHeight: 1, backgroundColor: theme.statusBackground, paddingLeft: 1, paddingRight: 1 }}
+            style={{ flexGrow: 1, flexShrink: 1, width: "100%", minHeight: 1, backgroundColor: theme.background.hex, paddingLeft: 1, paddingRight: 1 }}
           >
             {displayTasks.map((task, index) => (
               <TaskRow
@@ -209,18 +211,19 @@ function PlanHeader(props: {
   onHide: () => void;
 }): ReactNode {
   const { theme, plan, services, width, onHide } = props;
+  const goal = useSessionField(services.session, state => planDisplayGoal(plan, state));
   const progress = progressView(plan);
   const statusFg = tokenFg(theme, planStatusColor(plan.status));
-  const statusBg = plan.status === "completed" ? theme.diffAddBg : plan.status === "draft" ? theme.chipTeal : theme.chip;
+  const statusBg = plan.status === "completed" ? theme.diffAddBg : plan.status === "draft" ? theme.chipTeal : theme.background.hex;
   const countLabel = progress.total === 0 ? "0 tasks" : `${progress.done}/${progress.total}`;
   const controlsWidth = 6;
   const inline = width >= controlsWidth + countLabel.length + 7;
   const barWidth = Math.max(4, Math.min(14, width - countLabel.length - (inline ? controlsWidth + 3 : 1)));
-  const controls = <ActionChip id="plan-hide" label="Hide" fg={theme.foreground} bg={theme.chip} onClick={onHide} />;
+  const controls = <ActionChip id="plan-hide" label="Hide" fg={theme.cyan} bg={theme.background.hex} onClick={onHide} />;
 
   return (
     <box id="plan-header" style={{ flexDirection: "column", width: "100%", flexShrink: 0, paddingLeft: 1, paddingRight: 1, paddingTop: 1 }}>
-      {wrapPlanText(plan.goal, width).map((line, index) => (
+      {wrapPlanText(goal, width).map((line, index) => (
         <text selectable key={`goal-${index}`} content={line} style={{ fg: theme.foreground, height: 1, attributes: TextAttributes.BOLD }} />
       ))}
       <box style={{ flexDirection: "row", width: "100%", height: 1, marginTop: 1, flexShrink: 0, gap: 1 }}>
@@ -293,9 +296,7 @@ const TaskRow = memo(function TaskRow(props: {
   const { task, theme, width, active, selected, expanded, index, onToggle } = props;
   const stateColor = tokenFg(theme, taskRowColor(task));
   const titleColor = task.state === "pending" || task.state === "skipped" ? theme.foreground : stateColor;
-  const bg = active || (task.state === "in_progress" && !task.responderOwned)
-    ? theme.rowA
-    : index % 2 === 0 ? theme.rowB : theme.statusBackground;
+  const bg = index % 2 === 0 ? theme.rowB : theme.background.hex;
   const title = taskPaneTitle(task);
   const expandable = hasTaskDetails(task);
   const titleLines = wrapTaskDisclosureTitle(title, width, expandable);
@@ -335,7 +336,7 @@ const TaskRow = memo(function TaskRow(props: {
           {expanded && expandable ? <TaskDetails task={task} theme={theme} width={Math.max(1, width - 6)} bg={bg} /> : null}
         </box>
       </box>
-      <text selectable={false} content=" " style={{ bg: theme.statusBackground, height: 1, width: "100%" }} />
+      <text selectable={false} content=" " style={{ bg: theme.background.hex, height: 1, width: "100%" }} />
     </box>
   );
 });
