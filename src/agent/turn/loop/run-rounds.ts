@@ -55,9 +55,8 @@ import { createStreamSession } from "./stream-session.js";
 import type { TurnOutcome } from "../../turn-outcome.js";
 import type { TurnLoopDeps } from "./deps.js";
 import { resolveAnswerPath, finishWithAnswer } from "./answer-path.js";
-import { isTurnEndCall, resolveDeclaredTurnEnd } from "./declared-turn-end.js";
+import { declarationText, isTurnEndCall, resolveDeclaredTurnEnd } from "./declared-turn-end.js";
 import { TURN_END_FINAL_MESSAGE_REQUEST } from "../turn-completion.js";
-import { routeDeclaresTurnEnd } from "../../../tools/turn-end.js";
 import { SubagentInbox, SubagentInboxCapacityError } from "../subagent-inbox.js";
 import { retireRejectedReasoningReplay } from "../../../llm/routing/attempt-request.js";
 import { resolveEffectiveContextLimit } from "../../request-accounting.js";
@@ -453,7 +452,7 @@ export const runTurnRounds = async (
             messages: deps.messages,
             toolsAttached,
             planModeWithoutPlan: deps.isPlanMode && !deps.activePlan,
-            turnEnd: routeDeclaresTurnEnd(deps.loop.provider, deps.loop.model),
+            turnEnd: true,
             maxRetries: deps.loop.provider === "kiro" ? 4 : undefined,
             notify: deps.writeNotice,
             commitAssistantRetry,
@@ -912,7 +911,7 @@ export const runTurnRounds = async (
 
       const trailingDeclaredText =
         !beforeTool && round.turnEndDeclared && !recoveredFromBareJson
-          ? stripToolCallSurfaces(toolDisplayText).trim()
+          ? stripToolCallSurfaces(toolDisplayText).trim() || declarationText(allCalls, "answer")
           : "";
       const declaredTurnEnd = resolveDeclaredTurnEnd(deps.counters.completion, {
         declared: round.turnEndDeclared,

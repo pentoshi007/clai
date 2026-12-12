@@ -5,7 +5,7 @@ import {
   looksLikeWebActionNarration,
   stripSentinelTokens,
 } from "../../tool-call-parser.js";
-import { planHasOpenWork } from "../../session-policy.js";
+import { validateCriterionEvidence, type OutcomeEnvelope } from "../../outcomes.js";
 
 export interface CompletionAssessmentInput {
   readonly visible: string;
@@ -16,17 +16,23 @@ export interface CompletionAssessmentInput {
   readonly informationalQuery: boolean;
   readonly idleOrSocialPrompt: boolean;
   readonly buildLikeTurn: boolean;
-  readonly pentestLikeTurn: boolean;
+  readonly outcomeState: OutcomeEnvelope;
 }
 
 export interface CompletionAssessment {
   readonly displayCleaned: string;
   readonly cleaned: string;
-  readonly narratedAction: boolean;
-  readonly narratedWebAction: boolean;
-  readonly planHasOpenWorkNow: boolean;
-  readonly completedPlanDuringThisTurn: boolean;
   readonly wantsAction: boolean;
+}
+
+function hasUnfinishedWork(input: CompletionAssessmentInput): boolean {
+  if (input.informationalQuery) return false;
+  const status = input.livePlan?.status ?? input.activePlanStatus;
+  if (input.planApproved && (status === "in_progress" || status === "approved")) return true;
+  if (!input.buildLikeTurn) return false;
+  const { outcome, evidence } = input.outcomeState;
+  return outcome.criteria.some((criterion) =>
+    criterion.required && criterion.id !== "answer" && !validateCriterionEvidence(criterion, evidence).ok);
 }
 
 export const assessCompletion = (
@@ -38,31 +44,10 @@ export const assessCompletion = (
   const cleaned = collapseRepeatedText(
     stripSentinelTokens(input.canonicalVisible),
   );
-  const narratedAction = looksLikeActionNarration(cleaned);
-  const narratedWebAction = looksLikeWebActionNarration(cleaned);
-  const planStatus = input.livePlan?.status ?? input.activePlanStatus;
-  const completedPlanDuringThisTurn =
-    input.activePlanStatus !== "completed" && planStatus === "completed";
-  const planHasOpenWorkNow = planHasOpenWork(planStatus);
-  const userExpectsWork =
-    (planHasOpenWorkNow && input.planApproved) ||
-    (!input.informationalQuery &&
-      !input.idleOrSocialPrompt &&
-      (input.buildLikeTurn || input.pentestLikeTurn));
-  const wantsAction =
-    !completedPlanDuringThisTurn &&
-    !input.idleOrSocialPrompt &&
-    (userExpectsWork ||
-      (narratedAction && !input.informationalQuery) ||
-      (narratedWebAction && !input.informationalQuery));
-  return {
-    displayCleaned,
-    cleaned,
-    narratedAction,
-    narratedWebAction,
-    planHasOpenWorkNow,
-    completedPlanDuringThisTurn,
-    wantsAction,
-  };
+  const wantsAction = !input.idleOrSocialPrompt && (
+    hasUnfinishedWork(input) || looksLikeWebActionNarration(cleaned) ||
+    (!input.informationalQuery && looksLikeActionNarration(cleaned))
+  );
+  return { displayCleaned, cleaned, wantsAction };
 };
 

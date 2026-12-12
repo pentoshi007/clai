@@ -117,7 +117,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   ),
   def(
     USER_ASK_TOOL_NAME,
-    "Ask the user up to three decision questions and wait for the answers. Use it only for decisions that the request, the code, and sensible defaults cannot settle and that would materially change scope, design, or risk; decide everything else yourself. Investigate first so the options are grounded, put every open decision into one call, and list the option you recommend first with \"(Recommended)\" in its label. The user can always type a different answer.",
+    "Ask the user up to three decision questions and wait for the answers. Use it only for decisions that the request, the code, and sensible defaults cannot settle and that would materially change scope, design, or risk; decide everything else yourself. Investigate first so the options are grounded, batch related decisions, and list the option you recommend first with \"(Recommended)\" in its label. The user can always type a different answer.",
     {
       type: "object",
       properties: {
@@ -143,6 +143,10 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
                   properties: {
                     label: { type: "string", description: "One to five words" },
                     description: { type: "string", description: "One-line trade-off" },
+                    requiresInput: {
+                      anyOf: [{ type: "boolean" }, { type: "string", enum: ["secret"] }],
+                      description: "Use true for typed or pasted text; use 'secret' for masked input saved to /creds. Only its credentialId is returned.",
+                    },
                   },
                   required: ["label"],
                   additionalProperties: false,
@@ -277,10 +281,11 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   ),
   def(
     TURN_END_TOOL_NAME,
-    "Declare that this turn is finished. The response that ends a turn must contain both your final message to the user and this call: write the message, then call turn.end in that same response, alone or with plan/job bookkeeping calls only. A final message sent without it costs an extra request to confirm the turn is over. Judge only against the latest user message: call it when that request is fully handled (work done and verified, or the question answered, which needs no other tools), when you need the user's input, confirmation or decision, when a genuine blocker needs the user's attention, or when the user told you to stop at this point. Never call it to pause work you can still do yourself. The declaration covers only this response: any later tool work requires a new declaration, and every new user message starts undeclared.",
+    "End the current turn in one response, including greetings and direct answers. Send your final message with this call. If returning only a tool call, put the user-facing reply in `answer` instead. Never send the reply twice or wait for another round to declare it. Use alone or with successful plan/job bookkeeping only; if work remains, make the next working call instead.",
     {
       type: "object",
       properties: {
+        answer: { type: "string", description: "Final message to show the user if not sent as assistant text in this response." },
         reason: {
           type: "string",
           enum: [...TURN_END_REASONS],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ToolCall } from "../../src/types.js";
+import { providerIds, type ToolCall } from "../../src/types.js";
 import {
   resolveDeclaredTurnEnd,
   type DeclaredTurnEndInput,
@@ -14,7 +14,7 @@ import { createTurnCounters } from "../../src/agent/turn/turn-counters.js";
 import { runMetaTool, type MetaToolPorts } from "../../src/agent/turn/tool-execution/meta-tools.js";
 import { getToolDefinitions, RUNNER_META_TOOL_NAMES } from "../../src/tools/definitions.js";
 import { isQuietMetaTool } from "../../src/app/adapters/quiet-meta-tools.js";
-import { TURN_END_REASONS, TURN_END_TOOL_NAME, isTurnEndReason, routeDeclaresTurnEnd } from "../../src/tools/turn-end.js";
+import { TURN_END_REASONS, TURN_END_TOOL_NAME, isTurnEndReason } from "../../src/tools/turn-end.js";
 import { createToolRouting } from "../../src/agent/turn/tool-routing.js";
 import { renderAgentSystemPrompt, renderCompactAgentSystemPrompt } from "../../src/prompts/index.js";
 
@@ -60,7 +60,8 @@ describe("turn.end registration", () => {
       expect(prompt).toMatch(/final message[^\n]*turn\.end[^\n]*(same response|one response)|(same response|one response)[^\n]*final message[^\n]*turn\.end/);
     }
     const definition = getToolDefinitions().find((entry) => entry.name === TURN_END_TOOL_NAME);
-    expect(definition?.description).toContain("then call turn.end in that same response");
+    expect(definition?.description).toContain("End the current turn in one response, including greetings");
+    expect(definition?.parameters).toMatchObject({ required: ["reason"], properties: { answer: { type: "string" } } });
   });
 
   it("leaves no turn.end guidance in any prompt variant when disabled", () => {
@@ -76,59 +77,14 @@ describe("turn.end registration", () => {
     );
   });
 
-  it("includes Free 1 Savant without changing existing Meta or Muse routes", () => {
-    for (const [provider, model] of [
-      ["meta", "muse-spark-1.2"],
-      ["meta", "muse-wonder-1.0"],
-      ["freebuff", "meta/muse-spark-1.3-contributor"],
-      ["omnirush", "meta-muse-spark"],
-      ["free", "free-1/muse-spark-1.2-contributor-free"],
-      ["free", "free-1/subq-savant-1.4-free"],
-      ["free", "subq-savant-1.4-free"],
-      ["free", " FREE-1/SUBQ-SAVANT-1.4-FREE "],
-    ] as const) {
-      expect(routeDeclaresTurnEnd(provider, model)).toBe(true);
-    }
-    for (const [provider, model] of [
-      ["openai", "gpt-5"],
-      ["anthropic", "claude-sonnet-4-5"],
-      ["gemini", "gemini-2.5-pro"],
-      ["kiro", "claude-opus-5.5-thinking"],
-      ["nvidia", "openai/gpt-oss-20b"],
-      ["free", "free-1/deepseek-v4.1-flash-free"],
-      ["free", "free-2/subq-savant-1.4-free"],
-      ["free", "free-1/subq-savant-1.5-free"],
-      ["openrouter", "subq-savant-1.4-free"],
-      ["subq", "subq-savant-1.4"],
-    ] as const) {
-      expect(routeDeclaresTurnEnd(provider, model)).toBe(false);
-    }
-  });
-
-  it.each([
-    ["meta", "muse-spark-1.2"],
-    ["free", "free-1/subq-savant-1.4-free"],
-  ] as const)("offers and documents turn.end on %s / %s but not on unrelated routes", (provider, model) => {
-    for (const toolCalling of ["native", "text"] as const) {
-      for (const compact of [false, true]) {
-        const routing = createToolRouting({
-          mode: "agent",
-          mcpPresent: false,
-          subagents: false,
-          toolCalling,
-          useCompactSystemPrompt: () => compact,
-        });
-        const native = toolCalling === "native";
-        const enabled = routing.buildStableSystemContent(native, provider, model);
-        const other = routing.buildStableSystemContent(native, "openai", "gpt-5");
-        expect(routing.routeToolNames(provider, model)).toContain(TURN_END_TOOL_NAME);
-        expect(routing.routeToolNames("openai", "gpt-5")).not.toContain(TURN_END_TOOL_NAME);
-        expect(enabled).toContain("turn.end");
-        expect(other).not.toMatch(/turn[ .]end/i);
-        if (native) {
-          expect(routing.selectToolDefs(true, compact, provider, model)!.map((tool) => tool.name)).toContain(TURN_END_TOOL_NAME);
-          expect(routing.selectToolDefs(true, compact, "openai", "gpt-5")!.map((tool) => tool.name)).not.toContain(TURN_END_TOOL_NAME);
-        }
+  it.each(["ask", "plan", "agent"] as const)("offers the same completion contract on every %s route", (mode) => {
+    const routing = createToolRouting({ mode, mcpPresent: false, subagents: false,
+      toolCalling: "native", useCompactSystemPrompt: () => false });
+    for (const provider of providerIds) {
+      expect(routing.routeToolNames(provider, "test-model")).toContain(TURN_END_TOOL_NAME);
+      expect(routing.selectToolDefs(true, false, provider, "test-model")?.map(({ name }) => name)).toContain(TURN_END_TOOL_NAME);
+      for (const native of [false, true]) {
+        expect(routing.buildStableSystemContent(native, provider, "test-model")).toMatch(/final message[^\n]*turn\.end/);
       }
     }
   });

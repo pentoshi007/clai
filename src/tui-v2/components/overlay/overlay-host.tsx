@@ -101,7 +101,7 @@ function OverlayHostImpl(props: OverlayHostProps): ReactNode {
         ) : null}
         {state.kind === "question" ? (
           <QuestionModal
-            key={state.request.questions.map((question) => question.question).join("\n")}
+            key={state.id}
             services={services}
             theme={theme}
             request={state.request}

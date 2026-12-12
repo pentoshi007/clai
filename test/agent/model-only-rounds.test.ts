@@ -38,6 +38,7 @@ const makePorts = (
     model: "muse-spark-1.2",
     toolsAttached: overrides.toolsAttached ?? true,
     canDeclareTurnEnd: overrides.canDeclareTurnEnd ?? true,
+    operatorResume: false,
     notify: () => undefined,
     commitAssistantRetry: (text) => committed.push(text),
     recoveryUserMessage: (content) => ({ role: "user", content, internal: true }),
@@ -61,9 +62,16 @@ const input = (
 });
 
 describe("model-only turn end check", () => {
-  it("asks once, as an internal message, when a reply ends without declaring turn.end", () => {
+  it("accepts a substantive answer without buying a declaration", () => {
     const { ports, messages, committed } = makePorts();
-    const decision = handleModelOnlyRound(ports, input());
+    expect(handleModelOnlyRound(ports, input()).kind).toBe("proceed");
+    expect(messages).toEqual([]);
+    expect(committed).toEqual([]);
+  });
+
+  it("asks once, as an internal message, when unfinished work remains", () => {
+    const { ports, messages, committed } = makePorts();
+    const decision = handleModelOnlyRound(ports, input({ wantsAction: true }));
     expect(decision.kind).toBe("turn-end-check");
     expect(committed).toEqual([input().assistantVisible]);
     expect(messages).toEqual([
@@ -74,7 +82,7 @@ describe("model-only turn end check", () => {
   it("uses one fixed check message regardless of plan or reply content", () => {
     const first = makePorts();
     const second = makePorts();
-    handleModelOnlyRound(first.ports, input());
+    handleModelOnlyRound(first.ports, input({ wantsAction: true }));
     handleModelOnlyRound(
       second.ports,
       input({ assistantVisible: "Moving to the cross-pass diff.", wantsAction: true, plan }),
@@ -112,6 +120,12 @@ describe("model-only turn end check", () => {
     expect(messages).toHaveLength(0);
   });
 
+  it("preserves the reply for operator review when automatic resumption is disabled", () => {
+    const { ports, messages } = makePorts();
+    expect(handleModelOnlyRound({ ...ports, operatorResume: true }, input())).toMatchObject({ kind: "stop", answer: input().assistantVisible });
+    expect(messages).toHaveLength(0);
+  });
+
   it("keeps unread Responder results ahead of a declaration", () => {
     const { ports, messages } = makePorts({ unread: ["job-1"] });
     const decision = handleModelOnlyRound(ports, input({ turnEndDeclared: true }));
@@ -139,7 +153,7 @@ describe("model-only turn end check", () => {
 
   it("checks again once no Responder job can wake the agent", () => {
     const { ports, messages } = makePorts({ awaitingResponderWake: false });
-    expect(handleModelOnlyRound(ports, input()).kind).toBe("turn-end-check");
+    expect(handleModelOnlyRound(ports, input({ wantsAction: true })).kind).toBe("turn-end-check");
     expect(messages.at(-1)?.content).toBe(TURN_END_CHECK_MESSAGE);
   });
 });

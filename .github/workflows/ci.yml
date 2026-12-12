@@ -158,6 +158,8 @@ jobs:
         run: |
           node scripts/run-tests.mjs test/tool-output-saving.test.ts test/classic/app/settings.test.ts test/classic/composer/chip-colors.test.ts test/classic/panels/picker.test.ts test/tui-v2/settings.test.ts --reporter=dot
           node scripts/run-tests.mjs test/tui-v2/presentation-native.test.ts --testNamePattern="composer-chip-colors|tool-output-preview" --reporter=dot
+      - name: Question input and secret handling in both terminal UIs
+        run: node scripts/run-tests.mjs test/ui-core/question-flow.test.ts test/classic/panels/question.test.ts test/tui-v2/question-modal.test.ts test/agent/user-ask.test.ts test/credentials.test.ts --reporter=dot
       - name: Follow-up delivery and transcript cards in both terminal UIs
         run: >-
           node scripts/run-tests.mjs test/classic/app/follow-up-mode.test.ts test/tui-v2/follow-up-mode.test.ts

@@ -1,5 +1,4 @@
 import type {
-  QuestionAnswer,
   QuestionOption,
   QuestionRequest,
   UserQuestion,
@@ -11,17 +10,11 @@ export const USER_ASK_MIN_OPTIONS = 2;
 export const USER_ASK_MAX_OPTIONS = 4;
 export const USER_ASK_HEADER_MAX_CHARS = 16;
 
-export const userAskCallLimit = (planMode: boolean): number => (planMode ? 2 : 1);
-
 export const USER_ASK_SKIPPED =
-  "The user dismissed the questions without answering. Do not ask again this turn; proceed with your recommended defaults and state them as assumptions.";
+  "The user dismissed these questions. Do not repeat them; state any defaults as assumptions.";
 
 export const USER_ASK_UNAVAILABLE =
   "No interactive user can answer questions in this session. Proceed with your recommended defaults and state them as assumptions.";
-
-export const userAskLimitReached = (limit: number): string =>
-  `This turn already used its ${limit === 1 ? "user.ask call" : `${limit} user.ask calls`}. Decide the remaining points yourself and state them as assumptions.`;
-
 const CONTROL_CHARS = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
 
 const text = (value: unknown): string =>
@@ -34,18 +27,25 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
     ? (value as Record<string, unknown>)
     : undefined;
 
+function parseOption(entry: unknown): QuestionOption | undefined {
+  const fields = typeof entry === "string" ? { label: entry } : record(entry);
+  const label = line(fields?.label);
+  if (!label) return;
+  const description = line(fields?.description);
+  const mode = fields?.requiresInput;
+  if (mode !== undefined && typeof mode !== "boolean" && mode !== "secret") return;
+  return { label, ...(description ? { description } : {}), ...(mode ? { requiresInput: mode } : {}) };
+}
+
 function parseOptions(value: unknown): QuestionOption[] {
-  const options: QuestionOption[] = [];
-  const seen = new Set<string>();
+  const options = new Map<string, QuestionOption>();
   for (const entry of Array.isArray(value) ? value : []) {
-    const fields = typeof entry === "string" ? { label: entry } : record(entry);
-    const label = line(fields?.label);
-    if (!label || seen.has(label.toLowerCase())) continue;
-    seen.add(label.toLowerCase());
-    const description = line(fields?.description);
-    options.push({ label, ...(description ? { description } : {}) });
+    const option = parseOption(entry);
+    if (!option) continue;
+    const key = option.label.toLowerCase();
+    if (!options.has(key)) options.set(key, option);
   }
-  return options;
+  return [...options.values()];
 }
 
 function parseQuestion(value: unknown, position: number): UserQuestion | string {
@@ -71,7 +71,7 @@ export function parseUserQuestions(args: Record<string, unknown>): QuestionReque
     return `provide questions: an array of 1 to ${USER_ASK_MAX_QUESTIONS} questions.`;
   }
   if (raw.length > USER_ASK_MAX_QUESTIONS) {
-    return `ask at most ${USER_ASK_MAX_QUESTIONS} questions in one call; decide the rest yourself.`;
+    return `ask at most ${USER_ASK_MAX_QUESTIONS} questions per call; group related questions.`;
   }
   const questions: UserQuestion[] = [];
   for (const [index, entry] of raw.entries()) {
@@ -80,24 +80,4 @@ export function parseUserQuestions(args: Record<string, unknown>): QuestionReque
     questions.push(parsed);
   }
   return { questions };
-}
-
-function answerText(answer: QuestionAnswer | undefined): string {
-  const parts = [...(answer?.selected ?? [])];
-  if (answer?.custom) parts.push(`"${answer.custom}"`);
-  return parts.length > 0 ? parts.join("; ") : "(no answer)";
-}
-
-export function formatUserAnswers(
-  request: QuestionRequest,
-  answers: readonly QuestionAnswer[],
-): string {
-  return [
-    "The user answered:",
-    ...request.questions.flatMap((question, index) => [
-      `${index + 1}. ${question.question}`,
-      `   → ${answerText(answers[index])}`,
-    ]),
-    "Treat these answers as decisions. When planning, record them under USER DECISIONS in the plan detail.",
-  ].join("\n");
 }

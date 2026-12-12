@@ -19,7 +19,7 @@ interface WireRequest {
   readonly messages: readonly string[];
 }
 
-type Step = { readonly tool: string; readonly args: Readonly<Record<string, unknown>> } | { readonly text: string };
+type Step = { readonly tool: string; readonly args: Readonly<Record<string, unknown>>; readonly content?: string } | { readonly text: string };
 
 const TURNS: ReadonlyArray<{ readonly prompt: string; readonly steps: readonly Step[] }> = [
   {
@@ -110,7 +110,7 @@ function reply(step: Step, round: number, reasoning: boolean, body: Record<strin
   const call = { index: 0, id: `call_${round}`, type: "function", function: { name: wireToolName(body, step.tool), arguments: JSON.stringify(step.args) } };
   return streamResponse([
     ...thinking,
-    sse({ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "", tool_calls: [call] }, finish_reason: null }] }),
+    sse({ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: step.content ?? "", tool_calls: [call] }, finish_reason: null }] }),
     sse({ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage }),
     "data: [DONE]\n\n",
   ]);
@@ -209,6 +209,34 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+const greeting = "Hey! What can I help you with?";
+const greetingReplies: Record<string, Step> = {
+  "plain answer without turn.end": { text: greeting },
+  "text alongside turn.end": { content: greeting, tool: "turn.end", args: { reason: "answered" } },
+  "answer in turn.end": { tool: "turn.end", args: { reason: "answered", answer: greeting } },
+};
+
+it.each(Object.entries(greetingReplies))("settles the River greeting in one Chat Completions request: %s", async (label, step) => {
+  const bodies: Record<string, unknown>[] = [];
+  const displayed: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (!String(url).includes("/chat/completions")) return Response.json({ data: [] });
+    const body: Record<string, unknown> = JSON.parse(String(init?.body));
+    bodies.push(body);
+    const response = bodies.length === 1 ? step : { tool: "turn.end", args: { reason: "answered" } };
+    return reply(response, bodies.length, false, body);
+  });
+  const result = await runAgentTurn("hi", {
+    provider: "river", model: "deepseek-ai/DeepSeek-V4.1-Flash-1017", toolCalling: "native",
+    session: createSessionPolicy(`river-greeting-${label}`), maxSteps: 4,
+    onEvent(event) { if (event.type === "assistant-message" && event.text) displayed.push(event.text); },
+  });
+  expect(result.answer).toBe(greeting);
+  expect(displayed).toEqual([greeting]);
+  expect(bodies).toHaveLength(1);
+  expect(JSON.stringify(bodies[0]!.tools)).toContain(wireToolName(bodies[0]!, "turn.end"));
 });
 
 describe.each(ROUTES)("%s keeps its wire prefix across rounds and turns", (provider, model) => {

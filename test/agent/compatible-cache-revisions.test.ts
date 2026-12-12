@@ -73,13 +73,20 @@ describe("compatible provider revisions through the agent runner", () => {
           probes.push(affinity);
         }
       }
+      const answer = "Here is the explanation.";
+      const text = !body.tools?.length && bodies.at(-1) === body
+        ? `${answer}\n\`\`\`tool\n{"name":"turn.end","args":{"reason":"answered"}}\n\`\`\`` : answer;
+      const end = { name: "turn_end", arguments: '{"reason":"answered"}' };
       if (responses) {
-        const response = { id: "resp-test", object: "response", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Here is the explanation." }] }] };
+        const output = [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] },
+          ...(body.tools?.length ? [{ type: "function_call", ...end, call_id: `end-${bodies.length}`, status: "completed" }] : [])];
+        const response = { id: "resp-test", object: "response", status: "completed", output };
         if (!body.stream) return Response.json(response);
-        const events = [{ type: "response.output_text.delta", delta: "Here is the explanation." }, { type: "response.completed", response }];
+        const events = [{ type: "response.output_text.delta", delta: text }, { type: "response.completed", response }];
         return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
       }
-      const delta = { choices: [{ index: 0, delta: { content: "Here is the explanation." }, finish_reason: "stop" }] };
+      const calls = body.tools?.length ? [{ index: 0, type: "function", id: `end-${bodies.length}`, function: end }] : [];
+      const delta = { choices: [{ index: 0, delta: { content: text, tool_calls: calls }, finish_reason: calls.length ? "tool_calls" : "stop" }] };
       return new Response(`data: ${JSON.stringify(delta)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
     }));
     dispatch.mockImplementation((request: CompletionRequest, onToken: (token: string) => void) =>
@@ -101,7 +108,8 @@ describe("compatible provider revisions through the agent runner", () => {
           onMessages: (messages) => { history = messages; },
         });
         expect(result.answer).toBe("Here is the explanation.");
-        expect(history.at(-1)).toMatchObject({ role: "assistant", content: result.answer });
+        expect(history.findLast((message) => message.role === "assistant")?.content).toContain(result.answer);
+        expect(history.at(-1)).toMatchObject({ role: "tool", name: "turn.end", ok: true });
         if (turn < 3) pauseOffset += 4 * 60 * 1_000;
       }
       expect(bodies).toHaveLength(3);

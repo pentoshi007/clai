@@ -11,6 +11,7 @@ const duringTool = "Quote the package name in your answer.";
 const duringAnswer = "Include the scope too.";
 const queued = "What is two plus two?";
 const tool = { id: "read-package", function: { name: "fs_read", arguments: { path: "package.json", limit: 3 } } };
+const end = { function: { name: "turn_end", arguments: { reason: "answered" } } };
 const fingerprint = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 function wireMessages(request: RecordedRequest) {
@@ -85,11 +86,11 @@ it("delivers steers after the tool batch and final stream in the same turn, then
     expect(third.slice(0, second.length).map(m => m.hash)).toEqual(second.map(m => m.hash));
     expect(third.filter(m => m.role === "user" && m.text === duringAnswer)).toHaveLength(2);
     expect(third.some(m => m.text === queued)).toBe(false);
-    wire.write(2, { content: "The package name is `@pentoshi/clai`, scoped to `@pentoshi`." }, true);
+    wire.write(2, { content: "The package name is `@pentoshi/clai`, scoped to `@pentoshi`.", tool_calls: [end] }, true);
     const fourth = await wire.request(3);
     expect(ends).toHaveBeenCalledTimes(1);
     expect(fourth.some(m => m.text === queued)).toBe(true);
-    wire.write(3, { content: "Four." }, true);
+    wire.write(3, { content: "Four.", tool_calls: [end] }, true);
     await vi.waitFor(() => expect(ends).toHaveBeenCalledTimes(2));
     const users = transcriptItems(transcript.getState()).filter(item => item.kind === "user");
     expect(users.map(item => item.text)).toEqual([ask, duringTool, duringAnswer, duringAnswer, queued]);

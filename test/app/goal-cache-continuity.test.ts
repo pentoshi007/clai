@@ -14,6 +14,7 @@ import type { StreamWithProviderOptions } from "../../src/llm/router.js";
 import { getConfig, updateConfig } from "../../src/store/config.js";
 import { GOAL_EVALUATION_MARKER, GOAL_PROMPT_MARKER } from "../../src/agent/goal/goal-prompts.js";
 import type { CompletionRequest, ProviderId } from "../../src/types.js";
+import { declaredAnswer } from "../helpers/declared-answer.js";
 
 const stream = vi.fn();
 const complete = vi.fn();
@@ -125,8 +126,7 @@ describe("/goal cache continuity", () => {
         return { provider, model, text: "", finishReason: "tool_calls", toolCalls: [{ id: "read-1", name: "fs.read", args: { path, offset: 1, limit: 1 } }] };
       }
       const answer = `Checked the file and reported the value (${mainCalls}).`;
-      onToken(answer);
-      return { provider, model, text: answer, finishReason: "stop" };
+      return declaredAnswer(request, answer, onToken);
     });
     const verdicts = [
       { verdict: "not_met", reason: "the value was not explained", next_step: "explain the value" },

@@ -109,3 +109,31 @@ describe("question overlay", () => {
     await expect(overlay.openQuestions(request)).resolves.toBeUndefined();
   });
 });
+
+describe("option-specific input", () => {
+  const fields: QuestionRequest = { questions: [{ question: "Configure?", multiSelect: true, options: [
+    { label: "Template", requiresInput: true }, { label: "Folder", requiresInput: true }, { label: "Default" },
+  ] }] };
+  const key = (s: QuestionFlowState, chord: string) => state(questionFlowKey(fields, s, chord));
+
+  it("requires a nonblank value and preserves code indentation and leading zeroes", () => {
+    let s = key(questionFlowInitialState(fields), "enter");
+    s = key(questionFlowPaste(fields, s, " "), "enter");
+    expect(s.editing).toBe(true);
+    s = key(s, "ctrl+u");
+    s = key(questionFlowPaste(fields, s, "  001\r\n\treturn 1;\r\n"), "enter");
+    s = key(s, "2");
+    s = key(questionFlowPaste(fields, s, "demo"), "enter");
+    expect(questionFlowKey(fields, s, "enter")).toEqual({ kind: "submit", answers: [{ selected: ["Template", "Folder"],
+      inputs: [{ label: "Template", value: "  001\n\treturn 1;\n" }, { label: "Folder", value: "demo" }] }] });
+    s = key(s, "1");
+    expect(questionFlowKey(fields, s, "enter")).toEqual({ kind: "submit", answers: [{ selected: ["Folder"], inputs: [{ label: "Folder", value: "demo" }] }] });
+  });
+
+  it("discards an escaped draft and never turns it into a custom answer", () => {
+    let s = key(questionFlowInitialState(fields), "space");
+    s = key(questionFlowPaste(fields, s, "abandoned"), "escape");
+    s = key(s, "3");
+    expect(questionFlowKey(fields, s, "tab")).toEqual({ kind: "submit", answers: [{ selected: ["Default"] }] });
+  });
+});

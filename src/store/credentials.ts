@@ -122,19 +122,33 @@ export async function getMachineSudoPassword(): Promise<string | undefined> {
   return entry?.content;
 }
 
-export async function saveCredential(input: { id?: string | undefined; title: string; content: string }): Promise<string> {
+type CredentialInput = { id?: string | undefined; title: string; content: string };
+
+function prepareCredential(input: CredentialInput): Credential {
   const title = input.title.trim();
   if (!title || title.length > 160 || /[\r\n\x00-\x1f\x7f]/.test(title)) throw new Error("Credential title must be one line of 1–160 characters.");
   if (!input.content || Buffer.byteLength(input.content) > MAX_CREDENTIAL_BYTES) throw new Error("Credential content must contain 1 byte to 1 MiB of text.");
-  const id = input.id ?? randomUUID();
+  const now = new Date().toISOString();
+  return { id: input.id ?? randomUUID(), title, content: input.content, kind: "freeform", createdAt: now, updatedAt: now };
+}
+
+export async function addCredentials(inputs: readonly Omit<CredentialInput, "id">[]): Promise<string[]> {
+  const additions = inputs.map(({ title, content }) => prepareCredential({ title, content }));
+  if (additions.length) await updateVault((entries) => [...entries, ...additions]);
+  for (const entry of additions) registerSensitiveText(entry.content);
+  return additions.map(({ id }) => id);
+}
+
+export async function saveCredential(input: CredentialInput): Promise<string> {
+  if (!input.id) return (await addCredentials([input]))[0]!;
+  const next = prepareCredential(input);
   await updateVault((entries) => {
-    const previous = entries.find((entry) => entry.id === id);
-    if (input.id && (!previous || previous.kind !== "freeform")) throw new Error("Credential no longer exists or is reserved for this machine.");
-    const now = new Date().toISOString();
-    return [...entries.filter((entry) => entry.id !== id), { id, title, content: input.content, kind: "freeform", createdAt: previous?.createdAt ?? now, updatedAt: now }];
+    const previous = entries.find((entry) => entry.id === next.id && entry.kind === "freeform");
+    if (!previous) throw new Error("Credential no longer exists or is reserved for this machine.");
+    return [...entries.filter((entry) => entry !== previous), { ...next, createdAt: previous.createdAt }];
   });
-  registerSensitiveText(input.content);
-  return id;
+  registerSensitiveText(next.content);
+  return next.id;
 }
 
 export async function setMachineSudoPassword(password: string): Promise<void> {

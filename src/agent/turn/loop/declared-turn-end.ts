@@ -27,13 +27,14 @@ export interface DeclaredTurnEndInput {
   readonly unreadResponders: boolean;
 }
 
-const declaredReason = (calls: readonly ToolCall[]): string | undefined => {
-  for (let index = calls.length - 1; index >= 0; index -= 1) {
-    const call = calls[index]!;
+export const declarationText = (calls: readonly ToolCall[], field: "reason" | "answer"): string => {
+  for (let i = calls.length - 1; i >= 0; i--) {
+    const call = calls[i]!;
     if (!isTurnEndCall(call)) continue;
-    return typeof call.args.reason === "string" ? call.args.reason : undefined;
+    const value = call.args[field];
+    return typeof value === "string" ? value.trim() : "";
   }
-  return undefined;
+  return "";
 };
 
 export const resolveDeclaredTurnEnd = (
@@ -53,5 +54,5 @@ export const resolveDeclaredTurnEnd = (
     state.finalMessageRequested = true;
     return { kind: "request-final-message" };
   }
-  return { kind: "finish", answer, reason: declaredReason(input.calls) };
+  return { kind: "finish", answer, reason: declarationText(input.calls, "reason") || undefined };
 };

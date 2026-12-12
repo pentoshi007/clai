@@ -429,7 +429,9 @@ export class PanelController {
   }
 
   private publish(snapshot: PanelSnapshot): void {
-    this.snapshot = { ...snapshot, kind: snapshot.overlay.kind };
+    const closedQuestion = this.snapshot.kind === "question" && snapshot.overlay.kind !== "question";
+    const question = closedQuestion ? questionFlowInitialState({ questions: [] }) : snapshot.question;
+    this.snapshot = { ...snapshot, kind: snapshot.overlay.kind, question };
     for (const listener of this.listeners) listener();
   }
 }

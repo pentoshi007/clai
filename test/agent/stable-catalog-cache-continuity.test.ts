@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { declaredAnswer } from "../helpers/declared-answer.js";
 import { runAgentTurn } from "../../src/agent/runner.js";
 import { createSessionPolicy } from "../../src/agent/session-policy.js";
 import { successfulRequestSnapshot } from "../../src/llm/routing/attempt-request.js";
@@ -310,8 +311,7 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
         text: "", provider: "openai", model: "gpt-4o-mini", finishReason: "tool_calls",
         toolCalls: [{ id: `skill-${requests.length}`, ...control }],
       };
-      onToken("Fixture evidence reviewed.");
-      return { text: "Fixture evidence reviewed.", provider: "openai", model: "gpt-4o-mini", finishReason: "stop" };
+      return declaredAnswer(request, "Fixture evidence reviewed.", onToken);
     });
     const session = createSessionPolicy(`bundled-skill-cache-${toolCalling}`);
     let history: CompletionRequest["messages"] = [];
@@ -363,14 +363,7 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
         options.onSuccessfulRequest?.(
           successfulRequestSnapshot("openai", "gpt-4o-mini", request),
         );
-        const answer = `turn ${requests.length} complete`;
-        onToken(answer);
-        return {
-          text: answer,
-          provider: "openai",
-          model: "gpt-4o-mini",
-          finishReason: "stop",
-        };
+        return declaredAnswer(request, `turn ${requests.length} complete`, onToken);
       },
     );
 
@@ -453,9 +446,7 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
     const requests: CapturedRequest[] = [];
     streamMock.mockImplementation(async (request: CompletionRequest, onToken: (token: string) => void) => {
       requests.push(structuredClone({ messages: request.messages, tools: request.tools }));
-      const text = "Public notice requested.";
-      onToken(text);
-      return { text, provider: "openai", model: "gpt-4o-mini", finishReason: "stop" } satisfies CompletionResult;
+      return declaredAnswer(request, "Public notice requested.", onToken);
     });
     const session = createSessionPolicy(`scope-wire-${toolCalling}`);
     const policy = { authorizedTargets: ["ccrum.in"] };
@@ -519,8 +510,7 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
           toolCalls: [{ id: `control-${requests.length}`, name: control.name, args: control.args }],
         };
       }
-      onToken("Verified record one.");
-      return { text: "Verified record one.", provider: "openai", model: "gpt-4o-mini", finishReason: "stop" };
+      return declaredAnswer(request, "Verified record one.", onToken);
     });
     let history: CompletionRequest["messages"] = [];
     const session = createSessionPolicy("mcp-lifecycle-cache");
@@ -582,8 +572,7 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
           toolCalls: [{ id: `rea-${requests.length}`, ...control }],
         };
       }
-      onToken("REA evidence reviewed.");
-      return { text: "REA evidence reviewed.", provider: "openai", model: "gpt-4o-mini", finishReason: "stop" };
+      return declaredAnswer(request, "REA evidence reviewed.", onToken);
     });
     const session = createSessionPolicy(`rea-cache-${toolCalling}`);
     let history: CompletionRequest["messages"] = [];
@@ -640,8 +629,7 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
     ): Promise<CompletionResult> => {
       requests.push({ messages: structuredClone(request.messages), ...(request.tools ? { tools: structuredClone(request.tools) } : {}) });
       options.onSuccessfulRequest?.(successfulRequestSnapshot("openai", "gpt-4o-mini", request));
-      onToken("done");
-      return { text: "done", provider: "openai", model: "gpt-4o-mini", finishReason: "stop" };
+      return declaredAnswer(request, "done", onToken);
     });
     const session = createSessionPolicy(`rea-mention-${toolCalling}`);
     let history: CompletionRequest["messages"] = [];
@@ -677,8 +665,7 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
     const requests: CapturedRequest[] = [];
     streamMock.mockImplementation(async (request: CompletionRequest, onToken: (token: string) => void): Promise<CompletionResult> => {
       requests.push({ messages: structuredClone(request.messages), ...(request.tools ? { tools: structuredClone(request.tools) } : {}) });
-      onToken("done");
-      return { text: "done", provider: "openai", model: "gpt-4o-mini", finishReason: "stop" };
+      return declaredAnswer(request, "done", onToken);
     });
     await runAgentTurn("@rea look at this binary", {
       mcp: runtime, provider: "openai", model: "gpt-4o-mini", session: createSessionPolicy("rea-missing"),

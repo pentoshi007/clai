@@ -16,7 +16,6 @@ import { runToolCall } from "../../../tools/registry.js";
 import { canonicalizeTurnCall } from "../loop/canonicalize-turn-call.js";
 import { stdioSecretRequester } from "../../confirm-port.js";
 import { saveOutcomeState } from "../../outcomes.js";
-import { routeDeclaresTurnEnd } from "../../../tools/turn-end.js";
 import { handlePlanTool, removePlanContextMessage } from "../../plan-tool.js";
 import { extractProjectRootFromPlan, getActiveProjectRoot, setActiveProjectRootIfValid } from "../../project-root.js";
 import { outOfScopeToolMessage } from "../../scope-context.js";
@@ -40,7 +39,6 @@ import { runToolGates } from "../../turn/tool-execution/gates.js";
 import { LOOP_RESET_OUTPUT, evaluateLoopGuardBlock, evaluateToolGuards, readRetryReason } from "../../turn/tool-execution/guards.js";
 import { runMetaTool } from "../../turn/tool-execution/meta-tools.js";
 import { askUserQuestions } from "./user-questions.js";
-import { userAskCallLimit } from "../../../tools/user-ask.js";
 import { creditToolWork, frameToolResult, reportToolFailure } from "../../turn/tool-execution/result-framing.js";
 import { buildEngagementRunOptions, createEphemeralToolJob } from "../../turn/tool-execution/run-setup.js";
 import { superviseToolExecution } from "../../turn/tool-execution/supervision.js";
@@ -251,7 +249,7 @@ export const runSingleTool = async (
           loopGuard: deps.loopGuard,
           step: deps.step(),
           autoApprove: !deps.isPlanMode,
-          turnEnd: routeDeclaresTurnEnd(deps.provider(), deps.model()),
+          turnEnd: true,
           taskWork: { ledger: deps.toolState.taskWorkLedger, looseWork: deps.sessionLooseWork },
           qualityGate: !deps.toolState.planDraftRejected,
         });
@@ -263,11 +261,6 @@ export const runSingleTool = async (
           {
             ask: deps.options.askUser,
             acquirePrompt: () => deps.promptMutex.acquire(),
-            limit: userAskCallLimit(deps.isPlanMode),
-            used: () => deps.toolState.userAskCalls,
-            setUsed: (count) => {
-              deps.toolState.userAskCalls = count;
-            },
           },
           questionCall,
         ),

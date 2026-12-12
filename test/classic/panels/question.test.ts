@@ -34,6 +34,26 @@ describe("question panel", () => {
     expect(questionRowsWanted({ columns: 90, request, state })).toBe(7);
   });
 
+  it.each([true, "secret"] as const)("opens a required %s editor, pastes and submits under its label", async (mode) => {
+    const request: QuestionRequest = { questions: [{ question: "Source?", multiSelect: false,
+      options: [{ label: "Supply value", requiresInput: mode }, { label: "Skip" }] }] };
+    const harness = createHarness();
+    const pending = harness.overlay.openQuestions(request);
+    harness.press("enter");
+    harness.press("enter");
+    expect(harness.panels.getSnapshot().question.editing).toBe(true);
+    harness.handlePasteThroughPanels("fixture123");
+    const state = harness.panels.getSnapshot().question;
+    const view = questionView({ ink, columns: 50, rows: 8, request, state });
+    const rendered = rowsOf(panelFrameRows(view).rows).join("\n");
+    expect(rendered).toContain("Supply value");
+    expect(rendered).toContain(mode === "secret" ? "Save to /creds" : "Type or paste");
+    expect(rendered.includes("fixture123")).toBe(mode !== "secret");
+    harness.press("enter");
+    await expect(pending).resolves.toEqual([{ selected: ["Supply value"], inputs: [{ label: "Supply value", value: "fixture123" }] }]);
+    expect(JSON.stringify(harness.panels.getSnapshot().question)).not.toContain("fixture123");
+  });
+
   it("wraps an option that does not fit and moves its description below it", () => {
     const state = questionFlowInitialState(request);
     const rows = rowsOf(panelFrameRows(questionView({ ink, columns: 50, rows: 12, request, state })).rows);

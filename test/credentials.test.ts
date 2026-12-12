@@ -6,6 +6,7 @@ import { deleteCredential, getCredential, getMachineSudoPassword, listCredential
 import { resetKnownSecrets } from "../src/security/known-secrets.js";
 import { redactSecretsCached, resetRedactionCache } from "../src/store/redaction-cache.js";
 import { credentialTools } from "../src/tools/credentials.js";
+import { formatUserAnswers } from "../src/agent/turn/tool-execution/question-answers.js";
 import { getToolDefinitions } from "../src/tools/definitions/selection.js";
 
 let root: string;
@@ -26,6 +27,23 @@ afterEach(async () => {
 const body = "user: deploy\npassword: quoted-\"fixture\"-🙂\n\tHost cloud\n  HostName 127.0.0.1\n-----BEGIN OPENSSH PRIVATE KEY-----\nYWJjZGVmZw==\n-----END OPENSSH PRIVATE KEY-----\n";
 
 describe("encrypted credential vault", () => {
+  it("returns only a credential reference for a submitted secret option", async () => {
+    const request = { questions: [{ question: "Configuration?", multiSelect: true, options: [
+      { label: "Host", requiresInput: true }, { label: "Credential", requiresInput: "secret" },
+    ] }] } as const;
+    const answers = [{ selected: ["Host", "Credential"], inputs: [
+      { label: "Host", value: "localhost" }, { label: "Credential", value: body },
+    ] }];
+    const output = await formatUserAnswers(request, answers);
+    const [saved] = await listCredentials();
+    expect(output).toContain(`Host: "localhost"; Credential: credentialId=${saved!.id}`);
+    expect(output).not.toContain("PRIVATE KEY");
+    expect((await getCredential(saved!.id))?.content).toBe(body);
+    const oversized = { label: "Credential", value: "x".repeat(1_048_577) };
+    await expect(formatUserAnswers(request, [{ selected: ["Credential"], inputs: [oversized] }])).rejects.toThrow(/1 MiB/);
+    expect(await listCredentials()).toHaveLength(1);
+  });
+
   it("reads an absent store without creating files", async () => {
     expect(await listCredentials()).toEqual([]);
     expect(await getMachineSudoPassword()).toBeUndefined();

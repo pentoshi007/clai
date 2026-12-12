@@ -1,13 +1,11 @@
-import type {
-  QuestionAnswer,
-  QuestionRequest,
-  UserQuestion,
-} from "../../app/ports/question-port.js";
+import type { QuestionAnswer, QuestionRequest, UserQuestion } from "../../app/ports/question-port.js";
+import { sanitizeDisplayText } from "../rendering/sanitize-display.js";
 
 export interface QuestionFlowState {
   readonly index: number;
   readonly cursor: number;
   readonly selected: readonly (readonly number[])[];
+  readonly inputs: readonly (readonly string[])[];
   readonly custom: readonly string[];
   readonly editing: boolean;
   readonly draft: string;
@@ -23,6 +21,7 @@ export function questionFlowInitialState(request: QuestionRequest): QuestionFlow
     index: 0,
     cursor: 0,
     selected: request.questions.map(() => []),
+    inputs: request.questions.map(({ options }) => options.map(() => "")),
     custom: request.questions.map(() => ""),
     editing: false,
     draft: "",
@@ -38,172 +37,126 @@ export function customRowIndex(question: UserQuestion): number {
 }
 
 export function isQuestionAnswered(state: QuestionFlowState, index: number): boolean {
-  return (state.selected[index]?.length ?? 0) > 0 || (state.custom[index] ?? "").trim() !== "";
+  return state.selected[index]!.length > 0 || state.custom[index] !== "";
 }
 
-export function questionFlowAnswers(
-  request: QuestionRequest,
-  state: QuestionFlowState,
-): QuestionAnswer[] {
+export function questionFlowAnswers(request: QuestionRequest, state: QuestionFlowState): QuestionAnswer[] {
   return request.questions.map((question, index) => {
-    const custom = (state.custom[index] ?? "").trim();
-    return {
-      selected: (state.selected[index] ?? []).map((option) => question.options[option]!.label),
-      ...(custom ? { custom } : {}),
-    };
+    const chosen = state.selected[index]!;
+    const selected = chosen.map((option) => question.options[option]!.label);
+    const inputs = chosen.filter((option) => question.options[option]!.requiresInput).map((option) => ({
+      label: question.options[option]!.label, value: state.inputs[index]![option]!,
+    }));
+    const custom = state.custom[index];
+    return { selected, ...(inputs.length ? { inputs } : {}), ...(custom ? { custom } : {}) };
   });
 }
 
 export function isPrintableInput(chord: string, text: string | undefined): text is string {
-  if (text === undefined || text.length === 0) return false;
-  if (/(?:^|\+)(?:ctrl|alt|meta|super|hyper)(?:\+|$)/.test(chord)) return false;
-  return [...text].every((char) => char >= " " && char !== "\x7f");
+  if (!text || /(?:^|\+)(?:ctrl|alt|meta|super|hyper)(?:\+|$)/.test(chord)) return false;
+  return !/[\x00-\x1f\x7f-\x9f]/.test(text);
 }
+
+const stay = (state: QuestionFlowState): QuestionFlowOutcome => ({ kind: "continue", state });
 
 const replaceAt = <T>(list: readonly T[], index: number, value: T): T[] =>
   list.map((entry, position) => (position === index ? value : entry));
 
-const cursorFor = (request: QuestionRequest, state: QuestionFlowState, index: number): number => {
-  const first = state.selected[index]?.[0];
-  if (first !== undefined) return first;
-  return (state.custom[index] ?? "") !== "" ? customRowIndex(request.questions[index]!) : 0;
-};
-
-const moveTo = (
-  request: QuestionRequest,
-  state: QuestionFlowState,
-  index: number,
-): QuestionFlowOutcome => ({
-  kind: "continue",
-  state: { ...state, index, cursor: cursorFor(request, state, index), editing: false, draft: "" },
-});
+function moveTo(request: QuestionRequest, state: QuestionFlowState, index: number): QuestionFlowOutcome {
+  const fallback = state.custom[index] ? customRowIndex(request.questions[index]!) : 0;
+  const cursor = state.selected[index]![0] ?? fallback;
+  return stay({ ...state, index, cursor, editing: false, draft: "" });
+}
 
 const advance = (request: QuestionRequest, state: QuestionFlowState): QuestionFlowOutcome =>
   state.index + 1 >= request.questions.length
     ? { kind: "submit", answers: questionFlowAnswers(request, state) }
     : moveTo(request, state, state.index + 1);
 
-const choose = (
-  request: QuestionRequest,
-  state: QuestionFlowState,
-  option: number,
-): QuestionFlowOutcome =>
-  advance(request, {
-    ...state,
-    selected: replaceAt(state.selected, state.index, [option]),
-    custom: replaceAt(state.custom, state.index, ""),
-  });
-
-const toggle = (state: QuestionFlowState, option: number): QuestionFlowState => {
-  const current = state.selected[state.index] ?? [];
-  const next = current.includes(option)
-    ? current.filter((entry) => entry !== option)
-    : [...current, option].sort((a, b) => a - b);
-  return { ...state, cursor: option, selected: replaceAt(state.selected, state.index, next) };
-};
-
-const startEditing = (question: UserQuestion, state: QuestionFlowState): QuestionFlowOutcome => ({
-  kind: "continue",
-  state: {
-    ...state,
-    cursor: customRowIndex(question),
-    editing: true,
-    draft: state.custom[state.index] ?? "",
-  },
-});
-
-const pick = (
-  request: QuestionRequest,
-  state: QuestionFlowState,
-  option: number,
-): QuestionFlowOutcome =>
-  currentQuestion(request, state).multiSelect
-    ? { kind: "continue", state: toggle(state, option) }
-    : choose(request, state, option);
-
-const editKey = (
-  request: QuestionRequest,
-  state: QuestionFlowState,
-  chord: string,
-  text: string | undefined,
-): QuestionFlowOutcome => {
-  const question = currentQuestion(request, state);
-  if (chord === "enter") {
-    const value = state.draft.trim();
-    const custom = replaceAt(state.custom, state.index, value);
-    if (value === "") {
-      return { kind: "continue", state: { ...state, custom, editing: false, draft: "" } };
-    }
-    const selected = question.multiSelect
-      ? state.selected
-      : replaceAt(state.selected, state.index, []);
-    return advance(request, { ...state, custom, selected, editing: false, draft: "" });
-  }
-  if (chord === "escape") {
-    return { kind: "continue", state: { ...state, editing: false, draft: "" } };
-  }
-  if (chord === "backspace") {
-    return { kind: "continue", state: { ...state, draft: [...state.draft].slice(0, -1).join("") } };
-  }
-  if (chord === "ctrl+u") return { kind: "continue", state: { ...state, draft: "" } };
-  if (isPrintableInput(chord, text)) {
-    return { kind: "continue", state: { ...state, draft: `${state.draft}${text.replace(/[\r\n\t]+/g, " ")}` } };
-  }
-  return { kind: "continue", state };
-};
-
-export function questionFlowPaste(
-  request: QuestionRequest,
-  state: QuestionFlowState,
-  text: string,
-): QuestionFlowState {
-  const clean = text.replace(/[\r\n\t]+/g, " ");
-  if (!isPrintableInput("", clean)) return state;
-  const base = state.editing ? state.draft : (state.custom[state.index] ?? "");
-  return {
-    ...state,
-    cursor: customRowIndex(currentQuestion(request, state)),
-    editing: true,
-    draft: `${base}${clean}`,
-  };
+function startEditing(question: UserQuestion, state: QuestionFlowState, cursor: number): QuestionFlowState {
+  const draft = cursor === customRowIndex(question) ? state.custom[state.index]! : state.inputs[state.index]![cursor]!;
+  return { ...state, cursor, editing: true, draft };
 }
 
-export function questionFlowKey(
-  request: QuestionRequest,
-  state: QuestionFlowState,
-  chord: string,
-  text?: string,
-): QuestionFlowOutcome | undefined {
-  if (state.editing) return editKey(request, state, chord, text);
-  const question = currentQuestion(request, state);
-  const rows = question.options.length + 1;
-  const onCustom = state.cursor === customRowIndex(question);
-
-  if (chord === "escape") return { kind: "cancel" };
-  if (chord === "up" || chord === "down") {
-    const cursor = (state.cursor + (chord === "up" ? -1 : 1) + rows) % rows;
-    return { kind: "continue", state: { ...state, cursor } };
+function choose(request: QuestionRequest, state: QuestionFlowState, option: number): QuestionFlowOutcome {
+  const current = state.selected[state.index]!;
+  if (currentQuestion(request, state).multiSelect) {
+    const chosen = current.includes(option) ? current.filter((entry) => entry !== option) : [...current, option].sort((a, b) => a - b);
+    return stay({ ...state, cursor: option, selected: replaceAt(state.selected, state.index, chosen) });
   }
+  return advance(request, {
+    ...state, selected: replaceAt(state.selected, state.index, [option]), custom: replaceAt(state.custom, state.index, ""),
+  });
+}
+
+export function questionFlowPick(request: QuestionRequest, state: QuestionFlowState, option: number): QuestionFlowOutcome {
+  const question = currentQuestion(request, state);
+  const deselecting = question.multiSelect && state.selected[state.index]!.includes(option);
+  if (option === customRowIndex(question) || (question.options[option]!.requiresInput && !deselecting)) {
+    return stay(startEditing(question, state, option));
+  }
+  return choose(request, state, option);
+}
+
+function saveDraft(request: QuestionRequest, state: QuestionFlowState): QuestionFlowOutcome {
+  const question = currentQuestion(request, state);
+  const closed = { ...state, editing: false, draft: "" };
+  const value = state.draft.trim();
+  if (state.cursor !== customRowIndex(question)) {
+    if (!value) return stay(state);
+    const values = replaceAt(state.inputs[state.index]!, state.cursor, state.draft);
+    const saved = { ...closed, inputs: replaceAt(state.inputs, state.index, values) };
+    if (question.multiSelect && state.selected[state.index]!.includes(state.cursor)) return stay(saved);
+    return choose(request, saved, state.cursor);
+  }
+  const custom = replaceAt(state.custom, state.index, value);
+  if (!value) return stay({ ...closed, custom });
+  const selected = question.multiSelect ? state.selected : replaceAt(state.selected, state.index, []);
+  return advance(request, { ...closed, selected, custom });
+}
+
+function editKey(request: QuestionRequest, state: QuestionFlowState, chord: string, text?: string): QuestionFlowOutcome {
+  if (chord === "enter") return saveDraft(request, state);
+  if (chord === "escape") return stay({ ...state, editing: false, draft: "" });
+  if (chord === "backspace") return stay({ ...state, draft: [...state.draft].slice(0, -1).join("") });
+  if (chord === "ctrl+u") return stay({ ...state, draft: "" });
+  return isPrintableInput(chord, text) ? stay({ ...state, draft: state.draft + text }) : stay(state);
+}
+
+export function questionFlowPaste(request: QuestionRequest, state: QuestionFlowState, text: string): QuestionFlowState {
+  const question = currentQuestion(request, state);
+  const clean = sanitizeDisplayText(text.replace(/\r\n?/g, "\n"));
+  if (!clean) return state;
+  const cursor = question.options[state.cursor]?.requiresInput ? state.cursor : customRowIndex(question);
+  const editor = state.editing ? state : startEditing(question, state, cursor);
+  const value = editor.cursor === customRowIndex(question) ? clean.replace(/[\n\t]+/g, " ") : clean;
+  return { ...editor, draft: editor.draft + value };
+}
+
+function listAction(request: QuestionRequest, state: QuestionFlowState, chord: string): QuestionFlowOutcome | undefined {
+  const question = currentQuestion(request, state);
+  const custom = customRowIndex(question);
   if (/^[1-9]$/.test(chord)) {
     const option = Number(chord) - 1;
-    if (option < question.options.length) return pick(request, state, option);
-    if (option === customRowIndex(question)) return startEditing(question, state);
-    return { kind: "continue", state };
+    return option <= custom ? questionFlowPick(request, state, option) : stay(state);
   }
-  if (chord === "space") {
-    return onCustom ? startEditing(question, state) : pick(request, state, state.cursor);
+  if (chord === "space") return questionFlowPick(request, state, state.cursor);
+  if (chord !== "enter") return undefined;
+  if (!question.multiSelect || state.cursor === custom) return questionFlowPick(request, state, state.cursor);
+  if (isQuestionAnswered(state, state.index)) return advance(request, state);
+  if (question.options[state.cursor]!.requiresInput) return stay(startEditing(question, state, state.cursor));
+  return advance(request, { ...state, selected: replaceAt(state.selected, state.index, [state.cursor]) });
+}
+
+export function questionFlowKey(request: QuestionRequest, state: QuestionFlowState, chord: string, text?: string): QuestionFlowOutcome | undefined {
+  if (state.editing) return editKey(request, state, chord, text);
+  if (chord === "escape") return { kind: "cancel" };
+  if (chord === "up" || chord === "down") {
+    const rows = currentQuestion(request, state).options.length + 1;
+    const cursor = (state.cursor + (chord === "up" ? -1 : 1) + rows) % rows;
+    return stay({ ...state, cursor });
   }
-  if (chord === "enter") {
-    if (onCustom) return startEditing(question, state);
-    if (!question.multiSelect) return choose(request, state, state.cursor);
-    const current = isQuestionAnswered(state, state.index) ? state : toggle(state, state.cursor);
-    return advance(request, current);
-  }
-  if (chord === "left" || chord === "shift+tab") {
-    return state.index > 0 ? moveTo(request, state, state.index - 1) : { kind: "continue", state };
-  }
-  if (chord === "right" || chord === "tab") {
-    return isQuestionAnswered(state, state.index) ? advance(request, state) : { kind: "continue", state };
-  }
-  return undefined;
+  if (chord === "left" || chord === "shift+tab") return state.index > 0 ? moveTo(request, state, state.index - 1) : stay(state);
+  if (chord === "right" || chord === "tab") return isQuestionAnswered(state, state.index) ? advance(request, state) : stay(state);
+  return listAction(request, state, chord);
 }

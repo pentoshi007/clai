@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { declaredAnswer } from "../helpers/declared-answer.js";
 import type { AgentEvent } from "../../src/agent/events.js";
 import { runAgentTurn } from "../../src/agent/runner.js";
 import { createSessionPolicy } from "../../src/agent/session-policy.js";
@@ -144,7 +145,7 @@ describe("mid-turn steering delivery", () => {
       onToken(text);
       return { text, ...ROUTE };
     });
-    stream.mockImplementationOnce(reply("Second summary."));
+    stream.mockImplementationOnce((request, onToken) => declaredAnswer(request, "Second summary.", onToken));
 
     const result = await run({ inbox });
 
@@ -201,9 +202,7 @@ describe("mid-turn steering delivery", () => {
     });
     stream.mockImplementationOnce(async (request, onToken) => {
       observed.push([...request.messages]);
-      const text = "Read the file and continued.";
-      onToken(text);
-      return { text, provider: ROUTE.provider, model: ROUTE.model };
+      return declaredAnswer(request, "Read the file and continued.", onToken);
     });
     runTool.mockResolvedValue({ ok: true, output: "file body" });
 
@@ -241,7 +240,7 @@ describe("mid-turn steering delivery", () => {
       onToken("Answered both.");
       return { text: "Answered both.", ...ROUTE };
     });
-    stream.mockImplementationOnce(reply("Answered the late steer too."));
+    stream.mockImplementationOnce((request, onToken) => declaredAnswer(request, "Answered the late steer too.", onToken));
     runTool.mockResolvedValue({ ok: true, output: "file body" });
 
     await run({
@@ -249,7 +248,7 @@ describe("mid-turn steering delivery", () => {
       maxSteps: 6,
       onEvent: (event) => {
         if (event.type !== "tool-result") return;
-        if (inbox.waiting.length) return;
+        if (inbox.waiting.length || inbox.settled.length) return;
         inbox.add("first steer");
         inbox.add("second steer");
       },
@@ -349,9 +348,8 @@ describe("mid-turn steering delivery", () => {
     stream.mockImplementation(async (request, onToken) => {
       observed.push(request.messages.map((message) => message.content));
       const text = `answer ${observed.length}`;
-      onToken(text);
       if (observed.length === 1) inbox.add("steer after the first stream");
-      return { text, ...ROUTE };
+      return declaredAnswer(request, text, onToken);
     });
 
     await run({ inbox });

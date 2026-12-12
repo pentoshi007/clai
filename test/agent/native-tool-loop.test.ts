@@ -86,6 +86,38 @@ describe("native tool loop integration", () => {
     await rm(cwd, { recursive: true, force: true });
   });
 
+  it("appends follow-up question answers without changing any previously sent prefix", async () => {
+    const sent: CompletionRequest["messages"][] = [];
+    const schemas: string[] = [];
+    const route = { provider: "subq", model: "subq-savant-1.4" } as const;
+    streamMock.mockImplementation(async (request: CompletionRequest) => {
+      const index = sent.length;
+      sent.push(structuredClone(request.messages));
+      schemas.push(JSON.stringify(request.tools));
+      if (index === 2) return { ...route, text: "Both choices recorded.", toolCalls: [turnEnd("finish", "answered")] };
+      const label = `Supply value ${index}`;
+      return { ...route, text: "", toolCalls: [{ id: `ask-${index}`, name: "user.ask", args: { questions: [{
+        question: `Choose source ${index}`, options: [{ label, requiresInput: true }, { label: "Default" }],
+      }] } }] };
+    });
+    const { runAgentLoop } = await import("../../src/agent/runner.js");
+    const answer = await runAgentLoop("Help me choose values for my project.", { ...route, maxSteps: 4,
+      askUser: async ({ questions }) => {
+        const option = questions[0]!.options[0]!;
+        expect(option.requiresInput).toBe(true);
+        return [{ selected: [option.label], inputs: [{ label: option.label, value: "007" }] }];
+      },
+    });
+    expect(answer).toBe("Both choices recorded.");
+    expect(sent).toHaveLength(3);
+    expect(new Set(schemas).size).toBe(1);
+    for (const index of [1, 2]) {
+      const previous = sent[index - 1]!;
+      expect(sent[index]!.slice(0, previous.length)).toEqual(previous);
+      expect(sent[index]!.slice(previous.length)).toContainEqual(expect.objectContaining({ role: "tool", content: expect.stringContaining(`Supply value ${index - 1}: "007"`) }));
+    }
+  });
+
   it("refreshes a completed plan in one native tool round", async () => {
     const plan = createPlan({ sessionId: "native-plan-follow-up", goal: "Polish editor layout", detail: "Keep keyboard behavior stable", taskTitles: ["Fix editor spacing"] });
     plan.tasks[0]!.state = "done";
@@ -772,6 +804,10 @@ describe("native tool loop integration", () => {
       narration: "Let me check the remaining files.", finalText: "All files listed.",
     },
     {
+      provider: "subq", model: "subq-savant-1.4", prompt: "list the files in this directory",
+      narration: "I'll check the folder now.", finalText: "Directory listing verified.",
+    },
+    {
       provider: "free", model: "free-1/subq-savant-1.4-free", prompt: "when is ccrum clerk exam",
       narration: "The official site is a client-rendered app, so the date isn't in the HTML. Let me search for the current notification.",
       finalText: "The fixture notice does not list an exam date.",
@@ -863,6 +899,8 @@ describe("native tool loop integration", () => {
   it.each([
     ["meta", "muse-spark-1.2"],
     ["free", "subq-savant-1.4-free"],
+    ["subq", "subq-savant-1.4"],
+    ["openai", "gpt-5"],
   ] as const)("ends a %s / %s answer that declares answered in one request", async (provider, model) => {
     streamMock.mockImplementation(
       async (request: CompletionRequest, onToken: (token: string) => void) => {
@@ -885,37 +923,21 @@ describe("native tool loop integration", () => {
     expect(answer).toBe("Alpha is the first letter.");
   });
 
-  it.each(["native", "text"] as const)(
-    "ends a %s plain-text answer on routes without turn.end in one request without mentioning it",
-    async (toolCalling) => {
-      const requests: CompletionRequest[] = [];
-      streamMock.mockImplementation(
-        async (request: CompletionRequest, onToken: (token: string) => void) => {
-          requests.push(request);
-          onToken("Gamma is the third letter.");
-          return {
-            text: "Gamma is the third letter.",
-            provider: "gemini",
-            model: "gemini-test",
-            finishReason: "stop",
-          };
-        },
-      );
-
-      const { runAgentLoop } = await import("../../src/agent/runner.js");
-      const answer = await runAgentLoop("what is gamma?", {
-        provider: "gemini",
-        model: "gemini-test",
-        maxSteps: 3,
-        toolCalling,
-      });
-
-      expect(answer).toBe("Gamma is the third letter.");
-      expect(requests).toHaveLength(1);
-      expect(requests[0]!.tools?.map((tool) => tool.name) ?? []).not.toContain("turn.end");
-      expect(JSON.stringify(requests[0]!.messages)).not.toMatch(/turn[ .]end/i);
-    },
-  );
+  it.each(["native", "text"] as const)("finishes an undeclared %s answer without a confirmation request", async (toolCalling) => {
+    const requests: CompletionRequest[] = [];
+    const provider = "gemini";
+    const model = "gemini-test";
+    const original = "Gamma is the third letter.";
+    streamMock.mockImplementation(async (request: CompletionRequest, onToken: (text: string) => void) => {
+      requests.push(request);
+      onToken(original);
+      return { text: original, provider, model, finishReason: "stop" };
+    });
+    const { runAgentLoop } = await import("../../src/agent/runner.js");
+    expect(await runAgentLoop("what is gamma?", { provider, model, maxSteps: 3, toolCalling })).toBe(original);
+    expect(requests).toHaveLength(1);
+    expect(turnEndCheckCount(requests[0]!)).toBe(0);
+  });
 
   it("ends a text-protocol answer written after its turn.end block with exactly one request", async () => {
     const events: Array<{ type: string; text?: string }> = [];
@@ -1046,7 +1068,7 @@ describe("native tool loop integration", () => {
     expect(answer).toBe("All done, for real.");
   });
 
-  it("starts every turn undeclared so a later plain-text reply is still checked", async () => {
+  it("finishes consecutive declared and plain answers without a confirmation round", async () => {
     let turn = 0;
     streamMock.mockImplementation(
       async (_request: CompletionRequest, onToken: (token: string) => void) => {
@@ -1075,19 +1097,18 @@ describe("native tool loop integration", () => {
     expect(streamMock).toHaveBeenCalledTimes(1);
 
     const second = await runAgentLoop("second question", options);
-    expect(streamMock).toHaveBeenCalledTimes(3);
-    const checkRequest = streamMock.mock.calls[2]![0] as CompletionRequest;
-    expect(turnEndCheckCount(checkRequest)).toBe(1);
-    expect(second).toBe("reply 3");
+    expect(streamMock).toHaveBeenCalledTimes(2);
+    expect(turnEndCheckCount(streamMock.mock.calls[1]![0])).toBe(0);
+    expect(second).toBe("reply 2");
   });
 
-  it("keeps the Meta turn end check an append-only extension of the answered request", async () => {
+  it("keeps a Meta unfinished-work reminder an append-only extension of the request", async () => {
     const sent: Array<{ readonly tools: string; readonly messages: CompletionRequest["messages"] }> = [];
     streamMock.mockImplementation(
       async (request: CompletionRequest, onToken: (token: string) => void) => {
         sent.push({ tools: JSON.stringify(request.tools), messages: structuredClone(request.messages) });
         const first = sent.length === 1;
-        const text = first ? "Delta is the fourth letter." : "";
+        const text = first ? "I'll read the directory now." : "I need the directory path.";
         onToken(text);
         return {
           text,
@@ -1095,19 +1116,19 @@ describe("native tool loop integration", () => {
           model: "muse-spark-1.2",
           ...(first
             ? { finishReason: "stop" }
-            : { toolCalls: [turnEnd("call_end", "answered")], finishReason: "tool_calls" }),
+            : { toolCalls: [turnEnd("call_end", "needs_user_input")], finishReason: "tool_calls" }),
         };
       },
     );
 
     const { runAgentLoop } = await import("../../src/agent/runner.js");
-    const answer = await runAgentLoop("what is delta?", {
+    const answer = await runAgentLoop("List the files in the directory.", {
       provider: "meta",
       model: "muse-spark-1.2",
       maxSteps: 3,
     });
 
-    expect(answer).toBe("Delta is the fourth letter.");
+    expect(answer).toBe("I need the directory path.");
     expect(sent).toHaveLength(2);
     const [answered, check] = sent as [typeof sent[number], typeof sent[number]];
     expect(check.tools).toBe(answered.tools);

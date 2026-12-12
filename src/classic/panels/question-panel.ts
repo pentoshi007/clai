@@ -1,15 +1,9 @@
-import type { QuestionRequest, UserQuestion } from "../../app/ports/question-port.js";
-import {
-  currentQuestion,
-  customRowIndex,
-  questionFlowKey,
-  type QuestionFlowState,
-} from "../../ui-core/question/question-flow.js";
-import { questionOptionLines, type QuestionOptionLine } from "../../ui-core/question/option-layout.js";
+import type { QuestionRequest } from "../../app/ports/question-port.js";
+import { currentQuestion, questionFlowKey, type QuestionFlowState } from "../../ui-core/question/question-flow.js";
+import { questionRows, type QuestionRow } from "../../ui-core/question/question-rows.js";
 import { sealStyle } from "../render/ansi-text.js";
 import { ASCII_GLYPHS, type Glyphs } from "../render/glyphs.js";
-import type { InkTheme, ThemeToken } from "../render/ink-theme.js";
-import { layoutWidth } from "../render/measure.js";
+import type { InkTheme } from "../render/ink-theme.js";
 import { wrapWithPrefixes } from "../render/wrap.js";
 import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-frame.js";
 import { handled, unhandled, type PanelKeyResult } from "./panel-effect.js";
@@ -33,78 +27,33 @@ export function questionKey(input: QuestionKeyInput): PanelKeyResult<QuestionPan
   });
 }
 
-export interface QuestionViewInput {
-  readonly ink: InkTheme;
+export interface QuestionRowsInput {
   readonly columns: number;
-  readonly rows: number;
   readonly request: QuestionRequest;
   readonly state: QuestionPanelState;
 }
 
-function visibleTail(text: string, width: number): string {
-  const chars = [...text];
-  while (chars.length > 0 && layoutWidth(chars.join("")) > width) chars.shift();
-  return chars.join("");
+export interface QuestionViewInput extends QuestionRowsInput {
+  readonly ink: InkTheme;
+  readonly rows: number;
 }
 
-interface OptionBlock {
-  readonly lines: readonly QuestionOptionLine[];
-  readonly active: boolean;
-  readonly labelToken: ThemeToken;
+function layout(input: QuestionRowsInput, glyphs: Glyphs) {
+  const question = currentQuestion(input.request, input.state);
+  const width = panelBodyWidth(input.columns);
+  const prompt = input.state.editing ? [] : [...wrapWithPrefixes(question.question, { width }), ""];
+  const rows = questionRows(question, input.state, Math.max(1, width - 2), glyphs);
+  return { width, prompt, rows };
 }
 
-const MARKER_WIDTH = 2;
-
-function optionBlocks(glyphs: Glyphs, request: QuestionRequest, state: QuestionPanelState, columns: number): OptionBlock[] {
-  const question = currentQuestion(request, state);
-  const width = Math.max(1, panelBodyWidth(columns) - MARKER_WIDTH);
-  const chosen = state.selected[state.index] ?? [];
-  const options = question.options.map((option, index) => {
-    const box = question.multiSelect ? (chosen.includes(index) ? "[x] " : "[ ] ") : "";
-    const tick = !question.multiSelect && chosen.includes(index) ? ` ${glyphs.taskDone}` : "";
-    return {
-      lines: questionOptionLines({ prefix: `${index + 1}. ${box}`, label: `${option.label}${tick}`, description: option.description, width }),
-      active: !state.editing && state.cursor === index,
-      labelToken: "foreground" as const,
-    };
-  });
-  const customIndex = customRowIndex(question);
-  const saved = state.custom[state.index] ?? "";
-  const prefix = `${customIndex + 1}. `;
-  const customLabel = state.editing
-    ? `${visibleTail(state.draft, Math.max(1, width - layoutWidth(prefix) - 1))}${glyphs.caret}`
-    : saved || `Type your own answer${glyphs.ellipsis}`;
-  return [
-    ...options,
-    {
-      lines: questionOptionLines({ prefix, label: customLabel, width }),
-      active: state.cursor === customIndex,
-      labelToken: state.editing || saved ? "foreground" : "muted",
-    },
-  ];
-}
-
-function blockRows(ink: InkTheme, block: OptionBlock, width: number): string[] {
-  return block.lines.map((line, index) => {
-    const marker = block.active && index === 0 ? `${ink.glyphs.promptMark} ` : "  ";
-    if (block.active) return ink.selectedRow(`${marker}${line.label}${line.description}`, width);
+function blockRows(ink: InkTheme, row: QuestionRow, active: boolean, width: number): string[] {
+  return row.lines.map((line, index) => {
+    const marker = active && index === 0 ? `${ink.glyphs.promptMark} ` : "  ";
+    if (active) return ink.selectedRow(`${marker}${line.label}${line.description}`, width);
     return sealStyle(
-      `${ink.style(marker, { fg: "inputBorder" })}${ink.style(line.label, { fg: block.labelToken })}${ink.fg("muted", line.description)}`,
+      `${ink.style(marker, { fg: "inputBorder" })}${ink.style(line.label, { fg: row.muted ? "muted" : "foreground" })}${ink.fg("muted", line.description)}`,
     );
   });
-}
-
-function promptLines(question: UserQuestion, width: number): string[] {
-  return wrapWithPrefixes(question.question, { width });
-}
-
-function questionBody(input: QuestionViewInput): string[] {
-  const { ink, state } = input;
-  const question = currentQuestion(input.request, state);
-  const width = panelBodyWidth(input.columns);
-  const prompt = promptLines(question, width).map((line) => ink.style(line, { bold: true }));
-  const options = optionBlocks(ink.glyphs, input.request, state, input.columns).flatMap((block) => blockRows(ink, block, width));
-  return [...prompt, "", ...options];
 }
 
 function questionHints(input: QuestionViewInput): string[] {
@@ -122,31 +71,21 @@ function questionHints(input: QuestionViewInput): string[] {
   ];
 }
 
-export interface QuestionRowsInput {
-  readonly columns: number;
-  readonly request: QuestionRequest;
-  readonly state: QuestionPanelState;
-}
-
 export function questionRowsWanted(input: QuestionRowsInput): number {
-  const question = currentQuestion(input.request, input.state);
-  const prompt = promptLines(question, panelBodyWidth(input.columns)).length;
-  const options = optionBlocks(ASCII_GLYPHS, input.request, input.state, input.columns).reduce((total, block) => total + block.lines.length, 0);
-  return prompt + 1 + options + 2;
+  const { prompt, rows } = layout(input, ASCII_GLYPHS);
+  return prompt.length + rows.reduce((total, row) => total + row.lines.length, 0) + 2;
 }
 
 export function questionView(input: QuestionViewInput): PanelFrameInput {
   const { ink, request, state } = input;
   const question = currentQuestion(request, state);
-  const height = panelBodyHeight(input.rows);
+  const { width, prompt, rows } = layout(input, ink.glyphs);
+  const body = [...prompt.map((line) => ink.style(line, { bold: true })),
+    ...rows.flatMap((row) => blockRows(ink, row, row.index === state.cursor, width))];
   return {
-    ink,
-    columns: input.columns,
-    rows: input.rows,
+    ink, columns: input.columns, rows: input.rows,
     title: `? ${question.header ?? "Question"}`,
     counter: request.questions.length > 1 ? `${state.index + 1}/${request.questions.length}` : undefined,
-    borderColor: "accent",
-    hints: questionHints(input),
-    body: questionBody(input).slice(0, Math.max(0, height)),
+    borderColor: "accent", hints: questionHints(input), body: body.slice(0, panelBodyHeight(input.rows)),
   };
 }

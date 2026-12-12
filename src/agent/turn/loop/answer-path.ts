@@ -12,7 +12,6 @@ import {
 } from "../turn-completion.js";
 import type { TurnOutcome } from "../../turn-outcome.js";
 import type { TurnLoopDeps } from "./deps.js";
-import { routeDeclaresTurnEnd } from "../../../tools/turn-end.js";
 
 export type AnswerPathResult =
   | { readonly kind: "continue" }
@@ -78,7 +77,7 @@ export const resolveAnswerPath = async (
     informationalQuery: deps.informationalQuery,
     idleOrSocialPrompt: deps.idleOrSocialPrompt,
     buildLikeTurn: deps.buildLikeTurn,
-    pentestLikeTurn: deps.pentestLikeTurn,
+    outcomeState: deps.outcomeState,
   });
   const cleaned = assessment.cleaned;
   const displayCleaned = assessment.displayCleaned;
@@ -91,8 +90,8 @@ export const resolveAnswerPath = async (
       toolsAttached,
       canDeclareTurnEnd:
         input.roundsRemain &&
-        (toolsAttached || !deps.nativeToolsActive()) &&
-        routeDeclaresTurnEnd(deps.loop.provider, deps.loop.model),
+        (toolsAttached || !deps.nativeToolsActive()),
+      operatorResume: deps.pentestLike || deps.pentestSession || livePlanAtCompletion?.kind === "pentest",
       notify: deps.writeNotice,
       commitAssistantRetry,
       recoveryUserMessage: deps.recoveryUserMessage,
@@ -132,7 +131,7 @@ export const resolveAnswerPath = async (
   if (modelOnly.kind === "stop") {
     deps.outcomeState.outcome.status = "partial";
     await saveOutcomeState(deps.outcomeState);
-    deps.moveTurn("partial", "repeated model-only responses");
+    deps.moveTurn("partial", modelOnly.reason);
     return finished(deps.finishTurn(
       modelOnly.answer,
       deps.counters.productiveSteps,

@@ -11,6 +11,7 @@ export interface ModelOnlyRoundPorts {
   readonly model: string;
   readonly toolsAttached: boolean;
   readonly canDeclareTurnEnd: boolean;
+  readonly operatorResume: boolean;
   readonly notify: (level: "info" | "warn", message: string) => void;
   readonly commitAssistantRetry: (text: string) => void;
   readonly recoveryUserMessage: (content: string) => ChatMessage;
@@ -107,11 +108,15 @@ export const handleModelOnlyRound = (
     return { kind: "continue-round" };
   }
 
-  if (ports.canDeclareTurnEnd && !ports.awaitingResponderWake()) {
+  if (!ports.canDeclareTurnEnd || ports.awaitingResponderWake()) return { kind: "proceed" };
+  if (ports.operatorResume) {
     ports.commitAssistantRetry(input.assistantVisible);
-    ports.messages.push(ports.recoveryUserMessage(TURN_END_CHECK_MESSAGE));
-    return { kind: "turn-end-check" };
+    const reason = "The model stopped without turn.end during security testing. Resume manually if further work is needed.";
+    ports.notify("info", reason);
+    return { kind: "stop", answer: input.assistantVisible, reason, remainingCriteria: ["Review the last response before continuing."] };
   }
-
-  return { kind: "proceed" };
+  if (!input.wantsAction) return { kind: "proceed" };
+  ports.commitAssistantRetry(input.assistantVisible);
+  ports.messages.push(ports.recoveryUserMessage(TURN_END_CHECK_MESSAGE));
+  return { kind: "turn-end-check" };
 };

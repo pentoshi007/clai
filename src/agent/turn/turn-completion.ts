@@ -44,11 +44,8 @@ export const declaredFinalAnswer = (
 };
 
 export const TURN_END_CHECK_MESSAGE =
-  "TURN END CHECK: Your last response ended without a tool call and without declaring turn.end. " +
-  "Judge only against the latest user message. If work for it remains that you can do now, make the next tool call and do not repeat your previous response. " +
-  "If it is finished, answered, needs the user's input or confirmation, is blocked on something only the user can resolve, or the user told you to stop here, " +
-  "call turn.end with the matching reason and write nothing else. " +
-  "From now on, end each turn in one response: your final message plus the turn.end call, so this check is never needed.";
+  "TURN END CHECK: There are signs of unfinished work for the latest user message. If you can proceed, make the next working tool call now. " +
+  "If you finished, need the user's input or confirmation, are blocked, or the user told you to stop, send the final answer and turn.end together in this response.";
 
 export const TURN_END_FINAL_MESSAGE_REQUEST =
   "You declared turn.end without a message to the user. Write your final message to the user now, without tool calls.";

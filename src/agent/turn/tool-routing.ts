@@ -12,7 +12,6 @@ import {
   renderCompactAgentSystemPrompt,
 } from "../../prompts/index.js";
 import { getReliabilityPolicy } from "../reliability-policy.js";
-import { routeDeclaresTurnEnd, TURN_END_TOOL_NAME } from "../../tools/turn-end.js";
 import { SUBAGENT_TOOL_NAMES } from "../../tools/definitions/subagents.js";
 
 export interface ToolRoutingInput {
@@ -57,7 +56,6 @@ const nameAllowed = (
 ): boolean => {
   if (subagentToolNames.has(name)) return subagents;
   if (name === "image.view") return modelSupportsVision(provider, model);
-  if (name === TURN_END_TOOL_NAME) return routeDeclaresTurnEnd(provider, model);
   return true;
 };
 
@@ -115,7 +113,7 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
       nativeTools: native,
       stableEnvironment: true,
       imageView: modelSupportsVision(provider, model),
-      turnEnd: routeDeclaresTurnEnd(provider, model),
+      turnEnd: true,
       subagents: input.subagents,
       ...(native ? { slimNative: reliability.slimNativePrompt } : {}),
     });

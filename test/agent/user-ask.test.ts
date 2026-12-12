@@ -2,13 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { QuestionAnswer, QuestionRequest } from "../../src/app/ports/question-port.js";
 import { askUserQuestions, type UserQuestionPorts } from "../../src/agent/turn/tool-execution/user-questions.js";
 import { createToolRouting } from "../../src/agent/turn/tool-routing.js";
+import { formatUserAnswers } from "../../src/agent/turn/tool-execution/question-answers.js";
 import {
-  formatUserAnswers,
   parseUserQuestions,
   USER_ASK_SKIPPED,
   USER_ASK_TOOL_NAME,
   USER_ASK_UNAVAILABLE,
-  userAskCallLimit,
 } from "../../src/tools/user-ask.js";
 import type { ToolCall } from "../../src/types.js";
 
@@ -23,26 +22,9 @@ const question = {
 
 const call = (args: ToolCall["args"]): ToolCall => ({ name: USER_ASK_TOOL_NAME, args });
 
-const ports = (
-  ask: UserQuestionPorts["ask"],
-  overrides: Partial<UserQuestionPorts> = {},
-): UserQuestionPorts & { readonly calls: () => number; readonly releases: () => number } => {
-  let used = 0;
+const ports = (ask: UserQuestionPorts["ask"]) => {
   let releases = 0;
-  return {
-    ask,
-    acquirePrompt: async () => () => {
-      releases += 1;
-    },
-    limit: 2,
-    used: () => used,
-    setUsed: (count) => {
-      used = count;
-    },
-    calls: () => used,
-    releases: () => releases,
-    ...overrides,
-  };
+  return { ask, acquirePrompt: async () => () => { releases += 1; }, releases: () => releases };
 };
 
 describe("user.ask parsing", () => {
@@ -68,10 +50,10 @@ describe("user.ask parsing", () => {
     expect(parseUserQuestions(args)).toContain(message);
   });
 
-  it("formats selected options and typed answers in question order", () => {
+  it("formats selected options and typed answers in question order", async () => {
     const request = parseUserQuestions({ questions: [question, { ...question, question: "Anything else?" }] }) as QuestionRequest;
     const answers: QuestionAnswer[] = [{ selected: ["Redis"] }, { selected: [], custom: "Keep a TTL of one day" }];
-    expect(formatUserAnswers(request, answers)).toBe([
+    expect(await formatUserAnswers(request, answers)).toBe([
       "The user answered:",
       "1. Which database should store sessions?",
       "   → Redis",
@@ -109,23 +91,24 @@ describe("user.ask execution", () => {
     expect(asked).toBe(false);
   });
 
-  it("stops asking once the per-turn limit is used", async () => {
-    const port = ports(async () => [{ selected: ["Redis"] }], { limit: 1 });
-    expect((await askUserQuestions(port, call({ questions: [question] }))).ok).toBe(true);
-    const second = await askUserQuestions(port, call({ questions: [question] }));
-    expect(second.ok).toBe(false);
-    expect(second.output).toContain("already used its user.ask call");
+  it("permits follow-up questions after a skip and after multiple answers", async () => {
+    const port = ports(async ({ questions }) => questions[0]?.question === "Skip?" ? undefined : [{ selected: ["Redis"] }]);
+    const skipped = await askUserQuestions(port, call({ questions: [{ ...question, question: "Skip?" }] }));
+    expect(skipped).toEqual({ ok: true, output: USER_ASK_SKIPPED });
+    for (const prompt of ["Store?", "Cache?", "Archive?"]) {
+      const result = await askUserQuestions(port, call({ questions: [{ ...question, question: prompt }] }));
+      expect(result.ok).toBe(true);
+      expect(result.output).toContain(prompt);
+    }
+    expect(port.releases()).toBe(4);
   });
 
-  it("spends the remaining budget when the user skips", async () => {
-    const port = ports(async () => undefined);
-    expect(await askUserQuestions(port, call({ questions: [question] }))).toEqual({ ok: true, output: USER_ASK_SKIPPED });
-    expect(port.calls()).toBe(2);
-  });
-
-  it("allows two calls in plan mode and one otherwise", () => {
-    expect(userAskCallLimit(true)).toBe(2);
-    expect(userAskCallLimit(false)).toBe(1);
+  it("releases the lock on failure without disclosing exception details", async () => {
+    const port = ports(async () => { throw new Error("private test fixture"); });
+    const result = await askUserQuestions(port, call({ questions: [question] }));
+    expect(result.ok).toBe(false);
+    expect(result.output).not.toContain("private test fixture");
+    expect(port.releases()).toBe(1);
   });
 
   it("is routed as a stable tool for every mode", () => {

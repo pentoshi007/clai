@@ -1,6 +1,7 @@
 export interface QuestionOption {
   readonly label: string;
   readonly description?: string | undefined;
+  readonly requiresInput?: boolean | "secret";
 }
 
 export interface UserQuestion {
@@ -12,6 +13,7 @@ export interface UserQuestion {
 
 export interface QuestionAnswer {
   readonly selected: readonly string[];
+  readonly inputs?: readonly { readonly label: string; readonly value: string }[];
   readonly custom?: string | undefined;
 }
 

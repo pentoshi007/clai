@@ -79,6 +79,18 @@ try {
   assert.ok(flattened.includes(longDescription), wrapped);
   await settle(() => setup.mockInput.pressKey("1"));
   assert.deepEqual(await long, [{ selected: [longLabel] }]);
+  for (const mode of [true, "secret"] as const) {
+    const request: QuestionRequest = { questions: [{ question: "Source?", multiSelect: false,
+      options: [{ label: "Enter value", requiresInput: mode }, { label: "Default" }] }] };
+    await settle(() => { answers = services.ports.askUser!(request); });
+    const editor = await settle(() => setup.mockInput.pressKey("1"));
+    assert.match(editor, /Enter value/);
+    assert.ok(editor.includes(mode === "secret" ? "Save to /creds" : "Type or paste"));
+    const pasted = await settle(() => setup.mockInput.pasteBracketedText("fixture123"));
+    assert.equal(pasted.includes("fixture123"), mode !== "secret");
+    await settle(() => setup.mockInput.pressEnter());
+    assert.deepEqual(await answers, [{ selected: ["Enter value"], inputs: [{ label: "Enter value", value: "fixture123" }] }]);
+  }
   console.log("Native question modal passed");
 } finally {
   setup.renderer.destroy();

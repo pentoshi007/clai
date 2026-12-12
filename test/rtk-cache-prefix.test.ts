@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { declaredAnswer } from "./helpers/declared-answer.js";
 import { runAgentLoop } from "../src/agent/runner.js";
 import { REQUEST_CONTEXT_PREFIX } from "../src/llm/system-messages.js";
 import {
@@ -124,8 +125,7 @@ describe.skipIf(process.platform === "win32")("rtk keeps the provider cache pref
             finishReason: "tool_calls",
           };
         }
-        onToken("done");
-        return { text: "done", provider: PROVIDER, model: MODEL, finishReason: "stop" };
+        return declaredAnswer(request, "done", onToken);
       },
     );
     updateConfig({ rtk: false });

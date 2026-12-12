@@ -45,6 +45,8 @@ export const EVIDENCE_ECONOMY = [
   "Send calls together in one response only when their inputs are known and they can run safely and independently. Widen checks for material edge cases or missing evidence; never skip them to save tokens.",
 ].join(" ");
 
+const finalResponseContract = "When stopping, even for a greeting, send the final message and turn.end in one response. If sending only the call, put the reply in its answer argument. Never wait for a separate declaration round.";
+
 const compactExecutionContract = `# EXECUTION CONTRACT
 
 - Subagents require ORCHESTRATION: ON. Launch 2–3 unrelated complex assignments together; handle single issues yourself. PEER: delegate whole tasks, keep one. TIERED: research, specify fixes, review. Implement children own disjoint scopes. Use subagent.wait when idle, subagent.read view=tools to diagnose, subagent.stop for unneeded work, and subagent.restart for recovery or related follow-ups only. Resolve held changes with subagent.integrate. Verify reports.
@@ -56,7 +58,7 @@ const compactExecutionContract = `# EXECUTION CONTRACT
 - For follow-ups to an approved or completed plan, use one plan.update with a short goal covering old and new scope and tasks containing only the new work. If title/detail still fit, use one task.add with a tasks array instead. Batch all known tasks, not one call per task. Use plan.create only for a new plan or a full draft revision.
 - Debug with reproduction + falsifiable hypothesis; verify original failure and regressions; do not weaken checks. If attempts add no evidence, change approach.
 - Track material security surfaces/trust boundaries as tested, untested or blocked. Distinguish suspicions from reproduced findings; use negative controls. Report evidence, impact, remediation and gaps. No finite assessment proves all vulnerabilities were found.
-- Reconcile all requested scope before stopping. Separate confirmed results, assumptions, failed checks and unfinished work. Budgets/missing access are limits to disclose, not evidence of completion. When nothing you can still do remains for the latest user message (done, answered, need user input, blocked, or told to stop), write your final message and call turn.end {"reason":...} in that same response; a final message without turn.end costs an extra request.
+- Reconcile all requested scope before stopping. Separate confirmed results, assumptions, failed checks and unfinished work. Budgets/missing access are limits to disclose, not evidence of completion. ${finalResponseContract}
 
 ${projectInstructionPolicy}
 `;
@@ -339,17 +341,10 @@ export function applyImageViewAvailability(
 
 const TURN_END_PROMPT_TEXT: ReadonlyArray<readonly [string, string]> = [
   [" Stop in one response: your final message plus a turn.end call.", ""],
-  [
-    " When nothing you can still do remains for the latest user message, call turn.end in the same response as your final message; a final message without turn.end costs an extra request to confirm the turn is over.",
-    "",
-  ],
+  [` ${finalResponseContract}`, ""],
   [
     "- After tools run, read outputs, then next tools, or your final message followed by the turn.end block in the same message.",
     "- After tools run, read outputs, then next tools or final prose.",
-  ],
-  [
-    ' When nothing you can still do remains for the latest user message (done, answered, need user input, blocked, or told to stop), write your final message and call turn.end {"reason":...} in that same response; a final message without turn.end costs an extra request.',
-    "",
   ],
   [
     "After a tool result, next call, or a concise final message followed by the turn.end block in the same message.",
@@ -551,7 +546,7 @@ export function planModeDirective(): string {
     "",
     "Questions for the user (user.ask):",
     "- Ask only for genuine user decisions: product behavior, a scope trade-off, a choice between valid technologies, risk tolerance, or credentials and environment facts you cannot discover. Never ask what the request, the code, the documentation, or a sensible convention already answers.",
-    "- Investigate first so options are grounded in evidence. Put every open decision into one user.ask call of at most three questions, each with two to four concrete, mutually exclusive options and a one-line trade-off. List your recommended option first and end its label with \"(Recommended)\". The user can always type a different answer.",
+    "- Investigate first so options are grounded in evidence. Batch related decisions in user.ask, at most three questions per call, each with two to four concrete, mutually exclusive options and a one-line trade-off. List your recommended option first and end its label with \"(Recommended)\". The user can always type a different answer.",
     "- When nothing material is open, do not ask. If the user skips, proceed with your recommended defaults and list them under ASSUMPTIONS. Record every answer under USER DECISIONS in the detail.",
     "",
     "Durability after approval and compaction:",

@@ -110,6 +110,7 @@ export type OverlayState =
   | { readonly kind: "secret"; readonly request: SecretRequestView; readonly resolve: (value: string | undefined) => void }
   | {
       readonly kind: "question";
+      readonly id: number;
       readonly request: QuestionRequest;
       readonly resolve: (answers: readonly QuestionAnswer[] | undefined) => void;
     }
@@ -146,6 +147,7 @@ const NONE: OverlayState = { kind: "none" };
 
 export class OverlayController {
   private state: OverlayState = NONE;
+  private questionId = 0;
   private suspended: OverlayState | undefined;
   private readonly listeners = new Set<OverlayListener>();
   private closeFocus: (() => void) | undefined;
@@ -298,7 +300,7 @@ export class OverlayController {
 
   openQuestions(request: QuestionRequest): Promise<readonly QuestionAnswer[] | undefined> {
     return new Promise((resolve) => {
-      const opened = this.open({ kind: "question", request, resolve }, "modal");
+      const opened = this.open({ kind: "question", id: ++this.questionId, request, resolve }, "modal");
       if (!opened) resolve(undefined);
     });
   }

@@ -14,6 +14,7 @@ import { accountAssembledRequest } from "../../src/agent/request-accounting.js";
 import type { StreamWithProviderOptions } from "../../src/llm/router.js";
 import { getConfig, updateConfig } from "../../src/store/config.js";
 import type { CompletionRequest, ProviderId } from "../../src/types.js";
+import { declaredAnswer } from "../helpers/declared-answer.js";
 
 const stream = vi.fn();
 const complete = vi.fn();
@@ -116,8 +117,7 @@ describe("production session cache continuity", () => {
           : { files: [{ path: paths[0], pattern: "export" }, { path: paths[1], startLine: 1, endLine: 1 }] };
         return { provider, model, text: "", finishReason: "tool_calls", toolCalls: [{ id: `read-${requests.length}`, name: "fs.read", args }] };
       }
-      onToken(summary);
-      return { provider, model, text: summary, finishReason: "stop" };
+      return declaredAnswer(request, summary, onToken);
     });
     complete.mockImplementation(async (request: CompletionRequest) => {
       requests.push({ ...successfulRequestSnapshot(provider, model, request), purpose: request.purpose });
@@ -168,10 +168,9 @@ describe("production session cache continuity", () => {
       return { provider, model, text: summary, finishReason: "stop" as const };
     };
     stream.mockImplementation(async (request: CompletionRequest, onToken: (text: string) => void, options?: StreamWithProviderOptions) => {
-      const result = capture(request);
+      capture(request);
       options?.onSuccessfulRequest?.(successfulRequestSnapshot(provider, model, request));
-      onToken(summary);
-      return result;
+      return declaredAnswer(request, summary, onToken);
     });
     complete.mockImplementation(async (request: CompletionRequest) => capture(request));
     session = new SessionController({
@@ -243,8 +242,7 @@ describe("production session cache continuity", () => {
     complete.mockResolvedValue(response);
     stream.mockImplementation(async (request: CompletionRequest, onToken: (text: string) => void) => {
       requests.push(request);
-      onToken(summary);
-      return response;
+      return declaredAnswer(request, summary, onToken);
     });
     session = new SessionController({
       agent: createCurrentAgentPort(), mode: "ask", provider, model, emit: () => {}, noHistory: true,

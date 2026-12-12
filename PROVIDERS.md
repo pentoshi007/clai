@@ -138,8 +138,6 @@ Kilo's model catalog supplies context and output limits directly. Zen models are
 
 `free-1/subq-savant-1.4-free` uses [OpenCode's native Responses endpoint](https://github.com/anomalyco/models.dev/pull/15564) to bypass the Chat Completions translator that rejects hosted web search. Session affinity, the stable instructions, and native function schemas are retained across turns. Earlier calls and results are sent as text without changing the saved transcript or disabling native tools for the next response. Other Free 1 routes are unchanged and keep native history unless the gateway rejects its translated tool output with the same validation error.
 
-Savant Free agent turns use the same `turn.end` control as Muse. A text-only reply without a declaration gets one completion check at that step, so the model can make the next tool call instead of stopping at a promise. An answer sent with `turn.end` needs no extra check.
-
 Discovered limits are cached for 30 minutes and retained locally for later sessions. A newly discovered Zen model ID can trigger an earlier metadata refresh; retries for unpublished limits or failed lookups have a one-minute cooldown. For Zen only, a published 200,000-token context is configured as 250,000 tokens in clai; every other published limit is used unchanged. This is a clai policy, not a guarantee that the gateway accepts more than its published limit. When discovery is unavailable, clai keeps previously learned limits; unknown Zen limits use the 250,000-token default, not the upstream model table. Explicit session context overrides remain available. Use `/context` to inspect the selected session's context budget.
 
 Agent turns retry temporary HTTP 429 failures up to four times, with visible waits of 5, 8, 10, and 15 seconds. This includes gateway responses that report an unavailable upstream endpoint. Shorter provider retry hints can shorten a wait. Standalone requests allow three retries by default.
@@ -259,6 +257,8 @@ All five use Chat Completions with streaming, native tools, and `reasoning_conte
 ## Prompt caching
 
 clai keeps leading instructions, tool definitions, and previously submitted conversation content stable as a session grows. MCP discovery, server selection, tool results, and working memory are appended to the conversation. Cache controls do not change the stored transcript or add filler to the prompt. Providers that accept session affinity receive a stable identity; subagents and auxiliary requests use separate identities.
+
+On every provider, the interactive loop offers `turn.end` from the first request, through native tools or the text protocol. The model sends its final answer alongside `turn.end`, or in the call’s `answer` field when it cannot send text alongside a tool call. If it sends a finished answer as plain text, clai accepts it locally: a missing declaration alone never triggers a provider request. A reminder is appended only for evidence of unfinished work, such as a promised tool action; it does not rewrite earlier messages or the tool catalog. Security-testing turns without a declaration return to the operator instead of restarting tools automatically.
 
 ### Cline
 
