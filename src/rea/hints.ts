@@ -123,6 +123,9 @@ export function reaFailureHint(availability: () => ReaAvailability | undefined):
   return (context) => {
     const { tool, output } = context;
     const error = errorOf(output);
+    if (typeof error?.retry_class === "string" && (error.retry_class !== "change_first" || error.code !== "invalid_request")) {
+      return output;
+    }
     if (error?.code === "capability_unavailable" && error.category === "unsupported_provider" && isRecord(error.details)) {
       if (error.retryable === true || (isRecord(error.remediation) && error.remediation.action !== error.message)) return undefined;
       if (tool.toolName !== OPEN_TOOL) return unsupportedOperation(tool.toolName, error.details, availability());

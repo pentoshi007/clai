@@ -51,7 +51,13 @@ function marks(name: string, available: IndexMarks | undefined): string {
 
 type Signature = "options" | "required" | "focused" | "names";
 
-function entry(tool: IndexedTool, signature: Signature, available: IndexMarks | undefined): string {
+interface Entry {
+  readonly name: string;
+  readonly args: string;
+  readonly flags: string;
+}
+
+function entry(tool: IndexedTool, signature: Signature, available: IndexMarks | undefined): Entry {
   const properties = isRecord(tool.inputSchema.properties) ? tool.inputSchema.properties : {};
   const required = Array.isArray(tool.inputSchema.required)
     ? tool.inputSchema.required.filter((name): name is string => typeof name === "string")
@@ -65,7 +71,7 @@ function entry(tool: IndexedTool, signature: Signature, available: IndexMarks | 
   }
   const args = fields.length ? `(${fields.join(",")})` : "";
   const flags = `${tool.destructive ? "!" : ""}${Object.hasOwn(properties, "detail") ? "~" : ""}${marks(tool.toolName, available)}`;
-  return `${tool.toolName}${args}${flags}`;
+  return { name: tool.toolName, args, flags };
 }
 
 function family(name: string): string {
@@ -73,24 +79,28 @@ function family(name: string): string {
   return separator > 0 ? name.slice(0, separator) : "";
 }
 
-function lines(tools: readonly IndexedTool[], signature: Signature, available: IndexMarks | undefined): string[] {
-  const groups = new Map<string, string[]>();
-  for (const tool of [...tools].sort((left, right) => byName(left.toolName, right.toolName))) {
-    const key = family(tool.toolName);
+function lines(entries: readonly Entry[], shared: boolean): string {
+  const groups = new Map<string, Entry[]>();
+  for (const item of entries) {
+    const key = shared ? item.args : family(item.name);
     const bucket = groups.get(key);
-    if (bucket) bucket.push(entry(tool, signature, available));
-    else groups.set(key, [entry(tool, signature, available)]);
+    if (bucket) bucket.push(item);
+    else groups.set(key, [item]);
   }
+  const full = (item: Entry) => item.name + item.args + item.flags;
   const named: Array<[string, string[]]> = [];
   const rest: string[] = [];
   for (const [key, items] of groups) {
-    if (key !== "" && items.length >= MIN_FAMILY_SIZE) named.push([key, items]);
-    else rest.push(...items);
+    if (key && items.length >= (shared ? 2 : MIN_FAMILY_SIZE)) {
+      named.push([key, items.map(shared ? item => item.name + item.flags : full)]);
+    } else {
+      rest.push(...items.map(full));
+    }
   }
   named.sort((left, right) => right[1].length - left[1].length || byName(left[0], right[0]));
   const output = named.map(([key, items]) => `${key}: ${items.join(" ")}`);
   if (rest.length > 0) output.push(`other: ${rest.sort(byName).join(" ")}`);
-  return output;
+  return output.join("\n");
 }
 
 function legend(tools: readonly IndexedTool[], available: IndexMarks | undefined): string {
@@ -109,20 +119,28 @@ export function reaToolIndex(
   limit = REA_INDEX_CHARS,
   available?: IndexMarks,
 ): string {
-  const tools = catalog.filter((tool) => SAFE_IDENTIFIER.test(tool.toolName));
+  const tools = catalog.filter((tool) => SAFE_IDENTIFIER.test(tool.toolName))
+    .sort((left, right) => byName(left.toolName, right.toolName));
   if (tools.length === 0) return "";
   const prefix = `REA TOOLS (${tools.length}; mcp.call name=mcp.clai-rea.<name>): `;
   const flags = `~ accepts detail; ! changes state or the target${legend(tools, available)}`;
   for (const signature of ["options", "required", "focused"] as const) {
     const lookup = signature === "focused" ? "no signature or complex type: read mcp.tools" : "obj/arr/*/enum: read mcp.tools";
     const header = `${prefix}(x)=required, ?x=optional, strings unless typed; ${lookup}; ${flags}`;
-    const body = lines(tools, signature, available).join("\n");
+    const entries = tools.map(tool => entry(tool, signature, available));
+    const body = lines(entries, false);
     if (header.length + body.length + 1 <= limit) return `${header}\n${body}`;
+    if (signature === "required") {
+      const grouped = `${prefix}(fields) required, strings unless typed. A leading (fields) applies to the whole line. Check mcp.tools for options and complex types. ${flags}\n${lines(entries, true)}`;
+      if (grouped.length <= limit) return grouped;
+    }
   }
   const header = `${prefix}names only; read the exact mcp.tools schema before calling; ${flags}`;
-  const names = lines(tools, "names", available).join("\n");
+  const names = lines(tools.map(tool => entry(tool, "names", available)), false);
   if (header.length + names.length + 1 <= limit) return `${header}\n${names}`;
-  const room = Math.max(0, limit - header.length - 64);
-  const cut = names.lastIndexOf(" ", room);
-  return `${header}\n${names.slice(0, cut > 0 ? cut : room)} …more tools: use mcp.tools server="clai-rea" without a query`;
+  const more = '…more tools: use mcp.tools server="clai-rea" without a query';
+  const room = limit - header.length - more.length - 2;
+  if (room <= 0) return more.length <= limit ? more : "";
+  const cut = Math.max(names.lastIndexOf(" ", room), names.lastIndexOf("\n", room));
+  return `${header}\n${cut > 0 ? names.slice(0, cut) + " " : ""}${more}`;
 }

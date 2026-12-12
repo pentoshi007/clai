@@ -79,12 +79,14 @@ describe("REA tool index", () => {
     expect(text.split("\n")).toHaveLength(2);
   });
 
-  it("drops argument signatures before names when the catalog is large", () => {
+  it("shares repeated argument lists before dropping signatures from large catalogs", () => {
     const large = Array.from({ length: 400 }, (_, index) => tool({ name: `scan_target_${String(index).padStart(3, "0")}`, properties: { path: { type: "string" } }, required: ["path"] }));
     const full = reaToolIndex(large, 100_000);
     const trimmed = reaToolIndex(large, 8_000);
     expect(full).toContain("scan_target_000(path)");
-    expect(trimmed).not.toContain("(path)");
+    expect(trimmed).toContain("(path): scan_target_000 scan_target_001");
+    expect(trimmed.match(/\(path\)/g)).toHaveLength(1);
+    expect(reaToolIndex([...large].reverse(), 8_000)).toBe(trimmed);
     expect(trimmed).toContain("scan_target_399");
     expect(full.length).toBeGreaterThan(8_000);
     expect(trimmed.length).toBeLessThanOrEqual(8_000);
@@ -126,6 +128,14 @@ describe("REA tool index", () => {
     expect(reaToolIndex([...catalog].reverse(), undefined, marks)).toBe(text);
   });
 
+  it("keeps even a tiny budget free of partial tool names", () => {
+    for (const budget of [0, 40, 90, 140, 180]) {
+      const text = reaToolIndex(CATALOG, budget);
+      expect(text.length).toBeLessThanOrEqual(budget);
+      expect(text).not.toMatch(/inspect_\w{1,6} …/);
+    }
+  });
+
   it("truncates at a whole name and points at mcp.tools when even the names do not fit", () => {
     const huge = Array.from({ length: 2_000 }, (_, index) => tool({ name: `scan_target_${String(index).padStart(4, "0")}` }));
     const text = reaToolIndex(huge);
@@ -136,7 +146,7 @@ describe("REA tool index", () => {
 });
 
 it("retains native query signatures when the full required-argument catalog exceeds the budget", () => {
-  const rest = Array.from({ length: 250 }, (_, i) => tool({ name: `inspect_sample_${i}`, properties: { parameter_one: {}, parameter_two: {} }, required: ["parameter_one", "parameter_two"] }));
+  const rest = Array.from({ length: 250 }, (_, i) => tool({ name: `inspect_sample_${i}`, properties: { parameter_one: {}, [`parameter_${i}`]: {} }, required: ["parameter_one", `parameter_${i}`] }));
   const query = tool({ name: "procedure_pseudo_code", properties: { procedure: { type: "string" }, analysis: { enum: ["fresh", "nested"] }, detail: {} }, required: ["procedure"] });
   const text = reaToolIndex([query, ...rest]);
   expect(text).toContain("no signature or complex type: read mcp.tools");

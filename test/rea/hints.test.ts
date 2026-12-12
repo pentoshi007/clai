@@ -37,6 +37,24 @@ const NONE_READY = [
 ];
 
 describe("REA failure hints", () => {
+  it.each(["never", "unknown_outcome", "same_call", "change_first"])("keeps the server's %s recovery contract intact", (retry_class) => {
+    const failure = JSON.parse(providerError(NONE_READY));
+    failure.error.retry_class = retry_class;
+    failure.error.remediation = { action: "Check the current session." };
+    const output = JSON.stringify(failure);
+    expect(run("inspect_file", {}, output)).toBe(output);
+  });
+
+  it("retains the original recovery action alongside the strict argument hint", () => {
+    const output = JSON.stringify({ error: {
+      code: "invalid_request", retry_class: "change_first", category: "invalid_input",
+      recovery: { kind: "inspect_input_contract" },
+    } });
+    const hint = run("inspect_file", {}, output, { path: { type: "string" } });
+    expect(hint).toContain(output);
+    expect(hint).toContain("Accepted arguments for mcp.clai-rea.inspect_file");
+  });
+
   it("tells the model to open the binary when it passes a path to a tool that acts on the open target", () => {
     const output = 'Input validation error: Invalid arguments for tool inspect_macho: Unrecognized key: "path"';
     const text = run("inspect_macho", { path: "/Apps/Tool.app/Contents/MacOS/Tool" }, output, { detail: { type: "string" } })!;

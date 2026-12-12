@@ -13,6 +13,12 @@ const tools = [
   descriptor("procedure_pseudo_code", { procedure: str, document: str }, ["procedure"]),
   descriptor("search_strings", { pattern: str, mode: { enum: ["literal", "regex"] }, case_sensitive: { type: "boolean" } }, ["pattern"]),
   descriptor("extensible", {}, [], { patternProperties: { "^x_": str } }),
+  descriptor("inspect_records", {
+    offset: { type: "integer", minimum: 0 },
+    count: { type: "integer", minimum: 1, maximum: 20000 },
+    fields: { type: "array", minItems: 1, maxItems: 2 },
+    view: { type: "object" },
+  }, []),
 ];
 let root: string;
 let host: ReturnType<typeof reaTestRuntime>;
@@ -41,6 +47,12 @@ describe("managed REA call contracts", () => {
     ["search_strings", { query: "needle", detail: "summary" }, "missing pattern", "unknown query"],
     ["search_strings", { pattern: "needle", mode: "glob" }, "mode", "literal|regex"],
     ["procedure_pseudo_code", { procedure: 16 }, "procedure", "string"],
+    ["inspect_records", { offset: -1 }, "offset", "at least 0"],
+    ["inspect_records", { count: 20001 }, "count", "at most 20000"],
+    ["inspect_records", { fields: {} }, "fields", "array"],
+    ["inspect_records", { fields: [] }, "fields", "at least 1"],
+    ["inspect_records", { fields: [1, 2, 3] }, "fields", "at most 2"],
+    ["inspect_records", { view: [] }, "view", "object"],
   ] as const)("rejects an invalid %s locally with the actionable mismatch", async (name, args, field, reason) => {
     const before = host.calls.length;
     const result = await call(name, args);
@@ -48,6 +60,13 @@ describe("managed REA call contracts", () => {
     expect(result.output).toContain(field);
     expect(result.output).toContain(reason);
     expect(host.calls).toHaveLength(before);
+  });
+
+  it("accepts inclusive limits without changing the supplied fields", async () => {
+    const fields = { offset: 0, count: 20000, fields: ["id", "name"], view: {} };
+    const before = host.calls.length;
+    expect((await call("inspect_records", fields)).ok).toBe(true);
+    expect(host.calls.slice(before).map(c => c.params)).toMatchObject([{ arguments: fields }]);
   });
 
   it("dispatches corrected, coerced and pattern-property arguments exactly once", async () => {

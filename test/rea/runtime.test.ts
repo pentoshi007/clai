@@ -120,6 +120,28 @@ describe("native REA capability", () => {
     expect(reaConnection(host.runtime).selected).toBe(true);
   });
 
+  it("stops a server even when disable arrives before activation finishes", async () => {
+    seedRea();
+    const enabling = manageRea(host.runtime, "enable");
+    const disabling = manageRea(host.runtime, "disable");
+    await Promise.all([enabling, disabling]);
+    expect((await disabling).ok).toBe(true);
+    expect(host.closes).toEqual(host.starts);
+    expect(host.runtime.getState().activeToolCount).toBe(0);
+    expect(reaConnection(host.runtime).selected).toBe(false);
+  });
+
+  it("honors a new enable requested while a server is stopping", async () => {
+    seedRea();
+    await manageRea(host.runtime, "enable");
+    const disabling = manageRea(host.runtime, "disable");
+    const enabling = manageRea(host.runtime, "enable");
+    await Promise.all([disabling, enabling]);
+    expect((await enabling).ok).toBe(true);
+    expect(host.closes).toEqual([REA_SERVER]);
+    expect(reaConnection(host.runtime).selected).toBe(true);
+  });
+
   it("adds the tool index to the guide only while connected", async () => {
     seedRea();
     const before = await manageRea(host.runtime, "guide");
