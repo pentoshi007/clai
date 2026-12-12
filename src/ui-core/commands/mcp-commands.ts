@@ -1,4 +1,5 @@
 import type { CommandInvocation } from "../../app/commands/command.js";
+import { isBurpDastServer } from "../../mcp/burp-dast.js";
 import {
   displayMcpConfigPath,
   projectMcpConfigPath,
@@ -18,8 +19,10 @@ import { MCP_SOURCE_LABELS, type McpServerStatus } from "../../mcp/types.js";
 import type { PickerOption } from "../rendering/picker-filter.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import { composerActionPort } from "../composer/composer-action-port.js";
+import { setupBurpDast } from "./burp-dast-setup.js";
 
 const ADD_VALUE = "__mcp_add__";
+const BURP_DAST_VALUE = "__mcp_burp_dast__";
 const KNOWN_PREFIX = "__mcp_known__:";
 const LOGIN_PREFIX = "__mcp_login__:";
 const ALL_VALUE = "__mcp_all__";
@@ -86,7 +89,9 @@ function selectServer(services: AppServices, status: McpServerStatus): void {
 function locationLines(services: AppServices): string[] {
   const target = projectMcpConfigPath();
   const paths = new Set<string>([
-    ...services.mcp.getState().snapshot.statuses.map((status) => status.source.path),
+    ...services.mcp.getState().snapshot.statuses
+      .filter((status) => status.source.kind !== "clai-session")
+      .map((status) => status.source.path),
     ...services.mcp.getState().snapshot.invalid.map((entry) => entry.source.path),
   ]);
   paths.delete(target);
@@ -370,6 +375,13 @@ function pickerOptions(services: AppServices): PickerOption[] {
       icon: "+",
       tone: "accent",
     },
+    {
+      value: BURP_DAST_VALUE,
+      label: "set up Burp Suite DAST",
+      description: "read-only scan status and findings · HTTPS dashboard and API key",
+      icon: "+",
+      tone: "accent",
+    },
     ...knownPickerOptions(state.snapshot.statuses),
     {
       value: OFF_VALUE,
@@ -404,6 +416,10 @@ function openPicker(services: AppServices): void {
       services.overlay.close();
       if (value === ADD_VALUE) {
         void addServer(services);
+        return;
+      }
+      if (value === BURP_DAST_VALUE) {
+        void addBurpDast(services);
         return;
       }
       if (value.startsWith(KNOWN_PREFIX)) {
@@ -537,7 +553,13 @@ async function loginCommand(services: AppServices, tail: string): Promise<void> 
   await loginServer(services, tail);
 }
 
+async function addBurpDast(services: AppServices): Promise<void> {
+  const status = await setupBurpDast(services);
+  if (status) selectServer(services, status);
+}
+
 async function addCommand(services: AppServices, tail: string): Promise<void> {
+  if (isBurpDastServer(tail)) return addBurpDast(services);
   if (tail && !tail.startsWith("{") && !tail.startsWith("[")) {
     const known = knownMcpServer(tail);
     if (known) {

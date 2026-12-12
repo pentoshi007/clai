@@ -61,6 +61,7 @@ export type McpConfigSourceKind =
   | "github-project"
   | "vscode-project"
   | "clai-user"
+  | "clai-session"
   | "copilot-user"
   | "claude-user"
   | "vscode-user";
@@ -84,6 +85,7 @@ export const MCP_SOURCE_LABELS: Readonly<Record<McpConfigSourceKind, string>> = 
   "github-project": ".github/mcp.json (repo)",
   "vscode-project": ".vscode/mcp.json (VS Code compatibility)",
   "clai-user": "clai user MCP config",
+  "clai-session": "session only",
   "copilot-user": "~/.copilot/mcp-config.json (user)",
   "claude-user": "Claude user config",
   "vscode-user": "VS Code user config (compatibility)",

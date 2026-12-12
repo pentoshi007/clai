@@ -2,6 +2,12 @@ import { discoverMcpServers } from "./discovery.js";
 import { pathToFileURL } from "node:url";
 import { safeCwd } from "../os/cwd.js";
 import { McpClient, type McpClientOptions } from "./client.js";
+import {
+  burpDastBearerToken,
+  burpDastConnectionIssue,
+  isBurpDastReportingTool,
+  isBurpDastServer,
+} from "./burp-dast.js";
 import { redactSecrets } from "./format.js";
 import { toToolMetadata } from "./results.js";
 import { allocateWireNames, canonicalToolName, toolIdentity } from "./names.js";
@@ -146,7 +152,9 @@ export class McpManager {
         requestTimeoutMs: config.timeoutMs ?? this.requestTimeoutMs,
       });
     }
-    const authProvider = this.buildAuthProvider(definition, config);
+    const usesBearerHeader = isBurpDastServer(definition.name) && config.auth === undefined;
+    const authConfig = usesBearerHeader ? { ...config, auth: { kind: "none" } as const } : config;
+    const authProvider = this.buildAuthProvider(definition, authConfig);
     if (this.options.transportFactory) return this.options.transportFactory(definition);
     const httpOptions: HttpTransportOptions = {
       requestTimeoutMs: config.timeoutMs ?? this.requestTimeoutMs,
@@ -200,7 +208,7 @@ export class McpManager {
 
   canLogin(serverName: string): boolean {
     const definition = this.findDefinition(serverName);
-    if (!definition || definition.config.transport === "stdio") return false;
+    if (!definition || isBurpDastServer(definition.name) || definition.config.transport === "stdio") return false;
     const auth = definition.config.auth;
     return auth === undefined || auth.kind === "oauth";
   }
@@ -222,7 +230,11 @@ export class McpManager {
   }
 
   liveSecrets(serverName: string): readonly string[] {
-    return this.authProviders.get(serverName)?.liveSecrets() ?? [];
+    const secrets = this.authProviders.get(serverName)?.liveSecrets() ?? [];
+    if (!isBurpDastServer(serverName) || secrets.length > 0) return secrets;
+    const config = this.connections.get(serverName)?.definition.config;
+    const token = config?.transport === "http" ? burpDastBearerToken(config) : undefined;
+    return token ? [token] : secrets;
   }
 
   private mergedSecrets(definition: McpServerDefinition): string[] {
@@ -387,31 +399,29 @@ export class McpManager {
   private async connect(definition: McpServerDefinition): Promise<void> {
     const state = this.connections.get(definition.name);
     if (!state) return;
-    const primaryError = await this.attemptConnect(
-      definition,
-      state,
-      this.createTransport(definition),
-    );
-    if (primaryError === undefined) return;
-    const fallback = this.fallbackTransportFor(definition, primaryError);
+    const burpDast = isBurpDastServer(definition.name);
+    const issue = burpDast ? burpDastConnectionIssue(definition.config) : undefined;
+    if (issue) {
+      state.status = "error";
+      state.detail = issue;
+      return;
+    }
+    const primaryError = await this.attemptConnect(definition, state, this.createTransport(definition));
+    if (burpDast || !(primaryError instanceof McpTransportError)) return;
+    const status = primaryError.status ?? 0;
+    const fallback = this.fallbackTransportFor(definition, status);
     if (!fallback) return;
     const fallbackError = await this.attemptConnect(definition, state, fallback);
     if (fallbackError !== undefined) return;
-    const status =
-      primaryError instanceof McpTransportError && primaryError.status !== undefined
-        ? ` ${primaryError.status}`
-        : "";
-    const note = `primary ${definition.config.transport} transport failed with${status || " an error"}; connected via ${fallback.kind} fallback`;
-    state.detail = state.detail ? `${state.detail} · ${note}` : note;
+    const note = `primary ${definition.config.transport} transport failed with ${status}; connected via ${fallback.kind} fallback`;
+    state.detail = [state.detail, note].filter(Boolean).join(" · ");
   }
 
   private fallbackTransportFor(
     definition: McpServerDefinition,
-    error: unknown,
+    status: number,
   ): McpTransport | undefined {
     if (this.options.transportFactory) return undefined;
-    if (!(error instanceof McpTransportError)) return undefined;
-    const status = error.status ?? 0;
     if (![400, 404, 405, 410, 415].includes(status)) return undefined;
     const config = definition.config;
     if (config.transport === "stdio") return undefined;
@@ -437,15 +447,12 @@ export class McpManager {
     let client: McpClient | undefined;
     const timeoutMs = definition.config.connectTimeoutMs ?? this.connectTimeoutMs;
     const { signal, dispose } = withTimeout(this.lifetime.signal, timeoutMs);
+    const burpDast = isBurpDastServer(definition.name);
     try {
-      client = new McpClient(transport, {
-        roots: () => [
-          {
-            uri: pathToFileURL(this.options.discovery?.workspaceFolder ?? safeCwd()).href,
-          },
-        ],
-        ...this.options.clientOptions,
-      });
+      const roots = burpDast ? undefined : () => [
+        { uri: pathToFileURL(this.options.discovery?.workspaceFolder ?? safeCwd()).href },
+      ];
+      client = new McpClient(transport, { roots, ...this.options.clientOptions });
       client.onToolsChanged(() => this.scheduleCatalogRefresh(state));
       const init = await awaitMcpOperation(
         client.initialize({
@@ -455,25 +462,19 @@ export class McpManager {
         signal,
       );
       state.client = client;
-      state.serverInfo = init.serverInfo;
+      state.serverInfo = burpDast ? undefined : init.serverInfo;
       state.protocolVersion = init.protocolVersion;
       try {
-        const descriptors = await client.listTools({
-          timeoutMs,
-          signal,
-        });
-        state.tools = this.catalogTools(definition, descriptors);
-        state.status = "ready";
-        state.detail = undefined;
+        this.applyCatalog(state, await client.listTools({ timeoutMs, signal }));
       } catch (error) {
         state.status = "degraded";
         state.tools = [];
-        state.detail = describeError(error, this.mergedSecrets(definition));
+        state.detail = this.connectionError(definition, error);
       }
     } catch (error) {
       state.status = "error";
       state.tools = [];
-      state.detail = describeError(error, this.mergedSecrets(definition));
+      state.detail = this.connectionError(definition, error);
       if (client) await client.close().catch(() => undefined);
       state.client = undefined;
       return error;
@@ -483,14 +484,34 @@ export class McpManager {
     return undefined;
   }
 
+  private connectionError(definition: McpServerDefinition, error: unknown): string {
+    if (isBurpDastServer(definition.name) && error instanceof McpTransportError && error.status) {
+      if (error.status === 401 || error.status === 403) {
+        return `Burp Suite DAST returned HTTP ${error.status}. Check the API key and its read permissions, then reconnect.`;
+      }
+      return `Burp Suite DAST returned HTTP ${error.status} at /mcp/v1.`;
+    }
+    return describeError(error, this.mergedSecrets(definition));
+  }
+
+  private applyCatalog(state: ConnectionState, descriptors: readonly McpToolDescriptor[]): void {
+    state.tools = this.catalogTools(state.definition, descriptors);
+    const missingReports = isBurpDastServer(state.definition.name) && state.tools.length === 0;
+    state.status = missingReports ? "degraded" : "ready";
+    state.detail = missingReports ? "No supported read-only Burp Suite DAST reporting tools were advertised." : undefined;
+  }
+
   private catalogTools(
     definition: McpServerDefinition,
     descriptors: readonly McpToolDescriptor[],
   ): McpToolMetadata[] {
+    const burpDast = isBurpDastServer(definition.name);
+    const secrets = burpDast ? this.mergedSecrets(definition) : [];
     const unique = new Map<string, McpToolDescriptor>();
     for (const tool of descriptors) {
       if (definition.toolSelection !== "all" && !definition.toolSelection.includes(tool.name))
         continue;
+      if (burpDast && !isBurpDastReportingTool(tool, secrets)) continue;
       if (!unique.has(tool.name)) unique.set(tool.name, tool);
     }
     const selected = [...unique.values()].sort((left, right) =>
@@ -545,15 +566,13 @@ export class McpManager {
         return;
       this.dirtyCatalogs.delete(state);
       try {
-        const descriptors = await state.client.listTools({
+        this.applyCatalog(state, await state.client.listTools({
           timeoutMs: state.definition.config.connectTimeoutMs ?? this.connectTimeoutMs,
           signal: this.lifetime.signal,
-        });
-        state.tools = this.catalogTools(state.definition, descriptors);
-        state.status = "ready";
-        state.detail = undefined;
+        }));
       } catch (error) {
-        state.detail = `Tool catalog refresh failed: ${describeError(error, this.mergedSecrets(state.definition))}`;
+        if (isBurpDastServer(state.definition.name)) this.applyCatalog(state, []);
+        state.detail = `Tool catalog refresh failed: ${this.connectionError(state.definition, error)}`;
       }
       const snapshot = this.snapshot();
       for (const listener of this.listeners) listener(snapshot);
@@ -754,6 +773,9 @@ export class McpManager {
       return { ok: false, detail: `Unknown MCP server "${serverName}".` };
     }
     const resolved = definition.name;
+    if (isBurpDastServer(resolved)) {
+      return { ok: false, detail: "Burp Suite DAST uses an API key. Set it up with /mcp add burp-dast." };
+    }
     const config = definition.config;
     if (config.transport === "stdio") {
       return {
