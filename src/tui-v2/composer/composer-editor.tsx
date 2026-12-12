@@ -198,17 +198,21 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seed token is the trigger
   }, [props.seedDraft?.token, props.inputSuspended]);
 
+  function canReceiveInput(): boolean {
+    if (props.inputSuspended || services.focus.inputCaptured || services.focus.hasOverlay()) return false;
+    if (services.overlay.getState().kind !== "none") return false;
+    return overlay.kind === "none" || overlay.kind === "pager" || overlay.kind === "picker" || overlay.kind === "jobs";
+  }
+
   useKeyboard((key) => {
-    if (key.eventType === "release") return;
-    if (props.inputSuspended) return;
+    if (key.defaultPrevented || key.eventType === "release" || !canReceiveInput()) return;
     const chord = chordFromKeyEvent(key);
+    if (imagePaste.handleChord(chord, "none", key)) return;
+    const context = services.focus.activeContext();
+    if (context === "plan" && resolvePlanInteraction(chord)) return;
+    const ownsKeyboard = context === "composer" && shouldOwnKeyboard;
 
-    if (imagePaste.handleChord(chord, overlay.kind, key)) return;
-
-    if (overlay.kind !== "none") return;
-    if (services.focus.activeContext() === "plan" && resolvePlanInteraction(chord)) return;
-
-    if (menuKindRef.current !== "none" && !shouldOwnKeyboard) {
+    if (menuKindRef.current !== "none" && !ownsKeyboard) {
       if (
         chord === "up" ||
         chord === "down" ||
@@ -223,7 +227,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
       }
     }
 
-    if (shouldOwnKeyboard) {
+    if (ownsKeyboard) {
       const editor = editorRef.current;
       if (editor && !editor.focused) editor.focus();
       if (chord === "escape" && menuKindRef.current !== "none") {
@@ -233,8 +237,6 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
       return;
     }
 
-    const activeContext = services.focus.activeContext();
-    if (activeContext === "transcript-search") return;
     if (
       chord === "up" ||
       chord === "down" ||
@@ -261,8 +263,8 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
   });
 
   usePaste((event) => {
-    if (props.inputSuspended || overlay.kind !== "none") return;
-    if (!props.focused) {
+    if (event.defaultPrevented || !canReceiveInput()) return;
+    if (!shouldOwnKeyboard || !editorRef.current?.focused) {
       services.focus.focusRegion("composer");
       editorRef.current?.focus();
     }

@@ -33,7 +33,9 @@ session.enqueue = (prompt) => { prompts.push(prompt); };
 const setup = await testRender(createElement(ServicesProvider, { services, children: createElement(App) }), {
   width: 100, height: 30, kittyKeyboard: false, useThread: false, useMouse: true,
 });
-const disposeGuard = installPasteBurstGuard<KeyEvent>(setup.renderer.keyInput);
+const disposeGuard = installPasteBurstGuard<KeyEvent>(setup.renderer.keyInput, {
+  enabled: () => services.focus.activeContext() !== "picker",
+});
 const settle = async (action: () => unknown = () => undefined): Promise<void> => {
   await act(async () => { await action(); });
   await act(async () => { await setup.flush(); });
@@ -83,6 +85,30 @@ try {
   assert.equal(editor().plainText, "/", "a slash typed after focus was taken reaches the composer");
   assert.equal(editor().focused, true, "the composer takes keyboard focus back on the next key");
   assert.ok(menuCount(), "the command menu opens after focus was taken");
+  await deliver("\u0011");
+
+  await settle(() => services.focus.focusRegion("transcript"));
+  await settle(() => services.overlay.openPager("Output", "line\n".repeat(70)));
+  await deliver("\u001b[6~");
+  await deliver("q/");
+  assert.equal(services.overlay.getState().kind, "none");
+  assert.equal(editor().plainText, "/", "the pager consumes q and the composer receives the next key once");
+  assert.equal(editor().focused, true);
+  assert.ok(menuCount(), "close and slash in a single terminal read open commands");
+  await deliver("\u0011");
+
+  const openPicker = () => services.overlay.openPicker({
+    title: "Options", options: [{ value: "one", label: "Option" }],
+  }, () => services.overlay.close());
+  await settle(openPicker);
+  await deliver("/");
+  assert.equal(editor().plainText, "", "the active picker owns the slash");
+  await settle(() => services.overlay.close());
+  await settle(openPicker);
+  await deliver("\r/");
+  assert.equal(services.overlay.getState().kind, "none");
+  assert.equal(editor().plainText, "/");
+  assert.ok(menuCount(), "selection and slash in the same read open commands");
   await deliver("\u0011");
 
   await deliver("/");

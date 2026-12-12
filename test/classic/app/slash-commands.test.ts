@@ -70,6 +70,17 @@ describe("Classic slash command input", () => {
     expect(prompts).toEqual([]);
   });
 
+  it("routes a slash in the same read as a pager close back to the composer", async () => {
+    harness.services.focus.focusRegion("transcript");
+    harness.services.overlay.openPager("Output", "line\n".repeat(70));
+    harness.wiring.handleData("q/");
+    await vi.advanceTimersByTimeAsync(PASTE_BURST_SETTLE_MS + 50);
+    expect(harness.services.overlay.getState().kind).toBe("none");
+    expect(harness.wiring.composer.text).toBe("/");
+    expect(harness.wiring.composer.menuOpen()).toBe(true);
+    expect(prompts).toEqual([]);
+  });
+
   it("opens the catalogue for / and filters each following keystroke", () => {
     harness.wiring.handleData("/");
     expect(harness.wiring.composer.menuItemCount()).toBe(harness.services.commands.all().length);
