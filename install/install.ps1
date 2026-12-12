@@ -57,6 +57,19 @@ function Get-ClaiExecutable($suffix, $destination) {
     }
 }
 
+function Get-ClaiDigest($path) {
+    if (Get-Command Get-FileHash -ErrorAction SilentlyContinue) {
+        return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($path)
+        try {
+            return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace("-", "")
+        } finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
 function Expand-ClaiDownload($archive, $destination) {
     $source = [IO.File]::OpenRead($archive)
     try {
@@ -84,18 +97,18 @@ try {
         try {
             $compressed = Get-ClaiChecksum "$ghUrl.gz.sha256" "$mirrorUrl.gz.sha256"
             Get-ClaiExecutable ".gz" $archive
-            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $compressed) {
+            if ((Get-ClaiDigest $archive) -ne $compressed) {
                 throw "Compressed download checksum mismatch."
             }
             Expand-ClaiDownload $archive $tmp
-            if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $expected) {
+            if ((Get-ClaiDigest $tmp) -ne $expected) {
                 throw "Expanded executable checksum mismatch."
             }
         } catch {
             Write-Host "Using the uncompressed executable..." -ForegroundColor Yellow
             Remove-Item -LiteralPath $archive, $tmp -Force -ErrorAction SilentlyContinue
             Get-ClaiExecutable "" $tmp
-            if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $expected) {
+            if ((Get-ClaiDigest $tmp) -ne $expected) {
                 throw "Checksum mismatch!"
             }
         }
