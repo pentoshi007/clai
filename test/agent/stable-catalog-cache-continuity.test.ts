@@ -14,6 +14,7 @@ import { buildResponsesBody } from "../../src/llm/responses-request.js";
 import { withSessionAffinity } from "../../src/llm/session-affinity.js";
 import { META_STREAM_TERMINAL } from "../../src/llm/stream-terminal.js";
 import type { ToolCallingMode } from "../../src/llm/tool-protocol.js";
+import { burpDastSessionDefinition } from "../../src/mcp/burp-dast.js";
 import { McpManager, type McpTransportFactory } from "../../src/mcp/manager.js";
 import { McpRuntime } from "../../src/mcp/runtime.js";
 import type { McpTransport, McpTransportHandlers } from "../../src/mcp/transport.js";
@@ -520,6 +521,47 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
     expect(latestMcpContext(4)).toContain("mcp.docs.lookup");
     expect(latestMcpContext(5)).toContain("Selection: off");
     expectWirePrefixes(requests);
+  });
+
+  it.each(["native", "text"] as const)("keeps prior %s wire bytes when Burp DAST is set up, reconfigured, and deselected", async (toolCalling) => {
+    const requests: CapturedRequest[] = [];
+    streamMock.mockImplementation(async (
+      request: CompletionRequest,
+      onToken: (token: string) => void,
+      options: { onSuccessfulRequest?: (snapshot: ReturnType<typeof successfulRequestSnapshot>) => void },
+    ) => {
+      requests.push(structuredClone({ messages: request.messages, tools: request.tools }));
+      options.onSuccessfulRequest?.(successfulRequestSnapshot("openai", "gpt-4o-mini", request));
+      return declaredAnswer(request, "Review noted.", onToken);
+    });
+    const session = createSessionPolicy(`burp-dast-wire-${toolCalling}`);
+    let history: ChatMessage[] = [];
+    const turn = async (prompt: string): Promise<void> => {
+      await runAgentTurn(prompt, {
+        mcp: runtime, provider: "openai", model: "gpt-4o-mini", history, session, maxSteps: 1, toolCalling,
+        onMessages: (messages) => { history = messages; },
+      });
+    };
+
+    await turn("Continue the review.");
+    const cases = [["list_sites", "fixture-dast-key-one"], ["list_issues", "fixture-dast-key-two"]] as const;
+    for (const [name, key] of cases) {
+      extraTools.set("burp-dast", [{ name, annotations: { readOnlyHint: true } }]);
+      await runtime.registerSessionServer(burpDastSessionDefinition("https://dast.example.test/mcp/v1", key));
+      await turn("@mcp:burp-dast Continue the review.");
+    }
+    runtime.selectOff();
+    await turn("Continue without MCP.");
+
+    expect(requests).toHaveLength(4);
+    expectWirePrefixes(requests);
+    const latestMcpContext = (index: number): string | undefined => requests[index]?.messages
+      .findLast((message) => message.content.startsWith("MCP TOOL CONTEXT"))?.content;
+    expect(latestMcpContext(1)).toContain("mcp.burp-dast.list_sites");
+    expect(latestMcpContext(2)).toContain("mcp.burp-dast.list_issues");
+    expect(latestMcpContext(2)).not.toContain("mcp.burp-dast.list_sites");
+    expect(latestMcpContext(3)).toContain("Selection: off");
+    expect(JSON.stringify(requests)).not.toContain("fixture-dast-key-");
   });
 
   it.each(["native", "text"] as const)("sends current scope without changing the %s request prefix", async (toolCalling) => {

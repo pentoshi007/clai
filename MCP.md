@@ -28,6 +28,15 @@ Submitting an `@mcp:<server>` mention retains that selection for follow-up promp
 | `/mcp start <server>` | Reconnect a stopped server. |
 | `/mcp refresh` | Reload configuration and reconnect configured servers. |
 
+## Burp Suite DAST
+
+In Classic or OpenTUI, run `/mcp add burp-dast` or select **set up Burp Suite DAST** in `/mcp`. Enter your DAST dashboard's HTTPS URL or its exact `/mcp/v1` endpoint. This connects directly to [PortSwigger's built-in MCP server](https://portswigger.net/burp/documentation/dast/user-guide/using-ai/mcp-server); no local bridge or Burp desktop extension is needed.
+
+- **Saved setup:** Set `DAST_API_KEY` in the environment that launches clai. Setup saves the endpoint and an environment-variable reference in your user MCP config, not the key itself.
+- **Session-only setup:** If `DAST_API_KEY` is unset, enter the key in the masked prompt. No configuration or key is written to disk. Run setup again to replace the session's key or endpoint.
+
+Use an API user with permission to view the sites, scans, and issues you want to review. To begin, submit `@mcp:burp-dast Summarize existing findings for triage`, or use `/mcp tools burp-dast` to see the available reports. clai exposes only supported reporting tools that declare themselves read-only; scan launches and other mutations are not available. If no supported tools are advertised, `/mcp status` explains why the integration is not ready. Use `/mcp reconnect burp-dast` after a server restart.
+
 ## Transports and credentials
 
 ### Local programs
