@@ -37,7 +37,7 @@ import {
 } from "../compaction-summary.js";
 import { DURABLE_ENVELOPE_PREFIX, isDurableEnvelopeContent } from "../durable-envelope.js";
 import { isDurableInjectedBlock } from "../durable-blocks.js";
-import { latestKeyedBlock, upsertAgentInstructionsMessage } from "../injected-blocks.js";
+import { latestKeyedBlock, MCP_CONTEXT_PREFIX, upsertAgentInstructionsMessage } from "../injected-blocks.js";
 import { estimateMessagesTokens } from "../request-accounting.js";
 import { isResponderResultLedgerMessage, RESPONDER_RESULT_LEDGER_PREFIX } from "../responder-context.js";
 import {
@@ -600,6 +600,7 @@ function buildLeanCompact(
 function isReinjectedSystem(content: string): boolean {
   return (
     content.startsWith(AGENT_INSTRUCTIONS_PREFIX) ||
+    content.startsWith(MCP_CONTEXT_PREFIX) ||
     content.startsWith(ACTIVE_SKILLS_PREFIX)
   );
 }

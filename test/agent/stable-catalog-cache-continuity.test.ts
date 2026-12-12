@@ -292,6 +292,52 @@ afterEach(async () => {
 });
 
 describe("stable skill and MCP catalogs preserve agent request cache prefixes", () => {
+  it.each(["native", "text"] as const)("reuses retained reads and catalogs across %s turns while forwarding changed content", async (toolCalling) => {
+    const path = join(workspace, "example.ts");
+    const original = "export const value = 1;\n".repeat(500).trim();
+    const changed = original.replace("value = 1", "value = 2");
+    writeFileSync(path, original);
+    runtime.selectServer("docs");
+    const requests: CapturedRequest[] = [];
+    const outputs: string[] = [];
+    streamMock.mockImplementation(async (request: CompletionRequest, onToken: (token: string) => void) => {
+      requests.push(structuredClone({ messages: request.messages, tools: request.tools }));
+      if (requests.length % 2 === 0) return declaredAnswer(request, "Reviewed.", onToken);
+      const call = { name: "fs.read", args: { path } };
+      if (toolCalling === "text") {
+        const text = `\`\`\`tool\n${JSON.stringify(call)}\n\`\`\``;
+        onToken(text);
+        return { text, provider: "openai", model: "gpt-4o-mini", finishReason: "stop" };
+      }
+      return {
+        text: "", provider: "openai", model: "gpt-4o-mini", finishReason: "tool_calls",
+        toolCalls: [{ ...call, id: `read-${requests.length}` }],
+      };
+    });
+    const session = createSessionPolicy(`read-cache-${toolCalling}`);
+    let history: ChatMessage[] = [];
+    for (const revision of [1, 2, 3]) {
+      if (revision === 3) writeFileSync(path, changed);
+      await runAgentTurn(`Review example.ts for revision ${revision}.`, {
+        mcp: runtime, provider: "openai", model: "gpt-4o-mini", session, history,
+        maxSteps: 3, toolCalling, autoConfirm: true,
+        onMessages: (messages) => { history = messages; },
+        onToolResult: (call, result) => { if (call.name === "fs.read") outputs.push(result.output); },
+      });
+    }
+    expect(requests).toHaveLength(6);
+    expect(outputs).toEqual([original, original, changed]);
+    const sent = requests.at(-1)!.messages;
+    const reads = sent.filter((message) => message.role === "tool" && message.name === "fs.read");
+    expect(reads).toHaveLength(3);
+    expect(reads[0]?.content).toContain(original);
+    expect(reads[1]?.content).toContain("duplicate tool output");
+    expect(reads[1]?.content.length).toBeLessThan(500);
+    expect(reads[2]?.content).toContain(changed);
+    expect(sent.filter((message) => message.content.includes("MCP TOOL CONTEXT"))).toHaveLength(1);
+    expectWirePrefixes(requests);
+  });
+
   it.each(["native", "text"] satisfies ToolCallingMode[])("preserves provider prefixes through bundled skill and reference loading in %s mode", async (toolCalling) => {
     const requests: CapturedRequest[] = [];
     const skill = bundledSkillMetas()[0]!;

@@ -145,6 +145,40 @@ describe("createToolResultRecorder", () => {
     expect(messages[1]?.content).not.toContain(large);
   });
 
+  it("requires the full matching read to remain in history and serves a retry in full", () => {
+    const body = "line of source\n".repeat(500).trim();
+    const record = { ...baseRecord, contextOutput: body, result: { ok: true, output: body } };
+    const { messages, recorder } = setup(true);
+    const priorCall = { ...baseRecord.call, id: "prior" };
+    messages.push(
+      { role: "assistant", content: "", toolCalls: [priorCall, { ...priorCall, id: "other", args: { path: "b.ts" } }] },
+      { role: "tool", name: "fs.read", toolCallId: "other", ok: true, content: "other result" },
+      { role: "tool", name: "fs.read", toolCallId: "prior", ok: true, content: `Tool fs.read result (exit=0, ok=true):\n${body}` },
+      { role: "user", content: "Check again." },
+    );
+    recorder.record(record);
+    expect(messages.at(-1)?.content).toContain("same arguments in history");
+    recorder.record({ ...record, id: "retry" });
+    expect(messages.at(-1)?.content).toContain(body);
+    messages.splice(0, messages.length, { role: "system", content: "Compacted history" });
+    recorder.record({ ...record, id: "after-compaction" });
+    expect(messages.at(-1)?.content).toContain(body);
+  });
+
+  it.each([
+    { path: "other.ts" },
+    { path: "a.ts", offset: 2 },
+  ])("keeps the full body for a different read of identical text with %j", (args) => {
+    const body = "shared text ".repeat(100).trim();
+    const { messages, recorder } = setup(true);
+    messages.push(
+      { role: "assistant", content: "", toolCalls: [{ name: "fs.read", id: "prior", args }] },
+      { role: "tool", name: "fs.read", toolCallId: "prior", ok: true, content: `Tool fs.read result (exit=0, ok=true):\n${body}` },
+    );
+    recorder.record({ ...baseRecord, contextOutput: body, result: { ok: true, output: body } });
+    expect(messages.at(-1)?.content).toContain(body);
+  });
+
   it("defers image bytes in one internal user message after tool history", () => {
     const { deferredPostToolMessages, recorder } = setup();
     recorder.record({

@@ -80,6 +80,21 @@ describe("automatic compaction execution", () => {
     expect(summarize).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["Selection: docs", "(cleared)"])("restores only the active MCP catalog after compaction (%s)", async (selection) => {
+    const source = messages();
+    const current = `MCP TOOL CONTEXT\n${selection}`;
+    source.splice(2, 0, { role: "system", content: "MCP TOOL CONTEXT\nSelection: old" });
+    source.push({ role: "system", content: current });
+    const result = await executeAutomaticCompaction({
+      messages: source, summarize: async () => usableSummary, tools, provider: "nvidia", model: "test-model",
+      contextLimitTokens: 1_000_000, keepRecent: 2, forceDirectSinglePass: false, durableEnvelope: undefined,
+    });
+    expect(result.summarized).toBe(true);
+    const catalogs = result.messages.filter((message) => message.content.startsWith("MCP TOOL CONTEXT"));
+    expect(catalogs).toEqual(selection === "(cleared)" ? [] : [{ role: "system", content: current }]);
+    expect(result.afterTokens).toBe(estimateMessagesTokens(result.messages));
+  });
+
   it("forces a preflighted replay through the direct path at a zero raw budget", async () => {
     const summarize = vi.fn(async () => usableSummary);
     const durableEnvelope = `${DURABLE_ENVELOPE_PREFIX} (canonical; authoritative over summarized narrative)\nProject root: /workspace`;
