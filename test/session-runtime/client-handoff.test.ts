@@ -197,6 +197,45 @@ describe("durable client terminal handoff", () => {
     socket.frame({ type: "detached", sessionId: "first", reason: "requested" });
   }
 
+  it("restores the original terminal background on detach before releasing raw input", async () => {
+    for (const key of ["NO_COLOR", "TMUX", "STY", "FORCE_COLOR"]) vi.stubEnv(key, undefined);
+    vi.stubEnv("CLAI_THEME", "dark");
+    vi.stubEnv("TERM", "xterm-256color");
+    vi.stubEnv("COLORTERM", "truecolor");
+    const running = run();
+    expect(output.writes).toContain("\x1b]11;?\x07");
+    input.write("\x1b]11;rgb:0202/0d0d/1717\x07");
+    await attached();
+    expect(output.writes).toContain("\x1b]11;#000000\x07");
+    output.holdResets = true;
+    detach();
+    await vi.waitFor(() => expect(output.pendingResets).toHaveLength(1));
+    expect(output.writes.at(-2)).toBe("\x1b]11;rgb:0202/0d0d/1717\x07");
+    expect(input.isRaw).toBe(true);
+    output.pendingResets.shift()!();
+    expect(await running).toBe(true);
+    expect(input.isRaw).toBe(false);
+    expect(input.listenerCount("data")).toBe(0);
+  });
+
+  it("uses the live window size on attach and forwards one update per distinct resize", async () => {
+    let rows = 31;
+    Object.assign(output, { getWindowSize: () => [116, rows] });
+    const running = run();
+    await attached();
+    expect(JSON.parse(String(terminal.writes[0]))).toMatchObject({ columns: 116, rows: 31 });
+    rows = 32;
+    output.emit("resize");
+    output.emit("resize");
+    rows = 29;
+    output.emit("resize");
+    const sizes = control.writes.map(bytes => JSON.parse(String(bytes))).filter(frame => frame.type === "resize");
+    expect(sizes.map(frame => [frame.columns, frame.rows])).toEqual([[116, 31], [116, 32], [116, 29]]);
+    detach();
+    expect(await running).toBe(true);
+    expect(output.listenerCount("resize")).toBe(0);
+  });
+
   it("attaches and minimises even when native PTY probing would throw", async () => {
     mocks.probePtyCapability.mockRejectedValueOnce(new Error("native addon unavailable"));
     const running = run();

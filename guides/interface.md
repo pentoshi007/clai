@@ -6,6 +6,8 @@ OpenTUI is selected by default on macOS and Linux when the terminal is at least 
 
 Both interfaces provide streaming chat, tool output, plans, session history, and provider controls.
 
+Both interfaces use the last full row of the terminal. Some windows leave a strip of padding below it. On compatible truecolor terminals, clai temporarily matches the terminal background to its canvas and restores the reported color on exit or detach. This requires a background color reply from the terminal. Padding outside the text grid remains under the terminal's control.
+
 ## Terminal compatibility and recommendations
 
 Choose a terminal for the OS on your local device. These recommendations link to each terminal's official setup information:
