@@ -13,6 +13,10 @@ export { shortenPlanGoal };
 export type { PlanMeta, PlanStatus, PlanTask, SessionPlan, TaskEvidence, TaskState } from "./plan/sqlite-backend.js";
 
 
+export function isAgentTaskList(plan: SessionPlan): boolean {
+  return plan.meta?.tasksOnly === true && !plan.detail.trim() && plan.status !== "draft";
+}
+
 function newTaskId(index: number): string {
   return `t${index + 1}`;
 }

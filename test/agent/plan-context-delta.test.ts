@@ -24,6 +24,67 @@ const planBlocks = (messages: readonly ChatMessage[]): string[] =>
   messages.filter((message) => message.content.startsWith("ACTIVE PLAN")).map((message) => message.content);
 
 describe("plan context tracker", () => {
+  const tasksOnly = (states: TaskState[], status: SessionPlan["status"] = "in_progress") =>
+    plan(states, { goal: "Tasks", detail: "", status, meta: { tasksOnly: true } });
+
+  it("sends only changed states and appended task details while the Agent checklist is retained", () => {
+    const messages: ChatMessage[] = [];
+    const tracker = createPlanContextTracker();
+    const first = tasksOnly(["pending", "pending"], "approved");
+    tracker.emit(messages, first, true);
+    const before = structuredClone(messages);
+    tracker.emit(messages, tasksOnly(["in_progress", "pending"]), true);
+    const expanded = tasksOnly(["done", "in_progress", "pending"]);
+    expanded.tasks[2] = {
+      ...expanded.tasks[2]!, title: "Check focus", dependencies: ["t2"], resourceLocks: ["display"],
+      acceptanceCriteria: "Keyboard focus stays visible", steps: ["Check a narrow layout"],
+    };
+    tracker.emit(messages, expanded, true);
+    tracker.emit(messages, structuredClone(expanded), true);
+    expanded.tasks.forEach(task => { task.state = "done"; });
+    expanded.status = "completed";
+    tracker.emit(messages, expanded, true);
+    expect(messages.slice(0, before.length)).toEqual(before);
+    const blocks = planBlocks(messages);
+    expect(blocks).toHaveLength(4);
+    expect(blocks[0]).not.toContain("The user APPROVED");
+    expect(blocks[1]).toContain("status: in_progress");
+    expect(blocks[1]).toContain("t1: pending → in_progress");
+    expect(blocks[2]).toContain("[t3] (pending) Check focus");
+    expect(blocks[2]).toContain("depends: t2");
+    expect(blocks[2]).toContain("locks: display");
+    expect(blocks[2]).toContain("Keyboard focus stays visible");
+    expect(blocks[2]).toContain("Check a narrow layout");
+    expect(blocks[3]).toContain("status: completed");
+    expect(blocks[3]).not.toContain("Next:");
+    expect(blocks.slice(1).every(block => block.startsWith(PLAN_UPDATE_PREFIX) && !block.includes("Task 1"))).toBe(true);
+  });
+
+  it.each(["baseline", "delta", "edited baseline"])("restores a full checklist for a missing or changed %s, even with a retained latest update", (missing) => {
+    const messages: ChatMessage[] = [];
+    const tracker = createPlanContextTracker();
+    tracker.emit(messages, tasksOnly(["pending", "pending"]), true);
+    tracker.emit(messages, tasksOnly(["in_progress", "pending"]), true);
+    tracker.emit(messages, tasksOnly(["done", "in_progress"]), true);
+    if (missing === "edited baseline") messages[0]!.content = "ACTIVE PLAN (shortened)";
+    else messages[missing === "baseline" ? 0 : 1] = { role: "system", content: "Summary" };
+    const final = tasksOnly(["done", "done"], "completed");
+    tracker.emit(messages, final, true);
+    expect(messages.at(-1)?.content).toBe(planContextMessage(final, true));
+  });
+
+  it.each(["order", "dependencies", "acceptance"])("refreshes the checklist when adding work also changes %s", (change) => {
+    const messages: ChatMessage[] = [];
+    const tracker = createPlanContextTracker();
+    tracker.emit(messages, tasksOnly(["done", "pending"]), true);
+    const revised = tasksOnly(["done", "pending", "pending"]);
+    if (change === "order") revised.tasks.reverse();
+    if (change === "dependencies") revised.tasks[1]!.dependencies = ["t1"];
+    if (change === "acceptance") revised.tasks[1]!.acceptanceCriteria = "Run the full suite";
+    tracker.emit(messages, revised, true);
+    expect(messages.at(-1)?.content).toBe(planContextMessage(revised, true));
+  });
+
   it("emits one snapshot, then compact updates for state-only changes", () => {
     const messages: ChatMessage[] = [];
     const tracker = createPlanContextTracker();

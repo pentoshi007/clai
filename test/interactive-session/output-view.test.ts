@@ -82,4 +82,34 @@ describe("Property 11: presented output cannot execute terminal controls", () =>
     const text = page.page.events.map((event) => event.content).join("");
     expect(text).toBe("red[osc]a⌫b\nz\n");
   });
+
+  it("keeps plain pages consistent across partial controls, stream switches and arbitrary seeks", () => {
+    const { store } = makeStore();
+    store.ingest("stdout", Buffer.from("\x1b[31mOK\x1b[0m\x1b]0;private"), 0);
+    store.ingest("stderr", Buffer.from("error"), 1);
+    store.ingest("stdout", Buffer.from(" title\x1b"), 2);
+    store.ingest("stdout", Buffer.from("\\done\r\n\x1bPdata\x07!"), 3);
+    store.finish();
+    const read = (cursor: number, maxBytes: number) =>
+      store.page({ cursor, maxBytes, view: "plain", operation: "read", sessionId: "s" }).page;
+    for (const size of [4, 1, 7, 16, 512]) {
+      let cursor = 0;
+      let text = "";
+      while (cursor < store.latestCursor) {
+        const page = read(cursor, size);
+        expect(page.nextCursor).toBeGreaterThan(cursor);
+        text += page.events.map(event => event.content).join("");
+        cursor = page.nextCursor;
+      }
+      expect(text).toBe("OK[osc]errordone\n[dcs]!");
+    }
+    expect(read(4, 3).events[0]?.content).toBe("OK");
+  });
+
+  it("retains the parser state at an eviction boundary inside a control sequence", () => {
+    const { store } = makeStore({ memoryWindowBytes: 8 });
+    store.ingest("stdout", Buffer.from("hello\x1b]0;private\x07OK"), 0);
+    const { page } = store.page({ cursor: store.earliestCursor, view: "plain", operation: "read", sessionId: "s" });
+    expect(page.events[0]?.content).toBe("OK");
+  });
 });

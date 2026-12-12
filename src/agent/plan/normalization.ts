@@ -57,10 +57,10 @@ export function normalizePlanDetail(args: Record<string, unknown>): string {
   return "";
 }
 
-export function normalizePlanKind(args: Record<string, unknown>): string {
+export function normalizePlanKind(args: Record<string, unknown>, fallback = "general"): string {
   const raw = args.kind ?? args.type ?? args.category;
   if (typeof raw === "string" && raw.trim()) return raw.trim().toLowerCase();
-  return "general";
+  return fallback;
 }
 
 export function normalizeTaskTitle(t: unknown): string {

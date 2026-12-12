@@ -85,6 +85,12 @@ describe("tool definitions", () => {
     expect(handoff.askMode).toBeFalsy();
   });
 
+  it("keeps terminal read pagination optional without changing the required cursor", () => {
+    const read = TOOL_DEFINITIONS.find(tool => tool.name === "terminal.read")!;
+    expect(read.parameters.required).toEqual(["id", "cursor"]);
+    expect(read.parameters.properties.maxBytes).toMatchObject({ type: "integer", minimum: 1 });
+  });
+
   it("plan tools expose outcome criteria without prescribing tool steps", () => {
     const plan = TOOL_DEFINITIONS.find((d) => d.name === "plan.create")!;
     const tasks = plan.parameters.properties.tasks as {

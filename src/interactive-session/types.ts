@@ -202,6 +202,7 @@ export interface SendRequest extends OwnerScoped {
 export interface ReadRequest extends OwnerScoped {
   readonly id: string;
   readonly cursor: number;
+  readonly maxBytes?: number | undefined;
   readonly waitMs?: number | undefined;
   readonly view?: OutputView | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -241,6 +242,7 @@ export interface SendResult {
   readonly deliveredBytes: number;
   readonly state: SessionState;
   readonly page?: OutputPage | undefined;
+  readonly processOutcome?: ProcessOutcome | undefined;
   readonly error?: StableError | undefined;
 }
 

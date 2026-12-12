@@ -74,6 +74,28 @@ describe("terminal transport regressions", () => {
 });
 
 describe("terminal lifecycle regressions", () => {
+  it("supports smaller reads and caps larger requests at the session page size even after exit", async () => {
+    const { manager, factory } = build();
+    const { sessionId: id } = await start(manager);
+    const handlers = createInteractiveSessionHandlers(manager);
+    factory.last().emit("xyz" + "y".repeat(manager.config.pageBytes + 10));
+    factory.last().emitExit({ code: 7 });
+    await manager.close({ ownerId, id });
+    const options = { sessionId: ownerId };
+    const first = await handlers["terminal.read"]({ id, cursor: 0, maxBytes: 3 }, options);
+    expect(first.ok).toBe(true);
+    expect(first.output).toContain("nextCursor=3 ");
+    expect(first.output).toContain("\nxyz\n");
+    expect(first.output).toContain("hasMore=true");
+    const second = await handlers["terminal.read"]({ id, cursor: 3, maxBytes: 500_000 }, options);
+    expect(second.output).toContain(`nextCursor=${3 + manager.config.pageBytes} `);
+    expect((await handlers["terminal.status"]({ id }, options)).output).toContain("processExit=7");
+    expect((await handlers["terminal.list"]({}, options)).output).toContain("processExit=7");
+    const invalid = await handlers["terminal.read"]({ id, cursor: 0, maxBytes: 0 }, options);
+    expect(invalid.ok).toBe(false);
+    expect(invalid.output).toContain("maxBytes");
+  });
+
   it("keeps redacted output and exact cursors readable after natural exit", async () => {
     const { manager, factory } = build();
     const started = await start(manager);
@@ -100,6 +122,7 @@ describe("terminal lifecycle regressions", () => {
     const result = await pending;
     expect(result.delivery).toBe("delivered");
     expect(result.page?.events.map(event => event.content).join("")).toContain("goodbye");
+    expect(result.processOutcome?.exitCode).toBe(0);
     await manager.close({ ownerId, id: started.sessionId });
     const read = await manager.read({ ownerId, id: started.sessionId, cursor: 0 });
     expect(read.page?.events.map(event => event.content).join("")).toContain("goodbye");
@@ -176,6 +199,20 @@ describe("terminal output retention and preflight", () => {
 });
 
 describe("terminal startup transcript", () => {
+  it("recovers an evicted startup page without relaunching the process", async () => {
+    const { manager, factory } = build();
+    const pending = createInteractiveSessionHandlers(manager)["terminal.start"]({ command: "repl" }, { sessionId: ownerId, confirmed: true });
+    await expect.poll(() => factory.transports.length).toBe(1);
+    factory.last().emit("x".repeat(manager.config.memoryWindowBytes + 20));
+    const result = await pending;
+    expect(result.ok).toBe(true);
+    expect(factory.transports).toHaveLength(1);
+    expect(result.output).toContain("cursor=20 ");
+    expect(result.output).toContain("omitted=20B");
+    expect(result.output).toContain("hasMore=true");
+    expect(result.output).toContain(`nextCursor=${manager.config.pageBytes + 20} `);
+  });
+
   it("returns initial prompts and a reusable next cursor from terminal.start", async () => {
     const { manager, factory } = build();
     const pending = createInteractiveSessionHandlers(manager)["terminal.start"]({ command: "repl", terminalMode: "required" }, { sessionId: ownerId, confirmed: true });

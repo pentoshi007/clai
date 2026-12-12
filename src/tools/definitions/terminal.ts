@@ -79,6 +79,7 @@ export const TOOL_DEFINITIONS_TERMINAL: ToolDefinition[] = [
       properties: {
         id: { type: "string" },
         cursor: outputCursor,
+        maxBytes: { type: "integer", minimum: 1, description: "Smaller page in redacted bytes, capped by session settings. Plain returns at least one available character." },
         waitMs: { type: "integer", minimum: 0, maximum: 30000, default: 0, description: "Output wait in ms; exited sessions return immediately." },
         view: outputView,
       },

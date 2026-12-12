@@ -39,6 +39,7 @@ type Proposal = { goal: string; detail: string; kind: string; entries: Normalize
 export interface PlanCreateOptions {
   readonly autoApprove: boolean;
   readonly qualityGate?: boolean | undefined;
+  readonly taskKind?: string | undefined;
 }
 
 function entryDetails(entry: NormalizedPlanTask): Pick<PlanTask, "acceptanceCriteria" | "steps" | "note"> {
@@ -49,14 +50,20 @@ function entryDetails(entry: NormalizedPlanTask): Pick<PlanTask, "acceptanceCrit
   };
 }
 
-function readProposal(args: ToolCall["args"]): Proposal | string {
-  const goal = normalizePlanGoal(args);
+function readProposal(args: ToolCall["args"], options: PlanCreateOptions): Proposal | string {
+  const goal = normalizePlanGoal(args) || (options.autoApprove ? "Tasks" : "");
   const entries = normalizePlanTaskEntries(args).filter(entry => !isBareTaskIdTitle(entry.title));
-  if (!goal || !entries.length) return "provide a string goal and a non-empty tasks array.";
+  if (!entries.length) return "provide a non-empty tasks array with descriptive titles.";
+  if (!goal) return "provide a string goal and a non-empty tasks array.";
   if (isLumpedSingleTask(entries.map(task => task.title))) {
     return "that single task lumps the whole build into one step. Break it into distinct outcomes (implementation, checks, and runtime verification).";
   }
-  return { goal, detail: normalizePlanDetail(args), kind: normalizePlanKind(args), entries };
+  return {
+    goal,
+    detail: normalizePlanDetail(args),
+    kind: normalizePlanKind(args, options.autoApprove ? options.taskKind : undefined),
+    entries,
+  };
 }
 
 function createFailure(reason: string): PlanToolResult {
@@ -102,7 +109,7 @@ async function extendExistingPlan(session: SessionPolicy, entries: NormalizedPla
     plan: saved.plan,
     display: chalk.cyan("  ● active plan extended (append-only)\n") + renderPlanForTerminal(saved.plan) + "\n",
     modelNote: `Preserved ACTIVE PLAN and appended ${appended.map(task => `[${task.id}]`).join(", ")}. ` +
-      "Do NOT re-execute completed work. Continue the current task or open the next ready one. For future follow-ups, use one plan.update to refresh the title/detail and append all new tasks together.",
+      "Do NOT re-execute completed work. Use task.add for new tasks or plan.update when the title also changes.",
   };
 }
 
@@ -151,10 +158,15 @@ function buildDraft(sessionId: string, proposal: Proposal, previous: SessionPlan
   const plan = createPlan({
     sessionId,
     goal: proposal.goal,
-    detail: proposal.detail,
+    detail: autoApprove ? "" : proposal.detail,
     kind: proposal.kind,
     taskTitles: proposal.entries.map(entry => entry.title),
-    meta: { ...previous?.meta, ...(projectRoot ? { projectRoot } : {}), ...(packageManager ? { packageManager } : {}) },
+    meta: {
+      ...previous?.meta,
+      ...(autoApprove ? { tasksOnly: true } : {}),
+      ...(projectRoot ? { projectRoot } : {}),
+      ...(packageManager ? { packageManager } : {}),
+    },
   });
   if (previous) preserveDraftTasks(plan, previous);
   setDraftTaskDetails(plan, proposal.entries);
@@ -177,16 +189,15 @@ async function saveDraft(plan: SessionPlan, previous: SessionPlan | undefined): 
 
 function describeCreatedPlan(plan: SessionPlan, autoApprove: boolean): PlanToolResult {
   const first = readyPlanTasks(plan)[0];
-  const heading = autoApprove ? "plan created (auto-approved)" : "planning";
-  const next = autoApprove
-    ? `Execute now.${first ? ` Start with [${first.id}] "${first.title}".` : ""} task.update in_progress → work → verify → done.`
-    : "STOP here and wait for approval. On revision feedback, call plan.create once with the COMPLETE updated goal/detail/tasks; omit obsolete work. Then STOP again for Accept, Discard, View, or Suggest changes.";
+  const heading = autoApprove ? "tasks created" : "planning";
   return {
     handled: true,
     ok: true,
     plan,
     display: chalk.cyan(`  ● ${heading}\n`) + renderPlanForTerminal(plan) + "\n",
-    modelNote: `Plan saved with ${plan.tasks.length} task(s). ${next} When run/verify completes: report URL, port, job id, and that the server is still running.`,
+    modelNote: autoApprove
+      ? `Saved ${plan.tasks.length} tasks.${first ? ` First ready: [${first.id}].` : ""} Continue with task.update and verify before done.`
+      : `Plan saved with ${plan.tasks.length} task(s). STOP here and wait for approval. On revision feedback, call plan.create once with the COMPLETE updated goal/detail/tasks; omit obsolete work. Then STOP again for Accept, Discard, View, or Suggest changes.`,
   };
 }
 
@@ -203,11 +214,14 @@ function rejectThinDraft(proposal: Proposal): PlanToolResult | undefined {
 
 export async function handlePlanCreate(call: ToolCall, session: SessionPolicy, options: PlanCreateOptions): Promise<PlanToolResult> {
   const { autoApprove } = options;
-  const proposal = readProposal(call.args);
+  const proposal = readProposal(call.args, options);
   if (typeof proposal === "string") return createFailure(proposal);
   const previous = await loadPlan(session.sessionId);
   if (previous && previous.status !== "draft") {
-    if (isPlanTerminal(previous) && looksLikeRunOnlyGoal(proposal.goal, proposal.detail)) {
+    const runOnly = looksLikeRunOnlyGoal(proposal.goal, proposal.detail) ||
+      (autoApprove && !normalizePlanGoal(call.args) && !proposal.detail &&
+        proposal.entries.every(entry => looksLikeRunOnlyGoal(proposal.goal, entry.title)));
+    if (isPlanTerminal(previous) && runOnly) {
       return createFailure("Do NOT create a new plan just to run or verify the existing app. Use the runtime tools and preserve completed work.");
     }
     return extendExistingPlan(session, proposal.entries);

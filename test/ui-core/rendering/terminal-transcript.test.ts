@@ -46,6 +46,7 @@ describe("terminal command and action presentation", () => {
     expect(formatToolArgs({ name: "terminal.send", args: { id: "its_demo", kind: "control", control: "interrupt" } })).toContain("control=interrupt");
     expect(formatToolArgs({ name: "terminal.send", args: { id: "its_demo", kind: "eof" } })).toContain("eof");
     expect(formatToolArgs({ name: "terminal.read", args: { id: "its_demo", cursor: 10, waitMs: 500 } })).toContain("cursor=10 · waitMs=500");
+    expect(formatToolArgs({ name: "terminal.read", args: { id: "its_demo", cursor: 10, maxBytes: 50 } })).toContain("cursor=10 · maxBytes=50");
     expect(formatToolArgs({ name: "terminal.list", args: {} })).toBe("");
   });
 
@@ -58,6 +59,26 @@ describe("terminal command and action presentation", () => {
 });
 
 describe("terminal output parity", () => {
+  it("shows active sessions first, including the one on the frame header", () => {
+    const rows = ["its_live running transport=pty latestCursor=2", "its_old exited transport=pipe latestCursor=0 processExit=4"];
+    expect(presentOutput("[terminal.list] " + rows.join("\n"), undefined, false, "terminal.list").lines).toEqual(rows);
+  });
+
+  it("shows pending bytes and the resume cursor, distinguishes an idle read from a gap", () => {
+    const page = (next: number, earliest: number, latest: number, body: string[]) => [
+      "[terminal.read] state=running",
+      `[terminal.output cursor=4 nextCursor=${next} earliestAvailableCursor=${earliest} latestCursor=${latest} hasMore=${next < latest} view=plain]`,
+      ...body, "[/terminal.output]",
+    ].join("\n");
+    const lines = (raw: string) => presentOutput(raw, undefined, false, "terminal.read").lines;
+    expect(lines(page(7, 0, 65, ["abc"])).at(-1)).toContain("nextCursor=7 · 58 B pending");
+    expect(lines(page(4, 0, 4, [])).join("\n")).toContain("No new output");
+    const gap = lines(page(4, 11, 25, []) + "\n[OUTPUT_GAP] Requested output evicted.");
+    expect(gap.join("\n")).toContain("Resume at cursor=11");
+    expect(gap.join("\n")).not.toContain("No new output");
+    expect(gap[0]).toContain("OUTPUT_GAP");
+  });
+
   it("preserves repeats, indentation, literal generic-noise lines, and prompt spaces", () => {
     const output = presentOutput(framed, undefined, false, "terminal.send");
     expect(output.lines.slice(0, 6)).toEqual(body.split("\n"));

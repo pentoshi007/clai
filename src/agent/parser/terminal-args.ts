@@ -26,7 +26,7 @@ export function formatTerminalArgs(call: ToolCall): string | undefined {
     }
     if (args.submit === "none") fields.push("submit=none");
   }
-  for (const key of ["cursor", "waitMs", "quietMs", "deadlineMs", "view"] as const) {
+  for (const key of ["cursor", "waitMs", "maxBytes", "quietMs", "deadlineMs", "view"] as const) {
     const value = args[key];
     if (typeof value === "string" || typeof value === "number") fields.push(`${key}=${value}`);
   }

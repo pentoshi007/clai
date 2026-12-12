@@ -67,6 +67,54 @@ describe("Property 7: cursor assignment preserves observation order", () => {
 
 // Feature: interactive-terminal-sessions, Property 8: Cursor pagination is gap-free within retention
 describe("Property 8: cursor pagination is gap-free within retention", () => {
+  it("keeps partial events in order when a plain page ends just before a multibyte character", () => {
+    const { store } = makeStore();
+    store.ingest("stdout", Buffer.from("xx🙂yy"), 1);
+    store.ingest("stderr", Buffer.from("zzz"), 2);
+    store.finish();
+    const read = (cursor: number, maxBytes: number) =>
+      store.page({ cursor, maxBytes, view: "plain", operation: "read", sessionId: "s" }).page;
+    const page = read(0, 4);
+    expect(page.nextCursor).toBe(2);
+    expect(page.events.map(event => event.content)).toEqual(["xx"]);
+    const next = read(page.nextCursor, 4);
+    expect(next.events.map(event => event.content)).toEqual(["🙂"]);
+    expect(read(next.nextCursor, 5).events.map(event => event.content)).toEqual(["yy", "zzz"]);
+  });
+
+  it("defers a character at an event boundary and always makes progress on tiny plain pages", () => {
+    const { store } = makeStore();
+    store.ingest("stdout", Buffer.from("xyz"), 1);
+    store.ingest("stdout", Buffer.from("界🙂!"), 2);
+    store.finish();
+    for (const maxBytes of [1, 2, 3, 4, 5]) {
+      let text = "";
+      let cursor = 0;
+      while (cursor < store.latestCursor) {
+        const { page } = store.page({ cursor, maxBytes, view: "plain", operation: "read", sessionId: "s" });
+        expect(page.nextCursor).toBeGreaterThan(cursor);
+        expect(page.decodingLoss).toBe(false);
+        text += page.events.map(event => event.content).join("");
+        cursor = page.nextCursor;
+      }
+      expect(text).toBe("xyz界🙂!");
+    }
+  });
+
+  it("seeks across repeated retention window rotations without losing stream identity", () => {
+    const { store } = makeStore({ memoryWindowBytes: 3073 });
+    for (let i = 0; i < 10_000; i++) {
+      store.ingest(i % 2 ? "stderr" : "stdout", Buffer.from(i % 2 ? "yy" : "xx"), i);
+    }
+    const read = (cursor: number) => store.page({ cursor, view: "encoded", operation: "read", sessionId: "s", maxBytes: 3 });
+    expect(store.earliestCursor).toBe(16_927);
+    expect(read(16_926).ok).toBe(false);
+    expect(Buffer.from(decodePage(read(16_927).page.events)).toString()).toBe("yxx");
+    expect(read(19_999).page.events[0]).toMatchObject({ stream: "stderr", observedAt: 9999, endCursor: 20_000 });
+    expect(read(20_000).page.events).toEqual([]);
+    expect(read(20_001).ok).toBe(false);
+  });
+
   it("reconstructs every retained byte exactly once across repeated pages", () => {
     fc.assert(
       fc.property(

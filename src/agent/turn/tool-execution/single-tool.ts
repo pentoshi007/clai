@@ -245,10 +245,12 @@ export const runSingleTool = async (
       queueResponderLedger: (notification) =>
         deps.deferredResponderLedgerNotifications.push(notification),
       handlePlanTool: async (planCall) => {
+        const { kind } = deps.outcomeState.outcome;
         const planResult = await handlePlanTool(planCall, deps.session, {
           loopGuard: deps.loopGuard,
           step: deps.step(),
           autoApprove: !deps.isPlanMode,
+          taskKind: kind === "build" ? "coding" : kind,
           turnEnd: true,
           taskWork: { ledger: deps.toolState.taskWorkLedger, looseWork: deps.sessionLooseWork },
           qualityGate: !deps.toolState.planDraftRejected,

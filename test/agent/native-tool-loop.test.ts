@@ -118,6 +118,67 @@ describe("native tool loop integration", () => {
     }
   });
 
+  it("creates and opens Agent tasks in one round without a plan or approval pause", async () => {
+    const provider = "openai";
+    const model = "gpt-4o-mini";
+    const session = createSessionPolicy("native-tasks-only");
+    const sent: Pick<CompletionRequest, "messages" | "tools">[] = [];
+    streamMock.mockImplementation(async (request: CompletionRequest, onToken: (text: string) => void) => {
+      sent.push(structuredClone({ messages: request.messages, tools: request.tools }));
+      if (sent.length === 1) return {
+        text: "", provider, model, finishReason: "tool_calls",
+        toolCalls: [
+          { id: "create", name: "plan.create", args: { tasks: ["Reproduce the editor issue", "Fix keyboard navigation"] } },
+          { id: "open", name: "task.update", args: { taskId: "t1", state: "in_progress" } },
+        ],
+      };
+      onToken("Tasks ready.");
+      return { text: "Tasks ready.", provider, model, toolCalls: [turnEnd("end", "stop_requested")], finishReason: "tool_calls" };
+    });
+    const { runAgentLoop } = await import("../../src/agent/runner.js");
+    await runAgentLoop("Track tasks to fix the editor regression. Stop after opening the first task.", {
+      provider, model, toolCalling: "native", session, maxSteps: 4,
+    });
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.tools).toEqual(sent[0]!.tools);
+    expect(sent[1]!.messages.slice(0, sent[0]!.messages.length)).toEqual(sent[0]!.messages);
+    const results = sent[1]!.messages.filter(message => message.role === "tool");
+    expect(results.map(message => [message.toolCallId, message.ok])).toEqual([["create", true], ["open", true]]);
+    const active = sent[1]!.messages.filter(message => message.content.startsWith("ACTIVE PLAN"));
+    expect(active).toHaveLength(1);
+    expect(active[0]!.content).toContain("[t1] (in_progress)");
+    expect(active[0]!.content).not.toContain("The user APPROVED");
+    expect(await loadPlan(session.sessionId)).toMatchObject({
+      detail: "", kind: "bugfix", status: "in_progress", tasks: [{ id: "t1", state: "in_progress" }, { id: "t2", state: "pending" }],
+    });
+  });
+
+  it("settles dependent Agent calls without running them if task creation failed", async () => {
+    const provider = "openai";
+    const model = "gpt-4o-mini";
+    const session = createSessionPolicy("native-failed-tasks");
+    const target = join(cwd, "unrun.txt");
+    streamMock.mockResolvedValueOnce({
+      text: "", provider, model, finishReason: "tool_calls", toolCalls: [
+        { id: "create", name: "plan.create", args: { tasks: [] } },
+        { id: "later", name: "fs.write", args: { path: target, content: "unexpected" } },
+      ],
+    }).mockImplementation(async (request: CompletionRequest, onToken: (text: string) => void) => {
+      const results = request.messages.filter(message => message.role === "tool");
+      expect(results.map(message => [message.toolCallId, message.ok])).toEqual([["create", false], ["later", false]]);
+      expect(results[1]?.content).toContain("not executed");
+      onToken("Stopped.");
+      return { text: "Stopped.", provider, model, toolCalls: [turnEnd("end", "stop_requested")], finishReason: "tool_calls" };
+    });
+    const { runAgentLoop } = await import("../../src/agent/runner.js");
+    await runAgentLoop("Create tasks before saving a file. Stop on error.", {
+      provider, model, toolCalling: "native", session, maxSteps: 4,
+    });
+    expect(streamMock).toHaveBeenCalledTimes(2);
+    expect(await loadPlan(session.sessionId)).toBeUndefined();
+    await expect(readFile(target)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("refreshes a completed plan in one native tool round", async () => {
     const plan = createPlan({ sessionId: "native-plan-follow-up", goal: "Polish editor layout", detail: "Keep keyboard behavior stable", taskTitles: ["Fix editor spacing"] });
     plan.tasks[0]!.state = "done";
@@ -152,7 +213,7 @@ describe("native tool loop integration", () => {
     expect(result).toContain("Updated the plan");
     expect(streamMock).toHaveBeenCalledTimes(2);
     expect(updates.filter(update => update.goal === goal)).toHaveLength(1);
-    expect(await loadPlan(plan.sessionId)).toMatchObject({ goal, version: 2, tasks: [
+    expect(await loadPlan(plan.sessionId)).toMatchObject({ goal, detail: plan.detail, version: 2, tasks: [
       { id: "t1", state: "done" }, { id: "t2", state: "pending" }, { id: "t3", state: "pending", dependencies: ["t2"] },
     ] });
   });
