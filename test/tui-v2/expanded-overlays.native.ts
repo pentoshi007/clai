@@ -32,6 +32,7 @@ const settle = async (action: () => unknown = () => undefined, waitMs = 80): Pro
   return setup.captureCharFrame();
 };
 const evidence: string[] = [];
+const theme = themeFor(services.capabilities.themeHint);
 const settlesUntil = async (
   predicate: (frame: string) => boolean,
   tries = 12,
@@ -47,14 +48,20 @@ const assertPickerTitle = (title: string, width: number): void => {
   const row = setup.captureSpans().lines[heading.y]!;
   const text = row.spans.map((span) => span.text).join("");
   assert.equal(text.slice(heading.x, heading.x + width), centerChromeRow(title, width));
-  const theme = themeFor(services.capabilities.themeHint);
   const foregrounds = row.spans.flatMap((span) => Array.from({ length: span.width }, () => span.fg));
   const backgrounds = row.spans.flatMap((span) => Array.from({ length: span.width }, () => span.bg));
   assert.ok(foregrounds.slice(heading.x, heading.x + width).every((color) => color.equals(RGBA.fromHex(theme.white))));
-  assert.ok(backgrounds.slice(heading.x, heading.x + width).every((color) => !color.equals(RGBA.fromHex(theme.aquaLight))));
+  assert.ok(backgrounds.slice(heading.x, heading.x + width).every((color) => color.equals(RGBA.fromHex(theme.background.hex))));
+};
+const assertRowBackground = (label: string, expected: string): void => {
+  const row = setup.captureSpans().lines.find((line) => line.spans.some((span) => span.text.includes(label)));
+  assert.ok(row, `Missing row for ${label}`);
+  const cells = row.spans.flatMap((span) => Array.from({ length: span.width }, () => span.bg));
+  const inset = setup.renderer.root.findDescendantById("picker-options")?.x ?? 1;
+  const background = RGBA.fromHex(expected);
+  assert.ok(cells.slice(inset, -inset).every((color) => color.equals(background)), `Background for ${label}`);
 };
 const assertPickerFocusContrast = (label: string): void => {
-  const theme = themeFor(services.capabilities.themeHint);
   const span = setup.captureSpans().lines.flatMap((line) => line.spans)
     .find((candidate) => candidate.text.includes(label));
   assert.ok(span);
@@ -64,15 +71,13 @@ const assertPickerFocusContrast = (label: string): void => {
 const pickerRowText = (row: number): string => setup.captureSpans().lines[row]!.spans
   .map((span) => span.text).join("").replace(/│/g, "").trim();
 const assertCompletionHeaderStyle = (): void => {
-  const theme = themeFor(services.capabilities.themeHint);
   const span = setup.captureSpans().lines.flatMap((line) => line.spans)
     .find((candidate) => /commands · \d+/.test(candidate.text));
   assert.ok(span);
   assert.ok(span.fg.equals(RGBA.fromHex(theme.white)));
-  assert.ok(!span.bg.equals(RGBA.fromHex(theme.aquaLight)));
+  assert.ok(span.bg.equals(RGBA.fromHex(theme.background.hex)));
 };
 const assertFocusedCompletionContrast = (): void => {
-  const theme = themeFor(services.capabilities.themeHint);
   const span = setup.captureSpans().lines.flatMap((line) => line.spans)
     .find((candidate) => candidate.text.includes("❯"));
   assert.ok(span);
@@ -203,10 +208,17 @@ try {
     options: [
       { value: "first", label: "First option", description: "First description" },
       { value: "second", label: "Second option", description: "Second description" },
+      { value: "third", label: "Third option", description: "Third description" },
     ],
   }, () => services.overlay.close()));
   assertPickerFocusContrast("First option");
   assertPickerFocusContrast("First description");
+  assertRowBackground("type to filter", theme.background.hex);
+  assertRowBackground("Second option", theme.rowB);
+  assertRowBackground("Second description", theme.rowB);
+  assertRowBackground("Third option", theme.background.hex);
+  assertRowBackground("Third description", theme.background.hex);
+  assertRowBackground("esc close", theme.background.hex);
   assertPickerFilterSpacing();
   const spacingRows = setup.captureCharFrame().split("\n");
   const firstDescription = spacingRows.findIndex((row) => row.includes("First description"));
@@ -385,6 +397,10 @@ try {
   assert.equal(services.overlay.getState().kind, "none");
   assertCompletionHeaderStyle();
   assertFocusedCompletionContrast();
+  const suggestions = services.commands.suggestions("/");
+  assertRowBackground(`/${suggestions[1]!.name} `, theme.rowB);
+  assertRowBackground(`/${suggestions[2]!.name} `, theme.background.hex);
+  assertRowBackground("more matches", theme.background.hex);
   assert.match(slashMenu, /commands ·/);
   const slashRows = slashMenu.split("\n");
   const menuTop = slashRows.findIndex((line) => /commands · \d+/.test(line));
