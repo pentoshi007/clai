@@ -186,10 +186,25 @@ describe("shrink resize guard", () => {
 
     test.terminal.columns = 100;
     test.signals.emitResize();
+    expect(test.renderer.width).toBe(100);
     expect(test.rendered()).toBe(1);
     expect(test.renderer.forceFullRepaintRequested).toBe(true);
     expect(test.written).toContain(CLEAR_SCREEN);
 
+    dispose();
+  });
+
+  it.each([true, false])("reclaims the last row on rebound with final signal=%s", (signal) => {
+    const test = harness();
+    const dispose = installShrinkResizeGuard(test);
+    test.terminal.getWindowSize = () => [100, 23];
+    test.signals.emitResize();
+    expect(test.renderer.height).toBe(23);
+    test.terminal.getWindowSize = () => [100, 24];
+    if (signal) test.signals.emitResize();
+    vi.advanceTimersByTime(200);
+    expect(test.renderer.height).toBe(24);
+    expect(test.rendered()).toBe(1);
     dispose();
   });
 

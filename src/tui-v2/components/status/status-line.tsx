@@ -458,6 +458,7 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
         flexDirection: "row",
         width: "100%",
         height: 1,
+        flexShrink: 0,
         alignItems: "center",
         justifyContent: "space-between",
         backgroundColor: bgColor(theme.background),

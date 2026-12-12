@@ -1,4 +1,5 @@
 import { writeTerminalDirect } from "../../os/terminal-write.js";
+import { measureTerminal, type TerminalDimensions, type TerminalSize } from "../../ui-core/layout/terminal-size.js";
 import { forceFullRepaint } from "./resize-repaint.js";
 
 export interface RenderBufferLike {
@@ -18,10 +19,7 @@ export interface ResizeSignalSource {
   off(event: "SIGWINCH", listener: () => void): unknown;
 }
 
-export interface TerminalSizeSource {
-  getWindowSize?(): [number, number] | undefined;
-  readonly columns?: number | undefined;
-  readonly rows?: number | undefined;
+export interface TerminalSizeSource extends TerminalDimensions {
   write?(text: string): unknown;
 }
 
@@ -32,27 +30,11 @@ export interface ShrinkResizeGuardOptions {
   readonly settleMs?: number | undefined;
 }
 
-interface TerminalSize {
-  readonly columns: number;
-  readonly rows: number;
-}
-
 const DEFAULT_SETTLE_MS = 150;
 const CLEAR_SCREEN_SEQUENCE = "\x1b[r\x1b[0m\x1b[H\x1b[2J\x1b[3J\x1b[H";
 
-function readSize(source: TerminalSizeSource): TerminalSize {
-  const windowSize = source.getWindowSize?.();
-  return {
-    columns: windowSize?.[0] ?? source.columns ?? 0,
-    rows: windowSize?.[1] ?? source.rows ?? 0,
-  };
-}
-
 function isShrink(previous: TerminalSize, next: TerminalSize): boolean {
-  if (next.columns <= 0 || next.rows <= 0) return false;
-  const narrower = previous.columns > 0 && next.columns < previous.columns;
-  const shorter = previous.rows > 0 && next.rows < previous.rows;
-  return narrower || shorter;
+  return next.columns < previous.columns || next.rows < previous.rows;
 }
 
 function clearScreen(
@@ -93,7 +75,7 @@ export function installShrinkResizeGuard(
   const signals = options.signals ?? process;
   const settleMs = options.settleMs ?? DEFAULT_SETTLE_MS;
   let active = true;
-  let previous = readSize(terminal);
+  let previous = measureTerminal(terminal);
   let settling: ReturnType<typeof setTimeout> | undefined;
   let suppressed = false;
   let originalRequestRender: (() => void) | undefined;
@@ -119,24 +101,34 @@ export function installShrinkResizeGuard(
     if (!forceFullRepaint(options.renderer)) options.renderer.requestRender();
   };
 
-  const onSettled = (): void => {
+  const onSettled = (size = measureTerminal(terminal, previous)): void => {
     settling = undefined;
-    restore();
-    if (!active) return;
+    try {
+      if (!active || options.renderer.isDestroyed) return;
+      if (size.columns !== previous.columns || size.rows !== previous.rows) {
+        previous = size;
+        options.renderer.resize(size.columns, size.rows);
+      }
+    } finally {
+      restore();
+    }
     heal();
   };
 
   const onResizeSignal = (): void => {
     if (!active || options.renderer.isDestroyed) return;
-    const next = readSize(terminal);
-    const shrunk = isShrink(previous, next);
-    previous = next;
-    if (!shrunk) {
-      if (!suppressed) return;
+    const next = measureTerminal(terminal);
+    if (!next.columns || !next.rows) return;
+    if (!isShrink(previous, next)) {
+      if (!suppressed) {
+        previous = next;
+        return;
+      }
       if (settling !== undefined) clearTimeout(settling);
-      onSettled();
+      onSettled(next);
       return;
     }
+    previous = next;
     if (!suppressed) {
       suppressed = true;
       originalRequestRender = options.renderer.requestRender.bind(options.renderer);

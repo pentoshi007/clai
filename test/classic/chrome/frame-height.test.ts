@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { render } from "ink-testing-library";
 import { describe, expect, it } from "vitest";
 import { Chrome } from "../../../src/classic/chrome/Chrome.js";
+import { readTerminalSize } from "../../../src/classic/chrome/use-terminal-size.js";
 import {
   allocateChrome,
   type ChromeDemand,
@@ -66,10 +67,24 @@ describe("Ink frame height equals ChromeLayout.total", () => {
       it(`rows=${rows} · ${name}`, () => {
         const { rows: frameRows, total } = frameOf(demand({ ...over, rows }));
         expect(frameRows).toHaveLength(total);
-        expect(total).toBeLessThanOrEqual(rows);
+        expect(total).toBe(rows);
+        expect(frameRows.at(-1)).toContain("status");
       });
     }
   }
+
+  it("reads the live last row and tolerates an unavailable terminal", () => {
+    const source = {
+      columns: 80, rows: 23,
+      getWindowSize: (): [number, number] => [80, 24],
+      on() {}, off() {},
+    };
+    expect(readTerminalSize(source)).toEqual({ columns: 80, rows: 24 });
+    source.getWindowSize = () => [0, 0];
+    expect(readTerminalSize(source)).toEqual({ columns: 80, rows: 23 });
+    source.getWindowSize = () => { throw new Error("detached"); };
+    expect(readTerminalSize(source)).toEqual({ columns: 80, rows: 23 });
+  });
 
   it("never writes past the last column", () => {
     for (const columns of [20, 44, 80, 120]) {
