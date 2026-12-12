@@ -26,7 +26,7 @@ function render(state = PLAN_INITIAL_STATE, focused = true, theme = ink, rows = 
 describe("plan rows", () => {
   it("shows the progress bar and the done counter", () => {
     const { frame, rows } = render();
-    expect(frame.title).toBe("Tasks");
+    expect(frame.title).toBe(`Tasks · ${PLAN.goal}`);
     expect(frame.borderColor).toBe("border");
     expect(frame.counter).toBe("1/3 done");
     expect(rows[1]).toContain("████░░░░░░░░");

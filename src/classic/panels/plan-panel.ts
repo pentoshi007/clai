@@ -2,6 +2,7 @@ import type { PlanTask, SessionPlan } from "../../store/plan.js";
 import {
   formatPlanPagerDocument,
   orderPlanTasksForDisplay,
+  planDisplayGoal,
   progressBar,
   progressView,
   taskPaneGlyph,
@@ -61,6 +62,7 @@ export function planKey(input: PlanKeyInput): PanelKeyResult<PlanPanelState> {
 
 export interface PlanViewInput {
   readonly ink: InkTheme;
+  readonly session?: { readonly sessionId: string; readonly title?: string | undefined };
   readonly columns: number;
   readonly rows: number;
   readonly plan: SessionPlan;
@@ -144,7 +146,7 @@ export function planView(input: PlanViewInput): PanelFrameInput {
     ink,
     columns: input.columns,
     rows: input.rows,
-    title: "Tasks",
+    title: `Tasks · ${planDisplayGoal(input.plan, input.session)}`,
     borderColor: "border",
     counter: `${progress.done}/${progress.total} done`,
     hints: [

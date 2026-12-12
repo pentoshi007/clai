@@ -82,6 +82,7 @@ describe("plan draft quality", () => {
     const created = await run("agent", create, true, true);
     expect(created.ok).toBe(true);
     expect(created.plan).toMatchObject({
+      goal: completeTasks[0]!.title,
       status: "approved",
       detail: "",
       tasks: [
@@ -100,8 +101,33 @@ describe("plan draft quality", () => {
     expect(added.ok).toBe(true);
     const stored = (await loadPlan("agent"))!;
     expect(stored.meta?.tasksOnly).toBe(true);
+    expect(stored.meta?.inferredGoal).toBe(true);
+    const renamed = await run("agent", { name: "plan.update", args: { goal: "Webhook retries and metrics" } }, true, true);
+    expect(renamed.plan?.goal).toBe("Webhook retries and metrics");
+    expect(renamed.plan?.meta?.inferredGoal).toBeUndefined();
     expect(stored.tasks.slice(0, 2)).toEqual(created.plan!.tasks);
     expect(stored.tasks[2]).toMatchObject({ id: "t3", dependencies: ["t1"], resourceLocks: ["metrics"] });
+  });
+
+  it("keeps one evolving Agent goal across follow-ups without recreating the plan", async () => {
+    const { plan } = await run("evolving", planCreate({ goal: "Retry webhooks", tasks: completeTasks }), true, true);
+    plan!.status = "completed";
+    for (const task of plan!.tasks) task.state = "done";
+    await savePlan(plan!);
+    const extend = (goal: string, title: string) =>
+      run("evolving", { name: "plan.update", args: { goal, tasks: [title] } }, true, true);
+    const metrics = await extend("Webhook retries and delivery metrics", "Record retry counts");
+    expect(metrics.plan?.goal).toBe("Webhook retries and delivery metrics");
+    const goal = "Webhook retries, delivery metrics and alerts";
+    const alerts = await extend(goal, "Configure delivery alerts");
+    expect(alerts.plan?.goal).toBe(goal);
+    const added = await run("evolving", { name: "task.add", args: { tasks: ["Check alert thresholds"] } }, true, true);
+    expect(added.ok).toBe(true);
+    const saved = (await loadPlan("evolving"))!;
+    expect(saved).toMatchObject({ goal, detail: "", meta: { tasksOnly: true } });
+    expect(saved.tasks.slice(0, 2)).toEqual(plan!.tasks);
+    expect(saved.tasks.map(task => task.id)).toEqual(["t1", "t2", "t3", "t4", "t5"]);
+    expect(formatPlanPagerDocument(saved)).toContain(goal);
   });
 
   it("keeps completed work closed for run-only requests with or without a legacy brief", async () => {

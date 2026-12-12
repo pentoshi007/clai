@@ -107,15 +107,10 @@ export function handlePlanPager(services: AppServices): void {
       services.session.notice("info", "no active plan yet");
       return;
     }
-    const { formatPlanPagerDocument } = await import(
+    const { planPagerContent } = await import(
       "../../rendering/plan-view.js"
     );
-    services.overlay.openPager(
-      `Plan · ${plan.goal}`,
-      formatPlanPagerDocument(plan),
-      undefined,
-      undefined,
-      "force",
-    );
+    const { title, body } = planPagerContent(plan, services.session.getState());
+    services.overlay.openPager(title, body, undefined, undefined, "force");
   })();
 }

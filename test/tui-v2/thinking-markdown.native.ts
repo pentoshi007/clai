@@ -77,6 +77,7 @@ function assertPlainColor(): void {
   const span = setup.captureSpans().lines.flatMap((line) => line.spans).find((candidate) => candidate.text.includes("plain"));
   assert.ok(span, setup.captureCharFrame());
   assert.deepEqual(span.fg.toInts(), expected);
+  assert.deepEqual(span.bg.toInts(), RGBA.fromHex(theme.background.hex).toInts());
 }
 
 try {

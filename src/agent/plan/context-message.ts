@@ -30,7 +30,7 @@ export function planContextMessage(plan: SessionPlan, approved: boolean): string
   if (plan.meta?.projectRoot) lines.push(`project_root: ${plan.meta.projectRoot}`);
   if (plan.meta?.packageManager) lines.push(`package_manager: ${plan.meta.packageManager}`);
   if (approved && isAgentTaskList(plan)) {
-    lines.push("Keep one foreground task active. Use these IDs, preserve completed evidence, and add new in-scope work with task.add. Verify before done. Responder tasks advance automatically. Read their results with job.read.");
+    lines.push("Keep one foreground task active. Preserve IDs and evidence. For expanded scope, use plan.update with a short goal covering all requests and only new tasks. If the goal still fits, batch additions with task.add. Verify before done. Responder tasks advance automatically. Read their results with job.read.");
     const next = planNextDirective(plan);
     if (next) lines.push(next);
     return lines.join("\n");

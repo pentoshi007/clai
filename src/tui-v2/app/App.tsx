@@ -335,16 +335,11 @@ export function App(): ReactNode {
               .catch(() => undefined);
           }
           if (live) {
-            const { formatPlanPagerDocument } = await import(
+            const { planPagerContent } = await import(
               "../../ui-core/rendering/plan-view.js"
             );
-            services.overlay.openPager(
-              `Plan · ${live.goal}`,
-              formatPlanPagerDocument(live),
-              undefined,
-              undefined,
-              "force",
-            );
+            const { title, body } = planPagerContent(live, services.session.getState());
+            services.overlay.openPager(title, body, undefined, undefined, "force");
             notify(services, "Plan detail", { key: "plan-detail", durationMs: 1200 });
           } else {
             notify(services, "No active plan yet", {
@@ -421,7 +416,7 @@ export function App(): ReactNode {
         height: splitTasks ? "100%" : overlayPaneHeight,
         flexShrink: 0,
         borderColor: theme.inputBorder,
-        backgroundColor: theme.statusBackground,
+        backgroundColor: bgColor(theme.background),
       }}
       onMouseScroll={onPlanWheel}
     >

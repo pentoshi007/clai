@@ -3,6 +3,8 @@ import type { SessionPlan } from "../../../src/store/plan.js";
 import {
   activeTaskId,
   formatPlanPagerDocument,
+  planDisplayGoal,
+  planPagerContent,
   planStatusChip,
   progressBar,
   progressView,
@@ -77,6 +79,28 @@ describe("plan-view rendering helpers (PLAN-001)", () => {
   it("finds the first pending/in-progress task as active (PLAN-002)", () => {
     expect(activeTaskId(plan())).toBe("t2");
     expect(activeTaskId(plan({ tasks: [{ id: "t1", title: "one", state: "done" }] }))).toBeUndefined();
+  });
+
+  it("recovers old task headings without modifying the stored goal or exposing responder commands", () => {
+    const old = plan({ goal: "Tasks", detail: "", meta: { tasksOnly: true }, tasks: [
+      { id: "r", title: "npm test", responderOwned: true, state: "in_progress" },
+      { id: "t1", title: "Restore cursor position", state: "pending" },
+    ] });
+    expect(planDisplayGoal(old)).toBe("Restore cursor position");
+    expect(formatPlanPagerDocument(old)).toMatch(/^# Restore cursor position\n/);
+    const session = { sessionId: old.sessionId, title: "Cursor and scrolling" };
+    expect(planDisplayGoal(old, session)).toBe(session.title);
+    const next = { ...session, title: "Cursor, scrolling and keyboard shortcuts" };
+    expect(planPagerContent(old, next)).toMatchObject({
+      title: "Plan · Cursor, scrolling and keyboard shortcuts",
+      body: expect.stringContaining("# Cursor, scrolling and keyboard shortcuts"),
+    });
+    expect(planDisplayGoal(old, { ...next, sessionId: "other" })).toBe("Restore cursor position");
+    expect(planDisplayGoal({ ...old, goal: "Restore cursor position", meta: { tasksOnly: true, inferredGoal: true } }, next)).toBe(next.title);
+    expect(planDisplayGoal({ ...old, goal: "Keyboard navigation" }, next)).toBe("Keyboard navigation");
+    expect(old.goal).toBe("Tasks");
+    expect(planDisplayGoal({ ...old, goal: "Keyboard navigation" })).toBe("Keyboard navigation");
+    expect(planDisplayGoal({ ...old, status: "draft" })).toBe("Tasks");
   });
 
   it("formats a full pager document with approach + tasks", () => {

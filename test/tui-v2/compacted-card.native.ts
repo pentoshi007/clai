@@ -55,6 +55,7 @@ for (const scenario of scenarios) {
         const frame = setup.captureCharFrame();
         const corners = setup.captureSpans().lines.flatMap(line => line.spans).filter(span => /[╭╰]/u.test(span.text));
         const aqua = RGBA.fromHex(theme.aqua).toInts();
+        for (const corner of corners) assert.deepEqual(corner.bg.toInts(), RGBA.fromHex(theme.background.hex).toInts(), context);
         assert.deepEqual(corners.map(corner => corner.fg.toInts()), [aqua, aqua], context);
         const flat = frame.replace(/[│╭╰]/g, " ").replace(/\s+/g, " ");
         assert.ok(flat.includes(scenario.heading), `${context}\n${frame}`);

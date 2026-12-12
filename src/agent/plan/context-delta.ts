@@ -9,6 +9,7 @@ export const PLAN_UPDATE_RESNAPSHOT_LINES = 12;
 interface EmittedPlanContext {
   readonly blocks: readonly { index: number; content: string }[];
   readonly structure: string;
+  readonly goal: string;
   readonly status: SessionPlan["status"];
   readonly states: ReadonlyMap<string, TaskState>;
   readonly deltaLines: number;
@@ -32,16 +33,17 @@ const taskStructure = (task: PlanTask): unknown[] => [
   task.steps,
 ];
 
-const planStructureKey = (plan: SessionPlan, approved: boolean, tasks = plan.tasks): string =>
-  JSON.stringify([
-    plan.goal,
-    approved && isAgentTaskList(plan) ? "tasks" : plan.status,
+const planStructureKey = (plan: SessionPlan, approved: boolean, tasks = plan.tasks): string => {
+  const checklist = approved && isAgentTaskList(plan);
+  return JSON.stringify([
+    checklist ? "tasks" : [plan.goal, plan.status],
     plan.detail,
     approved,
     plan.meta?.projectRoot,
     plan.meta?.packageManager,
     tasks.map(taskStructure),
   ]);
+};
 
 const taskStates = (plan: SessionPlan): Map<string, TaskState> =>
   new Map(plan.tasks.map((task) => [task.id, task.state]));
@@ -97,7 +99,7 @@ export const createPlanContextTracker = (): PlanContextTracker => {
     const index = latestPlanBlockIndex(messages);
     const message = messages[index];
     emitted = message
-      ? { blocks: [{ index, content: message.content }], structure, status: plan.status, states: taskStates(plan), deltaLines: 0 }
+      ? { blocks: [{ index, content: message.content }], structure, goal: plan.goal, status: plan.status, states: taskStates(plan), deltaLines: 0 }
       : undefined;
   };
 
@@ -116,6 +118,7 @@ export const createPlanContextTracker = (): PlanContextTracker => {
         return;
       }
       const changes = taskChanges(emitted.states, plan);
+      if (plan.goal !== emitted.goal) changes.unshift(`Goal: ${plan.goal}`);
       if (changes.length === 0 && plan.status === emitted.status) return;
       const deltaLines = emitted.deltaLines + Math.max(1, changes.length);
       if (deltaLines > PLAN_UPDATE_RESNAPSHOT_LINES) {
@@ -125,7 +128,7 @@ export const createPlanContextTracker = (): PlanContextTracker => {
       const content = renderPlanUpdate(changes, plan, approved);
       const blocks = [...emitted.blocks, { index: messages.length, content }];
       messages.push({ role: "system", content });
-      emitted = { blocks, structure, status: plan.status, states: taskStates(plan), deltaLines };
+      emitted = { blocks, structure, goal: plan.goal, status: plan.status, states: taskStates(plan), deltaLines };
     },
   };
 };

@@ -1,7 +1,7 @@
 import { submitComposerPrompt } from "../../ui-core/composer/submit-composer-prompt.js";
 import { notify } from "../../ui-core/notify.js";
 import { contextLimitChipPressed, contextLimitInput } from "../chrome/context-limit-editor.js";
-import { formatPlanPagerDocument } from "../../ui-core/rendering/plan-view.js";
+import { planPagerContent } from "../../ui-core/rendering/plan-view.js";
 import { openToolOutputPager } from "../../ui-core/rendering/open-tool-output.js";
 import { hasAnimatedTools } from "../../ui-core/rendering/tool-status-ball.js";
 import {
@@ -260,13 +260,8 @@ export async function openPlanDetail(host: WiringHost): Promise<void> {
     notify(host.services, "No active plan", { key: "plan" });
     return;
   }
-  host.services.overlay.openPager(
-    `Plan · ${plan.goal}`,
-    formatPlanPagerDocument(plan),
-    undefined,
-    undefined,
-    "force",
-  );
+  const { title, body } = planPagerContent(plan, sessionSnapshot(host));
+  host.services.overlay.openPager(title, body, undefined, undefined, "force");
   setPlanVisible(host, false);
 }
 

@@ -10,7 +10,7 @@
 | `agent` | Execute tasks with file, shell, and other tools under the configured permission policy. |
 | `plan` | Gather evidence and prepare a plan. Review it with `/view-plan`, then use `/implement` to approve execution or `/discard` to remove it. |
 
-Agent mode works directly on focused requests. For complex work it can track tasks without writing a separate plan or pausing for plan approval. New tasks can be added as evidence changes, keeping earlier progress and dependencies. Use Plan mode when you want a detailed proposal before execution.
+Agent mode works directly on focused requests. For complex work it can track tasks without writing a separate plan or pausing for plan approval. The task pane shows a short goal. When a follow-up expands the work, the agent can update that goal and add tasks together, preserving earlier progress and dependencies. Use Plan mode when you want a detailed proposal before execution.
 
 Switch modes with `/ask`, `/agent`, `/plan`, or `Shift+Tab`. A switch applies to the current session only; every new session starts in agent mode. Start in another mode with `clai --mode <mode>`.
 

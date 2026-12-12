@@ -50,6 +50,7 @@ export interface PlanTask {
 
 export interface PlanMeta {
   tasksOnly?: boolean | undefined;
+  inferredGoal?: boolean | undefined;
   projectRoot?: string | undefined;
   packageManager?: string | undefined;
   devCommand?: string | undefined;
