@@ -20,7 +20,7 @@ export function batchSectionsFor(ctx: BlockContext, item: ToolItem): BatchSectio
 }
 
 function readPathLine(ctx: BlockContext, path: string, ok: boolean): string {
-  const label = ctx.ink.fg(ok ? "inputBorder" : "diffDel", sanitizeDisplayText(path).replace(/\n/g, " "));
+  const label = ctx.ink.fg(ok ? "foreground" : "diffDel", sanitizeDisplayText(path).replace(/\n/g, " "));
   return clipRow(ctx, `    ${ctx.ink.fg("toolOutput", "Read")} ${label}`);
 }
 
@@ -29,7 +29,7 @@ function compactReadLines(ctx: BlockContext, section: BatchSection): string[] {
   if (files.length === 0) {
     const path = section.body.match(/^# fs\.read path=(.+?)(?= (?:lines|pattern|bytes)=|$)/m)?.[1];
     if (path) return [readPathLine(ctx, path, section.ok)];
-    return outputBodyRows(ctx, logicalOutputLines(section.body, section.name), false, { branch: false });
+    return outputBodyRows(ctx, logicalOutputLines(section.body, section.name), false, { branch: false, token: "foreground" });
   }
   return files.flatMap((file) => {
     const lines = [readPathLine(ctx, file.path, file.ok)];
@@ -53,8 +53,10 @@ export function buildBatchLines(ctx: BlockContext, item: ToolItem): string[] {
     const prefix = index === 0 ? `  ${ctx.glyphs.bodyBranch} ` : "    ";
     const exit = section.exitCode && section.exitCode !== 0 ? ` (exit ${section.exitCode})` : "";
     lines.push(clipRow(ctx, `${prefix}${glyph} ${name}${exit}`));
-    if (expanded) lines.push(...outputBodyRows(ctx, logicalOutputLines(section.body, section.name), true, { branch: false }));
-    else if (section.name === "fs.read") lines.push(...compactReadLines(ctx, section));
+    const isRead = section.name === "fs.read";
+    if (expanded) {
+      lines.push(...outputBodyRows(ctx, logicalOutputLines(section.body, section.name), true, { branch: false, token: isRead ? "foreground" : "toolOutput" }));
+    } else if (isRead) lines.push(...compactReadLines(ctx, section));
   }
   const summary = adaptPresenterGlyphs(batchSummaryLine(sections, "glyph"), ctx.ink.unicode);
   if (summary) lines.push(clipRow(ctx, `    ${ctx.ink.fg("hint", summary)}`));

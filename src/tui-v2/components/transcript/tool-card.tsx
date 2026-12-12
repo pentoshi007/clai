@@ -88,10 +88,9 @@ function fileChangeLineStats(
 function OutputLines(props: {
   lines: readonly string[];
   theme: Theme;
-  gutterFg: string;
+  bodyFg: string;
 }): ReactNode {
-  const { lines, theme, gutterFg } = props;
-  const bodyFg = theme.toolOutput;
+  const { lines, theme, bodyFg } = props;
   return (
     <>
       {lines.map((line, i) => {
@@ -103,7 +102,7 @@ function OutputLines(props: {
             wrapMode="none"
             style={{ height: 1, width: "100%", bg: colorHex(theme.background) }}
           >
-            <span style={{ fg: isGap ? theme.muted : gutterFg }}>{"│ "}</span>
+            <span style={{ fg: isGap ? theme.muted : theme.toolOutput }}>{"│ "}</span>
             <span
               style={{
                 fg: isGap ? theme.muted : bodyFg,
@@ -119,6 +118,13 @@ function OutputLines(props: {
   );
 }
 
+function batchOutputHint(expanded: boolean, hasBody: boolean, hidden: number): string | undefined {
+  if (!hasBody) return undefined;
+  if (expanded) return "expanded · ctrl+O to collapse";
+  const more = hidden > 0 ? `+${hidden} more · ` : "";
+  return `${more}click for full · ctrl+O to expand`;
+}
+
 function BatchSubCard(props: {
   section: BatchSection;
   theme: Theme;
@@ -130,87 +136,37 @@ function BatchSubCard(props: {
   const { section, theme, expanded, parentExpanded, onOpen, contentWidth } = props;
   const { capabilities } = useServices();
   const presented = presentBatchSection(section, expanded, contentWidth, "first-three");
+  const status = batchToolStatus(section);
   const statusText = toolStatusText(presented.statusLabel);
-  const hasBody = section.body.trim().length > 0;
-  const status = section.status ?? (section.ok ? "ok" : "fail");
-  const statusFg =
-    status === "running"
-      ? theme.activity
-      : status === "ok"
-        ? theme.success
-        : status === "cancelled"
-          ? theme.muted
-          : theme.diffDel;
-
+  const statusFg = colorHex(theme[section.status === "cancelled" ? "muted" : STATUS_COLOR[status]]);
+  const bodyFg = section.name === "fs.read" ? theme.foreground : theme.toolOutput;
+  const footerHint = batchOutputHint(expanded, presented.hasBody, presented.hiddenAboveCount);
   const click = useClickWithoutDrag(() => {
-    if (parentExpanded) return;
-    onOpen(section);
+    if (!parentExpanded) onOpen(section);
   });
 
-  let footerHint: string | undefined;
-  if (presented.hasBody) {
-    if (expanded) {
-      footerHint = "expanded · ctrl+O to collapse";
-    } else if (presented.hiddenAboveCount > 0) {
-      footerHint = `+${presented.hiddenAboveCount} more · click for full · ctrl+O to expand`;
-    } else {
-      footerHint = "click for full · ctrl+O to expand";
-    }
-  }
-
   return (
-    <box
-      border
-      borderStyle="rounded"
-      style={{
-        flexDirection: "column",
-        width: "100%",
-        marginTop: 1,
-        marginBottom: 0,
-        borderColor: theme.aqua,
-        backgroundColor: colorHex(theme.background),
-        paddingLeft: 1,
-        paddingRight: 1,
-        paddingTop: 0,
-        paddingBottom: 0,
-      }}
-      onMouseDown={click.onMouseDown}
-      onMouseUp={click.onMouseUp}
-    >
+    <box border borderStyle="rounded" style={{
+      flexDirection: "column", width: "100%", marginTop: 1, borderColor: theme.aqua,
+      backgroundColor: colorHex(theme.background), paddingLeft: 1, paddingRight: 1,
+    }} onMouseDown={click.onMouseDown} onMouseUp={click.onMouseUp}>
       <box style={{ flexDirection: "row", width: "100%", height: 1, flexShrink: 0 }}>
-        <ToolStatusBall status={batchToolStatus(section)} theme={theme} colorMode={capabilities.colorMode} unicode={capabilities.unicode} reducedMotion={capabilities.reducedMotion} />
-        <text selectable style={{ fg: statusFg, attributes: TextAttributes.BOLD }}>
-          {` ${presented.name}`}
-        </text>
-        {statusText ? (
-          <>
-            <text content=" " selectable />
-            <text selectable style={{ fg: statusFg, bg: theme.chip, attributes: TextAttributes.BOLD }}>
-              {` ${statusText} `}
-            </text>
-          </>
-        ) : null}
+        <ToolStatusBall status={status} theme={theme} colorMode={capabilities.colorMode} unicode={capabilities.unicode} reducedMotion={capabilities.reducedMotion} />
+        <text selectable style={{ fg: statusFg, attributes: TextAttributes.BOLD }}>{` ${presented.name}`}</text>
+        {statusText ? <>
+          <text content=" " selectable />
+          <text selectable style={{ fg: statusFg, bg: theme.chip, attributes: TextAttributes.BOLD }}>{` ${statusText} `}</text>
+        </> : null}
         <text content=" " selectable />
-        <text selectable style={{ fg: theme.muted, attributes: TextAttributes.DIM }}>
-          #{section.index}
-        </text>
+        <text selectable style={{ fg: theme.muted, attributes: TextAttributes.DIM }}>#{section.index}</text>
       </box>
-
-      {hasBody && presented.lines.length > 0 ? (
-        <box
-          style={{
-            flexDirection: "column",
-            width: "100%",
-            marginTop: 0,
-            flexShrink: 1,
-          }}
-        >
-          <OutputLines lines={presented.lines} theme={theme} gutterFg={theme.toolOutput} />
+      {section.body.trim() && presented.lines.length > 0 ? (
+        <box style={{ flexDirection: "column", width: "100%", flexShrink: 1 }}>
+          <OutputLines lines={presented.lines} theme={theme} bodyFg={bodyFg} />
         </box>
       ) : null}
-
       {footerHint ? (
-        <box style={{ flexDirection: "row", width: "100%", marginTop: 0 }}>
+        <box style={{ flexDirection: "row", width: "100%" }}>
           <text selectable={false} style={{ fg: theme.cyan }}>{"› "}</text>
           <text selectable={false} style={{ fg: theme.cyan, attributes: TextAttributes.DIM }}>{footerHint}</text>
         </box>
@@ -220,6 +176,7 @@ function BatchSubCard(props: {
 }
 
 interface ArgsPathRow {
+  readonly kind: "file" | "image";
   readonly label: string;
   readonly path: string;
   readonly options?: string | undefined;
@@ -233,6 +190,7 @@ function buildArgsPathRows(
   outcomes: readonly (boolean | undefined)[] = [],
 ): readonly ArgsPathRow[] {
   return entries.map((entry, index) => ({
+    kind,
     label: numbered ? `${kind} ${index + 1}/${entries.length}` : kind,
     path: entry.path,
     options: kind === "image" ? entry.options : undefined,
@@ -253,7 +211,9 @@ function ArgsPathRows(props: {
         const pathBudget = Math.max(0, contentWidth - renderColumns(`${row.label}: ${glyph}`));
         const path = middleClipText(row.path, pathBudget);
         const options = row.options ? middleClipText(row.options, Math.max(1, contentWidth - 9) * 2) : undefined;
-        const pathFg = row.ok === false ? theme.diffDel : theme.inputBorder;
+        const isFile = row.kind === "file";
+        const normalPathFg = isFile ? theme.foreground : theme.inputBorder;
+        const pathFg = row.ok === false ? theme.diffDel : normalPathFg;
         return (
           <box key={index} style={{ flexDirection: "column", width: "100%", flexShrink: 0 }}>
             {options ? (
@@ -267,7 +227,7 @@ function ArgsPathRows(props: {
                 <text selectable style={{ fg: theme.muted, flexShrink: 0 }}>{`${row.label}: ${glyph}`}</text>
                 <box style={{ width: pathBudget, height: 1, flexShrink: 1, minWidth: 0, overflow: "hidden" }}>
                   {path === row.path ? (
-                    <LinkableText text={path} theme={theme} fg={pathFg} selectable wrapMode="none" />
+                    <LinkableText text={path} theme={theme} fg={pathFg} linkFg={isFile ? pathFg : undefined} selectable wrapMode="none" />
                   ) : (
                     <text selectable wrapMode="none" style={{ fg: pathFg, height: 1 }}>{path}</text>
                   )}

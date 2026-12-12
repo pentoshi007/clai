@@ -97,6 +97,8 @@ describe("multi-file read presentation", () => {
     expect(compact).toContain("ENOENT");
     expect(compact).not.toMatch(/PRIVATE_FILE_BODY|offset=|limit=|hasMore|status=|# fs.read/);
     expect(rows.join("\n")).toContain(ctx.ink.fg("diffDel", files[2]!.path));
+    expect(rows.join("\n")).toContain(ctx.ink.fg("foreground", files[0]!.path));
+    expect(rows.join("\n")).not.toContain(ctx.ink.fg("inputBorder", files[0]!.path));
     const expandedCtx = blockContextFor({ ...turn.state, expandOutputGlobal: true }, feedView(turn, { columns }));
     const expanded = buildBatchLines(expandedCtx, item).map(stripAnsi);
     expect(expanded.join("\n")).toContain("PRIVATE_FILE_BODY");

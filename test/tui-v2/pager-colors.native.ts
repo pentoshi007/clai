@@ -89,7 +89,7 @@ try {
 
       const read = asToolCallId("call-read");
       const readResult = [
-        '# fs.read path=/repo/src/sample.ts pattern="SOURCE_SCAN" matches=10+ context=2 bytes=8058',
+        `# fs.read path=/repo/${"long-dir/".repeat(8)}spaced file.ts pattern="SOURCE_SCAN" matches=10+ context=2 bytes=8058`,
         "1: SOURCE_EXCERPT",
       ].join("\n");
       services.session.spool.replace(read, formatFsReadSection({
@@ -102,6 +102,9 @@ try {
       for (const label of ["path: 3 files", "# fs.read file=1/3", "# fs.read path=", "context=2"]) {
         assert.deepEqual((await waitFor(label)).fg.toInts(), color(theme.aqua), label);
       }
+      for (const path of ["src/sample.ts", "/repo/long-dir/", "file.ts"]) {
+        assert.deepEqual((await waitFor(path)).fg.toInts(), color(theme.foreground), `read path ${path} stays foreground`);
+      }
       assert.deepEqual((await waitFor("SOURCE_EXCERPT")).fg.toInts(), color(theme.foreground), "read output stays foreground");
       await settle(() => services.overlay.close());
       services.session.spool.replace(read, "ok\nread");
@@ -109,7 +112,8 @@ try {
         toolCallId: read, name: "fs.read", argsDisplay: source, artifactPath: undefined,
       }));
       await waitFor("SOURCE_ANSWER");
-      assert.deepEqual((await waitFor("file: ")).fg.toInts(), color(theme.aqua), "source file header is aqua");
+      assert.deepEqual((await waitFor("file: ")).fg.toInts(), color(theme.aqua), "file header label is aqua");
+      assert.deepEqual((await waitFor("sample.ts")).fg.toInts(), color(theme.foreground), "opened file path stays foreground");
       const keyword = bodySpans().find((span) => span.text.trim() === "export");
       assert.ok(keyword, setup.captureCharFrame());
       assert.deepEqual(keyword.fg.toInts(), color(theme.synKeyword), "fs.read keywords are highlighted");

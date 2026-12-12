@@ -31,20 +31,20 @@ function clippedWholeLink(
   return display === text ? undefined : { display, span };
 }
 
-function linkNode(span: LinkSpan, display: string, theme: Theme): ReactNode {
+function linkNode(span: LinkSpan, display: string, fg: string): ReactNode {
   const href = resolveHref(span);
   const key = `${span.start}-${span.end}`;
   return href
-    ? <a key={key} href={href} style={{ fg: theme.accent }}>{display}</a>
-    : <span key={key} style={{ fg: theme.accent }}>{display}</span>;
+    ? <a key={key} href={href} style={{ fg }}>{display}</a>
+    : <span key={key} style={{ fg }}>{display}</span>;
 }
 
-function inlineLinks(text: string, spans: readonly LinkSpan[], theme: Theme): ReactNode[] {
+function inlineLinks(text: string, spans: readonly LinkSpan[], fg: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   let cursor = 0;
   for (const span of spans) {
     if (span.start > cursor) nodes.push(text.slice(cursor, span.start));
-    nodes.push(linkNode(span, span.value, theme));
+    nodes.push(linkNode(span, span.value, fg));
     cursor = span.end;
   }
   if (cursor < text.length) nodes.push(text.slice(cursor));
@@ -55,12 +55,13 @@ export function LinkableText(props: {
   text: string;
   theme: Theme;
   fg?: string;
+  linkFg?: string | undefined;
   selectable?: boolean;
   rows?: number;
   wrapMode?: "none" | "char" | "word" | undefined;
   clipTo?: number | undefined;
 }): ReactNode {
-  const { text, theme, fg, selectable = true, rows = 1, wrapMode, clipTo } = props;
+  const { text, theme, fg, linkFg = theme.accent, selectable = true, rows = 1, wrapMode, clipTo } = props;
   const style = {
     fg: fg ?? theme.foreground,
     ...(selectable ? { ...SELECTABLE_LINE_STYLE, height: rows } : {}),
@@ -68,11 +69,11 @@ export function LinkableText(props: {
   const clipped = clipTo === undefined ? undefined : clippedWholeLink(text, clipTo);
   if (clipped) {
     return <text selectable={selectable} wrapMode="none" style={style}>
-      {linkNode(clipped.span, clipped.display || " ", theme)}
+      {linkNode(clipped.span, clipped.display || " ", linkFg)}
     </text>;
   }
   const spans = detectLinks(text);
   const options = { selectable, style, ...(wrapMode ? { wrapMode } : {}) };
   if (spans.length === 0) return <text key="plain" {...options} content={text || " "} />;
-  return <text {...options}>{inlineLinks(text, spans, theme)}</text>;
+  return <text {...options}>{inlineLinks(text, spans, linkFg)}</text>;
 }

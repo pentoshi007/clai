@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { testRender } from "@opentui/react/test-utils";
-import { BoxRenderable, type Renderable } from "@opentui/core";
+import { BoxRenderable, RGBA, type Renderable } from "@opentui/core";
 import { ToolCard } from "../../src/tui-v2/components/transcript/tool-card.js";
 import { TerminalDimensionsContext } from "../../src/tui-v2/hooks/terminal-dimensions.js";
 import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-root.js";
@@ -27,7 +27,7 @@ for (const [width, cardWidth] of [[120, 116], [80, 76], [40, 38], [120, 40]] as 
       path: mode === "single" || index === 2 ? `src/${"long-directory/".repeat(12)}file-${index + 1}.ts`
         : index === 3 ? `src/${"目录/".repeat(30)}file-4.ts`
           : index < 2 ? `src/${"a".repeat(pathBudget - 13 + index)}file-${index + 1}.ts`
-            : `src/file-${index + 1}.ts`,
+            : index === 4 ? `src/has space/file-5.ts` : `src/file-${index + 1}.ts`,
       ...(index === 2 ? { pattern: "export", context: 1 }
         : index === 4 ? { pattern: "long_symbol_".repeat(200), context: 2 }
           : { offset: index + 1, limit: 8 }),
@@ -61,6 +61,15 @@ for (const [width, cardWidth] of [[120, 116], [80, 76], [40, 38], [120, 40]] as 
       await act(async () => { await setup.flush(); });
       const frame = setup.captureCharFrame();
       const rows = frame.split("\n");
+      const color = RGBA.fromHex(themeFor(services.capabilities.themeHint).foreground).toInts();
+      const spans = setup.captureSpans().lines.flatMap((line) => line.spans);
+      const pathTokens = mode === "single" ? ["file-1.ts"] : ["file-5.ts", "file-6.ts"];
+      if (mode !== "single" && cardWidth >= 50) pathTokens.push("src/has space");
+      for (const token of pathTokens) {
+        const span = spans.find((entry) => entry.text.includes(token));
+        assert.ok(span, frame);
+        assert.deepEqual(span.fg.toInts(), color, `${mode}: ${token} should use the foreground color`);
+      }
       const readHeading = rows.find((row) => /\bExplored\b/.test(row));
       assert.ok(readHeading, frame);
       assert.doesNotMatch(readHeading, /\bfs\.read\b/);

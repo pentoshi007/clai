@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPagerRows, pagerRowSearch, pagerRowWindow } from "../../src/tui-v2/components/pager/pager-rows.js";
+import { buildPagerRows, pagerRowSearch, pagerRowWindow, readMetadataPathRange } from "../../src/tui-v2/components/pager/pager-rows.js";
 import { renderColumns } from "../../src/ui-core/rendering/text-width.js";
 import { preparePagerDisplay } from "../../src/tui-v2/rendering/pager-markdown.js";
 import { pagerRegionsForPage } from "../../src/ui-core/rendering/pager-regions.js";
@@ -48,6 +48,24 @@ describe("continuous pager rows", () => {
     expect(wrapped.length).toBeGreaterThan(1);
     expect(wrapped.map(row => row.line).join("")).toBe(lines[2]);
     expect(plainRows(lines.join("\n")).every(row => row.kind === "plain")).toBe(true);
+  });
+
+  it.each([
+    ['file: /repo/source file.ts', '/repo/source file.ts'],
+    ['path: ./missing.ts', './missing.ts'],
+    ['# fs.read file=2/3 path="C:\\\\My Repo\\\\sample.ts" status=failed', '"C:\\\\My Repo\\\\sample.ts"'],
+    ['# fs.read path=/repo/bytes=800 buffer.ts bytes=1800 truncated=true', '/repo/bytes=800 buffer.ts'],
+    ['# fs.read path=/repo/sample.ts lines=2-9 of 100+ bytes=80', '/repo/sample.ts'],
+    ['# fs.read path=/repo/sample.ts pattern="source\\\"value" matches=1 context=2 bytes=80', '/repo/sample.ts'],
+  ])("isolates the literal path in %s", (line, path) => {
+    const range = readMetadataPathRange(line);
+    expect(range).toBeDefined();
+    expect(line.slice(range?.start, range?.end)).toBe(path);
+  });
+
+  it("does not mistake a multi-read count for a path", () => {
+    expect(readMetadataPathRange("path: 3 files")).toBeUndefined();
+    expect(readMetadataPathRange("1: path: source text")).toBeUndefined();
   });
 
   it("does not style source text or a later page's first path line as a pager heading", () => {

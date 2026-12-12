@@ -33,6 +33,18 @@ export interface LineSearch {
 
 export const NO_MATCHES: readonly PagerMatch[] = [];
 
+const READ_PATH_PREFIX = /^(?:file: |path: |# fs\.read (?:file=\d+\/\d+ )?path=)/;
+const READ_PATH_SUFFIX = /(?: status=(?:ok|failed)|(?: lines=\d+-\d+ of \d+\+?| pattern="(?:\\.|[^"\\])*" matches=\d+\+? context=\d+)? bytes=\d+(?: truncated=true)?)$/;
+
+export function readMetadataPathRange(line: string): { start: number; end: number } | undefined {
+  const prefix = READ_PATH_PREFIX.exec(line)?.[0];
+  if (!prefix) return undefined;
+  const start = prefix.length;
+  if (prefix === "path: " && /^\d+ files?$/.test(line.slice(start))) return undefined;
+  const end = prefix.startsWith("#") ? READ_PATH_SUFFIX.exec(line)?.index ?? line.length : line.length;
+  return { start, end };
+}
+
 function isReadMetadata(line: string, index: number, page: FileReadPage | undefined, codeStart: number | undefined): boolean {
   if (!page || codeStart === 0) return false;
   if (page === "first" && index === 0 && /^(?:path|file): /.test(line)) return true;

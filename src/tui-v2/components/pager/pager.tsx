@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useKeyboard } from "@opentui/react";
-import { StyledText, TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
+import { RGBA, StyledText, TextAttributes, type ScrollBoxRenderable, type TextChunk } from "@opentui/core";
 import { useTerminalDimensionsContext } from "../../hooks/terminal-dimensions.js";
 import { overlaySize } from "../../../ui-core/layout/overlay-size.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
@@ -16,7 +16,7 @@ import { extractFsReadFileBody, stripPagerLineGutters } from "../../../ui-core/r
 import { sanitizeDisplayText } from "../../../ui-core/rendering/sanitize-display.js";
 import { pagerCommandColor, pagerRegionsForPage, type PagerBodyRegions } from "../../../ui-core/rendering/pager-regions.js";
 import { PagerLine, bodyOnlyForCopy, parseDiffLine } from "./pager-line.js";
-import { buildPagerRows, pagerRowId, pagerRowSearch, pagerRowWindow, slicePagerSpans, type PagerRow } from "./pager-rows.js";
+import { buildPagerRows, pagerRowId, pagerRowSearch, pagerRowWindow, readMetadataPathRange, slicePagerSpans, type PagerRow } from "./pager-rows.js";
 import { usePagerDocument, type PagerDocument } from "./pager-document.js";
 import { usePagerViewport } from "./pager-viewport.js";
 import { usePagerFind } from "./pager-find.js";
@@ -222,16 +222,37 @@ function PagerHeader({ v }: { v: View }): ReactNode {
   return <text selectable={false} content={padChromeRow(left, right, cols)} style={{ fg: theme.muted, height: 1, width: "100%" }} />;
 }
 
+function readMetadataStyle(line: string, row: PagerRow, offset: number, theme: Theme): StyledText | undefined {
+  const range = readMetadataPathRange(line);
+  if (!range) return undefined;
+  const start = Math.max(0, range.start - offset);
+  const end = Math.max(0, range.end - offset);
+  const aqua = RGBA.fromHex(theme.aqua);
+  const chunks: TextChunk[] = [
+    { __isChunk: true, text: row.line.slice(0, start), fg: aqua },
+    { __isChunk: true, text: row.line.slice(start, end), fg: RGBA.fromHex(theme.foreground) },
+    { __isChunk: true, text: row.line.slice(end), fg: aqua },
+  ];
+  return new StyledText(chunks.filter((chunk) => chunk.text.length > 0));
+}
+
+function styledPagerRow(v: View, row: PagerRow, offset: number): StyledText | undefined {
+  const line = v.layout.display.lines[row.index]!;
+  if (row.kind === "read-metadata") return readMetadataStyle(line.plain, row, offset, v.theme);
+  if (row.kind !== "markdown" || !line.styled) return undefined;
+  return new StyledText(slicePagerSpans(line.styled.chunks, offset, row.line.length));
+}
+
 function renderRow(v: View, row: PagerRow): ReactNode {
   const { layout, find, theme } = v;
   const offset = row.textOffset ?? 0;
   const search = pagerRowSearch(find.grouped.get(row.index), offset, row.textLength ?? row.line.length);
-  const markdown = row.kind === "markdown";
-  const styled = markdown ? layout.display.lines[row.index]?.styled : undefined;
+  const styled = styledPagerRow(v, row, offset);
+  const styledMode = row.kind === "markdown" || styled !== undefined;
   return <box key={row.key} style={{ height: 1, flexShrink: 0, width: "100%" }}>
     <PagerLine id={pagerRowId(row)} line={row.line} index={row.index} theme={theme} matches={search.matches} activeMatchIndex={search.active}
-      hasQuery={find.active} highlightPath={markdown ? "" : layout.path} spans={row.spans}
-      styled={styled && new StyledText(slicePagerSpans(styled.chunks, offset, row.line.length))} markdownMode={markdown}
+      hasQuery={find.active} highlightPath={styledMode ? "" : layout.path} spans={row.spans}
+      styled={styled} markdownMode={styledMode}
       diffGutters={row.kind === "diff"} subagent={layout.isSubagent}
       tone={row.tone} fg={row.kind === "read-metadata" ? theme.aqua : undefined} />
   </box>;
