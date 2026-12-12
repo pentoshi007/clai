@@ -172,18 +172,18 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   ),
   def(
     "plan.create",
-    "Start a plan or revise an unapproved draft. For follow-ups use plan.update or batched task.add. In plan mode every task needs steps and acceptanceCriteria, and detail carries the durable brief.",
+    "Agent mode: pass only tasks for substantial work. Plan mode: submit or revise goal, kind, detail and complete tasks with steps and acceptanceCriteria. Append with task.add.",
     {
       type: "object",
       properties: {
         goal: {
           type: "string",
-          description: "One short title (about eight words); put context in detail.",
+          description: "Plan mode title, about eight words.",
           maxLength: 80,
         },
         detail: {
           type: "string",
-          description: "Durable brief that survives compaction: scope, evidence, affected surfaces, decisions, risks, and validation.",
+          description: "Plan mode only. Scope, evidence, decisions, risks and verification.",
         },
         tasks: {
           type: "array",
@@ -220,17 +220,17 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
         },
         kind: {
           type: "string",
-          description: "Specific lowercase category for the primary work (e.g. feature, bugfix, testing, docs, analysis, audit). Use general only when no category dominates.",
+          description: "Plan mode work category, e.g. feature, bugfix, testing or docs.",
         },
       },
-      required: ["goal", "tasks", "kind"],
+      required: ["tasks"],
       additionalProperties: true,
     },
     { mutates: true },
   ),
   def(
     "task.add",
-    "Batch new tasks in one call. For one task, title and its fields also work; don't mix forms. Use plan.update if title/detail changes.",
+    "Append new tasks at any time. Batch known additions. For one task use title and its fields or tasks, never both.",
     {
       type: "object",
       properties: { ...newTaskProperties, tasks: taskBatch },
@@ -249,7 +249,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
           maxLength: 80,
           description: "Short title covering old and new scope (about eight words), not a list.",
         },
-        detail: { type: "string", description: "Keep constraints still in force." },
+        detail: { type: "string", description: "Plan mode only. Keep constraints still in force." },
         tasks: taskBatch,
       },
       additionalProperties: false,

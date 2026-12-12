@@ -5,7 +5,7 @@ import type {
   SessionPlan,
   TaskState,
 } from "../../store/plan.js";
-import { foregroundActiveTask, planProgress } from "../../store/plan.js";
+import { foregroundActiveTask, isAgentTaskList, planProgress } from "../../store/plan.js";
 import { DEFAULT_JOB_TITLE, LEGACY_RESPONDER_TITLE_PREFIX, looksLikeCommandLabel } from "../../tools/jobs/title.js";
 import { terminalWidth } from "./text-width.js";
 import { sanitizeDisplayText } from "./sanitize-display.js";
@@ -257,6 +257,7 @@ function taskDetailBlock(task: PlanTask, index: number): string[] {
 export function formatPlanPagerDocument(plan: SessionPlan): string {
   const { done, total } = planProgress(plan);
   const goal = plan.goal.trim() || "Untitled plan";
+  const tasksOnly = isAgentTaskList(plan);
   const updated = plan.updatedAt.replace("T", " ").slice(0, 19);
   const lines: string[] = [];
 
@@ -264,7 +265,8 @@ export function formatPlanPagerDocument(plan: SessionPlan): string {
   lines.push("");
   lines.push("| | |");
   lines.push("| --- | --- |");
-  lines.push(`| **Status** | ${STATUS_LABEL[plan.status]} |`);
+  const status = tasksOnly && plan.status === "approved" ? "ready" : STATUS_LABEL[plan.status];
+  lines.push(`| **Status** | ${status} |`);
   lines.push(`| **Progress** | ${done}/${total} tasks |`);
   lines.push(`| **Kind** | ${plan.kind || "general"} |`);
   lines.push(`| **Updated** | ${updated} |`);
@@ -290,8 +292,7 @@ export function formatPlanPagerDocument(plan: SessionPlan): string {
     lines.push("");
   }
 
-  lines.push(`## Tasks (${total})`);
-  lines.push("");
+  if (!tasksOnly) lines.push(`## Tasks (${total})`, "");
 
   if (plan.tasks.length === 0) {
     lines.push("*No tasks yet.*");
@@ -325,7 +326,7 @@ export function formatPlanPagerDocument(plan: SessionPlan): string {
       "**Next:** `y` / `i` or `/implement` to run · `s` + feedback to revise · `n` discard · or refine in chat.",
     );
   } else if (plan.status === "approved" || plan.status === "in_progress") {
-    lines.push("Plan is **approved** — the agent marks tasks as they complete.");
+    lines.push(tasksOnly ? "The agent updates tasks as work progresses." : "Plan is **approved** — the agent marks tasks as they complete.");
   } else if (plan.status === "completed") {
     lines.push("All tasks **completed**.");
   } else {

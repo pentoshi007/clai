@@ -19,18 +19,19 @@ export interface GroupExecutionPorts {
 const runOne = async (
   ports: GroupExecutionPorts,
   call: ToolCall,
-): Promise<void> => {
+): Promise<RecordedToolResult | undefined> => {
   const bound = ports.boundFor(call);
   if (!bound) return;
   const uiId = ports.eventIdFor(bound);
   const replayed = ports.replay(bound, uiId);
   if (replayed) {
     ports.record(bound, replayed);
-    return;
+    return replayed;
   }
   const res = await ports.execute(call, uiId);
   ports.record(bound, res);
   ports.remember(bound, res);
+  return res;
 };
 
 const runConcurrent = async (
@@ -63,7 +64,12 @@ export const executeToolGroups = async (
 ): Promise<void> => {
   for (const group of groups) {
     if (ports.round.aborted || ports.round.awaitingPlanApproval) break;
-    if (group.length === 1) await runOne(ports, group[0]!);
-    else await runConcurrent(ports, group);
+    if (group.length === 1) {
+      const call = group[0]!;
+      const result = await runOne(ports, call);
+      if (call.name === "plan.create" && !result?.ok) break;
+    } else {
+      await runConcurrent(ports, group);
+    }
   }
 };

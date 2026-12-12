@@ -42,13 +42,21 @@ export interface PlanToolResult {
 export async function handlePlanTool(
   call: ToolCall,
   session: SessionPolicy,
-  ctx: { loopGuard: LoopGuard; step: number; autoApprove?: boolean; turnEnd?: boolean; taskWork?: TaskUpdateWork; qualityGate?: boolean },
+  ctx: {
+    loopGuard: LoopGuard;
+    step: number;
+    autoApprove?: boolean;
+    turnEnd?: boolean;
+    taskWork?: TaskUpdateWork;
+    qualityGate?: boolean;
+    taskKind?: string;
+  },
 ): Promise<PlanToolResult> {
   const autoApprove = Boolean(ctx.autoApprove);
   void ctx.loopGuard;
   void ctx.step;
   if (call.name === "plan.create") {
-    return handlePlanCreate(call, session, { autoApprove, qualityGate: ctx.qualityGate });
+    return handlePlanCreate(call, session, { autoApprove, qualityGate: ctx.qualityGate, taskKind: ctx.taskKind });
   }
 
   if (call.name === "plan.clear") {
@@ -60,7 +68,7 @@ export async function handlePlanTool(
   }
 
   if (call.name === "plan.update" || call.name === "task.add") {
-    return handlePlanEdit(call, session);
+    return handlePlanEdit(call, session, autoApprove);
   }
 
   if (call.name !== "task.move") return { handled: false, ok: false, display: "", modelNote: "" };

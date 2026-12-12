@@ -551,7 +551,7 @@ export const runTurnRounds = async (
         mcpRuntime: deps.mcpRuntime,
       });
 
-      const deferral = decidePlanCallDeferral(bound);
+      const deferral = decidePlanCallDeferral(bound, deps.isPlanMode);
       let toRun = bound.slice(0, deferral.runCount);
       let activeDeferredToolCalls = deferredToolCalls.slice(
         0,

@@ -5,6 +5,16 @@ const boundOf = (...names: string[]) =>
   names.map((name) => ({ call: { name } }));
 
 describe("plan call deferral", () => {
+  it("keeps Agent bookkeeping together and waits for earlier results without asking for approval", () => {
+    const ready = decidePlanCallDeferral(boundOf("plan.create", "task.update"), false);
+    expect(ready.runCount).toBe(2);
+    expect(ready.systemMessage).toBeUndefined();
+    const early = decidePlanCallDeferral(boundOf("fs.read", "plan.create", "task.update"), false);
+    expect(early.runCount).toBe(1);
+    expect(early.systemMessage).toContain("Review the results");
+    expect(early.systemMessage).not.toContain("approval");
+  });
+
   it("runs everything when no plan.create is present", () => {
     const decision = decidePlanCallDeferral(boundOf("fs.read", "fs.read"));
     expect(decision).toEqual({

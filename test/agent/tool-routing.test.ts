@@ -17,6 +17,19 @@ const routing = (overrides: Partial<ToolRoutingInput> = {}) =>
   });
 
 describe("tool routing", () => {
+  it.each([false, true])("shares a tasks-only creation schema and prefix across modes (compact=%s)", (compact) => {
+    const agent = routing({ useCompactSystemPrompt: () => compact });
+    const plan = routing({ mode: "plan", useCompactSystemPrompt: () => compact });
+    const tools = agent.selectToolDefs(true, compact, "openai", "gpt-4o-mini")!;
+    expect(tools.find(tool => tool.name === "plan.create")?.parameters.required).toEqual(["tasks"]);
+    expect(tools).toEqual(plan.selectToolDefs(true, compact, "openai", "gpt-4o-mini"));
+    for (const native of [true, false]) {
+      const system = agent.buildStableSystemContent(native, "openai", "gpt-4o-mini");
+      expect(system).toBe(plan.buildStableSystemContent(native, "openai", "gpt-4o-mini"));
+      expect(system).toContain('plan.create with only {"tasks":');
+    }
+  });
+
   it("keeps the tool list independent of skill availability so the cache prefix stays stable", () => {
     const names = routing().routeToolNames("nvidia", "test-model");
     if (availableToolNames().includes("image.ocr")) {

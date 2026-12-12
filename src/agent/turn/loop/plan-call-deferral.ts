@@ -14,12 +14,21 @@ const DEFAULT_DEFER_REASON =
 
 export const decidePlanCallDeferral = (
   bound: readonly DeferrableBoundCall[],
+  isPlanMode = true,
 ): PlanCallDeferral => {
   const planIndex = bound.findIndex(
     (entry) => entry.call.name === "plan.create",
   );
   if (planIndex > 0) {
     const deferredCount = bound.length - planIndex;
+    if (!isPlanMode) {
+      return {
+        runCount: planIndex,
+        deferReason: "Deferred until earlier results are available.",
+        notice: undefined,
+        systemMessage: "Review the results before choosing tasks. Only calls preceding plan.create ran. If tracking helps, submit only the remaining tasks.",
+      };
+    }
     return {
       runCount: planIndex,
       deferReason:
@@ -32,7 +41,7 @@ export const decidePlanCallDeferral = (
         "Now analyse the tool results. If a plan is appropriate, emit exactly one standalone plan.create tool call based only on those results. Do not include any other tool calls in that response.",
     };
   }
-  if (planIndex === 0 && bound.length > 1) {
+  if (isPlanMode && planIndex === 0 && bound.length > 1) {
     const deferredCount = bound.length - 1;
     return {
       runCount: 1,

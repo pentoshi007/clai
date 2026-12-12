@@ -291,7 +291,49 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
+function toolReply(
+  toolCalling: ToolCallingMode,
+  call: { name: string; args: Record<string, unknown> },
+  id: string,
+  onToken: (token: string) => void,
+): CompletionResult {
+  const route = { provider: "openai", model: "gpt-4o-mini" } as const;
+  if (toolCalling === "text") {
+    const text = `\`\`\`tool\n${JSON.stringify(call)}\n\`\`\``;
+    onToken(text);
+    return { ...route, text, finishReason: "stop" };
+  }
+  return { ...route, text: "", finishReason: "tool_calls", toolCalls: [{ ...call, id }] };
+}
+
 describe("stable skill and MCP catalogs preserve agent request cache prefixes", () => {
+  it.each(["native", "text"] as const)("appends Agent task changes to a stable %s request prefix", async (toolCalling) => {
+    const calls = [
+      { name: "plan.create", args: { tasks: ["Diagnose the editor issue", "Fix keyboard navigation"] } },
+      { name: "task.update", args: { taskId: "t1", state: "in_progress" } },
+      { name: "task.add", args: { tasks: [{ title: "Check focus on close", dependencies: ["t2"] }] } },
+    ];
+    const requests: CapturedRequest[] = [];
+    streamMock.mockImplementation(async (request: CompletionRequest, onToken: (token: string) => void) => {
+      const call = calls[requests.length];
+      requests.push(structuredClone({ messages: request.messages, tools: request.tools }));
+      return call ? toolReply(toolCalling, call, `task-${requests.length}`, onToken) : declaredAnswer(request, "Tasks ready.", onToken);
+    });
+    await runAgentTurn("Track the editor fix. Open the first task, add a focus check and stop before making edits.", {
+      provider: "openai", model: "gpt-4o-mini", session: createSessionPolicy(`task-cache-${toolCalling}`),
+      maxSteps: 5, toolCalling, autoConfirm: true,
+    });
+    expect(requests).toHaveLength(4);
+    const blocks = requests.at(-1)!.messages.filter(message => message.content.startsWith("ACTIVE PLAN"));
+    expect(blocks).toHaveLength(3);
+    expect(blocks[0]!.content).toContain("[t1] (pending) Diagnose the editor issue");
+    expect(blocks[1]!.content).toContain("t1: pending → in_progress");
+    expect(blocks[2]!.content).toContain("[t3] (pending) Check focus on close");
+    expect(blocks[2]!.content).toContain("[depends: t2]");
+    expect(blocks.slice(1).every(block => block.content.startsWith("ACTIVE PLAN UPDATE"))).toBe(true);
+    expectWirePrefixes(requests);
+  });
+
   it.each(["native", "text"] as const)("reuses retained reads and catalogs across %s turns while forwarding changed content", async (toolCalling) => {
     const path = join(workspace, "example.ts");
     const original = "export const value = 1;\n".repeat(500).trim();
@@ -304,15 +346,7 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
       requests.push(structuredClone({ messages: request.messages, tools: request.tools }));
       if (requests.length % 2 === 0) return declaredAnswer(request, "Reviewed.", onToken);
       const call = { name: "fs.read", args: { path } };
-      if (toolCalling === "text") {
-        const text = `\`\`\`tool\n${JSON.stringify(call)}\n\`\`\``;
-        onToken(text);
-        return { text, provider: "openai", model: "gpt-4o-mini", finishReason: "stop" };
-      }
-      return {
-        text: "", provider: "openai", model: "gpt-4o-mini", finishReason: "tool_calls",
-        toolCalls: [{ ...call, id: `read-${requests.length}` }],
-      };
+      return toolReply(toolCalling, call, `read-${requests.length}`, onToken);
     });
     const session = createSessionPolicy(`read-cache-${toolCalling}`);
     let history: ChatMessage[] = [];

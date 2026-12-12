@@ -1,4 +1,4 @@
-import { readyPlanTasks } from "../../store/plan.js";
+import { isAgentTaskList, readyPlanTasks } from "../../store/plan.js";
 import type { PlanTask, SessionPlan, TaskState } from "../../store/plan.js";
 
 const STEP_STATES: ReadonlySet<TaskState> = new Set(["pending", "in_progress", "failed"]);
@@ -18,7 +18,7 @@ function taskLine(task: PlanTask, index: number): string {
     listHint("aliases", aliases) + listHint("depends", task.dependencies) + listHint("locks", task.resourceLocks) + done;
 }
 
-function taskBlock(task: PlanTask, index: number): string[] {
+export function taskBlock(task: PlanTask, index: number): string[] {
   const steps = STEP_STATES.has(task.state) ? (task.steps ?? []) : [];
   return [taskLine(task, index), ...steps.map((step) => `     - ${step}`)];
 }
@@ -27,11 +27,17 @@ export function planContextMessage(plan: SessionPlan, approved: boolean): string
   const lines = [`ACTIVE PLAN for this session (goal: ${plan.goal}, status: ${plan.status}):`];
   if (plan.detail.trim()) lines.push(plan.detail.trim());
   lines.push("Tasks:", ...plan.tasks.flatMap(taskBlock));
+  if (plan.meta?.projectRoot) lines.push(`project_root: ${plan.meta.projectRoot}`);
+  if (plan.meta?.packageManager) lines.push(`package_manager: ${plan.meta.packageManager}`);
+  if (approved && isAgentTaskList(plan)) {
+    lines.push("Keep one foreground task active. Use these IDs, preserve completed evidence, and add new in-scope work with task.add. Verify before done. Responder tasks advance automatically. Read their results with job.read.");
+    const next = planNextDirective(plan);
+    if (next) lines.push(next);
+    return lines.join("\n");
+  }
   lines.push(
     "task.update taskId MUST be t1, t2, … from this list (or a listed alias). Use task.move with position/beforeTaskId/afterTaskId to rearrange work without changing ids or evidence. Responder-owned job tasks advance automatically; never task.update them. After analyzing a delivered Responder result, job.read its job or notification before finalizing.",
   );
-  if (plan.meta?.projectRoot) lines.push(`project_root: ${plan.meta.projectRoot}`);
-  if (plan.meta?.packageManager) lines.push(`package_manager: ${plan.meta.packageManager}`);
   if (approved) lines.push(...approvedPlanGuidance(plan));
   else lines.push(
     "This plan is NOT yet approved — do not execute tasks (no scaffold/write/install/exploit). " +
@@ -48,20 +54,22 @@ export function planNextDirective(plan: SessionPlan): string | undefined {
   const open = plan.tasks.filter(task => !task.responderOwned);
   const inProgress = open.find(task => task.state === "in_progress");
   if (inProgress) {
+    if (isAgentTaskList(plan)) return `Continue [${inProgress.id}].`;
     return `RESUME TASK ${inProgress.id} (${inProgress.title}) — it was started but interrupted. Retry what was in progress; do NOT restart completed work from scratch.`;
   }
   const failed = open.find(task => task.state === "failed");
   if (failed) {
+    if (isAgentTaskList(plan)) return `Reopen [${failed.id}], resolve the failure and re-verify.`;
     return `RETRY FAILED TASK ${failed.id} (${failed.title}) — reopen it (task.update in_progress), fix the root cause, then re-verify before marking done.`;
   }
   const firstPending = readyPlanTasks(plan)[0];
+  if (firstPending && isAgentTaskList(plan)) return `Open [${firstPending.id}].`;
   return firstPending ? `START WITH TASK ${firstPending.id} (${firstPending.title}).` : undefined;
 }
 
 function approvedPlanGuidance(plan: SessionPlan): string[] {
   const lines = [
-    "Capture unrelated or newly required discoveries with task.add in one tasks array; do not silently broaden scope. " +
-      "For follow-ups that expand scope, including after completion, use one plan.update with all new tasks and a concise goal covering old and new scope. Do not recreate the plan or re-list finished tasks.",
+    "Capture unrelated or newly required discoveries with task.add only within the requested scope. Batch additions at any time, preserving completed work. Use plan.update if the title also changes.",
   ];
   if (plan.status === "completed") return lines;
   const open = plan.tasks.filter(task => !task.responderOwned);

@@ -1,5 +1,5 @@
 import chalk from "chalk";
-import { appendPlanTask, isBareTaskIdTitle, mutatePlan, validateSessionPlan } from "../../../store/plan.js";
+import { appendPlanTask, isBareTaskIdTitle, loadPlan, mutatePlan, validateSessionPlan } from "../../../store/plan.js";
 import type { PlanTask, SessionPlan } from "../../../store/plan.js";
 import type { ToolCall } from "../../../types.js";
 import { classifyTaskTitle } from "../../evidence/task-classification.js";
@@ -160,9 +160,17 @@ function describePlanEdit(edit: PlanEdit, applied: AppliedEdit, plan: SessionPla
   return notes.join(" ");
 }
 
-export async function handlePlanEdit(call: ToolCall, session: SessionPolicy): Promise<PlanToolResult> {
+export async function handlePlanEdit(call: ToolCall, session: SessionPolicy, tasksOnly: boolean): Promise<PlanToolResult> {
   const edit = readPlanEdit(call);
   if (typeof edit === "string") return planEditFailure(call.name, edit);
+  if (tasksOnly && edit.detail !== undefined) {
+    delete edit.detail;
+    if (!edit.goal && !edit.tasks.length) {
+      const plan = await loadPlan(session.sessionId);
+      if (!plan) return planEditFailure(call.name, "no active plan. Call plan.create first.");
+      return { handled: true, ok: true, display: "", modelNote: "No change. Agent mode tracks tasks only. Use task.add for new work." };
+    }
+  }
   let applied: AppliedEdit | string | undefined;
   const committed = await mutatePlan(session.sessionId, (draft) => {
     applied = applyPlanEdit(draft, edit, session.planApproved.value);
