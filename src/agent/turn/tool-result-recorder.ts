@@ -62,17 +62,20 @@ const nativeHistoryToolName = (
 
 export const createToolResultRecorder = (ports: ToolResultRecorderPorts) => ({
   record: (record: ToolResultRecord): void => {
+    const { call, result, contextOutput } = record;
+    const header = `Tool ${call.name} result (exit=${result.exitCode ?? 0}, ok=${result.ok}):\n`;
+    const completeRead = call.name === "fs.read" && result.ok &&
+      !result.sensitive && !result.truncated && !result.suppressedRepeat &&
+      result.output.trim() === contextOutput;
     const deduped = dedupeToolContextOutput({
-      content: record.contextOutput,
-      toolName: record.call.name,
-      artifactPath: record.result.outputPath,
+      content: contextOutput,
+      toolName: call.name,
+      read: completeRead ? { args: call.args, header } : undefined,
+      artifactPath: result.outputPath,
       seenHashes: ports.seenHashes,
       messages: ports.messages,
     });
-    let toolContent =
-      `Tool ${record.call.name} result ` +
-      `(exit=${record.result.exitCode ?? 0}, ok=${record.result.ok}):\n${deduped.content}`;
-    const reminded = maybeAppendPlanModeReminder(toolContent, {
+    const reminded = maybeAppendPlanModeReminder(header + deduped.content, {
       isPlanMode: record.isPlanMode,
       planApproved: record.planApproved,
       hasDraftPlan: record.hasDraftPlan,
@@ -81,7 +84,7 @@ export const createToolResultRecorder = (ports: ToolResultRecorderPorts) => ({
       step: record.productiveStep,
       kindHint: record.kindHint,
     });
-    toolContent = reminded.content;
+    const toolContent = reminded.content;
     if (reminded.reminded) {
       ports.remindedAt.add(record.productiveStep);
       ports.writeNotice("info", PLAN_REMINDER_TOAST);
@@ -91,17 +94,17 @@ export const createToolResultRecorder = (ports: ToolResultRecorderPorts) => ({
         ports.messages,
         record.id,
         toolContent,
-        nativeHistoryToolName(ports.messages, record.id, record.call.name),
-        record.result.ok,
+        nativeHistoryToolName(ports.messages, record.id, call.name),
+        result.ok,
       );
     } else {
       ports.messages.push({ role: "tool", content: toolContent });
     }
-    if (record.result.subagentReceipt && deduped.content.includes(record.result.output)) {
+    if (result.subagentReceipt && deduped.content.includes(result.output)) {
       const message = ports.messages.at(-1);
-      if (message) message.subagentReceipt = record.result.subagentReceipt;
+      if (message) message.subagentReceipt = result.subagentReceipt;
     }
-    const deferred = deferredImageMessage(record.call, record.result);
+    const deferred = deferredImageMessage(call, result);
     if (deferred) ports.deferredPostToolMessages.push(deferred);
   },
 });

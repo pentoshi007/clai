@@ -6,8 +6,10 @@ import { composeAgentSystemPrompt } from "../../prompt-composer.js";
 import { assembleTurnMessages } from "../message-assembly.js";
 import { planContextMessage, upsertPlanContextMessage } from "../../plan-tool.js";
 import {
+  MCP_CONTEXT_PREFIX,
   upsertActiveSkillsMessage,
   upsertAgentInstructionsMessage,
+  upsertKeyed,
 } from "../../injected-blocks.js";
 import { upsertRequestContextMessage } from "../../../llm/system-messages.js";
 
@@ -49,7 +51,6 @@ export const dropSectionsAlreadyInHistory = (
       section.kind === "outcome" ||
       section.kind === "scope" ||
       section.content.startsWith("ORCHESTRATION:") ||
-      section.content.startsWith("MCP TOOL CONTEXT") ||
       section.content.includes(prompt) ||
       !sent.some((prior) => prior.includes(section.content)),
   );
@@ -57,9 +58,10 @@ export const dropSectionsAlreadyInHistory = (
 };
 
 export const composeTurnMessages = (input: TurnMessagesInput): TurnMessages => {
+  const mcpContext = input.systemSections.find((section) => section.startsWith(MCP_CONTEXT_PREFIX));
   const promptSections = (): AgentPromptSection[] =>
     buildPromptSections({
-      systemSections: input.systemSections,
+      systemSections: input.systemSections.filter((section) => section !== mcpContext),
       selectedSkillNames: input.selectedSkillNames,
       prompt: input.prompt,
       mode: input.mode,
@@ -85,6 +87,7 @@ export const composeTurnMessages = (input: TurnMessagesInput): TurnMessages => {
     requestContext,
   });
   upsertRequestContextMessage(messages, requestContextMessage);
+  upsertKeyed(messages, MCP_CONTEXT_PREFIX, mcpContext);
   upsertAgentInstructionsMessage(messages, input.instructionsBlock);
   upsertActiveSkillsMessage(messages, input.skillsBlock);
   if (input.plan) {

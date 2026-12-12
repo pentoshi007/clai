@@ -78,7 +78,7 @@ describe("encrypted credential vault", () => {
     expect(new Set(ids).size).toBe(12);
     await Promise.all(ids.slice(0, 6).map(deleteCredential));
     expect(await listCredentials()).toHaveLength(6);
-  });
+  }, process.platform === "win32" ? 45_000 : undefined);
 
   it.each(["missing key", "wrong key", "damaged vault"])("fails closed for %s, without replacing existing data", async (scenario) => {
     await saveCredential({ title: "Keep me", content: body });

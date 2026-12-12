@@ -3,6 +3,7 @@ import { AGENT_INSTRUCTIONS_PREFIX } from "../instructions/load.js";
 import { ACTIVE_SKILLS_PREFIX } from "../skills/catalog.js";
 
 export { AGENT_INSTRUCTIONS_PREFIX, ACTIVE_SKILLS_PREFIX };
+export const MCP_CONTEXT_PREFIX = "MCP TOOL CONTEXT";
 
 export function upsertKeyed(
   messages: ChatMessage[],

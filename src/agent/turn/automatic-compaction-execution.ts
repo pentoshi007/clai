@@ -8,7 +8,7 @@ import {
 } from "../context-manager.js";
 import { buildContextBreakdown } from "../context-breakdown.js";
 import { calibratedCompactionSinglePassInputBudget } from "../compaction-summary.js";
-import { latestKeyedBlock } from "../injected-blocks.js";
+import { latestKeyedBlock, MCP_CONTEXT_PREFIX, upsertKeyed } from "../injected-blocks.js";
 import { estimateMessagesTokens } from "../request-accounting.js";
 
 export interface AutomaticCompactionExecutionInput {
@@ -51,6 +51,7 @@ export const executeAutomaticCompaction = async (
     input.model,
   );
   const scope = scopeFromRequestContext(input.messages);
+  const mcpContext = latestKeyedBlock(input.messages, MCP_CONTEXT_PREFIX);
   const result = await compactMessagesWithSummary(input.messages, input.summarize, {
     budgetTokens: 0,
     keepRecent: input.keepRecent,
@@ -66,7 +67,8 @@ export const executeAutomaticCompaction = async (
       ? { durableEnvelope: input.durableEnvelope }
       : {}),
   });
-  if (!result.summarized || !scope) return result;
-  upsertRequestContextMessage(result.messages, `${REQUEST_CONTEXT_PREFIX}\n${scope}`);
+  if (!result.summarized || (!scope && !mcpContext)) return result;
+  if (scope) upsertRequestContextMessage(result.messages, `${REQUEST_CONTEXT_PREFIX}\n${scope}`);
+  if (mcpContext) upsertKeyed(result.messages, MCP_CONTEXT_PREFIX, mcpContext);
   return { ...result, after: result.messages.length, afterTokens: estimateMessagesTokens(result.messages) };
 };
