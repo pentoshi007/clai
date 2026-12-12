@@ -188,6 +188,10 @@ class ScreenProbe:
             self.cursor_column = min(self.columns, self.cursor_column + value)
         elif char == "D":
             self.cursor_column = max(0, self.cursor_column - value)
+        elif char in {"E", "F"}:
+            delta = max(1, value) if char == "E" else -max(1, value)
+            self.cursor_row = min(self.rows - 1, max(0, self.cursor_row + delta))
+            self.cursor_column = 0
         elif char == "J":
             self.screen = [[] for _ in range(self.rows)]
         elif char == "K":
