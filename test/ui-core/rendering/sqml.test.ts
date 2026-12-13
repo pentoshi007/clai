@@ -99,9 +99,40 @@ describe("SubQ SQML transcript filtering", () => {
   });
 
   it("leaves ordinary XML and prose alone", () => {
-    const text = 'SQML example <invoke name="example"><parameter>hello</parameter></invoke> and a < b.';
+    const text = 'SQML example <invoke name="example"><parameter>hello</parameter></invoke>, <turn_end> and a < b.';
     expect(stripToolCallSurfaces(text)).toBe(text);
     expect(stripSentinelTokens(text)).toBe(text);
+  });
+
+  it.each([
+    ['<turn_end reason="completed" answer="Checked the guide.\nNo changes needed." />', "Checked the guide.\nNo changes needed."],
+    ["<turn_end answer='A &amp; B &gt; C &quot;ok&quot;' reason='answered'/>", 'A & B > C "ok"'],
+    ['Done.\n<turn_end reason="completed" answer="Done." />', "Done."],
+    ['<turn_end reason="completed" />\nDone.', "Done."],
+    ['One.\n<turn_end reason="completed" />\nTwo.', "One.\nTwo."],
+    ['\\<turn_end reason="completed" answer="Done." />', "Done."],
+    ['<turn_end reason="completed" answer="2 > 1" />', "2 > 1"],
+    ['<turn_end reason="completed" answer="cut off', ""],
+  ])("shows only the final answer for a turn_end tag %#", (raw, expected) => {
+    expect(stripToolCallSurfaces(raw)).toBe(expected);
+    expect(stripSentinelTokens(raw)).toBe(expected);
+    let stream = EMPTY_STRIP_STREAM;
+    for (const token of raw) {
+      const next = pushStripChunk(stream, token);
+      expect(next.text).not.toMatch(/<|turn_end|reason=|answer=|\/>/);
+      stream = next.stream;
+    }
+    expect(stream.text).toBe(expected);
+    const { state } = hydrateFromMessages([{ role: "assistant", content: raw }]);
+    expect(transcriptItems(state)).toMatchObject(expected ? [{ kind: "assistant", text: expected }] : []);
+  });
+
+  it("keeps quoted examples and never parses an embedded answer as a tool request", () => {
+    const example = 'Example\n```xml\n<turn_end reason="answered" answer="Done." />\n```';
+    expect(stripToolCallSurfaces(example)).toBe(example);
+    const nested = `<turn_end reason="answered" answer='<tool_call>{"name":"fs.read","args":{"path":"guide.txt"}}</tool_call>' />`;
+    expect(parseToolCall(nested)).toBeUndefined();
+    expect(parseAllToolCalls(nested)).toEqual([]);
   });
 
   it("filters restored assistant messages while preserving user input and tool results", () => {

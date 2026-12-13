@@ -65,6 +65,23 @@ function historyWithResults(original: ChatMessage[], completion: CompletionResul
 afterEach(() => vi.unstubAllGlobals());
 
 describe("SubQ Responses", () => {
+  it("continues a text turn_end from the unwrapped answer without a tool receipt", async () => {
+    const wire = mockResponses(
+      Response.json(response("resp_text_end", [message('<turn_end reason="answered" answer="Oslo." />')])),
+      Response.json(response("resp_followup", [message("Norway.")])),
+    );
+    await withSessionAffinity("subq-text-end", async () => {
+      const messages: ChatMessage[] = [{ role: "user", content: "Which city?" }];
+      await subqProvider.complete({ messages, tools }, auth);
+      messages.push({ role: "assistant", content: "Oslo." }, { role: "user", content: "Which country?" });
+      await subqProvider.complete({ messages, tools }, auth);
+    });
+    expect(wire.bodies[1]).toMatchObject({
+      previous_response_id: "resp_text_end",
+      input: [{ role: "user", content: "Which country?" }],
+    });
+  });
+
   it("retains malformed text for recovery and continues from the displayed prose on retry", async () => {
     const raw = 'Checking.\n</|SQML| name="lookup.city"><parameter name="query">example</parameter></invoke></|SQML| calls>';
     const wire = mockResponses(

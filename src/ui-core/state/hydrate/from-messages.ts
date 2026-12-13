@@ -1,4 +1,4 @@
-import { stripSqml } from "../../../agent/parser/sqml.js";
+import { assistantMarkupText } from "../../../agent/parser/assistant-markup.js";
 import { formatToolArgs } from "../../../agent/tool-call-parser.js";
 import { shouldHideQuietMetaToolInChat } from "../../../app/adapters/quiet-meta-tools.js";
 import { asToolCallId } from "../../../app/events/app-event.js";
@@ -184,7 +184,7 @@ export function hydrateFromMessages(messages: readonly ChatMessage[]): HydrateRe
       continue;
     }
 
-    const text = stripSqml(message.content);
+    const text = assistantMarkupText(message.content);
     if (text.trim()) {
       sequence += 1;
       const id = `hist-asst-${sequence}`;

@@ -1380,6 +1380,40 @@ describe("native tool loop integration", () => {
     ).resolves.toBe("inspected");
   });
 
+  it("shows a SubQ turn_end answer exactly once without a follow-up or a synthetic call", async () => {
+    const route = { provider: "subq", model: "subq-savant-1.4" } as const;
+    const displayed: string[] = [];
+    const text = '<turn_end reason="completed" answer="The guide is ready.\nNo changes needed." />';
+    streamMock.mockImplementation(async (_request: CompletionRequest, onToken: (token: string) => void) => {
+      for (const token of text) onToken(token);
+      return { ...route, text, finishReason: "stop" };
+    });
+    const { runAgentLoop } = await import("../../src/agent/runner.js");
+    const answer = await runAgentLoop("Summarize the guide.", {
+      ...route, maxSteps: 3,
+      onEvent: (event) => {
+        if (event.type === "assistant-message" && event.text) displayed.push(event.text);
+        if (event.type === "tool-call") displayed.push(event.name);
+      },
+    });
+    expect(answer).toBe("The guide is ready.\nNo changes needed.");
+    expect(displayed).toEqual([answer]);
+    expect(streamMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks once for a missing final answer when SubQ returns only the reason", async () => {
+    const route = { provider: "subq", model: "subq-savant-1.4" } as const;
+    streamMock.mockResolvedValueOnce({ ...route, text: '<turn_end reason="completed" />', finishReason: "stop" });
+    streamMock.mockImplementation(async (request: CompletionRequest) => {
+      expect(request.messages.at(-1)?.content).toContain("Write your final message");
+      return { ...route, text: "The guide is ready.", finishReason: "stop" };
+    });
+    const { runAgentLoop } = await import("../../src/agent/runner.js");
+    const answer = await runAgentLoop("Summarize the guide.", { ...route, maxSteps: 3 });
+    expect(answer).toBe("The guide is ready.");
+    expect(streamMock).toHaveBeenCalledTimes(2);
+  });
+
   it("retries malformed SubQ markup and honors the native call once without leaking raw text", async () => {
     const route = { provider: "subq", model: "subq-savant-1.4" } as const;
     const sent: CompletionRequest["messages"][] = [];

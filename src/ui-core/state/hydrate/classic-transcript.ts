@@ -1,4 +1,4 @@
-import { stripSqml } from "../../../agent/parser/sqml.js";
+import { assistantMarkupText } from "../../../agent/parser/assistant-markup.js";
 import { shouldHideQuietMetaToolInChat } from "../../../app/adapters/quiet-meta-tools.js";
 import { asToolCallId } from "../../../app/events/app-event.js";
 import type { ToolCallId } from "../../../app/events/app-event.js";
@@ -53,7 +53,7 @@ export function hydrateFromClassicTranscript(
         break;
       }
       case "assistant": {
-        const text = stripSqml(raw.text ?? "");
+        const text = assistantMarkupText(raw.text ?? "");
         if (!text.trim()) break;
         const item: AssistantItem = {
           ...base,
@@ -78,7 +78,7 @@ export function hydrateFromClassicTranscript(
           ...base,
           ...(startedAt !== undefined ? { timestamp: startedAt, startedAt } : {}),
           kind: "thinking",
-          content: stripSqml(raw.content ?? ""),
+          content: assistantMarkupText(raw.content ?? ""),
           streaming: false,
           ...(typeof raw.privateReasoningTokens === "number" && raw.privateReasoningTokens > 0
             ? { privateReasoningTokens: raw.privateReasoningTokens }

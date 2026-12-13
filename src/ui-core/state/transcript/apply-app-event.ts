@@ -1,4 +1,4 @@
-import { stripSqml } from "../../../agent/parser/sqml.js";
+import { assistantMarkupText } from "../../../agent/parser/assistant-markup.js";
 import type { AnyAppEvent, AppEvent, AppEventPayloads, AppEventType } from "../../../app/events/app-event.js";
 import { sumLineChanges } from "../../../app/controllers/session-changes.js";
 import { isProviderFailureStatus } from "../../../llm/key-rotation.js";
@@ -131,7 +131,7 @@ function applyDeferredThinking(
   const id = `thinking-${event.id}`;
   const next = appendItem(state, {
     id, sequence: event.sequence, turnId: event.turnId, timestamp: event.timestamp,
-    kind: "thinking", content: stripSqml(event.payload.content), streaming: false,
+    kind: "thinking", content: assistantMarkupText(event.payload.content), streaming: false,
     reasoningId: event.payload.reasoningId,
     ...(privateReasoningTokens !== undefined ? { privateReasoningTokens } : {}),
   });
@@ -140,7 +140,7 @@ function applyDeferredThinking(
 
 function applyThinkingBlock(state: TranscriptState, event: EventFor<"thinking-block">): TranscriptState {
   if (event.payload.beforeOutput) return applyDeferredThinking(state, event, event.payload.beforeOutput);
-  const content = stripSqml(event.payload.content);
+  const content = assistantMarkupText(event.payload.content);
   if (!state.pendingThinkingId && turnThinkingContent(state, event.turnId) === content.trim()) return state;
   return finalizeMessage(state, event, "thinking", content, event.payload.reasoningId);
 }

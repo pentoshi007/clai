@@ -1,5 +1,5 @@
 import { extractBalancedJson } from "../../agent/parser/xml-protocol.js";
-import { stripSqml } from "../../agent/parser/sqml.js";
+import { assistantMarkupText } from "../../agent/parser/assistant-markup.js";
 import {
   DSML_COMPLETE_CONTAINER_SRC,
   DSML_COMPLETE_INVOKE_SRC,
@@ -54,9 +54,11 @@ const TRAILING_TOOL_FUNCTION =
 const TRAILING_PARTIAL_TAG =
   /(?:<[|｜]+[A-Za-z0-9_|｜▁]*|<[|｜]+(?:open|close)[|｜]+>?[A-Za-z_]*|<\/?|<\/?t|<\/?to|<\/?too|<\/?tool[^>]*)$/i;
 
+const PARTIAL_TURN_END = /\\?<(?:tu|tur|turn|turn[._](?:e|en)?)$/i;
+
 export function stripToolCallSurfaces(text: string): string {
   if (!text) return text;
-  let s = stripSqml(text);
+  let s = assistantMarkupText(text);
   s = s.replace(COMPLETE_TOOL_FENCE, "");
   s = s.replace(TRAILING_TOOL_FENCE, "");
   s = s.replace(COMPLETE_TOOL_XML, "");
@@ -85,6 +87,7 @@ export function stripToolCallSurfaces(text: string): string {
   s = s.replace(COMPLETE_TOOL_FUNCTION, "\n");
   s = s.replace(TRAILING_TOOL_FUNCTION, "");
   s = s.replace(TRAILING_PARTIAL_TAG, "");
+  s = s.replace(PARTIAL_TURN_END, "");
   s = s.replace(DSML_PARTIAL_TAIL_RE, "");
   s = stripBracketedToolCalls(s);
   s = stripToCodeToolCalls(s);

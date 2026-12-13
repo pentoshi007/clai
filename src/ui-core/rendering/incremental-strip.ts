@@ -1,5 +1,6 @@
 
 import { DSML_COMPLETE_CONTAINER_SRC } from "../../agent/parser/dsml.js";
+import { readTurnEndMarkup } from "../../agent/parser/assistant-markup.js";
 import { scanSqml, type SqmlState } from "../../agent/parser/sqml.js";
 import { stripToolCallSurfaces } from "./strip-tool-surfaces.js";
 
@@ -124,6 +125,12 @@ function pushVisibleChunk(
   const clean = stream.clean && !DIRTY.test(window);
 
   if (!clean) {
+    const end = readTurnEndMarkup(rawTail);
+    if (end) {
+      const visible = end.prose || (stream.stableText ? "" : end.answer);
+      const text = stream.stableText + stripToolCallSurfaces(visible);
+      return { stream: { stableText: stream.stableText, rawTail, text, clean }, text: visibleText(text) };
+    }
     const settled = settleCompletedSurfaces(stream.stableText, rawTail);
     if (settled) return pushSettled(settled);
   }
