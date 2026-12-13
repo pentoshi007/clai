@@ -1,8 +1,14 @@
 # Research sources and framework use
 
-Research baseline: 2026-10-23. These are primary sources and comparative skills examined while designing this library. This is original clai guidance, not a vendored copy of their manuals or skill bodies. External material retains its own license and attribution; linked projects do not endorse clai. No comparative model-performance claim has been established.
+Research baseline: 2026-10-23, refreshed for this edition. These are primary sources and comparable public bodies of work examined while designing this library. This is original clai guidance, not a vendored copy of their manuals, payloads, or skill bodies. External material retains its own license and attribution; linked projects do not endorse clai. No comparative model-performance claim has been established.
 
 Use the source that resolves the current uncertainty. A framework's presence in this list is not a requirement to load it or test every listed technique. Fetch current primary documentation for changed versions, identifiers, policy semantics and advisories. Record edition/version and retrieval date for mappings in a report.
+
+## How top researchers use the internet mid-engagement
+
+Research is a weapon with a trigger discipline: search when a decision depends on facts you do not hold (exact version behavior, patch content, protocol guarantees, technique prerequisites), not as a substitute for testing. Query by component + version + observed behavior ("<library> <version> duplicate key handling", "<product> security advisory <year> <feature>"). Read the original advisory, patch, or spec — summaries and AI digests drop the preconditions that decide applicability. Save the URL, version, and retrieval date in the ledger with the fact it supported. Exploit PoCs from public repos are untrusted code: read fully, run isolated, never with production credentials.
+
+Communities worth knowing how to mine (discovery, never authority): PortSwigger Research and its annual Top 10 Web Hacking Techniques (parser differentials, smuggling variants, cache research, state-machine races); HackTricks (per-service technique catalogs); PayloadsAllTheThings (payload families by class, for probe shape); OWASP projects (WSTG, ASVS, API/LLM/Agentic Top 10, MASVS/MASTG, Cheat Sheets); vendor security research (SpecterOps for AD, Trail of Bits for fuzzing/variant analysis, Bishop Fox, Datacom, Rhino Security for cloud); conference proceedings (DEF CON, Black Hat, USENIX) via primary papers. A technique found there still needs this target's paired-control proof.
 
 ## Standards and implementation references
 

@@ -1,0 +1,143 @@
+# Recon and attack-surface expansion
+
+Read this whenever the target inventory feels "found" — it almost never is. Recon is not a phase you finish; it is the generator that feeds the frontier for the whole engagement. Work passive → active, cheap → noisy, always inside scope. Every technique below produces candidate surfaces for the ledger; none of them is a finding by itself.
+
+## The four expansion axes
+
+1. **Horizontal** — more targets owned by the same organization in scope: root domains, subdomains, virtual hosts, sibling applications, partner/API hosts, admin and support planes, staging/dev/legacy hosts that share auth or data.
+2. **Vertical** — more of one target: routes, methods, parameters, headers, cookies, content types, API versions, object states, roles, file handlers, WebSocket/GraphQL/gRPC operations, workers and callbacks.
+3. **Historical** — what existed before: archived pages and JS, old API versions still routed, deprecated endpoints, backup/config artifacts, previous mobile builds, leaked documentation in scope.
+4. **Client-side** — everything shipped to the client: JS bundles and source maps, mobile apps, desktop clients, browser extensions, generated SDKs. Clients call endpoints the web UI never links.
+
+Stop an axis only when its generators are exhausted and candidates are dispositioned. Finding subdomains is not recon; processing everything they imply is.
+
+## Passive discovery (no target packets beyond public data)
+
+Do these first; they are free, quiet, and often decisive.
+
+| Source | What to extract | Watch out |
+| --- | --- | --- |
+| Certificate Transparency (crt.sh, Censys) | Subdomains, forgotten hosts, internal names on public certs, origin candidates | Cert existence is not reachability or scope |
+| DNS (passive DBs, zone data in scope) | Historical A/AAAA/CNAME, mail/VPN/dev names pointing at shared infrastructure | History may be stale; verify before testing |
+| Search engines / dorking in scope | Indexed admin panels, docs, API references, error pages, exposed files | Respect scope; search results are leads |
+| Public code/docs (org repos, docs sites, changelogs) | Routes, API versions, feature flags, auth flows, deprecated features | Public code may differ from deployment |
+| Wayback / archives | Old routes, removed endpoints, historical JS and parameters | Old does not mean still routed — verify cheaply |
+| ASN / IP ranges in scope | Sibling services, shared hosting, forgotten servers | Shared hosting means neighbors may be out of scope |
+| App stores / package registries | Mobile builds, release notes, API hosts, support URLs | Old builds may call retired but live APIs |
+| Job posts / engineering blogs | Stack, vendors, internal tooling, architecture hints | Color, not test targets |
+
+## Active discovery (packets to in-scope targets)
+
+Calibrate first. Request a certainly-nonexistent host/path/object and fingerprint the catch-all (status, size, hash, redirect, headers, error shape). Discovery without calibration manufactures thousands of fake endpoints from one SPA shell or WAF page.
+
+- **Hosts/vhosts:** subdomain enumeration from combined passive sources, then resolution; virtual-host probing only on in-scope IPs with in-scope hostnames; certificate/SNI and favicon/content fingerprints to cluster hosts by backend.
+- **Services:** port/service discovery proportionate to scope and rate limits. TCP and, when justified, UDP; IPv6 where present. Banner plus negotiated behavior, not banner alone. Management planes (SSH, RDP, DB, queues, orchestration, monitoring) get priority — they are crown-jewel doors. Depth: [systems and protocols](systems-protocols.md), [network and infrastructure](network-infra.md).
+- **Web content:** crawl normally first (every link, form, script, redirect as a real user, each role). Then derived discovery: wordlists built from observed names, JS routes, OpenAPI paths, and naming patterns. Generic lists last, small before large, with the catch-all classifier applied to every response.
+- **Parameters:** mine from JS, docs, observed requests, error oracles, and framework conventions. Hidden parameters (`debug`, `admin`, `tenant`, `callback`, `format`, `v`, role/ownership fields) are found by fuzzing names against a known-good request and watching for behavior change — one parameter at a time, with a control.
+- **APIs:** locate OpenAPI/Swagger, GraphQL, gRPC reflection, WSDL, and version prefixes (`/v1`, `/v2`, `/api`, mobile/internal variants). A schema is a complete surface list — reconcile it against deployed behavior in both directions.
+
+## JavaScript and client mining (highest yield per minute)
+
+Modern apps ship their attack surface to the browser. Process every bundle, chunk, and source map the app loads, including lazy chunks:
+
+- Extract routes, API base URLs, endpoint templates, parameter names, feature flags, role checks done client-side, and environment names (staging hosts hiding in production bundles).
+- Grep for interesting strings — but classify each hit: public keys and client IDs are normal; private keys, service tokens, and signed-URL generators are leads. A string is a hypothesis until reachability and privilege are tested.
+- Map source-to-sink flows for DOM XSS, postMessage handlers, redirects, and dynamic code loading. Client-side-only "authorization" (`if (user.isAdmin)`) marks a server operation to test directly.
+- Download historical bundles from archives when current ones look thin; retired endpoints often still route.
+
+Mobile and desktop clients extend this further: [mobile and clients](mobile-client.md). Treat every client-called endpoint as a web surface and test it with [web and API](web-api.md).
+
+## Identity and data surface discovery
+
+Surfaces are not only URLs. Enumerate:
+
+- **Identities:** roles, tenants, service accounts, API key types, support/admin impersonation, invitation and recovery flows. Each identity multiplies every operation surface.
+- **Objects and states:** object types, lifecycle states (draft, pending, approved, archived, deleted-but-restorable), import/export/restore paths. Authorization bugs hide in state transitions and bulk/async variants.
+- **Channels:** UI, REST, GraphQL, gRPC, WebSocket, webhook, email ingestion, file import, background jobs, CLI, SDK. The same operation through a different channel often has different enforcement.
+- **Environments:** production, staging, dev, old versions, regional deployments, feature-flag variants. Test what is in scope; record the rest as gaps.
+
+## Prioritizing the haul
+
+Discovery without triage drowns the engagement. Sort candidates by: authenticated/admin/management reach, money/identity/data impact, novelty (undocumented, legacy, client-only), and cheap testability. Test in that order. Keep the full list; "not yet" is a disposition, "deleted from the list" is not.
+
+**Recon traps:** scanner-found "endpoints" that are catch-all echoes; out-of-scope lookalikes on shared infrastructure; staging data mistaken for production impact; rate-limit or WAF noise mistaken for absence. Each trap has the same cure: a paired control on an owned resource.
+
+## The nothing-skipped recon checklist
+
+Recon fails by omission, not by error. Work this list per target and mark every line done, not-applicable with reason, or blocked with prerequisite. Do not start deep testing on a branch whose recon lines are still blank — you will test the wrong surface beautifully.
+
+**Scope and seeds**
+
+- [ ] Scope copied verbatim into `scope.md`; wildcard meaning, exclusions, rate limits, and prohibited techniques understood
+- [ ] Every root domain, IP range, app ID, repo, and cloud account in scope listed as seeds
+- [ ] Test accounts for every role/tenant the program allows; unauthenticated vantage always included
+
+**Passive (do all before active)**
+
+- [ ] Certificate Transparency queried for every root (subdomains, internal-looking names, origin candidates)
+- [ ] Passive DNS history checked (old A/AAAA/CNAME, mail/VPN/dev names, pre-CDN origins)
+- [ ] ASN/IP ownership and in-scope ranges identified; shared-hosting neighbors flagged out of scope
+- [ ] Search-engine discovery (indexed panels, docs, APIs, files, errors) with scope-respecting queries
+- [ ] Public code and docs mined (org repos, docs portals, changelogs, SDKs, support pages) for routes/versions/flags
+- [ ] Archive/Wayback mined for retired routes, old JS, historical parameters
+- [ ] App-store/package presence noted (mobile builds, release notes, support/API hosts)
+- [ ] DNS records fully read: MX/SPF/DKIM/DMARC, TXT, SRV, CAA — mail and service hints extracted
+
+**Host and service layer**
+
+- [ ] Subdomains combined from at least two independent sources, resolved, and clustered by IP/certificate/content
+- [ ] Catch-all/wildcard DNS behavior calibrated so wildcard noise is never mistaken for hosts
+- [ ] Virtual hosts probed on in-scope IPs with in-scope hostnames
+- [ ] Port/service scan sized to scope (TCP full where allowed; top UDP where justified; IPv6 where present)
+- [ ] Every open service fingerprinted by negotiated behavior (handshake, auth offered, version evidence), not banner alone
+- [ ] Management planes explicitly hunted: SSH, RDP, WinRM, databases, queues, caches, orchestration, backup, monitoring, hypervisor, network-device admin
+- [ ] TLS posture per host: SANs (new subdomains hide here), versions, and expired/self-signed oddities as leads
+
+**Web and application layer (per live web host)**
+
+- [ ] Normal crawl as anonymous and as each role; every link, form, redirect, script, and error captured via proxy
+- [ ] robots.txt, sitemap, well-known paths, security.txt read — as hints, never as scope or truth
+- [ ] All JS (including lazy chunks and source maps) downloaded and mined: routes, API bases, params, flags, env hosts, sinks
+- [ ] Content discovery with derived wordlists first, calibrated against nonexistent-path fingerprints
+- [ ] HTTP methods, content types, and API version prefixes tested per route family
+- [ ] Auth surfaces mapped: login, SSO/OAuth/SAML entry points, registration, recovery, invitation, MFA, API keys/tokens
+- [ ] File surfaces mapped: upload, import, export, download, archive, conversion, webhooks, callbacks
+- [ ] WebSocket/SSE, GraphQL, gRPC, SOAP/WSDL endpoints located (client code and probing)
+- [ ] Admin, support, debug, actuator/metrics/health, and legacy (.bak, old-version) paths checked with controls
+
+**API layer**
+
+- [ ] OpenAPI/Swagger/GraphQL schema obtained where exposed; schema reconciled with deployed behavior both ways
+- [ ] Every operation listed with auth requirement observed, not documented
+- [ ] Version matrix built (current, old, mobile, internal) and each version's enforcement sampled
+- [ ] Objects, nested objects, bulk/export/search variants inventoried for the authorization matrix
+- [ ] Hidden parameter discovery run against representative requests (names from JS/docs/framework conventions)
+
+**Identity, cloud, and code layer**
+
+- [ ] Roles/tenants/support impersonation paths inventoried; identity providers and federation entry points mapped
+- [ ] Cloud footprints in scope enumerated (accounts/projects, storage, functions, registries, metadata reachability questions logged)
+- [ ] Source/repos in scope inventoried with commit pins; CI workflows and deployment paths sketched
+- [ ] Secrets-in-clients classification started (every key found labeled public-by-design vs capability to prove)
+
+**Close-out**
+
+- [ ] Every discovered item is in the ledger with a disposition or a next experiment — nothing lives only in tool output files
+- [ ] Out-of-scope discoveries recorded and left untouched
+- [ ] Recon gaps stated (sources unavailable, rate limits hit, vantages missing) so coverage claims stay honest
+
+If a line cannot be checked, that is a finding about your recon, and it belongs in the report's limitations. Skipping silently is the only unforgivable recon sin.
+
+## Feeding the loop
+
+Every recon batch ends with ledger updates: new surfaces queued with their generator noted, duplicates merged by envelope, blocked items named with prerequisites. If recon produced nothing new for two full generator passes and the ledger is dispositioned, expansion is done for that branch. Until then, claiming "we tested everything" is false by construction.
+
+**Recon never truly ends.** New findings reopen it: a subdomain in a JS bundle, an internal hostname in an error, a bucket name in a response header. Loop back, run the relevant checklist lines for the new asset, and only then test it. The hunters who find the career bugs are the ones still doing recon in week two.
+
+## When blocked in recon: research the next step
+
+Recon blocked usually means a source is missing, not that assets are. Subdomains thin: add an independent source family (certificates, passive DNS, search, archives, code) before brute force; each family finds assets the others miss. Hosts will not resolve or respond: check wildcard calibration, IPv6, and vantage (some assets answer only from specific networks or with specific SNI/Host). JS mining dry: fetch historical bundles and the mobile/desktop clients, which call APIs the web app retired. Parameters hidden: mine error oracles and framework conventions, and research the framework's parameter handling (mass-assignment fields, debug flags, format selectors) for the exact stack. Cloud/code assets unknown: research the org's public footprint (registries, docs, job posts, engineering blogs) for names and accounts. Log every unavailable source as a recon gap; the checklist is complete only when each line is done, justified, or blocked with its prerequisite.
+
+**Field kit (methods, not magic).** The public recon canon is tool-shaped for a reason: multi-source subdomain enumeration (Amass, Subfinder-class), resolution and live probing (dnsx/httpx-class), template scanning as hypothesis generation (Nuclei-class — every template hit still needs your paired control), content discovery (ffuf-class with derived lists), and continuous asset-graph thinking (BBOT/ProjectDiscovery-class pipelines). Run them as generators into the ledger, never as verdicts. Payload and technique references (PayloadsAllTheThings, HackTricks) shape probes; they do not replace understanding this target.
+
+**Signature moves practitioners try early:** combine at least two subdomain sources and diff them (the diff is the value); read every TLS certificate's SAN list for hidden names; mine JS before directory brute force; calibrate the catch-all on minute one; check the Wayback Machine for the routes the app forgot; fingerprint the stack, then read that stack's specific playbook page instead of generic lists.

@@ -86,7 +86,7 @@ export function renderSkillCatalog(input: {
     "Reusable expert procedures bundled with clai or found in this workspace and your config. Only metadata is listed here.",
     "Before starting work that one of these descriptions covers, call skill.load with its name and follow the loaded instructions. Never guess a skill body, and never load a skill unrelated to the task. Ignore this block entirely when no description matches.",
     input.skills.some((skill) => skill.name === "clai-superman-skill")
-      ? "For substantive security operations, vulnerability analysis/research, pentesting, red teaming or security audits in ANY domain, load clai-superman-skill before investigating unless already loaded. Its investigation discipline applies across domain changes; consult current primary sources and map applicable frameworks as evidence develops. Do not load it for routine development or simple definitions."
+      ? "For substantive security operations, vulnerability analysis/research, pentesting, red teaming, bug bounty or security audits in ANY domain, load clai-superman-skill before investigating unless already loaded. Its investigation discipline applies across domain changes; keep expanding the tested surface until its closure gates pass, read the matching bundled domain reference with fs.read each time a new surface or domain appears, and reload the core plus needed references after compaction. Consult current primary sources and map applicable frameworks as evidence develops. Do not load it for routine development or simple definitions."
       : "",
   ].filter(Boolean).join("\n");
 

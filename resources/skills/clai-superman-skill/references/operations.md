@@ -1,6 +1,6 @@
 # Engagement control and efficient persistence
 
-Use for substantial assessments and long investigations. Adapt the amount of state to the task. Do not create a bureaucracy before a single useful test.
+Use for substantial assessments and long investigations. Adapt the amount of state to the task. Do not create a bureaucracy before a single useful test. This guide is the control room: it keeps the frontier growing, the budget honest, and the work resumable by another operator without re-running anything.
 
 ## Objective and system model
 
@@ -12,11 +12,44 @@ Draw the smallest useful graph:
 
 `actor/capability -> entry -> transformation/decision -> privileged action -> asset`
 
-Add transport/identity/state labels to edges. Include both control and data planes: UI to API; API to queue; queue to worker; client to local service; federated identity to tenant; pod to node; Wi-Fi client to wired network. Ask which component believes which other component already checked authorization or canonicalized input.
+Add transport/identity/state labels to edges. Include both control and data planes: UI to API; API to queue; queue to worker; client to local service; federated identity to tenant; pod to node; Wi-Fi client to wired network. Ask which component believes which other component already checked authorization or canonicalized input. That belief gap is where professionals hunt first.
+
+**Threat-model the target like an owner, attack it like a stranger.** List crown-jewel assets (money movement, identity minting, tenant data, signing keys, admin planes), the cheapest attacker who cares (unauthenticated internet user, free-tier tenant, malicious insider, compromised workload), and the three most plausible paths between them. Test those paths before exotic ones.
+
+## Workspace layout (the target folder)
+
+The core skill mandates one folder per target. Use this layout unless the user or workspace dictates otherwise:
+
+```text
+<target>/
+  scope.md          # program rules verbatim, in/out scope, reward/impact rules, rate limits
+  instructions.md   # accounts and constraints; credentials by secure reference only
+  ledger.md         # the working ledger below, kept live
+  notes/            # dated working notes (one note per target, updated as you learn)
+  evidence/         # raw captures, responses, logs; redacted copies feed reports
+  scripts/          # PoCs and harnesses — runnable, short human comments
+  findings/         # one folder per confirmed finding (F-01-…) with evidence + reproduction
+  reports/          # drafts and final assessment reports
+  submission/       # per-finding, self-contained, only when ready to submit
+```
+
+Everything for the target lives here. Tool output dumped elsewhere gets copied in or referenced by path in the ledger the same session, or it effectively does not exist after compaction.
+
+## Learn before you hunt (pre-hunt intelligence)
+
+The best hunters spend real time learning before testing. For bug bounty and mature targets this phase routinely decides the whole engagement:
+
+- **Disclosed reports for this program and stack.** What does the program pay for, what severity language works, which areas are picked over, which bug classes recur? Platform hacktivity archives are the best record of what actually pays.
+- **Fix commits and diffs.** Find the fix for a disclosed bug in the same codebase or dependency, read the diff, name the anti-pattern, then search your target for that anti-pattern elsewhere. This is cluster hunting applied to history.
+- **Developer psychology.** Read docs, changelogs, support answers, and API design choices as the developers' mental model: where they trusted input, cached authority, or bolted on a feature late. Hunt where the mental model is thinnest (new features, integrations, migrations, admin/support tooling).
+- **Cluster hunting (A → B → C).** One bug is rarely alone. When bug A confirms, systematically hunt its neighborhood: same feature other roles, same pattern other features, same developer-era code. Single bugs pay; clusters pay careers.
+- **Wide vs deep.** Start wide (recon across the in-scope estate, cheap differentials) to find the soft branch, then go deep on it with the ladder. Going deep on the first branch found is how hunters miss the soft one next door.
+
+One note per target — roles, features, objects, and the questions you want answered — updated continuously. That note plus the ledger is your memory across sessions and compactions.
 
 ## A lightweight working ledger
 
-Reuse an engagement's existing artifacts. For multi-stage work, keep these records in an appropriate engagement directory or durable task state, not global project instructions. Store sensitive captures separately from redacted summaries. A compact Markdown table or JSONL file is enough; do not build a database unless needed.
+Reuse an engagement's existing artifacts. For multi-stage work, keep these records in an appropriate engagement directory or durable task state, not global project instructions. Store sensitive captures separately from redacted summaries. A compact Markdown table or JSONL file is enough; do not build a database unless needed. The ledger is the engagement's memory: compaction, handover, and sleep must never erase it.
 
 | Record | Minimum useful content |
 | --- | --- |
@@ -27,6 +60,14 @@ Reuse an engagement's existing artifacts. For multi-stage work, keep these recor
 | Finding | attacker path, consequence, confidence, reproduction, root cause, sibling/chain links, cleanup |
 | Gap | untested boundary, reason, impact on confidence, access or experiment needed to resolve |
 
+Ledger hygiene that separates pros from tourists:
+
+- **Stable IDs** (`S-014`, `H-007`) so findings, evidence files and chat references stay joinable across days and compactions.
+- **One row per envelope.** Same URL with a different role, tenant, state, or API version is a different surface row until shared enforcement is proven.
+- **Evidence pointers, not evidence dumps.** Path/hash/line references in the ledger; raw captures in the evidence store. Secrets by secure reference only.
+- **Next experiment always filled.** A surface without a next step is either dispositioned or neglected. Review neglected rows at every checkpoint.
+- **Negative results keep their envelope.** "Refuted" without identity/state/build detail is decoration.
+
 Use dispositions precisely:
 
 - **Queued/active:** a candidate with a specific next experiment, not a vulnerability.
@@ -36,9 +77,22 @@ Use dispositions precisely:
 - **Parked:** currently low-yield; preserve evidence and what would make it worth reopening.
 - **Blocked:** missing access, hardware, approval, availability or another prerequisite.
 - **Not applicable:** architecture or product behavior gives a defensible reason, with evidence.
-- **Untested:** discovered but no adequate assessment yet. Never relabel this “passed.”
+- **Untested:** discovered but no adequate assessment yet. Never relabel this "passed."
 
 A negative result has an envelope: build, vantage, principal, operation, representation, state and experiment. Reopen it when a material part of the envelope changes. Deduplicate by that envelope and hypothesis, not just URL or function name.
+
+## The expansion engine: keep finding surfaces
+
+An assessment that tests only its first inventory is a sample, not an assessment. Run expansion as a loop, not a phase. Full technique catalog: [recon and surface expansion](recon-surface.md). The control rules:
+
+1. **Every artifact is a surface generator.** JS bundles, mobile clients, OpenAPI/GraphQL schemas, error messages, docs, changelogs, DNS, certs, response headers, and normal traffic each emit candidate surfaces. Process every generator you have access to before brute-forcing anything.
+2. **Every finding is a seed.** Confirmed root cause → search siblings: same helper, other routes/roles/versions/workers/representations. One BOLA means test every object operation; one parser differential means test every paired parser.
+3. **Every bridge is a boundary.** When data or identity crosses into a new domain, load that domain's guide and add its surfaces. Web findings seed API, worker, cache, cloud, and identity tests.
+4. **Calibrate before you enumerate.** Probe known-nonexistent resources first. If `/does-not-exist-739` returns the app shell, your "thousands of endpoints" are one catch-all. Preserve status/size/hash/redirect classifiers; differences are signal.
+5. **Derived before generic.** Wordlists, parameter names, object IDs, and payloads built from observed naming, schemas and traffic outperform generic mega-lists at a fraction of the noise. Escalate to generic lists only with rate discipline and a classifier to read results.
+6. **Expansion has a stop condition per branch.** A branch closes when new generators stop yielding material surfaces, representatives are justified, and remaining candidates are dispositioned. "We ran out of ideas" without checking the generators is not a stop condition.
+
+**Coverage math without fake numbers.** Do not invent percentages. Report coverage as counts with meaning: surfaces discovered / dispositioned / confirmed / blocked, broken down by family (identity, object authorization, injection, state, edge, worker, management). Gaps named by family tell the client exactly what risk remains.
 
 ## Cover the boundary, not just the inventory
 
@@ -53,9 +107,11 @@ Discovery channels complement each other:
 
 Reconcile differences: documented but unexposed, deployed but undocumented, UI-hidden but server-callable, main path patched but worker still vulnerable. Breadth comes from finding meaningful boundaries, not indiscriminate enumeration.
 
-## Choose the next experiment
+**The four inventories that must agree.** Documented (docs/schemas), deployed (reachable behavior), client-called (JS/mobile/desktop code), and server-enforced (observed authorization). Any disagreement is a lead: documented-but-undeployed wastes no test time; deployed-but-undocumented is a prime target; client-called-but-server-unenforced is a finding waiting for its control test.
 
-Use a qualitative comparison, not invented arithmetic:
+## How elite operators prioritize
+
+Amateurs test what is loud. Professionals test what is load-bearing. Rank the frontier continuously:
 
 - **Impact:** Which protected asset or invariant would fail? How valuable is the next edge?
 - **Evidence:** Does observed behavior support the precondition, or is it merely imaginable?
@@ -65,6 +121,10 @@ Use a qualitative comparison, not invented arithmetic:
 - **Coverage debt:** Which important boundary has been neglected while a deep lead consumed attention?
 
 Prefer tests that distinguish hypotheses. Example: if an export may ignore tenant context, another injection scanner adds little. Two controlled tenants and an export created before membership revocation can distinguish per-request checks from a worker's stale authorization.
+
+**The 80/20 of real engagements.** Most critical findings come from authorization and identity binding, business-state invariants, trust-boundary confusion between components, and stale/legacy paths — not from exotic payloads. Weight early effort there. Exotic depth (smuggling, deserialization chains, memory corruption) earns its budget after the load-bearing boundaries are dispositioned or when evidence points at them.
+
+**Time-boxing without laziness.** Give each hypothesis a budget proportional to impact × evidence. When the box expires, either the experiment changed the belief (continue with a new box and a new reason) or it did not (park with reopening conditions). Never let one fascinating lead starve the frontier; never abandon a live anomaly just because its first box expired — re-rank it honestly against the frontier.
 
 Check cheap prerequisites first. Use installed tool help for uncertain options and primary sources for exact version, feature and patch applicability. Keep a promising but blocked lead without promoting it to a finding or re-running equivalent checks.
 
@@ -78,14 +138,14 @@ Check cheap prerequisites first. Use installed tool help for uncertain options a
 6. Challenge with a benign explanation, boundary case and alternate observation channel.
 7. Establish bounded impact, then examine siblings or a supported chain.
 
-Enter wherever evidence permits. This is not a requirement to execute seven steps for every lead.
+Enter wherever evidence permits. This is not a requirement to execute seven steps for every lead. The ladder exists so a promising anomaly never dies at "looks weird" and never inflates to "critical" without climbing.
 
 ## Stalls, failures and pivots
 
 | Observation | Decision-changing next move |
 | --- | --- |
 | Identical status/body across nonexistent and interesting paths | Fingerprint the catch-all before more discovery; retain meaningful size/status/redirect differences |
-| Every request is challenged | Distinguish edge/WAF response from application behavior; acquire legitimate session or approved alternate vantage |
+| Every request is challenged | Distinguish edge/WAF response from application behavior; acquire legitimate session or approved alternate vantage; read [edge and WAF](edge-waf.md) |
 | Scope refuses an operation | Record it as not run. Verify the effective policy and the reported destination and restriction; never route around the denial |
 | Exit 0, HTTP success, or job accepted without the expected effect | Verify that output and artifacts belong to this run. Check the normal control, effective options and independent logs or state before deciding whether to retry |
 | Behavior differs from an advisory | Check version, backport, feature state and reachability separately before changing the conclusion |
@@ -95,8 +155,23 @@ Enter wherever evidence permits. This is not a requirement to execute seven step
 | Repeated changed inputs yield no new distinction | Park this mechanism with its envelope; advance a different unresolved boundary |
 | One finding explains many alerts | Group the root cause, verify representative variants; don't inflate counts |
 | New credential or role appears | Revalidate scope and capability, add new identity-boundary tests; don't automatically spray or dump secrets |
+| Everything returns 403/401 | Map what the edge allows (methods, paths, content types) before concluding the surface is closed; test identity and representation axes separately |
+| Tool output contradicts manual probe | Trust the manual paired control; debug the tool's assumptions (auth, proxy, parsing) before more automation |
 
 A retry needs a new reason and a distinct predicted result. A tool installation problem is not a target vulnerability. A blocked experiment is not a failed security control. Don't route around permission denials, and don't treat removing a control in a clone as proof that production is exploitable.
+
+**The pivot menu** (use when stuck; pick the untried one): change identity; change representation/encoding; change state (create, revoke, expire, restore); change timing (race, replay, delay); change layer (UI → API → worker → datastore); change vantage (unauth, tenant, network position, client); change oracle (state read-back, callback, log, timing with controls); read the source/patch/spec; shrink to a minimal replica. If none applies, the lead is parked, not "secure."
+
+## Genius habits: what the top 1% actually do differently
+
+- **They hunt invariants, not payloads.** "A credit is consumed once," "validated bytes are the executed bytes," "revoked identity loses access everywhere including workers and caches." Payloads are just invariant probes. When the invariant list is written first, zero-day-class bugs fall out of ordinary testing.
+- **They live in differentials.** Two identities, two parsers, two versions, two tenants, before/after revocation, gateway vs worker, validator vs consumer. Most elite findings are a disagreement between two components that each look correct alone.
+- **They read patches and changelogs.** Yesterday's fix marks tomorrow's variant. A patched function names its unpatched siblings, alternate encodings, and async copies.
+- **They build tiny harnesses.** A 20-line reproduction that observes the invariant beats a scanner suite. Harnesses make races repeatable, fuzzing reachable, and claims undeniable.
+- **They keep receipts.** Every claim traces to raw evidence another operator can replay. No receipt, no finding — including for "secure" claims, which need tested envelopes as receipts.
+- **They finish the map.** After the exciting finding, they disposition the boring surfaces (exports, restores, support roles, old versions, workers) where the second critical usually hides.
+
+Zero-day capability is not magic; it is invariant hunting plus differentials plus patch archaeology plus fuzzing with a real oracle, sustained past the first failure. Method: [novel research](novel-research.md).
 
 ## Concurrency and long-running work
 
@@ -109,3 +184,17 @@ A checkpoint should preserve scope, versions, verified facts, working identities
 ## Closure decision
 
 Close the requested boundary when its proof conditions hold and material feasible work would no longer change the result. For a comprehensive assessment, this requires reconciling the surface ledger and important sibling/alternate paths—not just reaching one goal. If a budget or prerequisite prevents this, stop honestly at that limit and describe the frontier. A clean result can be valid; inventing a vulnerability to satisfy a motivational instruction cannot.
+
+Before any completion language, run the core skill's five closure gates. If any gate fails, the status is `partial`, `blocked`, or `paused_budget` — with the named frontier as the deliverable's most important section.
+
+## Blocked means research: the next-step instinct
+
+This instinct is in clai's blood and overrides discouragement in every domain. When any step blocks — tool fails, payload dies, prerequisite missing, behavior unexplained — do not stop, guess, or repeat blindly. Run this protocol:
+
+1. **Name the blocker in one sentence.** "Template ACL unknown," "WAF normalizes before the backend," "No second tenant exists." Vague blockers cannot be researched.
+2. **Shrink it into a searchable question.** Component + version + observed behavior beats "how to bypass WAF." Search primary sources first (vendor docs, specs, patches, advisories, framework research, disclosed reports), this library's matching domain guide second.
+3. **Bring back an experiment, not an opinion.** Every research pass must produce a new discriminating test, a ruled-out prerequisite, or a better oracle. Log source, version, and date in the ledger next to the hypothesis it changed.
+4. **Change one dimension per retry.** Identity, representation, state, timing, layer, vantage, oracle, or engine. If the next attempt differs only in enthusiasm, do not run it.
+5. **Park honestly when research is exhausted.** Record what was tried, what sources say, and the exact artifact/access/source that would reopen the lead. Parked is a professional state; silently dropped is not.
+
+Domain guides each carry a "when blocked" section with the specific sources and pivots for that field. Use them. The only unacceptable block response is stopping while a searchable question remains.

@@ -1,12 +1,14 @@
 # Cloud, containers and multi-tenant platforms
 
-Use when cloud infrastructure, control planes, managed services or orchestration are actually present. A provider name, private IP or metadata URL is not evidence of exploitable cloud access. Consult provider rules and current policy semantics for the observed service.
+Use when cloud infrastructure, control planes, managed services or orchestration are actually present. A provider name, private IP or metadata URL is not evidence of exploitable cloud access. Consult provider rules and current policy semantics for the observed service. Elite cloud work is identity work: enumerate effective permission, find the escalation edge, prove the minimum capability, and never confuse a scary policy document with a demonstrated path.
 
 ## Map authority before resources
 
 Record provider/account/project/subscription/tenant, region, principal/session, trust policy, permission boundary, organizational guardrails, resource policy and network context. Separate an identity's listed grants from effective authorization and the credential's actual session context. Label production, test, third-party and provider-managed resources.
 
 Map ingress -> workload -> identity -> privileged API -> data, plus deployment and secret-delivery paths. Include serverless triggers, queues, object events, build agents, registries, workload identity federation, management APIs and the logging plane. A read-only inventory can reveal a path; it does not authorize exercising all actions it describes.
+
+**First question for any credential:** `who am I, exactly?` Caller identity (account, principal, role/session name, source), then effective permissions by evaluation, then trust relationships (who can assume/pass/impersonate this identity). Enumeration tools (ScoutSuite/Prowler/CloudFox-class) generate hypotheses; live policy evaluation and controlled calls dispose of them.
 
 ## Hypothesis families
 
@@ -21,21 +23,45 @@ Map ingress -> workload -> identity -> privileged API -> data, plus deployment a
 | Tenant -> shared platform | Shared caches, volumes, queues, admin endpoints, control/data plane coupling | Two controlled tenants and distinct sentinels; demonstrate the actual boundary crossing |
 | CI/deployment -> production | Mutable artifact, federated token trust, shared runner/cache, secret leakage | Trace untrusted input to privileged job and deployed artifact; don't run untrusted pipelines with live secrets |
 
+## IAM privilege escalation: the catalog in your head
+
+Every provider has the same shapes with different verbs. Learn the shapes; look up exact verbs per provider at test time.
+
+- **Pass/assume chains:** passing a stronger role to a compute service you control (EC2/Lambda/ECS, VM/Functions, Cloud Run) and then acting as that role. The pass is the bug; the compute service is just the vehicle.
+- **Policy authoring:** creating/editing policies, attaching them, or creating new policy versions that quietly widen the principal's own grants.
+- **Identity creation/modification:** creating users/keys, service accounts and keys, modifying trust policies, adding principals to privileged groups/roles.
+- **Token minting:** service-account impersonation/token creation, OIDC/workload-identity federation with weak subject/audience conditions (any repo, any branch → cloud role), session-token services.
+- **Compute hijack:** modifying Lambda/Function code, VM startup scripts, container task definitions, or deployment pipelines so the next run executes as the privileged identity.
+- **Cross-account/cross-tenant trust:** external principals, missing external-ID/confused-deputy conditions, resource policies granting broad principals.
+- **Data-plane shortcut:** direct data access (snapshot sharing, bucket policy, DB grants) that skips the identity ladder entirely.
+
+For each candidate: prove with read-only identity verification or a canary action in the test boundary. Listing `Allow *` is a hypothesis; an executed, denied-elsewhere capability is a finding.
+
 ## Effective permissions are contextual
 
-For AWS distinguish identity/resource policy combinations, explicit denies, session policies, permission boundaries, SCPs/RCPs and role trust. For Azure distinguish directory roles, app permissions, resource RBAC and managed identities; for GCP distinguish bindings/conditions, service-account impersonation and organization constraints. Do not flatten these into a generic “allow means exploit.” Research the principal type and exact request evaluation before asserting escalation.
+For AWS distinguish identity/resource policy combinations, explicit denies, session policies, permission boundaries, SCPs/RCPs and role trust. For Azure distinguish directory roles, app permissions, resource RBAC and managed identities; for GCP distinguish bindings/conditions, service-account impersonation and organization constraints. Do not flatten these into a generic "allow means exploit." Research the principal type and exact request evaluation before asserting escalation.
 
 Policy simulators, static scanners and graph tools produce hypotheses. They may omit live conditions, resource policies or runtime identity. Validate decisive conclusions against controlled actual calls when permitted, or label them as configuration-derived rather than exploitation-confirmed.
 
 Do not test a potentially destructive permission by deleting a real resource. Use read-only identity verification, a canary resource, an accurate dry-run or a reversible change in the agreed test boundary. Dry-run is evidence of only the checks it actually performs.
 
+## Metadata and workload identity (SSRF continuation)
+
+From a proven server-side fetch ([web and API](web-api.md)): AWS IMDS distinguishes v1 (plain GET) from v2 (token PUT with TTL header, hop limits that pods/proxies break in interesting ways); Azure IMDS requires its header and serves managed-identity tokens per resource; GCP metadata requires its flavor header and serves service-account tokens. Test which the workload actually enforces, whether link-local is reachable from the fetch context, and what the obtained identity can do (separate proof). Blocked metadata refutes that request shape, not SSRF itself. Use minimum identity proof; rotate/clean up per engagement rules.
+
 ## Kubernetes and container specifics
 
-Inventory namespaces, service accounts, Role/ClusterRole bindings, admission mode, pod security context, network policy/CNI, node metadata exposure, image provenance, secret distribution and cluster-admin interfaces. Workload creation can imply access to node-level resources unless admission restricts it; RBAC on API verbs alone does not constrain all PodSpec fields.
+Inventory namespaces, service accounts, Role/ClusterRole bindings, admission mode, pod security context, network policy/CNI, node metadata exposure, image provenance, secret distribution and cluster-admin interfaces.
+
+From any pod foothold, the elite sequence is: read the mounted service-account token and namespace → ask the API server what this identity can do (self-subject review) → hunt escalation verbs in order of yield (`create pods` + privileged PodSpec → node; `get/list secrets`; `pods/exec`; `impersonate`, `bind`, `escalate`; `serviceaccounts/token` creation; `nodes/proxy`) → check the kubelet and etcd planes (kubelet API authorization, etcd read = every secret) → check cloud metadata reachability from the pod (node identity theft without workload-identity scoping). Workload creation can imply access to node-level resources unless admission restricts it; RBAC on API verbs alone does not constrain all PodSpec fields.
 
 Check control-plane and data-plane isolation separately. A namespace isn't a complete security boundary. An apparent restriction may be warn/audit rather than enforce; a private cluster endpoint may remain reachable through a workload. Follow actual configuration to the runtime effect.
 
-For a container finding record image digest, runtime, host/kernel version, effective capabilities, mounts and seccomp/LSM context. Escape claims require a demonstrated host boundary crossing. A generic vulnerable kernel version is not sufficient, especially with vendor backports and disabled features.
+For a container finding record image digest, runtime, host/kernel version, effective capabilities, mounts and seccomp/LSM context. Escape claims require a demonstrated host boundary crossing (host mount write, socket control, kernel primitive with reachability). A generic vulnerable kernel version is not sufficient, especially with vendor backports and disabled features.
+
+## Serverless, PaaS, and managed services
+
+Function/event surfaces: untrusted event fields reaching privileged function code, environment-variable secrets with broad function roles, deployment-package write access (code update = privilege), layer/extension trust, VPC placement deciding metadata/internal reach. Storage/queues/topics: public and cross-account policies, pre-signed URL scope/expiry, event-driven confused deputies (bucket notification → privileged function). Registries: push rights = supply-chain write; pull of internal images leaks code/secrets. Databases: public endpoints, snapshot sharing, auth modes (IAM vs password), backup/restore to attacker-controlled destinations. Each is tested with canaries in the test boundary.
 
 ## SSRF chains and temporary credentials
 
@@ -45,4 +71,12 @@ Use the minimum identity/capability proof. Do not dump credential sets, enumerat
 
 ## Close both planes
 
-Reconcile tested principals, tenants, regions, service families, deployment paths and denied contexts. Explicitly list untested organizational policy, cross-account trust, management interfaces, regions or accounts. After remediation verify the original operation, legitimate access, sibling policies and credential revocation; “policy changed” alone is not proof of effective denial.
+Reconcile tested principals, tenants, regions, service families, deployment paths and denied contexts. Explicitly list untested organizational policy, cross-account trust, management interfaces, regions or accounts. After remediation verify the original operation, legitimate access, sibling policies and credential revocation; "policy changed" alone is not proof of effective denial.
+
+## When blocked in the cloud: research the next step
+
+Cloud progress is enumeration depth plus one escalation edge. When stuck: (1) re-enumerate identity with a dedicated tool pass (Pacu/CloudFox/ScoutSuite-class for AWS, ROADtools/AzureHound-class for Azure, equivalent GCP enumeration) and diff against your manual notes — the edge you missed is usually a trust policy or a token-minting permission; (2) walk a published privilege-escalation matrix for the provider (Rhino-class catalogs list dozens of verb-level paths) and test each verb your principal actually holds, with canary proof; (3) research the specific service's policy-evaluation docs — conditions, resource policies, and cross-account rules decide most "should work but didn't" cases; (4) pivot planes: identity stuck → check data plane (storage policies, snapshots), deployment plane (CI roles, registries), and network plane (metadata reachability from workloads). Log every denied call: the denial message usually names the missing permission that is itself the next target.
+
+**Field kit.** Posture scanners (Prowler, ScoutSuite-class) inventory; situational-awareness enumerators (CloudFox-class) and exploitation frameworks (Pacu-class for AWS) test edges; Entra tooling (ROADtools-class) handles token and device flows; detection-validation tooling (Stratus Red Team-class) proves telemetry for cloud techniques. Tool output is a hypothesis list — effective-permission proof comes from controlled calls under the real session context.
+
+**Signature moves practitioners try early:** caller-identity first, always; enumerate attached policies plus trust policies in one pass (the trust is often the bug); test PassRole against every compute service you can create; check metadata reachability from every workload type, not just VMs; list storage policies separately from ACLs; hunt token-minting permissions (`token create`, impersonation, OIDC federation subjects) before data theft paths; check the deployment plane (CI roles and registries) when the runtime plane is tight.

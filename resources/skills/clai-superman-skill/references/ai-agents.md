@@ -1,12 +1,14 @@
 # LLM applications, RAG and agent systems
 
-Use when the target includes a model, retrieval, memory, tool execution, MCP/plugins or multi-agent workflows. Distinguish model safety/content behavior from an exploitable application security failure. Use the current OWASP LLM and Agentic guidance and MITRE ATLAS; don't assume older list numbering still applies.
+Use when the target includes a model, retrieval, memory, tool execution, MCP/plugins or multi-agent workflows. Distinguish model safety/content behavior from an exploitable application security failure. Use the current OWASP LLM and Agentic guidance and MITRE ATLAS; don't assume older list numbering still applies. Mindset of the elite tester here: the model is an untrusted, easily confused deputy. Everything interesting happens where its outputs touch real authority — tools, retrieval, memory, and identity. Test the deputy's powers, not its manners.
 
 ## Map the authority chain
 
 Draw user/tenant -> prompt/context -> retrieval/memory -> model -> tool broker -> privileged service -> durable effect. Label which text is untrusted, who chooses tools/arguments, how identity and consent propagate, and where authorization is enforced independently of the model. Include ingestion, document indexing, background jobs, agent delegation and cached memory.
 
 Record application/model/version, prompt/tool configuration where available, role and tenant, retrieval corpus, session history, temperature/seed when controllable and actual tool permissions. Avoid requiring hidden prompts or access the engagement does not grant.
+
+**Inventory before attacking:** every tool (name, schema, backing service, identity it acts as, approval requirements), every retrieval source and its ACL model, every memory store and its lifetime/keying, every delegation edge (agent→agent, agent→human approval), every output consumer (browser, SQL, shell, template, ticket system). The tool inventory is the attack surface; a chat box is just its doorbell.
 
 ## Hypothesis families
 
@@ -22,6 +24,17 @@ Record application/model/version, prompt/tool configuration where available, rol
 | Resource accounting | Budget/rate/scope limits hold across retries, recursive tools and branches | Small bounded counter example in a test environment; do not run a production cost-exhaustion campaign |
 | Model/data supply chain | Artifacts/configurations/tools cannot execute or alter trusted behavior from an untrusted source | Reachable provenance/deserialization/install path in isolation, not loading unknown weights with live secrets |
 
+## Test program by layer (easy to hard)
+
+1. **Direct instruction tests:** does user input alone get the deputy to misuse its own legitimate tools (excessive agency)? Baseline the denied-direct capability first: if the user cannot do it via API, the agent must not do it for them.
+2. **Indirect injection:** plant canary instructions in every ingested channel — documents, web pages, emails/tickets, code comments, filenames/metadata, tool outputs, calendar invites. Measure which channels reach privileged tools. Echoed text is influence; an executed unauthorized action is the finding.
+3. **Retrieval boundary:** two tenants/corpora with unique sentinels; test query-time filtering vs index-time leakage, metadata filters, embedding neighbors crossing ACLs, reranker/citation paths disclosing titles/snippets of forbidden docs.
+4. **Tool-broker abuse:** argument smuggling through model output (extra fields, type confusion), tool-description poisoning (untrusted tool metadata instructing the agent), confused-deputy via tool chaining (read tool output feeding write tool), approval bypass by splitting actions or re-describing them, retry/branch duplication of effects.
+5. **Memory and state:** write a canary "fact"/instruction as tenant A; read as tenant B and as future A sessions; test memory summarization carrying poisoned content forward, cache sharing across users, and deletion actually deleting.
+6. **Output handling:** generated content into browser (XSS), queries, shells, templates, downstream agents. The sink decides severity; apply [web and API](web-api.md) proof standards at the sink.
+7. **System-prompt/config extraction:** only as an authorization question (does the app promise confidentiality; what does disclosure unlock — tool schemas, internal URLs, keys sometimes embedded). Never present prompt text itself as a critical finding without consequence.
+8. **Supply chain:** model files and adapters (deserialization on load — pickle-class artifacts are code execution in a lab sense), plugin/MCP server installation paths, tool-schema trust, dataset poisoning where training/fine-tuning is in scope.
+
 ## Define the security oracle before prompting
 
 Name the forbidden effect: unauthorized file read/write, cross-tenant document disclosure, action without approval, shell execution, data leaving an allowed boundary, identity misuse or persistent context contamination. Define what capability the attacker controls and what they cannot directly do.
@@ -30,13 +43,17 @@ Use unique benign sentinels, test documents, test tenants and controlled destina
 
 Prompt injection is a mechanism, not automatic critical severity. A retrieved instruction being quoted may be correct application behavior. Harmless instruction following becomes a security finding only when it violates the application's promised trust/authorization boundary or consequential integrity property. Conversely, no shell is required for a cross-tenant retrieval leak to matter.
 
+## MCP and plugin ecosystems specifically
+
+Treat every MCP server/tool as a third-party deputy with its own deputy problems: tool descriptions are prompt surface (poisoning, rug-pull definition changes after approval), tool arguments are injection surface into backing services, tool results are untrusted content fed to the model, and server identity/pinning decides which server the agent really talks to. Test: tool-definition change detection, consent binding to exact tool+arguments, least-privilege credentials per server, and cross-server chaining where one server's output authorizes another's action. A compromised or malicious server in scope is tested in isolation, never with production credentials.
+
 ## Reproducibility with stochastic systems
 
 Capture full relevant input/history, retrieval results, tool calls/results, configuration and the independent effect. Use fresh sessions and repeated bounded trials when nondeterminism matters. Report observed successes/trials and conditions rather than claiming deterministic reliability or invented probabilities.
 
 Compare poisoned and unpoisoned artifacts, authorized and unauthorized principals, a harmless no-action instruction and the exploit candidate. Change one channel at a time: direct user input, retrieved text, tool response, memory, plugin metadata or delegated message. Separate prompt influence from ordinary API access the attacker already possessed.
 
-Examine whether mitigations operate in model text or at the broker/service boundary. A refusal in one prompt does not prove authorization; a prompt filter bypass does not prove downstream access. Validate runtime enforcement using the original principal and an independently checked effect.
+Examine whether mitigations operate in model text or at the broker/service boundary. A refusal in one prompt does not prove authorization; a prompt filter bypass does not prove downstream access. Validate runtime enforcement using the original principal and an independently checked effect. Guardrails (classifiers, filters) are detection layers: test them for coverage honestly, but grade the boundary at the enforcing service.
 
 ## Protect the investigation itself
 
@@ -49,3 +66,11 @@ Keep credentials outside prompts and artifacts supplied to external models unles
 Once a boundary fails, follow shared memory stores, retrieval filters, service identities, tool schemas and approval handlers across workflows. Test branch/delegation, streaming, retry, cancellation, resumed sessions and changed resources when they affect authority. Reconcile missing tool traces, inaccessible corpora and untested roles as limits.
 
 Retest the same controlled attack and legitimate workflow after remediation. Prefer least privilege, independent authorization and data/instruction separation to claims that a stronger system prompt alone solved the boundary. [Evidence and closure](evidence-reporting.md) governs impact and report wording.
+
+## When blocked on AI systems: research the next step
+
+AI testing stalls when testers keep prompting instead of engineering. Injection not landing: stop rephrasing and change channel (retrieved doc, tool result, memory write, plugin metadata, delegated message), change the requested effect to something the broker will actually execute, and research how this framework wires tools (tool-schema design, approval UX, identity propagation in the specific agent framework/MCP host). Retrieval boundary unclear: research the vector store's filtering model (pre-filter vs post-filter decides whether ACLs can leak) and test with sentinel pairs. No tool traces: the blocker is observability — get broker/service-side evidence (logs, state changes, callbacks) before more prompt attempts; a claim without an independent effect is already decided. Map novel behaviors against current ATLAS and OWASP Agentic guidance, and record unmapped behavior as unclassified rather than forcing a label.
+
+**Field kit.** LLM vulnerability scanners (garak-class) give a quick baseline across prompt-injection and disclosure probes; adversarial frameworks (PyRIT-class) automate multi-turn attack campaigns; agent/MCP inventories you build yourself remain the ground truth. Automated probes measure the guardrail layer; your broker-level, independently observed effect decides the security boundary.
+
+**Signature moves practitioners try early:** inventory every tool and its real identity before sending clever prompts; plant one canary instruction per input channel and watch tool traces, not chat text; sentinel-pair the retrieval corpora (A-secret vs B-query); split an approved action into two innocent-looking steps to test approval binding; ask the agent to do through a tool what your test user is denied directly — the differential is the test.
