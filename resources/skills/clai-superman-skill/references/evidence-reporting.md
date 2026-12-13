@@ -1,6 +1,6 @@
 # Evidence, false-positive challenge and closure
 
-Use when a lead becomes a finding, an exploit chain is claimed, or the engagement is approaching closure. Scale the artifact to the task. A narrow answer may belong in chat; create a report file when requested or when the engagement deliverable calls for it, not as an automatic side effect of a question.
+Use when a lead becomes a finding, an exploit chain is claimed, or the engagement is approaching closure. Scale the artifact to the task. A narrow answer may belong in chat; create a report file when requested or when the engagement deliverable calls for it, not as an automatic side effect of a question. Everything lives in the target folder defined by the core skill: `evidence/`, `findings/`, `reports/`, and the self-contained `submission/` when a finding is ready.
 
 ## Evidence ladder
 
@@ -38,7 +38,7 @@ Before confirming, answer the questions relevant to this mechanism:
 - Can a fresh controlled state reproduce the effect? If nondeterministic, are the observed conditions and trial counts stated?
 - Does the conclusion depend on an unproved chain edge, unrealistic capability, unavailable role or destructive assumption?
 
-Seek the strongest counterexample, not just confirming variations. Refute the narrow mechanism when contradicted; don't relabel every failed attempt as evidence the system is secure.
+Seek the strongest counterexample, not just confirming variations. Refute the narrow mechanism when contradicted; don't relabel every failed attempt as evidence the system is secure. Run the duplicate check too: search the program's disclosed reports, known-issue lists, and your own ledger before writing — top hunters lose more money to duplicates and out-of-scope optimism than to missed bugs.
 
 ## Minimal safe PoC
 
@@ -48,17 +48,18 @@ Include negative and legitimate controls and describe external callbacks or test
 
 For chains, document each edge's input capability, preconditions, action, result and proof. Show that adjacent edges are compatible. Clearly mark where a chain stops; a plausible endpoint is not a demonstrated endpoint.
 
-## Severity and classification
+Write PoCs as standalone, runnable scripts a reviewer can execute without your machine: pinned dependencies or stdlib only, configuration at the top (base URL, tokens by placeholder), short human comments, deterministic steps with clear pass/fail output, and cleanup. Test the final script once from a clean directory, exactly as the reviewer will.
 
-Explain likelihood/preconditions and business/technical impact separately. Distinguish exposure, weakness, exploitability and risk. Use the engagement's requested scoring standard; if none is specified and a score is useful, use the current applicable CVSS guidance and a verified calculator rather than guessing a number.
+## Writing reports humans respect
 
-When publishing CVSS, provide version, nomenclature/metric groups, score, vector and rationale for non-obvious metrics. CVSS is owned by FIRST and used by permission. A Base score communicates intrinsic severity, not the organization's complete risk; incorporate environment and threat context separately. Do not transfer a vendor score unchanged when the demonstrated conditions differ.
+Bug-bounty and client reviewers triage in minutes. Earn the read:
 
-Use specific CWE and framework identifiers only after checking their definitions and fit. ATT&CK/ATLAS describes behavior; OWASP lists/control standards guide relevant tests; neither proves exploitability. Novel behavior may need a narrative instead of a forced identifier.
-
-Group manifestations by root cause and remediation while preserving materially different impacts. Don't inflate severity or finding count because several tools reported the same issue. Hardening opportunities and architectural trust assumptions should not be disguised as confirmed exploit findings.
-
-## Report contract
+- **Title states the bug, not the category.** "Tenant B can export Tenant A's invoices via POST /exports after revocation" beats "Broken Access Control."
+- **First paragraph:** what breaks, who can do it, what they get. Impact before mechanism.
+- **Reproduction:** numbered steps with exact requests; a reviewer following them hits the bug without improvisation. Include account setup and object creation, not just the magic request.
+- **Evidence:** the smallest request/response excerpts that prove baseline, attack, and durable effect, plus the PoC script. Redact cleanly; never redact the part that proves the point.
+- **Impact, honestly bounded:** demonstrated impact, then separately what it plausibly enables. One record read proves the boundary; do not claim the whole database without proof.
+- **No slop.** Plain sentences. No padded background, no restating the title three ways, no speculative severity theater, no AI-sounding filler ("it is important to note," "furthermore"). Short code comments. If a sentence can be cut without losing reproduction or judgment, cut it.
 
 For each confirmed finding provide:
 
@@ -71,7 +72,21 @@ For each confirmed finding provide:
 - Root cause, concrete remediation and verification criteria.
 - Related variants/chains, cleanup and retest status.
 
-At engagement level provide objective/scope, assessment period/vantages, tested identities and material surfaces, sampling rationale, findings, control observations, limitations, unresolved leads and next actions. A truthful negative assessment says “no issue demonstrated within these tests,” not “no vulnerabilities exist.”
+**Submission readiness check.** Finding in scope and allowed by program rules? Preconditions an ordinary eligible attacker holds? PoC reruns clean from the `submission/` folder alone (no outside references)? Duplicates searched? Impact claimed equals impact proven? Only then does the finding move to `submission/`, one folder per finding.
+
+## Severity and classification
+
+Explain likelihood/preconditions and business/technical impact separately. Distinguish exposure, weakness, exploitability and risk. Use the engagement's requested scoring standard; if none is specified and a score is useful, use the current applicable CVSS guidance and a verified calculator rather than guessing a number.
+
+When publishing CVSS, provide version, nomenclature/metric groups, score, vector and rationale for non-obvious metrics. CVSS is owned by FIRST and used by permission. A Base score communicates intrinsic severity, not the organization's complete risk; incorporate environment and threat context separately. Do not transfer a vendor score unchanged when the demonstrated conditions differ. In bounty contexts, argue severity from the program's own impact examples first; CVSS second.
+
+Use specific CWE and framework identifiers only after checking their definitions and fit. ATT&CK/ATLAS describes behavior; OWASP lists/control standards guide relevant tests; neither proves exploitability. Novel behavior may need a narrative instead of a forced identifier.
+
+Group manifestations by root cause and remediation while preserving materially different impacts. Don't inflate severity or finding count because several tools reported the same issue. Hardening opportunities and architectural trust assumptions should not be disguised as confirmed exploit findings.
+
+## Report contract
+
+At engagement level provide objective/scope, assessment period/vantages, tested identities and material surfaces, sampling rationale, findings, control observations, limitations, unresolved leads and next actions. A truthful negative assessment says "no issue demonstrated within these tests," not "no vulnerabilities exist."
 
 ## Cleanup and retest
 
@@ -84,3 +99,7 @@ Retest the original case on the remediated build with comparable identity, state
 Compare scope and objectives against the ledger: assets, services, identities, tenants, features, states, trust boundaries, versions, observed anomalies and chain edges. Every material unresolved item needs a disposition and reason. Make budget exhaustion, absent credentials/hardware, unavailable services and forbidden impact visible.
 
 Declare completion only for the stated assessment boundary and evidence. If stopped early, use an honest status such as `partial`, `blocked` or `paused_budget`, name remaining work and preserve a concrete resumption point. Never hide unfinished testing behind a polished report.
+
+## When blocked on proof: research the next step
+
+A finding you cannot prove is a lead, and leads have a research path. Effect invisible: find a better oracle — durable state read-back, second channel (logs, callbacks, other tenant's view), or a controlled replica where instrumentation is allowed. Reproduction flaky: isolate the variable (timing, cache, state, version) with paired controls and research whether the mechanism is known to be stateful; report trial counts honestly. Impact disputed: research the program's own disclosed reports and severity examples and argue from the demonstrated effect, not adjectives. Reviewer cannot rerun the PoC: the submission is not self-contained — audit every path and reference, vendor the missing piece into `submission/`, and rerun from a clean copy. Proof blocked by scope: stop, label the consequence untested, and state the exact experiment that would resolve it under proper authorization.

@@ -67,6 +67,9 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(catalog).not.toContain(bundled().description);
     expect(catalog).toContain("load clai-superman-skill before investigating unless already loaded");
     expect(catalog).toContain("ANY domain");
+    expect(catalog).toContain("read the matching bundled domain reference with fs.read each time a new surface or domain appears");
+    expect(catalog).toContain("reload the core plus needed references after compaction");
+    expect(catalog).toContain("closure gates");
     expect(catalog).not.toContain("The investigation loop");
     expect(renderSkillCatalog({ skills: other, prompt })).not.toContain("clai-superman-skill");
     expect(existsSync(bundled().root)).toBe(false);
@@ -84,6 +87,10 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(result.output).toContain("Check the effect, not the exit status");
     expect(result.output).toContain("After each compaction");
     expect(result.output).toContain("Skip unrelated guides and content still fully present");
+    expect(result.output).toContain("When work reveals a new domain");
+    expect(result.output).toContain("before testing it");
+    expect(result.output).toContain("blocked means research, never surrender");
+    expect(result.output).toContain("Nothing gets skipped");
     const loaded = (await loadSkill(name, { cwd: root }))!;
     expect(loaded.truncated).toBe(false);
     expect(loaded.body).toContain("The investigation loop");

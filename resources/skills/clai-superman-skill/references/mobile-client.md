@@ -1,6 +1,6 @@
 # Android, iOS and desktop clients
 
-Use for mobile/desktop security assessments and shipped artifacts. Separate client-local guarantees from backend enforcement and analysis-environment limitations. OWASP MASVS describes controls; MASTG supplies testing procedures. Consult current platform behavior for the target OS/SDK rather than applying legacy advice unchanged.
+Use for mobile/desktop security assessments and shipped artifacts. Separate client-local guarantees from backend enforcement and analysis-environment limitations. OWASP MASVS describes controls; MASTG supplies testing procedures. Consult current platform behavior for the target OS/SDK rather than applying legacy advice unchanged. The pro workflow is runtime-first: drive the real app, watch real traffic, then reverse only what traffic cannot explain.
 
 ## Establish the exact artifact and environment
 
@@ -9,6 +9,14 @@ Record package/bundle ID, version/build, artifact hash, signing identity, archit
 Map app -> OS/IPC -> local storage/key service -> network/backend -> third-party SDKs. Discover normal workflows and deep links, background services, local HTTP/IPC endpoints, extensions, notifications, update and recovery paths. Include native libraries, JavaScript bridges and WebViews. Backend APIs belong in [web and API](web-api.md), not just the mobile checklist.
 
 Use available artifact-analysis tooling when appropriate. In clai, check REA availability and enable its shipped-artifact workflow when it applies; do not make REA a hard dependency, and do not send ordinary source repositories to a binary-analysis workflow. Otherwise choose installed unpackers, disassemblers, decompilers and instrumentation suited to the artifact.
+
+## The runtime-first workflow
+
+1. **Install the original build.** Exercise every workflow as each role while proxying traffic. Most mobile findings are backend findings discovered through the client.
+2. **Static pass targeted, not total.** Decompile/unpack; mine endpoints, base URLs per environment (staging hosts in prod builds), secrets classified by privilege, deep-link schemes, exported components, crypto/storage code, third-party SDK inventory with versions.
+3. **Instrument to see, not to conclude.** Runtime instrumentation (Frida/Objection-class) reveals crypto inputs/outputs, storage writes, IPC, and pinning behavior. Anything proven only under instrumentation (hooks, patched checks, root) must be re-stated under the real attacker model: what can a non-root attacker, a malicious app, or a network attacker actually do?
+4. **Attack the IPC surface.** Other apps are the attacker. Test exported components, deep links, providers, and bridges with a controlled second app.
+5. **Close through the backend.** Client bugs that cross a server boundary get full [web and API](web-api.md) proof; client-local bugs get device-model proof.
 
 ## Android hypotheses
 
@@ -23,11 +31,17 @@ Use available artifact-analysis tooling when appropriate. In clai, check REA ava
 | Keystore and local authentication | Is authentication cryptographically bound to key use and sensitive action? | Show the action succeeds under the actual attacker model, not only UI bypass |
 | Network and signing/update | Is trust validation correct? Can a less-trusted update/plugin become code? | Original release behavior and artifact trust chain, not behavior created only by analyst patching |
 
+Deeper Android checks elites run: intent redirection and nested-intent forwarding into non-exported components; deep-link domain verification gaps (App Links autoVerify failures) letting another app claim the link; tapjacking/overlay relevance for sensitive screens on supported versions; accessibility/IME data exposure context; native library inventory for known-vulnerable components with reachability; backup rules (allowBackup content included in device/cloud backups); screenshot/screen-recording protection on truly sensitive views as defense-in-depth; root detection as a speed bump, never a finding by itself.
+
+Certificate pinning: note its presence and failure behavior (fail-closed vs fallback). Bypassing pinning on your test device is an analysis technique. The finding, if any, is what the network attacker gains — usually nothing beyond what TLS already gives, unless custom trust (any-cert, hostname-off) exists in the original build. Test custom TrustManager/HostnameVerifier code paths and network-security-config cleartext/debug overrides shipped in release.
+
 Manifest flags, exported components and embedded strings are leads. Export can be intentional; a browser API key may be public; use of a weak primitive may protect non-security data. Trace reachability and impact before reporting.
 
 ## iOS hypotheses
 
 Inspect entitlements, keychain accessibility/access groups, data protection classes, app groups/extensions, URL schemes/universal links, pasteboard/shares, WebViews/message handlers, network trust, local auth and update/signing assumptions. Check where OS-managed identity ends and app-supplied data begins.
+
+Deeper iOS checks: universal-link association and mode (another app claiming the scheme/link), keychain items surviving uninstall or shared via access groups with broader apps, extensions (widgets, share, keyboard) holding weaker storage/auth, custom URL scheme invoked actions without confirmation, WKWebView file/message-handler bridges, ATS exceptions shipped in release, biometric fallback and keychain `WhenUnlocked` vs `AfterFirstUnlock` choices against the data's sensitivity, clipboard/sniffing and notification content under lock-screen models.
 
 Validate access on the relevant OS, lock state and device class. A jailbroken device can observe data that the supported production attacker cannot; report that precondition explicitly. A missing resilience technique or successful hook is not automatically an exploitable vulnerability.
 
@@ -35,7 +49,7 @@ Validate access on the relevant OS, lock state and device class. A jailbroken de
 
 Map renderer/web content -> preload/bridge -> privileged main process/plugin -> OS. Inspect navigation/window creation, sandbox/context isolation, Node exposure, IPC method permissions and sender/origin binding, custom protocols, file handlers, extensions and local service authentication.
 
-For each IPC operation ask: who can call it, what input controls path/command/URL, what validation survives serialization, and whose authority executes it? Origin checks on the main window may not cover newly opened windows, custom schemes, frames or forwarded messages. Bridge exposure alone is not exploitation; show a lower-trust caller reaching a sensitive primitive.
+For each IPC operation ask: who can call it, what input controls path/command/URL, what validation survives serialization, and whose authority executes it? Origin checks on the main window may not cover newly opened windows, custom schemes, frames or forwarded messages. Bridge exposure alone is not exploitation; show a lower-trust caller reaching a sensitive primitive. Elites also test: deep-link/custom-protocol argument injection into the main process, second-instance forwarding, auto-update downgrade and signature verification on every platform artifact, local HTTP/WebSocket helper services bound without auth (any website or local app becomes the attacker), and privileged helpers installed by the app.
 
 Trace updater and installer trust: signer, artifact integrity, channel selection, rollback, writable staging paths, extraction, privilege elevation and restart behavior. A TLS URL alone is not the whole update guarantee. Use controlled artifacts; never ship a malicious update to users.
 
@@ -45,8 +59,25 @@ Observe original behavior first. Interception, pinning bypass, hooks, repackagin
 
 Use test accounts, canary files and an isolated device/profile. Avoid logging real tokens, accessing unrelated apps' data or retaining personal device captures. A finding should name package/build, OS, caller capability, trigger, observed boundary crossing, relevant logs/traces and cleanup.
 
+Secrets handling: hardcoded keys are classified by what they unlock (public client ID vs cloud credential vs signing key), proven by minimum capability check under scope. Obfuscation/encryption with keys in the binary is a speed bump; report the reachable capability, not the algorithm.
+
 ## Variant and regression paths
 
 After a confirmed component/bridge bug examine sibling components, equivalent methods, background paths, URI variants, secondary windows and shared libraries. Compare debug/release, upgrade/new install and supported OS differences when they change enforcement.
 
 Retest legitimate flows and the exact lower-trust caller after remediation. Mark unavailable physical devices, entitlements, hardware-backed key behavior and backend roles as gaps. Emulator success or failure does not cover all supported devices.
+
+## When blocked on mobile: research the next step
+
+Mobile stalls cluster in three places. Traffic invisible: research the exact pinning/trust stack (OkHttp/Conscrypt/Cronet/WebView, Flutter and React Native runtimes hide endpoints and pinning differently — Flutter apps need runtime-aware interception approaches, and modern Android restricts user-CA trust, so plan device/lab CA strategies explicitly); current instrumentation tooling (Frida/Objection-class) and its detection countermeasures, since multi-layer Frida/root detection is now common — treat detection bypass as lab enablement, never as the finding. Static analysis opaque: look for packers/obfuscators by name and research their unpacking approaches, native library boundaries, and bridge surfaces. Backend behavior unclear: stop reversing and test the API directly with [web and API](web-api.md) using client-extracted requests. Record the OS/build/instrumentation envelope for every result; an emulator-only success stays an emulator-only claim.
+
+**Field kit.** Static frameworks (MobSF-class) and decompilers (jadx/apktool-class) for triage and endpoint mining; runtime instrumentation (Frida, Objection-class) for traffic enablement and behavior proof; interception proxies shared with the web workflow. MASTG test cases give per-control procedures; verify each against the exact OS/build. Automation finds candidates; the lower-trust-caller proof on the original build decides findings.
+
+**Signature moves practitioners try early:** proxy the unmodified app through every workflow before decompiling anything; pull the endpoint and base-URL list from strings/JS bridges in minutes; test exported components with a hello-world second app; open every deep link with hostile parameters; read backup/storage rules for the sensitive screens; only then instrument (pinning and detection bypass are lab keys, not findings).
+
+## Research shelf (open these when stuck)
+
+- [OWASP MASTG and MASVS](https://mas.owasp.org/) — per-control test procedures for Android and iOS.
+- [Frida](https://frida.re/) and [Objection](https://github.com/sensepost/objection) — instrumentation method and current platform support.
+- [MobSF](https://github.com/MobSF/Mobile-Security-Framework-MobSF) — static/dynamic triage method.
+- Platform primary docs (Android manifest/IPC, iOS entitlements/keychain) for the exact OS version.
