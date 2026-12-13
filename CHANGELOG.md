@@ -1,5 +1,34 @@
 # Changelog
 
+## v5.14.0 — 2026-12-13
+
+### Security skills
+
+- Rebuild `clai-superman-skill` around a compact core: non-negotiables, evidence envelopes, an easy-to-hard escalation ladder, and five closure gates before any completion claim. Keep the core inside the prompt-cache budget and load domain guides only when the target calls for them.
+- Add recon and surface expansion, edge and WAF bypass, network and infrastructure, red-team operations, and reverse engineering and malware analysis as first-class domains.
+- Refresh every existing domain guide with current techniques and sources, and give each one a "when blocked" research shelf with a next step instead of a dead end.
+- Read the matching domain reference as soon as evidence reveals a surface, and reload the core plus the needed guides after compaction. The bundled catalog instruction now covers bug bounty work and requires that per-surface loading.
+
+### Agent answers and transcript
+
+- Keep SubQ SQML tool markup and its arguments out of assistant transcripts and reasoning rows, including when a tag arrives split across streamed chunks or the stream is cut off.
+- Show a `<turn.end answer="…"/>` answer once, honor its reason, and ask for a final message when the tag carries neither prose nor an answer.
+- Preserve literal markup inside tool arguments so JSON string data is not mistaken for protocol markup.
+- Drop empty reasoning rows while retaining private reasoning token counts.
+
+### ChatGPT subscription
+
+- Show the active account email and the remaining resets in `/usage`; a missing count reads `not reported`, and viewing usage never spends a reset.
+- Align Fast mode with current Codex clients: a `-fast` selection uses the base model with priority processing, eligibility follows the catalog's service tiers, and a routing hint travels with the request.
+- Read model metadata, reasoning levels, and Fast eligibility from the live catalog, including `gpt-6.3-astra`, and keep Codex balance data out of the on-disk balance cache.
+- Renew a credential that the model catalog rejects instead of falling back to a stale catalog or the default model, and refuse a token refresh that returns a different account.
+
+### Interface
+
+- Update the agent card as soon as the session mode, provider, model, or thinking effort changes.
+- Finish partial markup and drop empty thinking blocks when a transcript stream is interrupted, so protocol tags never reach the transcript.
+- Regenerate the README's OpenTUI preview to match the current styling.
+
 ## v5.13.0 — 2026-12-12
 
 ### Agent sessions and caching
