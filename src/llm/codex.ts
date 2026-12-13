@@ -6,8 +6,8 @@ import {
   type ProviderAuth,
 } from "./provider.js";
 import { ProviderError } from "./http.js";
-import { withCodexCredential } from "./codex-credential.js";
-import { codexModelRoute, listCodexModels } from "./codex-models.js";
+import { isCodexAuthError, withCodexCredential } from "./codex-credential.js";
+import { codexModelRoute, codexModelsForCredential, listCodexModels } from "./codex-models.js";
 import { codexConfigFor } from "./codex-config.js";
 import {
   CODEX_API_BASE_URL,
@@ -15,7 +15,7 @@ import {
   accountIdFromIdToken,
   codexRequestHeaders,
   decodeCodexKey,
-  encodeCodexKey,
+  type CodexCredential,
 } from "./codex-auth.js";
 import { responsesStream } from "./responses-dialect.js";
 
@@ -57,13 +57,14 @@ export const codexProvider: LlmProvider = {
 };
 
 async function resolveCodexModel(
-  auth: ProviderAuth,
+  credential: CodexCredential,
   requestedModel?: string,
 ): Promise<string> {
-  let available: string[] = [];
+  let available: readonly string[];
   try {
-    available = await listCodexModels(auth, REQUEST_MODEL_LIST_TTL_MS);
-  } catch {
+    available = await codexModelsForCredential(credential, REQUEST_MODEL_LIST_TTL_MS);
+  } catch (error) {
+    if (isCodexAuthError(error)) throw error;
     return requestedModel ?? defaultModels.codex;
   }
   if (requestedModel) return requestedModel;
@@ -79,10 +80,7 @@ async function runCodexRequest(
   onToken: (token: string) => void,
 ): Promise<CompletionResult> {
   return withCodexCredential(auth, async (credential) => {
-    const selected = await resolveCodexModel(
-      { apiKey: encodeCodexKey(credential) },
-      request.model,
-    );
+    const selected = await resolveCodexModel(credential, request.model);
     const { model, serviceTier } = codexModelRoute(credential, selected);
     const result = await responsesStream(
       codexConfigFor(credential, serviceTier),

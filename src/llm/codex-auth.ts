@@ -25,6 +25,7 @@ const CODEX_KEY_PREFIX = "codex:";
 
 export interface CodexCredential {
   accessToken: string;
+  email?: string | undefined;
   refreshToken?: string | undefined;
   accountId: string;
   expiresAt?: number | undefined;
@@ -78,6 +79,7 @@ export function isCodexOAuthToken(value: string): boolean {
 export function encodeCodexKey(credential: CodexCredential): string {
   const payload = {
     a: credential.accessToken,
+    m: credential.email,
     r: credential.refreshToken ?? "",
     i: credential.accountId,
     e: credential.expiresAt ?? 0,
@@ -91,9 +93,10 @@ export function decodeCodexKey(value: string): CodexCredential | undefined {
   try {
     const parsed = JSON.parse(
       Buffer.from(value.slice(CODEX_KEY_PREFIX.length), "base64url").toString("utf8"),
-    ) as { a?: unknown; r?: unknown; i?: unknown; e?: unknown; y?: unknown };
+    ) as { a?: unknown; r?: unknown; i?: unknown; e?: unknown; y?: unknown; m?: unknown };
     if (typeof parsed.a !== "string" || !parsed.a) return undefined;
     if (typeof parsed.i !== "string" || !parsed.i) return undefined;
+    const email = codexEmail(parsed.m);
     const residency =
       typeof parsed.y === "string" && parsed.y
         ? parsed.y
@@ -101,6 +104,7 @@ export function decodeCodexKey(value: string): CodexCredential | undefined {
     return {
       accessToken: parsed.a,
       accountId: parsed.i,
+      ...(email ? { email } : {}),
       ...(typeof parsed.r === "string" && parsed.r ? { refreshToken: parsed.r } : {}),
       ...(typeof parsed.e === "number" && parsed.e > 0 ? { expiresAt: parsed.e } : {}),
       ...(residency ? { residency } : {}),
@@ -158,6 +162,17 @@ function jwtClaims(token: string): Record<string, unknown> | undefined {
   } catch {
     return undefined;
   }
+}
+
+export function codexEmail(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const email = value.trim();
+  return email.length <= 254 && /^[^@\s\p{C}<>`]+@[^@\s\p{C}<>`]+$/u.test(email) ? email : undefined;
+}
+
+export function emailFromCodexToken(token: string | undefined): string | undefined {
+  const claims = token ? jwtClaims(token) : undefined;
+  return codexEmail(claims?.email) ?? codexEmail(asRecord(claims?.["https://api.openai.com/profile"])?.email);
 }
 
 export function extractAccountIdFromClaims(claims: Record<string, unknown> | undefined): string | undefined {
@@ -254,13 +269,19 @@ function credentialFromTokens(
     extractAccountIdFromClaims(jwtClaims(accessToken)) ??
     fallback?.accountId;
   if (!accountId) throw new Error(`${CHATGPT_SUBSCRIPTION_DISPLAY_NAME} token response missing ChatGPT account id`);
+  if (fallback && fallback.accountId !== accountId) {
+    throw new Error(`${CHATGPT_SUBSCRIPTION_DISPLAY_NAME} token refresh returned a different account`);
+  }
   const expiresIn = typeof json.expires_in === "number" && json.expires_in > 0
     ? Date.now() + json.expires_in * 1000 : undefined;
   const expiresAt = expiresAtFromAccessToken(accessToken) ?? expiresIn ?? fallback?.expiresAt;
   const residency = extractResidency(accessToken) ?? (idToken ? extractResidency(idToken) : undefined) ?? fallback?.residency;
+  const email = emailFromCodexToken(idToken) ?? emailFromCodexToken(accessToken)
+    ?? fallback?.email ?? emailFromCodexToken(fallback?.accessToken);
   return {
     accessToken,
     accountId,
+    ...(email ? { email } : {}),
     ...(refreshToken ? { refreshToken } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
     ...(residency ? { residency } : {}),
@@ -394,7 +415,7 @@ export async function verifyCodexCredential(credential: CodexCredential): Promis
       {
         headers: {
           authorization: `Bearer ${credential.accessToken}`,
-          ...codexRequestHeaders(credential.accountId),
+          ...codexRequestHeaders(credential.accountId, {}, credential.residency),
         },
         signal: AbortSignal.timeout(15_000),
       },
@@ -437,20 +458,21 @@ export async function readCodexStoredAuth(): Promise<CodexCredential | undefined
     const accessToken =
       typeof tokens.access_token === "string" ? tokens.access_token : "";
     if (!accessToken) continue;
+    const idToken = typeof tokens.id_token === "string" ? tokens.id_token : undefined;
     const accountId =
       typeof tokens.account_id === "string" && tokens.account_id
         ? tokens.account_id
-        : accountIdFromIdToken(
-            typeof tokens.id_token === "string" ? tokens.id_token : undefined,
-          );
+        : accountIdFromIdToken(idToken) ?? accountIdFromIdToken(accessToken);
     if (!accountId) continue;
     const refreshToken =
       typeof tokens.refresh_token === "string" ? tokens.refresh_token : undefined;
     const expiresAt = expiresAtFromAccessToken(accessToken);
     const residency = extractResidency(accessToken);
+    const email = emailFromCodexToken(idToken) ?? emailFromCodexToken(accessToken);
     return {
       accessToken,
       accountId,
+      ...(email ? { email } : {}),
       ...(refreshToken ? { refreshToken } : {}),
       ...(expiresAt !== undefined ? { expiresAt } : {}),
       ...(residency ? { residency } : {}),
@@ -467,7 +489,8 @@ export async function maybeRefreshCodexCredential(
   let fallback = credential;
   if (!refreshToken) {
     const stored = await readCodexStoredAuth().catch(() => undefined);
-    if (stored?.refreshToken && (!credential || stored.accountId === credential.accountId)) {
+    const accountId = credential?.accountId ?? accountIdFromIdToken(currentKey);
+    if (stored?.refreshToken && stored.accountId === accountId) {
       refreshToken = stored.refreshToken;
       fallback = credential ?? stored;
     }

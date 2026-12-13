@@ -22,6 +22,8 @@ export interface ProviderBalance {
   readonly nextResetAt?: number | undefined;
   readonly fetchedAt: number;
   readonly accountId?: string | undefined;
+  readonly accountEmail?: string | undefined;
+  readonly resetsRemaining?: number | undefined;
   readonly credits?: {
     readonly remaining?: number | undefined;
     readonly unlimited: boolean;
@@ -44,12 +46,15 @@ export const PROVIDER_BALANCE_REFRESH_MS = 60_000;
 
 type Listener = () => void;
 
+interface BalancePoll {
+  timer: ReturnType<typeof setInterval>;
+  subscribers: number;
+}
+
 const listeners = new Set<Listener>();
 const states = new Map<ProviderId, BalanceSnapshot>();
-const timers = new Map<ProviderId, ReturnType<typeof setInterval>>();
-
+const polls = new Map<ProviderId, BalancePoll>();
 let cacheLoaded = false;
-let pollingGeneration = 0;
 
 function loadCache(): void {
   if (cacheLoaded) return;
@@ -57,7 +62,7 @@ function loadCache(): void {
   try {
     const raw = JSON.parse(readFileSync(CACHE_PATH, "utf8")) as Record<string, ProviderBalance>;
     for (const [provider, balance] of Object.entries(raw)) {
-      if (balance && Array.isArray(balance.breakdowns)) {
+      if (provider !== "codex" && balance && Array.isArray(balance.breakdowns)) {
         states.set(provider as ProviderId, { state: "ready", balance });
       }
     }
@@ -68,7 +73,7 @@ function persistCache(): void {
   try {
     const out: Record<string, ProviderBalance> = {};
     for (const [, snapshot] of states) {
-      if (snapshot.balance) out[snapshot.balance.provider] = snapshot.balance;
+      if (snapshot.balance && snapshot.balance.provider !== "codex") out[snapshot.balance.provider] = snapshot.balance;
     }
     if (Object.keys(out).length === 0) return;
     mkdirSync(CACHE_DIR, { recursive: true });
@@ -97,10 +102,18 @@ export function getProviderBalanceSnapshot(provider: ProviderId): BalanceSnapsho
   return states.get(provider) ?? { state: "idle" };
 }
 
-export function setProviderBalanceAccount(provider: ProviderId, accountId: string): void {
-  loadCache();
-  const balance = states.get(provider)?.balance;
-  if (balance && balance.accountId !== accountId) setState(provider, { state: "loading" });
+function retainPoll(provider: ProviderId, poll: BalancePoll): () => void {
+  poll.subscribers += 1;
+  let released = false;
+  return () => {
+    if (released || polls.get(provider) !== poll) return;
+    released = true;
+    poll.subscribers -= 1;
+    if (poll.subscribers > 0) return;
+    clearInterval(poll.timer);
+    polls.delete(provider);
+    if (provider === "codex") states.delete(provider);
+  };
 }
 
 export function kiroBalanceFromLimits(limits: KiroUsageLimits): ProviderBalance {
@@ -125,48 +138,55 @@ export function kiroBalanceFromLimits(limits: KiroUsageLimits): ProviderBalance 
 
 export function ensureProviderBalancePolling(
   provider: ProviderId,
-  fetcher: () => Promise<ProviderBalance | undefined>,
+  fetcher: (selectAccount: (accountId: string) => void) => Promise<ProviderBalance | undefined>,
   intervalMs = PROVIDER_BALANCE_REFRESH_MS,
-): void {
+): () => void {
   loadCache();
-  if (timers.has(provider)) return;
+  const current = polls.get(provider);
+  if (current) return retainPoll(provider, current);
   const existing = states.get(provider);
   if (!existing || existing.state === "idle") {
     setState(provider, { state: "loading", ...(existing?.balance ? { balance: existing.balance } : {}) });
   }
   let refreshing = false;
-  const generation = pollingGeneration;
   const tick = async (): Promise<void> => {
     if (refreshing) return;
     refreshing = true;
+    let accountId: string | undefined;
+    let balance: ProviderBalance | undefined;
     try {
-      const balance = await fetcher();
-      if (generation !== pollingGeneration) return;
-      if (balance) {
-        setState(provider, { state: "ready", balance });
-        persistCache();
-      } else {
-        const prev = states.get(provider);
-        setState(provider, { state: "error", ...(prev?.balance ? { balance: prev.balance } : {}) });
-      }
+      balance = await fetcher((id) => {
+        if (polls.get(provider) !== poll) return;
+        accountId = id;
+        const previous = states.get(provider)?.balance;
+        if (previous && previous.accountId !== id) setState(provider, { state: "loading" });
+      });
     } catch {
-      if (generation !== pollingGeneration) return;
-      const prev = states.get(provider);
-      setState(provider, { state: "error", ...(prev?.balance ? { balance: prev.balance } : {}) });
+      balance = undefined;
     } finally {
       refreshing = false;
     }
+    if (polls.get(provider) !== poll) return;
+    if (balance) {
+      setState(provider, { state: "ready", balance });
+      if (provider !== "codex") persistCache();
+    } else {
+      const previous = states.get(provider)?.balance;
+      setState(provider, { state: "error", ...(previous && previous.accountId === accountId ? { balance: previous } : {}) });
+    }
   };
-  void tick();
   const timer = setInterval(() => void tick(), intervalMs);
   if (typeof timer.unref === "function") timer.unref();
-  timers.set(provider, timer);
+  const poll = { timer, subscribers: 0 };
+  polls.set(provider, poll);
+  void tick();
+  return retainPoll(provider, poll);
 }
 
 export function stopProviderBalancePolling(): void {
-  pollingGeneration += 1;
-  for (const timer of timers.values()) clearInterval(timer);
-  timers.clear();
+  for (const poll of polls.values()) clearInterval(poll.timer);
+  polls.clear();
+  states.delete("codex");
 }
 
 export function resetProviderBalancesForTesting(): void {

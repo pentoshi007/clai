@@ -65,7 +65,13 @@ try {
   }
   await settle(() => setup.mockInput.pressKey("\x1b[Z"));
   assert.equal(services.session.getState().mode, "plan");
+  assert.match(setup.captureCharFrame(), /PLAN MODE/);
+  assert.match(setup.captureCharFrame(), /┃ ▐PLAN +❯/);
+  await settle(() => services.session.setMode("ask"));
+  assert.match(setup.captureCharFrame(), /ASK MODE/);
+  assert.match(setup.captureCharFrame(), /┃ ▐ASK +❯/);
   await settle(() => services.session.setMode("agent"));
+  assert.match(setup.captureCharFrame(), /AGENT MODE/);
   let pending: ReturnType<typeof services.session.submit> | undefined;
   await settle(() => { pending = services.session.submit("measure generation"); });
   assert.ok(finish);

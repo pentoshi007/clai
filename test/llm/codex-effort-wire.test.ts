@@ -100,6 +100,16 @@ describe.each(modes)("ChatGPT %s effort on the HTTP wire", (mode) => {
     });
 
     expect(bodies).toHaveLength(2);
+    const headers = vi.mocked(fetch).mock.calls
+      .filter(([url]) => String(url).endsWith("/responses"))
+      .map(([, init]) => new Headers(init?.headers));
+    expect(headers.map((header) => header.get("x-codex-routing-hint"))).toEqual([
+      `model=${model}`, `model=${model};tier=priority`,
+    ]);
+    expect(headers.map((header) => header.get("session-id"))).toEqual([
+      "codex-fast-cache-fixture", "codex-fast-cache-fixture",
+    ]);
+    expect(bodies[0]).not.toHaveProperty("service_tier");
     const { service_tier, ...fastBody } = bodies[1]!;
     expect(service_tier).toBe("priority");
     expect(fastBody).toEqual(bodies[0]);
@@ -109,6 +119,24 @@ describe.each(modes)("ChatGPT %s effort on the HTTP wire", (mode) => {
       stream_options: { reasoning_summary_delivery: "sequential_cutoff" },
       prompt_cache_key: "codex-fast-cache-fixture",
     });
+  });
+
+  it("rejects an ineligible Fast alias before sending model input", async () => {
+    catalog.service_tiers = [];
+    resetCodexModelCache();
+    await expect(dispatch(mode, { ...request(), model: `${model}-fast` })).rejects.toThrow("Fast mode is unavailable");
+    expect(bodies).toHaveLength(0);
+  });
+
+  it("keeps an actual model ending in -fast intact without enabling priority", async () => {
+    catalog.slug = "native-fast";
+    catalog.supports_reasoning_summaries = false;
+    delete catalog.supports_reasoning_summary_parameter;
+    resetCodexModelCache();
+    await dispatch(mode, { ...request(), model: "native-fast" });
+    expect(bodies[0]).toMatchObject({ model: "native-fast", reasoning: { effort: "high" } });
+    expect(bodies[0]).not.toHaveProperty("service_tier");
+    expect(bodies[0]?.reasoning).not.toHaveProperty("summary");
   });
 
   it("keeps high through a public-router server retry", async () => {

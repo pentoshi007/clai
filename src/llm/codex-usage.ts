@@ -1,5 +1,5 @@
 import type { ProviderAuth } from "./provider.js";
-import { CODEX_API_BASE_URL, codexRequestHeaders } from "./codex-auth.js";
+import { CODEX_API_BASE_URL, codexEmail, codexRequestHeaders, emailFromCodexToken } from "./codex-auth.js";
 import { withCodexCredential } from "./codex-credential.js";
 import { readJson } from "./http.js";
 import type { BalanceBreakdown, ProviderBalance } from "./provider-balance.js";
@@ -23,9 +23,15 @@ function windowLabel(seconds: number | undefined, fallback: string): string {
   return `${seconds} second`;
 }
 
-export function codexBalanceFromUsage(payload: unknown, accountId?: string): ProviderBalance {
+export function codexBalanceFromUsage(payload: unknown, accountId?: string, email?: string): ProviderBalance {
   const usage = record(payload);
   if (!usage) throw new Error("Invalid ChatGPT usage response");
+  if (accountId && typeof usage.account_id === "string" && usage.account_id && usage.account_id !== accountId) {
+    throw new Error("ChatGPT usage response belongs to a different account");
+  }
+  const accountEmail = codexEmail(usage.email) ?? codexEmail(email);
+  const count = record(usage.rate_limit_reset_credits)?.available_count;
+  const resetsRemaining = typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : undefined;
   const breakdowns: BalanceBreakdown[] = [];
   const addWindows = (value: unknown, prefix = ""): void => {
     const limits = record(value);
@@ -63,10 +69,14 @@ export function codexBalanceFromUsage(payload: unknown, accountId?: string): Pro
     const reset = numeric(individual?.reset_at);
     breakdowns.push({ label: "Spend limit", limit, used, overages: 0, nextResetAt: reset ? reset * 1000 : undefined });
   }
-  if (!breakdowns.length && !credits && typeof usage.plan_type !== "string") throw new Error("ChatGPT usage response contains no subscription details");
+  if (!breakdowns.length && !credits && resetsRemaining === undefined && typeof usage.plan_type !== "string") {
+    throw new Error("ChatGPT usage response contains no subscription details");
+  }
   return {
     provider: "codex",
     accountId,
+    accountEmail,
+    resetsRemaining,
     plan: typeof usage.plan_type === "string" ? usage.plan_type : undefined,
     breakdowns,
     credits: credits ? {
@@ -79,8 +89,9 @@ export function codexBalanceFromUsage(payload: unknown, accountId?: string): Pro
   };
 }
 
-export async function fetchCodexUsage(auth: ProviderAuth): Promise<ProviderBalance> {
+export async function fetchCodexUsage(auth: ProviderAuth, selectAccount?: (id: string) => void): Promise<ProviderBalance> {
   return withCodexCredential(auth, async (credential) => {
+    selectAccount?.(credential.accountId);
     const response = await fetch(`${CODEX_API_BASE_URL.replace(/\/codex$/, "")}/wham/usage`, {
       headers: {
         authorization: `Bearer ${credential.accessToken}`,
@@ -88,6 +99,10 @@ export async function fetchCodexUsage(auth: ProviderAuth): Promise<ProviderBalan
       },
       signal: AbortSignal.timeout(15_000),
     });
-    return codexBalanceFromUsage(await readJson<unknown>(response), credential.accountId);
+    return codexBalanceFromUsage(
+      await readJson<unknown>(response),
+      credential.accountId,
+      credential.email ?? emailFromCodexToken(credential.accessToken),
+    );
   });
 }
