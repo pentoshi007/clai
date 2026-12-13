@@ -1,7 +1,8 @@
+import { assistantMarkupText } from "../../../agent/parser/assistant-markup.js";
 import type { AnyAppEvent, AppEvent, AppEventPayloads, AppEventType } from "../../../app/events/app-event.js";
 import { sumLineChanges } from "../../../app/controllers/session-changes.js";
 import { isProviderFailureStatus } from "../../../llm/key-rotation.js";
-import { isToolFenceOnlyText, stripToolCallSurfaces } from "../../rendering/strip-tool-surfaces.js";
+import { stripToolCallSurfaces } from "../../rendering/strip-tool-surfaces.js";
 import { formatGoalUpdate } from "../../rendering/goal-format.js";
 import { appendItem, moveItemBefore, removeItem, updateItem } from "../transcript-struct.js";
 import type { AssistantItem, CompactedItem, NoticeItem, NoticeLevel, ThinkingItem, TranscriptState, TurnSummaryItem } from "../transcript-types.js";
@@ -100,7 +101,7 @@ function applyAssistantDelta(state: TranscriptState, event: EventFor<"assistant-
 function applyAssistantMessage(state: TranscriptState, event: EventFor<"assistant-message">): TranscriptState {
   const closed = closePendingThinking(state, event.timestamp);
   const text = stripToolCallSurfaces(event.payload.text).trim();
-  if (!text || isToolFenceOnlyText(event.payload.text)) {
+  if (!text) {
     if (!closed.pendingAssistantId) return { ...closed, runningStatus: undefined };
     return {
       ...clearStripStream(removeItem(closed, closed.pendingAssistantId), closed.pendingAssistantId),
@@ -122,6 +123,8 @@ function applyDeferredThinking(
   event: EventFor<"thinking-block">,
   { afterSequence, privateReasoningTokens }: NonNullable<AppEventPayloads["thinking-block"]["beforeOutput"]>,
 ): TranscriptState {
+  const content = assistantMarkupText(event.payload.content);
+  if (!content.trim() && (privateReasoningTokens ?? 0) <= 0) return state;
   const anchor = state.order.find((id) => {
     const item = state.byId.get(id);
     return item && item.turnId === event.turnId && item.sequence > afterSequence &&
@@ -130,7 +133,7 @@ function applyDeferredThinking(
   const id = `thinking-${event.id}`;
   const next = appendItem(state, {
     id, sequence: event.sequence, turnId: event.turnId, timestamp: event.timestamp,
-    kind: "thinking", content: event.payload.content, streaming: false,
+    kind: "thinking", content, streaming: false,
     reasoningId: event.payload.reasoningId,
     ...(privateReasoningTokens !== undefined ? { privateReasoningTokens } : {}),
   });
@@ -139,8 +142,9 @@ function applyDeferredThinking(
 
 function applyThinkingBlock(state: TranscriptState, event: EventFor<"thinking-block">): TranscriptState {
   if (event.payload.beforeOutput) return applyDeferredThinking(state, event, event.payload.beforeOutput);
-  if (!state.pendingThinkingId && turnThinkingContent(state, event.turnId) === event.payload.content.trim()) return state;
-  return finalizeMessage(state, event, "thinking", event.payload.content, event.payload.reasoningId);
+  const content = assistantMarkupText(event.payload.content);
+  if (!state.pendingThinkingId && turnThinkingContent(state, event.turnId) === content.trim()) return state;
+  return finalizeMessage(state, event, "thinking", content, event.payload.reasoningId);
 }
 
 function applyCompactionStarted(state: TranscriptState, event: EventFor<"compaction-started">): TranscriptState {

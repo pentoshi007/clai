@@ -1,4 +1,5 @@
 import type { ToolCall } from "../../types.js";
+import { toolInputText } from "./assistant-markup.js";
 import { TOOL_ARG_KEYS, tryParseCall } from "./xml-protocol.js";
 
 export function inferToolFromArgs(
@@ -69,6 +70,8 @@ function tryRecognizeBareArgs(
 export function recognizeBareToolJson(
   text: string,
 ): { call?: ToolCall; argsOnly?: boolean } | undefined {
+  text = toolInputText(text);
+  if (!text) return undefined;
   const inner = stripLoneFence(text);
   const primary = tryRecognizeBareArgs(inner);
   if (primary) return primary;

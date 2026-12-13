@@ -1,3 +1,4 @@
+import { finishSqml, scanSqml } from "../../../agent/parser/sqml.js";
 import type { AnyAppEvent } from "../../../app/events/app-event.js";
 import { EMPTY_STRIP_STREAM, pushStripChunk } from "../../rendering/incremental-strip.js";
 import type { StripStream } from "../../rendering/incremental-strip.js";
@@ -160,6 +161,11 @@ export function appendDelta(
   if (kind === "thinking" && state.pendingThinkingId && pendingId === undefined) {
     state = closePendingThinking(state, event.timestamp);
   }
+  if (kind === "thinking" && (state.pendingThinkingSqml || text.includes("<"))) {
+    const filtered = scanSqml(text, pendingId ? state.pendingThinkingSqml : undefined);
+    text = filtered.text;
+    state = { ...state, pendingThinkingSqml: filtered.state };
+  }
   if (pendingId) {
     if (kind === "assistant") {
       const pushed = pushStripChunk(
@@ -240,6 +246,9 @@ export function finalizeMessage(
         ownedPendingId(state, kind, reasoningId))
       : state[pendingKey];
   const pendingId = ownedId;
+  if (kind === "thinking" && !text.trim()) {
+    return pendingId && pendingId === state.pendingThinkingId ? closePendingThinking(state, event.timestamp) : state;
+  }
   let next = state;
   if (pendingId) {
     next = updateItem(next, pendingId, (item) => {
@@ -309,25 +318,28 @@ export function finalizeMessage(
       next = moveItemBefore(next, id, next.pendingAssistantId);
     }
   }
-  return {
-    ...(kind === "assistant" ? clearStripStream(next, pendingId) : next),
-    [pendingKey]: undefined,
-  };
+  if (kind === "thinking") {
+    return { ...next, pendingThinkingId: undefined, pendingThinkingSqml: undefined };
+  }
+  return { ...clearStripStream(next, pendingId), pendingAssistantId: undefined };
 }
 
 export function closePendingThinking(
   state: TranscriptState,
   endedAt: number,
 ): TranscriptState {
-  if (!state.pendingThinkingId) return state;
-  const next = updateItem(state, state.pendingThinkingId, (item) => {
-    const thinking = item as ThinkingItem;
-    return {
-      ...thinking,
-      streaming: false,
-      startedAt: thinking.startedAt ?? thinking.timestamp,
-      endedAt,
-    };
-  });
-  return { ...next, pendingThinkingId: undefined };
+  const id = state.pendingThinkingId;
+  if (!id) return state;
+  const thinking = state.byId.get(id);
+  const closed = { ...state, pendingThinkingId: undefined, pendingThinkingSqml: undefined };
+  if (thinking?.kind !== "thinking") return closed;
+  const content = thinking.content + finishSqml(state.pendingThinkingSqml);
+  if (!content.trim() && !thinking.privateReasoningTokens) return removeItem(closed, id);
+  return updateItem(closed, id, () => ({
+    ...thinking,
+    content,
+    streaming: false,
+    startedAt: thinking.startedAt ?? thinking.timestamp,
+    endedAt,
+  }));
 }

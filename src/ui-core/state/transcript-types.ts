@@ -1,4 +1,5 @@
 
+import type { SqmlState } from "../../agent/parser/sqml.js";
 import type { ToolCallId, TurnId } from "../../app/events/app-event.js";
 import type { TranscriptItem as PersistedTranscriptItem } from "../../app/ports/transcript-item.js";
 import type { FileChange } from "../../tools/file-diff.js";
@@ -121,6 +122,7 @@ export interface TranscriptState {
   readonly byId: ReadonlyMap<string, TranscriptItem>;
   readonly pendingAssistantId: string | undefined;
   readonly pendingThinkingId: string | undefined;
+  readonly pendingThinkingSqml?: SqmlState | undefined;
   readonly lastSequence: number;
   readonly runningStatus: string | undefined;
   readonly activeTurnStartedAt?: number | undefined;

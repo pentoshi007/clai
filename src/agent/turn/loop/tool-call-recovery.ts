@@ -8,6 +8,7 @@ import {
 import { stripThinking } from "../../../ui/thinking.js";
 import { toolNudge } from "../../../prompts/index.js";
 import { DSML_ANY_RE } from "../../parser/dsml.js";
+import { hasSqmlCall } from "../../parser/sqml.js";
 import { stripToolCallSurfaces } from "../../../ui-core/rendering/strip-tool-surfaces.js";
 
 const SENTINEL_TOOL_CALL =
@@ -16,7 +17,7 @@ const SENTINEL_TOOL_CALL =
 const MAX_SENTINEL_RETRIES = 3;
 
 const hasSentinelMarkup = (text: string): boolean =>
-  SENTINEL_TOOL_CALL.test(text) || DSML_ANY_RE.test(text);
+  SENTINEL_TOOL_CALL.test(text) || DSML_ANY_RE.test(text) || hasSqmlCall(text);
 
 const FENCED_CALL_SHAPE = /```tool\s*\n[\s\S]*?"(?:name|args)"\s*:/i;
 

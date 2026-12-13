@@ -1,5 +1,7 @@
 
 import { DSML_COMPLETE_CONTAINER_SRC } from "../../agent/parser/dsml.js";
+import { readTurnEndMarkup } from "../../agent/parser/assistant-markup.js";
+import { scanSqml, type SqmlState } from "../../agent/parser/sqml.js";
 import { stripToolCallSurfaces } from "./strip-tool-surfaces.js";
 
 export interface StripStream {
@@ -7,6 +9,7 @@ export interface StripStream {
   readonly rawTail: string;
   readonly text: string;
   readonly clean: boolean;
+  readonly sqml?: SqmlState;
 }
 
 export const EMPTY_STRIP_STREAM: StripStream = {
@@ -104,6 +107,17 @@ export function pushStripChunk(
   stream: StripStream,
   chunk: string,
 ): { stream: StripStream; text: string } {
+  if (!stream.sqml && !chunk.includes("<")) return pushVisibleChunk(stream, chunk);
+  const { text, state } = scanSqml(chunk, stream.sqml);
+  const pushed = pushVisibleChunk(stream, text);
+  if (!state) return pushed;
+  return { stream: { ...pushed.stream, sqml: state }, text: pushed.text };
+}
+
+function pushVisibleChunk(
+  stream: StripStream,
+  chunk: string,
+): { stream: StripStream; text: string } {
   const rawTail = stream.rawTail + chunk;
   const window = stream.clean
     ? stream.rawTail.slice(Math.max(0, stream.rawTail.length - OVERLAP)) + chunk
@@ -111,6 +125,12 @@ export function pushStripChunk(
   const clean = stream.clean && !DIRTY.test(window);
 
   if (!clean) {
+    const end = readTurnEndMarkup(rawTail);
+    if (end) {
+      const visible = end.prose || (stream.stableText ? "" : end.answer);
+      const text = stream.stableText + stripToolCallSurfaces(visible);
+      return { stream: { stableText: stream.stableText, rawTail, text, clean }, text: visibleText(text) };
+    }
     const settled = settleCompletedSurfaces(stream.stableText, rawTail);
     if (settled) return pushSettled(settled);
   }

@@ -1,4 +1,5 @@
 import { auditLog } from "../../../store/logs.js";
+import { readTurnEndMarkup } from "../../parser/assistant-markup.js";
 import { loadPlan } from "../../../store/plan.js";
 import { saveOutcomeState } from "../../outcomes.js";
 import { assessCompletion } from "../../turn/loop/answer-assessment.js";
@@ -9,6 +10,7 @@ import {
   isTurnEndChecked,
   isTurnEndDeclared,
   recordTurnEndCheck,
+  TURN_END_FINAL_MESSAGE_REQUEST,
 } from "../turn-completion.js";
 import type { TurnOutcome } from "../../turn-outcome.js";
 import type { TurnLoopDeps } from "./deps.js";
@@ -41,7 +43,14 @@ export const resolveAnswerPath = async (
 ): Promise<AnswerPathResult> => {
   const { assistantText, canonicalAssistantVisible, bareArgsOnly, toolsAttached, commitAssistantRetry } =
     input;
+  const end = readTurnEndMarkup(assistantText.visible);
   deps.counters.consecutiveModelOnlyRounds += 1;
+  if (end && !end.prose && !end.answer && input.roundsRemain && !deps.counters.completion.finalMessageRequested) {
+    deps.counters.completion.finalMessageRequested = true;
+    commitAssistantRetry(assistantText.visible);
+    deps.messages.push(deps.recoveryUserMessage(TURN_END_FINAL_MESSAGE_REQUEST));
+    return { kind: "continue" };
+  }
   const recoveryLadderState = {
     bareToolJsonRetries: deps.counters.bareToolJsonRetries,
     truncatedToolRetries: deps.counters.truncatedToolRetries,
@@ -59,7 +68,7 @@ export const resolveAnswerPath = async (
       applySalvagedWrite: deps.applySalvagedWrite,
     },
     recoveryLadderState,
-    { visible: assistantText.visible, thinking: assistantText.thinkContent, bareArgsOnly },
+    { visible: end?.prose ?? assistantText.visible, thinking: assistantText.thinkContent, bareArgsOnly },
   );
   deps.counters.bareToolJsonRetries = recoveryLadderState.bareToolJsonRetries;
   deps.counters.truncatedToolRetries = recoveryLadderState.truncatedToolRetries;
@@ -100,9 +109,9 @@ export const resolveAnswerPath = async (
       awaitingResponderWake: deps.awaitingResponderWake,
     },
     {
-      assistantVisible: assistantText.visible,
+      assistantVisible: end ? displayCleaned : assistantText.visible,
       wantsAction: assessment.wantsAction,
-      turnEndDeclared: isTurnEndDeclared(
+      turnEndDeclared: Boolean(end?.reason && displayCleaned) || isTurnEndDeclared(
         deps.counters.completion,
         deps.counters.productiveSteps,
       ),
@@ -144,7 +153,7 @@ export const resolveAnswerPath = async (
   return finished(await finishWithAnswer(deps, {
     answer: cleaned,
     displayAnswer: deps.loop.interruptedVisible ? cleaned : displayCleaned,
-    turnEndReason: undefined,
+    turnEndReason: end?.reason,
   }));
 };
 

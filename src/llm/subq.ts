@@ -1,3 +1,4 @@
+import { assistantMarkupText } from "../agent/parser/assistant-markup.js";
 import type { ChatMessage, CompletionRequest, CompletionResult } from "../types.js";
 import { ProviderError } from "./http.js";
 import type { LlmProvider, ProviderAuth } from "./provider.js";
@@ -91,9 +92,11 @@ async function requestSubq(request: CompletionRequest, auth: ProviderAuth, onTok
     raw = await run();
   }
   const result = subqResult(raw, request);
+  const text = assistantMarkupText(result.text);
+  const stored = text !== result.text && (text.trim() || result.toolCalls?.length) ? { ...result, text } : result;
   const usableParent = !(raw.toolCalls?.length && !result.toolCalls?.length);
-  if (usableParent) rememberSubqContinuation(scope, history, result);
-  return result;
+  if (usableParent) rememberSubqContinuation(scope, history, stored);
+  return result.toolCalls?.length ? stored : result;
 }
 
 export const subqProvider: LlmProvider = {
