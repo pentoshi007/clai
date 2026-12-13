@@ -7,6 +7,7 @@ import {
   expiresAtFromAccessToken,
   extractResidency,
   maybeRefreshCodexCredential,
+  type CodexCredential,
 } from "./codex-auth.js";
 import { currentRequestPurpose } from "./request-purpose.js";
 import { getProviderKeys, setProviderKeys } from "../store/keys.js";
@@ -40,7 +41,7 @@ function requireKey(auth: ProviderAuth): string {
   return auth.apiKey;
 }
 
-export function credentialFor(auth: ProviderAuth) {
+export function credentialFor(auth: ProviderAuth): CodexCredential {
   const key = requireKey(auth);
   const decoded = decodeCodexKey(key);
   if (decoded) return decoded;

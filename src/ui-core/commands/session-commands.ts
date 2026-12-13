@@ -25,14 +25,12 @@ import { usageCacheHitRate } from "../../app/controllers/session-usage-ledger.js
 import { getProviderSecret } from "../../store/keys.js";
 import { fetchKiroUsageLimits } from "../../llm/kiro.js";
 import { fetchCodexUsage } from "../../llm/codex-usage.js";
-import { credentialFor } from "../../llm/codex-credential.js";
 import type { KiroUsageLimits } from "../../llm/kiro-auth.js";
 import {
   ensureProviderBalancePolling,
   getProviderBalanceSnapshot,
   kiroBalanceFromLimits,
   subscribeProviderBalances,
-  setProviderBalanceAccount,
   type BalanceSnapshot,
   type ProviderBalance,
 } from "../../llm/provider-balance.js";
@@ -323,7 +321,11 @@ function resetCountdown(resetAt: number): string {
 
 function balanceBody(balance: ProviderBalance): string[] {
   const lines: string[] = [];
+  if (balance.provider === "codex" && balance.accountEmail) lines.push(`account: \`${balance.accountEmail}\``);
   if (balance.plan) lines.push(`plan: **${balance.plan}**`);
+  if (balance.provider === "codex") {
+    lines.push(`resets remaining: **${balance.resetsRemaining ?? "not reported"}**`);
+  }
   for (const shown of balance.breakdowns) {
     const remaining = Math.max(0, shown.limit - shown.used);
     if (shown.unit === "percent") {
@@ -393,14 +395,12 @@ export function formatKiroQuotaSection(
 
 export function handleUsage(services: AppServices): void {
   const provider = services.session.getState().provider;
+  let releaseBalance: (() => void) | undefined;
   if (provider === "kiro" || provider === "codex") {
-    ensureProviderBalancePolling(provider, async () => {
+    releaseBalance = ensureProviderBalancePolling(provider, async (selectAccount) => {
       const secret = await getProviderSecret(provider);
       if (!secret.value) return undefined;
-      if (provider === "codex") {
-        setProviderBalanceAccount(provider, credentialFor({ apiKey: secret.value }).accountId);
-        return fetchCodexUsage({ apiKey: secret.value });
-      }
+      if (provider === "codex") return fetchCodexUsage({ apiKey: secret.value }, selectAccount);
       return kiroBalanceFromLimits(await fetchKiroUsageLimits({ apiKey: secret.value }));
     });
   }
@@ -423,6 +423,7 @@ export function handleUsage(services: AppServices): void {
       return () => {
         unsubscribeSession();
         unsubscribeBalances();
+        releaseBalance?.();
       };
     },
     renderBody: renderUsageBody,

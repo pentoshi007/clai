@@ -27,6 +27,7 @@ function limits(used: number, limit = 50) {
 describe("provider balance tracker", () => {
   afterEach(() => {
     resetProviderBalancesForTesting();
+    vi.useRealTimers();
   });
 
   it("converts kiro usage limits into a balance snapshot", () => {
@@ -59,6 +60,54 @@ describe("provider balance tracker", () => {
     expect(later?.breakdowns[0]?.used).toBe(fetchCount);
     expect(getProviderBalanceSnapshot("kiro").state).toBe("ready");
     vi.useRealTimers();
+  });
+
+  it("shares one poll until the last view closes and ignores late results from a previous account", async () => {
+    vi.useFakeTimers();
+    const balance = (accountId: string) => ({
+      provider: "codex" as const, accountId, accountEmail: `${accountId}@example.org`, breakdowns: [], fetchedAt: Date.now(),
+    });
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const fetcher = vi.fn(async () => {
+      await pending;
+      return balance("old");
+    });
+    const closeFirst = ensureProviderBalancePolling("codex", fetcher, 1000);
+    const closeSecond = ensureProviderBalancePolling("codex", fetcher, 1000);
+    closeFirst();
+    closeFirst();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(getProviderBalanceSnapshot("codex").state).toBe("loading");
+    closeSecond();
+    expect(getProviderBalanceSnapshot("codex").state).toBe("idle");
+    const current = vi.fn(async () => balance("current"));
+    const close = ensureProviderBalancePolling("codex", current, 1000);
+    await vi.advanceTimersByTimeAsync(0);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getProviderBalanceSnapshot("codex").balance?.accountEmail).toBe("current@example.org");
+    close();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(current).toHaveBeenCalledOnce();
+    expect(getProviderBalanceSnapshot("codex").state).toBe("idle");
+  });
+
+  it("clears the previous account when a new account's balance is unavailable", async () => {
+    vi.useFakeTimers();
+    let accountId = "first";
+    const close = ensureProviderBalancePolling("codex", async (selectAccount) => {
+      selectAccount(accountId);
+      if (accountId === "second") throw new Error("offline");
+      return { provider: "codex", accountId, accountEmail: "first@example.org", breakdowns: [], fetchedAt: Date.now() };
+    }, 1000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getProviderBalanceSnapshot("codex").balance?.accountEmail).toBe("first@example.org");
+    accountId = "second";
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(getProviderBalanceSnapshot("codex")).toEqual({ state: "error" });
+    close();
   });
 
   it("keeps showing the last known balance when a refresh fails", async () => {
