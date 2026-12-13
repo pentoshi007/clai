@@ -121,6 +121,10 @@ describe("compaction-summary prompts", () => {
 });
 
 describe("looksLikeTranscriptReplay", () => {
+  it("rejects raw SubQ markup in a summary", () => {
+    expect(looksLikeTranscriptReplay('Reading. </|SQML| name="fs.read"><parameter name="path">guide.txt')).toBe(true);
+  });
+
   it("flags fabricated fs.write receipts and tool transcript lines", () => {
     expect(
       looksLikeTranscriptReplay(

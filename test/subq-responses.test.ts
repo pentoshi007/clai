@@ -65,6 +65,45 @@ function historyWithResults(original: ChatMessage[], completion: CompletionResul
 afterEach(() => vi.unstubAllGlobals());
 
 describe("SubQ Responses", () => {
+  it("retains malformed text for recovery and continues from the displayed prose on retry", async () => {
+    const raw = 'Checking.\n</|SQML| name="lookup.city"><parameter name="query">example</parameter></invoke></|SQML| calls>';
+    const wire = mockResponses(
+      Response.json(response("resp_retry", [message(raw)])),
+      Response.json(response("resp_native", [calls[0]])),
+    );
+    await withSessionAffinity("subq-sqml-retry", async () => {
+      const messages: ChatMessage[] = [{ role: "user", content: "Which city?" }];
+      const first = await subqProvider.complete({ messages, tools }, auth);
+      expect(first.text).toBe(raw);
+      messages.push({ role: "assistant", content: "Checking." }, { role: "user", internal: true, content: "Use the native tool." });
+      const next = await subqProvider.complete({ messages, tools }, auth);
+      expect(next.toolCalls).toMatchObject([{ id: "call_vendor_0", name: "lookup.city" }]);
+    });
+    expect(wire.bodies[1]).toMatchObject({
+      previous_response_id: "resp_retry",
+      input: [{ role: "user", content: "Use the native tool." }],
+    });
+  });
+
+  it("reuses the response ID after hiding SQML echoed alongside a native call", async () => {
+    const text = 'Checking.</|SQML| name="lookup.city"><parameter name="query">example</parameter></invoke></|SQML| calls>';
+    const wire = mockResponses(
+      Response.json(response("resp_echo", [message(text), calls[0]])),
+      Response.json(response("resp_final", [message("Oslo.")])),
+    );
+    await withSessionAffinity("subq-sqml-echo", async () => {
+      const original: ChatMessage[] = [{ role: "user", content: "Which city?" }];
+      const result = await subqProvider.complete({ messages: original, tools }, auth);
+      expect(result.text).toBe("Checking.");
+      expect(result.toolCalls).toMatchObject([{ id: "call_vendor_0", name: "lookup.city" }]);
+      await subqProvider.complete({ messages: historyWithResults(original, result), tools }, auth);
+    });
+    expect(wire.bodies[1]).toMatchObject({
+      previous_response_id: "resp_echo",
+      input: [{ type: "function_call_output", call_id: "call_vendor_0", output: '{"city":"Oslo"}' }],
+    });
+  });
+
   it("streams native calls and continues with only their opaque IDs and string outputs", async () => {
     const first = sse([
       { type: "response.created", response: { id: "resp_native" } },

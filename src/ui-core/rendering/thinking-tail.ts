@@ -13,6 +13,7 @@ export function liveThinkingTail(
 }
 
 import { DSML_ANY_RE } from "../../agent/parser/dsml.js";
+import { SQML_MARKER_RE } from "../../agent/parser/sqml.js";
 import { stripToolCallSurfaces } from "./strip-tool-surfaces.js";
 
 const SURFACE_OPENERS = [
@@ -32,7 +33,9 @@ const SURFACE_OPENERS = [
 ];
 
 function hasToolSurface(content: string): boolean {
-  return SURFACE_OPENERS.some((opener) => content.includes(opener)) || DSML_ANY_RE.test(content);
+  return SURFACE_OPENERS.some((opener) => content.includes(opener))
+    || DSML_ANY_RE.test(content)
+    || SQML_MARKER_RE.test(content);
 }
 
 export function liveThinkingDisplay(

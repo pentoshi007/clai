@@ -1,4 +1,5 @@
 import type { ToolCall } from "../../types.js";
+import { hasSqmlCall } from "./sqml.js";
 import { TOOL_ARG_KEYS, tryParseCall } from "./xml-protocol.js";
 
 export function inferToolFromArgs(
@@ -69,6 +70,7 @@ function tryRecognizeBareArgs(
 export function recognizeBareToolJson(
   text: string,
 ): { call?: ToolCall; argsOnly?: boolean } | undefined {
+  if (hasSqmlCall(text)) return undefined;
   const inner = stripLoneFence(text);
   const primary = tryRecognizeBareArgs(inner);
   if (primary) return primary;

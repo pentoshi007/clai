@@ -1,3 +1,4 @@
+import { scanSqml } from "../../../agent/parser/sqml.js";
 import type { AnyAppEvent } from "../../../app/events/app-event.js";
 import { EMPTY_STRIP_STREAM, pushStripChunk } from "../../rendering/incremental-strip.js";
 import type { StripStream } from "../../rendering/incremental-strip.js";
@@ -160,6 +161,11 @@ export function appendDelta(
   if (kind === "thinking" && state.pendingThinkingId && pendingId === undefined) {
     state = closePendingThinking(state, event.timestamp);
   }
+  if (kind === "thinking" && (state.pendingThinkingSqml || text.includes("<"))) {
+    const filtered = scanSqml(text, pendingId ? state.pendingThinkingSqml : undefined);
+    text = filtered.text;
+    state = { ...state, pendingThinkingSqml: filtered.state };
+  }
   if (pendingId) {
     if (kind === "assistant") {
       const pushed = pushStripChunk(
@@ -309,10 +315,10 @@ export function finalizeMessage(
       next = moveItemBefore(next, id, next.pendingAssistantId);
     }
   }
-  return {
-    ...(kind === "assistant" ? clearStripStream(next, pendingId) : next),
-    [pendingKey]: undefined,
-  };
+  if (kind === "thinking") {
+    return { ...next, pendingThinkingId: undefined, pendingThinkingSqml: undefined };
+  }
+  return { ...clearStripStream(next, pendingId), pendingAssistantId: undefined };
 }
 
 export function closePendingThinking(
@@ -329,5 +335,5 @@ export function closePendingThinking(
       endedAt,
     };
   });
-  return { ...next, pendingThinkingId: undefined };
+  return { ...next, pendingThinkingId: undefined, pendingThinkingSqml: undefined };
 }

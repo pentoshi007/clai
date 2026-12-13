@@ -2,6 +2,7 @@ import type { ChatMessage, ToolCall } from "../types.js";
 import { projectToolHistory } from "./tool-history.js";
 import { preprocessJson } from "./parser/xml-protocol.js";
 import { salvageTruncatedWrite } from "./parser/salvage.js";
+import { stripSqml } from "./parser/sqml.js";
 import { DSML_CONTAINER_BLOCK_RE, DSML_INVOKE_BLOCK_RE, DSML_PARAMETER_BLOCK_RE, DSML_STRAY_TAG_RE, DSML_TRAILING_RE } from "./parser/dsml.js";
 export { isMutatingToolName, looksLikeTruncatedToolCall, parseAllToolCalls, parseToolCall, sameToolCall } from "./parser/parse-entry.js";
 export type { ParseToolCallOptions } from "./parser/parse-entry.js";
@@ -13,7 +14,7 @@ export type { SalvagedWrite } from "./parser/salvage.js";
 export { preprocessJson };
 
 export function stripSentinelTokens(text: string): string {
-  return text
+  return stripSqml(text)
     .replace(
       /<\|tool_calls_section_begin\|>[\s\S]*?<\|tool_calls_section_end\|>/gi,
       "",
@@ -115,6 +116,7 @@ export function buildTurnHistory(
 }
 
 export function textBeforeToolCall(text: string): string {
+  text = stripSqml(text);
   const patterns = [
     /```tool\s*\n?[\s\S]*$/i,
     /<tool_call>[\s\S]*$/i,

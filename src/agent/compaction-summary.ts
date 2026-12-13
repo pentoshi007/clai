@@ -4,6 +4,7 @@ import type { ProviderId } from "../types.js";
 import { nextMarkdownFence } from "./compaction/markdown-fence.js";
 import type { CompactionRetryReason } from "./compaction/compaction-prompt.js";
 import { DSML_ANY_RE } from "./parser/dsml.js";
+import { SQML_MARKER_RE } from "./parser/sqml.js";
 
 export {
   buildCompactionChunkPrompt,
@@ -192,6 +193,7 @@ export function looksLikeTranscriptReplay(summary: string): boolean {
     /<\|tool_(?:calls_section|call|call_argument)_(?:begin|end)\|>/i,
     /<[|｜]+tool[_▁](?:calls?[_▁](?:begin|end)|sep)[|｜]+>/i,
     DSML_ANY_RE,
+    SQML_MARKER_RE,
     /<[|｜]+(?:open|close|sep)[|｜]+>/i,
     /^[ \t]*(?:Wrote [^\n]+ )?bytes\s*=\s*\d+\s+lines\s*=\s*\d+\b/im,
   ];

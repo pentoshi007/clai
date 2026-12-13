@@ -1,5 +1,6 @@
 
 import { DSML_COMPLETE_CONTAINER_SRC } from "../../agent/parser/dsml.js";
+import { scanSqml, type SqmlState } from "../../agent/parser/sqml.js";
 import { stripToolCallSurfaces } from "./strip-tool-surfaces.js";
 
 export interface StripStream {
@@ -7,6 +8,7 @@ export interface StripStream {
   readonly rawTail: string;
   readonly text: string;
   readonly clean: boolean;
+  readonly sqml?: SqmlState;
 }
 
 export const EMPTY_STRIP_STREAM: StripStream = {
@@ -101,6 +103,17 @@ function pushSettled(settled: {
 }
 
 export function pushStripChunk(
+  stream: StripStream,
+  chunk: string,
+): { stream: StripStream; text: string } {
+  if (!stream.sqml && !chunk.includes("<")) return pushVisibleChunk(stream, chunk);
+  const { text, state } = scanSqml(chunk, stream.sqml);
+  const pushed = pushVisibleChunk(stream, text);
+  if (!state) return pushed;
+  return { stream: { ...pushed.stream, sqml: state }, text: pushed.text };
+}
+
+function pushVisibleChunk(
   stream: StripStream,
   chunk: string,
 ): { stream: StripStream; text: string } {

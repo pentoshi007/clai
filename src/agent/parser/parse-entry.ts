@@ -1,4 +1,5 @@
 import type { ToolCall } from "../../types.js";
+import { hasSqmlCall } from "./sqml.js";
 import { DEEPSEEK_TOOL_CALL_RE, KIMI_TOOL_CALL_RE, parseAllBracketedToolCalls, parseAllDsmlToolCalls, parseAllIdTaggedToolCalls, parseAllOpenSepToolCalls, parseAllToCodeToolCalls, parseBracketedToolCall, parseDeepseekToolCall, parseDsmlToolCall, parseIdTaggedToolCall, parseKimiToolCall, parseOpenSepToolCall, parseToCodeToolCall, tryJson } from "./vendor-protocols.js";
 import { extractBalancedJson, parseXmlToolCall, tryParseCall } from "./xml-protocol.js";
 
@@ -10,6 +11,7 @@ export function parseToolCall(
   text: string,
   options: ParseToolCallOptions = {},
 ): ToolCall | undefined {
+  if (hasSqmlCall(text)) return undefined;
   const fenced = text.match(/```tool\s*\n?([\s\S]*?)```/i);
   if (fenced?.[1]) {
     const call = tryParseCall(fenced[1]);
@@ -130,6 +132,7 @@ export function looksLikeTruncatedToolCall(text: string): boolean {
 }
 
 export function parseAllToolCalls(text: string): ToolCall[] {
+  if (hasSqmlCall(text)) return [];
   const found: Array<{ index: number; call: ToolCall }> = [];
   let m: RegExpExecArray | null;
 

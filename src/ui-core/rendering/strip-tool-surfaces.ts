@@ -1,4 +1,5 @@
 import { extractBalancedJson } from "../../agent/parser/xml-protocol.js";
+import { stripSqml } from "../../agent/parser/sqml.js";
 import {
   DSML_COMPLETE_CONTAINER_SRC,
   DSML_COMPLETE_INVOKE_SRC,
@@ -55,7 +56,7 @@ const TRAILING_PARTIAL_TAG =
 
 export function stripToolCallSurfaces(text: string): string {
   if (!text) return text;
-  let s = text;
+  let s = stripSqml(text);
   s = s.replace(COMPLETE_TOOL_FENCE, "");
   s = s.replace(TRAILING_TOOL_FENCE, "");
   s = s.replace(COMPLETE_TOOL_XML, "");

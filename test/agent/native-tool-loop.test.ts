@@ -1380,6 +1380,44 @@ describe("native tool loop integration", () => {
     ).resolves.toBe("inspected");
   });
 
+  it("retries malformed SubQ markup and honors the native call once without leaking raw text", async () => {
+    const route = { provider: "subq", model: "subq-savant-1.4" } as const;
+    const sent: CompletionRequest["messages"][] = [];
+    const displayed: string[] = [];
+    const markup = '</|SQML| name="fs.read"><parameter name="path">hidden.txt</parameter></invoke></|SQML| calls>';
+    await writeFile(join(cwd, "guide.txt"), "local example", "utf8");
+    streamMock.mockImplementation(async (request: CompletionRequest, onToken: (token: string) => void) => {
+      sent.push(structuredClone(request.messages));
+      if (sent.length === 1) {
+        const text = "Checking the guide.\n" + markup;
+        onToken(text);
+        return { ...route, text, finishReason: "stop" };
+      }
+      if (sent.length === 2) {
+        return { ...route, text: markup, finishReason: "tool_calls", toolCalls: [
+          { id: "read", name: "fs.read", args: { path: join(cwd, "guide.txt") } },
+        ] };
+      }
+      return { ...route, text: "The guide says local example.</|SQML| calls>", toolCalls: [turnEnd("end", "completed")] };
+    });
+    const { runAgentLoop } = await import("../../src/agent/runner.js");
+    const answer = await runAgentLoop("Read guide.txt", {
+      ...route, maxSteps: 4,
+      onEvent: (event) => { if (event.type === "assistant-message") displayed.push(event.text); },
+    });
+    expect(answer).toBe("The guide says local example.");
+    expect(displayed.join(" ")).toContain("Checking the guide.");
+    expect(displayed.join(" ")).not.toMatch(/SQML|hidden\.txt|parameter|invoke/);
+    expect(sent).toHaveLength(3);
+    expect(sent[1]!.slice(0, sent[0]!.length)).toEqual(sent[0]);
+    expect(sent[1]!.some((message) => message.role === "tool")).toBe(false);
+    expect(sent[1]!.some((message) => message.role === "assistant" && message.content.includes("hidden.txt"))).toBe(false);
+    expect(sent[1]!.some((message) => message.role === "user" && message.content.includes("NOTHING ran"))).toBe(true);
+    expect(sent[2]!.filter((message) => message.role === "tool")).toMatchObject([
+      { toolCallId: "read", content: expect.stringContaining("local example") },
+    ]);
+  });
+
   it("executes DeepSeek DSML text as a real tool call", async () => {
     await writeFile(join(cwd, "visible.txt"), "ok", "utf8");
     let turn = 0;
