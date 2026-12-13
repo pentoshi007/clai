@@ -104,6 +104,62 @@ describe("SubQ SQML transcript filtering", () => {
     expect(stripSentinelTokens(text)).toBe(text);
   });
 
+  it("distinguishes JSON string data from SQML surrounding a tool envelope", () => {
+    const call = { name: "fs.write", args: { path: "sample.txt", content: wrapped } };
+    const json = JSON.stringify(call);
+    const fence = "```tool\n" + json + "\n```";
+    expect(parseToolCall(fence, { strict: true })).toEqual(call);
+    expect(parseAllToolCalls("Writing.\n" + fence)).toEqual([call]);
+    expect(recognizeBareToolJson(json)?.call).toEqual(call);
+    const hidden = "<|SQML| calls>" + fence + close;
+    expect(parseToolCall(hidden)).toBeUndefined();
+    expect(parseAllToolCalls(hidden)).toEqual([]);
+    expect(parseAllToolCalls(wrapped + fence)).toEqual([]);
+  });
+
+  it.each(["invoke", "parameter", "calls"])("tracks oversized %s openers and closers with bounded state", (kind) => {
+    const chunks = ['Before.<|SQML| ' + kind + ' name="' + "x".repeat(600), '">body</|SQML| ' + kind + " ".repeat(600), "> After."];
+    let stream = EMPTY_STRIP_STREAM;
+    for (const chunk of chunks) {
+      const next = pushStripChunk(stream, chunk);
+      expect("Before. After.".startsWith(next.text)).toBe(true);
+      expect(next.stream.sqml?.pending.length ?? 0).toBeLessThanOrEqual(256);
+      stream = next.stream;
+    }
+    expect(stream.text).toBe("Before. After.");
+    expect(stripToolCallSurfaces(chunks.join(""))).toBe(stream.text);
+  });
+
+  it("omits empty reasoning rows while retaining private token counts", () => {
+    const seq = new EventSequencer(asSessionId("sqml"), createCountingIdFactory("s-"));
+    const turn = asTurnId("turn");
+    let state = applyAppEvent(EMPTY_TRANSCRIPT_STATE, seq.build("thinking-delta", { text: wrapped }, turn));
+    state = applyAppEvent(state, seq.build("thinking-block", { content: wrapped }, turn));
+    state = applyAppEvent(state, seq.build("thinking-block", { content: wrapped, beforeOutput: { afterSequence: 0 } }, turn));
+    expect(transcriptItems(state)).toEqual([]);
+    state = applyAppEvent(state, seq.build("thinking-block", {
+      content: wrapped, beforeOutput: { afterSequence: 0, privateReasoningTokens: 12 },
+    }, turn));
+    const expected = [{ kind: "thinking", content: "", privateReasoningTokens: 12 }];
+    expect(transcriptItems(state)).toMatchObject(expected);
+    const restored = hydrateFromClassicTranscript([
+      { kind: "thinking", id: "a", done: true, content: wrapped },
+      { kind: "thinking", id: "b", done: true, content: wrapped, privateReasoningTokens: 12 },
+    ]);
+    expect(transcriptItems(restored.state)).toMatchObject(expected);
+  });
+
+  it.each([["x <", "x <"], ["x </|SQ", "x "], ['x <|SQML| invoke name="fs.read">private <', "x "]])(
+    "preserves ordinary interrupted reasoning only %#",
+    (text, expected) => {
+      const seq = new EventSequencer(asSessionId("sqml"), createCountingIdFactory("s-"));
+      const turn = asTurnId("turn");
+      const streaming = applyAppEvent(EMPTY_TRANSCRIPT_STATE, seq.build("thinking-delta", { text }, turn));
+      const state = applyAppEvent(streaming, seq.build("turn-aborted", {}, turn));
+      expect(transcriptItems(state)[0]).toMatchObject({ kind: "thinking", content: expected, streaming: false });
+    },
+  );
+
   it.each([
     ['<turn_end reason="completed" answer="Checked the guide.\nNo changes needed." />', "Checked the guide.\nNo changes needed."],
     ["<turn_end answer='A &amp; B &gt; C &quot;ok&quot;' reason='answered'/>", 'A & B > C "ok"'],

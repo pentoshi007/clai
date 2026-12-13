@@ -10,6 +10,17 @@ const TAG = /<\s*(\/\s*)?[|｜∣│]+\s*SQML\s*[|｜∣│]+\s*(\/\s*)?(\w+)\b[
 const PARTIAL = /^<\s*(?:\/\s*)?(?:[|｜∣│]+\s*(?:S(?:Q(?:M(?:L\b[^<>]*)?)?)?)?)?$/i;
 const MAX_PENDING_TAG = 256;
 
+function pendingTag(tail: string): string {
+  if (tail.length <= MAX_PENDING_TAG) return tail;
+  const prefix = tail.replace(/\s+/g, " ").replace(/[|｜∣│]+/g, "|");
+  return prefix.slice(0, MAX_PENDING_TAG);
+}
+
+export function finishSqml(state: SqmlState | undefined): string {
+  if (!state || state.block || /[|｜∣│]/.test(state.pending)) return "";
+  return state.pending;
+}
+
 function blockFor(name: string): Block | undefined {
   switch (name) {
     case "calls":
@@ -55,12 +66,8 @@ export function scanSqml(chunk: string, previous?: SqmlState): {
   const start = source.lastIndexOf("<");
   const tail = start >= cursor ? source.slice(start) : "";
   const incomplete = block ? !tail.includes(">") : PARTIAL.test(tail);
-  const pending = incomplete && tail.length <= MAX_PENDING_TAG ? tail : "";
-  if (!block && incomplete && !pending && SQML_MARKER_RE.test(tail)) {
-    block = "calls";
-    hasCall = true;
-  }
-  if (!block) text += source.slice(cursor, source.length - pending.length);
+  const pending = incomplete ? pendingTag(tail) : "";
+  if (!block) text += source.slice(cursor, pending ? start : source.length);
   return block || pending
     ? { text, state: { block, pending }, hasCall }
     : { text, hasCall };

@@ -123,6 +123,8 @@ function applyDeferredThinking(
   event: EventFor<"thinking-block">,
   { afterSequence, privateReasoningTokens }: NonNullable<AppEventPayloads["thinking-block"]["beforeOutput"]>,
 ): TranscriptState {
+  const content = assistantMarkupText(event.payload.content);
+  if (!content.trim() && (privateReasoningTokens ?? 0) <= 0) return state;
   const anchor = state.order.find((id) => {
     const item = state.byId.get(id);
     return item && item.turnId === event.turnId && item.sequence > afterSequence &&
@@ -131,7 +133,7 @@ function applyDeferredThinking(
   const id = `thinking-${event.id}`;
   const next = appendItem(state, {
     id, sequence: event.sequence, turnId: event.turnId, timestamp: event.timestamp,
-    kind: "thinking", content: assistantMarkupText(event.payload.content), streaming: false,
+    kind: "thinking", content, streaming: false,
     reasoningId: event.payload.reasoningId,
     ...(privateReasoningTokens !== undefined ? { privateReasoningTokens } : {}),
   });

@@ -66,6 +66,11 @@ export function hydrateFromClassicTranscript(
         break;
       }
       case "thinking": {
+        const content = assistantMarkupText(raw.content ?? "");
+        const privateReasoningTokens = typeof raw.privateReasoningTokens === "number" && raw.privateReasoningTokens > 0
+          ? raw.privateReasoningTokens
+          : undefined;
+        if (!content.trim() && !privateReasoningTokens) break;
         const startedAt =
           typeof raw.startedAt === "number" && Number.isFinite(raw.startedAt)
             ? raw.startedAt
@@ -78,11 +83,9 @@ export function hydrateFromClassicTranscript(
           ...base,
           ...(startedAt !== undefined ? { timestamp: startedAt, startedAt } : {}),
           kind: "thinking",
-          content: assistantMarkupText(raw.content ?? ""),
+          content,
           streaming: false,
-          ...(typeof raw.privateReasoningTokens === "number" && raw.privateReasoningTokens > 0
-            ? { privateReasoningTokens: raw.privateReasoningTokens }
-            : {}),
+          ...(privateReasoningTokens ? { privateReasoningTokens } : {}),
           ...(endedAt !== undefined ? { endedAt } : {}),
         };
         byId.set(id, item);
