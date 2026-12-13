@@ -80,3 +80,10 @@ Cloud progress is enumeration depth plus one escalation edge. When stuck: (1) re
 **Field kit.** Posture scanners (Prowler, ScoutSuite-class) inventory; situational-awareness enumerators (CloudFox-class) and exploitation frameworks (Pacu-class for AWS) test edges; Entra tooling (ROADtools-class) handles token and device flows; detection-validation tooling (Stratus Red Team-class) proves telemetry for cloud techniques. Tool output is a hypothesis list — effective-permission proof comes from controlled calls under the real session context.
 
 **Signature moves practitioners try early:** caller-identity first, always; enumerate attached policies plus trust policies in one pass (the trust is often the bug); test PassRole against every compute service you can create; check metadata reachability from every workload type, not just VMs; list storage policies separately from ACLs; hunt token-minting permissions (`token create`, impersonation, OIDC federation subjects) before data theft paths; check the deployment plane (CI roles and registries) when the runtime plane is tight.
+
+## Research shelf (open these when stuck)
+
+- [HackTricks Cloud](https://cloud.hacktricks.wiki/) — per-service attack and enumeration method for AWS, Azure, and GCP.
+- [Pacu](https://github.com/RhinoSecurityLabs/pacu), [CloudFox](https://github.com/BishopFox/cloudfox), [ROADtools](https://github.com/dirkjanm/ROADtools), [Prowler](https://github.com/prowler-cloud/prowler) — enumeration, escalation matrices, and posture evidence.
+- Provider primary docs: [AWS IAM policy evaluation](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html), Azure RBAC and GCP IAM docs for the exact principal type.
+- [Kubernetes security docs](https://kubernetes.io/docs/concepts/security/) — admission, RBAC, and pod security semantics.

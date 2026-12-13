@@ -59,3 +59,10 @@ Return test devices, profiles, APs, pairing state, firmware and networking to th
 Hardware stalls are normal; guessing is not. No visibility: check band/channel/mode capability and adapter support before concluding absence, and research the chipset/driver's monitor and injection support. Firmware opaque: identify compression/encryption and the SoC architecture, then research the vendor's update format and boot chain (datasheets, vendor SDKs, prior teardown research) instead of random extraction. Device behavior unclear: find the protocol specification or vendor manual for the exact function codes/characteristics and test read-only semantics in the lab. OT path blocked by safety: that is a correct outcome — deepen passive work (longer captures, config review, historian/engineering-station analysis) and research vendor-approved assessment methods; never escalate to live writes to "unblock" yourself. Every hardware gap (missing adapter, no spare device, no testbed) goes in the ledger as a blocked disposition with its prerequisite.
 
 **Signature moves practitioners try early:** passive inventory across all bands/channels before transmitting; certificate/profile review for enterprise Wi-Fi mis-issuance; BLE GATT walk with a phone-grade central to find unauthenticated writes; firmware strings-to-services triage (listeners first); update-signature trace before payload work; in OT, historian and engineering-station review before any controller conversation.
+
+## Research shelf (open these when stuck)
+
+- [OWASP IoT and FSTM](https://github.com/OWASP/www-project-internet-of-things) — firmware analysis workflow and test relationships.
+- [HackTricks hardware and radio](https://hacktricks.wiki/en/hardware-physical-access/index.html) — device and wireless techniques.
+- Vendor datasheets, protocol specifications (Modbus, DNP3, BACnet, OPC UA organizations), and chipset/driver docs for the exact hardware revision.
+- [NIST SP 800-82](https://csrc.nist.gov/pubs/sp/800/82/r3/final) and IEC 62443 guidance for OT assessment boundaries.

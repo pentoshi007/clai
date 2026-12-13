@@ -142,3 +142,11 @@ Do not park a web lead because the first payload family failed. Research in this
 ## Management and debug surfaces (check on every host)
 
 Per host, probe with controls: `/actuator` family (Spring), framework consoles and profilers, `/metrics`, `/health` variants that leak detail, status/server-info pages, API docs UIs in production, GraphQL playgrounds, debug/error pages with stack traces, `/.git` and config/backup artifacts in scope, and cloud/task dashboards. A health endpoint that answers is fine; one that enumerates beans, environment, routes, or heap is an authorization question. When a WAF rule guards the exact path, the normalization moves in [edge and WAF](edge-waf.md) (single-character encoding, suffixes, trailing furniture) are the standard next step — with the least sensitive endpoint proving reachability first.
+
+## Research shelf (open these when stuck)
+
+- [PortSwigger Web Security Academy and Research](https://portswigger.net/web-security) — the exact invariant and current variant for web mechanisms; annual Top 10 techniques for new classes.
+- [OWASP WSTG](https://owasp.org/www-project-web-security-testing-guide/) and [ASVS](https://owasp.org/www-project-application-security-verification-standard/) — test procedures and control expectations.
+- [OWASP API Security](https://api-security.owasp.org/) — API1-API10 control definitions for authorization work.
+- [HackTricks web](https://hacktricks.wiki/en/pentesting-web/index.html) and [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) — per-mechanism tricks and probe shapes; verify everything against this target.
+- Your stack's primary sources: framework security docs, library changelogs, and disclosed reports for the same feature.

@@ -62,3 +62,10 @@ Name the blocker precisely. Service will not talk: research the protocol spec an
 **Field kit.** Local enumeration suites (PEASS-ng: LinPEAS/WinPEAS/MacPEAS-class) surface candidates — every line still needs the privileged-consumer proof. Living-off-the-land references (GTFOBins, LOLBAS-class) explain how signed binaries become execution paths. Watching processes without privilege (pspy-class) reveals root-run jobs. Disassembly and fuzzing harnesses follow [reverse engineering and malware analysis](reverse-malware.md) and [novel research](novel-research.md).
 
 **Signature moves practitioners try early:** full-port plus top-UDP sweep with negotiated banners; default-credential checks only where lockout-safe and agreed; share/DB/queue canary writes to prove data-plane access; local enumeration suite output triaged to privileged consumers; watching root cron/process activity without privilege to spot hijackable jobs; GTFOBins/LOLBAS lookup for every sudo/SUID/service binary found.
+
+## Research shelf (open these when stuck)
+
+- [HackTricks Linux/Windows privilege escalation](https://hacktricks.wiki/en/linux-hardening/privilege-escalation/index.html) — per-OS escalation catalog.
+- [GTFOBins](https://gtfobins.github.io/) and [LOLBAS](https://lolbas-project.github.io/) — signed-binary abuse paths for found sudo/SUID/service binaries.
+- [PEASS-ng](https://github.com/peass-ng/PEASS-ng) — enumeration method and check catalog.
+- Vendor advisories and protocol RFCs/specs for the exact service build in front of you.

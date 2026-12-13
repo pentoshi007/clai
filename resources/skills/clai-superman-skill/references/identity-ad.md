@@ -86,3 +86,10 @@ AD stalls are usually prerequisite stalls. Name the missing prerequisite (signin
 **Field kit.** Graph collection and analysis (BloodHound/SharpHound-class, including Entra/Azure collectors) proposes paths; AD CS tooling (Certipy-class) enumerates templates and prerequisites; network execution frameworks (NetExec, Impacket-class examples) validate edges at scale; credential and coercion tooling (Kerbrute, Responder/mitm6, Coercer, relay tooling) is used only inside agreed credential-handling rules. Every tool edge still needs effective-permission and protection validation on the live build.
 
 **Signature moves practitioners try early:** anonymous/null LDAP and DNS enumeration before any login; SPN inventory then targeted Kerberoasting of the weakest service accounts; AS-REP check on pre-auth-disabled users; BloodHound shortest-path review sorted by steps, then manual effective-ACL validation of the first edge; certificate template listing sorted by low-privilege enrollment; share hunting (Snaffler-class) for credentials in files; password spraying done as few-passwords/many-users within lockout math. Each move ends in validation, not collection.
+
+## Research shelf (open these when stuck)
+
+- [SpecterOps blog](https://posts.specterops.io/) — AD CS, delegation, and graph research from the source.
+- [Certipy](https://github.com/ly4k/Certipy) and [BloodHound](https://github.com/SpecterOps/BloodHound) — ESC catalog through current versions and graph method.
+- [HackTricks AD methodology](https://hacktricks.wiki/en/windows-hardening/active-directory-methodology/index.html) — per-technique prerequisites.
+- [Microsoft Learn security docs](https://learn.microsoft.com/en-us/windows-server/identity/identity-and-access) — hardening state, mapping enforcement, and update behavior for your exact build.

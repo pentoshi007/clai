@@ -74,3 +74,10 @@ Mobile stalls cluster in three places. Traffic invisible: research the exact pin
 **Field kit.** Static frameworks (MobSF-class) and decompilers (jadx/apktool-class) for triage and endpoint mining; runtime instrumentation (Frida, Objection-class) for traffic enablement and behavior proof; interception proxies shared with the web workflow. MASTG test cases give per-control procedures; verify each against the exact OS/build. Automation finds candidates; the lower-trust-caller proof on the original build decides findings.
 
 **Signature moves practitioners try early:** proxy the unmodified app through every workflow before decompiling anything; pull the endpoint and base-URL list from strings/JS bridges in minutes; test exported components with a hello-world second app; open every deep link with hostile parameters; read backup/storage rules for the sensitive screens; only then instrument (pinning and detection bypass are lab keys, not findings).
+
+## Research shelf (open these when stuck)
+
+- [OWASP MASTG and MASVS](https://mas.owasp.org/) — per-control test procedures for Android and iOS.
+- [Frida](https://frida.re/) and [Objection](https://github.com/sensepost/objection) — instrumentation method and current platform support.
+- [MobSF](https://github.com/MobSF/Mobile-Security-Framework-MobSF) — static/dynamic triage method.
+- Platform primary docs (Android manifest/IPC, iOS entitlements/keychain) for the exact OS version.

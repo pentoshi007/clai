@@ -57,3 +57,10 @@ Property unclear: return to the specification (protocol RFC, EIP/standard, libra
 **Field kit.** Static analyzers (Slither-class, 90+ detectors) inventory patterns; property fuzzers (Echidna, Medusa, Foundry invariant/fuzz testing) hunt invariant violations at scale; symbolic/formal tools for the narrow properties that must hold. Tool findings are candidates — the fork-based, minimized invariant violation is the finding. AI-assisted auditing accelerates reading; every claim still ends in an executable proof.
 
 **Signature moves practitioners try early:** list every privileged function and who can call it on the deployed bytecode, not the README; trace one asset end-to-end (deposit → accounting → price → withdrawal); test first-depositor and donation behavior on any vault; read every external call for callback surface; verify signature domain fields (chain, contract, nonce) before fancy math; fork-fuzz the top invariant for an hour before deep manual reading.
+
+## Research shelf (open these when stuck)
+
+- [OWASP Smart Contract Security](https://owasp.org/www-project-smart-contract-security/) — current Smart Contract Top 10.
+- [Slither](https://github.com/crytic/slither), [Echidna](https://github.com/crytic/echidna), and [Foundry Book](https://book.getfoundry.sh/) — static, fuzz, and invariant method.
+- [OpenZeppelin docs](https://docs.openzeppelin.com/) — upgrade, access-control, and token semantics.
+- The chain/protocol primary specs (EIPs, oracle and bridge docs) for the exact deployed versions.

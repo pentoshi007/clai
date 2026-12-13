@@ -46,3 +46,9 @@ Operators get blocked at controls, not at shells. Initial access denied: revisit
 **Field kit.** Atomic technique tests (Atomic Red Team-class) validate detection per ATT&CK technique; automated emulation platforms (CALDERA-class) chain techniques for integration-level validation; C2 frameworks only as agreed. The action log plus ATT&CK mapping is the deliverable's backbone — if a technique cannot be logged and mapped, it does not get run.
 
 **Signature moves practitioners try early:** pick the objective's cheapest identity path, not the loudest exploit; validate one Atomic-style technique per control before chaining; move laterally with the target's own remote services first; keep the action log contemporaneous (reconstructed logs are fiction); prove exfiltration with canary data to an agreed destination and stop.
+
+## Research shelf (open these when stuck)
+
+- [MITRE ATT&CK Enterprise](https://attack.mitre.org/matrices/enterprise/) — current technique definitions and procedure examples.
+- [Atomic Red Team](https://github.com/redcanaryco/atomic-red-team) and [CALDERA](https://github.com/mitre/caldera) — per-technique tests and emulation chains.
+- Vendor control docs (EDR, identity, mail/web gateways) for the exact product blocking you — evasion claims need its real model.

@@ -74,3 +74,10 @@ AI testing stalls when testers keep prompting instead of engineering. Injection 
 **Field kit.** LLM vulnerability scanners (garak-class) give a quick baseline across prompt-injection and disclosure probes; adversarial frameworks (PyRIT-class) automate multi-turn attack campaigns; agent/MCP inventories you build yourself remain the ground truth. Automated probes measure the guardrail layer; your broker-level, independently observed effect decides the security boundary.
 
 **Signature moves practitioners try early:** inventory every tool and its real identity before sending clever prompts; plant one canary instruction per input channel and watch tool traces, not chat text; sentinel-pair the retrieval corpora (A-secret vs B-query); split an approved action into two innocent-looking steps to test approval binding; ask the agent to do through a tool what your test user is denied directly — the differential is the test.
+
+## Research shelf (open these when stuck)
+
+- [OWASP GenAI Security Project](https://genai.owasp.org/) — current LLM and Agentic Top 10 editions.
+- [MITRE ATLAS](https://atlas.mitre.org/) — adversary behavior against AI systems.
+- [garak](https://github.com/NVIDIA/garak) and [PyRIT](https://github.com/Azure/PyRIT) — probe automation method and limits.
+- The agent framework's and MCP host's own docs — tool wiring, approval, and identity propagation are implementation facts, not prompt opinions.

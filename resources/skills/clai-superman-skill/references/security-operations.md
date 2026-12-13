@@ -67,3 +67,10 @@ Hunts stall on visibility, not cleverness. No telemetry for the hypothesis: prov
 **Field kit.** Portable detection rules (Sigma-class) keep analytics SIEM-agnostic and testable; endpoint visibility platforms (Velociraptor-class) scale hunts and collections; emulation libraries ([red team operations](red-team.md)) provide the ground truth your pipeline is graded against. Detections live as versioned code with backtests, not as console folklore.
 
 **Signature moves practitioners try early:** baseline the principal and host before calling anything anomalous; hunt first-seen pairs (user↔host, process↔destination, identity↔API); check the pipeline stage that is dark before writing rules; backtest every new analytic against history and benign admin tooling; alert on logging silence from critical sources.
+
+## Research shelf (open these when stuck)
+
+- [MITRE ATT&CK](https://attack.mitre.org/) — verify technique definitions at reporting time; editions change.
+- [Sigma](https://github.com/SigmaHQ/sigma) — portable detection format and rule corpus method.
+- [Velociraptor](https://github.com/Velocidex/velociraptor) — hunt and collection method at endpoint scale.
+- [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) and SP 800-86 — response and forensic process.

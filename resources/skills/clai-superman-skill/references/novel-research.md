@@ -119,3 +119,10 @@ Being blocked is the normal state of novel research; wandering is the failure. R
 **Field kit.** Coverage-guided fuzzers (AFL++, libFuzzer-class), sanitizers, grammar/generation helpers, and binary-diffing tools are the scale engines; LLM-assisted seed and harness generation is now a legitimate accelerator. The kit serves the method — invariant, oracle, reachability, minimization — never replaces it. Record exact tool versions and options with every campaign so results are reproducible.
 
 **Signature moves researchers try early:** write the invariant list before tooling; diff the last patch in the component; pair every validator with its consumer and fuzz the seam; seed fuzzing with real valid inputs, never random bytes; hunt the async/cache/retry copies of any check that matters; when a bug confirms, spend the next hour on variants before writing anything up.
+
+## Research shelf (open these when stuck)
+
+- [Trail of Bits Testing Handbook](https://appsec.guide/) — fuzzing, variant analysis, and differential review method.
+- [AFL++](https://aflplus.plus/) and [libFuzzer](https://llvm.org/docs/LibFuzzer.html) — harness and corpus engineering.
+- [PortSwigger Research](https://portswigger.net/research) — how new web classes are discovered and proven.
+- The component's own issues, tests, patches, and specs — the fastest map of intended invariants.

@@ -141,3 +141,10 @@ Recon blocked usually means a source is missing, not that assets are. Subdomains
 **Field kit (methods, not magic).** The public recon canon is tool-shaped for a reason: multi-source subdomain enumeration (Amass, Subfinder-class), resolution and live probing (dnsx/httpx-class), template scanning as hypothesis generation (Nuclei-class — every template hit still needs your paired control), content discovery (ffuf-class with derived lists), and continuous asset-graph thinking (BBOT/ProjectDiscovery-class pipelines). Run them as generators into the ledger, never as verdicts. Payload and technique references (PayloadsAllTheThings, HackTricks) shape probes; they do not replace understanding this target.
 
 **Signature moves practitioners try early:** combine at least two subdomain sources and diff them (the diff is the value); read every TLS certificate's SAN list for hidden names; mine JS before directory brute force; calibrate the catch-all on minute one; check the Wayback Machine for the routes the app forgot; fingerprint the stack, then read that stack's specific playbook page instead of generic lists.
+
+## Research shelf (open these when stuck)
+
+- [OWASP Amass](https://github.com/owasp-amass/amass) and [ProjectDiscovery](https://github.com/projectdiscovery) (Subfinder, httpx, Nuclei, dnsx) — multi-source enumeration method; template hits are hypotheses.
+- [BBOT](https://github.com/blacklanternsecurity/bbot) — continuous asset-discovery pipeline thinking.
+- [HackTricks recon methodology](https://hacktricks.wiki/en/generic-methodologies-and-resources/pentesting-methodology.html) — asset discovery workflow.
+- Certificate Transparency ([crt.sh](https://crt.sh/)), passive DNS, and archive sources directly — each family finds assets the others miss.

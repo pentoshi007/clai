@@ -58,3 +58,9 @@ Per segment pair and service, record vantage, protocol evidence, and the control
 Segmentation will not yield: change vantage before changing tools — most "blocked" network results are one missing vantage (a test host in the other segment, an IPv6 path, a VPN pool identity). Service fingerprinted but opaque: research the vendor's protocol and management documentation (default accounts, community strings, and API surfaces are documented more often than tested). Mail/DNS questions: query the live records and research the current anti-spoofing standards' alignment rules rather than trusting a checker score. Firewall behavior inconsistent: test per-protocol and per-address-family, check HA asymmetry, and log exact SYN/response behavior per pair; then research the platform's policy-evaluation order. Every unreachable conduit ends as a tested pair (allowed/denied with evidence) or a blocked disposition naming the missing vantage — never as silence.
 
 **Signature moves practitioners try early:** read full DNS (MX/TXT/SRV/CAA) for forgotten services; probe IPv6 twins of every IPv4 finding; test the management VLAN from the user VLAN with one controlled packet class; check VPN portal and direct-protocol MFA parity; try zone transfer and dynamic-update acceptance; inventory printers, backup, and monitoring agents — the soft infrastructure decides many engagements.
+
+## Research shelf (open these when stuck)
+
+- [HackTricks network services](https://hacktricks.wiki/en/network-services-pentesting/index.html) — per-service checks and defaults.
+- Vendor protocol and admin documentation for the exact device/service build (management defaults and API surfaces are documented more often than tested).
+- [Nmap NSE documentation](https://nmap.org/nsedoc/) — safe discovery scripts and their exact behavior before you run them.

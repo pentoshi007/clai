@@ -75,3 +75,10 @@ Audit stalls usually mean the model of the system is wrong, not that the bug is 
 **Field kit.** Query engines (CodeQL-class) and pattern scanners (Semgrep-class) earn their keep with custom, seed-driven rules; dependency and reachability analysis decides advisory applicability; provenance verification (Sigstore/SLSA tooling) closes the release loop. Default rule packs without a seed bug and triage discipline produce noise, not audits.
 
 **Signature moves practitioners try early:** grep for sinks (exec, eval, deserialize, raw query, template render) then walk callers backward; read the auth middleware and its ordering before feature code; diff the last security fix and search its pattern repo-wide; list CI triggers against permissions in one table; resolve the lockfile's transitive surprises (postinstall scripts, namespace collisions) before exotic bugs.
+
+## Research shelf (open these when stuck)
+
+- [CodeQL](https://codeql.github.com/) and [Semgrep](https://semgrep.dev/) docs — query/rule construction from a seed bug.
+- [GitHub Actions security docs](https://docs.github.com/en/actions/security-for-github-actions) — trigger and privilege semantics.
+- [SLSA](https://slsa.dev/) and [Sigstore](https://www.sigstore.dev/) — provenance levels and verification method.
+- The dependency's own changelog, advisories, and fixed-version diff for reachability truth.

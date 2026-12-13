@@ -72,3 +72,10 @@ Rules are usually written against literal strings; origins interpret. These one-
 - **Version and vantage.** The same operation on the old API version, mobile API, or a sibling vhost the rule set forgot.
 
 Management-plane paths are the classic payoff: Spring Actuator (`/actuator` and its `env`, `metrics`, `heapdump`, `mappings` children), framework debug consoles, metrics/health endpoints, and admin panels are often ruled by exact-path WAF rules while the origin normalizes. Treat `env`/`heapdump` as secret-bearing: prove reachability with the least sensitive child first and never dump production secrets to prove the point.
+
+## Research shelf (open these when stuck)
+
+- [PortSwigger Research](https://portswigger.net/research) — request smuggling, cache, and parser-differential primary research.
+- [HackTricks](https://hacktricks.wiki/) — WAF/ CDN bypass and origin techniques per product behavior.
+- [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) — encoding and bypass probe families.
+- The edge vendor's own docs (rule engine, normalization, inspection limits) and the origin framework's routing/parsing docs — the differential lives between those two documents.
