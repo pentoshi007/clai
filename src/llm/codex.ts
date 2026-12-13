@@ -6,7 +6,7 @@ import {
   type ProviderAuth,
 } from "./provider.js";
 import { ProviderError } from "./http.js";
-import { withCodexCredential } from "./codex-credential.js";
+import { isCodexAuthError, withCodexCredential } from "./codex-credential.js";
 import { codexModelRoute, codexModelsForCredential, listCodexModels } from "./codex-models.js";
 import { codexConfigFor } from "./codex-config.js";
 import {
@@ -64,7 +64,7 @@ async function resolveCodexModel(
   try {
     available = await codexModelsForCredential(credential, REQUEST_MODEL_LIST_TTL_MS);
   } catch (error) {
-    if (error instanceof ProviderError && error.status === 401) throw error;
+    if (isCodexAuthError(error)) throw error;
     return requestedModel ?? defaultModels.codex;
   }
   if (requestedModel) return requestedModel;

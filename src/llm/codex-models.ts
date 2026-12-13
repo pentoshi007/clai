@@ -9,7 +9,7 @@ import {
   codexRequestHeaders,
   type CodexCredential,
 } from "./codex-auth.js";
-import { withCodexCredential } from "./codex-credential.js";
+import { isCodexAuthError, withCodexCredential } from "./codex-credential.js";
 import { catalogEffortList, catalogEntriesFromPayload } from "./catalog-facts.js";
 import { modelCatalogFacts, registerModelCatalog, type CatalogModel } from "./capabilities.js";
 import { ProviderError, readJson } from "./http.js";
@@ -254,7 +254,7 @@ async function fetchCatalog(
     } catch {}
     return updated;
   } catch (error) {
-    if (error instanceof ProviderError && error.status === 401) throw error;
+    if (isCodexAuthError(error)) throw error;
     if (cached) return cached;
     throw error;
   }

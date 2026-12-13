@@ -59,6 +59,10 @@ export function credentialFor(auth: ProviderAuth): CodexCredential {
   };
 }
 
+export function isCodexAuthError(error: unknown): error is ProviderError {
+  return error instanceof ProviderError && (error.status === 401 || error.status === 403);
+}
+
 export async function withCodexCredential<T>(
   auth: ProviderAuth,
   run: (credential: ReturnType<typeof credentialFor>) => Promise<T>,
@@ -79,17 +83,14 @@ export async function withCodexCredential<T>(
   try {
     return await run(credential);
   } catch (error) {
-    const status = error instanceof ProviderError ? error.status : undefined;
     const purpose = currentRequestPurpose();
-    const renewable =
-      (status === 401 || status === 403) && (purpose === undefined || purpose === "turn");
-    if (!renewable) throw error;
+    if (!isCodexAuthError(error) || (purpose !== undefined && purpose !== "turn")) throw error;
     const fresh = await refreshKey(key);
     if (!fresh || fresh === key) {
       if (!credential.refreshToken) {
         throw new ProviderError(
           `${CHATGPT_SUBSCRIPTION_DISPLAY_NAME} token expired and has no refresh token. Run \`clai auth chatgpt\` to sign in again.`,
-          status ?? 401,
+          error.status,
         );
       }
       throw error;

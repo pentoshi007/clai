@@ -555,7 +555,16 @@ describe("shared ChatGPT credential refresh", () => {
     expect(refresh).toHaveBeenCalledWith(auth.apiKey);
   });
 
-  it("uses the same renewed token for discovery and generation when discovery gets a 401", async () => {
+  it.each([
+    { status: 401, stale: false }, { status: 403, stale: false },
+    { status: 401, stale: true }, { status: 403, stale: true },
+  ])("renews once for discovery and generation on HTTP $status with stale catalog=$stale", async ({ status, stale }) => {
+    if (stale) {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 301_000);
+      vi.stubGlobal("fetch", vi.fn(async () => json(catalog)));
+      await codexProvider.listModels!(auth);
+      clock.mockRestore();
+    }
     const renewed = encodeCodexKey({ accessToken: "renewed", accountId: "test-account" });
     const refresh = vi.spyOn(await import("../src/llm/codex-auth.js"), "maybeRefreshCodexCredential").mockResolvedValue(renewed);
     vi.spyOn(await import("../src/store/keys.js"), "getProviderKeys").mockResolvedValue({ source: "env", keys: [], activeIndex: 0 } as never);
@@ -564,12 +573,24 @@ describe("shared ChatGPT credential refresh", () => {
       const endpoint = String(url).includes("/models?") ? "catalog" : "responses";
       const authorization = new Headers(init?.headers).get("authorization");
       calls.push(`${endpoint} ${authorization}`);
-      if (authorization !== "Bearer renewed") return Response.json({ error: { message: "expired" } }, { status: 401 });
+      if (authorization !== "Bearer renewed") return Response.json({ error: { message: "expired" } }, { status });
       return endpoint === "catalog" ? json(catalog) : json({ status: "completed", output: answer });
     }));
     const result = await codexProvider.complete({ model, messages: [{ role: "user", content: "Answer" }] }, auth);
     expect(result.text).toBe("Done.");
     expect(refresh).toHaveBeenCalledOnce();
     expect(calls).toEqual(["catalog Bearer access-token", "catalog Bearer renewed", "responses Bearer renewed"]);
+  });
+
+  it("retains the last catalog during a network outage without refreshing credentials", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() - 301_000);
+    const fetch = vi.fn().mockResolvedValueOnce(json(catalog)).mockRejectedValueOnce(new Error("offline"));
+    const refresh = vi.spyOn(await import("../src/llm/codex-auth.js"), "maybeRefreshCodexCredential");
+    vi.stubGlobal("fetch", fetch);
+    await codexProvider.listModels!(auth);
+    clock.mockRestore();
+    expect(await codexProvider.listModels!(auth)).toEqual([model]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(refresh).not.toHaveBeenCalled();
   });
 });
