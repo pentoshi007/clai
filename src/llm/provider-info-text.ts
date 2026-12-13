@@ -1487,10 +1487,13 @@ WHAT IT IS
   Endpoints  /responses · /models · /wham/usage
 
 MODELS
-  /model uses the live account catalog and the installed Codex client version.
+  /model uses the live account catalog and a compatible Codex client version.
   Models, context limits, reasoning levels, and verbosity follow the catalog.
-  Account-scoped catalogs refresh every five minutes and persist for offline use.
-  /usage shows subscription limits, reset times, credits, and session token usage.
+  Select a -fast variant for priority processing on eligible models. Fast mode
+  can use your allowance faster. Select the base model for standard processing.
+  Account catalogs are cached locally and revalidated on demand.
+  /usage shows the account email, limits, reset times, remaining resets,
+  credits and session token usage when available.
   Free-tier quota errors are shown exactly as the backend returns them.
 
 SETUP (pick one)

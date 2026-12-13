@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage, CompletionRequest, ToolDefinition } from "../src/types.js";
 import { codexProvider, resetCodexModelCache } from "../src/llm/codex.js";
-import { CODEX_CLIENT_VERSION, codexWindowId, encodeCodexKey } from "../src/llm/codex-auth.js";
+import {
+  CODEX_CLIENT_VERSION, codexWindowId, decodeCodexKey, encodeCodexKey, maybeRefreshCodexCredential, refreshCodexToken,
+} from "../src/llm/codex-auth.js";
 import { modelCatalogFacts, resetReasoningKnowledge } from "../src/llm/capabilities.js";
 import { withSessionAffinity } from "../src/llm/session-affinity.js";
 import { appendAssistantWithTools } from "../src/agent/tool-history.js";
@@ -34,6 +36,7 @@ const catalog = { models: [{
   input_modalities: ["text", "image"],
 }] };
 const json = (value: unknown, headers?: HeadersInit): Response => new Response(JSON.stringify(value), { headers: { "content-type": "application/json", ...headers } });
+const token = (claims: Record<string, unknown>) => `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.fixture`;
 const answer = [{ type: "message", id: "msg_original", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "Done." }] }];
 const tool: ToolDefinition = {
   name: "shell", wireName: "shell", description: "Run a command",
@@ -389,6 +392,8 @@ describe("ChatGPT subscription usage", () => {
   it("renders all rate windows, additional quotas, reset times and credits", () => {
     const balance = codexBalanceFromUsage({
       plan_type: "plus",
+      email: " reader+work@example.org ",
+      rate_limit_reset_credits: { available_count: 2 },
       rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18000, reset_at: 1790884734 }, secondary_window: { used_percent: 5, limit_window_seconds: 604800, reset_at: 1791471534 } },
       additional_rate_limits: [{ limit_name: "Spark", rate_limit: { primary_window: { used_percent: 40, limit_window_seconds: 18000 } } }],
       credits: { has_credits: true, unlimited: false, balance: "12.50" },
@@ -396,12 +401,41 @@ describe("ChatGPT subscription usage", () => {
     const body = formatProviderBalanceSection("ChatGPT subscription", { state: "ready", balance });
     expect(balance.breakdowns.map(({ used, limit }) => ({ used, limit }))).toEqual([{ used: 25, limit: 100 }, { used: 5, limit: 100 }, { used: 40, limit: 100 }]);
     expect(body).toContain("75% remaining");
+    expect(body).toContain("account: `reader+work@example.org`");
+    expect(body).toContain("resets remaining: **2**");
     expect(body).toContain("95% remaining");
     expect(body).toContain("spark · 5 hour limit");
     expect(body).toContain("12.5 remaining");
     expect(body).toContain("2026-10-01");
     expect(formatProviderBalanceSection("ChatGPT subscription", { state: "ready", balance: codexBalanceFromUsage({ credits: { unlimited: true } }) })).toContain("unlimited");
     expect(() => codexBalanceFromUsage({})).toThrow("no subscription details");
+  });
+
+  it("distinguishes zero resets from an unknown allowance and rejects mismatched or unsafe identity data", () => {
+    expect(codexBalanceFromUsage({ rate_limit_reset_credits: { available_count: 0 } }).resetsRemaining).toBe(0);
+    for (const count of [undefined, null, "2", -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const balance = codexBalanceFromUsage({
+        plan_type: "plus", rate_limit_reset_credits: { available_count: count },
+        email: "spoof@example.org\u001b[2J",
+      });
+      expect(balance.accountEmail).toBeUndefined();
+      expect(formatProviderBalanceSection("ChatGPT", { state: "ready", balance })).toContain("resets remaining: **not reported**");
+    }
+    expect(() => codexBalanceFromUsage({ plan_type: "pro", account_id: "other" }, "current")).toThrow("different account");
+  });
+
+  it("reads the profile email for both raw and older stored credentials without a second lookup", async () => {
+    const accessToken = token({
+      "https://api.openai.com/auth": { chatgpt_account_id: "account" },
+      "https://api.openai.com/profile": { email: "reader@example.org" },
+    });
+    const fetch = vi.fn(async () => json({ plan_type: "pro", account_id: "account" }));
+    vi.stubGlobal("fetch", fetch);
+    for (const apiKey of [accessToken, encodeCodexKey({ accessToken, accountId: "account" })]) {
+      const balance = await fetchCodexUsage({ apiKey });
+      expect(balance.accountEmail).toBe("reader@example.org");
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("labels reset countdown hours and minutes and clamps expired windows", () => {
@@ -440,8 +474,12 @@ describe("ChatGPT subscription usage", () => {
   });
 
   it("updates the shared usage pager even when the session has no token usage", async () => {
-    vi.spyOn(await import("../src/store/keys.js"), "getProviderSecret").mockResolvedValue({ value: auth.apiKey, source: "fallback" });
-    vi.stubGlobal("fetch", vi.fn(async () => json({ plan_type: "plus", credits: { has_credits: true, balance: "7" } })));
+    const value = encodeCodexKey({ accessToken: "usage-token", accountId: "primary", email: "primary@example.org" });
+    const secret = vi.spyOn(await import("../src/store/keys.js"), "getProviderSecret").mockResolvedValue({ value, source: "fallback" });
+    const fetch = vi.fn(async () => json({
+      plan_type: "plus", credits: { has_credits: true, balance: "7" }, rate_limit_reset_credits: { available_count: 0 },
+    }));
+    vi.stubGlobal("fetch", fetch);
     let pager: ArtifactPagerSource | undefined;
     let initial = "";
     const services = {
@@ -455,12 +493,38 @@ describe("ChatGPT subscription usage", () => {
     handleUsage(services as never);
     expect(initial).toContain("fetching live balance");
     await vi.waitFor(() => expect(getProviderBalanceSnapshot("codex").state).toBe("ready"));
-    expect(await pager!.readAll()).toContain("credits: **7 remaining**");
+    const body = await pager!.readAll();
+    expect(body).toContain("credits: **7 remaining**");
+    expect(body).toContain("account: `primary@example.org`");
+    expect(body).toContain("resets remaining: **0**");
+    expect(body).not.toContain("usage-token");
+    expect(fetch).toHaveBeenCalledOnce();
+    pager!.dispose();
+    expect(getProviderBalanceSnapshot("codex")).toEqual({ state: "idle" });
+    secret.mockResolvedValue({ value: auth.apiKey, source: "fallback" });
+    handleUsage(services as never);
+    expect(initial).not.toContain("primary@example.org");
+    await vi.waitFor(() => expect(getProviderBalanceSnapshot("codex").state).toBe("ready"));
+    expect(await pager!.readAll()).not.toContain("primary@example.org");
     pager!.dispose();
   });
 });
 
 describe("shared ChatGPT credential refresh", () => {
+  it("retains the signed-in email across token rotation without storing the ID token or switching accounts", async () => {
+    const idToken = token({ chatgpt_account_id: "account", email: "signed-in@example.org" });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(json({ access_token: "first", id_token: idToken, refresh_token: "refresh" }))
+      .mockResolvedValueOnce(json({ access_token: "second" }))
+      .mockResolvedValueOnce(json({ access_token: "third", id_token: token({ chatgpt_account_id: "different" }) })));
+    const key = encodeCodexKey(await refreshCodexToken("initial"));
+    expect(decodeCodexKey(key)?.email).toBe("signed-in@example.org");
+    expect(Buffer.from(key.slice("codex:".length), "base64url").toString()).not.toContain(idToken);
+    const renewed = await maybeRefreshCodexCredential(key);
+    expect(decodeCodexKey(renewed!)).toMatchObject({ accessToken: "second", email: "signed-in@example.org" });
+    expect(await maybeRefreshCodexCredential(renewed!)).toBeUndefined();
+  });
+
   it("refreshes once when model discovery and usage start with the same expired token", async () => {
     const expired = encodeCodexKey({
       accessToken: "expired", refreshToken: "refresh", accountId: "account", expiresAt: Date.now() - 1000,
@@ -489,5 +553,23 @@ describe("shared ChatGPT credential refresh", () => {
     expect(await withRequestPurpose("turn", () => withCodexCredential(auth, run))).toBe("renewed");
     expect(run).toHaveBeenCalledTimes(2);
     expect(refresh).toHaveBeenCalledWith(auth.apiKey);
+  });
+
+  it("uses the same renewed token for discovery and generation when discovery gets a 401", async () => {
+    const renewed = encodeCodexKey({ accessToken: "renewed", accountId: "test-account" });
+    const refresh = vi.spyOn(await import("../src/llm/codex-auth.js"), "maybeRefreshCodexCredential").mockResolvedValue(renewed);
+    vi.spyOn(await import("../src/store/keys.js"), "getProviderKeys").mockResolvedValue({ source: "env", keys: [], activeIndex: 0 } as never);
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => {
+      const endpoint = String(url).includes("/models?") ? "catalog" : "responses";
+      const authorization = new Headers(init?.headers).get("authorization");
+      calls.push(`${endpoint} ${authorization}`);
+      if (authorization !== "Bearer renewed") return Response.json({ error: { message: "expired" } }, { status: 401 });
+      return endpoint === "catalog" ? json(catalog) : json({ status: "completed", output: answer });
+    }));
+    const result = await codexProvider.complete({ model, messages: [{ role: "user", content: "Answer" }] }, auth);
+    expect(result.text).toBe("Done.");
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(calls).toEqual(["catalog Bearer access-token", "catalog Bearer renewed", "responses Bearer renewed"]);
   });
 });

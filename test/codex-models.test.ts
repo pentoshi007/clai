@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { codexProvider, resetCodexModelCache } from "../src/llm/codex.js";
+import { codexFallbackModels, codexProvider, resetCodexModelCache } from "../src/llm/codex.js";
 import { encodeCodexKey } from "../src/llm/codex-auth.js";
-import { displayReasoningEfforts, modelCatalogFacts } from "../src/llm/capabilities.js";
+import { displayReasoningEfforts, modelCatalogFacts, resetReasoningKnowledge } from "../src/llm/capabilities.js";
 
 const ACCOUNT_ID = "00000000-0000-0000-0000-000000000000";
 
@@ -72,7 +72,7 @@ describe("Codex provider", () => {
 
   it("lists Fast variants beside eligible models with the same capabilities", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ models: [
-      { slug: "older-fast-capable", priority: 4, additional_speed_tiers: ["fast"] },
+      { slug: "older-fast-capable", priority: 4, service_tiers: [], additional_speed_tiers: ["fast"] },
       { slug: "hidden", visibility: "hide", service_tiers: [{ id: "priority" }] },
       { slug: "regular", priority: 3, service_tiers: [{ id: "ultrafast" }] },
       {
@@ -100,6 +100,36 @@ describe("Codex provider", () => {
     });
     expect(displayReasoningEfforts("codex", "new-model-fast")).toEqual(["low", "xhigh"]);
     expect(modelCatalogFacts("codex", "new-model-2-fast")?.canonicalModel).toBeUndefined();
+  });
+
+  it("reuses catalog facts, restores them after a reset and keeps Fast scoped to the account", async () => {
+    const model = "gpt-6.3-astra";
+    const fast = `${model}-fast`;
+    expect(codexFallbackModels).toContain(model);
+    expect(codexFallbackModels).toContain(fast);
+    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      const first = new Headers(init?.headers).get("chatgpt-account-id") === ACCOUNT_ID;
+      return Response.json({ models: [{
+        slug: model, context_window: first ? 272_000 : 100_000,
+        service_tiers: first ? [{ id: "priority" }] : [],
+      }] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const auth = { apiKey: testKey() };
+    const other = { apiKey: encodeCodexKey({ accessToken: "other-token", accountId: "other-account" }) };
+    const listed = await codexProvider.listModels!(auth);
+    const facts = modelCatalogFacts("codex", model);
+    listed.pop();
+    expect(await codexProvider.listModels!(auth)).toEqual([model, fast]);
+    expect(modelCatalogFacts("codex", model)).toBe(facts);
+    expect(await codexProvider.listModels!(other)).toEqual([model]);
+    expect(modelCatalogFacts("codex", model)?.contextTokens).toBe(95_000);
+    expect(await codexProvider.listModels!(auth)).toEqual([model, fast]);
+    expect(modelCatalogFacts("codex", model)?.contextTokens).toBe(258_400);
+    resetReasoningKnowledge();
+    await codexProvider.listModels!(auth);
+    expect(modelCatalogFacts("codex", fast)?.canonicalModel).toBe(model);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("ping verifies the credential via /models", async () => {

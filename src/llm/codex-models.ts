@@ -9,9 +9,9 @@ import {
   codexRequestHeaders,
   type CodexCredential,
 } from "./codex-auth.js";
-import { credentialFor, withCodexCredential } from "./codex-credential.js";
+import { withCodexCredential } from "./codex-credential.js";
 import { catalogEffortList, catalogEntriesFromPayload } from "./catalog-facts.js";
-import { registerModelCatalog } from "./capabilities.js";
+import { modelCatalogFacts, registerModelCatalog, type CatalogModel } from "./capabilities.js";
 import { ProviderError, readJson } from "./http.js";
 import { isModelListFresh, MODEL_LIST_TTL_MS, onModelListInvalidated } from "./model-list-cache.js";
 import { parseModelCatalogEntries } from "./wire/model-catalog.js";
@@ -20,6 +20,7 @@ const FAST_TIER = "priority";
 const FAST_SUFFIX = "-fast";
 
 const shippedFastModels = [
+  "gpt-6.3-astra",
   "gpt-6.2-sol",
   "gpt-6.2-astra",
   "gpt-6.1-terra",
@@ -42,6 +43,7 @@ export const codexFallbackModels: readonly string[] = [
 
 export interface CodexModelMetadata {
   readonly id: string;
+  readonly supportsFast: boolean;
   readonly visibility?: string | undefined;
   readonly supportedEfforts: readonly string[];
   readonly defaultEffort?: string | undefined;
@@ -61,8 +63,16 @@ interface CatalogCache {
   readonly etag?: string | undefined;
 }
 
+interface PreparedCatalog {
+  readonly models: readonly CatalogModel[];
+  readonly listed: readonly string[];
+  readonly byId: ReadonlyMap<string, CodexModelMetadata>;
+}
+
+const prepared = new WeakMap<readonly CatalogEntry[], PreparedCatalog>();
+let activeCatalog: PreparedCatalog | undefined;
 const catalogs = new Map<string, CatalogCache>();
-const pending = new Map<string, Promise<string[]>>();
+const pending = new Map<string, Promise<CatalogCache>>();
 let readDiskCache = true;
 
 onModelListInvalidated("codex", () => {
@@ -111,14 +121,11 @@ function normalizeEntries(payload: unknown): CatalogEntry[] {
   });
 }
 
-function supportsFast(entry: CatalogEntry): boolean | undefined {
-  if (Array.isArray(entry.service_tiers)) {
+function supportsFast(entry: CatalogEntry): boolean {
+  if (Array.isArray(entry.service_tiers) && entry.service_tiers.length) {
     return entry.service_tiers.some((tier) => tier?.id === FAST_TIER);
   }
-  if (Array.isArray(entry.additional_speed_tiers)) {
-    return entry.additional_speed_tiers.includes("fast");
-  }
-  return undefined;
+  return Array.isArray(entry.additional_speed_tiers) && entry.additional_speed_tiers.includes("fast");
 }
 
 function catalogPriority(entry: CatalogEntry): number {
@@ -127,8 +134,11 @@ function catalogPriority(entry: CatalogEntry): number {
     : Number.MAX_SAFE_INTEGER;
 }
 
-function activateCatalog(cache: CatalogCache): string[] {
+function prepareCatalog(cache: CatalogCache): PreparedCatalog {
+  const existing = prepared.get(cache.entries);
+  if (existing) return existing;
   const models = new Map(parseModelCatalogEntries(cache.entries).map((model) => [model.id, model]));
+  const byId = new Map(cache.entries.map((entry) => [entry.id, modelMetadata(entry)]));
   const listed = new Set<string>();
   const visible = cache.entries
     .filter((entry) => entry.visibility === undefined || entry.visibility === "list")
@@ -137,39 +147,47 @@ function activateCatalog(cache: CatalogCache): string[] {
     listed.add(entry.id);
     const alias = entry.id + FAST_SUFFIX;
     const base = models.get(entry.id);
-    if (!base?.facts || models.has(alias) || !supportsFast(entry)) continue;
+    if (!base?.facts || models.has(alias) || !byId.get(entry.id)?.supportsFast) continue;
     models.set(alias, { ...base, id: alias, facts: { ...base.facts, id: alias, canonicalModel: entry.id } });
     listed.add(alias);
   }
-  registerModelCatalog("codex", [...models.values()]);
-  return [...listed];
+  const catalog = { models: [...models.values()], listed: [...listed], byId };
+  prepared.set(cache.entries, catalog);
+  return catalog;
 }
 
-function codexCatalogEntry(credential: CodexCredential, model: string): CatalogEntry | undefined {
-  return catalogs.get(catalogKey(credential))?.entries.find((entry) => entry.id === model);
+function activateCatalog(cache: CatalogCache): readonly string[] {
+  const catalog = prepareCatalog(cache);
+  const first = catalog.models[0];
+  if (activeCatalog !== catalog || (first && modelCatalogFacts("codex", first.id) !== first.facts)) {
+    registerModelCatalog("codex", catalog.models);
+    activeCatalog = catalog;
+  }
+  return catalog.listed;
+}
+
+export function codexModelCatalog(credential: CodexCredential): ReadonlyMap<string, CodexModelMetadata> | undefined {
+  const cache = catalogs.get(catalogKey(credential));
+  return cache && prepareCatalog(cache).byId;
 }
 
 export function codexModelRoute(
   credential: CodexCredential,
   selected: string,
-): { model: string; serviceTier?: string } {
-  if (selected.length <= FAST_SUFFIX.length || !selected.endsWith(FAST_SUFFIX) || codexCatalogEntry(credential, selected)) {
+): { model: string; serviceTier?: typeof FAST_TIER } {
+  if (selected.length <= FAST_SUFFIX.length || !selected.endsWith(FAST_SUFFIX)) {
     return { model: selected };
   }
+  const catalog = codexModelCatalog(credential);
+  if (catalog?.has(selected)) return { model: selected };
   const model = selected.slice(0, -FAST_SUFFIX.length);
-  const entry = codexCatalogEntry(credential, model);
-  if (entry && supportsFast(entry) === false) {
+  if (catalog ? !catalog.get(model)?.supportsFast : !shippedFastModels.includes(model)) {
     throw new ProviderError(`ChatGPT Fast mode is unavailable for ${model}.`, 400);
   }
   return { model, serviceTier: FAST_TIER };
 }
 
-export function codexModelMetadata(
-  credential: CodexCredential,
-  model: string,
-): CodexModelMetadata | undefined {
-  const entry = codexCatalogEntry(credential, model);
-  if (!entry) return undefined;
+function modelMetadata(entry: CatalogEntry): CodexModelMetadata {
   const levels = Array.isArray(entry.supported_reasoning_levels)
     ? entry.supported_reasoning_levels : [];
   const supportedEfforts = catalogEffortList(levels.flatMap((level) => {
@@ -180,12 +198,13 @@ export function codexModelMetadata(
     return [];
   })) ?? [];
   return {
-    id: model,
+    id: entry.id,
+    supportsFast: supportsFast(entry),
     visibility: stringField(entry, "visibility"),
     supportedEfforts,
     defaultEffort: stringField(entry, "default_reasoning_level"),
     defaultSummary: stringField(entry, "default_reasoning_summary"),
-    supportsSummary: entry.supports_reasoning_summary_parameter !== false,
+    supportsSummary: (entry.supports_reasoning_summary_parameter ?? entry.supports_reasoning_summaries) !== false,
     supportsVerbosity: entry.support_verbosity === true,
     defaultVerbosity: stringField(entry, "default_verbosity"),
     supportsParallelToolCalls: entry.supports_parallel_tool_calls !== false,
@@ -194,50 +213,68 @@ export function codexModelMetadata(
 }
 
 async function fetchCatalog(
-  auth: ProviderAuth,
+  credential: CodexCredential,
   key: string,
   maxAgeMs: number,
-): Promise<string[]> {
+): Promise<CatalogCache> {
   const path = join(getDataDir(), "codex-models", `${key}.json`);
   let cached = catalogs.get(key);
   if (!cached && readDiskCache) {
     try {
       const parsed = JSON.parse(await readFile(path, "utf8")) as CatalogCache;
       if (Number.isFinite(parsed.fetchedAt) && Array.isArray(parsed.entries)) {
-        cached = { ...parsed, entries: normalizeEntries(parsed.entries) };
-        catalogs.set(key, cached);
+        const entries = normalizeEntries(parsed.entries);
+        if (entries.length) cached = { ...parsed, entries };
       }
     } catch {}
   }
-  if (cached && isModelListFresh(cached.fetchedAt, maxAgeMs)) return activateCatalog(cached);
+  if (cached && isModelListFresh(cached.fetchedAt, maxAgeMs)) return cached;
   try {
-    const updated = await withCodexCredential(auth, async (credential): Promise<CatalogCache> => {
-      const response = await fetch(`${CODEX_API_BASE_URL}/models?client_version=${CODEX_CLIENT_VERSION}`, {
-        headers: {
-          authorization: `Bearer ${credential.accessToken}`,
-          ...codexRequestHeaders(credential.accountId, {}, credential.residency),
-          ...(cached?.etag ? { "if-none-match": cached.etag } : {}),
-        },
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (response.status === 304 && cached) return { ...cached, fetchedAt: Date.now() };
-      const payload = await readJson<unknown>(response);
-      const entries = normalizeEntries(payload);
-      if (!entries.length) throw new Error("ChatGPT returned an empty model catalog");
-      return { fetchedAt: Date.now(), entries, etag: response.headers.get("etag") ?? undefined };
+    const response = await fetch(`${CODEX_API_BASE_URL}/models?client_version=${CODEX_CLIENT_VERSION}`, {
+      headers: {
+        authorization: `Bearer ${credential.accessToken}`,
+        ...codexRequestHeaders(credential.accountId, {}, credential.residency),
+        ...(cached?.etag ? { "if-none-match": cached.etag } : {}),
+      },
+      signal: AbortSignal.timeout(15_000),
     });
-    catalogs.set(key, updated);
-    const result = activateCatalog(updated);
+    let updated: CatalogCache;
+    if (response.status === 304 && cached) {
+      updated = { ...cached, fetchedAt: Date.now() };
+    } else {
+      const entries = normalizeEntries(await readJson<unknown>(response));
+      if (!entries.length) throw new Error("ChatGPT returned an empty model catalog");
+      updated = { fetchedAt: Date.now(), entries, etag: response.headers.get("etag") ?? undefined };
+    }
     try {
       await mkdir(join(getDataDir(), "codex-models"), { recursive: true });
       const temporary = `${path}.${process.pid}.tmp`;
       await writeFile(temporary, JSON.stringify(updated), { mode: 0o600 });
       await rename(temporary, path);
     } catch {}
-    return result;
+    return updated;
   } catch (error) {
-    if (cached) return activateCatalog(cached);
+    if (error instanceof ProviderError && error.status === 401) throw error;
+    if (cached) return cached;
     throw error;
+  }
+}
+
+export async function codexModelsForCredential(
+  credential: CodexCredential,
+  maxAgeMs: number,
+): Promise<readonly string[]> {
+  const key = catalogKey(credential);
+  const cached = catalogs.get(key);
+  if (cached && isModelListFresh(cached.fetchedAt, maxAgeMs)) return activateCatalog(cached);
+  const task = pending.get(key) ?? fetchCatalog(credential, key, maxAgeMs);
+  pending.set(key, task);
+  try {
+    const catalog = await task;
+    if (pending.get(key) === task) catalogs.set(key, catalog);
+    return activateCatalog(catalog);
+  } finally {
+    if (pending.get(key) === task) pending.delete(key);
   }
 }
 
@@ -245,21 +282,11 @@ export async function listCodexModels(
   auth: ProviderAuth,
   maxAgeMs: number = MODEL_LIST_TTL_MS,
 ): Promise<string[]> {
-  const key = catalogKey(credentialFor(auth));
-  const cached = catalogs.get(key);
-  if (cached && isModelListFresh(cached.fetchedAt, maxAgeMs)) return activateCatalog(cached);
-  const existing = pending.get(key);
-  if (existing) return existing;
-  const task = fetchCatalog(auth, key, maxAgeMs);
-  pending.set(key, task);
-  try {
-    return await task;
-  } finally {
-    pending.delete(key);
-  }
+  return withCodexCredential(auth, async (credential) => [...await codexModelsForCredential(credential, maxAgeMs)]);
 }
 
 export function resetCodexModelCache(): void {
+  activeCatalog = undefined;
   catalogs.clear();
   pending.clear();
   readDiskCache = false;

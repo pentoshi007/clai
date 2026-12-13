@@ -2,7 +2,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { gte, valid } from "semver";
 
-const COMPATIBLE_CLIENT_VERSION = "0.172.0";
+const COMPATIBLE_CLIENT_VERSION = "0.177.4";
 
 export function installedCodexVersion(): string {
   for (const directory of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {

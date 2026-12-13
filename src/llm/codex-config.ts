@@ -7,14 +7,15 @@ import {
   codexWindowId,
   type CodexCredential,
 } from "./codex-auth.js";
-import { codexModelMetadata } from "./codex-models.js";
+import { codexModelCatalog } from "./codex-models.js";
 import { nearestAcceptedEffort } from "./reasoning-controls.js";
 import { finalizeCodexBody } from "./codex-request.js";
 import { META_STREAM_TERMINAL } from "./stream-terminal.js";
 import { currentSessionAffinity } from "./session-affinity.js";
 import type { ResponsesBodyExtrasContext, ResponsesDialectConfig } from "./responses-config.js";
 
-export function codexConfigFor(credential: CodexCredential, serviceTier?: string): ResponsesDialectConfig {
+export function codexConfigFor(credential: CodexCredential, serviceTier?: "priority"): ResponsesDialectConfig {
+  const catalog = codexModelCatalog(credential);
   return {
     baseUrl: CODEX_API_BASE_URL,
     providerId: "codex",
@@ -29,23 +30,27 @@ export function codexConfigFor(credential: CodexCredential, serviceTier?: string
     systemRole: "developer",
     buildHeaders(auth, accept, context) {
       const cacheKey = codexPromptCacheKey(context);
-      const lite = context?.model
-        ? codexModelMetadata(credential, context.model)?.responsesLite === true
-        : false;
+      const model = context?.model;
+      const lite = model && catalog?.get(model)?.responsesLite;
+      const routingHint = model && /^[a-zA-Z0-9._:/-]+$/.test(model)
+        ? `model=${model}${serviceTier ? `;tier=${serviceTier}` : ""}` : undefined;
       return {
         "content-type": "application/json",
         accept,
         ...(auth.apiKey ? { authorization: `Bearer ${auth.apiKey}` } : {}),
         ...codexRequestHeaders(
           credential.accountId,
-          { ...(lite ? { "x-openai-internal-codex-responses-lite": "true" } : {}) },
+          {
+            ...(lite ? { "x-openai-internal-codex-responses-lite": "true" } : {}),
+            ...(routingHint ? { "x-codex-routing-hint": routingHint } : {}),
+          },
           credential.residency,
           cacheKey,
         ),
       };
     },
     reasoningPayload(reasoning, model) {
-      const metadata = codexModelMetadata(credential, model ?? "");
+      const metadata = catalog?.get(model ?? "");
       const efforts = metadata?.supportedEfforts ?? [];
       let effort = metadata?.defaultEffort;
       if (reasoning) {
@@ -63,7 +68,7 @@ export function codexConfigFor(credential: CodexCredential, serviceTier?: string
       };
     },
     bodyExtras(context: ResponsesBodyExtrasContext) {
-      const metadata = codexModelMetadata(credential, context.model);
+      const metadata = catalog?.get(context.model);
       const cacheKey = codexPromptCacheKey(context);
       const threadId = currentSessionAffinity() ?? cacheKey;
       return {
@@ -88,7 +93,7 @@ export function codexConfigFor(credential: CodexCredential, serviceTier?: string
       };
     },
     finalizeBody(body, context) {
-      const lite = codexModelMetadata(credential, context.model)?.responsesLite === true;
+      const lite = catalog?.get(context.model)?.responsesLite === true;
       return finalizeCodexBody(body, lite);
     },
   };
