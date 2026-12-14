@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { availableToolNames } from "../../src/tools/registry.js";
-import { RUNNER_META_TOOL_NAMES } from "../../src/tools/definitions.js";
+import { getToolDefinitions, RUNNER_META_TOOL_NAMES } from "../../src/tools/definitions.js";
 import {
   createToolRouting,
   type ToolRoutingInput,
@@ -27,6 +27,26 @@ describe("tool routing", () => {
       const system = agent.buildStableSystemContent(native, "openai", "gpt-4o-mini");
       expect(system).toBe(plan.buildStableSystemContent(native, "openai", "gpt-4o-mini"));
       expect(system).toContain('plan.create with {"goal":"<short outcome>","tasks":');
+    }
+  });
+
+  it.each([false, true])("keeps scheduling optional and stable (compact=%s)", compact => {
+    const agent = routing({ useCompactSystemPrompt: () => compact, mcpPresent: true });
+    const route = ["openai", "gpt-4o-mini"] as const;
+    const names = new Set(agent.routeToolNames(...route));
+    const base = getToolDefinitions().filter(tool => names.has(tool.name));
+    const tools = agent.selectToolDefs(true, compact, ...route)!;
+    const schedulable = /^(?:fs\.|shell\.exec$|http\.fetch$|web\.|image\.|pdf\.read$)/;
+    expect(tools.map(t => t.name)).toEqual(base.map(t => t.name));
+    expect(tools.map(t => t.parameters.required)).toEqual(base.map(t => t.parameters.required));
+    expect(tools.filter(t => t.parameters.properties.after).map(t => t.name))
+      .toEqual(base.map(t => t.name).filter(name => schedulable.test(name)));
+    expect(base.some(t => t.parameters.properties.after)).toBe(false);
+    expect(JSON.stringify(agent.selectToolDefs(true, compact, ...route))).toBe(JSON.stringify(tools));
+    for (const native of [true, false]) {
+      const system = agent.buildStableSystemContent(native, ...route);
+      expect(system.match(/after:\[1,2\]/g)).toHaveLength(1);
+      expect(agent.buildStableSystemContent(native, ...route)).toBe(system);
     }
   });
 

@@ -1,5 +1,6 @@
 import type { ToolCall } from "../../types.js";
 import { toolInputText } from "./assistant-markup.js";
+import { detachedArgumentStart } from "./detached-arguments.js";
 import { TOOL_ARG_KEYS, tryParseCall } from "./xml-protocol.js";
 
 export function inferToolFromArgs(
@@ -70,10 +71,10 @@ function tryRecognizeBareArgs(
 export function recognizeBareToolJson(
   text: string,
 ): { call?: ToolCall; argsOnly?: boolean } | undefined {
+  if (detachedArgumentStart(text) !== undefined) return { argsOnly: true };
   text = toolInputText(text);
   if (!text) return undefined;
-  const inner = stripLoneFence(text);
-  const primary = tryRecognizeBareArgs(inner);
+  const primary = tryRecognizeBareArgs(stripLoneFence(text));
   if (primary) return primary;
 
   const embeddedFenceRe = /```([a-zA-Z]*)\s*\n?([\s\S]*?)```/g;
@@ -86,16 +87,6 @@ export function recognizeBareToolJson(
       end: m.index + m[0].length,
     };
   }
-  if (lastFence && text.slice(lastFence.end).trim() === "") {
-    const lang = lastFence.lang.toLowerCase();
-    if (lang !== "tool") {
-      const body = lastFence.body;
-      if (body.startsWith("{") && body.endsWith("}")) {
-        const result = tryRecognizeBareArgs(body);
-        if (result) return result;
-      }
-    }
-  }
-
-  return undefined;
+  if (!lastFence || text.slice(lastFence.end).trim() || lastFence.lang.toLowerCase() === "tool") return undefined;
+  return tryRecognizeBareArgs(lastFence.body);
 }

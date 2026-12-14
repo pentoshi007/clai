@@ -26,8 +26,10 @@ export type SingleToolResult = {
 
 export interface BoundCall {
   index: number;
+  readonly callNumber: number;
   id: string;
   call: ToolCall;
   native: NativeToolCall;
   wireId?: string | undefined;
+  readonly prerequisites?: readonly number[] | "invalid" | undefined;
 }

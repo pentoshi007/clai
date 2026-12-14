@@ -117,7 +117,7 @@ describe("Free rate-limit recovery through the agent and HTTP router", () => {
       const result = await turn.result;
       expect(result).toMatchObject({ outcome: { answer: ANSWER_TEXT } });
       expect(requests).toHaveLength(4);
-      expect(JSON.stringify(requests[3]!.body)).toContain("TURN END CHECK: There are signs of unfinished work");
+      expect(JSON.stringify(requests[3]!.body)).toContain("TURN END CHECK: Your last reply");
       expect(requests.slice(0, 3).map((request) => request.body)).toEqual([
         requests[0]!.body,
         requests[0]!.body,

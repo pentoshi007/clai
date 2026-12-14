@@ -1,6 +1,5 @@
 import { routeCompletionBudget } from "./output-budget.js";
-import { PARALLEL_SAFE_TOOLS } from "../../../tools/registry.js";
-import { isReadOnlyShellCall } from "../../../tools/read-only-shell.js";
+import { canShareBatch } from "./call-scheduling.js";
 import type { BoundCall } from "../contracts.js";
 import type { EmptyResponseState } from "./empty-response.js";
 import type { OutputBudgetState } from "./output-budget.js";
@@ -696,19 +695,10 @@ export const runTurnRounds = async (
 
       const isParallelSafe = (c: ToolCall): boolean => {
         if (deps.mcpRuntime?.isParallelSafe(c.name)) return true;
-        if (c.name === "subagent.start") return true;
-        if (isReadOnlyShellCall(c)) return true;
-        if (
-          c.name === "shell.jobs" ||
-          c.name === "shell.tail"
-        ) {
-          return true;
-        }
-        if (!PARALLEL_SAFE_TOOLS.has(c.name)) return false;
+        if (c.name === "subagent.start" || c.name === "shell.jobs" || c.name === "shell.tail") return true;
+        if (!canShareBatch(c, callToBound.get(c))) return false;
         try {
-          return (
-            classifyToolCall(c, { scope: scopeForBatch }).level === "safe"
-          );
+          return classifyToolCall(c, { scope: scopeForBatch }).level === "safe";
         } catch {
           return false;
         }
@@ -755,10 +745,14 @@ export const runTurnRounds = async (
           deps.loop.codingSession = codingSessionFromContext({ buildLike: deps.buildLike, planKind });
         },
       });
-      const recordResult = (
-        boundCall: BoundCall,
-        res: RecordedToolResult,
-      ): void => record(boundCall.id, res);
+      const recordResult = (boundCall: BoundCall, res: RecordedToolResult, uiId: string): void => {
+        if (res.skipped) {
+          if (!deps.alreadyPrintedIds.has(uiId)) deps.writeToolCall(uiId, boundCall.call);
+          deps.writeToolBlocked(uiId, boundCall.call.name, res.contextOutput);
+          deps.emitToolResult(uiId, res.result, res.contextOutput);
+        }
+        record(boundCall.id, res);
+      };
 
       const replayExecutedOccurrence = (
         bc: BoundCall,
@@ -785,6 +779,7 @@ export const runTurnRounds = async (
       await executeToolGroups(
         {
           round,
+          isCancelled: () => deps.options.signal?.aborted === true,
           boundFor: (groupCall) => callToBound.get(groupCall),
           eventIdFor: (bound) => {
             if (!callIds[bound.index]) {

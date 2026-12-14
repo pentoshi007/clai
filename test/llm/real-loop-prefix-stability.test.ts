@@ -218,7 +218,7 @@ const greetingReplies: Record<string, Step> = {
   "answer in turn.end": { tool: "turn.end", args: { reason: "answered", answer: greeting } },
 };
 
-it.each(Object.entries(greetingReplies))("settles the River greeting in one Chat Completions request: %s", async (label, step) => {
+it.each(Object.entries(greetingReplies))("checks only undeclared River greetings: %s", async (label, step) => {
   const bodies: Record<string, unknown>[] = [];
   const displayed: string[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -235,8 +235,14 @@ it.each(Object.entries(greetingReplies))("settles the River greeting in one Chat
   });
   expect(result.answer).toBe(greeting);
   expect(displayed).toEqual([greeting]);
-  expect(bodies).toHaveLength(1);
+  expect(bodies).toHaveLength("text" in step ? 2 : 1);
   expect(JSON.stringify(bodies[0]!.tools)).toContain(wireToolName(bodies[0]!, "turn.end"));
+  if ("text" in step) {
+    const first = promptItems(bodies[0]!);
+    expect(promptItems(bodies[1]!).slice(0, first.length)).toEqual(first);
+    expect(bodies[1]!.tools).toEqual(bodies[0]!.tools);
+    expect(promptItems(bodies[1]!).at(-1)).toContain("TURN END CHECK:");
+  }
 });
 
 describe.each(ROUTES)("%s keeps its wire prefix across rounds and turns", (provider, model) => {

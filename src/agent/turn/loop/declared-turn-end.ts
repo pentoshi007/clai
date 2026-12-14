@@ -1,12 +1,27 @@
-import type { ToolCall } from "../../../types.js";
-import { TURN_END_TOOL_NAME } from "../../../tools/turn-end.js";
+import type { CompletionResult, ToolCall } from "../../../types.js";
+import { parseToolCall } from "../../parser/parse-entry.js";
+import { isTurnEndReason, TURN_END_TOOL_NAME } from "../../../tools/turn-end.js";
 import {
   declaredFinalAnswer,
+  isTurnEndDeclared,
   type TurnCompletionState,
 } from "../turn-completion.js";
 
 export const isTurnEndCall = (call: Pick<ToolCall, "name">): boolean =>
   call.name === TURN_END_TOOL_NAME;
+
+export function withoutRepeatedHandoff(
+  result: CompletionResult, state: TurnCompletionState, step: number,
+): CompletionResult {
+  if (state.checkedAtStep !== step || !state.checkedReply) return result;
+  const text = result.text.trim();
+  if (!text.startsWith(state.checkedReply)) return result;
+  const rest = text.slice(state.checkedReply.length).trim();
+  const calls = result.toolCalls;
+  if (calls?.length) return !rest && calls.every(isTurnEndCall) ? { ...result, text: "" } : result;
+  if (!rest.startsWith("```tool")) return result;
+  return parseToolCall(rest)?.name === TURN_END_TOOL_NAME ? { ...result, text: rest } : result;
+}
 
 export type DeclaredTurnEndDecision =
   | { readonly kind: "continue" }
@@ -14,7 +29,7 @@ export type DeclaredTurnEndDecision =
   | {
       readonly kind: "finish";
       readonly answer: string;
-      readonly reason: string | undefined;
+      readonly reason: TurnCompletionState["declaredReason"];
     };
 
 export interface DeclaredTurnEndInput {
@@ -44,15 +59,11 @@ export const resolveDeclaredTurnEnd = (
   if (!input.declared || input.outcomesNeedReview || input.unreadResponders) {
     return { kind: "continue" };
   }
+  const messageRequested = isTurnEndDeclared(state, input.stepsBeforeRound);
   state.declaredAtStep = input.productiveSteps;
-  const answer = declaredFinalAnswer(
-    state,
-    input.visibleText,
-    input.stepsBeforeRound,
-  );
-  if (!answer && !state.finalMessageRequested) {
-    state.finalMessageRequested = true;
-    return { kind: "request-final-message" };
-  }
-  return { kind: "finish", answer, reason: declarationText(input.calls, "reason") || undefined };
+  const reason = declarationText(input.calls, "reason");
+  state.declaredReason = isTurnEndReason(reason) ? reason : undefined;
+  const answer = declaredFinalAnswer(state, input.visibleText, input.stepsBeforeRound);
+  if (!answer && !messageRequested) return { kind: "request-final-message" };
+  return { kind: "finish", answer, reason: state.declaredReason };
 };

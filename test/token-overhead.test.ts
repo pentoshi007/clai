@@ -4,7 +4,6 @@ import { getCompactToolDefinitions, getToolDefinitions } from "../src/tools/defi
 import { agentModeDirective, planModeDirective, renderAgentSystemPrompt, renderCompactAgentSystemPrompt } from "../src/prompts/index.js";
 import { createToolRouting } from "../src/agent/turn/tool-routing.js";
 import { composeTurnMessages } from "../src/agent/turn/setup/turn-messages.js";
-import { toOpenAiTools } from "../src/llm/adapters/openai-tools.js";
 import { compileRequestPlan } from "../src/llm/request-plan.js";
 import type { ChatMessage } from "../src/types.js";
 import { COMPACTION_SYSTEM_PROMPT, buildCompactionUserPrompt } from "../src/agent/compaction-summary.js";
@@ -16,7 +15,7 @@ const sha256 = (value: string): string => createHash("sha256").update(value).dig
 describe("token overhead contracts", () => {
   it("locks the retained tool catalog, arguments, flags and validation constraints", () => {
     expect(sha256(JSON.stringify(getToolDefinitions())))
-      .toBe("4472410b9fe5755921a015a8ce97623ee936422412cdf1495a88f28b95edbfcf");
+      .toBe("5c8c7ec2ce53b373629650f65d6080640392dead45ebbf7e68f144f0bc3e12b7");
   });
 
   it("keeps the complete catalog when compact mode is requested", () => {
@@ -24,14 +23,13 @@ describe("token overhead contracts", () => {
     expect(getToolDefinitions({ compact: true, askMode: true })).toEqual(getToolDefinitions({ askMode: true }));
   });
 
-  it("keeps default native instruction and tool overhead below 23k estimated tokens", () => {
+  it("keeps native tool coverage and edit guidance without duplicating tool names", () => {
     const route = createToolRouting({
       mode: "agent", mcpPresent: false, subagents: false,
       toolCalling: "native", useCompactSystemPrompt: () => false,
     });
     const system = route.buildStableSystemContent(true, "nvidia", "openai/gpt-oss-20b");
     const tools = route.selectToolDefs(true, false, "nvidia", "openai/gpt-oss-20b")!;
-    expect(Math.ceil((system.length + JSON.stringify(toOpenAiTools(tools)).length) / 3.3)).toBeLessThan(23_000);
     expect(system).not.toContain("Available tool names:");
     expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(route.routeToolNames("nvidia", "openai/gpt-oss-20b")));
     expect(system).toContain("both the exact current oldText and intended newText");

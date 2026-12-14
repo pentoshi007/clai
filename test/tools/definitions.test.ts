@@ -107,6 +107,15 @@ describe("tool definitions", () => {
     expect(add.parameters.properties).toHaveProperty("acceptanceCriteria");
   });
 
+  it.each(["task.add", "plan.update"])("exposes optional one-based positions for %s batches and entries", name => {
+    const { properties } = TOOL_DEFINITIONS.find(tool => tool.name === name)!.parameters;
+    const position = expect.objectContaining({ type: "integer", minimum: 1 });
+    expect(properties.position).toEqual(position);
+    expect(properties.tasks).toMatchObject({
+      items: { oneOf: [{ type: "string" }, { properties: { position }, required: ["title"] }] },
+    });
+  });
+
   it("web.fetch responseMode enum matches runtime RESPONSE_MODES", () => {
     const fetch = TOOL_DEFINITIONS.find((d) => d.name === "web.fetch")!;
     const mode = fetch.parameters.properties.responseMode as {

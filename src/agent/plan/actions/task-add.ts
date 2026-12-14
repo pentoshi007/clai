@@ -8,7 +8,11 @@ import { renderPlanForTerminal, type PlanToolResult } from "../handle-plan-tool.
 import { normalizeTaskSteps, normalizeTaskTitle, resolvePlanTaskId, slugifyTaskId } from "../normalization.js";
 
 type TaskArgs = ToolCall["args"];
-type PlanEdit = { tasks: TaskArgs[]; goal?: string | undefined; detail?: string | undefined };
+type PlanEdit = {
+  tasks: { args: TaskArgs; position: number | undefined }[];
+  goal?: string | undefined;
+  detail?: string | undefined;
+};
 
 function stringArray(value: unknown): string[] | undefined {
   if (value === undefined) return [];
@@ -109,40 +113,72 @@ function readPlanMetadata({ goal: rawGoal, detail }: TaskArgs): Omit<PlanEdit, "
   return { goal, detail: detail?.trim() };
 }
 
-function readPlanEdit({ name, args }: ToolCall): PlanEdit | string {
-  if (name === "task.add") {
-    if (!("tasks" in args)) return { tasks: [args] };
-    if (Object.keys(args).length !== 1) return "use either tasks or the single-task fields, not both.";
+function validPosition(value: unknown): value is number | undefined {
+  return value === undefined || (typeof value === "number" && Number.isInteger(value) && value >= 1);
+}
+
+function positionTasks(entries: TaskArgs[], start: unknown): PlanEdit["tasks"] | string {
+  const invalid = "position must be a positive integer (one-based).";
+  if (!validPosition(start)) return invalid;
+  if (start !== undefined && !entries.length) return "position requires new tasks.";
+  const tasks: PlanEdit["tasks"] = [];
+  for (const [index, args] of entries.entries()) {
+    if (!validPosition(args.position)) return `task ${index + 1}: ${invalid}`;
+    if (start !== undefined && args.position !== undefined) return "use position on the batch or its entries, not both.";
+    tasks.push({ args, position: start === undefined ? args.position : start + index });
   }
-  const metadata = readPlanMetadata(args);
+  return tasks;
+}
+
+function readNewTasks({ name, args }: ToolCall): PlanEdit["tasks"] | string {
+  if (name === "task.add") {
+    if (!("tasks" in args)) return positionTasks([args], undefined);
+    if (Object.keys(args).some(key => key !== "tasks" && key !== "position")) {
+      return "use either tasks or the single-task fields, not both.";
+    }
+  }
+  const entries = args.tasks === undefined ? [] : readTaskBatch(args.tasks);
+  return typeof entries === "string" ? entries : positionTasks(entries, args.position);
+}
+
+function readPlanEdit(call: ToolCall): PlanEdit | string {
+  const tasks = readNewTasks(call);
+  if (typeof tasks === "string") return tasks;
+  if (call.name === "task.add") return { tasks };
+  const metadata = readPlanMetadata(call.args);
   if (typeof metadata === "string") return metadata;
-  const { tasks: rawTasks } = args;
-  if ([metadata.goal, metadata.detail, rawTasks].every(value => value === undefined)) return "provide a goal, detail or tasks.";
-  const tasks = rawTasks === undefined ? [] : readTaskBatch(rawTasks);
-  return typeof tasks === "string" ? tasks : { ...metadata, tasks };
+  if (!tasks.length && metadata.goal === undefined && metadata.detail === undefined) return "provide a goal, detail or tasks.";
+  return { ...metadata, tasks };
 }
 
 type AppliedEdit = { added: PlanTask[]; reports: Set<string> };
 
-function applyPlanEdit(draft: SessionPlan, edit: PlanEdit, approved: boolean): AppliedEdit | string {
+function addTasks(draft: SessionPlan, tasks: PlanEdit["tasks"]): AppliedEdit | string {
   const added: PlanTask[] = [];
   const reports = new Set<string>();
-  for (const args of edit.tasks) {
+  for (const { args, position } of tasks) {
     const input = resolveTaskAddInput(draft, args);
     if (typeof input === "string") return `task ${added.length + 1}: ${input}`;
-    const task = appendPlanTask(draft, input);
+    const task = appendPlanTask(draft, input, position);
     added.push(task);
+    if (position !== undefined) continue;
     const report = deferUnfinishedReport(draft, task);
     if (report) reports.add(report);
   }
+  return { added, reports };
+}
+
+function applyPlanEdit(draft: SessionPlan, edit: PlanEdit, approved: boolean): AppliedEdit | string {
+  const applied = addTasks(draft, edit.tasks);
+  if (typeof applied === "string") return applied;
   if (edit.goal !== undefined) {
     draft.goal = edit.goal;
     if (draft.meta?.inferredGoal) delete draft.meta.inferredGoal;
   }
   draft.detail = edit.detail ?? draft.detail;
-  if (added.length && approved && draft.status === "approved") draft.status = "in_progress";
+  if (applied.added.length && approved && draft.status === "approved") draft.status = "in_progress";
   const validation = validateSessionPlan(draft);
-  return validation.ok ? { added, reports } : validation.reason;
+  return validation.ok ? applied : validation.reason;
 }
 
 function planEditFailure(name: string, reason: string): PlanToolResult {
@@ -154,7 +190,12 @@ function describePlanEdit(edit: PlanEdit, applied: AppliedEdit, plan: SessionPla
   if (edit.goal !== undefined) notes.push(`Plan title: "${plan.goal}".`);
   if (edit.detail !== undefined) notes.push("Plan detail updated.");
   if (applied.added.length) {
-    notes.push(`Added ${applied.added.map(task => `[${task.id}] "${task.title}"`).join(", ")} without rewriting existing tasks.`);
+    const positions = new Map(plan.tasks.map((task, index) => [task.id, index + 1]));
+    const added = applied.added.map((task, index) => {
+      const location = edit.tasks[index]!.position === undefined ? "" : ` at position ${positions.get(task.id)}`;
+      return `[${task.id}] "${task.title}"${location}`;
+    });
+    notes.push(`Added ${added.join(", ")} without rewriting existing tasks.`);
   }
   if (applied.reports.size) notes.push(`Report task(s) ${[...applied.reports].join(", ")} deferred behind new work.`);
   notes.push(plan.status === "draft"

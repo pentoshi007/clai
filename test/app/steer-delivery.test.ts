@@ -11,7 +11,7 @@ import { loadQueuedPrompts } from "../../src/store/session-queue.js";
 import { applyAppEvent } from "../../src/ui-core/state/transcript/apply-app-event.js";
 import { EMPTY_TRANSCRIPT_STATE, transcriptItems } from "../../src/ui-core/state/transcript-types.js";
 import { installTransport, type FakeTransport } from "../conformance/fake-transport.js";
-import { buildWireResponse, jsonResponse } from "../conformance/wire-fixtures.js";
+import { ANSWER_TEXT, buildWireResponse, jsonResponse, textStreamResponse } from "../conformance/wire-fixtures.js";
 
 const MODEL = "fixture-model";
 const PROMPT = "summarize the change";
@@ -94,8 +94,11 @@ describe("mid-turn steering through the session queue", () => {
         steered = true;
         value.enqueue(STEER, { delivery: "steer", displayPrompt: STEER });
         durableDuringTurn = pending(id);
+        return buildWireResponse("ollama_chat", "stream", "answer", MODEL);
       }
-      return buildWireResponse("ollama_chat", "stream", "answer", MODEL);
+      const end = { function: { name: "turn_end", arguments: { reason: "answered" } } };
+      const message = { role: "assistant", content: ANSWER_TEXT, tool_calls: [end] };
+      return textStreamResponse([JSON.stringify({ model: MODEL, message, done: true }) + "\n"]);
     }, (messages) => { persisted = messages; });
 
     const gaps: string[] = [];

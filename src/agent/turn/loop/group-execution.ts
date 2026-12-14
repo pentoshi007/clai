@@ -5,71 +5,75 @@ import type { RecordedToolResult } from "./round-recorder.js";
 
 export interface GroupExecutionPorts {
   readonly round: RoundState;
+  readonly isCancelled: () => boolean;
   readonly boundFor: (call: ToolCall) => BoundCall | undefined;
   readonly eventIdFor: (bound: BoundCall) => string;
-  readonly replay: (
-    bound: BoundCall,
-    uiId: string,
-  ) => RecordedToolResult | undefined;
+  readonly replay: (bound: BoundCall, uiId: string) => RecordedToolResult | undefined;
   readonly execute: (call: ToolCall, uiId: string) => Promise<SingleToolResult>;
-  readonly record: (bound: BoundCall, res: RecordedToolResult) => void;
+  readonly record: (bound: BoundCall, res: RecordedToolResult, uiId: string) => void;
   readonly remember: (bound: BoundCall, res: RecordedToolResult) => void;
 }
 
-const runOne = async (
-  ports: GroupExecutionPorts,
-  call: ToolCall,
-): Promise<RecordedToolResult | undefined> => {
-  const bound = ports.boundFor(call);
-  if (!bound) return;
-  const uiId = ports.eventIdFor(bound);
-  const replayed = ports.replay(bound, uiId);
-  if (replayed) {
-    ports.record(bound, replayed);
-    return replayed;
-  }
-  const res = await ports.execute(call, uiId);
-  ports.record(bound, res);
-  ports.remember(bound, res);
-  return res;
-};
+type Prerequisites = Map<number, Promise<boolean>>;
 
-const runConcurrent = async (
-  ports: GroupExecutionPorts,
-  group: readonly ToolCall[],
-): Promise<void> => {
-  const bounds: BoundCall[] = [];
-  const uiIds: string[] = [];
+function skipped(call: ToolCall, reason: string): RecordedToolResult {
+  const output = `Skipped ${call.name}: ${reason} Nothing ran for this call.`;
+  return { call, skipped: true, ok: false, result: { ok: false, output, exitCode: 1 }, contextOutput: output };
+}
+
+function prerequisiteSucceeded(receipt: RecordedToolResult): boolean {
+  const { result, call } = receipt;
+  if (!receipt.ok || receipt.aborted || receipt.blockOrCancel || result.partial || result.runFailure) return false;
+  if (result.backgroundJob) return result.backgroundJob.status === "exited" && result.backgroundJob.exitCode === 0;
+  if (call.name === "shell.exec") return !result.exitCode;
+  return call.name !== "subagent.start" && call.name !== "terminal.start";
+}
+
+async function scheduleCall(
+  ports: GroupExecutionPorts, success: Prerequisites, bound: BoundCall, uiId: string,
+): Promise<RecordedToolResult> {
+  const { call, prerequisites } = bound;
+  if (prerequisites === "invalid") return skipped(call, "after must list unambiguous earlier 1-based call numbers in this response.");
+  if (prerequisites?.length) {
+    const ready = await Promise.all(prerequisites.map(number => success.get(number)));
+    const failed = prerequisites.filter((_, i) => !ready[i]);
+    if (failed.length) return skipped(call, `Prerequisite ${failed.join(", ")} did not finish successfully.`);
+  }
+  if (ports.isCancelled()) ports.round.aborted = true;
+  if (ports.round.aborted) return skipped(call, "Turn aborted.");
+  const receipt = ports.replay(bound, uiId) ?? await ports.execute(call, uiId);
+  if (receipt.aborted) ports.round.aborted = true;
+  return receipt;
+}
+
+async function runGroup(ports: GroupExecutionPorts, group: readonly ToolCall[], success: Prerequisites): Promise<boolean> {
+  const pending = [];
   for (const call of group) {
     const bound = ports.boundFor(call);
     if (!bound) continue;
-    bounds.push(bound);
-    uiIds.push(ports.eventIdFor(bound));
+    const uiId = ports.eventIdFor(bound);
+    const result = scheduleCall(ports, success, bound, uiId);
+    success.set(bound.callNumber, result.then(prerequisiteSucceeded, () => false));
+    pending.push({ bound, uiId, result });
   }
-  const results = await Promise.all(
-    bounds.map((bound, index) => {
-      const replayed = ports.replay(bound, uiIds[index]!);
-      return replayed ?? ports.execute(bound.call, uiIds[index]!);
-    }),
-  );
-  for (let index = 0; index < results.length; index += 1) {
-    ports.record(bounds[index]!, results[index]!);
-    ports.remember(bounds[index]!, results[index]!);
+  const settled = await Promise.allSettled(pending.map(item => item.result));
+  for (const [index, entry] of settled.entries()) {
+    if (entry.status === "rejected") continue;
+    const { bound, uiId } = pending[index]!;
+    const receipt = entry.value;
+    ports.record(bound, receipt, uiId);
+    if (!receipt.skipped && !receipt.suppressedRepeat) ports.remember(bound, receipt);
+    if (bound.call.name === "plan.create" && !receipt.ok) return false;
   }
-};
+  const failure = settled.find(entry => entry.status === "rejected");
+  if (failure) throw failure.reason;
+  return true;
+}
 
-export const executeToolGroups = async (
-  ports: GroupExecutionPorts,
-  groups: readonly (readonly ToolCall[])[],
-): Promise<void> => {
+export async function executeToolGroups(ports: GroupExecutionPorts, groups: readonly (readonly ToolCall[])[]): Promise<void> {
+  const success: Prerequisites = new Map();
   for (const group of groups) {
     if (ports.round.aborted || ports.round.awaitingPlanApproval) break;
-    if (group.length === 1) {
-      const call = group[0]!;
-      const result = await runOne(ports, call);
-      if (call.name === "plan.create" && !result?.ok) break;
-    } else {
-      await runConcurrent(ports, group);
-    }
+    if (!await runGroup(ports, group, success)) break;
   }
-};
+}

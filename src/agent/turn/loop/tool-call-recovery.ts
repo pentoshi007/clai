@@ -9,6 +9,7 @@ import { stripThinking } from "../../../ui/thinking.js";
 import { toolNudge } from "../../../prompts/index.js";
 import { DSML_ANY_RE } from "../../parser/dsml.js";
 import { hasSqmlCall } from "../../parser/sqml.js";
+import { detachedArgumentStart } from "../../parser/detached-arguments.js";
 import { stripToolCallSurfaces } from "../../../ui-core/rendering/strip-tool-surfaces.js";
 
 const SENTINEL_TOOL_CALL =
@@ -36,7 +37,6 @@ export interface ToolCallRecoveryState {
 export interface ToolCallRecoveryPorts {
   readonly messages: ChatMessage[];
   readonly toolsAttached: boolean;
-  readonly planModeWithoutPlan: boolean;
   readonly notify: (level: "info" | "warn", message: string) => void;
   readonly commitAssistantRetry: (text: string) => void;
   readonly recoveryUserMessage: (content: string) => ChatMessage;
@@ -45,27 +45,20 @@ export interface ToolCallRecoveryPorts {
   ) => Promise<SalvagedWriteOutcome>;
 }
 
-export type ToolCallRecoveryDecision = "retry" | "proceed";
+export type ToolCallRecoveryDecision = "retry" | "proceed" | "exhausted";
 
-const bareArgsNudge = (ports: ToolCallRecoveryPorts): string => {
-  if (ports.planModeWithoutPlan) {
-    return ports.toolsAttached
-      ? "Your previous message was a bare JSON args object with no tool name, so NOTHING ran. " +
-          "In plan mode: call plan.create (or research tools) via the platform tool interface."
-      : "Your previous message was a bare JSON args object with no tool name and no ```tool fence, so NOTHING ran. " +
-          "In plan mode, call plan.create with a proper ```tool block when ready, e.g.:\n" +
-          '```tool\n{"name":"plan.create","args":{"goal":"…","detail":"…","tasks":["…"],"kind":"coding"}}\n```';
-  }
-  return ports.toolsAttached
-    ? "Your previous message was a bare JSON args object with no tool name, so NOTHING ran. " +
-        toolNudge(true) +
-        " Include the tool name and full args via the platform tool interface — do not use markdown fences."
-    : "Your previous message was a bare JSON args object with no tool name and no ```tool fence, so NOTHING ran. " +
-        "Reply with ONLY a fenced ```tool block of the form " +
-        '`{"name": "<tool>", "args": { ... }}`. For example, to read a PDF:\n' +
-        '```tool\n{"name":"pdf.read","args":{"path":"/abs/file.pdf"}}\n```\n' +
-        "Choose the correct tool name for the task and include those args.";
-};
+function sentinelSource(visible: string, thinking?: string): string | undefined {
+  if (hasSentinelMarkup(visible)) return visible;
+  if (thinking && hasSentinelMarkup(thinking) && !stripToolCallSurfaces(visible).trim()) return thinking;
+  return undefined;
+}
+
+function bareArgsNudge(ports: ToolCallRecoveryPorts): string {
+  const protocol = ports.toolsAttached ? "the platform tool interface" : "a fenced ```tool block with name and args";
+  return "The last reply contained arguments without a complete named call. NOTHING ran. " +
+    `If a tool was intended, reissue one complete named call via ${protocol}. ` +
+    "Otherwise give the intended reply with turn.end in the same response. Do not repeat prose already shown.";
+}
 
 const sentinelNudge = (ports: ToolCallRecoveryPorts, dsml: boolean): string =>
   ports.toolsAttached
@@ -161,13 +154,8 @@ const recoverBareArgs = (
   visible: string,
 ): ToolCallRecoveryDecision => {
   state.bareToolJsonRetries += 1;
-  if (state.bareToolJsonRetries > 3) return "proceed";
-  ports.notify(
-    "warn",
-    ports.toolsAttached
-      ? "tool call missing its name — asking the model to call a tool properly"
-      : "tool call missing its name/fence — asking the model to re-emit a proper ```tool block",
-  );
+  if (state.bareToolJsonRetries > 3) return "exhausted";
+  ports.notify("warn", "incomplete tool arguments — asking the model to clarify or reissue the call");
   ports.commitAssistantRetry(visible);
   ports.messages.push(ports.recoveryUserMessage(bareArgsNudge(ports)));
   return "retry";
@@ -263,24 +251,13 @@ export const recoverMissingToolCall = async (
     readonly bareArgsOnly: boolean;
   },
 ): Promise<ToolCallRecoveryDecision> => {
-  if (input.bareArgsOnly) {
-    if (recoverBareArgs(ports, state, input.visible) === "retry") return "retry";
-  }
-  const thinkingOnlyCall =
-    !stripToolCallSurfaces(input.visible).trim() && Boolean(input.thinking && hasSentinelMarkup(input.thinking));
-  if (hasSentinelMarkup(input.visible) || thinkingOnlyCall) {
-    const dsml = DSML_ANY_RE.test(input.visible) || (thinkingOnlyCall && DSML_ANY_RE.test(input.thinking ?? ""));
-    return recoverSentinel(ports, state, input.visible, dsml);
-  }
-  if (looksLikeTruncatedToolCall(input.visible)) {
-    const decision = await recoverTruncated(ports, state, input.visible);
-    if (decision === "retry") return "retry";
-  }
-  const hasFencedCallShape =
-    countToolFences(input.visible) > 0 && FENCED_CALL_SHAPE.test(input.visible);
-  if (hasFencedCallShape) {
-    const decision = await recoverMalformedFence(ports, state, input.visible);
-    if (decision === "retry") return "retry";
-  }
+  const { visible, thinking } = input;
+  const fragment = detachedArgumentStart(visible);
+  if (fragment !== undefined) return recoverBareArgs(ports, state, visible.slice(0, fragment).trimEnd());
+  if (input.bareArgsOnly && visible.startsWith("{")) return recoverBareArgs(ports, state, visible);
+  const sentinel = sentinelSource(visible, thinking);
+  if (sentinel) return recoverSentinel(ports, state, visible, DSML_ANY_RE.test(sentinel));
+  if (looksLikeTruncatedToolCall(visible)) return recoverTruncated(ports, state, visible);
+  if (countToolFences(visible) && FENCED_CALL_SHAPE.test(visible)) return recoverMalformedFence(ports, state, visible);
   return "proceed";
 };

@@ -1,6 +1,7 @@
 
 import { DSML_COMPLETE_CONTAINER_SRC } from "../../agent/parser/dsml.js";
 import { readTurnEndMarkup } from "../../agent/parser/assistant-markup.js";
+import { detachedArgumentStart } from "../../agent/parser/detached-arguments.js";
 import { scanSqml, type SqmlState } from "../../agent/parser/sqml.js";
 import { stripToolCallSurfaces } from "./strip-tool-surfaces.js";
 
@@ -21,7 +22,7 @@ export const EMPTY_STRIP_STREAM: StripStream = {
 
 const TAIL_FLUSH_CHARS = 4_096;
 
-const DIRTY = /[`<]|\[(?:tool[ _]?call|toolcall|tool)\b|\bto\s*=\s*["']?(?:functions\.)?[\w.]*?\s+code\s*:|tool_call\s*\(|invoke_tool\s*\(|[ \t]\n|\n\n\n/i;
+const DIRTY = /[`<{]|\[(?:tool[ _]?call|toolcall|tool)\b|\bto\s*=\s*["']?(?:functions\.)?[\w.]*?\s+code\s*:|tool_call\s*\(|invoke_tool\s*\(|[ \t]\n|\n\n\n/i;
 
 const OVERLAP = 2;
 
@@ -114,40 +115,36 @@ export function pushStripChunk(
   return { stream: { ...pushed.stream, sqml: state }, text: pushed.text };
 }
 
+function pushFilteredChunk(stableText: string, rawTail: string): { stream: StripStream; text: string } {
+  const fragment = detachedArgumentStart(rawTail, true);
+  const tail = rawTail.slice(0, fragment);
+  const end = readTurnEndMarkup(tail);
+  if (!end && fragment === undefined) {
+    const settled = settleCompletedSurfaces(stableText, rawTail);
+    if (settled) return pushSettled(settled);
+  }
+  let visible = tail;
+  if (end) visible = end.prose || (stableText ? "" : end.answer);
+  const text = stableText + stripToolCallSurfaces(visible);
+  return { stream: { stableText, rawTail, text, clean: false }, text: visibleText(text) };
+}
+
 function pushVisibleChunk(
   stream: StripStream,
   chunk: string,
 ): { stream: StripStream; text: string } {
-  const rawTail = stream.rawTail + chunk;
-  const window = stream.clean
-    ? stream.rawTail.slice(Math.max(0, stream.rawTail.length - OVERLAP)) + chunk
-    : rawTail;
-  const clean = stream.clean && !DIRTY.test(window);
-
-  if (!clean) {
-    const end = readTurnEndMarkup(rawTail);
-    if (end) {
-      const visible = end.prose || (stream.stableText ? "" : end.answer);
-      const text = stream.stableText + stripToolCallSurfaces(visible);
-      return { stream: { stableText: stream.stableText, rawTail, text, clean }, text: visibleText(text) };
-    }
-    const settled = settleCompletedSurfaces(stream.stableText, rawTail);
-    if (settled) return pushSettled(settled);
-  }
-
+  let rawTail = stream.rawTail + chunk;
   let stableText = stream.stableText;
-  let tail = rawTail;
-  if (clean && tail.length > TAIL_FLUSH_CHARS) {
-    const cut = flushBoundary(tail, tail.length - 1);
+  if (!stream.clean || DIRTY.test(stream.rawTail.slice(-OVERLAP) + chunk)) {
+    return pushFilteredChunk(stableText, rawTail);
+  }
+  if (rawTail.length > TAIL_FLUSH_CHARS) {
+    const cut = flushBoundary(rawTail, rawTail.length - 1);
     if (cut > 0) {
-      stableText += tail.slice(0, cut);
-      tail = tail.slice(cut);
+      stableText += rawTail.slice(0, cut);
+      rawTail = rawTail.slice(cut);
     }
   }
-
-  const text = clean ? stream.text + chunk : stableText + stripToolCallSurfaces(tail);
-  return {
-    stream: { stableText, rawTail: tail, text, clean },
-    text: visibleText(text),
-  };
+  const text = stream.text + chunk;
+  return { stream: { stableText, rawTail, text, clean: true }, text: visibleText(text) };
 }

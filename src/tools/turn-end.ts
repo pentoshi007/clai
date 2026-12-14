@@ -5,6 +5,7 @@ export const TURN_END_REASONS = [
   "answered",
   "needs_user_input",
   "blocked",
+  "paused",
   "stop_requested",
 ] as const;
 

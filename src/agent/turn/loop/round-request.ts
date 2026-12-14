@@ -11,6 +11,7 @@ import { rememberThinking } from "../../../ui/thinking.js";
 import { RequestOverLimitError } from "../../request-accounting.js";
 import { classifyStreamFailure, resetStreamRecoveryState } from "../../stream-recovery.js";
 import { assembleRequest } from "./request-assembly.js";
+import { withoutRepeatedHandoff } from "./declared-turn-end.js";
 import { recoverFromStreamFailure, type StreamFailurePorts, type StreamFailureState } from "./stream-failure.js";
 import { buildStreamRequest } from "./stream-request.js";
 import { withSteerRequest } from "./steer-staging.js";
@@ -83,7 +84,7 @@ async function dispatchRound(deps: TurnLoopDeps, input: RoundRequestInput, messa
       onSuccessfulRequest: streamSession.onSuccessfulRequest, retryRateLimits: false,
     });
     acknowledgeGenerationSubmission();
-    return result;
+    return withoutRepeatedHandoff(result, deps.counters.completion, deps.counters.productiveSteps);
   });
   return { kind: "completed", completion, toolsAttached };
 }

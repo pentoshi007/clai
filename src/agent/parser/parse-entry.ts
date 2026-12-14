@@ -132,98 +132,62 @@ export function looksLikeTruncatedToolCall(text: string): boolean {
   return false;
 }
 
-export function parseAllToolCalls(text: string): ToolCall[] {
-  text = toolInputText(text);
-  if (!text) return [];
-  const found: Array<{ index: number; call: ToolCall }> = [];
-  let m: RegExpExecArray | null;
+type CallCandidate = { index: number; call: ToolCall | undefined };
 
-  const fenceRe = /```tool\s*\n?([\s\S]*?)```/gi;
-  while ((m = fenceRe.exec(text)) !== null) {
-    const call = tryParseCall(m[1] ?? "");
-    if (call) found.push({ index: m.index, call });
+function findCallCandidates(text: string): CallCandidate[] {
+  const found: CallCandidate[] = [];
+  for (const match of text.matchAll(/```tool\s*\n?([\s\S]*?)```/gi)) {
+    found.push({ index: match.index, call: tryParseCall(match[1] ?? "") });
   }
-
-  const xmlRe = /<tool_call>([\s\S]*?)<\/tool_call>/gi;
-  while ((m = xmlRe.exec(text)) !== null) {
-    const call = parseXmlToolCall(m[0]);
-    if (call) found.push({ index: m.index, call });
+  for (const match of text.matchAll(/<tool_call>([\s\S]*?)<\/tool_call>/gi)) {
+    found.push({ index: match.index, call: parseXmlToolCall(match[0]) });
   }
-
-  for (const entry of parseAllIdTaggedToolCalls(text)) {
-    found.push(entry);
+  for (const parse of [parseAllIdTaggedToolCalls, parseAllDsmlToolCalls, parseAllOpenSepToolCalls, parseAllBracketedToolCalls, parseAllToCodeToolCalls]) {
+    for (const entry of parse(text)) found.push(entry);
   }
-
-  for (const entry of parseAllDsmlToolCalls(text)) {
-    found.push(entry);
-  }
-
-  for (const entry of parseAllOpenSepToolCalls(text)) {
-    found.push(entry);
-  }
-
-  for (const entry of parseAllBracketedToolCalls(text)) {
-    found.push(entry);
-  }
-
-  for (const entry of parseAllToCodeToolCalls(text)) {
-    found.push(entry);
-  }
-
-  const kimiRe = new RegExp(KIMI_TOOL_CALL_RE.source, "gi");
-  while ((m = kimiRe.exec(text)) !== null) {
-    const call = tryParseCall(
-      JSON.stringify({ name: m[1], args: tryJson(m[2] ?? "{}") ?? {} }),
-    );
-    if (call) found.push({ index: m.index, call });
-  }
-
-  const deepseekRe = new RegExp(DEEPSEEK_TOOL_CALL_RE.source, "gi");
-  while ((m = deepseekRe.exec(text)) !== null) {
-    const call = tryParseCall(
-      JSON.stringify({ name: m[1], args: tryJson(m[2] ?? "{}") ?? {} }),
-    );
-    if (call) found.push({ index: m.index, call });
-  }
-
-  const fnRe = /<function=[\w.]+?>[\s\S]*?<\/function>/gi;
-  while ((m = fnRe.exec(text)) !== null) {
-    const alreadyCaptured = found.some(
-      (f) => m!.index >= f.index && m!.index < f.index + 12,
-    );
-    const overlapsToolCall = /<tool_call>/i.test(
-      text.slice(Math.max(0, m.index - 24), m.index),
-    );
-    if (alreadyCaptured || overlapsToolCall) continue;
-    const call = parseXmlToolCall(m[0]);
-    if (call) found.push({ index: m.index, call });
-  }
-
-  found.sort((a, b) => a.index - b.index);
-  const deduped: Array<{ index: number; call: ToolCall }> = [];
-  for (const entry of found) {
-    const mutating = isMutatingToolName(entry.call.name);
-    if (
-      deduped.some(
-        (d) =>
-          sameToolCall(d.call, entry.call) &&
-          (mutating || Math.abs(d.index - entry.index) < 64),
-      )
-    ) {
-      continue;
+  for (const pattern of [KIMI_TOOL_CALL_RE, DEEPSEEK_TOOL_CALL_RE]) {
+    for (const match of text.matchAll(new RegExp(pattern.source, "gi"))) {
+      const args = tryJson(match[2] ?? "{}") ?? {};
+      const call = tryParseCall(JSON.stringify({ name: match[1], args }));
+      found.push({ index: match.index, call });
     }
-    deduped.push(entry);
   }
-  const MAX_PER_TOOL = 5;
-  const toolCounts = new Map<string, number>();
-  const capped: ToolCall[] = [];
-  for (const entry of deduped) {
-    const count = toolCounts.get(entry.call.name) ?? 0;
-    if (count >= MAX_PER_TOOL) continue;
-    toolCounts.set(entry.call.name, count + 1);
-    capped.push(entry.call);
+  addFunctionCalls(found, text);
+  return found.sort((a, b) => a.index - b.index);
+}
+
+function addFunctionCalls(found: CallCandidate[], text: string): void {
+  for (const match of text.matchAll(/<function=[\w.]+?>[\s\S]*?<\/function>/gi)) {
+    const { index } = match;
+    const alreadyCaptured = found.some(entry => index >= entry.index && index < entry.index + 12);
+    const overlapsToolCall = /<tool_call>/i.test(text.slice(Math.max(0, index - 24), index));
+    if (alreadyCaptured || overlapsToolCall) continue;
+    found.push({ index, call: parseXmlToolCall(match[0]) });
   }
-  return capped;
+}
+
+export function parseToolCallSlots(text: string): (ToolCall | undefined)[] {
+  const source = toolInputText(text);
+  if (!source) return [];
+  const maxPerTool = 5;
+  const accepted = new Map<string, { index: number; call: ToolCall }[]>();
+  return findCallCandidates(source).map(({ index, call }) => {
+    if (!call) return undefined;
+    const prior = accepted.get(call.name) ?? [];
+    if (prior.length >= maxPerTool) return undefined;
+    const mutating = isMutatingToolName(call.name);
+    const duplicate = prior.some(entry =>
+      (mutating || index - entry.index < 64) && sameToolCall(entry.call, call),
+    );
+    if (duplicate) return undefined;
+    prior.push({ index, call });
+    accepted.set(call.name, prior);
+    return call;
+  });
+}
+
+export function parseAllToolCalls(text: string): ToolCall[] {
+  return parseToolCallSlots(text).filter(call => call !== undefined);
 }
 
 const MUTATING_TOOL_NAMES = new Set([

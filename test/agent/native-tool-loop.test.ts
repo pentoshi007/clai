@@ -984,20 +984,21 @@ describe("native tool loop integration", () => {
     expect(answer).toBe("Alpha is the first letter.");
   });
 
-  it.each(["native", "text"] as const)("finishes an undeclared %s answer without a confirmation request", async (toolCalling) => {
+  it.each(["native", "text"] as const)("checks an undeclared %s answer just once if the model repeats it", async (toolCalling) => {
     const requests: CompletionRequest[] = [];
     const provider = "gemini";
     const model = "gemini-test";
     const original = "Gamma is the third letter.";
     streamMock.mockImplementation(async (request: CompletionRequest, onToken: (text: string) => void) => {
-      requests.push(request);
+      requests.push({ ...request, messages: [...request.messages] });
       onToken(original);
       return { text: original, provider, model, finishReason: "stop" };
     });
     const { runAgentLoop } = await import("../../src/agent/runner.js");
     expect(await runAgentLoop("what is gamma?", { provider, model, maxSteps: 3, toolCalling })).toBe(original);
-    expect(requests).toHaveLength(1);
+    expect(requests).toHaveLength(2);
     expect(turnEndCheckCount(requests[0]!)).toBe(0);
+    expect(turnEndCheckCount(requests[1]!)).toBe(1);
   });
 
   it("ends a text-protocol answer written after its turn.end block with exactly one request", async () => {
@@ -1129,11 +1130,12 @@ describe("native tool loop integration", () => {
     expect(answer).toBe("All done, for real.");
   });
 
-  it("finishes consecutive declared and plain answers without a confirmation round", async () => {
-    let turn = 0;
+  it("checks only the undeclared answer in consecutive turns", async () => {
+    const checks: number[] = [];
     streamMock.mockImplementation(
-      async (_request: CompletionRequest, onToken: (token: string) => void) => {
-        turn += 1;
+      async (request: CompletionRequest, onToken: (token: string) => void) => {
+        const turn = checks.push(turnEndCheckCount(request));
+        if (turn === 3) return { text: "", provider: "meta", model: "muse-spark-1.2", toolCalls: [turnEnd("confirm", "answered")] };
         const text = `reply ${turn}`;
         onToken(text);
         return {
@@ -1158,8 +1160,8 @@ describe("native tool loop integration", () => {
     expect(streamMock).toHaveBeenCalledTimes(1);
 
     const second = await runAgentLoop("second question", options);
-    expect(streamMock).toHaveBeenCalledTimes(2);
-    expect(turnEndCheckCount(streamMock.mock.calls[1]![0])).toBe(0);
+    expect(streamMock).toHaveBeenCalledTimes(3);
+    expect(checks).toEqual([0, 0, 1]);
     expect(second).toBe("reply 2");
   });
 

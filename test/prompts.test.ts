@@ -220,6 +220,7 @@ describe("prompt rendering", () => {
       expect(prompt).toContain("On each follow-up, keep one short goal covering all requests");
       expect(prompt).toMatch(/one plan\.update[^\n]*old and new scope/);
       expect(prompt).toMatch(/one task\.add[^\n]*(new tasks|tasks array)/);
+      expect(prompt).toMatch(/one-based position.*insert directly.*task\.move only for existing tasks/);
       expect(prompt).not.toContain("task.add once per genuinely new task");
     }
   });

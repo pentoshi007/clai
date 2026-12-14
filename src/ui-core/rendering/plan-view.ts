@@ -144,32 +144,31 @@ export function activeTaskId(plan: SessionPlan): string | undefined {
 }
 
 export function orderPlanTasksForDisplay(tasks: readonly PlanTask[]): PlanTask[] {
-  const knownIds = new Set(tasks.map((task) => task.id));
-  const children = new Map<string, PlanTask[]>();
+  const positions = new Map(tasks.map((task, index) => [task.id, index]));
+  const earlyResponders = new Map<string, PlanTask[]>();
   const roots: PlanTask[] = [];
 
-  for (const task of tasks) {
+  for (const [index, task] of tasks.entries()) {
     const parentId = task.parentTaskId;
-    if (!parentId || parentId === task.id || !knownIds.has(parentId)) {
+    if (!task.responderOwned || !parentId || (positions.get(parentId) ?? -1) <= index) {
       roots.push(task);
       continue;
     }
-    const siblings = children.get(parentId) ?? [];
+    const siblings = earlyResponders.get(parentId) ?? [];
     siblings.push(task);
-    children.set(parentId, siblings);
+    earlyResponders.set(parentId, siblings);
   }
 
+  if (!earlyResponders.size) return roots;
   const ordered: PlanTask[] = [];
-  const visited = new Set<string>();
   const append = (task: PlanTask): void => {
-    if (visited.has(task.id)) return;
-    visited.add(task.id);
     ordered.push(task);
-    for (const child of children.get(task.id) ?? []) append(child);
+    const children = earlyResponders.get(task.id);
+    if (!children) return;
+    earlyResponders.delete(task.id);
+    for (const child of children) append(child);
   };
-
   for (const root of roots) append(root);
-  for (const task of tasks) append(task);
   return ordered;
 }
 

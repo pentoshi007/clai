@@ -9,6 +9,7 @@ import {
   savePlan,
 } from "../src/store/plan.js";
 import type { ToolCall } from "../src/types.js";
+import { orderPlanTasksForDisplay } from "../src/ui-core/rendering/plan-view.js";
 
 const sessions: string[] = [];
 
@@ -42,6 +43,56 @@ async function invoke(
 
 afterEach(async () => {
   await Promise.all(sessions.splice(0).map((sessionId) => deletePlan(sessionId)));
+});
+
+describe("task.add placement", () => {
+  it("inserts fourth in one commit, shifting the remaining rows without renumbering them", async () => {
+    const sessionId = "add-fourth";
+    const { plan, policy } = await seed(sessionId, ["Prepare", "Review", "Implement", "Test", "Ship"]);
+    Object.assign(plan.tasks[2]!, { state: "in_progress", evidence: { successWorkCount: 1, lastOkTool: "fs.read" } });
+    Object.assign(plan.tasks[3]!, { responderOwned: true, jobId: "job-test", parentTaskId: "t3" });
+    await savePlan(plan);
+    const before = (await loadPlan(sessionId))!;
+    const result = await handlePlanTool({
+      name: "task.add", args: { title: "Check compatibility", position: 4, dependencies: ["t2"] },
+    }, policy, { loopGuard: new LoopGuard(), step: 1, autoApprove: true });
+    expect(result.ok, result.modelNote).toBe(true);
+    const after = (await loadPlan(sessionId))!;
+    expect(after.tasks.map(task => task.id)).toEqual(["t1", "t2", "t3", "t6", "t4", "t5"]);
+    expect(orderPlanTasksForDisplay(after.tasks)).toEqual(after.tasks);
+    expect(after.tasks.filter(task => task.id !== "t6")).toEqual(before.tasks);
+    expect(after.tasks[3]).toMatchObject({ title: "Check compatibility", state: "pending", dependencies: ["t2"] });
+    expect(after.tasks[3]).not.toHaveProperty("position");
+    expect(after.version).toBe(before.version! + 1);
+    expect(policy.planApproved.value).toBe(true);
+    expect(result.modelNote).toMatch(/\[t6\].*position 4/);
+    expect(result.display).toMatch(/4\..*Check compatibility/);
+  });
+
+  it.each([1, 4, 99])("honors position %i over automatic parent and report placement", async position => {
+    const sessionId = `add-position-${position}`;
+    await seed(sessionId, ["Review", "Implement", "Write the report to docs/summary.md"]);
+    const before = (await loadPlan(sessionId))!;
+    const result = await invoke(sessionId, {
+      name: "task.add", args: { title: "Check shortcuts", parentTaskId: "t1", position },
+    });
+    expect(result.ok, result.modelNote).toBe(true);
+    const after = (await loadPlan(sessionId))!;
+    const index = position === 1 ? 0 : 3;
+    expect(after.tasks[index]).toMatchObject({ id: "t4", parentTaskId: "t1" });
+    expect(orderPlanTasksForDisplay(after.tasks)).toEqual(after.tasks);
+    expect(after.tasks.filter(task => task.id !== "t4")).toEqual(before.tasks);
+    expect(result.modelNote).toContain(`position ${index + 1}`);
+  });
+
+  it.each([0, -1, 1.5, "2", null, true])("rejects invalid position %j without an append", async position => {
+    const sessionId = `add-invalid-${position}`;
+    await seed(sessionId, ["Review", "Implement"]);
+    const before = await loadPlan(sessionId);
+    const result = await invoke(sessionId, { name: "task.add", args: { title: "Check shortcuts", position } });
+    expect(result).toMatchObject({ ok: false, modelNote: expect.stringMatching(/position.*positive integer/i) });
+    expect(await loadPlan(sessionId)).toEqual(before);
+  });
 });
 
 describe("task.move handler", () => {

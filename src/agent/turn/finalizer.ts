@@ -32,6 +32,7 @@ export interface TurnFinalizerInput {
   readonly reason: string | undefined;
   readonly displayAnswer: string | undefined;
   readonly loopGuardStop: LoopGuardStopInfo | undefined;
+  readonly turnEndReason?: TurnOutcome["turnEndReason"];
 }
 
 export const finalizeTurn = (
@@ -48,6 +49,7 @@ export const finalizeTurn = (
       remainingCriteria: input.remainingCriteria,
       reason: input.reason,
       ...(input.loopGuardStop ? { loopGuardStop: input.loopGuardStop } : {}),
+      ...(input.turnEndReason ? { turnEndReason: input.turnEndReason } : {}),
     }),
   );
   const renderOptions = { diagnostics: ports.diagnostics() };
@@ -84,7 +86,7 @@ export const createTurnFinisher =
     remainingCriteria: readonly string[] = [],
     reason?: string,
     displayAnswer?: string,
-    loopGuardStop?: LoopGuardStopInfo,
+    stop?: LoopGuardStopInfo | TurnOutcome["turnEndReason"],
   ): TurnOutcome =>
     finalizeTurn(ports, {
       answer,
@@ -93,5 +95,6 @@ export const createTurnFinisher =
       remainingCriteria,
       reason,
       displayAnswer,
-      loopGuardStop,
+      loopGuardStop: typeof stop === "object" ? stop : undefined,
+      turnEndReason: typeof stop === "string" ? stop : undefined,
     });

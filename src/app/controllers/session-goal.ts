@@ -19,6 +19,7 @@ import type {
   GoalView,
 } from "./goal-types.js";
 import type { TurnResult } from "./turn-controller.js";
+import type { TurnOutcome } from "../../agent/turn-outcome.js";
 
 export const GOAL_MAX_STALLS = 3;
 export const GOAL_MAX_AUTOMATIC_TURNS = 50;
@@ -114,6 +115,7 @@ export class SessionGoal {
   private wakeRequested = false;
   private cancelTimer: (() => void) | undefined;
   private toolCalls = 0;
+  private userPrompt = false;
   private interrupted = false;
   private generation = 0;
   private disposed = false;
@@ -218,6 +220,7 @@ export class SessionGoal {
   noteUserPrompt(): void {
     const goal = this.goal;
     if (!goal) return;
+    this.userPrompt = true;
     if (this.evaluation) this.abortEvaluation("prompt");
     this.cancelTimer?.();
     goal.retry = undefined;
@@ -244,20 +247,20 @@ export class SessionGoal {
   handleTurnEnd(result: TurnResult): void {
     const usedTools = this.toolCalls > 0;
     const interrupted = this.interrupted;
+    const userPrompt = this.userPrompt;
+    this.userPrompt = false;
     this.toolCalls = 0;
     this.interrupted = false;
     this.checkpoint();
     const goal = this.goal;
-    if (!goal || goal.status !== "active") return;
+    if (goal?.status !== "active") return;
     if (usedTools) goal.toolsSinceEvaluation = true;
-    const succeeded = result.status === "completed" && result.outcome.status !== "aborted";
-    if (goal.kickoffPending) {
-      if (!succeeded) this.hold(goal, result.status === "error" ? classifyGoalFailure(result.error).cause : INTERRUPTED, true);
+    if (result.status === "completed" && result.outcome.status !== "aborted") {
+      this.afterGoalReply(goal, result.outcome, userPrompt);
       return;
     }
-    if (succeeded) {
-      goal.retries = 0;
-      goal.evaluationDue = true;
+    if (goal.kickoffPending) {
+      this.hold(goal, result.status === "error" ? classifyGoalFailure(result.error).cause : INTERRUPTED, true);
       return;
     }
     if (result.status === "error") {
@@ -265,6 +268,21 @@ export class SessionGoal {
       return;
     }
     if (interrupted || !this.deps.hasQueuedWork()) this.hold(goal, INTERRUPTED, true);
+  }
+
+  private afterGoalReply(goal: GoalRecord, outcome: TurnOutcome, userPrompt: boolean): void {
+    const reason = outcome.turnEndReason;
+    if (userPrompt && reason === "answered") {
+      this.hold(goal, "User question answered. Waiting for the next instruction.", true);
+      return;
+    }
+    if (reason && reason !== "completed" && reason !== "answered") {
+      this.hold(goal, outcome.reason ?? "Waiting for the user.", reason !== "stop_requested");
+      return;
+    }
+    if (goal.kickoffPending) return;
+    goal.retries = 0;
+    goal.evaluationDue = true;
   }
 
   interrupt(turnRunning: boolean): void {

@@ -9,11 +9,7 @@ import type {
   ToolDefinition,
 } from "../../../types.js";
 import type { SessionPlan } from "../../../store/plan.js";
-import type {
-  LoopGuardStopInfo,
-  TurnOutcome,
-  TurnOutcomeStatus,
-} from "../../turn-outcome.js";
+import type { createTurnFinisher } from "../finalizer.js";
 import type { TurnState } from "../../turn-state.js";
 
 import type { ResponderNotification } from "../../../tools/jobs.js";
@@ -133,15 +129,7 @@ export interface TurnLoopDeps extends TurnWriters {
   readonly upsertActionCycleRecovery: (message: string) => void;
   readonly probeStateKey: (call: ToolCall) => string | undefined;
   readonly moveTurn: (to: TurnState, reason?: string) => void;
-  readonly finishTurn: (
-    answer: string,
-    steps: number,
-    status?: TurnOutcomeStatus,
-    remainingCriteria?: readonly string[],
-    reason?: string,
-    displayAnswer?: string,
-    loopGuardStop?: LoopGuardStopInfo,
-  ) => TurnOutcome;
+  readonly finishTurn: ReturnType<typeof createTurnFinisher>;
   readonly executeSingleTool: (
     call: ToolCall,
     toolEventId: string,

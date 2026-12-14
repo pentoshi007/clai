@@ -18,6 +18,7 @@ export interface RecordedToolResult {
   readonly aborted?: boolean | undefined;
   readonly suppressedRepeat?: boolean | undefined;
   readonly blockOrCancel?: boolean | undefined;
+  readonly skipped?: boolean;
 }
 
 export interface RoundRecorderPorts {
@@ -91,32 +92,31 @@ const applyPlanCreation = (
   );
 };
 
+function recordAction(ports: RoundRecorderPorts, id: string, res: RecordedToolResult): void {
+  const { round, counters } = ports;
+  round.actionSequenceExecuted += 1;
+  if (res.suppressedRepeat) round.roundSuppressedCount += 1;
+  else counters.productiveSteps += 1;
+  round.actionSequenceOutcomes.set(id, sequenceOutcome(ports, res));
+  round.actionSequenceEligible &&= (res.ok || Boolean(res.suppressedRepeat)) && !res.blockOrCancel && !res.aborted;
+  if (res.ok && res.call.name === "plan.create") round.planCreatedThisTurn = true;
+  if (res.aborted) round.aborted = true;
+  resetToolRetryCounters(counters);
+}
+
 export const createRoundRecorder =
   (ports: RoundRecorderPorts) =>
   (id: string, res: RecordedToolResult): void => {
     const { round, counters } = ports;
     counters.consecutiveModelOnlyRounds = 0;
     round.recordedNativeIds.add(id);
-    round.actionSequenceExecuted += 1;
-    if (res.suppressedRepeat) round.roundSuppressedCount += 1;
-    round.actionSequenceOutcomes.set(id, sequenceOutcome(ports, res));
-    round.actionSequenceEligible &&=
-      (res.ok || Boolean(res.suppressedRepeat)) &&
-      !res.blockOrCancel &&
-      !res.aborted;
-    if (res.ok && res.call.name === "plan.create") {
-      round.planCreatedThisTurn = true;
-    }
+    if (res.skipped) round.actionSequenceEligible = false;
+    else recordAction(ports, id, res);
     if (res.call.name === TURN_END_TOOL_NAME) {
       round.turnEndDeclared ||= res.ok;
-    } else if (
-      !res.ok ||
-      !RUNNER_META_TOOL_NAMES.has(res.call.name) ||
-      res.call.name === USER_ASK_TOOL_NAME
-    ) {
+    } else if (!res.ok || !RUNNER_META_TOOL_NAMES.has(res.call.name) || res.call.name === USER_ASK_TOOL_NAME) {
       round.outcomesNeedReview = true;
     }
-    if (!res.suppressedRepeat) counters.productiveSteps += 1;
     ports.recordHistory({
       id,
       call: res.call,
@@ -128,8 +128,7 @@ export const createRoundRecorder =
       productiveStep: counters.productiveSteps,
       kindHint: ports.kindHint(),
     });
-    resetToolRetryCounters(counters);
+    if (res.skipped) return;
     applyEvidence(ports, res);
     applyPlanCreation(ports, res);
-    if (res.aborted) round.aborted = true;
   };

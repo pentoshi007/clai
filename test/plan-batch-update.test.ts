@@ -51,6 +51,38 @@ describe("batch plan edits", () => {
     expect(result.modelNote).toMatch(/\[t3\].*\[t4\]/);
   });
 
+  it.each(["task.add", "plan.update"])("inserts a %s batch together at a single position", async name => {
+    const before = await seedPlan(`batch-insert-${name}`, "in_progress");
+    const result = await runPlanCall(before.sessionId, name, {
+      position: 2, tasks: ["Implement shortcuts", { title: "Test shortcuts", dependencies: ["implement_shortcuts"] }],
+    });
+    expect(result.ok, result.modelNote).toBe(true);
+    const after = (await loadPlan(before.sessionId))!;
+    expect(after.tasks).toEqual([
+      before.tasks[0], expect.objectContaining({ id: "t3", title: "Implement shortcuts" }),
+      expect.objectContaining({ id: "t4", dependencies: ["t3"] }), before.tasks[1],
+    ]);
+    expect(after.version).toBe(before.version! + 1);
+  });
+
+  it("applies individual positions in request order, reporting final positions after later shifts", async () => {
+    const before = await seedPlan("batch-positioned");
+    const result = await runPlanCall(before.sessionId, "plan.update", {
+      goal: "Editor layout and shortcuts",
+      tasks: [
+        { title: "Add shortcuts", position: 2 },
+        { title: "Test shortcuts", dependencies: ["add_shortcuts"], position: 1 },
+        "Verify the release",
+      ],
+    });
+    expect(result.ok, result.modelNote).toBe(true);
+    const after = (await loadPlan(before.sessionId))!;
+    expect(after).toMatchObject({ goal: "Editor layout and shortcuts", version: before.version! + 1, status: "in_progress" });
+    expect(after.tasks.map(task => task.id)).toEqual(["t4", "t1", "t3", "t2", "t5"]);
+    expect(after.tasks[0]?.dependencies).toEqual(["t3"]);
+    expect(result.modelNote).toMatch(/\[t3\].*position 3.*\[t4\].*position 1/);
+  });
+
   it("renames and extends a completed plan in one edit alongside a responder settlement", async () => {
     const seed = await seedPlan("batch-extend-completed");
     await mutatePlan(seed.sessionId, draft => {
@@ -101,6 +133,10 @@ describe("batch plan edits", () => {
     { name: "task.add", args: { tasks: [{ title: "Add navigation" }, "t999"] }, reason: /descriptive title/ },
     { name: "task.add", args: { tasks: [{ title: "Add navigation", dependencies: [13] }] }, reason: /dependencies/ },
     { name: "task.add", args: { tasks: [] }, reason: /non-empty/ },
+    { name: "task.add", args: { position: 2, tasks: [{ title: "Add navigation", position: 1 }] }, reason: /position/ },
+    { name: "plan.update", args: { position: 2, goal: "Editor navigation" }, reason: /position/ },
+    { name: "plan.update", args: { position: null, tasks: ["Add navigation"] }, reason: /position/ },
+    { name: "plan.update", args: { goal: "Editor navigation", tasks: ["Check layout", { title: "Add navigation", position: 0 }] }, reason: /task 2: position/ },
     { name: "task.add", args: { tasks: ["Add navigation"], title: "Conflicting task" }, reason: /either/ },
   ])("rolls back an invalid $name batch ($reason)", async ({ name, args, reason }, index) => {
     const before = await seedPlan(`batch-invalid-${index}`);

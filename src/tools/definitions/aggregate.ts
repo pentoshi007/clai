@@ -25,8 +25,15 @@ const taskSteps = {
     "Concrete implementation steps: the files, symbols or assets, the exact change or test, edge cases, and the check that proves it",
 };
 
+const taskPosition = {
+  type: "integer",
+  minimum: 1,
+  description: "One-based insertion; shifts later tasks down. Past the end appends.",
+};
+
 const newTaskProperties = {
   title: { type: "string" },
+  position: taskPosition,
   parentTaskId: { type: "string", description: "Parent ID or alias" },
   dependencies: { type: "array", items: { type: "string" }, description: "Prerequisite IDs or aliases" },
   resourceLocks: { type: "array", items: { type: "string" } },
@@ -38,7 +45,7 @@ const newTaskProperties = {
 const taskBatch = {
   type: "array",
   minItems: 1,
-  description: "New tasks in dependency order. Refer to existing or earlier tasks by ID or lowercase_underscore alias.",
+  description: "Refer to existing or earlier tasks by ID or lowercase_underscore alias. Set position on the whole batch or individual entries (applied in input order), not both.",
   items: {
     oneOf: [
       { type: "string" },
@@ -230,7 +237,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   ),
   def(
     "task.add",
-    "Append new tasks at any time. Batch known additions. For one task use title and its fields or tasks, never both.",
+    "Add one task by title or batch additions with tasks. Set position to insert directly instead of calling task.move.",
     {
       type: "object",
       properties: { ...newTaskProperties, tasks: taskBatch },
@@ -250,6 +257,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
           description: "Short title covering old and new scope (about eight words), not a list.",
         },
         detail: { type: "string", description: "Plan mode only. Keep constraints still in force." },
+        position: taskPosition,
         tasks: taskBatch,
       },
       additionalProperties: false,
@@ -281,7 +289,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   ),
   def(
     TURN_END_TOOL_NAME,
-    "End the current turn in one response, including greetings and direct answers. Send your final message with this call. If returning only a tool call, put the user-facing reply in `answer` instead. Never send the reply twice or wait for another round to declare it. Use alone or with successful plan/job bookkeeping only; if work remains, make the next working call instead.",
+    "End the current turn in one response, including greetings, answers, intentional pauses and waits. This does not finish the task. Use even with open work when handing control back to the user. Send the reply as text or in `answer`, not both. On a turn end check, confirm an intentional stop with reason alone. Use alone or with successful plan/job bookkeeping only.",
     {
       type: "object",
       properties: {
@@ -290,7 +298,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
           type: "string",
           enum: [...TURN_END_REASONS],
           description:
-            "completed: requested work is done and verified; answered: the question or request was answered; needs_user_input: you need the user's input, confirmation or decision; blocked: a blocker needs the user's attention; stop_requested: the user asked you to stop here",
+            "completed: work done and verified; answered: latest question answered, even mid-task; needs_user_input: waiting for input, approval or a user action; blocked: cannot proceed; paused: intentionally yielding after an update or waiting; stop_requested: user asked you to stop",
         },
       },
       required: ["reason"],

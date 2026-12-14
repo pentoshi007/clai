@@ -107,7 +107,6 @@ describe("DSML variants", () => {
     const ports = {
       messages,
       toolsAttached: true,
-      planModeWithoutPlan: false,
       notify: (_level: "info" | "warn", message: string) => notices.push(message),
       commitAssistantRetry: () => {},
       recoveryUserMessage: (content: string): ChatMessage => ({ role: "user", content }),
@@ -130,7 +129,6 @@ describe("DSML variants", () => {
       {
         messages,
         toolsAttached: true,
-        planModeWithoutPlan: false,
         notify: () => {},
         commitAssistantRetry: () => {},
         recoveryUserMessage: (content: string): ChatMessage => ({ role: "user", content }),

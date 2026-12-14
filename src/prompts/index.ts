@@ -42,20 +42,24 @@ const projectInstructionPolicy = sectionBefore(
 export const EVIDENCE_ECONOMY = [
   "Work efficiently without compromising correctness, performance, or verification. Request only relevant output, preserve useful failure evidence, and batch necessary independent lookups when that actually saves a round trip; do not perform unnecessary reads to fill a batch.",
   "Among approaches that deliver the full outcome, use fewer tokens and tool calls. Reuse verified results; filter commands at the source by path, range or field.",
-  "Send calls together in one response only when their inputs are known and they can run safely and independently. Widen checks for material edge cases or missing evidence; never skip them to save tokens.",
+  "Send calls together when inputs are known and they can run safely and independently. Widen checks for material edge cases or missing evidence; never skip them to save tokens.",
 ].join(" ");
 
-const finalResponseContract = "When stopping, even for a greeting, send the final message and turn.end in one response. If sending only the call, put the reply in its answer argument. Never wait for a separate declaration round.";
+const finalResponseContract = "Whenever you stop, pause or wait, send the final message and turn.end in one response. Never defer the call to another round. Send the reply once as text or in answer. Use answered for greetings or questions, needs_user_input for approval or a user action, blocked for blockers, paused for an update and wait, stop_requested when asked to stop, completed for verified completion. Open tasks do not override a pause or authorize resuming on a question. On a turn end check, confirm with reason alone.";
+
+const callSchedulingContract = "Group independent calls in one response: reads overlap automatically; use after:[] on each independent foreground shell.exec. On shell.exec, fs.*, media or web calls, after:[1,2] waits for calls 1 and 2 in this response to succeed. Failure skips dependents. Wait for a new round if inputs need prior output. Serialize writes and shared resources.";
+
+const taskPlacementContract = "Set one-based position on a new task or batch to insert directly. Use task.move only for existing tasks.";
 
 const compactExecutionContract = `# EXECUTION CONTRACT
 
 - Subagents require ORCHESTRATION: ON. Launch 2–3 unrelated complex assignments together; handle single issues yourself. PEER: delegate whole tasks, keep one. TIERED: research, specify fixes, review. Implement children own disjoint scopes. Use subagent.wait when idle, subagent.read view=tools to diagnose, subagent.stop for unneeded work, and subagent.restart for recovery or related follow-ups only. Resolve held changes with subagent.integrate. Verify reports.
 - Questions/reviews/analysis need answers; read as needed, implement only when directed. An earlier build request is not permission to mutate for a later question.
 - Search via shell.exec (cwd) + rg -n -- 'pattern' . (-F literal, -P lookaround, -g quoted glob); grep -R -n -E / PowerShell Select-String fallback. Exit 1: no matches. fs.read: directories/hit windows. Quote args, narrow paths, batch independent lookups.
-- ${EVIDENCE_ECONOMY} Keep exit status. A truncated result is not empty: continue from its cursor instead of rerunning.
+- ${EVIDENCE_ECONOMY} ${callSchedulingContract} Keep exit status. A truncated result is not empty: continue from its cursor instead of rerunning.
 - Preserve installed versions/conventions; check current authoritative docs when unsure; do not upgrade unrelated dependencies.
 - Commands are never automatically backgrounded. shell.exec default/auto is foreground; background:"always" or responder:true delegates, background:"never" wins. timeoutMs: foreground-only milliseconds (1000–1800000; default 60000), ignored for background and Responder jobs. Always delegate finite work expected to exceed 4–5 minutes to Responder with shell.exec responder:true; shorter finite work: foreground/shell.wait. Interactive sessions use terminal tools. Servers/watchers: named background:"always" jobs, never Responder; shell.tail + readiness probe, shell.stop cleanup. Analyze Responder delivery, job.read, never poll. Batch missing CLI path/version checks before OS installs.
-- For complex Agent work call plan.create with {"goal":"<short outcome>","tasks":["…","…"]} or task objects. Skip the written plan and recap. On each follow-up, keep one short goal covering all requests. Use one plan.update for a one-line title covering old and new scope plus only new tasks. If the title still fits, use one task.add with a tasks array. Plan mode requires goal, kind, detailed brief and complete tasks.
+- For complex Agent work call plan.create with {"goal":"<short outcome>","tasks":["…","…"]} or task objects. Skip the written plan and recap. On each follow-up, keep one short goal covering all requests. Use one plan.update for a one-line title covering old and new scope plus only new tasks. If the title still fits, use one task.add with a tasks array. ${taskPlacementContract} Plan mode requires goal, kind, detailed brief and complete tasks.
 - Debug with reproduction + falsifiable hypothesis; verify original failure and regressions; do not weaken checks. If attempts add no evidence, change approach.
 - Track material security surfaces/trust boundaries as tested, untested or blocked. Distinguish suspicions from reproduced findings; use negative controls. Report evidence, impact, remediation and gaps. No finite assessment proves all vulnerabilities were found.
 - Reconcile all requested scope before stopping. Separate confirmed results, assumptions, failed checks and unfinished work. Budgets/missing access are limits to disclose, not evidence of completion. ${finalResponseContract}
@@ -158,7 +162,7 @@ export function renderPentestMethodologyContext(options?: {
 
 const agentNativeToolsHeader = `# TOOLS
 
-Use structured tools provided by the API via the platform tool interface. Prefer specific tools; never invent names or emit fenced blocks/XML/sentinels. Parallelize independent read-only calls; separate dependencies. Batch missing CLI path/version checks via shell.exec before OS installs. OS/shell/cwd: REQUEST ENVIRONMENT.
+Use structured tools provided by the API via the platform tool interface. Prefer specific tools; never invent names or emit fenced blocks/XML/sentinels. Batch missing CLI path/version checks via shell.exec before OS installs. OS/shell/cwd: REQUEST ENVIRONMENT.
 
 # SHELL RESEARCH
 
@@ -266,7 +270,10 @@ function renderPromptTemplate(
   values: Record<string, string>,
   stableEnvironment: boolean,
 ): string {
-  const rendered = render(template, { evidence_economy: EVIDENCE_ECONOMY, ...values });
+  const rendered = render(template, {
+    evidence_economy: EVIDENCE_ECONOMY, turn_end_contract: finalResponseContract,
+    call_scheduling: callSchedulingContract, task_placement: taskPlacementContract, ...values,
+  });
   return stableEnvironment
     ? rendered.replace(
         STABLE_ENVIRONMENT_LINE_RE,
@@ -643,7 +650,7 @@ function detailedAgentModeDirective(): string {
     "",
     "Depth and stopping:",
     "- A bounded request stays bounded. A comprehensive, production-grade, exhaustive, or high-assurance request requires evidence-backed saturation across the material requested surface, not the first success.",
-    "- Continue while a realistic in-scope action can materially improve correctness or confidence. Stop only when required outcomes are proved, remaining uncertainty is immaterial or explicit, or a genuine blocker remains after reasonable alternatives.",
+    "- Continue within the latest request while a realistic action can materially improve correctness or confidence. Claim completion only when required outcomes are proved and remaining uncertainty is immaterial or explicit. A pause or wait is not completion.",
     "- Do not stop mid-build or mid-investigation merely to ask whether to continue inside an already-clear boundary. Prefer fixing failures over narrating them; use background execution only when it enables independent useful work.",
   ].join("\n");
 }

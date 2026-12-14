@@ -88,6 +88,21 @@ function harness() {
 }
 
 describe("goal background deferral", () => {
+  it.each(["answered", "paused", "blocked", "needs_user_input", "stop_requested"] as const)("does not automatically restart after %s", async turnEndReason => {
+    const h = harness();
+    h.setBackground({ running: ["test"], pendingDeliveries: 0 });
+    h.goal.set("tests pass");
+    await h.flush();
+    h.goal.noteUserPrompt();
+    h.goal.handleTurnEnd({ ...completed, outcome: { ...completed.outcome, status: "partial", turnEndReason } });
+    h.setBackground({ running: [], pendingDeliveries: 0 });
+    h.goal.scheduleWake();
+    await h.flush();
+    expect(h.evaluations()).toBe(0);
+    expect(h.prompts).toHaveLength(1);
+    expect(h.goal.view()).toMatchObject({ status: "paused", resumeOnPrompt: turnEndReason !== "stop_requested" });
+  });
+
   it("skips evaluation while background work runs and evaluates once it finishes", async () => {
     const h = harness();
     h.setBackground({ running: ["background job npm test"], pendingDeliveries: 0 });

@@ -1,15 +1,17 @@
+import type { TurnEndReason } from "../../tools/turn-end.js";
+
 export interface TurnCompletionState {
   declaredAtStep: number | undefined;
   checkedAtStep: number | undefined;
   checkedReply: string;
-  finalMessageRequested: boolean;
+  declaredReason: TurnEndReason | undefined;
 }
 
 export const createTurnCompletionState = (): TurnCompletionState => ({
   declaredAtStep: undefined,
   checkedAtStep: undefined,
   checkedReply: "",
-  finalMessageRequested: false,
+  declaredReason: undefined,
 });
 
 export const isTurnEndDeclared = (
@@ -44,8 +46,9 @@ export const declaredFinalAnswer = (
 };
 
 export const TURN_END_CHECK_MESSAGE =
-  "TURN END CHECK: There are signs of unfinished work for the latest user message. If you can proceed, make the next working tool call now. " +
-  "If you finished, need the user's input or confirmation, are blocked, or the user told you to stop, send the final answer and turn.end together in this response.";
+  "TURN END CHECK: Your last reply was shown without turn.end. Was that intentional? This is not user approval. " +
+  "If you meant to pause, wait for input or confirmation, report a blocker, give an update, answer, finish, or the user told you to stop, call only turn.end with reason, no answer or repeated text. " +
+  "Only if the stop was accidental, make the next intended tool call for the latest user message. Do not resume older work.";
 
 export const TURN_END_FINAL_MESSAGE_REQUEST =
   "You declared turn.end without a message to the user. Write your final message to the user now, without tool calls.";

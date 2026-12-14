@@ -2,7 +2,6 @@ import type { SessionPlan } from "../../../store/plan.js";
 import type { TurnOutcomeStatus } from "../../turn-outcome.js";
 import type { OutcomeEnvelope } from "../../outcomes.js";
 import {
-  deriveOutcomeStatus,
   recordAnswerEvidence,
   validateCriterionEvidence,
 } from "../../outcomes.js";
@@ -49,37 +48,30 @@ const reasonFor = (status: TurnOutcomeStatus): string | undefined => {
   return undefined;
 };
 
+function turnPause(reason: string | undefined): Pick<FinalOutcome, "status" | "reason"> | undefined {
+  switch (reason) {
+    case "needs_user_input": return { status: "blocked", reason: "Waiting for user input or confirmation." };
+    case "blocked": return { status: "blocked", reason: "Work is blocked." };
+    case "paused": return { status: "partial", reason: "Paused before continuing work." };
+    case "stop_requested": return { status: "partial", reason: "Stopped at the user's request." };
+  }
+}
+
 export const resolveFinalOutcome = async (
   ports: FinalOutcomePorts,
   answer: string,
+  turnEndReason?: string,
 ): Promise<FinalOutcome> => {
-  let status: TurnOutcomeStatus = "succeeded";
-  const remainingCriteria: string[] = [];
-  if (ports.planApproved) {
-    const plan = await ports.loadPlan();
-    const fromPlan = planRemainingCriteria(plan);
-    remainingCriteria.push(...fromPlan.criteria);
-    if (fromPlan.status) status = fromPlan.status;
-  }
-
-  recordAnswerEvidence(ports.outcomeState, answer);
-  ports.outcomeState.outcome.status = deriveOutcomeStatus(
-    ports.outcomeState.outcome,
-    ports.outcomeState.evidence,
+  const plan = planRemainingCriteria(ports.planApproved ? await ports.loadPlan() : undefined);
+  const pause = turnPause(turnEndReason);
+  const { outcome, evidence } = ports.outcomeState;
+  if (!pause) recordAnswerEvidence(ports.outcomeState, answer);
+  const unsupported = outcome.criteria.filter(criterion =>
+    criterion.required && !validateCriterionEvidence(criterion, evidence).ok,
   );
+  const remainingCriteria = [...new Set([...plan.criteria, ...unsupported.map(criterion => criterion.statement)])];
+  const status = pause?.status ?? plan.status ?? (remainingCriteria.length ? "partial" : "succeeded");
+  outcome.status = status;
   await ports.saveOutcomeState(ports.outcomeState);
-
-  const unsupported = ports.outcomeState.outcome.criteria.filter(
-    (criterion) =>
-      criterion.required &&
-      !validateCriterionEvidence(criterion, ports.outcomeState.evidence).ok,
-  );
-  if (unsupported.length > 0 && status === "succeeded") status = "partial";
-  remainingCriteria.push(
-    ...unsupported
-      .map((criterion) => criterion.statement)
-      .filter((statement) => !remainingCriteria.includes(statement)),
-  );
-
-  return { status, remainingCriteria, reason: reasonFor(status) };
+  return { status, remainingCriteria, reason: pause?.reason ?? reasonFor(status) };
 };

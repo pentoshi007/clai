@@ -1,3 +1,5 @@
+import type { TurnEndReason } from "../tools/turn-end.js";
+
 export type TurnOutcomeStatus =
   | "succeeded"
   | "partial"
@@ -20,6 +22,7 @@ export interface TurnOutcome {
   readonly remainingCriteria: readonly string[];
   readonly reason?: string | undefined;
   readonly loopGuardStop?: LoopGuardStopInfo | undefined;
+  readonly turnEndReason?: TurnEndReason | undefined;
 }
 
 export function normalizeTurnOutcomeInput(

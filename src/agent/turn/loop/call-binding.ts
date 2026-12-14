@@ -4,7 +4,8 @@ import type {
   ToolCall,
 } from "../../../types.js";
 import type { BoundCall } from "../contracts.js";
-import { parseAllToolCalls } from "../../tool-call-parser.js";
+import { bindSchedule } from "./call-scheduling.js";
+import { parseToolCallSlots } from "../../parser/parse-entry.js";
 import {
   ensureUniqueToolCallIds,
   toolCallIdsInHistory,
@@ -31,17 +32,7 @@ const boundFromNative = (
         },
       }
     : canonicalizeTurnCall({ name: native.name, args: native.args }, mcpRuntime);
-  return { index, id: native.id, call, native, wireId: native.id };
-};
-
-const boundFromText = (
-  rawCall: ToolCall,
-  index: number,
-  mcpRuntime?: ToolNameCanonicalizer | undefined,
-): BoundCall => {
-  const call = canonicalizeTurnCall(rawCall, mcpRuntime);
-  const id = syntheticToolCallId(index);
-  return { index, id, call, native: { id, name: call.name, args: call.args } };
+  return bindSchedule({ index, callNumber: index + 1, id: native.id, call, native, wireId: native.id });
 };
 
 export const bindToolCalls = (input: {
@@ -56,11 +47,18 @@ export const bindToolCalls = (input: {
       boundFromNative(native, index, input.mcpRuntime),
     );
   }
-  let parsed = parseAllToolCalls(input.visible || input.thinkContent);
-  if (parsed.length === 0 && input.primaryCall) parsed = [input.primaryCall];
-  return parsed.map((rawCall, index) =>
-    boundFromText(rawCall, index, input.mcpRuntime),
-  );
+  const slots = parseToolCallSlots(input.visible || input.thinkContent);
+  if (!slots.some(Boolean) && input.primaryCall) slots.push(input.primaryCall);
+  const bound: BoundCall[] = [];
+  for (const [offset, rawCall] of slots.entries()) {
+    if (!rawCall) continue;
+    const call = canonicalizeTurnCall(rawCall, input.mcpRuntime);
+    const index = bound.length;
+    const id = syntheticToolCallId(index);
+    const native = { id, name: call.name, args: call.args };
+    bound.push(bindSchedule({ index, callNumber: offset + 1, id, call, native }, slots));
+  }
+  return bound;
 };
 
 export interface ReconciledCallIds {

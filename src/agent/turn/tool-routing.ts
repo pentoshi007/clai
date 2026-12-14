@@ -12,6 +12,7 @@ import {
   renderCompactAgentSystemPrompt,
 } from "../../prompts/index.js";
 import { getReliabilityPolicy } from "../reliability-policy.js";
+import { withCallScheduling } from "./loop/call-scheduling.js";
 import { SUBAGENT_TOOL_NAMES } from "../../tools/definitions/subagents.js";
 
 export interface ToolRoutingInput {
@@ -90,7 +91,7 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
     if (!native) return undefined;
     const base = getToolDefinitions();
     const allow = new Set(routeToolNames(provider, model));
-    return base.filter((definition) => allow.has(definition.name));
+    return base.filter(definition => allow.has(definition.name)).map(withCallScheduling);
   };
 
   const compactPromptFor = (provider: ProviderId, model: string): boolean => {

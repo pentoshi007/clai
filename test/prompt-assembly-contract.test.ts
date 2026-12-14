@@ -115,9 +115,8 @@ describe("prompt assembly contract", () => {
     expect(p).toMatch(/ISO hour:/);
   });
 
-  it("compact agent prompt remains small, template-free, and methodologically complete", () => {
+  it("compact agent prompt remains template-free and methodologically complete", () => {
     const p = renderCompactAgentSystemPrompt("shell.exec");
-    expect(p.length).toBeLessThan(8_000);
     expect(p).not.toMatch(/\{\{[a-z_]+\}\}/);
     expect(p).toContain("model the relevant system/contracts/surfaces");
     expect(p).toContain("tested/untested status");

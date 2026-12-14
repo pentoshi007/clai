@@ -97,9 +97,23 @@ export function nextPlanTaskId(tasks: readonly Pick<PlanTask, "id">[]): string {
   return candidate;
 }
 
+function taskInsertionIndex(tasks: readonly PlanTask[], parentId?: string, position?: number): number {
+  const parent = parentId ? tasks.findIndex(task => task.id === parentId) : -1;
+  if (parentId && parent < 0) throw new Error(`unknown parent task: ${parentId}`);
+  if (position !== undefined) {
+    if (!Number.isInteger(position) || position < 1) throw new Error("position must be a positive integer");
+    return Math.min(position - 1, tasks.length);
+  }
+  if (!parentId) return tasks.length;
+  let index = parent + 1;
+  while (tasks[index]?.parentTaskId === parentId) index += 1;
+  return index;
+}
+
 export function appendPlanTask(
   plan: SessionPlan,
   input: Omit<PlanTask, "id"> & { id?: string | undefined },
+  position?: number,
 ): PlanTask {
   const task: PlanTask = {
     ...input,
@@ -110,25 +124,7 @@ export function appendPlanTask(
   if (plan.tasks.some((candidate) => candidate.id === task.id)) {
     throw new Error(`duplicate task id: ${task.id}`);
   }
-  if (
-    task.parentTaskId &&
-    !plan.tasks.some((candidate) => candidate.id === task.parentTaskId)
-  ) {
-    throw new Error(`unknown parent task: ${task.parentTaskId}`);
-  }
-  let index = plan.tasks.length;
-  if (task.parentTaskId) {
-    const parentIndex = plan.tasks.findIndex(
-      (candidate) => candidate.id === task.parentTaskId,
-    );
-    index = parentIndex + 1;
-    while (
-      index < plan.tasks.length &&
-      plan.tasks[index]?.parentTaskId === task.parentTaskId
-    ) {
-      index += 1;
-    }
-  }
+  const index = taskInsertionIndex(plan.tasks, task.parentTaskId, position);
   plan.tasks.splice(index, 0, task);
   plan.version = (plan.version ?? 1) + 1;
   plan.updatedAt = new Date().toISOString();

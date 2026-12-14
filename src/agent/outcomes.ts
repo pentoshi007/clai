@@ -81,6 +81,27 @@ const fileFor = (sessionId: string): string => join(getDataDir(), "outcomes", `$
 
 const outcomeSaveQueues = new Map<string, Promise<void>>();
 
+function statusFromEvidence(linked: EvidenceRecord[]): CriterionStatus {
+  if (linked.some(record => record.result === "pass" && record.strength === "decisive")) return "proven";
+  if (linked.some(record => record.result === "fail")) return "refuted";
+  if (linked.some(record => record.result === "pass")) return "supported";
+  return "unproven";
+}
+
+function mergeCriteria(previous: OutcomeCriterion[], current: OutcomeCriterion[], evidence: EvidenceRecord[]): OutcomeCriterion[] {
+  const prior = new Map(previous.map(item => [item.id, item]));
+  const criteria = new Map([...previous, ...current].map(item => [item.id, item]));
+  return [...criteria.values()].map(criterion => {
+    const existing = prior.get(criterion.id);
+    const evidenceIds = [...new Set([...(existing?.evidenceIds ?? []), ...criterion.evidenceIds])];
+    const linked = evidence.filter(record =>
+      evidenceIds.includes(record.id) && record.criterionIds.includes(criterion.id) && record.freshness === "current",
+    );
+    const waived = criterion.status === "waived" || existing?.status === "waived";
+    return { ...criterion, status: waived ? "waived" : statusFromEvidence(linked), evidenceIds };
+  });
+}
+
 function mergeOutcomeEnvelopes(
   existing: OutcomeEnvelope | undefined,
   incoming: OutcomeEnvelope,
@@ -113,50 +134,13 @@ function mergeOutcomeEnvelopes(
         .map((operation) => [operation.signature, operation]),
     ).values(),
   ].slice(-40);
-  const criteria = [
-    ...new Map(
-      [...existing.outcome.criteria, ...incoming.outcome.criteria].map((criterion) => [
-        criterion.id,
-        criterion,
-      ]),
-    ).values(),
-  ].map((criterion) => {
-    const prior = existing.outcome.criteria.find((item) => item.id === criterion.id);
-    const evidenceIds = [...new Set([...(prior?.evidenceIds ?? []), ...criterion.evidenceIds])];
-    const linked = evidence.filter(
-      (record) =>
-        evidenceIds.includes(record.id) &&
-        record.criterionIds.includes(criterion.id) &&
-        record.freshness === "current",
-    );
-    let status: CriterionStatus = "unproven";
-    if (criterion.status === "waived" || prior?.status === "waived") {
-      status = "waived";
-    } else if (
-      linked.some((record) => record.result === "pass" && record.strength === "decisive")
-    ) {
-      status = "proven";
-    } else if (linked.some((record) => record.result === "fail")) {
-      status = "refuted";
-    } else if (linked.some((record) => record.result === "pass")) {
-      status = "supported";
-    }
-    return {
-      ...criterion,
-      status,
-      evidenceIds,
-    };
-  });
   const outcome: OutcomeContract = {
     ...existing.outcome,
     ...incoming.outcome,
-    criteria,
-    updatedAt:
-      existing.outcome.updatedAt >= incoming.outcome.updatedAt
-        ? existing.outcome.updatedAt
-        : incoming.outcome.updatedAt,
+    criteria: mergeCriteria(existing.outcome.criteria, incoming.outcome.criteria, evidence),
+    updatedAt: existing.outcome.updatedAt >= incoming.outcome.updatedAt ? existing.outcome.updatedAt : incoming.outcome.updatedAt,
   };
-  outcome.status = deriveOutcomeStatus(outcome, evidence);
+  if (outcome.status !== "blocked") outcome.status = deriveOutcomeStatus(outcome, evidence);
   return {
     schemaVersion: 1,
     outcome,

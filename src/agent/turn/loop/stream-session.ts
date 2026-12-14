@@ -2,6 +2,7 @@ import type { NativeToolCall, SuccessfulRequestSnapshot, ToolCall, ToolCallStrea
 import type { DeferredReasoning, ProviderStreamEvent } from "../../../llm/stream-events.js";
 import { createThinkingStreamParser } from "../../../ui/thinking.js";
 import { parseAllToolCalls } from "../../tool-call-parser.js";
+import { detachedHeredocStart } from "../../parser/detached-arguments.js";
 import { canonicalizeTurnCall, type ToolNameCanonicalizer } from "./canonicalize-turn-call.js";
 import { isProviderFailureStatus, providerWaitLabel } from "../../../llm/key-rotation.js";
 import { createPendingToolCalls, type PendingToolCallPorts } from "./pending-tool-calls.js";
@@ -73,7 +74,8 @@ const emitStreamedTextCards = (
     callIds: string[];
   },
 ): void => {
-  const parsedCalls = parseAllToolCalls(state.accumulatedText);
+  const fragment = detachedHeredocStart(state.accumulatedText, true);
+  const parsedCalls = parseAllToolCalls(state.accumulatedText.slice(0, fragment));
   while (state.streamedCallsCount < parsedCalls.length) {
     const call = canonicalizeTurnCall(
       parsedCalls[state.streamedCallsCount]!,

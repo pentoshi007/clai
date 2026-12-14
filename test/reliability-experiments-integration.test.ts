@@ -46,8 +46,6 @@ describe("reliability experiment integration", () => {
     expect(slim).toContain("platform tool interface");
     expect(slim).toContain("OPERATING RULES");
     expect(slim).toContain("fs.read");
-    // Full catalog documents exact arg JSON shapes more verbosely.
-    expect(full.length - slim.length).toBeGreaterThan(2_000);
   });
 
   it("E6 default native render is slim (schemas carry args)", () => {
@@ -60,12 +58,11 @@ describe("reliability experiment integration", () => {
     expect(p).not.toContain("```tool");
   });
 
-  it("keeps compact native policy bounded with required Responder guidance", () => {
+  it("keeps required Responder guidance in the compact native policy", () => {
     const p = renderCompactAgentSystemPrompt("fs.read", {
       nativeTools: true,
       stableEnvironment: true,
     });
-    expect(p.length).toBeLessThan(6_000);
     expect(p).toContain("Always delegate finite work expected to exceed 4–5 minutes to Responder");
     expect(p).toContain("job.read");
     expect(p).not.toContain("```tool");

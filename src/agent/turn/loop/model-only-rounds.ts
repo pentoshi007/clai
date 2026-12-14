@@ -11,18 +11,15 @@ export interface ModelOnlyRoundPorts {
   readonly model: string;
   readonly toolsAttached: boolean;
   readonly canDeclareTurnEnd: boolean;
-  readonly operatorResume: boolean;
   readonly notify: (level: "info" | "warn", message: string) => void;
   readonly commitAssistantRetry: (text: string) => void;
   readonly recoveryUserMessage: (content: string) => ChatMessage;
-  readonly writeAssistantMessage: (text: string) => void;
   readonly unreadResponderIds: () => readonly string[];
   readonly awaitingResponderWake: () => boolean;
 }
 
 export interface ModelOnlyRoundInput {
   readonly assistantVisible: string;
-  readonly wantsAction: boolean;
   readonly turnEndDeclared: boolean;
   readonly turnEndChecked: boolean;
   readonly consecutiveModelOnlyRounds: number;
@@ -48,46 +45,36 @@ const STALLED_MESSAGE =
 const NATIVE_FALLBACK_NUDGE =
   "Native tool calling did not produce an executable call. Continue now with exactly one complete fenced ```tool block. Do not repeat the prior narration.";
 
-const stallRemainingCriteria = (
-  plan: SessionPlan | undefined,
-  hasUnreadResponders: boolean,
-): string[] => {
-  const criteria = plan
-    ? foregroundRemaining(plan).map((task) => `[${task.id}] ${task.title}`)
-    : [];
-  if (hasUnreadResponders) {
-    criteria.push("Analyze and acknowledge each delivered Responder result.");
-  }
-  if (criteria.length === 0) {
-    criteria.push("Continue the unfinished work with an executable tool call.");
-  }
-  return criteria;
-};
-
 const unreadResponderNudge = (unread: readonly string[]): string =>
   `You have ${unread.length} delivered Responder result(s) that remain unread: ${unread.join(", ")}. ` +
   "If analysis is incomplete, call only the bounded evidence tool needed now. If each result has been analyzed and is satisfactory, you MUST call job.read with its jobId or exact notificationId before giving a final response. job.read does not require an active plan; do not create or update a plan merely to acknowledge a result.";
 
-const repairActionableRound = (
+const requestResponderReview = (
   ports: ModelOnlyRoundPorts,
   input: ModelOnlyRoundInput,
-  hasUnread: boolean,
-): ModelOnlyRoundDecision | undefined => {
+  unread: readonly string[],
+): ModelOnlyRoundDecision => {
+  ports.commitAssistantRetry(input.assistantVisible);
+  if (input.consecutiveModelOnlyRounds >= MODEL_ONLY_REPAIR_LIMIT) {
+    const remaining = input.plan ? foregroundRemaining(input.plan) : [];
+    return {
+      kind: "stop",
+      answer: STALLED_MESSAGE,
+      remainingCriteria: [
+        ...remaining.map(task => `[${task.id}] ${task.title}`),
+        "Analyze and acknowledge each delivered Responder result.",
+      ],
+      reason: "The model returned six consecutive responses without executing a tool.",
+    };
+  }
+  let reminder = unreadResponderNudge(unread);
   if (ports.toolsAttached && input.consecutiveModelOnlyRounds === 2) {
     markDegradedToolModel(ports.provider, ports.model);
-    ports.commitAssistantRetry(input.assistantVisible);
-    ports.notify(
-      "warn",
-      "model repeatedly returned prose instead of a native tool call — switching this model to the text tool protocol for the rest of this turn",
-    );
-    ports.messages.push(ports.recoveryUserMessage(NATIVE_FALLBACK_NUDGE));
-    return { kind: "continue-round" };
+    ports.notify("warn", "model repeatedly returned prose instead of a native tool call — switching this model to the text tool protocol for the rest of this turn");
+    reminder += ` ${NATIVE_FALLBACK_NUDGE}`;
   }
-  if (input.consecutiveModelOnlyRounds < MODEL_ONLY_REPAIR_LIMIT) return;
-  ports.commitAssistantRetry(input.assistantVisible);
-  ports.writeAssistantMessage(STALLED_MESSAGE);
-  return { kind: "stop", answer: STALLED_MESSAGE, remainingCriteria: stallRemainingCriteria(input.plan, hasUnread),
-    reason: "The model returned six consecutive responses without executing a tool." };
+  ports.messages.push(ports.recoveryUserMessage(reminder));
+  return { kind: "continue-round" };
 };
 
 export const handleModelOnlyRound = (
@@ -95,27 +82,9 @@ export const handleModelOnlyRound = (
   input: ModelOnlyRoundInput,
 ): ModelOnlyRoundDecision => {
   const unread = ports.unreadResponderIds();
-  const hasUnread = unread.length > 0;
-  if (!hasUnread && (input.turnEndDeclared || input.turnEndChecked)) return { kind: "proceed" };
-  if (input.wantsAction || hasUnread) {
-    const repair = repairActionableRound(ports, input, hasUnread);
-    if (repair) return repair;
-  }
-
-  if (hasUnread) {
-    ports.commitAssistantRetry(input.assistantVisible);
-    ports.messages.push(ports.recoveryUserMessage(unreadResponderNudge(unread)));
-    return { kind: "continue-round" };
-  }
-
+  if (unread.length) return requestResponderReview(ports, input, unread);
+  if (input.turnEndDeclared || input.turnEndChecked) return { kind: "proceed" };
   if (!ports.canDeclareTurnEnd || ports.awaitingResponderWake()) return { kind: "proceed" };
-  if (ports.operatorResume) {
-    ports.commitAssistantRetry(input.assistantVisible);
-    const reason = "The model stopped without turn.end during security testing. Resume manually if further work is needed.";
-    ports.notify("info", reason);
-    return { kind: "stop", answer: input.assistantVisible, reason, remainingCriteria: ["Review the last response before continuing."] };
-  }
-  if (!input.wantsAction) return { kind: "proceed" };
   ports.commitAssistantRetry(input.assistantVisible);
   ports.messages.push(ports.recoveryUserMessage(TURN_END_CHECK_MESSAGE));
   return { kind: "turn-end-check" };

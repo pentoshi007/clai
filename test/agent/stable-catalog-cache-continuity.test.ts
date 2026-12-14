@@ -314,6 +314,7 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
       { name: "task.update", args: { taskId: "t1", state: "in_progress" } },
       { name: "task.add", args: { tasks: [{ title: "Check focus on close", dependencies: ["t2"] }] } },
       { name: "plan.update", args: { goal: "Editor navigation, focus and resizing", tasks: ["Verify narrow terminals"] } },
+      { name: "task.add", args: { title: "Check the resize shortcut", position: 4 } },
     ];
     const requests: CapturedRequest[] = [];
     streamMock.mockImplementation(async (request: CompletionRequest, onToken: (token: string) => void) => {
@@ -321,12 +322,12 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
       requests.push(structuredClone({ messages: request.messages, tools: request.tools }));
       return call ? toolReply(toolCalling, call, `task-${requests.length}`, onToken) : declaredAnswer(request, "Tasks ready.", onToken);
     });
-    await runAgentTurn("Track the editor fix. Open the first task, add a focus check and stop before making edits.", {
+    await runAgentTurn("Track the editor fix. Open the first task, add a focus check and insert the shortcut check fourth before testing narrow terminals.", {
       provider: "openai", model: "gpt-4o-mini", session: createSessionPolicy(`task-cache-${toolCalling}`),
-      maxSteps: 6, toolCalling, autoConfirm: true,
+      maxSteps: 7, toolCalling, autoConfirm: true,
     });
-    expect(requests).toHaveLength(5);
-    const blocks = requests.at(-1)!.messages.filter(message => message.content.startsWith("ACTIVE PLAN"));
+    expect(requests).toHaveLength(6);
+    const blocks = requests.at(-2)!.messages.filter(message => message.content.startsWith("ACTIVE PLAN"));
     expect(blocks).toHaveLength(4);
     expect(blocks[0]!.content).toContain("[t1] (pending) Diagnose the editor issue");
     expect(blocks[1]!.content).toContain("t1: pending → in_progress");
@@ -336,6 +337,11 @@ describe("stable skill and MCP catalogs preserve agent request cache prefixes", 
     expect(blocks[3]!.content).toContain("[t4] (pending) Verify narrow terminals");
     expect(blocks[3]!.content).not.toContain("Diagnose the editor issue");
     expect(blocks.slice(1).every(block => block.content.startsWith("ACTIVE PLAN UPDATE"))).toBe(true);
+    const updated = requests.at(-1)!.messages.filter(message => message.content.startsWith("ACTIVE PLAN"));
+    expect(updated).toHaveLength(5);
+    expect(updated.at(-1)!.content).toContain("1. [t1] (in_progress) Diagnose the editor issue");
+    expect(updated.at(-1)!.content).toContain("4. [t5] (pending) Check the resize shortcut");
+    expect(updated.at(-1)!.content).toContain("5. [t4] (pending) Verify narrow terminals");
     expectWirePrefixes(requests);
   });
 

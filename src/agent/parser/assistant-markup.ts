@@ -1,6 +1,7 @@
 import { isTurnEndReason, type TurnEndReason } from "../../tools/turn-end.js";
 import { hasSqmlCall, SQML_MARKER_RE, stripSqml } from "./sqml.js";
 import { extractBalancedJson } from "./xml-protocol.js";
+import { detachedArgumentStart, detachedHeredocStart } from "./detached-arguments.js";
 
 const TURN_END = /(?:^|\s)\\?<turn[._]end(?=\s|$)/i;
 const ATTRIBUTE = /\s+(answer|reason)\s*=\s*(?:"((?:[^"\\]|\\[\s\S])*)"|'((?:[^'\\]|\\[\s\S])*)')/iy;
@@ -55,9 +56,11 @@ export function readTurnEndMarkup(text: string): TurnEndMarkup | undefined {
 }
 
 export function assistantMarkupText(text: string): string {
-  const visible = stripSqml(text);
+  const visible = stripSqml(text.slice(0, detachedArgumentStart(text)));
   const end = readTurnEndMarkup(visible);
-  return end ? end.prose || end.answer : visible;
+  if (!end) return visible;
+  const prose = end.prose || end.answer;
+  return prose.slice(0, detachedHeredocStart(prose));
 }
 
 function markupOutsideJson(text: string): string {
@@ -81,6 +84,7 @@ function markupOutsideJson(text: string): string {
 }
 
 export function toolInputText(text: string): string {
+  text = text.slice(0, detachedArgumentStart(text));
   if (!text.includes("<") || (!SQML_MARKER_RE.test(text) && !TURN_END.test(text))) return text;
   const markup = markupOutsideJson(text);
   if (hasSqmlCall(markup)) return "";

@@ -1,12 +1,14 @@
 import { auditLog } from "../../../store/logs.js";
 import { readTurnEndMarkup } from "../../parser/assistant-markup.js";
+import { detachedHeredocStart } from "../../parser/detached-arguments.js";
 import { loadPlan } from "../../../store/plan.js";
 import { saveOutcomeState } from "../../outcomes.js";
-import { assessCompletion } from "../../turn/loop/answer-assessment.js";
+import { collapseRepeatedText, stripSentinelTokens } from "../../tool-call-parser.js";
 import { resolveFinalOutcome } from "../../turn/loop/final-outcome.js";
-import { handleModelOnlyRound } from "../../turn/loop/model-only-rounds.js";
+import { handleModelOnlyRound, type ModelOnlyRoundDecision } from "./model-only-rounds.js";
 import { recoverMissingToolCall } from "../../turn/loop/tool-call-recovery.js";
 import {
+  declaredFinalAnswer,
   isTurnEndChecked,
   isTurnEndDeclared,
   recordTurnEndCheck,
@@ -37,103 +39,91 @@ export interface AnswerPathInput {
   readonly commitAssistantRetry: (historyText: string) => void;
 }
 
-export const resolveAnswerPath = async (
-  deps: TurnLoopDeps,
-  input: AnswerPathInput,
-): Promise<AnswerPathResult> => {
-  const { assistantText, canonicalAssistantVisible, bareArgsOnly, toolsAttached, commitAssistantRetry } =
-    input;
-  const end = readTurnEndMarkup(assistantText.visible);
-  deps.counters.consecutiveModelOnlyRounds += 1;
-  if (end && !end.prose && !end.answer && input.roundsRemain && !deps.counters.completion.finalMessageRequested) {
-    deps.counters.completion.finalMessageRequested = true;
-    commitAssistantRetry(assistantText.visible);
-    deps.messages.push(deps.recoveryUserMessage(TURN_END_FINAL_MESSAGE_REQUEST));
-    return { kind: "continue" };
-  }
-  const recoveryLadderState = {
-    bareToolJsonRetries: deps.counters.bareToolJsonRetries,
-    truncatedToolRetries: deps.counters.truncatedToolRetries,
-    malformedFenceRetries: deps.counters.malformedFenceRetries,
-    sentinelToolRetries: deps.counters.sentinelToolRetries,
-  };
-  const recoveryDecision = await recoverMissingToolCall(
+function recoverToolCall(deps: TurnLoopDeps, input: AnswerPathInput, visible: string) {
+  return recoverMissingToolCall(
     {
       messages: deps.messages,
-      toolsAttached,
-      planModeWithoutPlan: deps.isPlanMode && !deps.activePlan,
+      toolsAttached: input.toolsAttached,
       notify: deps.writeNotice,
-      commitAssistantRetry,
+      commitAssistantRetry: input.commitAssistantRetry,
       recoveryUserMessage: deps.recoveryUserMessage,
       applySalvagedWrite: deps.applySalvagedWrite,
     },
-    recoveryLadderState,
-    { visible: end?.prose ?? assistantText.visible, thinking: assistantText.thinkContent, bareArgsOnly },
+    deps.counters,
+    { visible, thinking: input.assistantText.thinkContent, bareArgsOnly: input.bareArgsOnly },
   );
-  deps.counters.bareToolJsonRetries = recoveryLadderState.bareToolJsonRetries;
-  deps.counters.truncatedToolRetries = recoveryLadderState.truncatedToolRetries;
-  deps.counters.malformedFenceRetries = recoveryLadderState.malformedFenceRetries;
-  deps.counters.sentinelToolRetries = recoveryLadderState.sentinelToolRetries;
-  if (recoveryDecision === "retry") return { kind: "continue" };
+}
 
-  const livePlanAtCompletion = await loadPlan(deps.session.sessionId);
-  const assessment = assessCompletion({
-    visible: assistantText.visible,
-    canonicalVisible: canonicalAssistantVisible,
-    livePlan: livePlanAtCompletion,
-    activePlanStatus: deps.activePlan?.status,
-    planApproved: deps.session.planApproved.value,
-    informationalQuery: deps.informationalQuery,
-    idleOrSocialPrompt: deps.idleOrSocialPrompt,
-    buildLikeTurn: deps.buildLikeTurn,
-    outcomeState: deps.outcomeState,
-  });
-  const cleaned = assessment.cleaned;
-  const displayCleaned = assessment.displayCleaned;
-
-  const modelOnly = handleModelOnlyRound(
+async function checkTurnIntent(deps: TurnLoopDeps, input: AnswerPathInput, visible: string) {
+  const { completion, productiveSteps, consecutiveModelOnlyRounds } = deps.counters;
+  return handleModelOnlyRound(
     {
       messages: deps.messages,
       provider: deps.loop.provider,
       model: deps.loop.model,
-      toolsAttached,
-      canDeclareTurnEnd:
-        input.roundsRemain &&
-        (toolsAttached || !deps.nativeToolsActive()),
-      operatorResume: deps.pentestLike || deps.pentestSession || livePlanAtCompletion?.kind === "pentest",
+      toolsAttached: input.toolsAttached,
+      canDeclareTurnEnd: input.roundsRemain && (input.toolsAttached || !deps.nativeToolsActive()),
       notify: deps.writeNotice,
-      commitAssistantRetry,
+      commitAssistantRetry: input.commitAssistantRetry,
       recoveryUserMessage: deps.recoveryUserMessage,
-      writeAssistantMessage: deps.writeAssistantMessage,
       unreadResponderIds: () => deps.responderClaims.ids(),
       awaitingResponderWake: deps.awaitingResponderWake,
     },
     {
-      assistantVisible: end ? displayCleaned : assistantText.visible,
-      wantsAction: assessment.wantsAction,
-      turnEndDeclared: Boolean(end?.reason && displayCleaned) || isTurnEndDeclared(
-        deps.counters.completion,
-        deps.counters.productiveSteps,
-      ),
-      turnEndChecked: isTurnEndChecked(
-        deps.counters.completion,
-        deps.counters.productiveSteps,
-      ),
-      consecutiveModelOnlyRounds: deps.counters.consecutiveModelOnlyRounds,
-      plan: livePlanAtCompletion,
+      assistantVisible: visible,
+      turnEndDeclared: isTurnEndDeclared(completion, productiveSteps),
+      turnEndChecked: isTurnEndChecked(completion, productiveSteps),
+      consecutiveModelOnlyRounds,
+      plan: deps.responderClaims.size ? await loadPlan(deps.session.sessionId) : undefined,
     },
   );
+}
+
+function requestMissingReply(
+  deps: TurnLoopDeps, input: AnswerPathInput, reason: TurnOutcome["turnEndReason"], reply: string,
+): boolean {
+  if (!reason) return false;
+  const { completion, productiveSteps } = deps.counters;
+  const requested = isTurnEndDeclared(completion, productiveSteps);
+  completion.declaredAtStep = productiveSteps;
+  completion.declaredReason = reason;
+  if (reply || requested || !input.roundsRemain || isTurnEndChecked(completion, productiveSteps)) return false;
+  input.commitAssistantRetry(input.assistantText.visible);
+  deps.messages.push(deps.recoveryUserMessage(TURN_END_FINAL_MESSAGE_REQUEST));
+  return true;
+}
+
+async function reviewReply(deps: TurnLoopDeps, input: AnswerPathInput, cleaned: string): Promise<ModelOnlyRoundDecision> {
+  const { visible } = input.assistantText;
+  const end = readTurnEndMarkup(visible.slice(0, detachedHeredocStart(visible)));
+  if (end?.reason) {
+    if (requestMissingReply(deps, input, end.reason, cleaned)) return { kind: "continue-round" };
+    return checkTurnIntent(deps, input, cleaned);
+  }
+  const recovery = await recoverToolCall(deps, input, visible);
+  if (recovery === "retry") return { kind: "continue-round" };
+  if (recovery === "exhausted") return {
+    kind: "stop",
+    answer: "The model repeatedly returned incomplete tool arguments. Nothing ran from those attempts.",
+    reason: "Tool call recovery failed after three retries.",
+    remainingCriteria: ["Retry with a complete named tool call."],
+  };
+  return checkTurnIntent(deps, input, end ? cleaned : visible);
+}
+
+export const resolveAnswerPath = async (
+  deps: TurnLoopDeps,
+  input: AnswerPathInput,
+): Promise<AnswerPathResult> => {
+  const { completion, productiveSteps } = deps.counters;
+  deps.counters.consecutiveModelOnlyRounds += 1;
+  const cleaned = collapseRepeatedText(stripSentinelTokens(input.canonicalAssistantVisible));
+  const modelOnly = await reviewReply(deps, input, cleaned);
   if (modelOnly.kind === "continue-round") return { kind: "continue" };
   if (modelOnly.kind === "turn-end-check") {
-    recordTurnEndCheck(
-      deps.counters.completion,
-      deps.counters.productiveSteps,
-      cleaned,
-    );
+    recordTurnEndCheck(completion, productiveSteps, cleaned);
     await auditLog("agent.turn_end_check", {
-      provider: deps.loop.provider,
-      model: deps.loop.model,
-      productiveSteps: deps.counters.productiveSteps,
+      provider: deps.loop.provider, model: deps.loop.model, productiveSteps,
     });
     return { kind: "continue" };
   }
@@ -142,18 +132,14 @@ export const resolveAnswerPath = async (
     await saveOutcomeState(deps.outcomeState);
     deps.moveTurn("partial", modelOnly.reason);
     return finished(deps.finishTurn(
-      modelOnly.answer,
-      deps.counters.productiveSteps,
-      "partial",
-      modelOnly.remainingCriteria,
-      modelOnly.reason,
+      modelOnly.answer, productiveSteps, "partial", modelOnly.remainingCriteria, modelOnly.reason,
     ));
   }
 
   return finished(await finishWithAnswer(deps, {
-    answer: cleaned,
-    displayAnswer: deps.loop.interruptedVisible ? cleaned : displayCleaned,
-    turnEndReason: end?.reason,
+    answer: declaredFinalAnswer(completion, cleaned, productiveSteps),
+    displayAnswer: cleaned,
+    turnEndReason: isTurnEndDeclared(completion, productiveSteps) ? completion.declaredReason : undefined,
   }));
 };
 
@@ -162,7 +148,7 @@ export const finishWithAnswer = async (
   input: {
     readonly answer: string;
     readonly displayAnswer: string;
-    readonly turnEndReason: string | undefined;
+    readonly turnEndReason: TurnOutcome["turnEndReason"];
   },
 ): Promise<TurnOutcome> => {
   const finalOutcome = await resolveFinalOutcome(
@@ -174,6 +160,7 @@ export const finishWithAnswer = async (
       saveOutcomeState,
     },
     input.answer,
+    input.turnEndReason,
   );
   const outcomeStatus = finalOutcome.status;
   const remainingCriteria = finalOutcome.remainingCriteria;
@@ -188,12 +175,15 @@ export const finishWithAnswer = async (
     turnEndReason: input.turnEndReason,
   });
   deps.loop.lastAnswer = input.answer;
+  const { completion } = deps.counters;
+  const alreadyShown = isTurnEndChecked(completion, deps.loop.step) && input.displayAnswer === completion.checkedReply;
   return deps.finishTurn(
     deps.loop.lastAnswer,
     deps.loop.step + 1,
     outcomeStatus,
     remainingCriteria,
     finalOutcome.reason,
-    input.displayAnswer,
+    alreadyShown ? "" : input.displayAnswer,
+    input.turnEndReason,
   );
 };

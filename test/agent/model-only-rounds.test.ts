@@ -38,11 +38,9 @@ const makePorts = (
     model: "muse-spark-1.2",
     toolsAttached: overrides.toolsAttached ?? true,
     canDeclareTurnEnd: overrides.canDeclareTurnEnd ?? true,
-    operatorResume: false,
     notify: () => undefined,
     commitAssistantRetry: (text) => committed.push(text),
     recoveryUserMessage: (content) => ({ role: "user", content, internal: true }),
-    writeAssistantMessage: () => undefined,
     unreadResponderIds: () => overrides.unread ?? [],
     awaitingResponderWake: () => overrides.awaitingResponderWake ?? false,
   };
@@ -53,7 +51,6 @@ const input = (
   overrides: Partial<ModelOnlyRoundInput> = {},
 ): ModelOnlyRoundInput => ({
   assistantVisible: "TCP retransmits unacknowledged segments after a timeout.",
-  wantsAction: false,
   turnEndDeclared: false,
   turnEndChecked: false,
   consecutiveModelOnlyRounds: 1,
@@ -62,54 +59,42 @@ const input = (
 });
 
 describe("model-only turn end check", () => {
-  it("accepts a substantive answer without buying a declaration", () => {
-    const { ports, messages, committed } = makePorts();
-    expect(handleModelOnlyRound(ports, input()).kind).toBe("proceed");
-    expect(messages).toEqual([]);
-    expect(committed).toEqual([]);
-  });
-
-  it("asks once, as an internal message, when unfinished work remains", () => {
-    const { ports, messages, committed } = makePorts();
-    const decision = handleModelOnlyRound(ports, input({ wantsAction: true }));
-    expect(decision.kind).toBe("turn-end-check");
-    expect(committed).toEqual([input().assistantVisible]);
-    expect(messages).toEqual([
-      { role: "user", content: TURN_END_CHECK_MESSAGE, internal: true },
-    ]);
-  });
-
-  it("uses one fixed check message regardless of plan or reply content", () => {
-    const first = makePorts();
-    const second = makePorts();
-    handleModelOnlyRound(first.ports, input({ wantsAction: true }));
-    handleModelOnlyRound(
-      second.ports,
-      input({ assistantVisible: "Moving to the cross-pass diff.", wantsAction: true, plan }),
-    );
-    expect(first.messages).toEqual(second.messages);
+  it.each([
+    "I'll read the remaining files.",
+    "Please approve the sign-in. I will wait.",
+    "TCP retransmits unacknowledged segments after a timeout.",
+    "Hello!",
+    "I can continue if you'd like.",
+    "I'll start with a short example. ".repeat(100),
+  ])("checks once with the same internal message regardless of reply or plan %#", (assistantVisible) => {
+    for (const currentPlan of [plan, undefined]) {
+      const { ports, messages, committed } = makePorts();
+      const decision = handleModelOnlyRound(ports, input({ assistantVisible, plan: currentPlan }));
+      expect(decision.kind).toBe("turn-end-check");
+      expect(committed).toEqual([assistantVisible]);
+      expect(messages).toEqual([{ role: "user", content: TURN_END_CHECK_MESSAGE, internal: true }]);
+    }
   });
 
   it("lets the model decide in the check instead of forcing more work", () => {
     expect(TURN_END_CHECK_MESSAGE).toContain("latest user message");
-    expect(TURN_END_CHECK_MESSAGE).toContain("turn.end");
+    expect(TURN_END_CHECK_MESSAGE).toContain("only turn.end");
     expect(TURN_END_CHECK_MESSAGE).toMatch(/input or confirmation/);
     expect(TURN_END_CHECK_MESSAGE).toMatch(/told you to stop/);
+    expect(TURN_END_CHECK_MESSAGE).toMatch(/accidental/);
+    expect(TURN_END_CHECK_MESSAGE).not.toMatch(/signs of unfinished work|if you can proceed/i);
   });
 
   it("finishes a declared turn without another request", () => {
     const { ports, messages, committed } = makePorts();
-    expect(handleModelOnlyRound(ports, input({ turnEndDeclared: true })).kind).toBe("proceed");
+    expect(handleModelOnlyRound(ports, input({ turnEndDeclared: true, plan })).kind).toBe("proceed");
     expect(messages).toHaveLength(0);
     expect(committed).toHaveLength(0);
   });
 
-  it("accepts the reply that follows a check without asking again", () => {
+  it("accepts the reply that follows a check without asking again or switching protocols", () => {
     const { ports, messages } = makePorts();
-    const decision = handleModelOnlyRound(
-      ports,
-      input({ turnEndChecked: true, wantsAction: true, consecutiveModelOnlyRounds: 2, plan }),
-    );
+    const decision = handleModelOnlyRound(ports, input({ turnEndChecked: true, consecutiveModelOnlyRounds: 2, plan }));
     expect(decision.kind).toBe("proceed");
     expect(messages).toHaveLength(0);
   });
@@ -119,13 +104,6 @@ describe("model-only turn end check", () => {
     expect(handleModelOnlyRound(ports, input()).kind).toBe("proceed");
     expect(messages).toHaveLength(0);
   });
-
-  it("preserves the reply for operator review when automatic resumption is disabled", () => {
-    const { ports, messages } = makePorts();
-    expect(handleModelOnlyRound({ ...ports, operatorResume: true }, input())).toMatchObject({ kind: "stop", answer: input().assistantVisible });
-    expect(messages).toHaveLength(0);
-  });
-
   it("keeps unread Responder results ahead of a declaration", () => {
     const { ports, messages } = makePorts({ unread: ["job-1"] });
     const decision = handleModelOnlyRound(ports, input({ turnEndDeclared: true }));
@@ -153,7 +131,7 @@ describe("model-only turn end check", () => {
 
   it("checks again once no Responder job can wake the agent", () => {
     const { ports, messages } = makePorts({ awaitingResponderWake: false });
-    expect(handleModelOnlyRound(ports, input({ wantsAction: true })).kind).toBe("turn-end-check");
+    expect(handleModelOnlyRound(ports, input()).kind).toBe("turn-end-check");
     expect(messages.at(-1)?.content).toBe(TURN_END_CHECK_MESSAGE);
   });
 });
