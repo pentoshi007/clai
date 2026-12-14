@@ -1,4 +1,4 @@
-import { readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { readFile, utimes } from "node:fs/promises";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,18 +12,20 @@ afterEach(() => vi.clearAllMocks());
 
 describe("independent session storage", () => {
   it("writes and reads prompts while the history writer is busy", async () => {
-    const { acquireJsonlWriteLock } = await import("../src/store/history/jsonl-lock.js");
-    const { SessionPromptStore } = await import("../src/store/session-prompts.js");
-    const release = await acquireJsonlWriteLock();
+    const { acquireJsonlWriteLock, historyDirPath } = await import("../src/store/history/jsonl-lock.js");
+    const { createSavedPromptReader, SessionPromptStore } = await import("../src/store/session-prompts.js");
+    const lockPath = join(historyDirPath(), "history.jsonl.lock");
     const store = new SessionPromptStore("unblocked-prompts");
-    const writing = store.append({ content: "retained while history is locked" });
+    const content = "retained while history is locked";
+    const release = await acquireJsonlWriteLock();
     try {
-      expect(await Promise.race([writing.then(() => true), new Promise((resolve) => setTimeout(() => resolve(false), 250))])).toBe(true);
+      const token = await readFile(lockPath, "utf8");
+      await store.append({ content });
       expect(await store.count()).toBe(1);
-      expect(await readFile(store.path, "utf8")).toContain("retained while history is locked");
+      expect(await createSavedPromptReader(store).readOlder()).toBe(content);
+      expect(await readFile(lockPath, "utf8")).toBe(token);
     } finally {
       await release();
-      await writing;
     }
   });
 
