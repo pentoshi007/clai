@@ -1,5 +1,31 @@
 # Changelog
 
+## v5.15.0 — 2026-12-14
+
+### Agent handoffs
+
+- Send `turn.end` together with the final reply in the same response, and keep an explicit pause paused instead of continuing to work.
+- Recover a missing declaration with one bounded, neutral confirmation instead of inferring intent from prose, and stop honestly after repeated failures.
+- Keep truncated or malformed tool markup and its arguments out of streamed output and saved transcripts, then run only an unambiguous replacement call.
+
+### Parallel tool calls
+
+- Run eligible independent calls from one response in parallel. `after: []` marks a call independent, while `after: [1, 2]` releases it only after those earlier calls succeed.
+- Skip dependents when a prerequisite fails without cancelling unrelated calls, and keep results in request order across bounded groups.
+- Preserve original call numbers when a malformed or duplicate call is dropped, so dependencies never bind to the wrong call.
+- Keep unsafe commands, writes, approvals, and provider single-call limits as ordering barriers.
+
+### Plans
+
+- Insert a new task at a one-based `position` directly in `task.add` or `plan.update`, shifting later tasks down instead of requiring a separate `task.move`.
+- Accept `position` for a whole batch or for individual entries in input order, reject mixing the two, and roll back the entire edit when one entry is invalid.
+- Let explicit positions take precedence over automatic parent grouping and unfinished-report deferral; omitting `position` keeps the previous behavior.
+- Preserve saved order, IDs, dependencies, states, evidence, and Responder links, and show the task pane in the same order.
+
+### Reliability
+
+- Replace fixed prompt-size assertions with behavioral, cache-prefix, and runtime-context checks so prompt tests no longer fail on incidental token counts.
+
 ## v5.14.0 — 2026-12-13
 
 ### Security skills
