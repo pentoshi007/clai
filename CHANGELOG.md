@@ -1,6 +1,18 @@
 # Changelog
 
-## v5.15.0 — 2026-12-14
+## v5.15.0 — 2026-12-15
+
+### Web and HTTP fetches
+
+- Stream and decode response bodies so `web.fetch` and `http.fetch` return complete readable pages or raw HTTP evidence by default, without the old fixed capture limits.
+- Return a searchable file reference when a response is too large to fit inline. In private sessions, keep responses off disk and clearly label preview-only output.
+- Request headers or body only, select the first or last lines, or set separate limits for captured bytes and displayed output. Parallel fetches share the available context budget without rewriting cached request prefixes.
+
+### Agent skills
+
+- Remove the 12,000-character cutoff for skill instructions, including inline selections, subagents, and batches that mix skill documents with regular files. Never record clipped or missing instructions as loaded.
+- Load a selected skill’s core before its references. Preserve complete active instructions through context compaction and request a reload when anything is missing or incomplete.
+- Expand the bundled Superman skill with focused web, API, infrastructure, triage, repair, and disclosure references. Route to the guide that matches the task instead of loading the whole reference library.
 
 ### Agent handoffs
 
@@ -25,6 +37,7 @@
 ### Reliability
 
 - Replace fixed prompt-size assertions with behavioral, cache-prefix, and runtime-context checks so prompt tests no longer fail on incidental token counts.
+- Stabilize the history contention and native OpenTUI pager tests by holding the history lock through the prompt check and waiting for both output streams to appear in the same frame.
 
 ## v5.14.0 — 2026-12-13
 
