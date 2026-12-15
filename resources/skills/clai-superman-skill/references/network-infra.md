@@ -49,6 +49,16 @@ Each row: prove with controlled data; presence of the service is not the finding
 
 Test IPv6 parity wherever dual-stack exists: firewall rules, monitoring, and auth often cover only IPv4. Link-local and multicast services (mDNS, LLMNR/NBT-NS where Windows identity is in scope — see [identity and AD](identity-ad.md) for poisoning ethics), rogue Router Advertisement relevance in lab contexts, and management protocols (SNMP, LLDP/CDP information value) round out the fabric picture. Wireless fabric: [wireless, IoT and OT](wireless-iot-ot.md).
 
+## TLS, DNS, and mail findings: conservative calibration
+
+These classes are chronically over-claimed. Rate by demonstrated effect:
+
+- **Subdomain takeover** (dangling record + you claimed the resource and served a canary): high; critical when the host sits in OAuth redirect allowlists, SSO, or parent-domain cookie scope. A dangling record you have not claimed is an observation. Release claims per program rules after reporting.
+- **Zone transfer / dynamic DNS updates** returning internal names or accepting your record: medium recon value, higher chained.
+- **Mail spoofing:** weak DMARC alignment is a risk statement. The finding is a controlled spoof delivered to a real inbox (headers preserved), where program scope accepts it — many programs exclude mail-auth findings; check first.
+- **mTLS/client-cert bypass** via edge-injected verify headers the edge fails to strip: high when spoofed headers reach authenticated-only functionality (prove privileged data/action, not a 200; a path that was never protected is no finding).
+- **Missing HSTS, weak ciphers, missing CAA, header gaps:** hardening/info without a demonstrated downgrade/decrypt/issuance path. Do not file them as vulnerabilities on bounty programs; note them in an appendix for contracted work.
+
 ## Evidence and closure
 
 Per segment pair and service, record vantage, protocol evidence, and the controlled capability demonstrated. List untested segments, vantages you lacked, and IPv6/management planes not covered. Network assessments fail honestly by naming the conduits never exercised — never by implying full segmentation from a single subnet's view.

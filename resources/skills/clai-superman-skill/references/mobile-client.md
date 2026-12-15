@@ -53,6 +53,17 @@ For each IPC operation ask: who can call it, what input controls path/command/UR
 
 Trace updater and installer trust: signer, artifact integrity, channel selection, rollback, writable staging paths, extraction, privilege elevation and restart behavior. A TLS URL alone is not the whole update guarantee. Use controlled artifacts; never ship a malicious update to users.
 
+## Acquisition and static pipeline (when all you have is a store listing)
+
+When the engagement starts from an org name rather than an artifact: inventory every app under the developer account (plus brand permutations for multi-brand groups), acquire builds from store/mirror sources, and handle split/bundled packages (extract all splits before decompiling). Then run the fast static pass before runtime work:
+
+1. **Decompile/unpack** and mine: base URLs per environment (staging hosts in production builds are findings-grade recon), endpoint inventories, deep-link schemes, exported components, and third-party SDKs with versions.
+2. **Secret-pattern grep** across strings/resources with a broad catalog (cloud keys, tokens, private keys, Firebase-style configs). Classify each hit by privilege; validate capability read-only ([cloud and platforms](cloud-platform.md)) — browser-public keys are not secrets until they grant something.
+3. **Config inspection:** Firebase/cloud configs (test public database/storage rules with your own objects), pinned-certificate extraction (SANs reveal internal API hosts — feed [recon](recon-surface.md)), network-security config (cleartext exceptions, user-CA trust), and backup rules.
+4. **Manifest/entitlements:** exported components, permission scope, shared keychain groups, URL schemes and universal-link associations (test scheme handling with hostile parameters; check AASA validity and scheme fallback).
+
+Only then go runtime: proxy the unmodified app through every workflow, and instrument (pinning bypass is lab enablement, never the finding) to observe crypto/storage/IPC the traffic cannot explain. iOS specifics: ATS exceptions (including WebView-specific ones), distribution channel deciding whether decryption is even needed, and Swift-aware tooling when class dumps come up empty.
+
 ## Dynamic proof without confusing the threat model
 
 Observe original behavior first. Interception, pinning bypass, hooks, repackaging and debug builds can help inspect internal paths but may remove the very control being assessed. Keep analyst-created capabilities separate from attacker capabilities. Reproduce the security effect in an unmodified supported configuration, or clearly state that the conclusion is limited to the instrumented build.

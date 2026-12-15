@@ -35,6 +35,16 @@ The core skill mandates one folder per target. Use this layout unless the user o
 
 Everything for the target lives here. Tool output dumped elsewhere gets copied in or referenced by path in the ledger the same session, or it effectively does not exist after compaction.
 
+## Scope as a deterministic allowlist
+
+Treat scope as a machine-checkable allowlist, not a paragraph you remember: apex domains, wildcards, CIDRs, and explicit exclusions, with deny winning over allow and default-deny for anything unlisted. Check every new host, redirect target, and callback destination against it before the request leaves — including hosts discovered mid-chain (a redirect or SSRF hop does not inherit scope). Audit finished PoCs for out-of-scope hosts before reporting. When scope language is ambiguous, resolve it before acting on the uncertain asset and continue independent in-scope work meanwhile.
+
+**Read-only by default.** Hunting and validation default to non-state-changing operations. State-changing proof (writes, deletes, purchases, cache purges, exercising found credentials) requires the engagement to allow it explicitly; when in doubt, prove with controlled assets you created. Reports are never auto-submitted where the workflow requires operator approval.
+
+**Map first, hunt second.** Before deep testing, rank the discovered surface (endpoint × parameter × class) and attach the matching guide and first probe to each row. Breadth mapping is cheap and deterministic; expert time goes where the map points. A circuit breaker keeps mapping honest: repeated 403/429/timeouts on one host means slow down or stop, not spray harder.
+
+**One target per working context.** Stack assumptions, payloads, and findings bleed across targets in long sessions. Checkpoint per target in the ledger and reload it when switching; never let target A's fingerprint steer target B's tests.
+
 ## Learn before you hunt (pre-hunt intelligence)
 
 The best hunters spend real time learning before testing. For bug bounty and mature targets this phase routinely decides the whole engagement:
@@ -127,6 +137,14 @@ Prefer tests that distinguish hypotheses. Example: if an export may ignore tenan
 **Time-boxing without laziness.** Give each hypothesis a budget proportional to impact × evidence. When the box expires, either the experiment changed the belief (continue with a new box and a new reason) or it did not (park with reopening conditions). Never let one fascinating lead starve the frontier; never abandon a live anomaly just because its first box expired — re-rank it honestly against the frontier.
 
 Check cheap prerequisites first. Use installed tool help for uncertain options and primary sources for exact version, feature and patch applicability. Keep a promising but blocked lead without promoting it to a finding or re-running equivalent checks.
+
+## Exploit completion: land the proof
+
+The common failure is not missing the bug — it is quitting (or declaring victory) one step before the response proves it. Three mechanics:
+
+1. **Follow every redirect.** A 3xx is a step in the flow, not the end. Reflections, state changes, and token deliveries often fire only after the `Location` hop. Record the full chain.
+2. **Name the expected outcome before sending.** A marker string, a status, a body delta, a callback — decided in advance. "I sent it" and "it returned 2xx" are not outcomes. Diff each response against the named expectation and the baseline.
+3. **Change approach after identical failures.** After a small number of identical failures (same request, same result), stop and change one dimension (identity, representation, timing, layer, oracle). Re-sending with more enthusiasm is not persistence. Count your results: if you expected 100 probes and got 40 lines of output, your loop ate the rest — fix the harness (prefer a counted script over fragile shell loops for bulk probes) before trusting the negative.
 
 ## Escalation ladder for a promising anomaly
 

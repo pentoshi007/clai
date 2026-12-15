@@ -30,6 +30,16 @@ An attack-graph edge is a candidate permission relationship, not an executed pat
 | Hybrid identity/sync/federation | Sync account rights, app consent, federation key/control, cross-tenant trust | Establish which authority can mint/accept identities and the exact tenant/resource boundary |
 | SaaS support/admin interfaces | Delegated admin, role switching, invitation and recovery bypasses | Test principal/tenant/resource binding and revocation with controlled accounts |
 
+## SaaS identity planes: Entra ID / M365 and Okta
+
+Cloud IdPs are identity planes of their own — test them with the same graph discipline, plus their own oracles.
+
+**Entra ID / M365.** Discover tenants per owned domain first (domains may live in separate tenants with separate policies; managed vs federated changes the attack). Error-code differentials are the enumeration and validity oracle: distinguish user-not-found, bad-password (user exists), locked, and the family of "password valid but blocked" outcomes (Conditional Access, MFA required, device-state required) — a blocked-but-valid credential is a confirmed-valid finding; document it and stop, do not keep spraying. Hardened endpoints return uniform responses; where a differential survives (e.g. personal-site provisioning checks), verify it still works before relying on it and record false-negative limits. **Lockout math is the discipline:** know the threshold/window, keep attempts per user far below it across all flows combined (counters are shared), track attempts in a state file, and treat unexpected lockouts as possible evidence of someone else's active attack — pause and report, never push through. Conditional Access bypass claims need the exact policy gap (legacy protocol, excluded app/location, device-state path) demonstrated with a test account, not inferred from policy text.
+
+**Okta (and peer IdPs).** Tenant discovery includes dev/preview/orphan tenants, which are softer and sometimes federated onward. Map the trust edges around the IdP — support processes, help-desk verification, inbound federation, agent/sync servers, and session-cookie binding — because real compromises hit those edges more than IdP product code. Password spraying follows the same lockout discipline; push-factor fatigue is social engineering and only in scope when explicitly agreed. Post-compromise, an IdP admin or minting capability is federation-wide impersonation: prove with one controlled assertion/token for a test principal, and map blast radius (every federated app) in the report.
+
+**SharePoint/M365 data plane** reached through these identities follows [enterprise appliances](enterprise-appliances.md) (SharePoint) and the authorization matrix in [web and API](web-api.md).
+
 ## Kerberos depth
 
 - **Roasting surfaces:** SPN-bearing accounts with weak service passwords (Kerberoasting — any authenticated user can request service tickets; yield depends on password strength and encryption type), accounts without pre-authentication (AS-REP roasting), and newer roast variants as tooling/research evolves. Prove with the agreed credential-handling rules; a captured ticket is a candidate secret, crack/usage follows scope.

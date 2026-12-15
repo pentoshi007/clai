@@ -45,6 +45,18 @@ Policy simulators, static scanners and graph tools produce hypotheses. They may 
 
 Do not test a potentially destructive permission by deleting a real resource. Use read-only identity verification, a canary resource, an accurate dry-run or a reversible change in the agreed test boundary. Dry-run is evidence of only the checks it actually performs.
 
+## When a credential surfaces: the first minute
+
+Classify before using: long-term user keys, temporary session credentials, role credentials, service-account JSON, storage account keys, app secrets, and Kubernetes service-account tokens each imply different lifetimes and validation calls. Then, read-only first: caller identity (account, principal, session name) → attached/inline policies and group/role membership → trust policies (who can assume this, whom can this assume) → a bounded service-by-service permission probe where denials are data (they map the boundary). Never validate a found credential by writing or deleting; identity plus one read-only capability proof is enough. Found-credential handling: secure reference only, expiry/rotation noted in the ledger.
+
+**Escalation verb shapes (look up exact verbs per provider at test time):** create keys/login profiles for other users; attach or author policies on self/group/assumable roles; add self to privileged groups; modify trust to allow self; create new policy versions and set them default; pass a stronger role to compute you control; update privileged function code/startup scripts/task definitions; mint tokens via impersonation or weakly-conditioned OIDC federation (any-repo/any-branch subjects); share snapshots/storage cross-account. Prove each with a canary or read-only call — a permissive policy document alone is configuration, not exploitation.
+
+**Unauthenticated identity pools (Cognito-class):** client-exposed identity-pool IDs that grant guest credentials are tested by exchanging for credentials anonymously and calling caller-identity: reaching an authenticated identity as nobody is the finding; the role's permissions (storage, database scans, invoke, admin user operations) set severity. The same shape applies to any client-embedded cloud config (Firebase-style configs, RUM/analytics identities leaking account/role identifiers) — extract, exchange, identify, then bound the capability.
+
+## Public storage and managed-service misconfiguration
+
+Public/anonymous storage claims need a unique-marker proof: write your marker object and read it back from a clean session (for write claims), or read a known canary (for read claims) — listing alone and policy text alone are leads. Check bucket/container policy separately from ACLs, pre-signed URL scope/expiry, public snapshots, anonymous function URLs, and exposed managed databases/search/cache endpoints (unauthenticated data-plane APIs are criticals when they return real data). Verify in a local simulator first where the finding class allows it, and never exfiltrate real customer objects to prove readability.
+
 ## Metadata and workload identity (SSRF continuation)
 
 From a proven server-side fetch ([web and API](web-api.md)): AWS IMDS distinguishes v1 (plain GET) from v2 (token PUT with TTL header, hop limits that pods/proxies break in interesting ways); Azure IMDS requires its header and serves managed-identity tokens per resource; GCP metadata requires its flavor header and serves service-account tokens. Test which the workload actually enforces, whether link-local is reachable from the fetch context, and what the obtained identity can do (separate proof). Blocked metadata refutes that request shape, not SSRF itself. Use minimum identity proof; rotate/clean up per engagement rules.

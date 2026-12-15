@@ -56,6 +56,14 @@ Surfaces are not only URLs. Enumerate:
 - **Channels:** UI, REST, GraphQL, gRPC, WebSocket, webhook, email ingestion, file import, background jobs, CLI, SDK. The same operation through a different channel often has different enforcement.
 - **Environments:** production, staging, dev, old versions, regional deployments, feature-flag variants. Test what is in scope; record the rest as gaps.
 
+## Fast triage: the first minutes on a new target
+
+Before the full pipeline, run a fast pass and score the target honestly. Kill signals for depth (record and move on, do not burn hours): only static/marketing surface, no auth/API/user data, uniform edge blocks, empty template scans. Go signals: authenticated surface, APIs with object IDs, uploads, payments/identity flows, multiple roles/tenants, legacy or mobile companions. Classify the URL haul immediately by likely class (parameter names and path shapes suggest IDOR/injection/SSRF/redirect candidates) so hunting starts ranked, not alphabetical. Beware keyword-matching traps: a path containing `admin` or `internal` may be a soft-404 echo — the nonexistent-path control decides, not the name.
+
+## Regression and continuous recon
+
+On any return visit, diff before hunting: snapshot the surface (hosts, routes, statuses, stack fingerprints, flagged secrets) and compare with the last snapshot. Highest-signal diffs, in order: newly flagged secrets (verify immediately), status flips on known paths (403/401 → 200 means a gate regressed or a flag flipped — retest that exact path first), new hosts/routes (rank, then hunt), and stack drift (a new framework version imports its playbook). A zero-signal diff means the target has not moved — widen sources or change targets instead of re-running the full hunt. After a vendor patch for your reported bug, diff immediately: patches regress siblings.
+
 ## Prioritizing the haul
 
 Discovery without triage drowns the engagement. Sort candidates by: authenticated/admin/management reach, money/identity/data impact, novelty (undocumented, legacy, client-only), and cheap testability. Test in that order. Keep the full list; "not yet" is a disposition, "deleted from the list" is not.
@@ -98,6 +106,7 @@ Recon fails by omission, not by error. Work this list per target and mark every 
 - [ ] Normal crawl as anonymous and as each role; every link, form, redirect, script, and error captured via proxy
 - [ ] robots.txt, sitemap, well-known paths, security.txt read — as hints, never as scope or truth
 - [ ] All JS (including lazy chunks and source maps) downloaded and mined: routes, API bases, params, flags, env hosts, sinks
+- [ ] Source-leak sweep per host: `/.git` and config/backup artifacts, `.env`-class files, source maps reconstructing server/client source, spec documents (OpenAPI/Swagger per version), debug/build-info files, directory-listing artifacts (`.DS_Store`-class) — each leak classified (public-by-design vs secret-bearing) and secrets validated read-only before any claim
 - [ ] Content discovery with derived wordlists first, calibrated against nonexistent-path fingerprints
 - [ ] HTTP methods, content types, and API version prefixes tested per route family
 - [ ] Auth surfaces mapped: login, SSO/OAuth/SAML entry points, registration, recovery, invitation, MFA, API keys/tokens
