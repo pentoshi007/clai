@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getActiveProjectRoot } from "../../src/agent/project-root.js";
-import { boundedOutput, executeReadOnlyCall, prepareReadOnlyCall, READ_ONLY_TOOLS } from "../../src/agent/subagents/read-only-tools.js";
+import { boundedOutput, executeReadOnlyCall, formatWorkerOutput, prepareReadOnlyCall, READ_ONLY_TOOLS } from "../../src/agent/subagents/read-only-tools.js";
 import { runToolCall } from "../../src/tools/registry.js";
 
 describe("child tools for context gathering", () => {
@@ -15,6 +15,17 @@ describe("child tools for context gathering", () => {
   });
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
+  });
+
+  it("delivers a complete selected skill or a clear failure when the worker context cannot fit it", async () => {
+    const call = { name: "skill.load", args: { name: "document-layout" } };
+    const output = "Instruction\n".repeat(1500) + "Final step";
+    const read = await executeReadOnlyCall(root, call, async () => ({ ok: true, output }), {});
+    const available = `Success: ${output}`.length;
+    expect(formatWorkerOutput(call.name, read, available)).toEqual({ ok: true, output: `Success: ${output}` });
+    const failed = formatWorkerOutput(call.name, read, available - 1);
+    expect(failed.ok).toBe(false);
+    expect(failed.output).toContain("No instructions loaded");
   });
 
   it("uses real registry search and read without changing parent cwd or project root", async () => {

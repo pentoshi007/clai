@@ -58,6 +58,7 @@ export interface TurnLoopDeps extends TurnWriters {
   readonly session: SessionPolicy;
   readonly options: LoopOptions;
   readonly steering?: SteerInbox | undefined;
+  readonly skillReads: import("./skill-read-order.js").SkillReadOrder;
   readonly emit: (event: AgentEvent) => void;
   readonly messages: ChatMessage[];
   readonly prompt: string;

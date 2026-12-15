@@ -12,7 +12,7 @@ import {
 import type { ChatMessage, ToolCall, ToolResult } from "../types.js";
 import { FETCH_INLINE_BYTES } from "../tools/web/fetch-text.js";
 import { getReliabilityPolicy } from "./reliability-policy.js";
-import { boundFsReadOutput, isFsReadMultiOutput, parseFsReadSections } from "../tools/fs/read-sections.js";
+import { boundFsReadOutput, isFsReadMultiOutput, parseFsReadSections, skillReadOutput } from "../tools/fs/read-sections.js";
 
 function safeArtifactName(name: string): string {
   return (
@@ -284,6 +284,8 @@ function fetchContext(result: ToolResult): string {
 }
 
 export function formatToolContext(call: ToolCall, result: ToolResult): string {
+  if (call.name === "skill.load") return result.output;
+  if (result.skillDocument) return skillReadOutput(result, fsPassthroughCapChars());
   const output = result.output.trim();
   const failLine = failureSummaryLine(result, call.name);
   if (!output) {

@@ -38,16 +38,28 @@ export async function fsReadMany(
   const settled = await Promise.allSettled(Array.from({ length: Math.min(READ_CONCURRENCY, files.length) }, worker));
   const rejected = settled.find((result) => result.status === "rejected");
   if (rejected?.status === "rejected") throw rejected.reason;
-  const failed = results.filter((result) => !result.ok).length;
-  const output = results.map((result, index) => formatFsReadSection({
-    index: index + 1, total: files.length, path: files[index]!.path,
-    ok: result.ok, body: result.output || "(empty file)",
-  })).join("\n\n");
-  const bounded = boundFsReadOutput(output, BATCH_MAX_BYTES);
-  return {
-    ok: failed === 0,
-    ...(failed > 0 ? { exitCode: 1 } : {}),
-    truncated: bounded !== output || results.some((result) => result.truncated),
-    output: bounded,
+  return combineReads(files, results);
+}
+
+function combineReads(files: readonly FsReadFileInput[], results: readonly ToolResult[]): ToolResult {
+  const ok = results.every(result => result.ok);
+  const ordinarySections: { start: number; end: number }[] = [];
+  let output = "";
+  for (const [index, result] of results.entries()) {
+    if (index) output += "\n\n";
+    const start = output.length;
+    output += formatFsReadSection({
+      index: index + 1, total: files.length, path: files[index]!.path,
+      ok: result.ok, body: result.output || "(empty file)",
+    });
+    if (!result.skillDocument) ordinarySections.push({ start, end: output.length });
+  }
+  const instructions = ordinarySections.length < results.length;
+  const bounded = instructions ? output : boundFsReadOutput(output, BATCH_MAX_BYTES);
+  const receipt: ToolResult = {
+    ok, ...(ok ? {} : { exitCode: 1 }), output: bounded,
+    truncated: bounded !== output || results.some(result => result.truncated),
   };
+  if (instructions) receipt.skillDocument = ordinarySections.length ? { ordinarySections } : true;
+  return receipt;
 }

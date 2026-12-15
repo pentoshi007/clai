@@ -4,7 +4,7 @@ import { TOOL_DEFINITIONS } from "../../tools/definitions.js";
 import type { ToolRunOptions } from "../../tools/tool-types.js";
 import type { ToolCall, ToolDefinition, ToolResult } from "../../types.js";
 import { parseFsReadInput } from "../../tools/fs/read-input.js";
-import { boundedOutput, prepareReadOnlyCall, READ_ONLY_TOOLS, type ReadOnlyRegistry } from "./read-only-tools.js";
+import { prepareReadOnlyCall, READ_ONLY_TOOLS, workerToolResult, type ReadOnlyRegistry } from "./read-only-tools.js";
 import { displayScope, scopeContains } from "./scope.js";
 import type { SubagentSibling, SubagentToolAuthorizer, SubagentWorkspace } from "./types.js";
 import { isLinkedPath, rewriteWorkspaceCommand, sourcePath, sourceWorkspaceCommand, workspacePath } from "./workspace.js";
@@ -173,7 +173,7 @@ export async function executeImplementCall(
       if (original) context.onMutation?.(original);
     }
   }
-  return { ...result, output: boundedOutput(result.output) };
+  return workerToolResult(call.name, result);
 }
 
 export function isImplementMutation(name: string): boolean {

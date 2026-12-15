@@ -6,7 +6,6 @@ export const ACTIVE_SKILLS_PREFIX = "ACTIVE SKILLS";
 
 const CATALOG_TOKEN_BUDGET = 700;
 const CATALOG_MIN_ENTRIES = 6;
-const ACTIVE_SKILL_TOKEN_BUDGET = 12_000;
 const STOP_WORDS = new Set([
   "a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "do", "for",
   "from", "how", "i", "if", "in", "into", "is", "it", "its", "me", "my", "of",
@@ -123,31 +122,12 @@ export function renderActiveSkills(loaded: readonly LoadedSkill[]): string | und
     ACTIVE_SKILLS_PREFIX,
     `The user selected ${loaded.length === 1 ? "this skill" : "these skills"} for this request with skill:<name>. Follow the instructions below for the whole turn; do not call skill.load again while their full bodies are present here. After compaction, reload still-relevant skills or references whose content was lost; a loaded marker alone is not their instructions. Budget-omitted or truncated bodies still need loading.`,
   ].join("\n");
-  const blocks: string[] = [];
-  let used = estimateTextTokens(header);
-  for (const entry of loaded) {
-    const resources =
-      entry.resources.length > 0
-        ? `\nBundled files (read with fs.read when the instructions reference them, paths relative to ${entry.meta.dir}): ${entry.resources.join(", ")}`
-        : "";
-    const block = [
-      `--- skill: ${entry.meta.name} (${entry.meta.file}) ---`,
-      entry.body,
-      entry.truncated ? "…(skill body truncated; read the file directly for the rest)" : "",
-      resources.trim(),
-    ]
-      .filter(Boolean)
-      .join("\n");
-    const cost = estimateTextTokens(block);
-    if (used + cost > ACTIVE_SKILL_TOKEN_BUDGET && blocks.length > 0) {
-      blocks.push(
-        `--- skill: ${entry.meta.name} (${entry.meta.file}) ---\nNot inlined (turn budget reached). Call skill.load with name "${entry.meta.name}" if you need it.`,
-      );
-      continue;
-    }
-    blocks.push(block);
-    used += cost;
-  }
+  const blocks = loaded.map(({ meta, body, resources }) => {
+    const files = resources.length
+      ? `Bundled files (read with fs.read when the instructions reference them, paths relative to ${meta.dir}): ${resources.join(", ")}`
+      : "";
+    return [`--- skill: ${meta.name} (${meta.file}) ---`, body, files].filter(Boolean).join("\n");
+  });
   return [header, ...blocks].join("\n\n");
 }
 

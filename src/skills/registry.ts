@@ -1,5 +1,5 @@
-import { readdir, readFile, stat } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { open, readdir, stat } from "node:fs/promises";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { safeCwd } from "../os/cwd.js";
 import { getDataDir } from "../store/paths.js";
 import { bundledSkillMetas, bundledSkillRoot, materializeBundledSkill } from "./bundled.js";
@@ -14,7 +14,7 @@ import {
 } from "./types.js";
 
 const INDEX_TTL_MS = 10_000;
-const MAX_BODY_CHARS = 48 * 1024;
+const MAX_SKILL_BYTES = 256 * 1024;
 const MAX_RESOURCES = 40;
 const RESOURCE_DEPTH = 2;
 
@@ -136,6 +136,40 @@ async function listResources(dir: string): Promise<string[]> {
   return out.sort();
 }
 
+export function isSkillDocumentPath(path: string): boolean {
+  if (!/\.md$/i.test(path)) return false;
+  if (basename(path).toLowerCase() === "skill.md") return true;
+  const dir = dirname(path);
+  const parent = dirname(dir);
+  return skillIndexSnapshot().skills.some(skill => skill.dir === dir || skill.dir === parent);
+}
+
+export async function readSkillFile(path: string, maxBytes = MAX_SKILL_BYTES): Promise<string | undefined> {
+  const file = await open(path, "r").catch(() => undefined);
+  if (!file) return undefined;
+  try {
+    const info = await file.stat();
+    if (!info.isFile()) return undefined;
+    if (info.size > MAX_SKILL_BYTES) {
+      throw new Error(`${path} exceeds ${MAX_SKILL_BYTES} bytes. No instructions loaded. Use fs.read in ranges for the complete file.`);
+    }
+    if (info.size > maxBytes) {
+      throw new Error(`${path} needs ${info.size} bytes. No instructions loaded. Retry this file alone without a maxBytes filter.`);
+    }
+    const buffer = Buffer.allocUnsafe(info.size + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await file.read(buffer, offset, buffer.length - offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset !== info.size) throw new Error(`${path} changed during the read. Retry skill.load.`);
+    return buffer.toString("utf8", 0, offset);
+  } finally {
+    await file.close();
+  }
+}
+
 export async function loadSkill(
   name: string,
   input: SkillScanInput = {},
@@ -147,22 +181,11 @@ export async function loadSkill(
     : undefined;
   if (!meta) return undefined;
   if (meta.scope === "bundled") await materializeBundledSkill(meta);
-  let raw: string;
-  try {
-    raw = await readFile(meta.file, "utf8");
-  } catch {
-    return undefined;
-  }
-  const parsed = parseFrontmatter(raw);
-  const source = parsed.present ? parsed.body : raw.trim();
-  const truncated = source.length > MAX_BODY_CHARS;
-  const body = truncated ? source.slice(0, MAX_BODY_CHARS) : source;
-  return {
-    meta,
-    body,
-    resources: await listResources(meta.dir),
-    truncated,
-  };
+  const raw = await readSkillFile(meta.file);
+  if (raw === undefined) return undefined;
+  const { body } = parseFrontmatter(raw);
+  if (!body) throw new Error(`${meta.file} has no instructions.`);
+  return { meta, body, resources: await listResources(meta.dir), truncated: false };
 }
 
 export async function skillFileSignature(

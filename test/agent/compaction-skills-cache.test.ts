@@ -4,65 +4,13 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { ChatMessage, CompletionRequest, CompletionResult, ProviderId } from "../../src/types.js";
 import { compactMessagesWithSummary, isCompactionMemoryMessage } from "../../src/agent/context-manager.js";
 import { successfulRequestSnapshot } from "../../src/llm/routing/attempt-request.js";
-import { buildAnthropicBody } from "../../src/llm/anthropic.js";
-import { geminiBody } from "../../src/llm/gemini.js";
-import { buildChatBody } from "../../src/llm/wire/chat-body.js";
-import { buildResponsesBody } from "../../src/llm/responses-request.js";
-import { codexConfigFor } from "../../src/llm/codex-config.js";
-import { META_STREAM_TERMINAL } from "../../src/llm/stream-terminal.js";
+import { wirePrefix } from "./wire-prefix.js";
 import { withSessionAffinity } from "../../src/llm/session-affinity.js";
 import { getToolDefinitions } from "../../src/tools/definitions.js";
 
 const { complete } = vi.hoisted(() => ({ complete: vi.fn<(request: CompletionRequest) => Promise<CompletionResult>>() }));
 vi.mock("../../src/llm/router.js", () => ({ completeWithProvider: complete, streamWithProvider: vi.fn() }));
 const { executeCompactionSummary } = await import("../../src/agent/compaction-executor.js");
-
-type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
-interface Prefix {
-  readonly header: string;
-  readonly timeline: readonly string[];
-}
-
-type Route = "anthropic" | "gemini" | "chat" | "responses";
-
-function withoutCacheMarkers(value: Json): Json {
-  if (Array.isArray(value)) return value.map(withoutCacheMarkers);
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value)
-    .filter(([key]) => key !== "cache_control")
-    .map(([key, child]) => [key, withoutCacheMarkers(child)]));
-}
-
-function wirePrefix(request: CompletionRequest, route: Route): Prefix {
-  if (route === "anthropic") {
-    const body: { system: Json; tools: Json; thinking: Json; tool_choice: Json; messages: Array<{ role: string; content: string | Json[] }> } = JSON.parse(buildAnthropicBody(request, false));
-    return {
-      header: JSON.stringify([body.system, body.tools, body.thinking, body.tool_choice]),
-      timeline: body.messages.flatMap(message => {
-        const parts = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
-        return parts.map(part => JSON.stringify([message.role, withoutCacheMarkers(part)]));
-      }),
-    };
-  }
-  if (route === "gemini") {
-    const body: { systemInstruction: Json; tools: Json; toolConfig: Json; contents: Array<{ role: string; parts: Json[] }> } = JSON.parse(geminiBody(request));
-    return {
-      header: JSON.stringify([body.systemInstruction, body.tools, body.toolConfig]),
-      timeline: body.contents.flatMap(message => message.parts.map(part => JSON.stringify([message.role, part]))),
-    };
-  }
-  if (route === "responses") {
-    const config = request.provider === "codex" ? codexConfigFor({ accessToken: "fixture", accountId: "fixture" }) : {
-      baseUrl: "https://api.openai.com/v1", providerId: "openai" as const, displayName: "OpenAI",
-      artifactDialect: "openai-compatible" as const, terminalPolicy: META_STREAM_TERMINAL, instructionsField: "leading-instructions" as const,
-      buildHeaders: () => ({}), reasoningPayload: () => undefined, bodyExtras: () => ({}),
-    };
-    const body: { instructions: Json; tools: Json; prompt_cache_key: Json; input: Json[] } = JSON.parse(buildResponsesBody(config, { ...request, stream: false }));
-    return { header: JSON.stringify([body.instructions, body.tools, body.prompt_cache_key]), timeline: body.input.map(part => JSON.stringify(part)) };
-  }
-  const body: { tools: Json; prompt_cache_key: Json; messages: Json[] } = JSON.parse(buildChatBody({ ...request, providerId: request.provider, stream: false }));
-  return { header: JSON.stringify([body.tools, body.prompt_cache_key]), timeline: body.messages.map(part => JSON.stringify(withoutCacheMarkers(part))) };
-}
 
 const summary = "## Active goal\nContinue the API assessment.\n\n## Context gathered\nThe API domain guide was read before assessing the tenant boundary.\n\n## Current state and next steps\nValidate the remaining tenant-isolation hypothesis using controlled fixtures.";
 

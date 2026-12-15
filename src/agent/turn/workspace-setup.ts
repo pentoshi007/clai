@@ -135,8 +135,13 @@ export const loadTurnInstructions = async (input: {
   );
   const activeSkills: LoadedSkill[] = [];
   for (const name of selectedSkillNames) {
-    const skill = await loadSkill(name, input.scanInput).catch(() => undefined);
-    if (skill) activeSkills.push(skill);
+    try {
+      const skill = await loadSkill(name, input.scanInput);
+      if (skill) activeSkills.push(skill);
+      else input.notify("warn", `Could not load selected skill ${name}. No instructions loaded for it.`);
+    } catch (error) {
+      input.notify("warn", `Could not load selected skill ${name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   return {

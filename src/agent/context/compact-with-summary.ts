@@ -11,7 +11,7 @@ import {
   withoutRecentUserPrompts,
 } from "./compaction-recent-history.js";
 import { reconcileCompactionUserInstructions } from "./compaction-user-instructions.js";
-import { compactedSkills, renderSkillRecovery, withoutSkillRecovery } from "./compaction-skills.js";
+import { activeSkillMessages, compactedSkills, renderSkillRecovery, withoutSkillRecovery } from "./compaction-skills.js";
 import { redactUserCredentialsFromMemory } from "./user-credentials.js";
 import {
   canonicalMemoryLayout,
@@ -489,10 +489,12 @@ export async function compactMessagesWithSummary(
 
   const head = preserveSystemHead ? [messages[0]!] : [];
   const protectedUser = completedTurn ? undefined : latestUserMessage(messages);
+  const protectedMessages = activeSkillMessages(messages, skills.length ? protectedUser : undefined);
+  if (protectedUser) protectedMessages.add(protectedUser);
   let rawTail = [...retainedMiddle, ...messages.slice(tailStart)];
-  if (protectedUser && !rawTail.includes(protectedUser)) {
-    rawTail.unshift(protectedUser);
-  }
+  const retained = new Set(rawTail);
+  const missing = messages.filter(message => protectedMessages.has(message) && !retained.has(message));
+  rawTail.unshift(...missing);
   if (options.durableEnvelope?.trim()) {
     rawTail = rawTail.filter(
       (message) =>
@@ -536,7 +538,7 @@ export async function compactMessagesWithSummary(
     rawTail,
     TAIL_SOFT_TIERS[0]!,
     envelopeMsg,
-    protectedUser,
+    protectedMessages,
     instructionsBlock,
   );
   for (let i = 1; i < TAIL_SOFT_TIERS.length; i += 1) {
@@ -549,7 +551,7 @@ export async function compactMessagesWithSummary(
       rawTail,
       TAIL_SOFT_TIERS[i]!,
       envelopeMsg,
-      protectedUser,
+      protectedMessages,
       instructionsBlock,
     );
   }
@@ -583,15 +585,15 @@ function buildLeanCompact(
   memoryMsg: ChatMessage,
   rawTail: ChatMessage[],
   preferMax: TailPreferMax,
-  envelopeMsg?: ChatMessage | undefined,
-  protectedUser?: ChatMessage | undefined,
+  envelopeMsg: ChatMessage | undefined,
+  protectedMessages: ReadonlySet<ChatMessage>,
   instructionsBlock?: string | undefined,
 ): ChatMessage[] {
   const messages = [
     ...head,
     memoryMsg,
     ...(envelopeMsg ? [envelopeMsg] : []),
-    ...leanTailMessages(rawTail, preferMax, protectedUser),
+    ...leanTailMessages(rawTail, preferMax, protectedMessages),
   ];
   upsertAgentInstructionsMessage(messages, instructionsBlock);
   return messages;
@@ -632,10 +634,11 @@ function preferTrimContent(text: string, preferMax: number): string {
 function leanTailMessages(
   tail: ChatMessage[],
   preferMax: { tool: number; assistant: number; user: number },
-  protectedUser?: ChatMessage | undefined,
+  protectedMessages: ReadonlySet<ChatMessage>,
 ): ChatMessage[] {
   return tail
     .filter((msg) => {
+      if (protectedMessages.has(msg)) return true;
       if (msg.role === "system" && isStaleDurableSystem(msg.content)) {
         return false;
       }
@@ -643,7 +646,7 @@ function leanTailMessages(
       return true;
     })
     .map((msg) => {
-      if (msg === protectedUser) return msg;
+      if (protectedMessages.has(msg)) return msg;
       if (msg.role === "tool") {
         return { ...msg, content: preferTrimContent(msg.content, preferMax.tool) };
       }

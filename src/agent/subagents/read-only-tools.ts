@@ -1,9 +1,10 @@
 import { isAbsolute, resolve } from "node:path";
+import { isSkillDocumentPath } from "../../skills/registry.js";
 import { TOOL_DEFINITIONS } from "../../tools/definitions.js";
 import type { ToolRunOptions } from "../../tools/tool-types.js";
 import type { ToolCall, ToolDefinition, ToolResult } from "../../types.js";
 import { FS_READ_OPTION_KEYS, MAX_FS_READ_FILES, parseFsReadInput } from "../../tools/fs/read-input.js";
-import { boundFsReadOutput, isFsReadMultiOutput } from "../../tools/fs/read-sections.js";
+import { boundFsReadOutput, isFsReadMultiOutput, skillReadOutput } from "../../tools/fs/read-sections.js";
 
 export const TOOL_OUTPUT_LIMIT = 12_000;
 
@@ -75,6 +76,26 @@ export function boundedOutput(text: string): string {
     : text;
 }
 
+export function workerToolResult(name: string, result: ToolResult): ToolResult {
+  if (name === "skill.load" || result.skillDocument) return result;
+  return { ...result, output: boundedOutput(result.output) };
+}
+
+export function formatWorkerOutput(name: string, result: ToolResult, allowance: number): Pick<ToolResult, "ok" | "output"> {
+  const multiple = name === "fs.read" && isFsReadMultiOutput(result.output);
+  const prefix = result.ok ? "Success:" : "Error:";
+  const text = `${prefix}${multiple ? "\n" : " "}${skillReadOutput(result, TOOL_OUTPUT_LIMIT)}`;
+  const instructions = name === "skill.load" || result.skillDocument;
+  const output = instructions ? text : boundedOutput(text);
+  if (output.length <= allowance) return { ok: result.ok, output };
+  if (instructions) {
+    return { ok: false, output: "Error: Not enough context for the complete skill. No instructions loaded." };
+  }
+  const clipped = multiple ? boundFsReadOutput(output, allowance)
+    : `${output.slice(0, allowance)}\n[Evidence truncated to reserve report context; coverage is incomplete.]`;
+  return { ok: result.ok, output: clipped };
+}
+
 export async function confinedPath(root: string, value: unknown = "."): Promise<string> {
   const p = typeof value === "string" && value.trim() ? value.trim() : ".";
   return isAbsolute(p) ? resolve(p) : resolve(root, p);
@@ -83,21 +104,15 @@ export async function confinedPath(root: string, value: unknown = "."): Promise<
 function prepareFsRead(root: string, args: Record<string, unknown>): Record<string, unknown> {
   const input = parseFsReadInput(args);
   if (!input.ok) return args;
-  const files = input.files.map((file) => prepareFsReadFile(root, { ...file }));
+  const files = input.files.map(file => {
+    const path = resolve(root, file.path);
+    if (isSkillDocumentPath(path) && Object.keys(file).length === 1) return { path };
+    const maxBytes = Math.min(file.maxBytes ?? TOOL_OUTPUT_LIMIT, TOOL_OUTPUT_LIMIT);
+    const safe = { ...file, path, maxBytes };
+    if (file.limit !== undefined) safe.limit = Math.min(file.limit, 300);
+    return safe;
+  });
   return input.multiple ? { files } : files[0]!;
-}
-
-function prepareFsReadFile(root: string, args: Record<string, unknown>): Record<string, unknown> {
-  const rawPath = typeof args.path === "string" && args.path.trim() ? args.path : undefined;
-  const path = rawPath ? (isAbsolute(rawPath) ? resolve(rawPath) : resolve(root, rawPath)) : args.path;
-  const rawMaxBytes = typeof args.maxBytes === "string" && args.maxBytes.trim() ? Number(args.maxBytes) : args.maxBytes;
-  const maxBytes = typeof rawMaxBytes === "number" && Number.isFinite(rawMaxBytes)
-    ? Math.min(rawMaxBytes, TOOL_OUTPUT_LIMIT)
-    : args.maxBytes ?? TOOL_OUTPUT_LIMIT;
-  const safe: Record<string, unknown> = { ...args, path, maxBytes };
-  const limit = typeof args.limit === "string" && args.limit.trim() ? Number(args.limit) : args.limit;
-  if (typeof limit === "number" && Number.isFinite(limit)) safe.limit = Math.min(Math.max(1, limit), 300);
-  return safe;
 }
 
 function prepareShellExec(root: string, args: Record<string, unknown>): Record<string, unknown> {
@@ -156,5 +171,5 @@ export async function executeReadOnlyCall(root: string, call: ToolCall, execute:
   options.signal?.throwIfAborted();
   const result = await execute(safe, options);
   options.signal?.throwIfAborted();
-  return { ...result, output: boundedOutput(result.output) };
+  return workerToolResult(call.name, result);
 }

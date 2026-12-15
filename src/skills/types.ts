@@ -41,7 +41,7 @@ export interface LoadedSkill {
   readonly meta: SkillMeta;
   readonly body: string;
   readonly resources: readonly string[];
-  readonly truncated: boolean;
+  readonly truncated: false;
 }
 
 export const EMPTY_SKILL_INDEX: SkillIndex = {

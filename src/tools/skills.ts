@@ -116,12 +116,10 @@ export async function skillLoadTool(
   ]
     .filter(Boolean)
     .join("\n");
-  const footer = loaded.truncated
-    ? `\n\n…(truncated; read ${loaded.meta.file} directly for the remainder)`
-    : "";
   return {
     ok: true,
     exitCode: 0,
-    output: `${header}\n\n---\n\n${loaded.body}${footer}`,
+    truncated: false,
+    output: `${header}\n\n---\n\n${loaded.body}`,
   };
 }

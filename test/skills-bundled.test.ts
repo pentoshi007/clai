@@ -12,6 +12,7 @@ import { getSkillIndex, invalidateSkillIndex, loadSkill } from "../src/skills/re
 import { skillListTool, skillLoadTool } from "../src/tools/skills.js";
 import { fsRead } from "../src/tools/fs/read.js";
 import { loadTurnInstructions } from "../src/agent/turn/workspace-setup.js";
+import { formatToolContext } from "../src/agent/tool-output-formatting.js";
 import type { SkillMeta } from "../src/skills/types.js";
 
 const name = "clai-superman-skill";
@@ -93,6 +94,9 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(result.output).toContain("Nothing gets skipped");
     const loaded = (await loadSkill(name, { cwd: root }))!;
     expect(loaded.truncated).toBe(false);
+    const delivered = formatToolContext({ name: "skill.load", args: { name } }, result);
+    expect(delivered === result.output).toBe(true);
+    expect(delivered.includes(loaded.body)).toBe(true);
     expect(loaded.body).toContain("The investigation loop");
     expect(loaded.body).not.toContain("description:");
     expect(loaded.resources).toEqual(BUNDLED_SKILLS[0]!.resources);
