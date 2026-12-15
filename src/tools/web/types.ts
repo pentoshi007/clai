@@ -1,4 +1,4 @@
-
+import type { FetchText } from "./fetch-text.js";
 
 export type SearchProviderId = "brave" | "tavily" | "duckduckgo" | "exa";
 
@@ -136,11 +136,11 @@ export interface WebFetchArgs {
   redactSensitive?: boolean;
 }
 
-export const DEFAULT_MAX_BYTES = 262_144;
+export const MIN_MAX_BYTES = 0;
 
-export const MIN_MAX_BYTES = 1024;
+export const MAX_MAX_BYTES = 256 * 1024 * 1024;
 
-export const MAX_MAX_BYTES = 1_048_576;
+export const DEFAULT_MAX_BYTES = MAX_MAX_BYTES;
 
 export const DEFAULT_INCLUDE_HEADERS = false;
 
@@ -262,9 +262,8 @@ export interface WebFetchError {
   bodyPreview?: string;
 }
 
-export interface WebFetchOutcome {
+export interface WebFetchOutcome extends FetchText {
   ok: boolean;
   metadata: WebFetchMetadata;
-  body: string;
   error?: WebFetchError;
 }

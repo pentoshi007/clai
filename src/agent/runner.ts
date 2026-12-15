@@ -19,6 +19,7 @@ import {
   providerInputTokenBudget,
 } from "../llm/context-windows.js";
 import { contextAttemptFromOperationUsage } from "../llm/context-snapshot.js";
+import { fetchInlineBudget } from "./tool-output-formatting.js";
 import { claimDiscardedAttemptUsage } from "../llm/operation-usage.js";
 import { createStreamRecoveryState } from "./stream-recovery.js";
 import type {
@@ -671,6 +672,11 @@ export async function runAgentTurn(
 
     const singleToolDeps: SingleToolDeps = {
       ...turnWriters,
+      fetchInlineBytes: () => {
+        const window = effectiveContextWindowTokens(loop.provider, loop.model, currentContextLimitTokens());
+        const estimated = estimateNextRequestTokens(messages);
+        return fetchInlineBudget(window, measureRequestTokens(estimated) ?? estimated, messages);
+      },
       session,
       emit,
       options,

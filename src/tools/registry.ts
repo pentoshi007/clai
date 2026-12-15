@@ -110,6 +110,7 @@ export function normalizeToolResult(
   result: ToolResult,
 ): ToolResult {
   if (result.output.trim()) return result;
+  if (result.truncated && (name === "web.fetch" || name === "http.fetch")) return result;
   const exit =
     result.exitCode === undefined ? "" : ` (exit=${result.exitCode})`;
   return {

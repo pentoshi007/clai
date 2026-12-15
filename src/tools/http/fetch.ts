@@ -1,10 +1,12 @@
-import { createHash } from "node:crypto";
 import type { ToolResult } from "../../types.js";
-import { selectOutput, type OutputSelection, type ResponsePart } from "../output-selection.js";
-import { decodeTextBody } from "../web/decode.js";
+import type { OutputSelection, ResponsePart } from "../output-selection.js";
+import { captureBody } from "../web/body-stream.js";
+import { presentFetch } from "../web/fetch-output.js";
+import { FETCH_INLINE_BYTES } from "../web/fetch-text.js";
+import { MAX_MAX_BYTES, type ResponseMode } from "../web/types.js";
 import { formatHttpEvidence } from "./evidence-format.js";
-import { requestHttp, type HttpTransportOptions } from "./request.js";
-import { clampCaptureBytes, clampTimeoutMs, isBinaryContent, isBinaryContentType, isTextualContentType } from "./retry-policy.js";
+import { requestHttp, type HttpResponse, type HttpTransportOptions } from "./request.js";
+import { clampTimeoutMs } from "./retry-policy.js";
 
 export { isLoopbackScopeTarget as isLoopbackHost } from "../../store/scope-targets.js";
 export { loopbackUrlCandidates } from "./request.js";
@@ -14,76 +16,53 @@ const ALLOWED_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"
 
 interface FetchOptions extends OutputSelection, HttpTransportOptions {
   maxBytes?: number | undefined;
-  responseMode?: "readable" | "raw" | undefined;
+  fetchInlineBytes?: number | undefined;
+  responseMode?: ResponseMode | undefined;
   responsePart?: ResponsePart | undefined;
 }
 
-interface CapturedBody {
-  bytes: Buffer;
-  truncated: boolean;
-}
-
-async function captureBody(response: Response, limit: number, headersOnly: boolean): Promise<CapturedBody> {
-  const reader = response.body?.getReader();
-  if (!reader) return { bytes: Buffer.alloc(0), truncated: false };
-  const chunks: Buffer[] = [];
-  let remaining = limit;
+async function* responseBytes(exchange: HttpResponse, skip: boolean): AsyncGenerator<Uint8Array> {
+  const reader = exchange.response.body?.getReader();
+  if (!reader) return;
+  const cancel = () => reader.cancel().catch(() => undefined);
+  exchange.signal.addEventListener("abort", cancel, { once: true });
   try {
-    if (headersOnly) {
-      await reader.cancel().catch(() => undefined);
-      return { bytes: Buffer.alloc(0), truncated: false };
-    }
+    if (skip) return;
     for (;;) {
+      exchange.signal.throwIfAborted();
       const { done, value } = await reader.read();
-      if (done) return { bytes: Buffer.concat(chunks, limit - remaining), truncated: false };
-      const captured = value.subarray(0, remaining);
-      chunks.push(Buffer.from(captured));
-      remaining -= captured.byteLength;
-      if (captured.byteLength < value.byteLength) {
-        await reader.cancel().catch(() => undefined);
-        return { bytes: Buffer.concat(chunks, limit - remaining), truncated: true };
-      }
+      if (done) return;
+      yield value;
     }
   } finally {
+    exchange.signal.removeEventListener("abort", cancel);
+    await cancel();
     reader.releaseLock();
   }
 }
 
-type Exchange = Exclude<Awaited<ReturnType<typeof requestHttp>>, { error: string }>;
-
-function httpEvidence(url: string, method: string, exchange: Exchange, capture: CapturedBody, options: FetchOptions, limit: number): { evidence: string; linesRead: number } {
-  const { response, usedUrl, finalMethod, attempts, redirectHops, lastNetworkError } = exchange;
-  const { bytes, truncated } = capture;
+async function readEvidence(url: string, method: string, exchange: HttpResponse, options: FetchOptions, startedAt: number) {
+  const { response, signal } = exchange;
   const contentType = response.headers.get("content-type") ?? "";
-  const decoded = decodeTextBody(bytes, contentType);
-  const evidence = formatHttpEvidence({
-    requestedMethod: method,
-    finalMethod,
-    requestedUrl: url,
-    usedUrl,
-    finalUrl: response.url || usedUrl,
-    status: response.status,
-    statusText: response.statusText,
-    attempts,
-    bytesRead: bytes.length,
-    bodySha256: createHash("sha256").update(bytes).digest("hex"),
-    bodyCharset: decoded.charset,
-    charsetSource: decoded.charsetSource,
-    unsupportedCharset: decoded.unsupportedCharset,
-    truncated,
-    limit,
-    contentType,
-    headers: response.headers,
-    body: decoded.text,
-    isBinary: isBinaryContentType(contentType) || (!isTextualContentType(contentType) && isBinaryContent(bytes)),
-    redirectHops,
-    lastNetworkError,
-    insecureTls: Boolean(options.insecureTls),
-    forwardSensitiveHeaders: options.forwardSensitiveHeaders === true,
-    responseMode: options.responseMode ?? "raw",
-    responsePart: options.responsePart ?? "full",
+  const part = options.responsePart ?? "full";
+  const skip = part === "headers" || exchange.finalMethod === "HEAD";
+  const inlineBytes = options.fetchInlineBytes ?? FETCH_INLINE_BYTES;
+  const capture = await captureBody(responseBytes(exchange, skip), {
+    url: response.url || exchange.usedUrl,
+    mode: options.responseMode ?? "raw",
+    maxBytes: options.maxBytes ?? MAX_MAX_BYTES,
+    contentType, inlineBytes, signal,
   });
-  return { evidence, linesRead: decoded.text.split("\n").length };
+  const prefix = formatHttpEvidence(url, method, exchange, capture, options, part);
+  if (!skip && capture.binary) {
+    capture.body = `[Binary content (${contentType}) — textual rendering suppressed; use bodySha256 and headers as evidence]`;
+  }
+  return presentFetch(capture, options, {
+    ok: true, prefix, signal, inlineBytes,
+    bytesReceived: capture.bytesReceived,
+    truncated: capture.truncated,
+    elapsedMs: Date.now() - startedAt,
+  });
 }
 
 function bodyReadFailure(error: unknown, options: FetchOptions): ToolResult {
@@ -93,36 +72,27 @@ function bodyReadFailure(error: unknown, options: FetchOptions): ToolResult {
   return { ok: false, output: `Response body read failed: ${detail}`, exitCode: options.signal?.aborted ? 130 : 1 };
 }
 
+function requestTarget(url: string, method: string, limit: number): URL | string {
+  const target = URL.parse(url);
+  if (!target) return `Invalid URL: ${url}`;
+  const { protocol } = target;
+  if (protocol !== "http:" && protocol !== "https:") return `Refusing non-http(s) scheme: ${protocol}`;
+  if (!ALLOWED_METHODS.has(method)) return `Unsupported HTTP method: ${method}`;
+  if (!Number.isInteger(limit) || limit < 0 || limit > MAX_MAX_BYTES) return `maxBytes must be an integer in [0, ${MAX_MAX_BYTES}]`;
+  return target;
+}
+
 export async function httpFetch(url: string, options: FetchOptions = {}): Promise<ToolResult> {
   const startedAt = Date.now();
-  let target: URL;
-  try {
-    target = new URL(url);
-  } catch {
-    return { ok: false, output: `Invalid URL: ${url}`, exitCode: 1 };
-  }
-  if (target.protocol !== "http:" && target.protocol !== "https:") {
-    return { ok: false, output: `Refusing non-http(s) scheme: ${target.protocol}`, exitCode: 1 };
-  }
   const method = (options.method ?? "GET").toUpperCase();
-  if (!ALLOWED_METHODS.has(method)) return { ok: false, output: `Unsupported HTTP method: ${method}`, exitCode: 1 };
-
+  const target = requestTarget(url, method, options.maxBytes ?? MAX_MAX_BYTES);
+  if (typeof target === "string") return { ok: false, output: target, exitCode: 1 };
   const exchange = await requestHttp(url, target, method, options);
   if ("error" in exchange) return { ok: false, output: exchange.error, exitCode: 1 };
-  const limit = clampCaptureBytes(options.maxBytes);
   try {
-    const capture = await captureBody(exchange.response, limit, options.responsePart === "headers");
-    const { evidence, linesRead } = httpEvidence(url, method, exchange, capture, options, limit);
-    const output = selectOutput(evidence, options);
-    return {
-      ok: true,
-      output,
-      exitCode: 0,
-      truncated: capture.truncated || output !== evidence,
-      stats: { bytesRead: capture.bytes.length, bytesDropped: 0, linesRead, elapsedMs: Date.now() - startedAt },
-    };
-  } catch (error) {
-    return bodyReadFailure(error, options);
+    return await readEvidence(url, method, exchange, options, startedAt);
+  } catch (cause) {
+    return bodyReadFailure(cause, options);
   } finally {
     await exchange.cleanup();
   }

@@ -7,11 +7,13 @@ import { boundFsReadOutput, isFsReadMultiOutput } from "../../tools/fs/read-sect
 
 export const TOOL_OUTPUT_LIMIT = 12_000;
 
+const fetchFields = ["url", "maxBytes", "timeoutMs", "responseMode", "responsePart", "topLines", "bottomLines", "maxOutputBytes"];
+
 const fields: Record<string, readonly string[]> = {
   "fs.read": ["path", ...FS_READ_OPTION_KEYS, "files"],
   "web.search": ["query", "maxResults", "timeoutMs"],
-  "web.fetch": ["url", "maxBytes", "timeoutMs", "responseMode", "responsePart"],
-  "http.fetch": ["url", "maxBytes", "timeoutMs", "responseMode", "responsePart"],
+  "web.fetch": fetchFields,
+  "http.fetch": fetchFields,
   "pdf.read": ["path", "firstPage", "lastPage", "maxPages", "maxChars"],
   "image.view": ["path", "paths"],
   "image.ocr": ["path", "lang", "psm", "preprocess"],

@@ -1,15 +1,8 @@
 import { Buffer } from "node:buffer";
 
-export type CharsetSource =
-  | "content-type"
-  | "html-meta"
-  | "default"
-  | "fallback";
-
-export interface DecodedText {
-  text: string;
-  charset: string;
-  charsetSource: CharsetSource;
+export interface BodyDecoder {
+  decoder: TextDecoder;
+  charsetSource: "bom" | "content-type" | "html-meta" | "default" | "fallback";
   unsupportedCharset?: string;
 }
 
@@ -18,38 +11,24 @@ const CONTENT_TYPE_CHARSET_RE = /(?:^|;)\s*charset\s*=\s*["']?([^;\s"']+)/i;
 const META_CHARSET_RE = /<meta\b[^>]*\bcharset\s*=\s*["']?([^\s"'/>;]+)/i;
 const META_HTTP_EQUIV_RE = /<meta\b[^>]*\bcontent\s*=\s*["'][^"']*charset\s*=\s*([^\s;"']+)/i;
 
-export function decodeTextBody(
-  body: Buffer | Uint8Array,
-  contentType?: string,
-): DecodedText {
-  const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body);
-  const declared = charsetFromContentType(contentType);
-  const fromMeta =
-    declared === undefined && looksLikeHtml(bytes, contentType)
-      ? charsetFromHtmlMeta(bytes)
-      : undefined;
-  const requested = declared ?? fromMeta ?? "utf-8";
-  const source: CharsetSource = declared
-    ? "content-type"
-    : fromMeta
-      ? "html-meta"
-      : "default";
+function byteOrderMark(sample: Buffer): string | undefined {
+  if (sample[0] === 0xff && sample[1] === 0xfe) return "utf-16le";
+  if (sample[0] === 0xfe && sample[1] === 0xff) return "utf-16be";
+  if (sample[0] === 0xef && sample[1] === 0xbb && sample[2] === 0xbf) return "utf-8";
+  return undefined;
+}
 
+export function createBodyDecoder(sample: Buffer, contentType?: string): BodyDecoder {
+  const bom = byteOrderMark(sample);
+  if (bom) return { decoder: new TextDecoder(bom), charsetSource: "bom" };
+  const declared = charsetFromContentType(contentType);
+  const meta = !declared && looksLikeHtml(sample, contentType) ? charsetFromHtmlMeta(sample) : undefined;
+  const requested = declared ?? meta;
+  if (!requested) return { decoder: new TextDecoder(), charsetSource: "default" };
   try {
-    const decoder = new TextDecoder(requested, { fatal: false });
-    return {
-      text: decoder.decode(bytes),
-      charset: decoder.encoding,
-      charsetSource: source,
-    };
+    return { decoder: new TextDecoder(requested), charsetSource: declared ? "content-type" : "html-meta" };
   } catch {
-    const decoder = new TextDecoder("utf-8", { fatal: false });
-    return {
-      text: decoder.decode(bytes),
-      charset: decoder.encoding,
-      charsetSource: "fallback",
-      unsupportedCharset: requested,
-    };
+    return { decoder: new TextDecoder(), charsetSource: "fallback", unsupportedCharset: requested };
   }
 }
 
@@ -59,7 +38,7 @@ function charsetFromContentType(contentType: string | undefined): string | undef
   return match?.[1]?.trim();
 }
 
-function looksLikeHtml(body: Buffer, contentType: string | undefined): boolean {
+export function looksLikeHtml(body: Buffer, contentType: string | undefined): boolean {
   if (contentType && HTML_CONTENT_TYPE_RE.test(contentType)) return true;
   if (contentType && !/^(?:text\/plain|application\/octet-stream)\b/i.test(contentType)) {
     return false;

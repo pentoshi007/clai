@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { EventEmitter } from "node:events";
-import { brotliCompressSync, gzipSync } from "node:zlib";
+import { Readable } from "node:stream";
+import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync } from "node:zlib";
 import type { ClientRequest, IncomingMessage } from "node:http";
 
 import { describe, expect, it } from "vitest";
@@ -67,44 +68,33 @@ const dnsLookup = async (): Promise<{ address: string; family: number }> => ({
 
 const PAGE = "<html><body><h1>Compressed evidence</h1></body></html>";
 
-describe("content-encoding decoding", () => {
-  it("leaves an unencoded body untouched", () => {
-    const body = Buffer.from(PAGE, "utf8");
-    const decoded = decodeContentEncoding(body, undefined);
-    expect(decoded.applied).toEqual([]);
-    expect(decoded.body).toBe(body);
+async function decode(body: Buffer, header?: string): Promise<string> {
+  const source = Readable.from([body.subarray(0, 1), body.subarray(1)]);
+  const chunks: Uint8Array[] = [];
+  for await (const bytes of decodeContentEncoding(source, header)) chunks.push(bytes);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+describe("streaming content-encoding decoding", () => {
+  it.each([undefined, "identity"])("leaves %s responses untouched", (header) => {
+    const source = Readable.from([PAGE]);
+    expect(decodeContentEncoding(source, header)).toBe(source);
   });
 
-  it("treats identity as no encoding", () => {
-    const body = Buffer.from(PAGE, "utf8");
-    expect(decodeContentEncoding(body, "identity").applied).toEqual([]);
+  it.each([
+    ["gzip", gzipSync(PAGE)],
+    ["br", brotliCompressSync(PAGE)],
+    ["deflate", deflateSync(PAGE)],
+    ["deflate", deflateRawSync(PAGE)],
+    ["gzip, br", brotliCompressSync(gzipSync(PAGE))],
+    ["gzip", Buffer.from(PAGE)],
+  ] as const)("decodes split %s responses", async (header, bytes) => {
+    expect(await decode(bytes, header)).toBe(PAGE);
   });
 
-  it("inflates gzip", () => {
-    const decoded = decodeContentEncoding(gzipSync(Buffer.from(PAGE, "utf8")), "gzip");
-    expect(decoded.applied).toEqual(["gzip"]);
-    expect(decoded.body.toString("utf8")).toBe(PAGE);
-  });
-
-  it("inflates brotli", () => {
-    const decoded = decodeContentEncoding(
-      brotliCompressSync(Buffer.from(PAGE, "utf8")),
-      "br",
-    );
-    expect(decoded.applied).toEqual(["br"]);
-    expect(decoded.body.toString("utf8")).toBe(PAGE);
-  });
-
-  it("returns the original bytes when the declared encoding does not apply", () => {
-    const body = Buffer.from(PAGE, "utf8");
-    const decoded = decodeContentEncoding(body, "gzip");
-    expect(decoded.applied).toEqual([]);
-    expect(decoded.body.toString("utf8")).toBe(PAGE);
-  });
-
-  it("ignores encodings it does not implement", () => {
-    const body = Buffer.from(PAGE, "utf8");
-    expect(decodeContentEncoding(body, "compress").applied).toEqual([]);
+  it("does not present corrupted or unsupported encodings as complete text", async () => {
+    await expect(decode(Buffer.from(PAGE), "compress")).rejects.toThrow(/Unsupported Content-Encoding/);
+    await expect(decode(gzipSync(PAGE).subarray(0, -5), "gzip")).rejects.toThrow();
   });
 });
 

@@ -11,11 +11,14 @@ interface HttpExchange {
   readonly redirectHops: RedirectHop[];
 }
 
-type RequestResult = { error: string } | (HttpExchange & {
+export interface HttpResponse extends HttpExchange {
+  signal: AbortSignal;
   attempts: number;
   lastNetworkError: unknown;
   cleanup: () => Promise<void>;
-});
+}
+
+type RequestResult = { error: string } | HttpResponse;
 
 export interface HttpTransportOptions {
   method?: string | undefined;
@@ -157,15 +160,27 @@ function retryDelay(error: unknown, options: HttpTransportOptions, attempts: num
   return retryDelayMs(attempts);
 }
 
+function attemptFailure(error: unknown, signal: AbortSignal, options: HttpTransportOptions): unknown {
+  if (!signal.aborted || options.signal?.aborted || error instanceof HttpPolicyError) return error;
+  return new Error(`Request timed out after ${clampTimeoutMs(options.timeoutMs)}ms`);
+}
+
+function retrySettings(initial: RequestState, options: HttpTransportOptions) {
+  const reads = initial.method === "GET" || initial.method === "HEAD";
+  return {
+    retries: reads ? clampRetries(options.retries ?? DEFAULT_RETRIES) : 0,
+    ownedLoopback: reads && initial.localProbe && options.iOwnThis === true,
+  };
+}
+
 async function requestCandidate(
   initial: RequestState,
   options: HttpTransportOptions,
   access: ReturnType<typeof createDestinationPolicy>,
   dispatch: DispatchState,
-): Promise<RequestResult | undefined> {
+): Promise<HttpResponse | undefined> {
   const timeout = clampTimeoutMs(options.timeoutMs);
-  const reads = initial.method === "GET" || initial.method === "HEAD";
-  const retries = reads ? clampRetries(options.retries ?? DEFAULT_RETRIES) : 0;
+  const { retries, ownedLoopback } = retrySettings(initial, options);
   for (let attempt = 1; ; attempt += 1) {
     options.signal?.throwIfAborted();
     dispatch.attempts += 1;
@@ -176,18 +191,20 @@ async function requestCandidate(
       const exchange = await followRedirects(initial, options, access, lease.signal, dispatch);
       if (attempt > retries || !RETRY_STATUSES.has(exchange.response.status)) {
         retain = true;
-        return { ...exchange, attempts: dispatch.attempts, lastNetworkError: dispatch.lastNetworkError, cleanup: async () => {
-          lease.cleanup();
-          await access.close();
-        } };
+        return {
+          ...exchange, signal: lease.signal, attempts: dispatch.attempts, lastNetworkError: dispatch.lastNetworkError,
+          cleanup: async () => {
+            lease.cleanup();
+            await access.close();
+          },
+        };
       }
       await drainResponse(exchange.response);
       delay = retryDelayMs(attempt);
     } catch (error) {
-      const timedOut = lease.signal.aborted && !options.signal?.aborted && !(error instanceof HttpPolicyError);
-      const failure = timedOut ? new Error(`Request timed out after ${timeout}ms`) : error;
+      const failure = attemptFailure(error, lease.signal, options);
       dispatch.lastNetworkError = failure;
-      const wait = retryDelay(failure, options, attempt, retries, reads && initial.localProbe && options.iOwnThis === true);
+      const wait = retryDelay(failure, options, attempt, retries, ownedLoopback);
       if (wait === "next") return undefined;
       delay = wait;
     } finally {

@@ -21,7 +21,7 @@ import { extractProjectRootFromPlan, getActiveProjectRoot, setActiveProjectRootI
 import { outOfScopeToolMessage } from "../../scope-context.js";
 import { isAbortError } from "../../session-policy.js";
 import { TOOL_ABORT_GRACE_MS, applyDestinationCwd, isEvidenceWorkTool, toolHardBudgetMs, toolStallBudgetMs } from "../../task-evidence.js";
-import { formatToolContext, saveToolOutput } from "../../tool-output-formatting.js";
+import { fetchesPage, formatToolContext, saveToolOutput } from "../../tool-output-formatting.js";
 import { accountToolOutcome } from "../../turn/outcome-accounting.js";
 import { linkResponderJobToPlan } from "../../turn/responder-job-linkage.js";
 import { reconcileScaffoldOutcome } from "../../turn/scaffold-outcome.js";
@@ -566,6 +566,7 @@ export const runSingleTool = async (
       ...(call.name === "terminal.send" ? { userMessages: deps.messages } : {}),
       llmProvider: deps.provider(),
       llmModel: deps.model(),
+      fetchInlineBytes: fetchesPage(call) ? deps.fetchInlineBytes() : undefined,
       sessionId: deps.session.sessionId,
       ...(deps.toolState.delegation?.taskId ? { taskId: deps.toolState.delegation.taskId } : {}),
       ...(deps.toolState.delegation ? { delegationId: deps.toolState.delegation.id } : {}),
