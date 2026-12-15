@@ -1,0 +1,62 @@
+# Bug bounty operations: programs, chaining, and payout discipline
+
+Use when the engagement is a bug bounty program (public or private) rather than a contracted pentest or red team. The hunting method is shared with [operations](operations.md) and the domain guides; this file covers what programs reward, how to choose targets, and how findings become accepted reports. Program rules are scope law — read them verbatim into `scope.md` before testing.
+
+## Mode confirmation (before anything else)
+
+The same target yields different valid findings per engagement type. Confirm which mode applies and write it as the first line of your notes:
+
+| Mode | What counts | What gets rejected |
+| --- | --- | --- |
+| Bug bounty | Impact-demonstrated bugs, chained to attacker-attainable harm | Hygiene alone (EOL software, permissive headers, stack traces, best-practice gaps) |
+| Pentest (signed SoW) | Per SoW — usually hygiene + impact + recon | Out-of-scope assets, unsigned testing |
+| Red team | Hygiene + recon + defensive observations are deliverables | Nothing — even "no finding" can be a positive observation |
+| Internal audit | Compliance-mapped findings | Findings without a control mapping |
+
+If the language is mixed, default to bounty discipline (strictest validation) until clarified. Hygiene observations on a bounty target are context and chain fuel, never standalone submissions.
+
+## Session discipline
+
+- **Define → select → execute:** name today's feature and impact goal, pick one or two bug classes, and hunt only those. Wandering burns validity and budget.
+- **One target per working context.** Findings, payloads, and stack assumptions bleed across targets in a long session; checkpoint per target in the ledger ([operations](operations.md)) and reload it on return instead of trusting memory.
+- **Rotation clock:** if ~20 minutes pass without progress on one endpoint/class, rotate (different endpoint, class, or axis of expansion). Stop signals: uniform 403s, 20+ identical responses, five stacked preconditions, 30+ minutes stuck. Rotation is not surrender — park the lead with its reopening condition.
+- **Pre-hunt intelligence pays most:** disclosed reports for this program/stack (what pays, what severity language works, what is picked over), fix diffs for disclosed bugs (hunt the same anti-pattern elsewhere), and developer psychology (new features, integrations, migrations, and admin/support tooling are where the mental model is thinnest).
+
+## Target selection: go / no-go
+
+Score before investing hours: scope breadth and asset freshness, program responsiveness and payout history, stack familiarity, and competition (fresh programs and newly added assets beat picked-over flagships). For smart-contract programs, pre-dive kill signals (tiny TVL, multiple top-tier audits of the current version, minimal surface) live in [crypto and contracts](crypto-contracts.md). A quick surface pass that shows only static marketing surface with no auth, API, or user data is a no-go — move on and record why.
+
+## Cluster hunting (A → B → C)
+
+One bug is rarely alone. When bug A confirms, hunt its neighborhood before writing anything: same feature other roles, same pattern other endpoints, same root cause other versions/channels. Known chain shapes to check immediately:
+
+| Found A | Check B | Check C |
+| --- | --- | --- |
+| IDOR read on one verb | Write/delete verbs on the same path | Sibling endpoints, bulk/export paths |
+| IDOR on current version | Same flaw on old/mobile version | Leaked IDs fueling the next IDOR |
+| Auth bypass on one entrance | Every sibling in the same controller | Legacy/old-version entrances |
+| Stored XSS | Higher-role viewers (admin/support) | Email/export/PDF rendering of the same data |
+| SSRF with callback | Internal services reachable | Redirect-chained SSRF, metadata path |
+| Open redirect | OAuth code theft via redirect chaining | Host-header/reset poisoning |
+| Source/spec leak | Undocumented operations in the spec | Secrets and old versions in the same leak |
+| Subdomain takeover | OAuth redirect allowlists naming it | Parent-domain cookie scope, CSP trust |
+
+Chains must be proven edge by edge with compatible preconditions ([evidence and closure](evidence-reporting.md)). A conditionally-valid primitive (open redirect, blind SSRF, self-XSS) is chain fuel — hunt the chain before submitting it alone at low severity.
+
+## Intel loop (between sessions)
+
+Refresh per target: new CVEs/advisories for the fingerprinted stack (version-confirmed, not headline-matched), newly disclosed reports on the program, new features/assets added to scope, and your own untested-surface list. New assets and post-patch regressions are the highest-yield re-entry points; after a fix ships, diff the surface (status flips, new routes, stack drift) and retest siblings of the fixed bug first ([triage](triage.md) regression method).
+
+## Validation and submission economics
+
+Run every candidate through [triage](triage.md) and the false-positive challenge in [evidence and closure](evidence-reporting.md) before drafting. Bounty-specific killers: theoretical impact without a demonstrated step, hygiene dressed as vulnerability, duplicate root causes (search disclosed reports by invariant, not title), and out-of-scope assets. Severity is argued from demonstrated effect in the program's own taxonomy (Bugcrowd VRT where applicable — closest supported category, adjustment justified by impact, never invented categories; see [release review](disclosure.md)). Reports are written plainly, self-contained in `submission/`, and never auto-submitted without the operator's explicit approval where the workflow requires it.
+
+## Persistence across sessions
+
+Keep the per-target ledger current: tested matrix, negatives with envelopes, parked leads with reopening conditions, and confirmed findings. Cross-target memory (which classes pay on which stacks) is generic craft knowledge — record it without target-identifying data unless the operator opts into persistent per-target recall. On return, reload the ledger and resume at the frontier instead of re-running recon.
+
+## When blocked
+
+A dead class on this target is data: record the envelope tested, rotate class or target, and let intel (new assets, patches, disclosures) reopen it later. Never manufacture findings to justify time spent — a clean, well-evidenced negative session preserves validity ratio and program trust.
+
+**Field kit.** Program scope/hacktivity archives, fix-diff reading, surface-diff snapshots between sessions, and the shared proxy/callback toolkit from the domain guides. The kit serves target selection and chaining; proof standards never relax for bounty work.

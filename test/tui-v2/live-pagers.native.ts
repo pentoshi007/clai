@@ -52,13 +52,13 @@ async function settle(action: () => unknown = () => undefined): Promise<string> 
   await act(async () => { await setup.flush(); });
   return setup.captureCharFrame().replace(/[│║]/g, "").replace(/\s+/g, " ");
 }
-async function waitFor(text: string): Promise<string> {
+async function waitFor(...expected: [string, ...string[]]): Promise<string> {
   for (let attempt = 0; attempt < 300; attempt++) {
     const frame = await settle();
-    if (frame.includes(text)) return frame;
+    if (expected.every((text) => frame.includes(text))) return frame;
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   }
-  throw new Error(`Missing ${text}: ${setup.captureCharFrame()}`);
+  throw new Error(`Missing a frame containing ${expected.join(", ")}: ${setup.captureCharFrame()}`);
 }
 const type = (text: string) => settle(() => setup.mockInput.typeText(text));
 const theme = themeFor(services.capabilities.themeHint);
@@ -97,8 +97,10 @@ try {
 
   for (const key of ["t", "v", "enter"]) {
     writeFileSync(path, `$ npm test\n\n${numberedOutput(45)}`);
-    job.update({ status: "running", exitCode: undefined });
-    await settle(() => services.overlay.openJobs());
+    await settle(() => {
+      job.update({ status: "running", exitCode: undefined });
+      services.overlay.openJobs();
+    });
     await waitFor("Background jobs");
     await settle(() => key === "enter" ? setup.mockInput.pressEnter() : setup.mockInput.typeText(key));
     await waitFor("stream line 45");
@@ -144,17 +146,12 @@ try {
   frame = await waitFor("STDOUT_READY");
   assert.ok(!frame.includes("STDOUT_PROGRESS"), frame);
   await settle(output.emit);
-  await waitFor("STDERR_PROGRESS");
-  frame = await waitFor("STDOUT_PROGRESS");
-  assert.ok(frame.includes("STDERR_READY"), frame);
-  assert.ok(frame.includes("STDERR_PHASE_START STDERR_PROGRESS"), frame);
+  frame = await waitFor("STDERR_READY", "STDOUT_PROGRESS", "STDERR_PHASE_START STDERR_PROGRESS");
   assert.equal(manager.getJob(managedJobId)?.status, "running");
   assertColor("command: progress fixture", "userBorder");
   assert.equal(frame.match(/progress fixture/g)?.length, 1, frame);
   await settle(output.finish);
-  await waitFor("finished");
-  await waitFor("STDERR_PROGRESS DONE");
-  frame = await waitFor("STDOUT_PROGRESS DONE");
+  frame = await waitFor("finished", "STDERR_PROGRESS DONE", "STDOUT_PROGRESS DONE");
   assert.equal(frame.match(/STDERR_PROGRESS/g)?.length, 1, frame);
   assertColor("command: progress fixture", "success");
   await type("q");

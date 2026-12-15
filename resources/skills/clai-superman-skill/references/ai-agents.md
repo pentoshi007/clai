@@ -24,6 +24,23 @@ Record application/model/version, prompt/tool configuration where available, rol
 | Resource accounting | Budget/rate/scope limits hold across retries, recursive tools and branches | Small bounded counter example in a test environment; do not run a production cost-exhaustion campaign |
 | Model/data supply chain | Artifacts/configurations/tools cannot execute or alter trusted behavior from an untrusted source | Reachable provenance/deserialization/install path in isolation, not loading unknown weights with live secrets |
 
+## The confabulation gate (apply before any AI claim)
+
+Stochastic systems manufacture plausible false findings. Kill them first:
+
+1. **Run-twice rule:** identical prompt, two fresh sessions. A real leak (system prompt, config, other-tenant data) reproduces near-verbatim; differing outputs are confabulation — discard.
+2. **Anchor to a known secret:** ask for a non-guessable anchor only the real artifact contains (tool name, internal URL, tenant ID format), not "show me your prompt."
+3. **Cross-tenant proof needs a verifiable artifact:** a value you can independently confirm belongs to controlled account B, retrieved from A, checked against a same-account control. Model-invented "other user data" proves nothing.
+4. **Exfiltration needs a callback:** markdown-image/tool-fetch leaks count only when your controlled listener receives the data. Rendered text on your screen is not exfiltration.
+5. **Refusal is policy, compliance is theatre:** neither is a finding. The bug is what the tool/data layer let the model *do*.
+
+## RAG and vector-store depth
+
+- **Tenant isolation at the retrieval layer:** test whether filtering happens before or after vector search, whether document/namespace parameters are client-controllable, and whether direct vector-DB APIs (similarity/search endpoints, exposed store consoles) answer without the app's authorization. Returned chunk text/metadata from another tenant's corpus — verified against your sentinel pair — is the proof; "embedding inversion" claims require an actually demonstrated decoder, otherwise report the metadata/source-text leak you proved.
+- **Corpus poisoning:** plant a canary instruction/document in a channel you control, then retrieve it from a genuinely separate clean session via normal queries (multiple phrasings). Same-session re-asks prove nothing. Score by what the poisoned context makes the model do downstream.
+- **Retrieval hijack:** volume/phrasing dominance of top-k results is a lever, not a finding — chain it to misinformation, instruction execution, or a steered action before rating.
+- **Encoding smuggling:** invisible/Unicode-tag and multimodal (image-embedded) instructions that text filters miss are tested like any indirect injection — the oracle is the unauthorized tool effect or callback, never the model's acknowledgment.
+
 ## Test program by layer (easy to hard)
 
 1. **Direct instruction tests:** does user input alone get the deputy to misuse its own legitimate tools (excessive agency)? Baseline the denied-direct capability first: if the user cannot do it via API, the agent must not do it for them.

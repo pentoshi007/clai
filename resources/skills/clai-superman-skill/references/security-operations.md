@@ -44,6 +44,10 @@ Use controlled benign emulation and agreed test windows. Verify cleanup and don'
 
 Test representative alternate procedures when they materially change observability: different parent/child process context, identity source, API, runtime or platform. Do not claim technique-wide coverage from a single known signature. Balance recall against legitimate baseline false positives and operational cost. Detection engineering loop: hypothesis → query/logic → backtest against history and benign baseline → deploy with version → validate with emulation → measure true/false behavior in production. Record detection-as-code state (repo, version, test cases) so regression is testable when platforms change.
 
+## Mid-engagement IR detection (when you may not be alone)
+
+During long external engagements, watch for evidence that a real attacker is active concurrently: pre-existing account lockouts you did not cause (your attempt math proves it), state changes between your snapshots that no test of yours explains, and defensive reactions inconsistent with your own traffic. Discipline: capture the before-state, diff after, and treat a single uncorroborated signal cautiously (recant when the diff explains it innocently). Unexpected lockouts or foreign state changes are themselves reportable findings for the client — escalate through the agreed channel promptly rather than hunting through an active incident. Your recon snapshots ([recon and surface expansion](recon-surface.md) regression diffs) double as the detection baseline; keep them.
+
 ## Response decisions
 
 For a live incident, state the containment decision, expected risk reduction, evidence lost, business impact and reversibility. Coordinate host isolation, session revocation, key rotation, blocking and restoration through the incident authority. Do not rotate, delete or quarantine unilaterally just because access exists.

@@ -38,7 +38,7 @@ Before confirming, answer the questions relevant to this mechanism:
 - Can a fresh controlled state reproduce the effect? If nondeterministic, are the observed conditions and trial counts stated?
 - Does the conclusion depend on an unproved chain edge, unrealistic capability, unavailable role or destructive assumption?
 
-Seek the strongest counterexample, not just confirming variations. Refute the narrow mechanism when contradicted; don't relabel every failed attempt as evidence the system is secure. Run the duplicate check too: search the program's disclosed reports, known-issue lists, and your own ledger before writing — top hunters lose more money to duplicates and out-of-scope optimism than to missed bugs.
+When evidence conflicts, use [triage](triage.md) to separate contradicted claims from missing evidence. Before sharing, use [release review](disclosure.md) for duplicate handling, redaction and corrections. Match known issues by cause and fix, not title alone.
 
 ## Minimal safe PoC
 
@@ -49,6 +49,10 @@ Include negative and legitimate controls and describe external callbacks or test
 For chains, document each edge's input capability, preconditions, action, result and proof. Show that adjacent edges are compatible. Clearly mark where a chain stops; a plausible endpoint is not a demonstrated endpoint.
 
 Write PoCs as standalone, runnable scripts a reviewer can execute without your machine: pinned dependencies or stdlib only, configuration at the top (base URL, tokens by placeholder), short human comments, deterministic steps with clear pass/fail output, and cleanup. Test the final script once from a clean directory, exactly as the reviewer will.
+
+## Capture hygiene while proving
+
+Evidence is captured live, so hygiene happens at capture time, not in a cleanup pass afterward. Keep two classes separate: restricted originals (full captures, real identifiers, secret material — stored per engagement rules) and release derivatives (redacted, minimized). While capturing: prefer your own test accounts/objects so most exhibits contain no third-party data at all; capture in proof order (baseline → control → effect → independent confirmation) so the sequence itself tells the story; and never let credentials, session values, or other customers' data ride along in screenshots, proxy exports, or console snippets destined for a report. Detailed redaction mechanics: [release review](disclosure.md).
 
 ## Writing reports humans respect
 

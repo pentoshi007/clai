@@ -42,6 +42,27 @@ Audit method that finds the top-1% bugs: (1) entrypoint inventory with auth/effe
 
 Use forked/local test environments and controlled assets for active proofs. Never move other users' funds, manipulate a live market or exercise a production governance change merely to prove an issue. Clearly distinguish a test-harness capability such as arbitrary storage modification from capabilities an external attacker has.
 
+## The ten DeFi failure classes (audit checklist)
+
+Work these against the invariant list; sibling-function comparison is the highest-yield habit — if one function in a family has the guard, check every sibling:
+
+1. **Accounting desync:** paired state variables where one path (especially early returns/fast paths) updates one and not the other, or computes shares before updating totals. Grep accounting variables and every early return in claim/redeem paths.
+2. **Access control:** missing modifiers on siblings, existence-vs-ownership check confusion, silent modifiers that skip instead of reverting, uninitialized proxies/initializers anyone can call.
+3. **Incomplete code paths:** function families (create vs update vs cancel) where one path skips refunds, fees, or state cleanup — diff state changes across the family.
+4. **Boundary arithmetic:** off-by-one, rounding direction, precision/unit mismatch, first-depositor/donation inflation in vault share math.
+5. **Oracle dependence:** spot price, stale feeds, wrong decimals/windows, manipulable liquidity — model manipulation cost with real numbers.
+6. **Reentrancy:** single, cross-function, cross-contract, and read-only variants around every external call/callback.
+7. **Flash-loan composition:** borrowed capital making price/accounting attacks feasible that fail with realistic own capital.
+8. **Signature replay:** missing chain/contract/nonce/domain binding; malleability; signer-role confusion.
+9. **Proxy/upgrade:** storage-layout collisions, unguarded upgrade authority, initializer front-running.
+10. **Token behavior:** fee-on-transfer, rebasing, blocklists, and non-standard returns breaking accounting assumptions.
+
+**Pre-dive kill signals (target selection):** unverified contracts, tiny value secured relative to effort, multiple top-tier audits of the exact current version, and minimal surface argue for skipping; upgradeable proxies, fresh deploys, and unaudited current versions argue for depth. Score the target before spending days ([bug bounty operations](bug-bounty.md)).
+
+**Token/meme-coin fast sweep:** retained mint/freeze/permanent-delegate authorities, hidden mint paths, blacklist/transfer restrictions (honeypots), uncapped fee setters, LP lock/migration backdoors, fake renounce with shadow admins, and bonding-curve parameter control. The retained authority *is* the rug vector: enumerate every privileged function and its current holder on-chain before reading logic. Kill the audit fast when authorities are verifiably revoked and supply/fee invariants are enforced in code.
+
+**Proof standard:** an executable, minimized PoC (fork/invariant test) showing the invariant violation and resulting value/authority change in one run. Pattern-tool hits without the PoC are candidates. Severity follows demonstrated economic loss against the program's matrix, not adjectives.
+
 ## Properties, feasibility and closure
 
 Use stateful property tests and differential accounting models for sequences ordinary unit tests miss. Preserve the seed, initial state, transaction ordering and exact failing invariant. Minimize failing sequences and remove artificial harness privileges.

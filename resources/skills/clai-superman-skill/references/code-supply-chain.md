@@ -58,6 +58,18 @@ For CI, inspect events, permissions, untrusted contexts expanded into scripts, p
 
 For releases, check source/artifact binding, signer/key access, immutable action/dependency references, provenance (SLSA-class attestations: verify, don't admire), promotion, rollback and verification at installation. Signing a compromised artifact doesn't make its source trustworthy. A tag pin and a full immutable commit pin have different guarantees. Verify the verifier: installers and updaters that fetch over TLS but skip signature checks are findings, proven with controlled artifacts.
 
+## CI/CD attack depth
+
+Pipelines are privilege machines: untrusted input in, production credentials out. Build the trigger-to-permission matrix for every workflow/job (trigger event, who can fire it, checkout content, token permissions, runner trust, cache/artifact trust).
+
+- **Untrusted-input injection:** PR/issue titles, branch names, bodies, and labels interpolated into shell steps execute as the workflow. The dangerous shape is privileged triggers (target-branch/fork-PR patterns) that checkout or execute attacker content with secrets present. Prove data flow into the sink first; a privileged trigger whose untrusted input never reaches a sink, or input safely passed via environment variables, is not injectable — retract those.
+- **Runner trust:** self-hosted runners reachable from public/fork workflows, shared caches and artifacts across trust levels, and mutable action references (tags/branches instead of full SHAs) are the persistence/supply vectors. Pinning and per-job token scoping are the fixes to verify.
+- **OIDC federation:** cloud roles assumable from workflow identity with wildcard subject conditions (any repo/branch) collapse the boundary — prove by assuming the role from a controlled workflow and calling caller-identity, not from trust-policy text.
+- **Jenkins-class controllers:** anonymous script consoles and CLI file-expansion reads chain to credential-store theft and admin. A console returning a login page is not anonymous access; require your command output or real file content, with version-in-range confirmation.
+- **Secrets in logs/artifacts/images:** masked values leak via derived encodings and pre-mask output; build artifacts and image layers retain secrets deleted in later layers. Validate recovered secrets as verified-only (a read-only authentication), never by possession of a string.
+- **Terraform/state leakage:** state files in public storage/repos contain live credentials — extract and prove one credential read-only; state with only IDs/ARNs is not a leak.
+- **Dependency confusion and typosquats:** internal package names mined from bundles, manifests, and configs are checked against public registries; a registerable internal name used by builds is the finding, proven by build resolution behavior in a controlled project — never publish to production namespaces outside agreed scope. Pinning, scoped registries, and lockfile integrity are the remediation checks.
+
 ## Secrets and configuration in code
 
 Classify every discovered secret by proven capability (revocable? scoped? production?), never log values, and treat committed-secrets findings as rotations-plus-history problems (the secret lives in git history after deletion). Configuration review follows the same rule: a dangerous default is a finding when the deployment actually inherits it, proven from effective config, not from a sample file.
