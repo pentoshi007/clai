@@ -1,8 +1,8 @@
 import { Capture } from "./capture.js";
 import { decodeContentEncoding } from "./content-encoding.js";
-import { decodeTextBody } from "./decode.js";
-import { toReadableText } from "./readable.js";
-import { HTTP_ERROR_BODY_PREVIEW_BYTES, TRUNCATION_MARKER } from "./types.js";
+import { captureBody } from "./body-stream.js";
+import type { FetchText } from "./fetch-text.js";
+import { addAbortSignal, PassThrough, type Readable } from "node:stream";
 import type { ResponseMode, ResponsePart, WebFetchError } from "./types.js";
 import { Buffer } from "node:buffer";
 import type { LookupAddress, LookupOptions } from "node:dns";
@@ -29,8 +29,6 @@ const BINARY_CONTENT_TYPE_PATTERNS: readonly RegExp[] = [
   /^video\//i,
 ];
 
-const HTML_CONTENT_TYPE_PATTERN = /^(text\/html|application\/xhtml\+xml)/i;
-
 const DEFAULT_USER_AGENT = "clai-web-fetch/1.0";
 
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([
@@ -52,6 +50,7 @@ export interface NormalisedArgs {
 
 export interface RequestLoopContext {
   args: NormalisedArgs;
+  inlineBytes: number;
   capture: Capture;
   controller: AbortController;
   now: () => number;
@@ -68,271 +67,138 @@ interface IssueHopArgs {
   parsed: URL;
   resolvedIp: string;
   resolvedFamily: 4 | 6;
-  hop: number;
 }
 
-type HopOutcome =
-  | {
-      kind: "redirect";
-      status: number;
-      location: string;
-    }
-  | {
-      kind: "terminal";
-      status: number;
-      contentType: string | undefined;
-      body: string;
-      bytesReceived: number;
-      truncated: boolean;
-      truncatedAt?: number;
-    }
-  | {
-      kind: "error";
-      error: WebFetchError;
-    };
+export interface TerminalResponse extends FetchText {
+  kind: "terminal";
+  status: number;
+  contentType: string | undefined;
+  bytesReceived: number;
+  truncated: boolean;
+  truncatedAt?: number;
+}
 
-export async function issueHop(input: IssueHopArgs): Promise<HopOutcome> {
-  const { ctx, currentUrl, parsed, resolvedIp, resolvedFamily } = input;
-  const isHttps = parsed.protocol === "https:";
-  const requestFn = isHttps ? ctx.httpsRequestFn : ctx.httpRequestFn;
+type HopOutcome = TerminalResponse
+  | { kind: "redirect"; status: number; location: string }
+  | { kind: "error"; error: WebFetchError };
+
+function observeSocket(req: ClientRequest, input: IssueHopArgs, dnsEndedAt: number): void {
+  const { ctx, parsed } = input;
+  req.once("socket", (socket: Socket) => {
+    let connectedAt: number | undefined;
+    socket.once("connect", () => {
+      connectedAt = ctx.now();
+      ctx.capture.markTcpConnected(connectedAt - dnsEndedAt);
+    });
+    if (parsed.protocol !== "https:") return;
+    socket.once("secureConnect", () => {
+      if (connectedAt !== undefined) ctx.capture.markTlsHandshaked(ctx.now() - connectedAt, socket as TLSSocket);
+    });
+  });
+}
+
+function requestPage(input: IssueHopArgs): Promise<IncomingMessage> {
+  const { ctx, parsed, resolvedIp, resolvedFamily } = input;
+  const request = parsed.protocol === "https:" ? ctx.httpsRequestFn : ctx.httpRequestFn;
   const dnsEndedAt = ctx.now();
-
-  const requestOptions: RequestOptions = {
+  const req = request(parsed, {
     method: "GET",
     signal: ctx.controller.signal,
     headers: {
       "user-agent": DEFAULT_USER_AGENT,
-      accept: "*/*",
+      accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
       "accept-encoding": "identity",
       host: parsed.host,
     },
-    // request's socket connects to the exact address the SSRF guard
     lookup: pinnedLookup(resolvedIp, resolvedFamily),
-  };
-
-  return new Promise<HopOutcome>((resolve) => {
-    let req: ClientRequest;
-    try {
-      req = requestFn(parsed, requestOptions);
-    } catch (err) {
-      resolve({
-        kind: "error",
-        error: networkError(currentUrl, err),
-      });
-      return;
-    }
-
-    let socketObserved = false;
-    let connectAt: number | undefined;
-    let secureAt: number | undefined;
-    let requestSentAt: number | undefined;
-    let settled = false;
-
-    const finish = (outcome: HopOutcome): void => {
-      if (settled) return;
-      settled = true;
-      resolve(outcome);
-    };
-
-    req.on("socket", (socket: Socket) => {
-      if (socketObserved) return;
-      socketObserved = true;
-
-      socket.once("connect", () => {
-        connectAt = ctx.now();
-        const tcpMs = connectAt - dnsEndedAt;
-        ctx.capture.markTcpConnected(tcpMs);
-      });
-      if (isHttps) {
-        (socket as TLSSocket).once("secureConnect", () => {
-          secureAt = ctx.now();
-          if (connectAt !== undefined) {
-            const tlsMs = secureAt - connectAt;
-            ctx.capture.markTlsHandshaked(tlsMs, socket as TLSSocket);
-          }
-        });
-      }
+  });
+  observeSocket(req, input, dnsEndedAt);
+  const sent = ctx.now();
+  return new Promise((resolve, reject) => {
+    req.once("error", reject);
+    req.once("response", (res: IncomingMessage) => {
+      ctx.capture.markResponse(res.statusCode ?? 0, res.headers, ctx.now() - sent);
+      for (const cookie of collectSetCookieValues(res.headers)) ctx.capture.addSetCookieHeader(cookie);
+      resolve(res);
     });
-
-    req.on("error", (err: Error) => {
-      if (ctx.controller.signal.aborted) {
-        finish({
-          kind: "error",
-          error: timeoutError(currentUrl, ctx.t0, ctx.now),
-        });
-        return;
-      }
-      finish({
-        kind: "error",
-        error: networkError(currentUrl, err),
-      });
-    });
-
-    req.on("response", (res: IncomingMessage) => {
-      const ttfbMs = (() => {
-        if (typeof requestSentAt === "number") {
-          return ctx.now() - requestSentAt;
-        }
-        return ctx.now() - dnsEndedAt;
-      })();
-
-      const status = typeof res.statusCode === "number" ? res.statusCode : 0;
-      const headers = res.headers;
-      ctx.capture.markResponse(status, headers, ttfbMs);
-
-      const setCookieValues = collectSetCookieValues(headers);
-      for (const value of setCookieValues) {
-        ctx.capture.addSetCookieHeader(value);
-      }
-
-      const contentType = headerString(headers["content-type"]);
-
-      if (status >= 300 && status < 400 && REDIRECT_STATUSES.has(status)) {
-        const location = headerString(headers["location"]);
-        if (typeof location === "string" && location.length > 0) {
-          res.resume();
-          finish({ kind: "redirect", status, location });
-          return;
-        }
-      }
-
-      if (
-        typeof contentType === "string" &&
-        BINARY_CONTENT_TYPE_PATTERNS.some((re) => re.test(contentType))
-      ) {
-        res.resume();
-        finish({
-          kind: "error",
-          error: {
-            kind: "binary-content",
-            message: `Refusing binary content type: ${contentType}`,
-            url: currentUrl,
-            status,
-          },
-        });
-        return;
-      }
-
-      if (status >= 400 && status < 600) {
-        if (ctx.args.responsePart === "headers") {
-          res.destroy();
-          finish({
-            kind: "error",
-            error: {
-              kind: "http-error",
-              message: `${status} ${currentUrl}`,
-              status,
-              url: currentUrl,
-            },
-          });
-          return;
-        }
-        readBody(res, HTTP_ERROR_BODY_PREVIEW_BYTES, ctx.controller).then(
-          ({ body, truncated, bytesReceived }) => {
-            let preview = renderBodyPreview(
-              body,
-              truncated,
-              bytesReceived,
-              contentType,
-            );
-            if (
-              ctx.args.responseMode === "readable" &&
-              typeof contentType === "string" &&
-              HTML_CONTENT_TYPE_PATTERN.test(contentType)
-            ) {
-              const readable = toReadableText(
-                decodeTextBody(body, contentType).text,
-                currentUrl,
-              );
-              if (readable) {
-                preview = renderBodyPreview(
-                  Buffer.from(readable, "utf8"),
-                  truncated,
-                  bytesReceived,
-                  "text/plain; charset=utf-8",
-                );
-              }
-            }
-            finish({
-              kind: "error",
-              error: {
-                kind: "http-error",
-                message: `${status} ${currentUrl}`,
-                status,
-                url: currentUrl,
-                bodyPreview: preview,
-              },
-            });
-          },
-          (err) => {
-            if (ctx.controller.signal.aborted) {
-              finish({
-                kind: "error",
-                error: timeoutError(currentUrl, ctx.t0, ctx.now),
-              });
-              return;
-            }
-            finish({
-              kind: "error",
-              error: networkError(currentUrl, err),
-            });
-          },
-        );
-        return;
-      }
-
-      if (ctx.args.responsePart === "headers") {
-        res.destroy();
-        finish({
-          kind: "terminal",
-          status,
-          contentType,
-          body: "",
-          bytesReceived: 0,
-          truncated: false,
-        });
-        return;
-      }
-      readBody(res, ctx.args.maxBytes, ctx.controller).then(
-        ({ body, truncated, bytesReceived }) => {
-          const text = classifyAndDecodeBody({
-            mode: ctx.args.responseMode,
-            contentType,
-            body,
-            maxBytes: ctx.args.maxBytes,
-            baseUrl: currentUrl,
-          });
-          finish({
-            kind: "terminal",
-            status,
-            contentType,
-            body: text,
-            bytesReceived,
-            truncated,
-            ...(truncated ? { truncatedAt: bytesReceived } : {}),
-          });
-        },
-        (err) => {
-          if (ctx.controller.signal.aborted) {
-            finish({
-              kind: "error",
-              error: timeoutError(currentUrl, ctx.t0, ctx.now),
-            });
-            return;
-          }
-          finish({
-            kind: "error",
-            error: networkError(currentUrl, err),
-          });
-        },
-      );
-    });
-
-    requestSentAt = ctx.now();
     req.end();
   });
 }
 
+function responseStream(res: IncomingMessage): Readable {
+  if (typeof res[Symbol.asyncIterator] === "function") return res;
+  const stream = new PassThrough();
+  res.on("data", (chunk: Buffer) => {
+    if (!stream.write(chunk)) res.pause?.();
+  });
+  stream.on("drain", () => res.resume());
+  res.once("end", () => stream.end());
+  res.once("error", (error) => stream.destroy(error));
+  stream.once("close", () => res.destroy());
+  return stream;
+}
+
+function binaryResponse(input: IssueHopArgs, status: number, type: string): HopOutcome {
+  return {
+    kind: "error",
+    error: { kind: "binary-content", message: `Refusing binary content type: ${type}`, url: input.currentUrl, status },
+  };
+}
+
+async function receivePage(input: IssueHopArgs, res: IncomingMessage): Promise<HopOutcome> {
+  const { ctx } = input;
+  const status = res.statusCode ?? 0;
+  const location = headerString(res.headers.location);
+  if (location && REDIRECT_STATUSES.has(status)) {
+    res.destroy();
+    return { kind: "redirect", status, location };
+  }
+  const contentType = headerString(res.headers["content-type"]);
+  if (ctx.args.responsePart === "headers" || status === 204 || status === 304) {
+    res.destroy();
+    return { kind: "terminal", status, contentType, body: "", bytesReceived: 0, truncated: false };
+  }
+  if (contentType && BINARY_CONTENT_TYPE_PATTERNS.some((re) => re.test(contentType))) {
+    res.destroy();
+    return binaryResponse(input, status, contentType);
+  }
+  return readPage(input, res, status, contentType);
+}
+
+async function readPage(input: IssueHopArgs, res: IncomingMessage, status: number, contentType?: string): Promise<HopOutcome> {
+  const { ctx, currentUrl } = input;
+  const stream = addAbortSignal(ctx.controller.signal, responseStream(res));
+  const source = decodeContentEncoding(stream, headerString(res.headers["content-encoding"]));
+  const capture = await captureBody(source, {
+    url: currentUrl,
+    contentType: contentType ?? "",
+    mode: ctx.args.responseMode,
+    maxBytes: ctx.args.maxBytes,
+    inlineBytes: ctx.inlineBytes,
+    signal: ctx.controller.signal,
+  });
+  if (capture.binary) return binaryResponse(input, status, contentType ?? "unknown");
+  const { body, overflow, bytesReceived, truncated } = capture;
+  return {
+    kind: "terminal", status, contentType, body, overflow, bytesReceived, truncated,
+    ...(truncated ? { truncatedAt: bytesReceived } : {}),
+  };
+}
+
+export async function issueHop(input: IssueHopArgs): Promise<HopOutcome> {
+  const { ctx, currentUrl } = input;
+  let response: IncomingMessage | undefined;
+  try {
+    response = await requestPage(input);
+    return await receivePage(input, response);
+  } catch (error) {
+    response?.destroy();
+    const failure = ctx.controller.signal.aborted
+      ? timeoutError(currentUrl, ctx.t0, ctx.now)
+      : networkError(currentUrl, error);
+    return { kind: "error", error: failure };
+  }
+}
 /**
  * Build a Node `lookup` callback that synchronously resolves to
  * `resolvedIp` so the socket connects to the IP the SSRF guard already
@@ -381,144 +247,6 @@ function headerString(value: string | string[] | undefined): string | undefined 
   if (typeof value === "string") return value;
   if (Array.isArray(value)) return value.join(", ");
   return undefined;
-}
-
-function contentEncodingHeader(res: IncomingMessage): string | undefined {
-  const raw = res.headers["content-encoding"];
-  if (Array.isArray(raw)) return raw.join(", ");
-  return typeof raw === "string" ? raw : undefined;
-}
-
-function readBody(
-  res: IncomingMessage,
-  maxBytes: number,
-  controller: AbortController,
-): Promise<{ body: Buffer; truncated: boolean; bytesReceived: number }> {
-  return readRawBody(res, maxBytes, controller).then((raw) => {
-    const decoded = decodeContentEncoding(raw.body, contentEncodingHeader(res));
-    if (decoded.applied.length === 0) return raw;
-    if (decoded.body.byteLength <= maxBytes) {
-      return { ...raw, body: decoded.body };
-    }
-    return {
-      body: decoded.body.subarray(0, maxBytes),
-      truncated: true,
-      bytesReceived: raw.bytesReceived,
-    };
-  });
-}
-
-function readRawBody(
-  res: IncomingMessage,
-  maxBytes: number,
-  _controller: AbortController,
-): Promise<{ body: Buffer; truncated: boolean; bytesReceived: number }> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let bytesReceived = 0;
-    let truncated = false;
-    let settled = false;
-
-    const onData = (chunk: Buffer): void => {
-      if (settled) return;
-      const remaining = maxBytes - bytesReceived;
-      if (remaining <= 0) {
-        truncated = true;
-        bytesReceived = maxBytes;
-        cleanup();
-        try {
-          res.destroy();
-        } catch {
-        }
-        settled = true;
-        resolve({
-          body: Buffer.concat(chunks, bytesReceived),
-          truncated,
-          bytesReceived,
-        });
-        return;
-      }
-      if (chunk.byteLength > remaining) {
-        chunks.push(chunk.subarray(0, remaining));
-        bytesReceived += remaining;
-        truncated = true;
-        cleanup();
-        try {
-          res.destroy();
-        } catch {
-        }
-        settled = true;
-        resolve({
-          body: Buffer.concat(chunks, bytesReceived),
-          truncated,
-          bytesReceived,
-        });
-        return;
-      }
-      chunks.push(chunk);
-      bytesReceived += chunk.byteLength;
-    };
-
-    const onEnd = (): void => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve({
-        body: Buffer.concat(chunks, bytesReceived),
-        truncated,
-        bytesReceived,
-      });
-    };
-
-    const onError = (err: Error): void => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err);
-    };
-
-    function cleanup(): void {
-      res.removeListener("data", onData);
-      res.removeListener("end", onEnd);
-      res.removeListener("error", onError);
-    }
-
-    res.on("data", onData);
-    res.once("end", onEnd);
-    res.once("error", onError);
-  });
-}
-
-function classifyAndDecodeBody(input: {
-  mode: ResponseMode;
-  contentType: string | undefined;
-  body: Buffer;
-  maxBytes: number;
-  baseUrl?: string;
-}): string {
-  const decoded = decodeTextBody(input.body, input.contentType).text;
-
-  if (input.mode === "raw") return decoded;
-
-  if (
-    typeof input.contentType === "string" &&
-    HTML_CONTENT_TYPE_PATTERN.test(input.contentType)
-  ) {
-    return toReadableText(decoded, input.baseUrl);
-  }
-
-  return decoded;
-}
-
-function renderBodyPreview(
-  body: Buffer,
-  truncated: boolean,
-  _bytesReceived: number,
-  contentType?: string,
-): string {
-  const text = decodeTextBody(body, contentType).text;
-  if (!truncated) return text;
-  return `${text}${TRUNCATION_MARKER}`;
 }
 
 export function timeoutError(

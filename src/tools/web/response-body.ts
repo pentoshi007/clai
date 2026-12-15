@@ -5,34 +5,33 @@ import { applyToCookies, applyToHeaders } from "./redact.js";
 import { NormalisedArgs } from "./request-loop.js";
 import { DEFAULT_INCLUDE_HEADERS, DEFAULT_INCLUDE_REDIRECT_CHAIN, DEFAULT_INCLUDE_TIMING, DEFAULT_MAX_BYTES, DEFAULT_REDACT_SENSITIVE, FETCH_TIMEOUT_MS, METADATA_BUDGET_BYTES } from "./types.js";
 import type { CookieInfo, HeaderMap, RedirectChain, ResponseMode, TimingInfo, WebFetchError, WebFetchMetadata, WebFetchOutcome } from "./types.js";
+import type { TerminalResponse } from "./issue-hop.js";
+import { HTTP_ERROR_BODY_PREVIEW_BYTES, TRUNCATION_MARKER } from "./types.js";
 
-interface BuildSuccessInput {
+interface ResponseInput extends TerminalResponse {
   args: NormalisedArgs;
   capture: Capture;
   lastUrl: string;
-  body: string;
-  bytesReceived: number;
-  truncated: boolean;
-  truncatedAt?: number;
-  contentType: string | undefined;
   now: () => number;
   t0: number;
 }
 
-/**
- * Compose a successful {@link WebFetchOutcome} from the captured
- * fields, applying redaction and the 64 KiB metadata budget.
- *
- * Implements the design's "Pipeline steps in detail" §11–12: redact
- * before metadata assembly, then run `budget.enforce` so the final
- * `metadata.budget.metadataBytes` reflects the size of the *trimmed*
- * payload.
- */
-export function buildSuccessOutcome(input: BuildSuccessInput): WebFetchOutcome {
-  const totalMs = input.now() - input.t0;
-  const captured = input.capture.finalize(totalMs);
+function httpError(input: ResponseInput): WebFetchError {
+  const { status, lastUrl: url } = input;
+  const error: WebFetchError = { kind: "http-error", message: `${status} ${url}`, status, url };
+  if (input.args.responsePart === "headers") return error;
+  const bytes = Buffer.from(input.body.slice(0, HTTP_ERROR_BODY_PREVIEW_BYTES + 1));
+  const clipped = input.truncated || input.overflow || bytes.length > HTTP_ERROR_BODY_PREVIEW_BYTES;
+  const preview = new TextDecoder().decode(bytes.subarray(0, HTTP_ERROR_BODY_PREVIEW_BYTES), { stream: true });
+  return { ...error, bodyPreview: clipped ? preview + TRUNCATION_MARKER : preview };
+}
+
+export function buildResponseOutcome(input: ResponseInput): WebFetchOutcome {
+  const captured = input.capture.finalize(input.now() - input.t0);
+  const failed = input.status >= 400 && input.status < 600;
   return {
-    ok: true,
+    ok: !failed,
+    ...(failed ? { error: httpError(input) } : {}),
     metadata: assembleMetadata({
       args: input.args,
       captured,
@@ -42,11 +41,10 @@ export function buildSuccessOutcome(input: BuildSuccessInput): WebFetchOutcome {
       contentType: input.contentType,
       bytesReceived: input.bytesReceived,
       truncated: input.truncated,
-      ...(input.truncatedAt !== undefined
-        ? { truncatedAt: input.truncatedAt }
-        : {}),
+      ...(input.truncatedAt !== undefined ? { truncatedAt: input.truncatedAt } : {}),
     }),
     body: input.body,
+    overflow: input.overflow,
   };
 }
 

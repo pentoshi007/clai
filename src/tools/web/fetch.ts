@@ -1,161 +1,79 @@
-
 import type { ToolResult } from "../../types.js";
 import { auditLog } from "../../store/logs.js";
 import { loadScopeForSession } from "../../store/scope.js";
 import type { ToolRunOptions } from "../registry.js";
 import { selectOutput } from "../output-selection.js";
-import {
-  webFetchCore,
-  type WebFetchCoreOptions,
-} from "./fetch-core.js";
+import { webFetchCore, type WebFetchCoreOptions } from "./fetch-core.js";
+import { presentFetch } from "./fetch-output.js";
+import { FETCH_INLINE_BYTES } from "./fetch-text.js";
 import { buildFetchAuditPayload } from "./audit.js";
-import {
-  TRUNCATION_MARKER,
-  type WebFetchArgs,
-  type WebFetchOutcome,
-} from "./types.js";
+import type { WebFetchArgs, WebFetchMetadata, WebFetchOutcome } from "./types.js";
 
 export interface WebFetchOptions extends ToolRunOptions {
   core?: WebFetchCoreOptions;
 }
 
-/**
- * Run `web.fetch`. Always emits a single audit-log entry; never throws —
- * argument validation, SSRF blocks, network errors, HTTP errors, and
- * timeouts surface as `ok=false` results.
- */
-export async function webFetch(
-  args: WebFetchArgs,
-  options: WebFetchOptions = {},
-): Promise<ToolResult> {
+export async function webFetch(args: WebFetchArgs, options: WebFetchOptions = {}): Promise<ToolResult> {
+  const startedAt = Date.now();
+  const inlineBytes = options.fetchInlineBytes ?? options.core?.inlineBytes ?? FETCH_INLINE_BYTES;
   const core: WebFetchCoreOptions = {
-    ...(options.core ?? {}),
+    ...options.core,
+    inlineBytes,
     scope: options.core?.scope ?? await loadScopeForSession(options.sessionId),
     ...(options.signal ? { signal: options.signal } : {}),
   };
   const outcome = await webFetchCore(args, core);
-
-  void emitAudit(outcome);
-
-  return outcome.ok ? renderSuccess(outcome, args) : renderError(outcome, args);
-}
-
-async function emitAudit(outcome: WebFetchOutcome): Promise<void> {
-  try {
-    await auditLog("tool.web_fetch", buildFetchAuditPayload(outcome));
-  } catch {
-  }
-}
-
-function renderSuccess(
-  outcome: WebFetchOutcome,
-  args: WebFetchArgs,
-): ToolResult {
+  void auditLog("tool.web_fetch", buildFetchAuditPayload(outcome)).catch(() => undefined);
+  if (!outcome.ok && outcome.error?.kind !== "http-error") return renderError(outcome, args);
   const meta = outcome.metadata;
-  const part = args.responsePart ?? "full";
-  const hasDiagnostics = Boolean(
-    meta.headers || meta.tls || meta.timing || meta.redirectChain,
-  );
-  const summary = `${meta.finalUrl} ${meta.status}${meta.contentType ? ` ${meta.contentType}` : ""}`;
-  const second = `mode=${meta.mode}  resolvedIp=${meta.resolvedIp || "?"}  bytes=${meta.bytesReceived}${meta.truncated ? ` (truncated@${meta.truncatedAt ?? meta.bytesReceived})` : ""}`;
-
-  const jsonBlock = JSON.stringify(
-    {
-      requestedUrl: meta.requestedUrl,
-      finalUrl: meta.finalUrl,
-      status: meta.status,
-      contentType: meta.contentType,
-      resolvedIp: meta.resolvedIp,
-      finalHostname: meta.finalHostname,
-      mode: meta.mode,
+  try {
+    return await presentFetch(outcome, args, {
+      ok: outcome.ok,
+      prefix: responsePrefix(meta, args),
       bytesReceived: meta.bytesReceived,
       truncated: meta.truncated,
-      truncatedAt: meta.truncatedAt,
-      headers: meta.headers,
-      tls: meta.tls,
-      timing: meta.timing,
-      redirectChain: meta.redirectChain,
-      cookies: meta.cookies,
-      budget: meta.budget,
-    },
-    null,
-    2,
-  );
-
-  const wireTruncationNotice = `[WIRE TRUNCATED at ${(meta.truncatedAt ?? meta.bytesReceived).toLocaleString()} bytes; raise maxBytes for more body]`;
-  let output: string;
-  if (part === "body") {
-    output = meta.truncated
-      ? `${outcome.body}\n${wireTruncationNotice}`
-      : outcome.body;
-  } else if (part === "headers") {
-    output = `${summary}\n${second}\n\n${jsonBlock}`;
-  } else if (!hasDiagnostics && meta.mode === "readable") {
-    output = [
-      `URL: ${meta.finalUrl}`,
-      `Status: ${meta.status}${meta.contentType ? ` (${meta.contentType})` : ""}`,
-      `Bytes: ${meta.bytesReceived}${meta.truncated ? ` (truncated at ${meta.truncatedAt ?? meta.bytesReceived})` : ""}`,
-      "",
-      "Content:",
-      outcome.body,
-    ].join("\n");
-  } else {
-    output = `${summary}\n${second}\n\n${jsonBlock}\n\n---\n${outcome.body}`;
+      elapsedMs: Date.now() - startedAt,
+      inlineBytes,
+      signal: core.signal,
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return { ok: false, output: `web.fetch: ${reason}`, exitCode: core.signal?.aborted ? 130 : 1 };
   }
-
-  const renderedOutput = output;
-  output = selectOutput(renderedOutput, args);
-  if (
-    part === "body" &&
-    meta.truncated &&
-    !output.includes(wireTruncationNotice)
-  ) {
-    output = selectOutput(
-      output ? `${wireTruncationNotice} ${output}` : wireTruncationNotice,
-      { maxOutputBytes: args.maxOutputBytes },
-    );
-  }
-  return {
-    ok: true,
-    output,
-    exitCode: 0,
-    truncated: meta.truncated || output !== renderedOutput,
-    stats: {
-      bytesRead: meta.bytesReceived,
-      bytesDropped: Math.max(0, Buffer.byteLength(outcome.body) - Buffer.byteLength(output)),
-      linesRead: outcome.body.split("\n").length,
-      elapsedMs: meta.timing?.totalMs ?? 0,
-    },
-  };
 }
 
-function renderError(
-  outcome: WebFetchOutcome,
-  args: WebFetchArgs,
-): ToolResult {
-  const err = outcome.error;
-  const head = err?.message ?? "web.fetch failed";
-  const body = JSON.stringify(
-    {
-      error: err,
-      requestedUrl: outcome.metadata.requestedUrl,
-      finalUrl: outcome.metadata.finalUrl,
-      resolvedIp: outcome.metadata.resolvedIp,
-      finalHostname: outcome.metadata.finalHostname,
-      headers: outcome.metadata.headers,
-    },
-    null,
-    2,
-  );
-  const preview = err?.kind === "scope-denied" ? head : err?.bodyPreview ?? "";
-  const renderedOutput = args.responsePart === "body" ? preview : `${head}\n\n${body}`;
-  const output = selectOutput(renderedOutput, args);
-  return {
-    ok: false,
-    output,
-    truncated:
-      output !== renderedOutput ||
-      Boolean(err?.bodyPreview?.includes(TRUNCATION_MARKER)),
-    exitCode: 1,
-  };
+function responsePrefix(meta: WebFetchMetadata, args: WebFetchArgs): string {
+  if (args.responsePart === "body") return "";
+  const hasDiagnostics = [meta.headers, meta.tls, meta.timing, meta.redirectChain].some(Boolean);
+  const limited = meta.truncated ? ` (limited by maxBytes=${meta.bytesReceived})` : "";
+  if (!hasDiagnostics && meta.mode === "readable") {
+    return [
+      `URL: ${meta.finalUrl}`,
+      `Status: ${meta.status}${meta.contentType ? ` (${meta.contentType})` : ""}`,
+      `Bytes: ${meta.bytesReceived}${limited}`,
+      "",
+      "Content:",
+      "",
+    ].join("\n");
+  }
+  const summary = `${meta.finalUrl} ${meta.status}${meta.contentType ? ` ${meta.contentType}` : ""}`;
+  const second = `mode=${meta.mode}  resolvedIp=${meta.resolvedIp || "?"}  bytes=${meta.bytesReceived}${limited}`;
+  const block = `${summary}\n${second}\n\n${JSON.stringify(meta, null, 2)}`;
+  return args.responsePart === "headers" ? block : `${block}\n\n---\n`;
+}
+
+function renderError(outcome: WebFetchOutcome, args: WebFetchArgs): ToolResult {
+  const { error, metadata } = outcome;
+  const head = error?.message ?? "web.fetch failed";
+  const body = JSON.stringify({
+    error,
+    requestedUrl: metadata.requestedUrl,
+    finalUrl: metadata.finalUrl,
+    resolvedIp: metadata.resolvedIp,
+    finalHostname: metadata.finalHostname,
+    headers: metadata.headers,
+  }, null, 2);
+  const rendered = args.responsePart === "body" ? head : `${head}\n\n${body}`;
+  const output = selectOutput(rendered, args);
+  return { ok: false, output, truncated: output !== rendered, exitCode: 1 };
 }

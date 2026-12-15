@@ -1,63 +1,43 @@
-import { Buffer } from "node:buffer";
-import {
-  brotliDecompressSync,
-  constants as zlibConstants,
-  inflateSync,
-  unzipSync,
-} from "node:zlib";
+import { PassThrough, Readable, pipeline } from "node:stream";
+import { createBrotliDecompress, createInflate, createInflateRaw, createGunzip } from "node:zlib";
 
-export type ContentEncoding = "gzip" | "deflate" | "br";
-
-const TOLERANT_TRUNCATION = {
-  finishFlush: zlibConstants.Z_SYNC_FLUSH,
-} as const;
-
-function parseEncodings(header: string | undefined): ContentEncoding[] {
-  if (!header) return [];
-  const parsed: ContentEncoding[] = [];
-  for (const token of header.split(",")) {
-    const name = token.trim().toLowerCase();
-    if (name === "gzip" || name === "x-gzip") parsed.push("gzip");
-    else if (name === "deflate") parsed.push("deflate");
-    else if (name === "br") parsed.push("br");
-    else if (name === "identity" || name === "") continue;
-    else return [];
+function decompressor(name: string, first: number) {
+  switch (name) {
+    case "br": return createBrotliDecompress();
+    case "gzip":
+    case "x-gzip": return first === 0x1f ? createGunzip() : undefined;
+    case "deflate": return (first & 15) === 8 ? createInflate() : createInflateRaw();
+    default: throw new Error(`Unsupported Content-Encoding: ${name}`);
   }
-  return parsed;
 }
 
-function decodeOnce(body: Buffer, encoding: ContentEncoding): Buffer {
-  if (encoding === "br") {
-    return brotliDecompressSync(body, {
-      finishFlush: zlibConstants.BROTLI_OPERATION_FLUSH,
-    });
-  }
+async function* inflate(source: AsyncIterable<Uint8Array>, name: string): AsyncGenerator<Uint8Array> {
+  const iterator = source[Symbol.asyncIterator]();
+  const first = await iterator.next();
+  if (first.done) return;
+  const stream = Readable.from((async function* () {
+    yield first.value;
+    yield* { [Symbol.asyncIterator]: () => iterator };
+  })(), { objectMode: false });
   try {
-    return unzipSync(body, TOLERANT_TRUNCATION);
-  } catch {
-    return inflateSync(body, TOLERANT_TRUNCATION);
+    const decoder = decompressor(name, first.value[0] ?? 0);
+    if (!decoder) {
+      yield* stream;
+      return;
+    }
+    const output = new PassThrough();
+    pipeline(stream, decoder, output, (error) => {
+      if (error) output.destroy(error);
+    });
+    yield* output;
+  } finally {
+    stream.destroy();
+    await iterator.return?.();
   }
 }
 
-export function decodeContentEncoding(
-  body: Buffer,
-  contentEncoding: string | undefined,
-): { body: Buffer; applied: readonly ContentEncoding[] } {
-  const encodings = parseEncodings(contentEncoding);
-  if (encodings.length === 0 || body.byteLength === 0) {
-    return { body, applied: [] };
-  }
-  const applied: ContentEncoding[] = [];
-  let current = body;
-  for (const encoding of [...encodings].reverse()) {
-    try {
-      current = decodeOnce(current, encoding);
-      applied.push(encoding);
-    } catch {
-      return applied.length > 0
-        ? { body: current, applied }
-        : { body, applied: [] };
-    }
-  }
-  return { body: current, applied };
+export function decodeContentEncoding(source: AsyncIterable<Uint8Array>, header?: string): AsyncIterable<Uint8Array> {
+  const names = (header ?? "").toLowerCase().split(",").map((s) => s.trim()).filter((s) => s && s !== "identity");
+  if (names.length > 5) throw new Error("Too many Content-Encoding layers");
+  return names.reverse().reduce<AsyncIterable<Uint8Array>>(inflate, source);
 }

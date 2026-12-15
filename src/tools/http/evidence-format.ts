@@ -1,5 +1,6 @@
 import type { ResponsePart } from "../output-selection.js";
-import { toReadableText } from "../web/readable.js";
+import type { CapturedBody } from "../web/body-stream.js";
+import type { HttpResponse, HttpTransportOptions } from "./request.js";
 
 export interface RedirectHop {
   status: number;
@@ -34,173 +35,90 @@ export function snapshotHeaders(headers: Headers): Array<readonly [string, strin
 const PRIORITY_HEADER_RE =
   /^(set-cookie|server|x-powered-by|x-aspnet|x-generator|x-frame-options|x-content-type-options|x-xss-protection|content-security-policy|content-type|location|www-authenticate|access-control-|strict-transport|referrer-policy|permissions-policy|cross-origin-|cache-control|via|cf-ray|x-request-id|x-amz-|x-served|link|allow|retry-after)$/i;
 
-export function formatHttpEvidence(input: {
-  requestedMethod: string;
-  finalMethod: string;
-  requestedUrl: string;
-  usedUrl: string;
-  finalUrl: string;
-  status: number;
-  statusText: string;
-  attempts: number;
-  bytesRead: number;
-  bodySha256: string;
-  bodyCharset: string;
-  charsetSource: string;
-  unsupportedCharset?: string | undefined;
-  truncated: boolean;
-  limit: number;
-  contentType: string;
-  headers: Headers;
-  body: string;
-  isBinary: boolean;
-  redirectHops: RedirectHop[];
-  lastNetworkError: unknown;
-  insecureTls?: boolean | undefined;
-  forwardSensitiveHeaders: boolean;
-  responseMode: "readable" | "raw";
-  responsePart: ResponsePart;
-}): string {
-  const lines: string[] = [];
-  lines.push(
-    `${input.status} ${input.statusText} ${input.finalMethod} ${input.finalUrl}`,
-  );
-  if (input.insecureTls) {
-    lines.push(
-      "TLS: verification DISABLED (insecureTls=true) — hostname/cert not validated; authorized-test only.",
-    );
+function redirectLines(input: HttpResponse, forwardSensitive: boolean): string[] {
+  if (!input.redirectHops.length) return [];
+  const { response, finalMethod, usedUrl, redirectHops } = input;
+  const chain = redirectHops.map((hop) => `${hop.status} ${hop.method} ${hop.url} → ${hop.location}`);
+  chain.push(`${response.status} ${finalMethod} ${response.url || usedUrl}`);
+  const lines = [`redirects: ${chain.join(" → ")}`];
+  const crossedOrigin = redirectHops.some((hop) => new URL(hop.url).origin !== new URL(hop.location, hop.url).origin);
+  if (crossedOrigin) {
+    lines.push(forwardSensitive
+      ? "redirect credentials: explicitly forwarded across origin change"
+      : "redirect credentials: Authorization, Proxy-Authorization, and Cookie stripped across origin change");
   }
-
-  if (input.redirectHops.length > 0) {
-    const chain = [
-      ...input.redirectHops.map(
-        (h) => `${h.status} ${h.method} ${h.url} → ${h.location}`,
-      ),
-      `${input.status} ${input.finalMethod} ${input.finalUrl}`,
-    ];
-    lines.push(`redirects: ${chain.join(" → ")}`);
-    const crossedOrigin = input.redirectHops.some((hop) => {
-      try {
-        return new URL(hop.url).origin !== new URL(hop.location, hop.url).origin;
-      } catch {
-        return false;
-      }
-    });
-    if (crossedOrigin) {
-      lines.push(
-        input.forwardSensitiveHeaders
-          ? "redirect credentials: explicitly forwarded across origin change"
-          : "redirect credentials: Authorization, Proxy-Authorization, and Cookie stripped across origin change",
-      );
-    }
+  lines.push("", "Redirect responses (headers runtime-normalized):");
+  for (const hop of redirectHops) {
+    lines.push(`  ${hop.status} ${hop.statusText} ${hop.method} ${hop.url}`, `  location: ${hop.location}`);
+    for (const [key, value] of hop.headers) lines.push(`  ${key}: ${value}`);
     lines.push("");
-    lines.push("Redirect responses (headers runtime-normalized):");
-    for (const hop of input.redirectHops) {
-      lines.push(
-        `  ${hop.status} ${hop.statusText} ${hop.method} ${hop.url}`,
-        `  location: ${hop.location}`,
-      );
-      for (const [key, value] of hop.headers) {
-        lines.push(`  ${key}: ${value}`);
-      }
-      lines.push("");
-    }
   }
+  return lines;
+}
 
-  const metaBits = [`attempts=${input.attempts}`];
-  if (input.responsePart === "headers") {
-    metaBits.push("bodyCapture=skipped(responsePart=headers)");
-  } else {
-    metaBits.push(
-      `bodyBytes=${input.bytesRead}`,
-      `bodySha256=${input.bodySha256}`,
-      `charset=${input.bodyCharset}(${input.charsetSource})`,
-    );
-    if (input.unsupportedCharset) {
-      metaBits.push(`unsupportedCharset=${input.unsupportedCharset}`);
-    }
-    if (input.truncated) metaBits.push(`truncated@${input.limit}`);
-  }
-  if (input.usedUrl !== input.requestedUrl) metaBits.push(`via=${input.usedUrl}`);
-  if (
-    input.requestedMethod !== input.finalMethod ||
-    (input.requestedUrl !== input.finalUrl && input.redirectHops.length === 0)
-  ) {
-    metaBits.push(`requested=${input.requestedMethod} ${input.requestedUrl}`);
-  }
-  lines.push(metaBits.join(" "));
-  if (input.responsePart !== "headers") {
-    lines.push(
-      "capture: response-body bytes after Fetch transfer/content decoding; SHA-256 covers exactly the captured bytes",
-    );
-  }
+function captureLine(body: CapturedBody, part: ResponsePart): string {
+  if (part === "headers") return "bodyCapture=skipped(responsePart=headers)";
+  const bits = [
+    `bodyBytes=${body.bytesReceived}`,
+    `bodySha256=${body.sha256}`,
+    `charset=${body.charset}(${body.charsetSource})`,
+  ];
+  if (body.unsupportedCharset) bits.push(`unsupportedCharset=${body.unsupportedCharset}`);
+  if (body.truncated) bits.push(`truncated@${body.bytesReceived}`);
+  return bits.join(" ");
+}
 
-  if (input.finalUrl.startsWith("https:") && !input.insecureTls) {
-    lines.push(
-      "TLS: leaf cert not captured by http.fetch — use web.fetch with includeTls=true for fingerprint/SAN.",
-    );
-  }
-
-  const allHeaders = snapshotHeaders(input.headers);
+function headerLines(headers: Headers): string[] {
   const priority: string[] = [];
   const rest: string[] = [];
-  for (const [key, value] of allHeaders) {
-    const line = `${key}: ${value}`;
-    if (PRIORITY_HEADER_RE.test(key)) priority.push(line);
-    else rest.push(line);
+  for (const [key, value] of snapshotHeaders(headers)) {
+    const lines = PRIORITY_HEADER_RE.test(key) ? priority : rest;
+    lines.push(`${key}: ${value}`);
   }
-  lines.push("");
-  lines.push("Final response headers (runtime-normalized; Set-Cookie preserved separately):");
-  for (const line of priority) lines.push(line);
-  for (const line of rest) lines.push(line);
+  return ["", "Final response headers (runtime-normalized; Set-Cookie preserved separately):", ...priority, ...rest];
+}
 
-  const tech = deriveTechHints(input.headers, input.body, input.contentType);
-  if (tech) {
-    lines.push("");
-    lines.push(`Tech hints: ${tech}`);
-  }
+function requestLine(exchange: HttpResponse, requestedUrl: string, method: string, captured: string): string {
+  const { response, finalMethod, usedUrl, attempts } = exchange;
+  const meta = [`attempts=${attempts}`, captured];
+  if (usedUrl !== requestedUrl) meta.push(`via=${usedUrl}`);
+  const changedUrl = requestedUrl !== (response.url || usedUrl) && !exchange.redirectHops.length;
+  if (method !== finalMethod || changedUrl) meta.push(`requested=${method} ${requestedUrl}`);
+  return meta.join(" ");
+}
 
-  if (input.finalMethod !== "HEAD") {
-    lines.push("");
-    lines.push("Body:");
-    if (input.isBinary) {
-      lines.push(
-        `[Binary content (${input.contentType || "unknown content type"}) — textual rendering suppressed; use bodySha256 and headers as evidence]`,
-      );
-    } else {
-      const isHtml = input.contentType.toLowerCase().includes("html");
-      const bodyText =
-        isHtml && input.responseMode === "readable"
-          ? toReadableText(input.body, input.finalUrl) || input.body
-          : input.body;
-      if (input.truncated) {
-        lines.push(
-          `${bodyText || "(empty)"}\n... (capture stopped at ${input.limit.toLocaleString()} decoded response-body bytes — raise maxBytes for more body)`,
-        );
-      } else {
-        lines.push(bodyText || "(empty)");
-      }
-    }
+function finalHeaders(headers: Headers, sample: string, previousError: unknown): string[] {
+  const lines = headerLines(headers);
+  const tech = deriveTechHints(headers, sample, headers.get("content-type") ?? "");
+  if (tech) lines.push("", `Tech hints: ${tech}`);
+  if (previousError) {
+    const err = previousError instanceof Error ? previousError.message : String(previousError);
+    lines.push("", `note: earlier network error during retries: ${err}`);
   }
+  return lines;
+}
 
-  if (input.lastNetworkError) {
-    const err =
-      input.lastNetworkError instanceof Error
-        ? input.lastNetworkError.message
-        : String(input.lastNetworkError);
-    if (err) {
-      lines.push("");
-      lines.push(`note: earlier network error during retries: ${err}`);
-    }
+export function formatHttpEvidence(
+  requestedUrl: string, method: string, exchange: HttpResponse, body: CapturedBody,
+  options: HttpTransportOptions, part: ResponsePart,
+): string {
+  if (part === "body") return "";
+  const { response, finalMethod, usedUrl, lastNetworkError } = exchange;
+  const url = response.url || usedUrl;
+  const lines = [`${response.status} ${response.statusText} ${finalMethod} ${url}`];
+  if (options.insecureTls) {
+    lines.push("TLS: verification DISABLED (insecureTls=true) — hostname/cert not validated; authorized-test only.");
   }
-
-  const bodyMarker = lines.indexOf("Body:");
-  if (input.responsePart === "body") {
-    return bodyMarker >= 0 ? lines.slice(bodyMarker + 1).join("\n") : "";
+  lines.push(...redirectLines(exchange, options.forwardSensitiveHeaders === true));
+  lines.push(requestLine(exchange, requestedUrl, method, captureLine(body, part)));
+  if (part !== "headers") {
+    lines.push("capture: response-body bytes after Fetch transfer/content decoding; SHA-256 covers exactly the captured bytes");
   }
-  if (input.responsePart === "headers" && bodyMarker >= 0) {
-    return lines.slice(0, Math.max(0, bodyMarker - 1)).join("\n");
+  if (url.startsWith("https:") && !options.insecureTls) {
+    lines.push("TLS: leaf cert not captured by http.fetch — use web.fetch with includeTls=true for fingerprint/SAN.");
   }
+  lines.push(...finalHeaders(response.headers, body.sample, lastNetworkError));
+  if (part !== "headers" && finalMethod !== "HEAD") lines.push("", "Body:", "");
   return lines.join("\n");
 }
 

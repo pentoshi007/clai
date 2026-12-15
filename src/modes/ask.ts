@@ -8,6 +8,9 @@ import type {
 } from "../types.js";
 import type { AgentEvent } from "../agent/events.js";
 import { streamWithProvider } from "../llm/router.js";
+import { effectiveContextWindowTokens } from "../llm/context-windows.js";
+import { fetchesPage, fetchInlineBudget } from "../agent/tool-output-formatting.js";
+import { estimateMessagesTokens } from "../agent/request-accounting.js";
 import { modelSupportsVision, resolveToolDialect } from "../llm/capabilities.js";
 import { syntheticToolCallId } from "../llm/tool-protocol.js";
 import {
@@ -114,13 +117,16 @@ const VOLATILE_FACT_RE =
 const CHANGING_TECH_RE =
   /\b(?:best|recommended|latest|new|modern|current)\b.*\b(?:method|approach|practice|library|framework|api|sdk|model|tool|package|dependency|syntax|docs?|documentation)\b/i;
 
-function truncateToolOutput(text: string, toolName?: string): string {
-  if (toolName === "web.fetch") return text;
-  const guidance = toolName === "web.search"
-    ? "call web.fetch on a specific url for more"
-    : "narrow the local search or use fs.read offset/limit/pattern for details";
+function askFetchBudget(call: ToolCall, provider: ProviderId, model: string, messages: readonly ChatMessage[]): number | undefined {
+  if (!fetchesPage(call)) return undefined;
+  const window = effectiveContextWindowTokens(provider, model, undefined);
+  return fetchInlineBudget(window, estimateMessagesTokens(messages), messages);
+}
+
+function truncateToolOutput(text: string, toolName: string): string {
+  if (toolName === "web.fetch" || toolName === "http.fetch" || toolName === "web.search") return text;
   return text.length > ASK_TOOL_OUTPUT_CAP
-    ? `${text.slice(0, ASK_TOOL_OUTPUT_CAP)}\n…[truncated — ${guidance}]`
+    ? `${text.slice(0, ASK_TOOL_OUTPUT_CAP)}\n…[truncated — narrow the local search or use fs.read offset/limit/pattern for details]`
     : text;
 }
 
@@ -503,6 +509,7 @@ async function resolveAskAnswer(
           ...(options.signal ? { signal: options.signal } : {}),
           llmProvider: activeProvider,
           llmModel: activeModel,
+          fetchInlineBytes: askFetchBudget(call, activeProvider, activeModel, messages),
         });
         output = toolResult.output;
         ok = toolResult.ok;

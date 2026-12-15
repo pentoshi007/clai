@@ -18,20 +18,9 @@ function truncateUtf8(text: string, maxBytes: number): string {
 
   const marker = "\n... (output truncated by maxOutputBytes)";
   const markerBytes = Buffer.byteLength(marker, "utf8");
-  const contentBudget = Math.max(0, maxBytes - markerBytes);
-  let prefix = encoded.subarray(0, contentBudget).toString("utf8");
   const suffix = markerBytes <= maxBytes ? marker : "";
-
-  while (Buffer.byteLength(prefix + suffix, "utf8") > maxBytes) {
-    prefix = prefix.slice(0, -1);
-  }
-  if (suffix) return `${prefix}${suffix}`;
-
-  let compact = encoded.subarray(0, maxBytes).toString("utf8");
-  while (Buffer.byteLength(compact, "utf8") > maxBytes) {
-    compact = compact.slice(0, -1);
-  }
-  return compact;
+  const prefix = encoded.subarray(0, maxBytes - Buffer.byteLength(suffix));
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(prefix, { stream: true }) + suffix;
 }
 
 const BODY_REGION_MARKERS = ["\nBody:\n", "\n---\n", "\nContent:\n"] as const;
@@ -54,6 +43,7 @@ function bodyRegionSplit(
 }
 
 function truncateUtf8PreservingBody(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
   const regions = bodyRegionSplit(text);
   if (!regions) return truncateUtf8(text, maxBytes);
   const markerBytes = Buffer.byteLength(regions.marker, "utf8");

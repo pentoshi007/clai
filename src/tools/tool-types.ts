@@ -8,6 +8,7 @@ export interface ToolRunOptions {
   onOutput?: ((chunk: string, stream: "stdout" | "stderr") => void) | undefined;
   llmProvider?: ProviderId | undefined;
   llmModel?: string | undefined;
+  fetchInlineBytes?: number | undefined;
   requestSecret?: SecretPort["request"] | undefined;
   confirmed?: boolean | undefined;
   userPrompt?: string | undefined;

@@ -18,7 +18,6 @@
 import { EventEmitter } from "node:events";
 import type {
   ClientRequest,
-  IncomingHttpHeaders,
   IncomingMessage,
 } from "node:http";
 import type { Socket } from "node:net";
@@ -102,13 +101,6 @@ const charsetSuffixArb = fc.oneof(
 // Transport stubs
 // ---------------------------------------------------------------------------
 
-/**
- * Build a fake `https.request` that emits a synthetic 200 response carrying
- * the given Content-Type. The response body is never read because the binary
- * branch in `fetch-core.ts` calls `res.resume()` and short-circuits before
- * `readBody` runs — but we still expose `resume()` as a no-op so the
- * pipeline is happy.
- */
 function makeBinaryHttpsStub(contentType: string): HttpsRequestFn {
   return function fakeHttpsRequest(_url, _options): ClientRequest {
     const req = new EventEmitter() as ClientRequest;
@@ -159,18 +151,11 @@ function makeFakeTlsSocket(): EventEmitter & TLSSocket {
   return socket;
 }
 
-/**
- * Minimal `IncomingMessage` stub carrying a 200 status and the desired
- * Content-Type. `resume()` is a no-op so the binary branch's drain call
- * does not throw; `data`/`end` listeners are never invoked because the
- * pipeline never reaches `readBody` on the binary path.
- */
 function makeFakeResponse(contentType: string): IncomingMessage {
   const res = new EventEmitter() as IncomingMessage;
-  const headers: IncomingHttpHeaders = { "content-type": contentType };
-  (res as unknown as { statusCode: number }).statusCode = 200;
-  (res as unknown as { headers: IncomingHttpHeaders }).headers = headers;
-  (res as unknown as { resume: () => void }).resume = () => {};
+  res.statusCode = 200;
+  res.headers = { "content-type": contentType };
+  res.destroy = () => res;
   return res;
 }
 

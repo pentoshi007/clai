@@ -51,6 +51,7 @@ export interface SingleToolDeps extends TurnWriters {
   readonly prompt: string;
   readonly provider: () => ProviderId;
   readonly model: () => string;
+  readonly fetchInlineBytes: () => number;
   readonly step: () => number;
   readonly isPlanMode: boolean;
   readonly maxSteps: number;

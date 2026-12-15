@@ -61,10 +61,6 @@ export function formatTlsNetworkError(error: unknown, url: string): string {
   );
 }
 
-const DEFAULT_MAX_BYTES = 128 * 1024;
-
-const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
-
 export const DEFAULT_RETRIES = 0;
 
 export const RETRY_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
@@ -89,11 +85,6 @@ export function isConnectionRefusedError(error: unknown): boolean {
 export function clampTimeoutMs(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value)) return DEFAULT_TIMEOUT_MS;
   return Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, Math.floor(value)));
-}
-
-export function clampCaptureBytes(value: number | undefined): number {
-  if (value === undefined || !Number.isFinite(value)) return DEFAULT_MAX_BYTES;
-  return Math.max(0, Math.min(MAX_CAPTURE_BYTES, Math.floor(value)));
 }
 
 export function clampRetries(value: number): number {

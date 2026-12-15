@@ -9,7 +9,8 @@ import {
   hasStructuredReducer,
   reduceToolOutput,
 } from "../tools/policies/output-policy.js";
-import type { ToolCall, ToolResult } from "../types.js";
+import type { ChatMessage, ToolCall, ToolResult } from "../types.js";
+import { FETCH_INLINE_BYTES } from "../tools/web/fetch-text.js";
 import { getReliabilityPolicy } from "./reliability-policy.js";
 import { boundFsReadOutput, isFsReadMultiOutput, parseFsReadSections } from "../tools/fs/read-sections.js";
 
@@ -149,86 +150,6 @@ export function summarizeOutput(
   };
 }
 
-const FETCH_REGION_MARKERS = ["\nBody:\n", "\n---\n", "\nContent:\n"] as const;
-
-const FETCH_PRIORITY_HEADER_RE =
-  /^(?:set-cookie|server|x-powered-by|x-aspnet|x-generator|content-type|content-length|content-encoding|location|www-authenticate|strict-transport-security|content-security-policy|x-frame-options|x-content-type-options|cache-control|retry-after|link|allow|via|x-request-id)$/i;
-
-const FETCH_STRUCTURAL_LINE_RE =
-  /^(?:redirects|capture|tls|note|attempts|url|status|bytes|mode)$/i;
-
-const FETCH_HEADER_LINE_RE = /^\s{0,4}([A-Za-z0-9][A-Za-z0-9_-]*):\s/;
-
-const FETCH_PREAMBLE_CAP_CHARS = 2_000;
-
-function splitFetchRegions(
-  output: string,
-): { preamble: string; marker: string; body: string } | undefined {
-  let best: { index: number; marker: string } | undefined;
-  for (const marker of FETCH_REGION_MARKERS) {
-    const index = output.indexOf(marker);
-    if (index < 0) continue;
-    if (!best || index < best.index) best = { index, marker };
-  }
-  if (!best) return undefined;
-  return {
-    preamble: output.slice(0, best.index),
-    marker: best.marker.trim(),
-    body: output.slice(best.index + best.marker.length),
-  };
-}
-
-function condenseFetchPreamble(preamble: string, budget: number): string {
-  if (preamble.length <= budget) return preamble;
-  const lines = preamble.split("\n");
-  const kept: string[] = [];
-  let dropped = 0;
-  for (const [index, line] of lines.entries()) {
-    const match = index === 0 ? null : FETCH_HEADER_LINE_RE.exec(line);
-    const name = match?.[1];
-    if (
-      name === undefined ||
-      FETCH_STRUCTURAL_LINE_RE.test(name) ||
-      FETCH_PRIORITY_HEADER_RE.test(name)
-    ) {
-      kept.push(line);
-      continue;
-    }
-    dropped += 1;
-  }
-  if (dropped > 0) {
-    kept.push(
-      `(${dropped.toLocaleString()} more response headers omitted from this view; complete set in the artifact)`,
-    );
-  }
-  const condensed = kept.join("\n");
-  if (condensed.length <= budget) return condensed;
-  return collectHead(condensed.split("\n"), budget).kept.join("\n");
-}
-
-export function summarizeFetchOutput(
-  output: string,
-  maxChars: number,
-  opts?: { preferErrors?: boolean },
-): { text: string; truncated: boolean } {
-  if (output.length <= maxChars) return { text: output, truncated: false };
-  const regions = splitFetchRegions(output);
-  if (!regions) return summarizeOutput(output, maxChars, opts);
-  const preamble = condenseFetchPreamble(
-    regions.preamble,
-    Math.min(FETCH_PREAMBLE_CAP_CHARS, Math.floor(maxChars * 0.25)),
-  );
-  const bodyBudget = Math.max(
-    1_000,
-    maxChars - preamble.length - regions.marker.length - 2,
-  );
-  const body = summarizeOutput(regions.body, bodyBudget, opts);
-  return {
-    text: `${preamble}\n${regions.marker}\n${body.text}`,
-    truncated: true,
-  };
-}
-
 function errorMessage(line: string): string | undefined {
   if (!line.startsWith('{"error":') || line.length > 32_768) return undefined;
   try {
@@ -294,8 +215,6 @@ export function fsPassthroughCapChars(): number {
   return getReliabilityPolicy().fsPassthroughCapChars;
 }
 
-const HTTP_FETCH_CAP_CHARS = 14_000;
-const WEB_FETCH_CAP_CHARS = 14_000;
 const WEB_SEARCH_CAP_CHARS = 24_000;
 const DEFAULT_CONTEXT_CAP_CHARS = 12_000;
 
@@ -318,110 +237,91 @@ function artifactFooter(
   return `\n\n[${kind} exceeds ${cap.toLocaleString()} chars; head/tail shown. Full body was not persisted.]`;
 }
 
+function fileContext(call: ToolCall, result: ToolResult, output: string): string {
+  const cap = fsPassthroughCapChars();
+  if (call.name === "fs.read" && isFsReadMultiOutput(output)) {
+    const body = boundFsReadOutput(output, cap);
+    const footer = body !== output && result.outputPath
+      ? `\n\n[Full multi-file output: ${result.outputPath}. Each file above is an independent read; clipped sections have incomplete coverage.]`
+      : "";
+    return body + footer;
+  }
+  const { text, truncated } = summarizeOutput(output, cap, { preferErrors: !result.ok });
+  if (!truncated) return text;
+  const footer = result.outputPath
+    ? `\n\n[File content exceeds ${cap.toLocaleString()} chars; head/tail shown. Full artifact: ${result.outputPath}. Continue with fs.read offset/limit or pattern — do not re-issue path-only hoping for more.]`
+    : `\n\n[File content exceeds ${cap.toLocaleString()} chars; only head and tail shown. Re-read with offset/limit or pattern for the rest.]`;
+  return text + footer;
+}
+
+export function fetchesPage(call: ToolCall): boolean {
+  return call.name === "web.fetch" || call.name === "http.fetch" || (call.name === "web.search" && Number(call.args.fetchTop) > 0);
+}
+
+function pendingFetchCount(messages: readonly ChatMessage[]): number {
+  const delivered = new Set<string>();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (message.toolCallId) delivered.add(message.toolCallId);
+    if (message.role !== "assistant") continue;
+    const pending = message.toolCalls?.filter(call => !delivered.has(call.id) && fetchesPage(call));
+    return pending?.length || 1;
+  }
+  return 1;
+}
+
+export function fetchInlineBudget(windowTokens: number, usedTokens: number, messages: readonly ChatMessage[]): number {
+  const available = windowTokens - usedTokens - Math.min(8192, Math.floor(windowTokens / 5));
+  const share = Math.floor(available / pendingFetchCount(messages));
+  return Math.max(4096, Math.min(FETCH_INLINE_BYTES, share));
+}
+
+function fetchContext(result: ToolResult): string {
+  const path = result.outputPath;
+  if (!path || result.output.includes(path)) return result.output;
+  const kind = result.truncated ? "Selected" : "Full";
+  return `${result.output}\n${kind} output saved to: ${path}`;
+}
+
 export function formatToolContext(call: ToolCall, result: ToolResult): string {
   const output = result.output.trim();
-  if (!output) {
-    const fail = failureSummaryLine(result, call.name);
-    return (
-      fail ??
-      (result.ok
-        ? "(no output — command succeeded with an empty body)"
-        : "(no output — command failed with an empty body)")
-    );
-  }
-  const preferErrors = !result.ok;
   const failLine = failureSummaryLine(result, call.name);
+  if (!output) {
+    if (failLine) return failLine;
+    return result.ok ? "(no output — command succeeded with an empty body)" : "(no output — command failed with an empty body)";
+  }
+  if (fetchesPage(call)) {
+    return [failLine, fetchContext(result)].filter(Boolean).join("\n");
+  }
+  return [failLine, boundedContext(call, result, output)].filter(Boolean).join("\n").trim();
+}
 
+function boundedContext(call: ToolCall, result: ToolResult, output: string): string {
+  const preferErrors = !result.ok;
   if (call.name === "web.search") {
-    const { text, truncated } = summarizeOutput(output, WEB_SEARCH_CAP_CHARS, {
-      preferErrors,
-    });
-    const body =
-      text +
-      artifactFooter(
-        result.outputPath,
-        truncated,
-        WEB_SEARCH_CAP_CHARS,
-        "Listing",
-      );
-    return [failLine, body].filter(Boolean).join("\n").trim();
+    const { text, truncated } = summarizeOutput(output, WEB_SEARCH_CAP_CHARS, { preferErrors });
+    return text + artifactFooter(result.outputPath, truncated, WEB_SEARCH_CAP_CHARS, "Listing");
   }
+  if (["fs.read", "fs.edit", "fs.append", "pdf.read"].includes(call.name)) return fileContext(call, result, output);
 
-  if (call.name === "web.fetch" || call.name === "http.fetch") {
-    const cap =
-      call.name === "http.fetch" ? HTTP_FETCH_CAP_CHARS : WEB_FETCH_CAP_CHARS;
-    const { text, truncated } = summarizeFetchOutput(output, cap, {
-      preferErrors,
-    });
-    const body =
-      text + artifactFooter(result.outputPath, truncated, cap, "Response");
-    return [failLine, body].filter(Boolean).join("\n").trim();
+  const body = structuredSummary(call, output);
+  const reduced = body !== output;
+  const { text, truncated } = summarizeOutput(body, DEFAULT_CONTEXT_CAP_CHARS, { preferErrors });
+  const footer = artifactFooter(result.outputPath, truncated || reduced, DEFAULT_CONTEXT_CAP_CHARS, "Output");
+  if (!reduced) return text + footer;
+  const note = result.outputPath
+    ? `\n(Structured hit summary above; complete log: ${result.outputPath})`
+    : "\n(Structured hit summary above; filter more at the command next time to shrink the raw log.)";
+  return text + footer + note;
+}
+
+function structuredSummary(call: ToolCall, output: string): string {
+  const command = call.name === "shell.exec" ? String(call.args.command ?? "") : call.name;
+  const context = { toolName: call.name, command };
+  if (!hasStructuredReducer(context)) return output;
+  try {
+    return reduceToolOutput(output, context).summary.trim() || output;
+  } catch {
+    return output;
   }
-
-  if (
-    call.name === "fs.read" ||
-    call.name === "fs.edit" ||
-    call.name === "fs.append" ||
-    call.name === "pdf.read"
-  ) {
-    const cap = fsPassthroughCapChars();
-    if (call.name === "fs.read" && isFsReadMultiOutput(output)) {
-      const body = boundFsReadOutput(output, cap);
-      const footer = body !== output && result.outputPath
-        ? `\n\n[Full multi-file output: ${result.outputPath}. Each file above is an independent read; clipped sections have incomplete coverage.]`
-        : "";
-      return [failLine, body + footer].filter(Boolean).join("\n").trim();
-    }
-    const { text, truncated } = summarizeOutput(output, cap, { preferErrors });
-    const body =
-      text +
-      (truncated
-        ? result.outputPath
-          ? `\n\n[File content exceeds ${cap.toLocaleString()} chars; head/tail shown. Full artifact: ${result.outputPath}. Continue with fs.read offset/limit or pattern — do not re-issue path-only hoping for more.]`
-          : `\n\n[File content exceeds ${cap.toLocaleString()} chars; only head and tail shown. Re-read with offset/limit or pattern for the rest.]`
-        : "");
-    return [failLine, body].filter(Boolean).join("\n").trim();
-  }
-
-  const command =
-    call.name === "shell.exec"
-      ? String(call.args.command ?? "")
-      : call.name;
-  let bodySource = output;
-  if (
-    hasStructuredReducer({
-      toolName: call.name,
-      command,
-    })
-  ) {
-    try {
-      const polished = reduceToolOutput(output, {
-        toolName: call.name,
-        command,
-      }).summary.trim();
-      if (polished.length > 0) bodySource = polished;
-    } catch {
-    }
-  }
-
-  const { text, truncated } = summarizeOutput(
-    bodySource,
-    DEFAULT_CONTEXT_CAP_CHARS,
-    { preferErrors },
-  );
-  const body =
-    text +
-    artifactFooter(
-      result.outputPath,
-      truncated || bodySource !== output,
-      DEFAULT_CONTEXT_CAP_CHARS,
-      "Output",
-    );
-  const polishNote =
-    bodySource !== output && result.outputPath
-      ? `\n(Structured hit summary above; complete log: ${result.outputPath})`
-      : bodySource !== output
-        ? "\n(Structured hit summary above; filter more at the command next time to shrink the raw log.)"
-        : "";
-  return [failLine, body + polishNote].filter(Boolean).join("\n").trim();
 }

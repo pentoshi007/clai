@@ -9,7 +9,7 @@ import { runToolCall } from "../../tools/registry.js";
 import type { ChatMessage, CompletionRequest, CompletionResult, NativeToolCall, ProviderId, ReasoningPreference, ToolCall, ToolDefinition, ToolResult } from "../../types.js";
 import { estimateMessagesTokens, estimateToolSchemaTokens, RESERVED_OUTPUT_TOKENS } from "../request-accounting.js";
 import { looksLikeTruncatedToolCall, parseAllToolCalls } from "../tool-call-parser.js";
-import { boundedOutput, executeReadOnlyCall, prepareReadOnlyCall, READ_ONLY_TOOLS, READ_ONLY_TOOL_NAMES } from "./read-only-tools.js";
+import { boundedOutput, executeReadOnlyCall, prepareReadOnlyCall, READ_ONLY_TOOLS, READ_ONLY_TOOL_NAMES, TOOL_OUTPUT_LIMIT } from "./read-only-tools.js";
 import { executeImplementCall, IMPLEMENT_TOOL_NAMES, IMPLEMENT_TOOLS, prepareImplementCall, type ImplementCallContext } from "./implement-tools.js";
 import { assignmentMessage, followupMessage, historyContext } from "./worker-history.js";
 import { subagentContextLimit } from "./context-limit.js";
@@ -269,7 +269,13 @@ class SubagentAttempt {
     const route = this.candidates[this.routeIndex]!;
     this.slice?.noteDispatch(call);
     emit({ kind: "tool", text: boundedOutput(`Calling ${call.name}: ${JSON.stringify(call.args)}`) });
-    const options = { signal: this.signal, sessionId: `${run.parentSessionId}:subagent:${run.id}`, llmProvider: route.provider, llmModel: route.model };
+    const options = {
+      signal: this.signal,
+      sessionId: `${run.parentSessionId}:subagent:${run.id}`,
+      llmProvider: route.provider,
+      llmModel: route.model,
+      fetchInlineBytes: TOOL_OUTPUT_LIMIT - 128,
+    };
     const result = this.implement ? await executeImplementCall(this.implement, safe, runToolCall, options) : await executeReadOnlyCall(this.root, safe, runToolCall, options);
     this.signal.throwIfAborted();
     return this.research?.observe(read, result) ?? result;
