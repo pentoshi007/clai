@@ -127,3 +127,66 @@ it("gives loss-aware guidance after an actual compaction even without a known lo
   expect(memory.content).toContain("A recorded skill load is not its instructions");
   expect(memory.content).toContain("Before continuing after this compaction");
 });
+
+it("distinguishes partial or omitted instructions from complete loads", () => {
+  const skill = { name: "workspace-review", file: join(root, "workspace-review", "SKILL.md"), resources: [] };
+  const clipped = load(skill);
+  clipped[1]!.content += "\n[Output exceeds 12,000 chars; head/tail shown. Full body was not persisted.]";
+  const omitted: ChatMessage = {
+    role: "system", content: `ACTIVE SKILLS\n--- skill: ${skill.name} (${skill.file}) ---\nNot inlined (turn budget reached).`,
+  };
+  for (const history of [clipped, [omitted]]) {
+    const partial = compactedSkills(history);
+    expect(partial).toEqual([{ ...skill, incomplete: true }]);
+    expect(renderSkillRecovery(partial)).toContain("incomplete");
+    expect(compactedSkills([...history, ...load(skill)])).toEqual([skill]);
+  }
+});
+
+it("does not mark filtered, paged or clipped resource reads as complete", () => {
+  const skill = { name: "documentation", file: join(root, "documentation", "SKILL.md"), resources: [] };
+  const paths = ["partial", "full", "pattern"].map(n => join(root, "documentation", `${n}.md`));
+  const files = [{ path: paths[0] }, { path: paths[1] }, { path: paths[2], pattern: "heading" }];
+  const sections = paths.map((path, i) => formatFsReadSection({
+    index: i + 1, total: paths.length, path, ok: true, body: i === 0 ? "# Output clipped; coverage is incomplete." : "Some text",
+  })).join("\n\n");
+  const history = [
+    ...load(skill),
+    ...result({ id: "multi", name: "fs.read", args: { files } }, sections),
+    ...result({ id: "auto", name: "fs.read", args: { path: paths[0] } }, "first lines\n# hasMore=true next={}"),
+    ...result({ id: "tail", name: "fs.read", args: { path: paths[0], offset: 10 } }, "last lines\n# hasMore=false"),
+  ];
+  expect(compactedSkills(history)).toEqual([{ ...skill, resources: ["full.md"] }]);
+});
+
+it("keeps incomplete cores separate from whole siblings and clears them only on a full receipt", () => {
+  const a = { name: "broken", file: join(root, "broken", "SKILL.md"), resources: [] };
+  const b = { name: "whole", file: join(root, "whole", "skill.md"), resources: [] };
+  const block = `ACTIVE SKILLS\n--- skill: ${a.name} (${a.file}) ---\nfirst\n…(skill body truncated; read the file directly for the rest)\n--- skill: ${b.name} (${b.file}) ---\nWhole instructions`;
+  const partial = { ...a, incomplete: true };
+  expect(compactedSkills([{ role: "system", content: block }])).toEqual([partial, b]);
+  for (const marker of ["…(trimmed oversized dump in compact tail; full may be on disk)…", "…(truncated; read /file directly for the remainder)"]) {
+    const history = load(a);
+    history[1]!.content += `\n${marker}`;
+    const memory: ChatMessage = { role: "system", content: "Memory", compaction: { recentUserPrompts: [], skills: compactedSkills(history) } };
+    expect(compactedSkills([memory, ...load(a, false)])).toEqual([partial]);
+    expect(compactedSkills([memory, ...load(a)])).toEqual([a]);
+  }
+});
+
+it("requires an intact receipt for each file, not a collapsed batch, pointer or partial range", () => {
+  const skill = { name: "layout", file: join(root, "layout", "SKILL.md"), resources: [] };
+  const path = join(root, "layout", "page.md");
+  const files = [{ path }];
+  const history = [
+    ...load(skill),
+    ...result({ id: "missing", name: "fs.read", args: { files } }, "Bodies omitted; coverage is incomplete."),
+    ...result({ id: "hidden", name: "fs.read", args: { path } }, "[duplicate tool output — identical to earlier fs.read this turn; hash=1]"),
+    ...result({ id: "cut", name: "fs.read", args: { files } }, `# fs.read file=1/1 path=${JSON.stringify(path)} status=ok\nSome lines`),
+    ...result({ id: "bytes", name: "fs.read", args: { path } }, `# fs.read path=${path} bytes=42 truncated=true\nFirst`),
+    ...result({ id: "range", name: "fs.read", args: { path, startLine: 1, endLine: 2 } }, "Top lines"),
+  ];
+  expect(compactedSkills(history)).toEqual([skill]);
+  const full = result({ id: "full", name: "fs.read", args: { path, after: [], offset: 1, limit: 200 } }, "1: All lines\n# hasMore=false");
+  expect(compactedSkills([...history, ...full])).toEqual([{ ...skill, resources: ["page.md"] }]);
+});

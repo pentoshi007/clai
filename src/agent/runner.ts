@@ -127,6 +127,7 @@ import {
   upsertAgentInstructionsMessage,
 } from "./injected-blocks.js";
 import { getSkillIndex } from "../skills/registry.js";
+import { SkillReadOrder } from "./turn/loop/skill-read-order.js";
 import { ensureProviderConfigured } from "../commands/providers.js";
 import { safeCwd } from "../os/cwd.js";
 import { WorkLedger } from "./durable-envelope.js";
@@ -819,6 +820,7 @@ export async function runAgentTurn(
 
     const loopDeps: TurnLoopDeps = {
       ...singleToolDeps,
+      skillReads: new SkillReadOrder(new Map(skillIndex.skills.map(skill => [skill.dir, skill])), selectedSkillNames),
       options,
       steering: options.steering,
       ...turnWriters,

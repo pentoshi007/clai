@@ -781,6 +781,7 @@ export const runTurnRounds = async (
           round,
           isCancelled: () => deps.options.signal?.aborted === true,
           boundFor: (groupCall) => callToBound.get(groupCall),
+          skillDeferrals: deps.skillReads.deferrals(allCalls, deps.messages),
           eventIdFor: (bound) => {
             if (!callIds[bound.index]) {
               callIds[bound.index] = deps.nextToolEventId();

@@ -1,4 +1,5 @@
 import type { ToolResult } from "../../types.js";
+import { isSkillDocumentPath, readSkillFile } from "../../skills/registry.js";
 import {
   BINARY_SAMPLE_BYTES,
   ensureReadAllowed,
@@ -107,6 +108,8 @@ export async function fsRead(
     return readLineWindow(resolved, win.start, win.limit, fileBytes, win.note, maxBytes, options.signal);
   }
 
+  if (isSkillDocumentPath(resolved)) return readInstructions(resolved, maxBytes, options.signal);
+
   if (fileBytes > SOFT_FULL_READ_BYTES) {
     const result = await readLineWindow(
       resolved,
@@ -156,6 +159,18 @@ export async function fsRead(
     };
   } finally {
     await handle.close().catch(() => undefined);
+  }
+}
+
+async function readInstructions(path: string, maxBytes: number, signal?: AbortSignal): Promise<ToolResult> {
+  try {
+    const output = await readSkillFile(path, maxBytes);
+    signal?.throwIfAborted();
+    if (!output?.trim()) return { ok: false, exitCode: 1, output: `No readable instructions in ${path}.` };
+    return { ok: true, output, truncated: false, skillDocument: true };
+  } catch (error) {
+    signal?.throwIfAborted();
+    return { ok: false, exitCode: 1, output: error instanceof Error ? error.message : String(error) };
   }
 }
 

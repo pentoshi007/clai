@@ -430,7 +430,7 @@ type CompletedToolGroup = {
   argumentChars: number;
 };
 
-function completedToolGroups(messages: readonly ChatMessage[]): CompletedToolGroup[] {
+export function completedToolGroups(messages: readonly ChatMessage[]): CompletedToolGroup[] {
   const groups: CompletedToolGroup[] = [];
   for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index]!;

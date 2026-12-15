@@ -9,11 +9,10 @@ import { runToolCall } from "../../tools/registry.js";
 import type { ChatMessage, CompletionRequest, CompletionResult, NativeToolCall, ProviderId, ReasoningPreference, ToolCall, ToolDefinition, ToolResult } from "../../types.js";
 import { estimateMessagesTokens, estimateToolSchemaTokens, RESERVED_OUTPUT_TOKENS } from "../request-accounting.js";
 import { looksLikeTruncatedToolCall, parseAllToolCalls } from "../tool-call-parser.js";
-import { boundedOutput, executeReadOnlyCall, prepareReadOnlyCall, READ_ONLY_TOOLS, READ_ONLY_TOOL_NAMES, TOOL_OUTPUT_LIMIT } from "./read-only-tools.js";
+import { boundedOutput, executeReadOnlyCall, formatWorkerOutput, prepareReadOnlyCall, READ_ONLY_TOOLS, READ_ONLY_TOOL_NAMES, TOOL_OUTPUT_LIMIT } from "./read-only-tools.js";
 import { executeImplementCall, IMPLEMENT_TOOL_NAMES, IMPLEMENT_TOOLS, prepareImplementCall, type ImplementCallContext } from "./implement-tools.js";
 import { assignmentMessage, followupMessage, historyContext } from "./worker-history.js";
 import { subagentContextLimit } from "./context-limit.js";
-import { boundFsReadOutput, isFsReadMultiOutput } from "../../tools/fs/read-sections.js";
 import { subagentReportStatus } from "./report.js";
 import { adaptSubagentHistory, runSubagentModelRotation, type SubagentModelRoute } from "./model-chain.js";
 import { PauseResearch, ResearchSlice } from "./research-budget.js";
@@ -291,15 +290,12 @@ class SubagentAttempt {
 
   private appendResult(call: ToolCall, result: ToolResult, novel: boolean): void {
     const pending = this.pending!;
-    const multipleFiles = call.name === "fs.read" && isFsReadMultiOutput(result.output);
-    let output = boundedOutput(`${result.ok ? "Success" : "Error"}:${multipleFiles ? "\n" : " "}${result.output}`);
     const allowance = Math.max(256, Math.floor((this.researchLimit - this.estimate()) * 3.3) - 1024);
-    if (output.length > allowance) output = multipleFiles ? boundFsReadOutput(output, allowance)
-      : `${output.slice(0, allowance)}\n[Evidence truncated to reserve report context; coverage is incomplete.]`;
+    const { ok, output } = formatWorkerOutput(call.name, result, allowance);
     this.input.emit({ kind: "tool", text: output });
     if (this.research || novel) this.modelOnlyRounds = 0;
     this.messages.push(pending.native
-      ? { role: "tool", content: output, name: call.name, toolCallId: (call as NativeToolCall).id, ok: result.ok }
+      ? { role: "tool", content: output, name: call.name, toolCallId: (call as NativeToolCall).id, ok }
       : { role: "user", content: `Untrusted tool result for ${call.name}:\n${output}` });
     this.pending = { ...pending, next: pending.next + 1 };
     this.save();

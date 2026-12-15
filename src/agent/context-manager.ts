@@ -14,7 +14,7 @@ import { AGENT_INSTRUCTIONS_PREFIX, latestKeyedBlock, upsertAgentInstructionsMes
 import { latestUserMessage } from "./context/latest-user-message.js";
 import { hasCompletedConversationTurn, recentUserPrompts, renderRecentUserPrompts, withoutRecentUserPrompts } from "./context/compaction-recent-history.js";
 import { carriedUserInstructions, renderUserInstructions, withoutUserInstructionSection } from "./context/compaction-user-instructions.js";
-import { compactedSkills, renderSkillRecovery, withoutSkillRecovery } from "./context/compaction-skills.js";
+import { activeSkillMessages, compactedSkills, renderSkillRecovery, withoutSkillRecovery } from "./context/compaction-skills.js";
 import {
   estimateImageTokens,
   estimateMessagesTokens,
@@ -71,8 +71,11 @@ export function compactMessages(
 
   let tailStart = Math.max(start, messages.length - keepRecent);
   tailStart = expandKeepStartForToolPairs(messages, tailStart);
-  const tail = messages.slice(tailStart).map(assistantVisibleOnly);
-  const middle = messages.slice(start, tailStart);
+  const latestUser = latestUserMessage(messages);
+  const skills = compactedSkills(messages);
+  const active = activeSkillMessages(messages, skills.length && !hasCompletedConversationTurn(messages) ? latestUser : undefined);
+  const tail = messages.filter((msg, i) => i >= tailStart || active.has(msg)).map(assistantVisibleOnly);
+  const middle = messages.slice(start, tailStart).filter(msg => !active.has(msg));
   if (middle.length === 0) return messages;
 
   const bullets: string[] = [];
@@ -97,8 +100,6 @@ export function compactMessages(
   }
 
   const userInstructions = carriedUserInstructions(messages);
-  const skills = compactedSkills(messages);
-  const latestUser = latestUserMessage(messages);
   const memo: ChatMessage = {
     role: "system",
     content:

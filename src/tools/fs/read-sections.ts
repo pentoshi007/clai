@@ -1,3 +1,4 @@
+import type { ToolResult } from "../../types.js";
 import { MAX_FS_READ_FILES } from "./read-input.js";
 
 export interface FsReadSection {
@@ -70,4 +71,17 @@ export function boundFsReadOutput(output: string, maxChars: number): string {
     const tail = contentBudget - head;
     return formatFsReadSection({ ...section, body: `${section.body.slice(0, head)}${notice}${tail > 0 ? section.body.slice(-tail) : ""}` });
   }).join("\n\n");
+}
+
+export function skillReadOutput({ output, skillDocument }: ToolResult, ordinaryLimit: number): string {
+  if (!skillDocument || skillDocument === true) return output;
+  const { ordinarySections } = skillDocument;
+  const limit = Math.floor(ordinaryLimit / ordinarySections.length);
+  let cursor = 0;
+  let rendered = "";
+  for (const { start, end } of ordinarySections) {
+    rendered += output.slice(cursor, start) + boundFsReadOutput(output.slice(start, end), limit);
+    cursor = end;
+  }
+  return rendered + output.slice(cursor);
 }

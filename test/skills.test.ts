@@ -283,6 +283,21 @@ describe("skill discovery and tools", () => {
     expect(listResult.output).toContain("pdf-forms");
   });
 
+  it("delivers long instructions whole and rejects oversized inputs instead of reporting a partial success", async () => {
+    const path = join(root, "pdf-forms", "SKILL.md");
+    const header = "---\nname: pdf-forms\ndescription: Test form layout.\n---\n\n";
+    const body = "Start\n" + "Repeated instructions.\n".repeat(2600) + "Last instruction.";
+    writeFileSync(path, header + body);
+    const loaded = await skillLoadTool({ name: "pdf-forms" });
+    expect(loaded.ok).toBe(true);
+    expect(loaded.output.endsWith(body)).toBe(true);
+    writeFileSync(path, header + "界".repeat(100_000));
+    const rejected = await skillLoadTool({ name: "pdf-forms" });
+    expect(rejected.ok).toBe(false);
+    expect(rejected.output).toContain("fs.read");
+    expect(rejected.output).not.toContain("界");
+  });
+
   it("skill.load fails helpfully on an unknown name", async () => {
     const result = await skillLoadTool({ name: "does-not-exist" });
     expect(result.ok).toBe(false);

@@ -219,6 +219,7 @@ export interface ChatMessage {
 export interface CompactedSkill {
   readonly name: string;
   readonly file: string;
+  readonly incomplete?: true;
   readonly resources: readonly string[];
 }
 
@@ -474,6 +475,7 @@ export interface ToolResult {
   outputPath?: string | undefined;
   sensitive?: boolean | undefined;
   backgroundJob?: BackgroundJobReceipt | undefined;
+  skillDocument?: true | { readonly ordinarySections: readonly { start: number; end: number }[] };
   truncated?: boolean | undefined;
   suppressedRepeat?: boolean | undefined;
   partial?: boolean | undefined;

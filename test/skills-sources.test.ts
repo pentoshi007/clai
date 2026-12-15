@@ -39,7 +39,7 @@ describe("shipped security skill sources", () => {
       expect(skill.description.length).toBeLessThanOrEqual(420);
       expect(skill.digest).toBe(createHash("sha256").update(JSON.stringify(files)).digest("hex"));
       expect(Object.keys(files).filter((path) => path !== "SKILL.md")).toEqual(skill.resources);
-      expect(parsed.body.length).toBeLessThan(12_000);
+      expect(parsed.body.trim().length).toBeGreaterThan(0);
     }
   });
 
@@ -57,9 +57,12 @@ describe("shipped security skill sources", () => {
       expect(() => generate(fixture)).not.toThrow();
       const path = join(fixture, "resources", "skills", "clai-superman-skill", "SKILL.md");
       const original = await readFile(path, "utf8");
-      await writeFile(path, `${original}\nChanged source.\n`);
+      const changed = `${original}\n${"Long instruction. ".repeat(900)}End of extended instructions.\n`;
+      await writeFile(path, changed);
       expect(() => generate(fixture)).toThrow();
       generate(fixture, false);
+      const embedded = await readFile(join(fixture, "src/skills/bundled-content.generated.ts"), "utf8");
+      expect(embedded.includes(JSON.stringify(changed))).toBe(true);
       expect(() => generate(fixture)).not.toThrow();
       await writeFile(path, original.replace("name: clai-superman-skill", "name: wrong-name"));
       expect(() => generate(fixture, false)).toThrow();

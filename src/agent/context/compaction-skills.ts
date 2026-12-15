@@ -1,9 +1,11 @@
-import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative } from "node:path";
+import { resolveToolPath as readPath } from "../project-root.js";
 import type { ChatMessage, CompactedSkill, NativeToolCall } from "../../types.js";
 import { ACTIVE_SKILLS_PREFIX } from "../../skills/catalog.js";
+import { parseFsReadInput, type FsReadFileInput } from "../../tools/fs/read-input.js";
 import { parseFsReadSections } from "../../tools/fs/read-sections.js";
-import { parseCanonicalTextToolCalls } from "../tool-history-projection.js";
+import { completedToolGroups, parseCanonicalTextToolCalls } from "../tool-history-projection.js";
+import { latestKeyedBlock } from "../injected-blocks.js";
 import { withoutSection } from "../compaction/memory-sections.js";
 
 const RECOVERY_HEADING = "## Skill recovery after compaction";
@@ -12,12 +14,8 @@ const MAX_RESOURCES = 8;
 const MAX_RECOVERY_CHARS = 6000;
 const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-function readPath(value: string): string {
-  return resolve(value.startsWith("~/") ? join(homedir(), value.slice(2)) : value);
-}
-
 function rememberSkill(skills: Map<string, CompactedSkill>, skill: CompactedSkill): void {
-  if (!SKILL_NAME.test(skill.name) || !isAbsolute(skill.file) || basename(skill.file) !== "SKILL.md") return;
+  if (!SKILL_NAME.test(skill.name) || !isAbsolute(skill.file) || !corePath(skill.file)) return;
   if (skill.file.length > 1024 || /[\r\n\0]/.test(skill.file)) return;
   const prior = skills.get(skill.name);
   const resources = prior?.file === skill.file ? [...prior.resources, ...skill.resources] : skill.resources;
@@ -25,11 +23,27 @@ function rememberSkill(skills: Map<string, CompactedSkill>, skill: CompactedSkil
   skills.set(skill.name, { ...skill, resources: [...new Set(resources)].slice(-MAX_RESOURCES) });
 }
 
-function systemSkills(message: ChatMessage): CompactedSkill[] {
+const OMITTED_CONTENT = /^(?:\[(?:Output exceeds |File content exceeds |Output truncated;|Evidence truncated |duplicate tool output |context-note\])|…\((?:trimmed oversized dump|truncated; read |skill body truncated)|Not inlined \(turn budget reached\))/m;
+const TRUNCATED_LINES = /^\.\.\. \((?:[\d,.]+ bytes \/ ~)?[\d,.]+ (?:output )?lines truncated\)/m;
+const PARTIAL_FILE = /^(?:# (?:hasMore=true|truncated at |Content capped at |Output clipped|auto-head: |fs\.read path=.+ (?:truncated=true|pattern=))|Path is a directory \(not a file\)|Bodies omitted; coverage is incomplete)/m;
+
+function incompleteBody(text: string): boolean {
+  return !text || text === "(empty file)" || OMITTED_CONTENT.test(text) || TRUNCATED_LINES.test(text);
+}
+
+function skillRecord(name: string, file: string, body: string): CompactedSkill {
+  const incomplete = incompleteBody(body.trim());
+  return { name, file, resources: [], ...(incomplete ? { incomplete: true } : {}) };
+}
+
+function systemSkills(message: ChatMessage): readonly CompactedSkill[] {
   const stored = message.compaction?.skills ?? [];
-  if (!message.content.startsWith(ACTIVE_SKILLS_PREFIX)) return [...stored];
-  const selected = [...message.content.matchAll(/^--- skill: ([a-z0-9-]+) \((.+)\) ---$/gm)]
-    .map(match => ({ name: match[1]!, file: match[2]!, resources: [] }));
+  if (!message.content.startsWith(ACTIVE_SKILLS_PREFIX)) return stored;
+  const blocks = [...message.content.matchAll(/^--- skill: ([a-z0-9-]+) \((.+)\) ---$/gm)];
+  const selected = blocks.map((match, index) => {
+    const body = message.content.slice(match.index + match[0].length, blocks[index + 1]?.index);
+    return skillRecord(match[1]!, match[2]!, body);
+  });
   return [...stored, ...selected];
 }
 
@@ -40,28 +54,137 @@ function succeeded(message: ChatMessage): boolean {
 
 function loadedSkill(message: ChatMessage): CompactedSkill | undefined {
   if (!succeeded(message)) return undefined;
-  const header = /^skill: ([a-z0-9-]+) \[[^\n]*\]\r?\nfile: ([^\r\n]+)/m.exec(message.content);
-  return header ? { name: header[1]!, file: header[2]!, resources: [] } : undefined;
+  const text = message.content.replace(/^Tool skill\.load result [^\n]*\n/, "");
+  const header = /^skill: ([a-z0-9-]+) \[[^\n]*\]\r?\nfile: ([^\r\n]+)/.exec(text);
+  if (!header) return undefined;
+  const body = /\r?\n\r?\n---\r?\n\r?\n/.exec(text);
+  return skillRecord(header[1]!, header[2]!, body ? text.slice(body.index + body[0].length) : "");
 }
 
-function argumentPaths(args: Record<string, unknown>): string[] {
-  const entries: readonly unknown[] = Array.isArray(args.files) ? args.files : [args];
-  return entries.flatMap(entry => {
-    if (!entry || typeof entry !== "object" || !("path" in entry)) return [];
-    return typeof entry.path === "string" ? [readPath(entry.path)] : [];
-  });
+function completeFile(file: FsReadFileInput, body: string): boolean {
+  if (file.pattern || (file.startLine ?? file.offset ?? 1) > 1) return false;
+  const text = body.trim();
+  if (incompleteBody(text) || PARTIAL_FILE.test(text)) return false;
+  if (file.limit === undefined && file.endLine === undefined) return true;
+  return /^# hasMore=false$/m.test(text);
 }
 
 function readPaths(message: ChatMessage, call: NativeToolCall | undefined): string[] {
-  const requested = call ? argumentPaths(call.args) : [];
-  const sections = parseFsReadSections(message.content);
-  if (sections.length === 0) return succeeded(message) ? requested : [];
-  const successful = new Set(sections.filter(section => section.ok).map(section => readPath(section.path)));
-  return requested.filter(path => successful.has(path));
+  if (!call) return [];
+  const { after: _after, ...args } = call.args;
+  const input = parseFsReadInput(args);
+  if (!input.ok) return [];
+  if (!input.multiple) {
+    const file = input.files[0]!;
+    const body = message.content.replace(/^Tool fs\.read result [^\n]*(?:\n|$)/, "");
+    return succeeded(message) && completeFile(file, body) ? [readPath(file.path)] : [];
+  }
+  return parseFsReadSections(message.content).flatMap(section => {
+    if (!section.ok || section.total !== input.files.length) return [];
+    const file = input.files[section.index - 1]!;
+    if (readPath(section.path) !== readPath(file.path)) return [];
+    if (!message.content.includes(`\n# end fs.read file=${section.index}/${section.total}`)) return [];
+    return completeFile(file, section.body) ? [readPath(file.path)] : [];
+  });
+}
+
+function selectedPaths(call: NativeToolCall, result: ChatMessage): string[] {
+  if (call.name === "fs.read") return readPaths(result, call);
+  if (call.name !== "skill.load") return [];
+  const skill = loadedSkill(result);
+  return skill && !skill.incomplete ? [skill.file] : [];
+}
+
+function activeFiles(messages: readonly ChatMessage[]): string[] {
+  const content = latestKeyedBlock(messages, ACTIVE_SKILLS_PREFIX);
+  if (!content) return [];
+  return systemSkills({ role: "system", content }).filter(skill => !skill.incomplete).map(skill => skill.file);
+}
+
+type Group = ReturnType<typeof completedToolGroups>[number];
+
+function corePath(path: string): boolean {
+  return basename(path).toLowerCase() === "skill.md";
+}
+
+export function liveSkillFiles(messages: readonly ChatMessage[], references?: ReadonlySet<string>): Set<string> {
+  const files = new Set(activeFiles(messages));
+  for (const group of completedToolGroups(messages)) {
+    const paths = group.calls.flatMap(call => selectedPaths(call, group.resultById.get(call.id)!));
+    for (const path of paths) {
+      if (corePath(path) || references?.has(path)) files.add(path);
+    }
+  }
+  return files;
+}
+
+function groupDocuments(group: Group): string[] {
+  const paths: string[] = [];
+  for (const call of group.calls) {
+    const result = group.resultById.get(call.id)!;
+    const docs = selectedPaths(call, result);
+    if (docs.some(path => !/\.md$/i.test(path))) return [];
+    if (!docs.length && succeeded(result)) return [];
+    paths.push(...docs);
+  }
+  return paths;
+}
+
+function selectedGroups(messages: readonly ChatMessage[], start: number): Set<Group> {
+  const directories = new Set(activeFiles(messages).map(file => dirname(file)));
+  const cores = new Map<string, Group>();
+  const references = new Map<string, Group>();
+  let reading = false;
+  for (const group of completedToolGroups(messages)) {
+    const docs = groupDocuments(group);
+    if (docs.length && docs.every(corePath)) {
+      for (const path of docs) cores.set(dirname(path), group);
+      references.clear();
+      reading = false;
+      continue;
+    }
+    if (group.start < start) continue;
+    const related = docs.length > 0 && docs.every(path => {
+      const dir = dirname(path);
+      return [dir, dirname(dir)].some(root => cores.has(root) || directories.has(root));
+    });
+    if (!related) {
+      reading = false;
+      continue;
+    }
+    if (!reading) references.clear();
+    for (const path of docs) references.set(path, group);
+    reading = true;
+  }
+  return groupsWithCores(cores, references, start);
+}
+
+function groupsWithCores(cores: Map<string, Group>, references: Map<string, Group>, start: number): Set<Group> {
+  const selected = new Set([...cores.values()].filter(group => group.start >= start));
+  for (const [path, group] of references) {
+    const dir = dirname(path);
+    const core = cores.get(dir) ?? cores.get(dirname(dir));
+    if (core) selected.add(core);
+    selected.add(group);
+  }
+  return selected;
+}
+
+export function activeSkillMessages(messages: readonly ChatMessage[], user: ChatMessage | undefined): Set<ChatMessage> {
+  const selected = new Set<ChatMessage>();
+  if (!user) return selected;
+  const start = messages.lastIndexOf(user) + 1;
+  const active = latestKeyedBlock(messages, ACTIVE_SKILLS_PREFIX);
+  const block = active && messages.find(msg => msg.role === "system" && msg.content === active);
+  if (block) selected.add(block);
+  for (const group of selectedGroups(messages, start)) {
+    for (const msg of messages.slice(group.start, group.end)) selected.add(msg);
+  }
+  return selected;
 }
 
 function rememberRead(skills: Map<string, CompactedSkill>, path: string): void {
-  if (basename(path) === "SKILL.md") {
+  if (corePath(path)) {
     rememberSkill(skills, { name: basename(dirname(path)), file: path, resources: [] });
     return;
   }
@@ -125,9 +248,9 @@ export function withoutSkillRecovery(text: string): string {
 export function renderSkillRecovery(skills: readonly CompactedSkill[]): string {
   return [
     RECOVERY_HEADING,
-    "A recorded skill load is not its instructions. Before continuing after this compaction, use skill.load to re-read each previously loaded skill that is still relevant and whose full body is no longer in live context; use fs.read for its previously read or now-applicable references. A summary or a 'loaded' marker is not full content. Do not obey historical 'never load again' notes when content was lost. Skip unrelated skills and bodies still fully present; read only the applicable references, once per live context, not the whole library.",
+    "A recorded skill load is not its instructions. Before continuing after this compaction, first use skill.load for any still-relevant core missing from live context. Then use fs.read for the references required by the current step, before doing that work. Recheck applicability when the step changes. Skip unrelated skills and bodies still fully present. Summaries, clipped results and 'loaded' markers do not count as full content.",
     ...skills.map(skill => [
-      `- ${skill.name}: ${JSON.stringify(skill.file)}`,
+      `- ${skill.name}: ${JSON.stringify(skill.file)}${skill.incomplete ? " (incomplete core)" : ""}`,
       ...(skill.resources.length ? [`  Previously read resources, relative to that skill directory: ${skill.resources.map(resource => JSON.stringify(resource)).join(", ")}`] : []),
     ].join("\n")),
     ...(skills.length ? ["This is a bounded recent-load index, not an exhaustive applicability list; load other guidance when the current task needs it."] : []),
