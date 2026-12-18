@@ -1,5 +1,14 @@
 # Changelog
 
+## v5.15.1 — 2026-12-18
+
+### Agent skills
+
+- Stop skipping tool calls while a skill core or reference is still unread. Skill loading is guidance, not a scheduler barrier: a shell command or file read emitted beside `skill.load` or a reference read now runs normally. Explicit `after` dependencies, permission checks, scope rules, and cancellation are unchanged.
+- Rebuild the Superman core around an engagement lifecycle: read the starting kit (`operations`, `recon-surface`, plus `bug-bounty` or `triage` when applicable) before recon; recon runs to saturation before testing; every surface is recorded under `surfaces/` as it is found; testing proceeds guide-first per surface or category; severity descends from critical/high to lower only after the higher frontier is exhausted; closure gates end the work.
+- Add a compaction resume protocol to the skill: reload the core when it is no longer in live context, rebuild the current stage from the ledger, `surfaces/`, `findings/`, and plan state rather than memory, then read the references that apply to that stage and surface.
+- Add one static continuation rule for post-compaction skill recovery to the agent system prompt, and update the compaction recovery message to point at on-disk stage records.
+
 ## v5.15.0 — 2026-12-15
 
 ### Web and HTTP fetches
