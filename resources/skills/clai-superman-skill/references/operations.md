@@ -25,6 +25,7 @@ The core skill mandates one folder per target. Use this layout unless the user o
   scope.md          # program rules verbatim, in/out scope, reward/impact rules, rate limits
   instructions.md   # accounts and constraints; credentials by secure reference only
   ledger.md         # the working ledger below, kept live
+  surfaces/         # index + one record per surface/family, written as each surface is found, status updated as tested
   notes/            # dated working notes (one note per target, updated as you learn)
   evidence/         # raw captures, responses, logs; redacted copies feed reports
   scripts/          # PoCs and harnesses — runnable, short human comments

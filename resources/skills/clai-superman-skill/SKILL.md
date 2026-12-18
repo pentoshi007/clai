@@ -33,6 +33,8 @@ This discipline governs EVERY security task, including absent technologies. In u
 
 While the target type is unknown, you may read general behavioral guidance such as [operations](references/operations.md) or [sources](references/sources.md). Classify from the smallest real evidence (artifact metadata, manifest, normal transaction); a banner alone is not always enough.
 
+**The starting kit (read first, before recon).** Some references apply to almost every engagement no matter what the target turns out to be. For any substantial engagement, read these right after this core, before recon begins: [operations](references/operations.md) (workspace, ledger, prioritization, continuity) and [recon and surface expansion](references/recon-surface.md) (how surfaces are found and never skipped). For a bug-bounty program also read [bug bounty](references/bug-bounty.md); for a supplied report or dispute, [triage](references/triage.md) instead. Creating the target folder and its `surfaces/` records (below) can happen alongside this reading — setup is not a substitute for it. Everything else loads per-surface, when evidence says it applies.
+
 Once evidence establishes the target type, you MUST read the matching domain reference with `fs.read` before assessing or testing it. Loading this entrypoint alone is not enough. Make that read the next step if the guide is not already in context. On a mixed target, repeat at each new boundary; do not load the whole library. For substantial engagements also read [operations](references/operations.md). Paths are relative to this skill's directory.
 
 **Dynamic loading.** When work reveals a new domain, protocol, or trust boundary (JS exposes GraphQL; SSRF reaches metadata; a foothold reveals AD), read that reference then, before testing it. After each compaction, reload with `skill.load` if the core was lost; re-read only the references needed for the next decision. A path or loaded marker is not the text. Skip unrelated guides and content still fully present. Carry forward paths, evidence pointers, and the next question, not copies of the library.
@@ -71,9 +73,29 @@ Once evidence establishes the target type, you MUST read the matching domain ref
 
 For supplied evidence only, start with the disputed decision. Use the relevant guide, not a full engagement. Return the verdict, decisive evidence, uncertainty and smallest missing check. Do not expand a desk review into live testing or create unsolicited files.
 
+## The engagement lifecycle
+
+Work an engagement in this order. The stages are a discipline, not paperwork: each one exists because skipping it is how surfaces, findings, and context get lost.
+
+**Stage 0 — Load and set up.** `skill.load` this core, read the starting kit above, establish objective/scope/limits from context, and create the target folder with `surfaces/`, the ledger, and the evidence store (layout in [operations](references/operations.md)). Do not start probing before the starting kit is read — recon technique comes from it.
+
+**Stage 1 — Recon to saturation (the most important stage; never hurry it).** Run recon exactly as [recon and surface expansion](references/recon-surface.md) prescribes: passive before active, every generator family, the nothing-skipped checklist per target. Recon is not done when the first inventory looks long; it is done when the generators stop yielding material surfaces and every checklist line is done, not-applicable with reason, or blocked with prerequisite — so the in-scope surface left undiscovered is as close to zero as the available sources allow. **Document surfaces incrementally:** the moment a surface is found, record it under `surfaces/` (one file per surface or coherent surface family, plus an index) with its type, source of discovery, and status. Never batch this at the end — compaction can erase chat memory at any time, and a surface that lives only in chat or tool output effectively does not exist. Every surface you will ever test must have a `surfaces/` record first; update its status as work proceeds.
+
+**Stage 2 — Categorize and prioritize.** With the surface map complete, group surfaces into categories that share a guide and an enforcement boundary (e.g. auth/session, object authorization, injection, file handling, GraphQL operations, admin plane). Order the work by severity potential: surfaces that could yield critical/high impact (identity, tenant/object authorization, money/state invariants, management planes, trust-boundary crossings) go first. Lower-severity surfaces are queued, never deleted.
+
+**Stage 3 — Test one surface (or category) at a time, guide first.** Before testing a surface or category, read **all** references from the table above that apply to it — if you are unsure which apply, or no longer remember the table (compaction), re-read this core and then the references; never guess a filename and never test from a remembered summary. Then test thoroughly: the ladder below, paired controls, sibling variants, the guide's own technique and blocked sections, primary-source research when behavior is unexplained. **Document as you go:** results, negatives with their envelope, and evidence pointers go into the surface record, the ledger, `evidence/`, and `findings/` at each checkpoint — not in a final dump. A surface is finished only when it carries a disposition (confirmed / refuted-for-this-envelope / parked with reopening conditions / blocked with prerequisite).
+
+**Stage 4 — Move to the next surface or category and repeat Stage 3**, loading that category's references first even if you read them earlier and they have left context. Switching targets inside one engagement means checkpointing the finished target's records and reloading its note when you return.
+
+**Stage 5 — Severity descent without token effort.** Hunt criticals and highs first and give them everything: full ladder, research, harnesses, chains. Only when that frontier is genuinely exhausted do you move to mediums and lows — and "trying" them means the same seriousness (real experiments, controls, sibling checks), not a scanner pass performed for the record. A clean result at any severity is stated with its tested envelope, never as "secure."
+
+**Stage 6 — Closure.** The closure gates below decide whether the engagement is done, `partial`, `blocked`, or `paused_budget`. Recon reopens whenever a finding or artifact reveals a new surface — return to Stage 1 for that asset, then resume.
+
 ## Workspace discipline: one target, one home
 
 For engagements use one sanitized target folder under cwd unless directed otherwise. Follow [operations](references/operations.md); keep the ledger current. Keep out-of-scope hosts and third-party data out of the work; record gaps.
+
+`surfaces/` is the engagement's surface memory: an index plus one record per surface or coherent family, created when the surface is discovered and updated when its status changes (queued → testing → disposition). No in-scope surface may exist only in chat, scanner output, or your head — if it is not in `surfaces/`, it is not yet found. Results and findings are documented the same way, at each checkpoint in their respective folders (`evidence/`, `findings/`, the ledger, the surface record), so any stage of the work can be resumed from disk alone after compaction, handover, or a crash.
 
 Reserve `submission/` for confirmed, in-scope, payable, nonduplicate findings. One folder per finding: plain-language report, sanitized evidence, exact PoC and steps with relative paths only. Verify independently from a clean copy within scope. Never package raw captures by default.
 
@@ -92,7 +114,7 @@ Consult primary sources when an anomaly, boundary, or prerequisite affects the n
 
 ## Expand; recon is the key
 
-Grow on four axes ([recon and surface expansion](references/recon-surface.md)): **horizontal** (hosts/apps/planes), **vertical** (routes × methods × roles × states, parameters, versions, hidden operations), **historical** (archived JS, old versions, deprecated endpoints), **cross-domain** (web→API→worker; client→backend; identity→SaaS; workload→cloud; device→cloud; each bridge loads its guide). Derived wordlists before brute force; calibrate catch-alls; every status/size/timing difference is signal; findings seed siblings. **Nothing gets skipped:** complete the recon checklist before deep testing — each line done, not-applicable with reason, or blocked with prerequisite. Blank lines invalidate "no issue" claims. Recon never ends.
+Grow on four axes ([recon and surface expansion](references/recon-surface.md)): **horizontal** (hosts/apps/planes), **vertical** (routes × methods × roles × states, parameters, versions, hidden operations), **historical** (archived JS, old versions, deprecated endpoints), **cross-domain** (web→API→worker; client→backend; identity→SaaS; workload→cloud; device→cloud; each bridge loads its guide). Derived wordlists before brute force; calibrate catch-alls; every status/size/timing difference is signal; findings seed siblings. **Nothing gets skipped:** complete the recon checklist before deep testing — each line done, not-applicable with reason, or blocked with prerequisite. Blank lines invalidate "no issue" claims. Recon never ends. Every candidate recon produces is recorded in `surfaces/` as it is found (lifecycle Stage 1), so the map survives compaction and nothing discovered is ever lost or silently dropped.
 
 ## Ladder: easy to hard
 
@@ -112,4 +134,11 @@ Keep **observed**, **demonstrated**, **inferred**, **untested** separate. Confir
 
 ## Cache and compaction
 
-Depth loads via `fs.read`, never pasted into summaries. After compaction: `skill.load` the core if lost, then `fs.read` only what the next decision needs. A remembered summary is not the guide — re-read the file. The ledger lives in the target folder.
+Depth loads via `fs.read`, never pasted into summaries. A remembered summary is not the guide — re-read the file. The ledger lives in the target folder.
+
+**Resume protocol after any compaction** (you may land mid-stage, with the core, the table above, and earlier reads gone):
+
+1. `skill.load` this core first if it is not fully in live context. A "loaded" marker, a summary, or a remembered path is not the core.
+2. **Re-establish your stage from disk, not memory:** read the target folder's ledger, `surfaces/` index and records, `findings/`, and any plan/task state. They tell you which lifecycle stage you are in, which surfaces are dispositioned, which is active, and what the next experiment was. If those records are missing or stale, repairing them from the surviving evidence is the first task — that gap is exactly what the incremental-documentation rules exist to prevent.
+3. Read **all** references applicable to the current stage and the surface/category you are about to work on (starting kit if you are somehow back at recon; the surface's domain guides if testing). If you cannot name them, this core's table is the index — that is why step 1 comes first.
+4. Continue the lifecycle from that stage as normal: recon if surfaces are still being found, guide-first testing if a surface is active, the next category's guides if one finished. Do not restart completed work, do not re-run dispositioned surfaces, and do not skip the guide load because "I read it before the compaction" — if it is not in live context, you have not read it.

@@ -6,7 +6,7 @@ import { runAgentTurn } from "../../src/agent/runner.js";
 import { createSessionPolicy } from "../../src/agent/session-policy.js";
 import { hasOrphanToolMessages } from "../../src/agent/tool-history.js";
 import { executeAutomaticCompaction } from "../../src/agent/turn/automatic-compaction-execution.js";
-import { liveSkillFiles } from "../../src/agent/context/compaction-skills.js";
+import { compactedSkills } from "../../src/agent/context/compaction-skills.js";
 import { getSkillIndex, invalidateSkillIndex } from "../../src/skills/registry.js";
 import { executeReadOnlyCall, formatWorkerOutput, prepareReadOnlyCall } from "../../src/agent/subagents/read-only-tools.js";
 import { runToolCall } from "../../src/tools/registry.js";
@@ -72,7 +72,9 @@ async function recover(request: CompletionRequest, route: Route) {
   expect(result.summarized).toBe(true);
   expect(source).toEqual(request.messages);
   expect(hasOrphanToolMessages(result.messages)).toBe(false);
-  expect(liveSkillFiles(result.messages)).toEqual(new Set([join(dir, "SKILL.md")]));
+  expect(compactedSkills(result.messages)).toEqual([{
+    name: skill, file: join(dir, "SKILL.md"), resources: ["references/tables.md", "references/fonts.md"],
+  }]);
   const compacted = { ...request, messages: result.messages };
   const before = wirePrefix(compacted, route);
   expect(before.header === wirePrefix(request, route).header).toBe(true);
@@ -87,14 +89,8 @@ async function recover(request: CompletionRequest, route: Route) {
   expect(wire.includes("FONTS_END")).toBe(true);
 }
 
-it.each([
-  ["openai", "gpt-4o-mini", "chat"],
-  ["openai", "gpt-5.4-mini", "responses"],
-  ["anthropic", "claude-sonnet-4-5", "anthropic"],
-  ["gemini", "gemini-2.5-pro", "gemini"],
-] as const)("preserves %s/%s %s prefixes through core, large references, work and recovery", async (provider, model, route) => {
+async function runLayout(rounds: ToolCall[][], history: ChatMessage[] = [], provider: CompletionRequest["provider"] = "openai", model = "gpt-4o-mini") {
   const requests: CompletionRequest[] = [];
-  const rounds = [[work, load, references], [work, references], [work], [finish]];
   const started: ToolCall[] = [];
   stream.mockImplementation(async (request: CompletionRequest) => {
     const round = requests.length;
@@ -103,11 +99,21 @@ it.each([
     return { provider, model, text: "", finishReason: "tool_calls", toolCalls };
   });
   await runAgentTurn("Read and format the supplied document.", {
-    provider, model, session: createSessionPolicy(crypto.randomUUID()), autoConfirm: true,
+    provider, model, history, session: createSessionPolicy(crypto.randomUUID()), autoConfirm: true,
     contextLimitTokens: 128_000, maxSteps: 10, toolCalling: "native", onToolStart: call => started.push(call),
   });
-  expect(requests).toHaveLength(4);
-  expect(started.filter(call => call.name !== "turn.end")).toEqual([load, references, work]);
+  expect(requests).toHaveLength(rounds.length + 1);
+  return { requests, started: started.filter(call => call.name !== "turn.end") };
+}
+
+it.each([
+  ["openai", "gpt-4o-mini", "chat"],
+  ["openai", "gpt-5.4-mini", "responses"],
+  ["anthropic", "claude-sonnet-4-5", "anthropic"],
+  ["gemini", "gemini-2.5-pro", "gemini"],
+] as const)("preserves %s/%s %s prefixes through core, large references, work and recovery", async (provider, model, route) => {
+  const { requests, started } = await runLayout([[load], [references], [work]], [], provider, model);
+  expect(started).toEqual([load, references, work]);
   const wires = requests.map(request => wirePrefix(request, route));
   for (const [index, wire] of wires.entries()) {
     if (index) preservesPrefix(wires[index - 1]!, wire);
@@ -123,46 +129,54 @@ it.each([
   await recover(requests.at(-1)!, route);
 });
 
-it("blocks direct references without a live core even after an earlier receipt was summarized", async () => {
+it("runs independent setup beside a skill load and ordinary reads beside references", async () => {
+  const setup = { name: "shell.exec", args: { command: "pwd" } };
+  const { requests, started } = await runLayout([[load, setup], [references, work]]);
+  const messages = requests.at(-1)!.messages;
+  const receipts = messages.filter(msg => msg.role === "tool");
+  expect(receipts.filter(msg => !msg.ok).map(msg => msg.content.slice(0, 180))).toEqual([]);
+  expect(receipts.map(msg => msg.name)).toEqual(["skill.load", "shell.exec", "fs.read", "fs.read"]);
+  expect(started).toHaveLength(4);
+  expect(receipts[1]!.content).toContain(process.cwd());
+  expect(receipts[2]!.content.includes(tables)).toBe(true);
+  expect(receipts[3]!.content).toContain("DOCUMENT_CONTENT");
+  expect(hasOrphanToolMessages(messages)).toBe(false);
+  preservesPrefix(wirePrefix(requests[0]!, "chat"), wirePrefix(requests[1]!, "chat"));
+  preservesPrefix(wirePrefix(requests[1]!, "chat"), wirePrefix(requests[2]!, "chat"));
+});
+
+it("allows mixed file batches after compaction without treating the index as live instructions", async () => {
   const file = join(dir, "SKILL.md");
   const memory: ChatMessage = {
     role: "system", content: "Session memory from compacted earlier turns:\nThe layout skill was already loaded.",
     compaction: { recentUserPrompts: [], skills: [{ name: skill, file, resources: ["references/fonts.md"] }] },
   };
-  const started: ToolCall[] = [];
-  const messages: ChatMessage[][] = [];
-  const steps = [references, load, work, references, work, finish];
-  stream.mockImplementation(async (request: CompletionRequest) => {
-    const index = messages.length;
-    messages.push(structuredClone(request.messages));
-    return { provider: "openai", model: "gpt-4o-mini", text: "", finishReason: "tool_calls", toolCalls: [{ ...steps[index] ?? finish, id: `call-${index}` }] };
-  });
-  await runAgentTurn("Continue the document layout.", {
-    provider: "openai", model: "gpt-4o-mini", session: createSessionPolicy(crypto.randomUUID()), history: [memory],
-    autoConfirm: true, contextLimitTokens: 128_000, maxSteps: 9, toolCalling: "native", onToolStart: call => started.push(call),
-  });
-  expect(messages[1]!.some(msg => msg.role === "tool" && msg.ok === false && msg.content.includes("Load the full core"))).toBe(true);
-  expect(started.filter(call => call.name !== "turn.end")).toEqual([load, references, work]);
-  expect(messages[3]!.some(msg => msg.content.includes("DOCUMENT_CONTENT"))).toBe(false);
-  expect(messages[4]!.some(msg => msg.content.includes(fonts))).toBe(true);
-  expect(messages[5]!.some(msg => msg.content.includes("DOCUMENT_CONTENT"))).toBe(true);
+  const files = [work.args, { path: join(dir, "references", "fonts.md") }, { path: file }];
+  const mixed = { name: "fs.read", args: { files } };
+  const { requests, started } = await runLayout([[references], [mixed]], [memory]);
+  expect(started).toEqual([references, mixed]);
+  const first = requests[1]!.messages;
+  expect(first.some(msg => msg.content.includes(fonts))).toBe(true);
+  expect(first.some(msg => msg.content.includes(body))).toBe(false);
+  const last = requests[2]!.messages.find(msg => msg.toolCallId === "round-1-0")!;
+  expect(last.ok).toBe(true);
+  expect([body, fonts, "DOCUMENT_CONTENT"].every(part => last.content.includes(part))).toBe(true);
+});
+
+it("only skips explicit dependents of a failed skill load, not independent or later work", async () => {
+  const missing = { name: "skill.load", args: { name: "missing-typesetting-guide" } };
+  const dependent = { ...work, args: { ...work.args, after: [1] } };
+  const { requests, started } = await runLayout([[missing, dependent, references], [work]]);
+  const receipts = requests.at(-1)!.messages.filter(msg => msg.role === "tool");
+  expect(receipts.map(msg => msg.ok)).toEqual([false, false, true, true]);
+  expect(receipts[1]!.content).toContain("Prerequisite 1 did not finish successfully");
+  expect(started).toEqual([missing, references, work]);
 });
 
 it("does not clip or lose the successful large siblings when one reference fails", async () => {
   const files = ["tables.md", "fonts.md", "missing.md"].map(path => ({ path: join(dir, "references", path) }));
-  const calls = [load, { name: "fs.read", args: { files } }, work, finish];
-  const requests: CompletionRequest[] = [];
-  stream.mockImplementation(async (request: CompletionRequest) => {
-    const index = requests.length;
-    requests.push({ ...request, messages: structuredClone(request.messages) });
-    const action = calls[index] ?? finish;
-    return { provider: "openai", model: "gpt-4o-mini", text: "", finishReason: "tool_calls", toolCalls: [{ ...action, id: `mixed-${index}` }] };
-  });
-  await runAgentTurn("Typeset the document using the selected guidelines.", {
-    provider: "openai", model: "gpt-4o-mini", session: createSessionPolicy(crypto.randomUUID()),
-    autoConfirm: true, contextLimitTokens: 128_000, maxSteps: 9, toolCalling: "native",
-  });
-  const mixed = requests[2]!.messages.find(msg => msg.toolCallId === "mixed-1")!;
+  const { requests } = await runLayout([[load], [{ name: "fs.read", args: { files } }], [work]]);
+  const mixed = requests[2]!.messages.find(msg => msg.toolCallId === "round-1-0")!;
   expect(mixed.ok).toBe(false);
   expect(mixed.content.includes(tables)).toBe(true);
   expect(mixed.content.includes(fonts)).toBe(true);

@@ -92,6 +92,14 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(result.output).toContain("before testing it");
     expect(result.output).toContain("blocked means research, never surrender");
     expect(result.output).toContain("Nothing gets skipped");
+    expect(result.output).toContain("The starting kit (read first, before recon)");
+    expect(result.output).toContain("The engagement lifecycle");
+    expect(result.output).toContain("Recon to saturation (the most important stage; never hurry it)");
+    expect(result.output).toContain("Document surfaces incrementally");
+    expect(result.output).toContain("surfaces/");
+    expect(result.output).toContain("Severity descent without token effort");
+    expect(result.output).toContain("Resume protocol after any compaction");
+    expect(result.output).toContain("Re-establish your stage from disk, not memory");
     const loaded = (await loadSkill(name, { cwd: root }))!;
     expect(loaded.truncated).toBe(false);
     const delivered = formatToolContext({ name: "skill.load", args: { name } }, result);

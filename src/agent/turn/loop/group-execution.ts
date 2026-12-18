@@ -7,7 +7,6 @@ export interface GroupExecutionPorts {
   readonly round: RoundState;
   readonly isCancelled: () => boolean;
   readonly boundFor: (call: ToolCall) => BoundCall | undefined;
-  readonly skillDeferrals?: ReadonlyMap<ToolCall, string>;
   readonly eventIdFor: (bound: BoundCall) => string;
   readonly replay: (bound: BoundCall, uiId: string) => RecordedToolResult | undefined;
   readonly execute: (call: ToolCall, uiId: string) => Promise<SingleToolResult>;
@@ -34,8 +33,6 @@ async function scheduleCall(
   ports: GroupExecutionPorts, success: Prerequisites, bound: BoundCall, uiId: string,
 ): Promise<RecordedToolResult> {
   const { call, prerequisites } = bound;
-  const deferred = ports.skillDeferrals?.get(call);
-  if (deferred) return skipped(call, deferred);
   if (prerequisites === "invalid") return skipped(call, "after must list unambiguous earlier 1-based call numbers in this response.");
   if (prerequisites?.length) {
     const ready = await Promise.all(prerequisites.map(number => success.get(number)));

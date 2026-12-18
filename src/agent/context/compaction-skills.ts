@@ -107,17 +107,6 @@ function corePath(path: string): boolean {
   return basename(path).toLowerCase() === "skill.md";
 }
 
-export function liveSkillFiles(messages: readonly ChatMessage[], references?: ReadonlySet<string>): Set<string> {
-  const files = new Set(activeFiles(messages));
-  for (const group of completedToolGroups(messages)) {
-    const paths = group.calls.flatMap(call => selectedPaths(call, group.resultById.get(call.id)!));
-    for (const path of paths) {
-      if (corePath(path) || references?.has(path)) files.add(path);
-    }
-  }
-  return files;
-}
-
 function groupDocuments(group: Group): string[] {
   const paths: string[] = [];
   for (const call of group.calls) {
@@ -248,7 +237,7 @@ export function withoutSkillRecovery(text: string): string {
 export function renderSkillRecovery(skills: readonly CompactedSkill[]): string {
   return [
     RECOVERY_HEADING,
-    "A recorded skill load is not its instructions. Before continuing after this compaction, first use skill.load for any still-relevant core missing from live context. Then use fs.read for the references required by the current step, before doing that work. Recheck applicability when the step changes. Skip unrelated skills and bodies still fully present. Summaries, clipped results and 'loaded' markers do not count as full content.",
+    "A recorded skill load is not its instructions. Before continuing after this compaction, first use skill.load for any still-relevant core missing from live context. Then re-establish your current stage from durable artifacts on disk (ledger, surface records, findings, plan/task state) rather than memory, and use fs.read for the references required by that stage and the current step, before doing that work. Recheck applicability when the step changes. Skip unrelated skills and bodies still fully present. Summaries, clipped results and 'loaded' markers do not count as full content.",
     ...skills.map(skill => [
       `- ${skill.name}: ${JSON.stringify(skill.file)}${skill.incomplete ? " (incomplete core)" : ""}`,
       ...(skill.resources.length ? [`  Previously read resources, relative to that skill directory: ${skill.resources.map(resource => JSON.stringify(resource)).join(", ")}`] : []),
