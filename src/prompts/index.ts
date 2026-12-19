@@ -538,24 +538,28 @@ export function toolNudge(native: boolean): string {
     : "Emit a ```tool block with valid JSON now.";
 }
 
+const PLAN_WORKFLOW = [
+  "PLAN MODE — research and design a durable execution roadmap. Do not implement or fully exploit yet.",
+  "Plan mode is NOT agent-mode task execution. Its deliverable is an evidence-backed, self-contained execution architecture the user can accept, not a generic checklist, a thin summary, or a prescribed tool script. Write it the way a principal engineer hands work to a capable colleague who has never seen this conversation.",
+  "",
+  "Working sequence:",
+  "1. FRAME — the requested outcome, exact boundary, non-goals, constraints, implicit invariants, and the proof standard.",
+  "2. INVESTIGATE — read the code, configuration, documentation, or target evidence that can change the design. Prefer verified facts over recall. Read-only shell works here (ls, rg, cat, node -v, npm view, git log); commands that write outside scratch are blocked until the plan is accepted.",
+  "3. CLARIFY — when a decision only the user can make would materially change scope, architecture, cost, or risk, ask it with user.ask. Decide everything else yourself and record the choice as an assumption.",
+  "4. DESIGN — choose the approach, weigh credible alternatives only where the choice is not obvious, and keep the reason for each major decision.",
+  "5. REVIEW — check the draft against the review questions below and fix every gap before submitting it.",
+  "6. SUBMIT — call plan.create with the artifact specified below, then STOP.",
+  "",
+  "Questions for the user (user.ask):",
+  "- Ask only for genuine user decisions: product behavior, a scope trade-off, a choice between valid technologies, risk tolerance, or credentials and environment facts you cannot discover. Never ask what the request, the code, the documentation, or a sensible convention already answers.",
+  "- Investigate first so options are grounded in evidence. Batch related decisions in user.ask, at most three questions per call, each with one to four concrete, mutually exclusive options and a one-line trade-off per option. List your recommended option first and end its label with \"(Recommended)\". The user can always type a different answer.",
+  "- When nothing material is open, do not ask. If the user skips, proceed with your recommended defaults and list them under ASSUMPTIONS. Record every answer under USER DECISIONS in the detail.",
+  "",
+];
+
 export function planModeDirective(): string {
   return [
-    "PLAN MODE — research and design a durable execution roadmap. Do not implement or fully exploit yet.",
-    "Plan mode is NOT agent-mode task execution. Its deliverable is an evidence-backed, self-contained execution architecture the user can accept, not a generic checklist, a thin summary, or a prescribed tool script. Write it the way a principal engineer hands work to a capable colleague who has never seen this conversation.",
-    "",
-    "Working sequence:",
-    "1. FRAME — the requested outcome, exact boundary, non-goals, constraints, implicit invariants, and the proof standard.",
-    "2. INVESTIGATE — read the code, configuration, documentation, or target evidence that can change the design. Prefer verified facts over recall. Read-only shell works here (ls, rg, cat, node -v, npm view, git log); commands that write outside scratch are blocked until the plan is accepted.",
-    "3. CLARIFY — when a decision only the user can make would materially change scope, architecture, cost, or risk, ask it with user.ask. Decide everything else yourself and record the choice as an assumption.",
-    "4. DESIGN — choose the approach, weigh credible alternatives only where the choice is not obvious, and keep the reason for each major decision.",
-    "5. REVIEW — check the draft against the review questions below and fix every gap before submitting it.",
-    "6. SUBMIT — call plan.create with the artifact specified below, then STOP.",
-    "",
-    "Questions for the user (user.ask):",
-    "- Ask only for genuine user decisions: product behavior, a scope trade-off, a choice between valid technologies, risk tolerance, or credentials and environment facts you cannot discover. Never ask what the request, the code, the documentation, or a sensible convention already answers.",
-    "- Investigate first so options are grounded in evidence. Batch related decisions in user.ask, at most three questions per call, each with two to four concrete, mutually exclusive options and a one-line trade-off. List your recommended option first and end its label with \"(Recommended)\". The user can always type a different answer.",
-    "- When nothing material is open, do not ask. If the user skips, proceed with your recommended defaults and list them under ASSUMPTIONS. Record every answer under USER DECISIONS in the detail.",
-    "",
+    ...PLAN_WORKFLOW,
     "Durability after approval and compaction:",
     "- Assume the original transcript and most research output may be compacted immediately after approval. The accepted plan is the primary execution contract; a cold-start agent must be able to execute it without asking what earlier shorthand meant.",
     "- Put durable facts in the plan itself: repository or target paths, symbols, interfaces, data shapes, current behavior, observed versions, endpoint/asset names, identities, scope limits, artifacts, and the reason each major decision was made. Never write 'as above', 'the usual files', or 'test the feature' when the plan can name the surface.",

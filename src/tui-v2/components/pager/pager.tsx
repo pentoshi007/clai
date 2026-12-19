@@ -100,7 +100,7 @@ function usePagerView(props: PagerProps) {
     timer.current = setTimeout(() => setStatus(undefined), 1800);
   }
   const find = usePagerFind(layout.searchLines, layout.rows, doc, viewport, flash);
-  const contextLimit = usePagerContextLimit(props.source);
+  const contextLimit = usePagerContextLimit(props.source, props.services.capabilities.unicode);
   const changeMode = (next: ViewMode): void => {
     setMode(next);
     find.select(-1);

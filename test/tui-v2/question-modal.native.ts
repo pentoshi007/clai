@@ -32,7 +32,7 @@ const request: QuestionRequest = {
       ],
       multiSelect: false,
     },
-    { question: "Anything to add?", options: [{ label: "No" }, { label: "Yes" }], multiSelect: false },
+    { question: "Anything to add?", options: [{ label: "No" }], multiSelect: false },
   ],
 };
 
@@ -50,11 +50,13 @@ try {
 
   const second = await settle(() => setup.mockInput.pressKey("2"));
   assert.match(second, /Anything to add\?/);
-  await settle(() => setup.mockInput.pressKey("3"));
+  assert.match(second, /1\. No/);
+  assert.match(second, /2\. Type your own answer/);
+  await settle(() => setup.mockInput.pressKey("2"));
   for (const char of "cache") await settle(() => setup.mockInput.pressKey(char));
   const editing = await settle(() => setup.mockInput.pressEscape());
   assert.equal(services.overlay.getState().kind, "question", editing);
-  await settle(() => setup.mockInput.pressKey("3"));
+  await settle(() => setup.mockInput.pressKey("2"));
   for (const char of "ttl") await settle(() => setup.mockInput.pressKey(char));
   await settle(() => setup.mockInput.pressEnter());
   assert.deepEqual(await answers, [{ selected: ["Redis"] }, { selected: [], custom: "ttl" }]);

@@ -35,10 +35,9 @@ function findClosingMarker(text: string, start: number, marker: string): number 
   return -1;
 }
 
-export function splitBoldLines(text: string): string[] {
-  if (!text.includes("**") && !text.includes("__")) return [text];
-  const rows: string[] = [];
-  let start = 0;
+type BoldSpan = { start: number; end: number };
+
+function* boldSpans(text: string): Generator<BoldSpan> {
   let index = 0;
   while (index < text.length) {
     const protectedEnd = protectedSpanEnd(text, index);
@@ -56,11 +55,28 @@ export function splitBoldLines(text: string): string[] {
       index += marker.length;
       continue;
     }
-    const before = text.slice(start, index).trim();
-    if (before) rows.push(before);
-    rows.push(text.slice(index, close + marker.length));
-    index = close + marker.length;
-    start = index;
+    const end = close + marker.length;
+    yield { start: index, end };
+    index = end;
+  }
+}
+
+export function splitBoldLines(text: string): string[] {
+  if (!text.includes("**") && !text.includes("__")) return [text];
+  const rows: string[] = [];
+  let previous: BoldSpan | undefined;
+  let start = 0;
+  for (const span of boldSpans(text)) {
+    const left = previous;
+    previous = span;
+    if (!left || text.slice(left.end, span.start).trim()) continue;
+    if (left.end > start) {
+      const before = text.slice(start, left.start).trim();
+      if (before) rows.push(before);
+      rows.push(text.slice(left.start, left.end));
+    }
+    rows.push(text.slice(span.start, span.end));
+    start = span.end;
   }
   if (rows.length === 0) return [text];
   const after = text.slice(start).trim();

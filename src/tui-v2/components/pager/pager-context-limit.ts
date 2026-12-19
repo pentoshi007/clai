@@ -15,7 +15,7 @@ export interface PagerContextLimitState {
   editingDone(): void;
 }
 
-export function usePagerContextLimit(source: ArtifactPagerSource | undefined): PagerContextLimitState {
+export function usePagerContextLimit(source: ArtifactPagerSource | undefined, unicode: boolean): PagerContextLimitState {
   const control = source?.contextLimit;
   const [usage, setUsage] = useState(() => control?.usage());
   const [openRequest, setOpenRequest] = useState(0);
@@ -32,7 +32,7 @@ export function usePagerContextLimit(source: ArtifactPagerSource | undefined): P
   return {
     usage,
     chip,
-    width: chip ? renderColumns(`${contextEditPrefix()}${chip}`) : 0,
+    width: chip ? renderColumns(`${contextEditPrefix(unicode)}${chip}`) : 0,
     openRequest,
     editing,
     open: () => {

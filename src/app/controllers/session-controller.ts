@@ -192,6 +192,30 @@ type SessionTurnOptions = TurnDisplayOptions & Pick<TurnRunOptions, "onStarted" 
   materializeHistoryImages?: boolean | undefined;
 };
 
+type HistoryLoadOptions = {
+  sessionId?: string;
+  title?: string | undefined;
+  thinking?: ReasoningPreference | undefined;
+  contextUsage?: ContextUsageSnapshot | PartialUsageSnapshot | undefined;
+  persistenceRevision?: number | undefined;
+  previousTurn?: PreviousTurnSignal | undefined;
+  workspaceFolder?: string | undefined;
+  workspaceCode?: string | undefined;
+  provider?: ProviderId | undefined;
+  model?: string | undefined;
+  transcript?: readonly ClassicTranscriptItem[] | undefined;
+  changes?: readonly FileLineChanges[] | undefined;
+  unsyncedItemIds?: readonly string[] | undefined;
+  alreadyPersisted?: boolean | undefined;
+};
+
+function sessionThinking(
+  { enabled, effort, ultra }: ReasoningPreference = { enabled: true, effort: "max" },
+): Readonly<ReasoningPreference> {
+  const useUltra = enabled && effort === "max" && ultra === true;
+  return Object.freeze({ enabled, effort, ...(useUltra ? { ultra: true } : {}) });
+}
+
 export class SessionController implements Disposable {
   readonly spool = new OutputSpool();
 
@@ -269,7 +293,7 @@ export class SessionController implements Disposable {
     this.provider = deps.provider;
     this.model = deps.model;
     this.mode = deps.mode ?? "agent";
-    this.thinkingValue = Object.freeze({ ...(deps.thinking ?? getConfig().thinking) });
+    this.thinkingValue = sessionThinking(deps.thinking);
     this.policy = createSessionPolicy(this.sessionIdValue);
     this.subagentsValue = this.createSubagents();
     this.policy.subagents = this.subagentsValue;
@@ -291,7 +315,22 @@ export class SessionController implements Disposable {
         mintTurnId: deps.mintTurnId,
       }),
     );
-    this.prompts = new SessionPromptQueue({
+    this.prompts = this.createPromptQueue();
+    this.loopRecovery = new SessionLoopRecovery({
+      notice: (text) => this.notice("warn", text),
+      enqueue: (prompt, label) => this.prompts.enqueuePriority(prompt, label),
+    });
+    this.goal = this.createGoal();
+    this.subagentDelivery = this.createSubagentDelivery();
+    this.subagentDelivery.bind(this.subagentsValue);
+    this.namer = this.createNamer();
+    this.responder = this.createResponder();
+    this.prompts.rebind();
+  }
+
+  private createPromptQueue(): SessionPromptQueue {
+    const { persistence } = this.deps;
+    return new SessionPromptQueue({
       isRunning: () => this.turn.running,
       abort: (reason) => this.abort(reason),
       notifyState: () => this.notifyState(),
@@ -299,7 +338,7 @@ export class SessionController implements Disposable {
       runTurn: (prompt, options) => this.runTurn(prompt, options),
       load: () => {
         if (!this.isPromptHistoryEnabled()) return [];
-        try { return deps.persistence.loadQueuedPrompts?.(this.sessionIdValue) ?? []; }
+        try { return persistence.loadQueuedPrompts?.(this.sessionIdValue) ?? []; }
         catch (error) {
           this.notice("warn", `could not restore queued prompts: ${error instanceof Error ? error.message : String(error)}`);
           return [];
@@ -307,16 +346,15 @@ export class SessionController implements Disposable {
       },
       save: (prompts) => {
         if (!this.isPromptHistoryEnabled()) return;
-        try { deps.persistence.saveQueuedPrompts?.(this.sessionIdValue, prompts); }
+        try { persistence.saveQueuedPrompts?.(this.sessionIdValue, prompts); }
         catch (error) { this.notice("warn", `could not save queued prompts: ${error instanceof Error ? error.message : String(error)}`); }
       },
       lastTurnResult: () => this.lastTurnResult,
     });
-    this.loopRecovery = new SessionLoopRecovery({
-      notice: (text) => this.notice("warn", text),
-      enqueue: (prompt, label) => this.prompts.enqueuePriority(prompt, label),
-    });
-    this.goal = new SessionGoal({
+  }
+
+  private createGoal(): SessionGoal {
+    return new SessionGoal({
       now: () => this.contextTimestamp(),
       mintId: () => randomUUID(),
       isBusy: () => this.closing || this.turn.running || this.compactingFlag || this.unsettledTurns > 0,
@@ -337,9 +375,12 @@ export class SessionController implements Disposable {
         this.responder?.scheduleWake();
         this.subagentDelivery.scheduleWake();
       },
-      timers: deps.goalTimers,
+      timers: this.deps.goalTimers,
     });
-    this.subagentDelivery = new SessionSubagents({
+  }
+
+  private createSubagentDelivery(): SessionSubagents {
+    return new SessionSubagents({
       sessionId: () => this.sessionIdValue,
       isBusy: () => this.turn.running || this.compactingFlag || this.unsettledTurns > 0 || this.goal.evaluating,
       hasQueuedWork: () => this.prompts.hasPending(),
@@ -353,10 +394,12 @@ export class SessionController implements Disposable {
         this.goal.scheduleWake();
       },
     });
-    this.subagentDelivery.bind(this.subagentsValue);
-    this.namer = new SessionNamer({
+  }
+
+  private createNamer(): SessionNamer {
+    return new SessionNamer({
       complete:
-        deps.titleCompleter ??
+        this.deps.titleCompleter ??
         ((messages) => withSessionAffinity(`${this.sessionIdValue}:auxiliary`, () =>
           completeForSessionNaming(
             messages,
@@ -371,34 +414,33 @@ export class SessionController implements Disposable {
       enabled: () => this.isPromptHistoryEnabled(),
       prompts: () => this.promptHistoryValue.namingWindow(),
     });
-    if (deps.jobs) {
-      this.responder = new SessionResponder({
-        jobs: deps.jobs,
-        persistence: deps.persistence,
-        sessionId: () => this.sessionIdValue,
-        isBusy: () => this.turn.running || this.compactingFlag || this.unsettledTurns > 0 || this.goal.evaluating,
-        hasQueuedWork: () => this.prompts.hasPending(),
-        continueQueue: () => this.prompts.continue(),
-        runTurn: (prompt, onStarted) =>
-          this.runTurn(prompt, {
-            displayPrompt: null,
-            materializeHistoryImages: false,
-            onStarted,
-          }),
-        notifyState: () => this.notifyState(),
-        ...(deps.notifyResponderDelivery
-          ? { notifyDelivery: deps.notifyResponderDelivery }
-          : {}),
-      });
-      const unsubscribe = deps.jobs.subscribe((change) => {
-        this.responder?.handleChange(change);
-        this.goal.scheduleWake();
-      });
-      this.disposables.add({ dispose: unsubscribe });
-    } else {
-      this.responder = undefined;
-    }
-    this.prompts.rebind();
+  }
+
+  private createResponder(): SessionResponder | undefined {
+    const { jobs, persistence, notifyResponderDelivery } = this.deps;
+    if (!jobs) return;
+    const responder = new SessionResponder({
+      jobs,
+      persistence,
+      sessionId: () => this.sessionIdValue,
+      isBusy: () => this.turn.running || this.compactingFlag || this.unsettledTurns > 0 || this.goal.evaluating,
+      hasQueuedWork: () => this.prompts.hasPending(),
+      continueQueue: () => this.prompts.continue(),
+      runTurn: (prompt, onStarted) =>
+        this.runTurn(prompt, {
+          displayPrompt: null,
+          materializeHistoryImages: false,
+          onStarted,
+        }),
+      notifyState: () => this.notifyState(),
+      ...(notifyResponderDelivery ? { notifyDelivery: notifyResponderDelivery } : {}),
+    });
+    const unsubscribe = jobs.subscribe((change) => {
+      responder.handleChange(change);
+      this.goal.scheduleWake();
+    });
+    this.disposables.add({ dispose: unsubscribe });
+    return responder;
   }
 
   get workspace(): SessionWorkspace | undefined {
@@ -670,29 +712,9 @@ export class SessionController implements Disposable {
     this.goal.scheduleWake();
   }
 
-  loadHistory(
-    messages: readonly ChatMessage[],
-    options: {
-      sessionId?: string;
-      title?: string | undefined;
-      thinking?: ReasoningPreference | undefined;
-      contextUsage?: ContextUsageSnapshot | PartialUsageSnapshot | undefined;
-      persistenceRevision?: number | undefined;
-      previousTurn?: PreviousTurnSignal | undefined;
-      workspaceFolder?: string | undefined;
-      workspaceCode?: string | undefined;
-      provider?: ProviderId | undefined;
-      model?: string | undefined;
-      transcript?: readonly ClassicTranscriptItem[] | undefined;
-      changes?: readonly FileLineChanges[] | undefined;
-      unsyncedItemIds?: readonly string[] | undefined;
-      alreadyPersisted?: boolean | undefined;
-    } = {},
-  ): void {
+  loadHistory(messages: readonly ChatMessage[], options: HistoryLoadOptions = {}): void {
     this.beginLifecycleGeneration();
-    const switching = options.sessionId !== undefined && options.sessionId !== this.sessionIdValue;
-    this.thinkingValue = Object.freeze({ ...(options.thinking ?? (switching ? getConfig().thinking : this.thinkingValue)) });
-    this.applyRestoredModel(options.provider, options.model);
+    this.applyRestoredModel(options);
     const healed: ChatMessage[] = messages.map((m) => ({ ...m }));
     repairToolProtocol(healed);
     this.history = healed;
@@ -746,10 +768,9 @@ export class SessionController implements Disposable {
     this.notifyState();
   }
 
-  private applyRestoredModel(
-    provider: ProviderId | undefined,
-    model: string | undefined,
-  ): void {
+  private applyRestoredModel({ sessionId, thinking, provider, model }: HistoryLoadOptions): void {
+    const switching = sessionId !== undefined && sessionId !== this.sessionIdValue;
+    if (switching || thinking) this.thinkingValue = sessionThinking(thinking);
     this.provider = provider;
     this.model = model;
     this.generation = undefined;
@@ -889,10 +910,9 @@ export class SessionController implements Disposable {
   }
 
   setSessionThinking(preference: ReasoningPreference): boolean {
-    const { enabled, effort, ultra } = preference;
-    this.thinkingValue = Object.freeze({ enabled, effort, ...(ultra ? { ultra: true } : {}) });
+    this.thinkingValue = sessionThinking(preference);
     this.contentVersion++;
-    const changedOrchestration = this.setUltraOrchestration(ultra === true);
+    const changedOrchestration = this.setUltraOrchestration(this.thinkingValue.ultra === true);
     this.notifyState();
     return changedOrchestration;
   }
@@ -994,7 +1014,7 @@ export class SessionController implements Disposable {
       beginSessionWorkspace();
       this.provider = undefined;
       this.model = undefined;
-      this.thinkingValue = Object.freeze(getConfig().thinking);
+      this.thinkingValue = sessionThinking();
       this.lastMainRequestSnapshot = undefined;
       publishRouteReasoningVocabulary(this.provider, this.model);
     }

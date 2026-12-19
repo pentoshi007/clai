@@ -42,6 +42,7 @@ function history(): ChatMessage[] {
 function createSession(): SessionController {
   session = new SessionController({
     agent: createCurrentAgentPort(), provider: "codex", model, sessionId: "codex-compaction",
+    thinking: getConfig().thinking,
     emit: () => {}, noHistory: true, titleCompleter: async () => "Compaction fixture",
     persistence: {
       saveSession: async () => {}, loadPlan: async () => undefined,
@@ -153,7 +154,7 @@ describe("ChatGPT compaction after stop", () => {
     const capture = runtime(true);
     const current = createSession();
     const stopped = await stopTurn(current, capture);
-    updateConfig({ thinking: { enabled: true, effort: "low" } });
+    current.setSessionThinking({ enabled: true, effort: "low" });
     expect((await current.compact(undefined, 2, undefined, { persist: false })).summarized).toBe(true);
     const compact = capture.requests.find((request) => request.purpose === "compaction")!;
     expect(body(compact).reasoning).toEqual({ effort, summary: "auto" });

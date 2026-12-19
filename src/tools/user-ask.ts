@@ -6,7 +6,7 @@ import type {
 
 export const USER_ASK_TOOL_NAME = "user.ask";
 export const USER_ASK_MAX_QUESTIONS = 3;
-export const USER_ASK_MIN_OPTIONS = 2;
+export const USER_ASK_MIN_OPTIONS = 1;
 export const USER_ASK_MAX_OPTIONS = 4;
 export const USER_ASK_HEADER_MAX_CHARS = 16;
 

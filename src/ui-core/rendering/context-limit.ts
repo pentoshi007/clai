@@ -19,18 +19,10 @@ export function formatContextK(n: number): string {
   return `${m.toFixed(1).replace(/\.0$/, "")}M`;
 }
 
-/**
- * Leads the footer context chip so it reads as editable (click or ctrl+L):
- * Nerd Font `nf-fa-pencil` (U+F040). Like the Powerline branch icon beside
- * it, it needs a patched terminal font. It must stay in the BMP: astral
- * icons (e.g. Material `nf-md-*`) are measured as two cells by both layout
- * engines but drawn in one, which shifts the chip off the composer edge.
- */
-export const CONTEXT_EDIT_ICON = "\uf040";
+export const CONTEXT_EDIT_ICON = "✎";
 
-/** Icon plus the space that separates it from the value. */
 export function contextEditPrefix(unicode = true): string {
-  return unicode ? `${CONTEXT_EDIT_ICON} ` : "";
+  return unicode ? `${CONTEXT_EDIT_ICON} ` : "^L ";
 }
 
 export function contextChipForDensity(

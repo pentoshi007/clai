@@ -49,7 +49,7 @@ describe("source-backed Zen context limits", () => {
     expect(new Headers(options?.headers).has("authorization")).toBe(false);
   });
 
-  it.each(LIMITED_MODELS)("uses 250k for a published 200k Zen window: %s", async (id) => {
+  it.each(LIMITED_MODELS)("uses 300k for a published 200k Zen window: %s", async (id) => {
     const { registerModelCatalogFacts, modelCatalogFacts } = await import("../../src/llm/capabilities.js");
     const { modelContextWindow, resolveContextWindow } = await import("../../src/llm/context-windows.js");
     const { resolveBuiltInProfile } = await import("../../src/llm/provider-profiles.js");
@@ -57,13 +57,13 @@ describe("source-backed Zen context limits", () => {
     for (const model of [id, `free-1/${id}`]) {
       registerModelCatalogFacts("free", { id: model, contextTokens: 200_000, maxOutputTokens: 32_000 });
       expect(modelCatalogFacts("free", model)?.contextTokens).toBe(200_000);
-      expect(modelContextWindow(model, "free")).toBe(250_000);
-      expect(resolveContextWindow({ provider: "free", model })).toMatchObject({ tokens: 250_000, source: "provider" });
+      expect(modelContextWindow(model, "free")).toBe(300_000);
+      expect(resolveContextWindow({ provider: "free", model })).toMatchObject({ tokens: 300_000, source: "provider" });
       expect(resolveBuiltInProfile({ provider: "free", model }).limits).toMatchObject({
-        contextTokens: 250_000,
+        contextTokens: 300_000,
         outputTokens: 32_000,
       });
-      expect(resolveEffectiveContextLimit({ provider: "free", model })).toMatchObject({ limitTokens: 250_000 });
+      expect(resolveEffectiveContextLimit({ provider: "free", model })).toMatchObject({ limitTokens: 300_000 });
     }
   });
 
@@ -84,7 +84,7 @@ describe("source-backed Zen context limits", () => {
     ["free", "free-2/deepseek-v4.1-flash-free"],
     ["openrouter", "deepseek-v4.1-flash-free"],
     ["mimo", "unknown-model"],
-  ] as const)("does not apply the 250k policy outside Zen: %s/%s", async (provider, model) => {
+  ] as const)("does not apply the 300k policy outside Zen: %s/%s", async (provider, model) => {
     const { registerModelCatalogFacts } = await import("../../src/llm/capabilities.js");
     const { modelContextWindow } = await import("../../src/llm/context-windows.js");
     const { resolveBuiltInProfile } = await import("../../src/llm/provider-profiles.js");
@@ -108,10 +108,10 @@ describe("source-backed Zen context limits", () => {
     const { resolveContextWindow } = await import("../../src/llm/context-windows.js");
     const model = "free-1/mimo-v2.6-flash-free";
     registerModelCatalogFacts("free", { id: model, contextTokens: 200_000 });
-    expect(resolveContextWindow({ provider: "free", model, contextLimitTokens: 300_000 })).toMatchObject({
-      tokens: 300_000,
+    expect(resolveContextWindow({ provider: "free", model, contextLimitTokens: 250_000 })).toMatchObject({
+      tokens: 250_000,
       source: "session-override",
-      providerTokens: 250_000,
+      providerTokens: 300_000,
     });
   });
 });
@@ -142,7 +142,7 @@ describe("live Zen model discovery", () => {
 
     const initial = await freeProvider.listModels!({});
     expect(initial.filter((id) => id.startsWith("free-1/"))).toEqual(["free-1/first-catalog-only-free"]);
-    expect(modelContextWindow("free-1/first-catalog-only-free", "free")).toBe(250_000);
+    expect(modelContextWindow("free-1/first-catalog-only-free", "free")).toBe(300_000);
     expect(modelMaxOutputTokens("free", "free-1/first-catalog-only-free")).toBe(32_000);
 
     refreshed = true;

@@ -7,36 +7,23 @@ import { act, createElement, createRef } from "react";
 import type { BoxRenderable, TextareaRenderable } from "@opentui/core";
 import { testRender } from "@opentui/react/test-utils";
 import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
-import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-root.js";
+import { createCompositionRoot, type AppServices } from "../../src/ui-core/bootstrap/composition-root.js";
+import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
+import { ServicesProvider } from "../../src/ui-core/react/providers.js";
 import { themeFor } from "../../src/ui-core/rendering/theme.js";
 import { StatusLine } from "../../src/tui-v2/components/status/status-line.js";
 import { CONTEXT_EDIT_ICON } from "../../src/ui-core/rendering/context-limit.js";
 import { ComposerInputBox } from "../../src/tui-v2/components/composer/composer-input-box.js";
 import { publishTranscriptScrollMetrics } from "../../src/tui-v2/components/transcript/transcript-scroll-port.js";
 
-async function verify(width: number, planVisible: boolean): Promise<void> {
-  let finish: (() => void) | undefined;
-  let active: Promise<void> | undefined;
-  const services = createCompositionRoot({
-    noHistory: true,
-    agent: {
-      async runTurn(_request, handlers) {
-        await new Promise<void>(resolve => {
-          finish = resolve;
-          handlers.signal?.addEventListener("abort", () => resolve(), { once: true });
-        });
-        return createTurnOutcome({ status: "succeeded", answer: "done", steps: 0, remainingCriteria: [] });
-      },
-    },
-    persistence: { async saveSession() {}, async loadPlan() { return undefined; }, async savePlan() {}, async deletePlan() {} },
-  });
-  services.session.enqueue("queued first");
-  services.session.enqueue("queued second");
-  const queued = services.session.getState().queued;
+const tokenCount = String.raw`\d+(?:\.\d+)?[kM]?`;
+const contextPattern = new RegExp(`${CONTEXT_EDIT_ICON} ${tokenCount}(?:/${tokenCount})?\\s*$`);
+
+async function mountStatus(services: AppServices, width: number, planVisible: boolean) {
   const theme = themeFor("dark");
   const composerRef = createRef<BoxRenderable>();
   const noop = (): void => {};
-  const setup = await testRender(createElement("box", {
+  const children = createElement("box", {
     style: { width, flexDirection: "column" },
   }, createElement(ComposerInputBox, {
     theme,
@@ -63,39 +50,13 @@ async function verify(width: number, planVisible: boolean): Promise<void> {
     width,
     hasActivePlan: true,
     planVisible,
-  })), { width, height: 5, useThread: false, useMouse: true });
+  }));
+  const setup = await testRender(createElement(ServicesProvider, { services, children }), {
+    width, height: 5, useThread: false, useMouse: true,
+  });
   const settle = async (action: () => unknown = () => undefined): Promise<void> => {
     await act(async () => { await action(); });
     await act(async () => { await setup.flush(); });
-  };
-  const button = () => setup.renderer.root.findDescendantById("jump-to-latest");
-  const assertFooterSpacing = (): { row: string; contextLeft: number } => {
-    const composer = composerRef.current;
-    assert.ok(composer, "the composer is mounted");
-    const row = setup.captureCharFrame().split("\n")[composer.y + composer.height]!;
-    assert.doesNotMatch(row, /AGENT/, `the mode badge lives in the composer: ${row}`);
-    if (planVisible) assert.equal(setup.renderer.root.findDescendantById("status-tasks-toggle"), undefined, row);
-    assert.doesNotMatch(row, /\bctx\b/);
-    const context = new RegExp(`${CONTEXT_EDIT_ICON} \\d[\\d,.]*[km]?(?:/\\d[\\d,.]*[km]?)?\\s*$`).exec(row);
-    assert.ok(context, row);
-    assert.equal(context.index + context[0].trimEnd().length, composer.x + composer.width - 1, `context stays inside the composer border: ${row}`);
-    const beforeContext = row.slice(0, context.index);
-    const branchStart = beforeContext.indexOf("\ue0a0");
-    const locationLeads = branchStart >= 0 && !/│|ctrl\+|queued|\dq\b|esc/.test(beforeContext.slice(0, branchStart));
-    if (locationLeads) {
-      assert.match(row.slice(composer.x, composer.x + 3), /^ {2}\S/, `an idle footer leads with the location under the badge: ${row}`);
-    } else if (branchStart >= 0 && beforeContext.slice(branchStart + 1).trim() !== "") {
-      const gap = beforeContext.match(/ +$/)?.[0].length ?? 0;
-      assert.equal(gap, 3, `location/branch and context have a three-column gap: ${row}`);
-    }
-    return { row, contextLeft: context.index };
-  };
-  const assertSpacing = (): void => {
-    const { row } = assertFooterSpacing();
-    assert.equal(button(), undefined, `the status line never hosts the jump control: ${row}`);
-    assert.doesNotMatch(row, /\[↓ (?:Latest|Jump to latest)\]/, row);
-    if (width < 120) return;
-    assert.match(row, /2(?: queued|q)/, row);
   };
   const branchMounted = async (): Promise<void> => {
     for (let attempt = 0; attempt < 400; attempt += 1) {
@@ -104,17 +65,66 @@ async function verify(width: number, planVisible: boolean): Promise<void> {
     }
     throw new Error("status-git-branch never mounted");
   };
+  return { setup, composerRef, settle, branchMounted, planVisible, width };
+}
+
+function assertSpacing(view: Awaited<ReturnType<typeof mountStatus>>, queued = true): void {
+  const { setup, composerRef, planVisible, width } = view;
+  const composer = composerRef.current;
+  assert.ok(composer, "the composer is mounted");
+  const row = setup.captureCharFrame().split("\n")[composer.y + composer.height]!;
+  assert.doesNotMatch(row, /AGENT/, `the mode badge lives in the composer: ${row}`);
+  if (planVisible) assert.equal(setup.renderer.root.findDescendantById("status-tasks-toggle"), undefined, row);
+  assert.doesNotMatch(row, /\bctx\b/);
+  const context = contextPattern.exec(row);
+  assert.ok(context, row);
+  assert.equal(context.index + context[0].trimEnd().length, composer.x + composer.width - 1, `context stays inside the composer border: ${row}`);
+  const beforeContext = row.slice(0, context.index);
+  const branchStart = beforeContext.indexOf("\ue0a0");
+  const locationLeads = branchStart >= 0 && !/│|ctrl\+|queued|\dq\b|esc/.test(beforeContext.slice(0, branchStart));
+  if (locationLeads) {
+    assert.match(row.slice(composer.x, composer.x + 3), /^ {2}\S/, `an idle footer leads with the location under the badge: ${row}`);
+  } else if (branchStart >= 0 && beforeContext.slice(branchStart + 1).trim() !== "") {
+    const gap = beforeContext.match(/ +$/)?.[0].length ?? 0;
+    assert.equal(gap, 3, `location/branch and context have a three-column gap: ${row}`);
+  }
+  assert.equal(setup.renderer.root.findDescendantById("jump-to-latest"), undefined, `the status line never hosts the jump control: ${row}`);
+  assert.doesNotMatch(row, /\[↓ (?:Latest|Jump to latest)\]/, row);
+  if (queued && width >= 120) assert.match(row, /2(?: queued|q)/, row);
+}
+
+async function verify(width: number, planVisible: boolean): Promise<void> {
+  let finish: (() => void) | undefined;
+  let active: Promise<void> | undefined;
+  const services = createCompositionRoot({
+    noHistory: true,
+    capabilities: detectCapabilities({ env: { LANG: "en_US.UTF-8" }, stdoutIsTTY: true, stdinIsTTY: true, columns: width, rows: 5 }),
+    agent: {
+      async runTurn(_request, handlers) {
+        await new Promise<void>(resolve => {
+          finish = resolve;
+          handlers.signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return createTurnOutcome({ status: "succeeded", answer: "done", steps: 0, remainingCriteria: [] });
+      },
+    },
+    persistence: { async saveSession() {}, async loadPlan() { return undefined; }, async savePlan() {}, async deletePlan() {} },
+  });
+  services.session.enqueue("queued first");
+  services.session.enqueue("queued second");
+  const queued = services.session.getState().queued;
+  const view = await mountStatus(services, width, planVisible);
+  const { setup, settle, branchMounted } = view;
   try {
     await settle();
     await branchMounted();
     await settle();
-    assertFooterSpacing();
+    assertSpacing(view, false);
     await settle(() => publishTranscriptScrollMetrics({ linesAbove: 0, linesBelow: 240 }));
-    assertSpacing();
+    assertSpacing(view);
     await settle(() => { active = services.session.submit("Keep the spacing test running"); });
     assert.equal(services.session.getState().running, true);
-    assertSpacing();
-    assertFooterSpacing();
+    assertSpacing(view);
     assert.deepEqual(services.session.getState().queued, queued);
   } finally {
     await act(async () => {

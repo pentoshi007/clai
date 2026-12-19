@@ -232,6 +232,24 @@ describe("auto-compaction trigger follows custom context limits", () => {
     }
   });
 
+  it("shows the 300k Zen policy in the footer and restores it after editing", () => {
+    const model = "free-1/discovered-free";
+    modules.registerModelCatalogFacts("free", { id: model, contextTokens: 200_000 });
+    const zen = session(undefined, "free", model);
+    try {
+      expect(zen.getState().contextChip).toBe("ctx 0/300k 0%");
+      zen.setContextLimitTokens(250_000);
+      expect(zen.getState().contextChip).toBe("ctx 0/250k 0%");
+      zen.setContextLimitTokens(undefined);
+      expect(zen.getState().contextLimit).toMatchObject({
+        tokens: 300_000,
+        compactTriggerTokens: modules.autoCompactTriggerTokens({ provider: "free", model }),
+      });
+    } finally {
+      zen.dispose();
+    }
+  });
+
   it("keeps free-1 and free-2 custom limits independent and resets each trigger", () => {
     const modelOne = "free-1/custom-free-route";
     const modelTwo = "free-2/custom-free-route";

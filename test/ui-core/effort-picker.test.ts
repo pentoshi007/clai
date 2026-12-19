@@ -310,12 +310,27 @@ describe("/effort ultra", () => {
     services.dispose();
   });
 
-  it("enables orchestration for sessions created while ultra is selected", () => {
-    setThinking({ enabled: true, effort: "max", ultra: true });
+  it.each([
+    { enabled: true, effort: "max", ultra: true },
+    { enabled: false, effort: "medium", ultra: false },
+  ] as const)("starts fresh sessions at the model ceiling despite global setting %j", (legacy) => {
+    const previous = getConfig().thinking;
+    setThinking(legacy);
+    const services = makeServices();
     try {
-      expect(makeServices().session.subagents.enabled).toBe(true);
+      const picker = openEffortPicker(services, "gemini", "gemini-3.5-flash");
+      expect(picker.options.find((option) => option.active)?.value).toBe("high");
+      expect(picker.ultra?.active).toBe(false);
+      expect(services.session.subagents.enabled).toBe(false);
+      services.session.setSessionThinking({ enabled: true, effort: "max", ultra: true });
+      services.session.reset({ mintNewId: true });
+      expect(services.session.getState().thinking).toEqual({ enabled: true, effort: "max" });
+      expect(services.session.subagents.enabled).toBe(false);
+      const next = openEffortPicker(services, "tokenrouter", "moonshotai/kimi-k3");
+      expect(next.options.find((option) => option.active)?.value).toBe("max");
     } finally {
-      setThinking({ enabled: false, effort: "medium", ultra: false });
+      services.dispose();
+      setThinking({ ...previous, ultra: previous.ultra === true });
     }
   });
 });

@@ -72,6 +72,7 @@ function buildServices(columns = 80, model = "llama-3.3-70b"): AppServices {
   return createCompositionRoot({
     persistence: fakePersistence(),
     mode: "ask",
+    thinking: getConfig().thinking,
     model,
     capabilities: detectCapabilities({
       env: {},

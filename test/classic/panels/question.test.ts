@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { QuestionAnswer, QuestionRequest } from "../../../src/app/ports/question-port.js";
+import { parseUserQuestions } from "../../../src/tools/user-ask.js";
 import { panelFrameRows } from "../../../src/classic/panels/panel-frame.js";
 import { questionRowsWanted, questionView } from "../../../src/classic/panels/question-panel.js";
 import { questionFlowInitialState } from "../../../src/ui-core/question/question-flow.js";
@@ -21,6 +22,22 @@ const request: QuestionRequest = {
 };
 
 describe("question panel", () => {
+  it("offers typing as choice 2 when the model supplies one option", async () => {
+    const single = parseUserQuestions({ questions: [{ question: "Database?", options: [{ label: "SQLite" }] }] });
+    if (typeof single === "string") throw new Error(single);
+    const state = questionFlowInitialState(single);
+    const frame = questionView({ ink, columns: 90, rows: 12, request: single, state });
+    const rows = rowsOf(panelFrameRows(frame).rows).join("\n");
+    expect(rows).toContain("1. SQLite");
+    expect(rows).toContain("2. Type your own answer…");
+    const harness = createHarness();
+    const pending = harness.overlay.openQuestions(single);
+    harness.press("2");
+    harness.handlePasteThroughPanels("Postgres");
+    harness.press("enter");
+    await expect(pending).resolves.toEqual([{ selected: [], custom: "Postgres" }]);
+  });
+
   it("renders the header, counter, options, and a typed-answer row", () => {
     const state = questionFlowInitialState(request);
     const frame = questionView({ ink, columns: 90, rows: 12, request, state });

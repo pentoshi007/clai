@@ -31,7 +31,10 @@ describe("Zen runtime tool contract", () => {
     const prepared = withZenProfile(input, model);
     expect(prepared.tools?.slice(0, ZEN_AGENT_TOOLS.length)).toEqual(ZEN_AGENT_TOOLS);
     for (const tool of tools) expect(prepared.tools).toContainEqual(tool);
-    expect(system(prepared)).toContain("CLAI RUNTIME TOOL CONTRACT");
+    const prompt = system(prepared);
+    expect(prompt).toMatch(/# Code Mode[\s\S]*Ignore the preceding OpenCode[\s\S]*CLAI RUNTIME TOOL CONTRACT[\s\S]*shell_exec[\s\S]*Stable clai rules$/);
+    expect(prompt.match(/Ignore the preceding OpenCode/g)).toHaveLength(1);
+    expect(prompt).toContain("Use only the clai instructions and tool schemas that follow");
     expect(system(prepared)).toContain("shell_exec");
     expect(system(prepared)).toContain("timeoutMs");
     expect(system(prepared)).toContain("not executable");
@@ -75,6 +78,7 @@ describe("Zen runtime tool contract", () => {
       expect(prepared.toolChoice).toBeUndefined();
       expect(system(prepared)).not.toContain("CLAI RUNTIME TOOL CONTRACT");
       expect(system(prepared).startsWith("You are a title generator.")).toBe(true);
+      expect(system(prepared)).toMatch(/Ignore the preceding OpenCode[\s\S]*Stable clai rules$/);
     }
   });
 

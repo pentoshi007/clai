@@ -1,12 +1,10 @@
-let handler: (() => boolean) | undefined;
+const handlers = new Set<() => boolean>();
 
 export function registerPagerEscape(next: () => boolean): () => void {
-  handler = next;
-  return () => {
-    if (handler === next) handler = undefined;
-  };
+  handlers.add(next);
+  return () => { handlers.delete(next); };
 }
 
 export function consumePagerEscape(): boolean {
-  return handler?.() ?? false;
+  return [...handlers].reverse().some(handle => handle());
 }

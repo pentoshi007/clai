@@ -117,6 +117,24 @@ function mockCompletions() {
 }
 
 describe("free-provider translation boundaries", () => {
+  it.each(["free-1/deepseek-v4.1-flash-free", "free-1/muse-spark-1.3-contributor-free", "mimo-v2.5-free"])(
+    "hands off to clai once and keeps the wire prefix stable on %s",
+    async (model) => {
+      const bodies = mockCompletions();
+      const messages = [{ role: "system" as const, content: "Stable clai rules" }, { role: "user" as const, content: "First turn" }];
+      await freeProvider.complete({ model, tools, messages }, { apiKey: "test-key" });
+      await freeProvider.stream!({
+        model, tools: [...tools].reverse(),
+        messages: [...messages, { role: "assistant", content: "Done" }, { role: "user", content: "Next turn" }],
+      }, { apiKey: "test-key" }, () => {});
+      expect(bodies).toHaveLength(2);
+      const [first, next] = bodies.map(({ body }) => body.instructions ?? body.messages?.[0]?.content);
+      expect(first).toMatch(/Ignore the preceding OpenCode[\s\S]*CLAI RUNTIME TOOL CONTRACT[\s\S]*Stable clai rules$/);
+      expect(next).toBe(first);
+      expect(bodies[1]!.body.tools).toEqual(bodies[0]!.body.tools);
+    },
+  );
+
   it.each(["complete", "stream"] as const)("translates Zen %s results and leaves native schemas on the wire", async (method) => {
     const bodies = mockCompletions();
     const onToolCallDelta = vi.fn();

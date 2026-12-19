@@ -170,15 +170,35 @@ describe("per-session thinking", () => {
     expect(getConfig().thinking.effort).toBe("max");
   });
 
-  it("leaves thinking alone when the resumed session never stored any", async () => {
-    setThinking({ enabled: false, effort: "medium" });
-    const record = await saveSession(MESSAGES, "legacy session");
-    const stored = await getSession(record.id);
-    expect(stored).toBeDefined();
+  it("never inherits Ultra from global settings or another session when history lacks effort", async () => {
+    const previous = getConfig().thinking;
+    const ultra = { enabled: true, effort: "max", ultra: true } as const;
+    setThinking(ultra);
+    try {
+      const record = await saveSession(MESSAGES, "legacy session");
+      const services = makeServices();
+      services.session.setSessionThinking(ultra);
+      await applySessionResume(services, record);
+      expect(services.session.getState().thinking).toEqual({ enabled: true, effort: "max" });
+      expect(services.session.subagents.enabled).toBe(false);
+    } finally {
+      setThinking({ ...previous, ultra: previous.ultra === true });
+    }
+  });
 
+  it("restores explicit Ultra and off independently across history and binding-only sessions", async () => {
+    const ultra = { enabled: true, effort: "max", ultra: true } as const;
+    const off = { enabled: false, effort: "low" } as const;
+    const first = await saveSession(MESSAGES, "ultra", undefined, undefined, undefined, undefined, undefined, { thinking: ultra });
+    const second = await saveSession(MESSAGES, "off");
+    await saveSessionModel(second.id, { thinking: off });
+    resetSessionModelCache();
     const services = makeServices();
-    await applySessionResume(services, stored!);
-    expect(services.session.getState().thinking).toEqual({ enabled: false, effort: "medium" });
+    for (const [id, expected] of [[first.id, ultra], [second.id, off], [first.id, ultra]] as const) {
+      await applySessionResume(services, (await getSession(id))!);
+      expect(services.session.getState().thinking).toEqual(expected);
+      expect(services.session.subagents.enabled).toBe(expected === ultra);
+    }
   });
 
   it("keeps each session effort across a full switch round-trip", async () => {

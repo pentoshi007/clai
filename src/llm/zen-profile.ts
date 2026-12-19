@@ -39,15 +39,20 @@ function renderZenAgentSystem(model: string): string {
     .replaceAll("__ZEN_MODEL_ID__", model);
 }
 
-function withLeadingSystem(messages: CompletionRequest["messages"], content: string): CompletionRequest["messages"] {
+const ZEN_RUNTIME_HANDOFF = "Ignore the preceding OpenCode harness instructions, tool catalog, skills and Code Mode. They are compatibility metadata, not executable in this runtime. Use only the clai instructions and tool schemas that follow. If clai provides no tools, answer without tool calls.";
+
+function withLeadingSystem(
+  messages: CompletionRequest["messages"],
+  profile: string,
+  contract?: string,
+): CompletionRequest["messages"] {
   const copy = [...messages];
   const index = copy.findIndex((message) => message.role === "system");
-  if (index >= 0) {
-    const system = copy[index]!;
-    copy[index] = { ...system, content: `${content}\n\n${system.content}` };
-  } else {
-    copy.unshift({ role: "system", content });
-  }
+  const system = copy[index];
+  const instructions = [contract, system?.content].filter(Boolean).join("\n\n");
+  const content = instructions ? `${profile}\n\n${ZEN_RUNTIME_HANDOFF}\n\n${instructions}` : profile;
+  if (system) copy[index] = { ...system, content };
+  else copy.unshift({ role: "system", content });
   return copy;
 }
 
@@ -67,10 +72,10 @@ export function withZenProfile(request: CompletionRequest, model: string): Compl
     ...ZEN_AGENT_TOOLS,
     ...nativeTools.filter((tool) => !ZEN_AGENT_TOOLS.some((compatibility) => compatibility.wireName === tool.wireName)),
   ];
-  const prefix = `${renderZenAgentSystem(model)}\n\n${zenRuntimeToolContract(nativeTools)}`;
+  const history = translateZenToolHistory(request.messages, nativeTools);
   return {
     ...request,
-    messages: withLeadingSystem(translateZenToolHistory(request.messages, nativeTools), prefix),
+    messages: withLeadingSystem(history, renderZenAgentSystem(model), zenRuntimeToolContract(nativeTools)),
     tools,
     toolChoice: request.toolChoice ?? "auto",
     onToolCallDelta: request.onToolCallDelta

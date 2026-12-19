@@ -157,7 +157,20 @@ jobs:
       - name: Settings, output saving, and attachment colors
         run: |
           node scripts/run-tests.mjs test/tool-output-saving.test.ts test/classic/app/settings.test.ts test/classic/composer/chip-colors.test.ts test/classic/panels/picker.test.ts test/tui-v2/settings.test.ts --reporter=dot
-          node scripts/run-tests.mjs test/tui-v2/presentation-native.test.ts --testNamePattern="composer-chip-colors|tool-output-preview" --reporter=dot
+          node scripts/run-tests.mjs test/tui-v2/presentation-native.test.ts --testNamePattern="composer-chip-colors|tool-output-preview|status-navigation|footer-layout" --reporter=dot
+      - name: Context controls and thinking layout in both terminal UIs
+        run: >-
+          node scripts/run-tests.mjs test/classic/chrome/status-density.test.ts
+          test/classic/app/context-limit-chip.test.ts test/classic/app/context-limit-shortcut.test.ts
+          test/classic/app/pager-context-limit.test.ts test/tui-v2/context-limit-chip.test.ts
+          test/ui-core/rendering/reasoning-markdown.test.ts test/classic/blocks/thinking-lines.test.ts
+          test/tui-v2/thinking-markdown.test.ts --reporter=dot
+      - name: Session effort, context defaults and Free-1 request contracts
+        run: >-
+          node scripts/run-tests.mjs test/ui-core/effort-picker.test.ts test/store/history-session-thinking.test.ts
+          test/ui-core/session-model-picker.test.ts test/app/session-context-limit-trigger.test.ts
+          test/llm/zen-context-limits.test.ts test/llm/free-model-limits.test.ts
+          test/llm/zen-profile.test.ts test/llm/zen-tools.test.ts test/llm/free-savant-responses.test.ts --reporter=dot
       - name: Question input and secret handling in both terminal UIs
         run: node scripts/run-tests.mjs test/ui-core/question-flow.test.ts test/classic/panels/question.test.ts test/tui-v2/question-modal.test.ts test/agent/user-ask.test.ts test/credentials.test.ts --reporter=dot
       - name: Follow-up delivery and transcript cards in both terminal UIs

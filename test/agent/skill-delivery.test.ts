@@ -168,9 +168,11 @@ it("only skips explicit dependents of a failed skill load, not independent or la
   const dependent = { ...work, args: { ...work.args, after: [1] } };
   const { requests, started } = await runLayout([[missing, dependent, references], [work]]);
   const receipts = requests.at(-1)!.messages.filter(msg => msg.role === "tool");
+  expect(receipts.map(msg => msg.toolCallId)).toEqual(["round-0-0", "round-0-1", "round-0-2", "round-1-0"]);
   expect(receipts.map(msg => msg.ok)).toEqual([false, false, true, true]);
   expect(receipts[1]!.content).toContain("Prerequisite 1 did not finish successfully");
-  expect(started).toEqual([missing, references, work]);
+  expect(started.slice(0, 2)).toEqual(expect.arrayContaining([missing, references]));
+  expect(started.slice(2)).toEqual([work]);
 });
 
 it("does not clip or lose the successful large siblings when one reference fails", async () => {

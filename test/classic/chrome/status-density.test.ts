@@ -131,13 +131,18 @@ describe("status rows", () => {
     expect(row).toMatch(/esc: cancel · ctrl\+H:tasks/);
   });
 
-  it("keeps the edit icon a single BMP column so the chip stays flush with the composer border", () => {
+  it("uses a single text column without a patched font or emoji presentation", () => {
     expect(CONTEXT_EDIT_ICON).toHaveLength(1);
+    expect(CONTEXT_EDIT_ICON).not.toMatch(/[\p{Co}\p{Emoji}]/u);
     expect(displayWidth(CONTEXT_EDIT_ICON)).toBe(1);
     expect(renderColumns(CONTEXT_EDIT_ICON)).toBe(1);
   });
 
-
+  it.each(WIDTHS)("shows the edit shortcut in ASCII mode at width %i", (columns) => {
+    const row = plainText(statusRows(base(columns, { ink: ascii }))[0]!);
+    expect(row).toContain("^L 24.1k");
+    expect(displayWidth(row.trimEnd())).toBe(columns - 1);
+  });
 
   it("renders context editing inline without the legacy percentage chip", () => {
     const editing = statusRows(

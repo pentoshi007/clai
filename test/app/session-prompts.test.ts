@@ -31,6 +31,7 @@ function makeSession(options: {
   const session = new SessionController({
     sessionId: `prompt-test-${Math.random().toString(36).slice(2)}`,
     provider: "codex", model: "test-codex-model", noHistory: options.noHistory,
+    thinking: getConfig().thinking,
     clock: { now: () => 1791110400000 },
     agent: { async runTurn(request, handlers) {
       requests.push(request);

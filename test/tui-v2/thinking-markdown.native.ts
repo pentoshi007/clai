@@ -120,7 +120,7 @@ try {
   assertPlainColor();
 
   for (const streaming of [true, false]) {
-    await render({ width: 120, expanded: true, item: { ...view.item, streaming } }, "opening **FIRST_TITLE** FIRST_BODY **SECOND_TITLE** SECOND_BODY");
+    await render({ width: 120, expanded: true, item: { ...view.item, streaming } }, "opening **INLINE** FIRST_BODY **FIRST_TITLE** **SECOND_TITLE** SECOND_BODY");
     const frame = setup.captureCharFrame();
     for (const title of ["FIRST_TITLE", "SECOND_TITLE"]) {
       const row = frame.split("\n").find((line) => line.includes(title));
@@ -128,7 +128,9 @@ try {
       assert.ok(!/opening|FIRST_BODY|SECOND_BODY/.test(row), `Reasoning title shares a row with prose: ${row}`);
       assertStyle(title, TextAttributes.BOLD);
     }
-    assert.ok(frame.includes("FIRST_BODY") && frame.includes("SECOND_BODY"), frame);
+    assert.ok(frame.includes("opening INLINE FIRST_BODY") && frame.includes("SECOND_BODY"), frame);
+    assertStyle("INLINE", TextAttributes.BOLD);
+    assert.match(frame, /FIRST_TITLE[^\n]*\n[^\n]*SECOND_TITLE/, frame);
   }
 
   for (const streaming of [true, false]) {

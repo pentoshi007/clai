@@ -15,7 +15,7 @@ const sha256 = (value: string): string => createHash("sha256").update(value).dig
 describe("token overhead contracts", () => {
   it("locks the retained tool catalog, arguments, flags and validation constraints", () => {
     expect(sha256(JSON.stringify(getToolDefinitions())))
-      .toBe("2fddc89f91cb25c8af44828ea7397cb7dfb436a226521dce36eded8ac98f7312");
+      .toBe("db7be7e6a61bf1831a6b500f0a41b19cc2e99959b773ae4c4313d797b35146b8");
   });
 
   it("keeps the complete catalog when compact mode is requested", () => {
@@ -64,7 +64,7 @@ describe("token overhead contracts", () => {
   });
 
   it("preserves full plan-mode and compaction requirements with current inspection guidance", () => {
-    expect(sha256(planModeDirective())).toBe("6a48f491933da699f6e7eb0cff5e686c2182f28fb006459861f6415a4fcb8401");
+    expect(sha256(planModeDirective())).toBe("cc179aa1a3b1e89aba8e7f4869edbb73cafe0eda0215e0e76c4d2ed436113cff");
     expect(COMPACTION_SYSTEM_PROMPT).toContain("Follow the format in the user message exactly");
     expect(sha256(COMPACTION_SYSTEM_PROMPT)).toBe("1ceb421a40a1024a3eac51e8453740791403cd639064057ed97dc87a34c707cc");
     expect(sha256(buildCompactionUserPrompt({

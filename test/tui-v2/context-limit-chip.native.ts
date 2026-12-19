@@ -6,6 +6,7 @@ import { registerModelCatalogFacts, clearModelCatalogFacts } from "../../src/llm
 import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-root.js";
 import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
 import { ServicesProvider } from "../../src/ui-core/react/providers.js";
+import { createTextPagerSource } from "../../src/ui-core/rendering/artifact-pager-source.js";
 import { App } from "../../src/tui-v2/app/App.js";
 
 let submitted = 0;
@@ -26,7 +27,7 @@ const services = createCompositionRoot({
     async deletePlan() {},
   },
   capabilities: detectCapabilities({
-    env: { COLORTERM: "truecolor" },
+    env: { COLORTERM: "truecolor", LC_ALL: "C" },
     stdoutIsTTY: true,
     stdinIsTTY: true,
     columns: 120,
@@ -54,8 +55,7 @@ async function clickLabel(label: string): Promise<string> {
   return settle(() => setup.mockMouse.moveTo(0, 0));
 }
 
-async function changeLimit(value: string): Promise<void> {
-  const current = String(services.session.getState().contextUsage?.contextLimit ?? "");
+async function changeLimit(value: string, current = String(services.session.getState().contextUsage?.contextLimit ?? "")): Promise<void> {
   for (let i = 0; i < current.length; i += 1) {
     await settle(() => setup.mockInput.pressBackspace());
   }
@@ -63,9 +63,20 @@ async function changeLimit(value: string): Promise<void> {
 }
 
 try {
-  await settle();
+  const frame = await settle();
+  assert.match(frame.trimEnd(), /\^L 0\/200k$/);
   await settle(() => setup.mockInput.typeText("keep this prompt"));
-  assert.match(await clickLabel("0/200k"), /limit/);
+  const shortcut = () => setup.mockInput.pressKey("l", { ctrl: true });
+  await settle(() => services.overlay.openPicker({ title: "Pick", options: [{ value: "a", label: "a", description: "" }] }, () => {}));
+  assert.doesNotMatch(await settle(shortcut), /ctx limit/);
+  await settle(() => setup.mockInput.pressEscape());
+  for (const region of ["composer", "transcript"] as const) {
+    await settle(() => services.focus.focusRegion(region));
+    assert.match(await settle(shortcut), /ctx limit/);
+    assert.equal(services.focus.activeContext(), "composer");
+    assert.match(await settle(() => setup.mockInput.pressEscape()), /keep this prompt/);
+  }
+  assert.match(await clickLabel("^L 0/200k"), /limit/);
   await changeLimit("500k");
   const saved = await settle(() => setup.mockInput.pressEnter());
   assert.equal(services.session.getState().contextUsage?.contextLimit, 500_000);
@@ -101,8 +112,27 @@ try {
   assert.match(await settle(() => setup.mockInput.pressEnter()), /0\/200k/);
   assert.equal(services.session.getState().contextUsage?.contextLimit, 200_000);
   assert.match(await settle(() => setup.mockInput.typeText("!")), /keep this prompt!/);
+  let pagerLimit = 128_000;
+  const source = {
+    ...createTextPagerSource("subagent activity"),
+    contextLimit: {
+      usage: () => ({ tokens: 12_000, limit: pagerLimit, custom: pagerLimit !== 128_000 }),
+      set: (limit: number | undefined) => { pagerLimit = limit ?? 128_000; },
+    },
+  };
+  const pager = await settle(() => services.overlay.openPager("Subagent", "subagent activity", source));
+  assert.match(pager, /\^L 12k\/128k/);
+  assert.match(await settle(shortcut), /ctx limit/);
+  await changeLimit("64k", String(pagerLimit));
+  assert.match(await settle(() => setup.mockInput.pressEnter()), /\^L 12k\/64k/);
+  assert.equal(pagerLimit, 64_000);
+  assert.equal(services.session.getState().contextUsage?.contextLimit, 200_000);
+  assert.match(await clickLabel("^L 12k/64k"), /ctx limit/);
+  assert.match(await settle(() => setup.mockInput.pressEscape()), /\^L 12k\/64k/);
+  assert.equal(services.overlay.getState().kind, "pager");
+  assert.match(await settle(() => setup.mockInput.pressEscape()), /keep this prompt!/);
   assert.equal(submitted, 0);
-  console.log("Native context chip passed: provider/model overrides, save, cancel, reset, validation, and composer focus/draft preservation");
+  console.log("Native context chip passed: shortcut, overrides, pager, save, cancel, reset, validation, and composer focus/draft preservation");
 } finally {
   services.session.setContextLimitTokens(undefined);
   clearModelCatalogFacts();

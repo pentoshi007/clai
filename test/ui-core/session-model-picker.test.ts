@@ -137,13 +137,13 @@ describe("/model writes per session, not global config", () => {
       .mockResolvedValue(["openai/gpt-oss-20b"]);
 
     try {
+      const thinkingBefore = services.session.getState().thinking;
       handleProvider(services, { name: "provider", args: "nvidia" });
       await vi.waitFor(() => {
         expect(services.session.getState().provider).toBe("nvidia");
       });
 
       expect(getConfig().defaultProvider).toBe(defaultProviderBefore);
-      const thinkingBefore = { ...getConfig().thinking };
       await vi.waitFor(async () => {
         expect(await loadSessionModelBinding(sessionId)).toEqual({
           provider: "nvidia",

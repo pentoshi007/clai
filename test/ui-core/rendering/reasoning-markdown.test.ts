@@ -10,17 +10,20 @@ function rows(text: string): string[] {
 
 describe("reasoning-only bold line isolation", () => {
   it.each([
-    ["before **Title** after", ["before", "Title", "after"]],
-    ["**First** body**Second**next", ["First", "body", "Second", "next"]],
-    ["before __Title__ after", ["before", "Title", "after"]],
-    ["before ***Title*** after", ["before", "Title", "after"]],
+    ["before **Title** after", ["before Title after"]],
+    ["**First** body**Second**next", ["First bodySecondnext"]],
+    ["before __Title__ after", ["before Title after"]],
+    ["before ***Title*** after", ["before Title after"]],
     ["**First****Second**", ["First", "Second"]],
+    ["before **A** __B__ ***C*** after", ["before", "A", "B", "C", "after"]],
+    ["a **one** b **two** **three** c **four** d", ["a one b", "two", "three", "c four d"]],
+    ["**A** **B** middle **C** **D**", ["A", "B", "middle", "C", "D"]],
     ["**Title**\nbody\n**Next**\nmore", ["Title", "body", "Next", "more"]],
-    ["before **日本語 🧪** after", ["before", "日本語 🧪", "after"]],
+    ["before **日本語 🧪** after", ["before 日本語 🧪 after"]],
     ["plain *italic* text", ["plain italic text"]],
     ["plain **unfinished", ["plain **unfinished"]],
-    ["before **Title `code`** after", ["before", "Title code", "after"]],
-  ] as const)("separates titles without dropping text in %s", (source, expected) => {
+    ["before **Title `code`** after", ["before Title code after"]],
+  ] as const)("splits only consecutive highlights in %s", (source, expected) => {
     expect(rows(source)).toEqual(expected);
   });
 
@@ -40,10 +43,12 @@ describe("reasoning-only bold line isolation", () => {
   });
 
   it.each([
-    ["- **Title** body", ["• Title", "  body"]],
-    ["1. **Title** body", ["1. Title", "   body"]],
-    ["- [x] **Title** body", ["☑ Title", "  body"]],
-    ["> before **Title** after", ["│ before", "│ Title", "│ after"]],
+    ["- **Title** body", ["• Title body"]],
+    ["1. **Title** body", ["1. Title body"]],
+    ["- [x] **Title** body", ["☑ Title body"]],
+    ["> before **Title** after", ["│ before Title after"]],
+    ["- **A** **B** body", ["• A", "  B", "  body"]],
+    ["> **A** **B**", ["│ A", "│ B"]],
   ] as const)("retains block prefixes and continuation indentation in %s", (source, expected) => {
     expect(rows(source)).toEqual(expected);
   });
@@ -54,15 +59,15 @@ describe("reasoning-only bold line isolation", () => {
 
   it("wraps long bold titles without mixing in the surrounding prose", () => {
     const title = "heading ".repeat(20).trim();
-    const rendered = renderMarkdownLines(`before **${title}** after`, { ...OPTIONS, width: 40 });
+    const rendered = renderMarkdownLines(`before **${title}** **Next** after`, { ...OPTIONS, width: 40 });
     expect(rendered[0]).toBe("before");
-    expect(rendered.at(-1)).toBe("after");
-    expect(rendered.slice(1, -1).join(" ")).toBe(title);
+    expect(rendered.slice(-2)).toEqual(["Next", "after"]);
+    expect(rendered.slice(1, -2).join(" ")).toBe(title);
     expect(rendered.every((row) => row.length <= 40)).toBe(true);
   });
 
   it("matches a fresh render at every streamed delimiter boundary", () => {
-    const source = `${"stable reasoning ".repeat(50)}\n\nfirst **First title** body **Second title** more`;
+    const source = `${"stable reasoning ".repeat(50)}\n\nfirst **First title** **Second title** body **inline** more`;
     let cache = EMPTY_MARKDOWN_STREAM_CACHE;
     for (let end = source.indexOf("first"); end <= source.length; end += 1) {
       const text = source.slice(0, end);

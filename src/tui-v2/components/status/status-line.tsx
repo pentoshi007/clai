@@ -11,9 +11,8 @@ import { homedir } from "node:os";
 import { execFile } from "node:child_process";
 import { safeCwd } from "../../../os/cwd.js";
 import { renderColumns } from "../../../ui-core/rendering/text-width.js";
-import type {
-  SessionController,
-} from "../../../app/controllers/session-controller.js";
+import type { SessionController, SessionState } from "../../../app/controllers/session-controller.js";
+import { useServices } from "../../../ui-core/react/providers.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import { ContextLimitChip } from "./context-limit-chip.js";
 import type { ContextUsageSnapshot } from "../../../llm/token-usage.js";
@@ -255,250 +254,176 @@ function SegmentRow(props: { readonly segments: readonly Segment[]; readonly the
   );
 }
 
-export const StatusLine = memo(function StatusLine(props: StatusLineProps): ReactNode {
-  countRender("StatusLine");
-  const {
-    session,
-    theme,
-    activity,
-    width,
-    hasActivePlan,
-    planVisible,
-    hideLocation = false,
-    thinkingExpanded = false,
-    outputExpanded = false,
-    onToggleThinking,
-    onToggleOutput,
-    onTogglePlan,
-    onCutDraft,
-    onClearDraft,
-    onOpenCommands,
-    hasDraft = false,
-    cancelArmed = false,
-    onRequestCancel,
-    onStopSubagents,
-    onContextLimitEditingStart,
-    onFocusComposer,
-  } = props;
-  const state = useSessionState(session);
-  const [frame, setFrame] = useState(0);
+function displayCwd(): string {
+  const cwd = safeCwd();
+  const home = homedir();
+  return cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
+}
 
-  const [cwdDisplay, setCwdDisplay] = useState(() => {
-    const cwd = safeCwd();
-    const home = homedir();
-    return cwd.startsWith(home) ? `~${cwd.slice(home.length)}` : cwd;
-  });
-  const [gitBranch, setGitBranch] = useState<string | undefined>(undefined);
-
+function useLocation() {
+  const [cwd, setCwd] = useState(displayCwd);
+  const [branch, setBranch] = useState<string>();
   useEffect(() => {
     let cancelled = false;
-    async function refresh(): Promise<void> {
-      const currentCwd = safeCwd();
-      const home = homedir();
-      const display = currentCwd.startsWith(home)
-        ? `~${currentCwd.slice(home.length)}`
-        : currentCwd;
-      const branch = await new Promise<string | undefined>((resolve) => {
-        execFile(
-          "git",
-          ["rev-parse", "--abbrev-ref", "HEAD"],
-          { cwd: currentCwd, timeout: 1500, encoding: "utf8" },
-          (err, stdout) => {
-            if (err) { resolve(undefined); return; }
-            const b = stdout.trim();
-            resolve(b || undefined);
-          },
-        );
-      });
-      if (cancelled) return;
-      setCwdDisplay(display);
-      setGitBranch(branch);
+    function refresh(): void {
+      const display = displayCwd();
+      execFile("git", ["rev-parse", "--abbrev-ref", "HEAD"],
+        { cwd: safeCwd(), timeout: 1500, encoding: "utf8" },
+        (err, stdout) => {
+          if (cancelled) return;
+          setCwd(display);
+          setBranch(err ? undefined : stdout.trim() || undefined);
+        });
     }
-    void refresh();
-    const timer = setInterval(() => void refresh(), 5000);
+    refresh();
+    const timer = setInterval(refresh, 5000);
     return () => { cancelled = true; clearInterval(timer); };
   }, []);
+  return { cwd, branch };
+}
 
-  const queued = state.queued.length;
-  const density = statusDensityForWidth(width);
-  const busy = state.running || state.compacting;
-  const showTasks = hasActivePlan && !planVisible && density !== "xs";
-
+function useSpinnerFrame(busy: boolean): number {
+  const [frame, setFrame] = useState(0);
   useEffect(() => {
     if (!busy) {
       setFrame(0);
       return;
     }
-    const spinner = setInterval(
-      () => setFrame((current) => (current + 1) % SPINNER_FRAMES.length),
-      100,
-    );
-    return () => {
-      clearInterval(spinner);
-    };
+    const spinner = setInterval(() => setFrame(current => (current + 1) % SPINNER_FRAMES.length), 100);
+    return () => clearInterval(spinner);
   }, [busy]);
+  return frame;
+}
 
-  const contextUsage: ContextUsageSnapshot = state.contextUsage ?? {
-    contextTokens: 0,
-    contextLimit: 0,
-    lastCompletionTokens: 0,
-    sessionPromptTokens: 0,
-    sessionCompletionTokens: 0,
-    exact: true,
-  };
-  const { context: ctxChip, rate: rateLabel } = footerMetrics(contextUsage, state.generation, width);
-  const contextGap = ctxChip || rateLabel ? 3 : 0;
-
-  const segments: Segment[] = [];
-  const push = (key: string, node: ReactNode): void => {
-    segments.push({ key, node });
-  };
-  const hint = (key: string, short: string, label: string, active: boolean, onClick?: () => void, id?: string): void =>
-    push(key, <ClickableHint id={id} short={short} label={label} active={active} theme={theme} onClick={onClick} />);
-
-  if (busy) {
-    // The mode badge moved into the composer, so the activity gets its columns.
-    const activityMax =
-      density === "xs" ? 0 : density === "sm" ? Math.max(8, width - 32) : Math.max(12, width - 44);
-    const activityText =
-      density === "xs" ? undefined : state.compacting ? "compacting" : formatActivity(activity, activityMax);
-    push(
-      "activity",
-      // Inset like a hint chip's padding so every first segment starts in the same column.
+function busySegments(props: StatusLineProps, compacting: boolean, frame: number): Segment[] {
+  const { width, theme, activity, cancelArmed = false, onRequestCancel } = props;
+  const density = statusDensityForWidth(width);
+  const activityMax = density === "sm" ? Math.max(8, width - 32) : Math.max(12, width - 44);
+  const activityText = compacting ? "compacting" : formatActivity(activity, activityMax);
+  const segments: Segment[] = [{
+    key: "activity",
+    node: (
       <box style={{ flexDirection: "row", paddingLeft: 1, flexShrink: 1, minWidth: 0 }}>
         <text selectable={false} content={SPINNER_FRAMES[frame] ?? ""} style={{ fg: theme.spinner, flexShrink: 0 }} />
-        {activityText ? (
-          <text
-            selectable={false}
-            content={` ${clip(activityText, activityMax)}`}
-            style={{ fg: theme.activity, flexShrink: 1 }}
-          />
+        {density !== "xs" && activityText ? (
+          <text selectable={false} content={` ${clip(activityText, activityMax)}`} style={{ fg: theme.activity, flexShrink: 1 }} />
         ) : null}
-      </box>,
-    );
-    if (cancelArmed || (density !== "xs" && !state.compacting)) {
-      push(
-        "cancel",
-        <ClickableHint
-          short={cancelArmed ? armedCancelHint() : busyCancelHint(density).short}
-          active={cancelArmed}
-          theme={theme}
-          accent
-          onClick={onRequestCancel}
-        />,
-      );
-    }
-  } else {
-    if (cancelArmed) {
-      push(
-        "cancel",
-        <ClickableHint short={armedCancelHint()} active theme={theme} accent onClick={onRequestCancel} />,
-      );
-    } else if (state.subagents.running > 0) {
-      push(
-        "stop-subagents",
-        <ClickableHint id="status-stop-subagents" short={stopSubagentsHint()} active={false} theme={theme} accent onClick={onStopSubagents} />,
-      );
-    }
-    for (const id of idleHintIds(density, hasDraft)) {
-      if (id === "commands") push(id, <ClickableHint short="/" active={false} theme={theme} onClick={onOpenCommands} />);
-      if (id === "cut-draft") hint(id, "ctrl+X", "cut", false, onCutDraft);
-      if (id === "clear-draft") hint(id, "ctrl+Q", "clear", false, onClearDraft);
-      if (id === "thinking") hint(id, "ctrl+T", "thinking", thinkingExpanded, onToggleThinking);
-      if (id === "output") hint(id, "ctrl+O", "output", outputExpanded, onToggleOutput);
-    }
+      </box>
+    ),
+  }];
+  if (cancelArmed || (density !== "xs" && !compacting)) {
+    segments.push({
+      key: "cancel",
+      node: <ClickableHint short={cancelArmed ? armedCancelHint() : busyCancelHint(density).short}
+        active={cancelArmed} theme={theme} accent onClick={onRequestCancel} />,
+    });
   }
-  if (showTasks) hint("tasks", "ctrl+H", "tasks", planVisible, onTogglePlan, "status-tasks-toggle");
-  if (queued > 0 && density !== "xs") {
-    push(
-      "queued",
-      <text
-        selectable={false}
-        content={busy || density === "sm" ? `${queued}q` : `${queued} queued`}
-        style={{ fg: theme.mode, flexShrink: 0 }}
-      />,
-    );
-  }
+  return segments;
+}
 
-  // An idle, empty footer would leave the left bare, so the location leads it
-  // there (at any width); once activity or hints appear it yields and moves
-  // right, where wide terminals keep it.
-  const locationLeads = segments.length === 0;
-  const showLocation = locationLeads || !hideLocation;
-  const cwdWidth = showLocation ? cwdViewportWidth(width, density, renderColumns(cwdDisplay)) : 0;
-  const location = showLocation ? (
-    <box
-      style={{
-        flexDirection: "row",
-        flexShrink: 1,
-        minWidth: 0,
-        maxWidth: "100%",
-        overflow: "hidden",
-        justifyContent: locationLeads ? "flex-start" : "flex-end",
-        // Lines the path up with a hint chip's text, under the composer's mode badge.
-        paddingLeft: locationLeads ? 1 : 0,
-      }}
-    >
-      {cwdWidth > 0 ? <CwdViewport content={cwdDisplay} width={cwdWidth} theme={theme} /> : null}
-      {gitBranch ? (
-        <text
-          selectable={false}
-          id="status-git-branch"
-          content={`${cwdWidth > 0 ? " " : ""}\ue0a0 ${gitBranch}`}
-          wrapMode="none"
-          style={{ fg: theme.userBorder, flexShrink: 1, minWidth: 0, height: 1 }}
-        />
+function idleSegments(props: StatusLineProps, runningSubagents: number): Segment[] {
+  const { theme, cancelArmed, onRequestCancel, onStopSubagents, hasDraft } = props;
+  const { onOpenCommands, onCutDraft, onClearDraft, onToggleThinking, onToggleOutput, thinkingExpanded = false, outputExpanded = false } = props;
+  const segments: Segment[] = [];
+  if (cancelArmed) {
+    segments.push({ key: "cancel", node: <ClickableHint short={armedCancelHint()} active theme={theme} accent onClick={onRequestCancel} /> });
+  } else if (runningSubagents > 0) {
+    segments.push({
+      key: "stop-subagents",
+      node: <ClickableHint id="status-stop-subagents" short={stopSubagentsHint()} active={false} theme={theme} accent onClick={onStopSubagents} />,
+    });
+  }
+  for (const key of idleHintIds(statusDensityForWidth(props.width), hasDraft)) {
+    const hint = (short: string, label: string | undefined, active: boolean, onClick?: () => void): void => {
+      segments.push({ key, node: <ClickableHint short={short} label={label} active={active} theme={theme} onClick={onClick} /> });
+    };
+    if (key === "commands") hint("/", undefined, false, onOpenCommands);
+    if (key === "cut-draft") hint("ctrl+X", "cut", false, onCutDraft);
+    if (key === "clear-draft") hint("ctrl+Q", "clear", false, onClearDraft);
+    if (key === "thinking") hint("ctrl+T", "thinking", thinkingExpanded, onToggleThinking);
+    if (key === "output") hint("ctrl+O", "output", outputExpanded, onToggleOutput);
+  }
+  return segments;
+}
+
+function useStatusSegments(props: StatusLineProps, state: SessionState): Segment[] {
+  const { theme, width, hasActivePlan, planVisible, onTogglePlan } = props;
+  const busy = state.running || state.compacting;
+  const frame = useSpinnerFrame(busy);
+  const density = statusDensityForWidth(width);
+  let segments: Segment[];
+  if (busy) {
+    segments = busySegments(props, state.compacting, frame);
+  } else {
+    segments = idleSegments(props, state.subagents.running);
+  }
+  if (density === "xs") return segments;
+  if (hasActivePlan && !planVisible) {
+    segments.push({
+      key: "tasks",
+      node: <ClickableHint id="status-tasks-toggle" short="ctrl+H" label="tasks" active={planVisible} theme={theme} onClick={onTogglePlan} />,
+    });
+  }
+  const queued = state.queued.length;
+  if (queued > 0) {
+    const content = busy || density === "sm" ? `${queued}q` : `${queued} queued`;
+    segments.push({ key: "queued", node: <text selectable={false} content={content} style={{ fg: theme.mode, flexShrink: 0 }} /> });
+  }
+  return segments;
+}
+
+function useStatusLocation({ theme, width, hideLocation }: StatusLineProps, leads: boolean): ReactNode {
+  const { cwd, branch } = useLocation();
+  if (!leads && hideLocation) return null;
+  const cwdWidth = cwdViewportWidth(width, statusDensityForWidth(width), renderColumns(cwd));
+  return (
+    <box style={{
+      flexDirection: "row", flexShrink: 1, minWidth: 0, maxWidth: "100%", overflow: "hidden",
+      justifyContent: leads ? "flex-start" : "flex-end", paddingLeft: leads ? 1 : 0,
+    }}>
+      {cwdWidth > 0 ? <CwdViewport content={cwd} width={cwdWidth} theme={theme} /> : null}
+      {branch ? (
+        <text selectable={false} id="status-git-branch" content={`${cwdWidth > 0 ? " " : ""}\ue0a0 ${branch}`}
+          wrapMode="none" style={{ fg: theme.userBorder, flexShrink: 1, minWidth: 0, height: 1 }} />
       ) : null}
     </box>
-  ) : null;
+  );
+}
+
+const EMPTY_USAGE: ContextUsageSnapshot = {
+  contextTokens: 0, contextLimit: 0, lastCompletionTokens: 0,
+  sessionPromptTokens: 0, sessionCompletionTokens: 0, exact: true,
+};
+
+export const StatusLine = memo(function StatusLine(props: StatusLineProps): ReactNode {
+  countRender("StatusLine");
+  const { session, theme, width, onContextLimitEditingStart, onFocusComposer } = props;
+  const { capabilities } = useServices();
+  const state = useSessionState(session);
+  const segments = useStatusSegments(props, state);
+  const locationLeads = segments.length === 0;
+  const location = useStatusLocation(props, locationLeads);
+  const contextUsage = state.contextUsage ?? EMPTY_USAGE;
+  const { context: ctxChip, rate: rateLabel } = footerMetrics(contextUsage, state.generation, width, capabilities.unicode);
+  const contextGap = ctxChip || rateLabel ? 3 : 0;
 
   return (
-    <box
-      style={{
-        flexDirection: "row",
-        width: "100%",
-        height: 1,
-        flexShrink: 0,
-        alignItems: "center",
-        justifyContent: "space-between",
-        backgroundColor: bgColor(theme.background),
-        paddingLeft: 1,
-        paddingRight: 1,
-      }}
-    >
-      <box
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          flexShrink: 1,
-          minWidth: 0,
-          overflow: "hidden",
-        }}
-      >
+    <box style={{
+      flexDirection: "row", width: "100%", height: 1, flexShrink: 0, alignItems: "center",
+      justifyContent: "space-between", backgroundColor: bgColor(theme.background), paddingLeft: 1, paddingRight: 1,
+    }}>
+      <box style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0, overflow: "hidden" }}>
         {locationLeads ? location : <SegmentRow segments={segments} theme={theme} />}
       </box>
-      <box
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          flexGrow: 1,
-          flexShrink: 1,
-          flexBasis: 0,
-          minWidth: 0,
-          overflow: "hidden",
-          justifyContent: "flex-end",
-          paddingRight: contextGap,
-        }}
-      >
+      <box style={{
+        flexDirection: "row", alignItems: "center", flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0,
+        overflow: "hidden", justifyContent: "flex-end", paddingRight: contextGap,
+      }}>
         {locationLeads ? null : location}
       </box>
       {rateLabel ? (
-        <text
-          id="status-generation-rate"
-          selectable={false}
-          content={ctxChip ? `${rateLabel} · ` : rateLabel}
-          style={{ fg: theme.muted, flexShrink: 0 }}
-        />
+        <text id="status-generation-rate" selectable={false} content={ctxChip ? `${rateLabel} · ` : rateLabel}
+          style={{ fg: theme.muted, flexShrink: 0 }} />
       ) : null}
       {ctxChip ? (
         <ContextLimitChip

@@ -44,7 +44,8 @@ describe("user.ask parsing", () => {
   it.each([
     [{}, "provide questions"],
     [{ questions: [question, question, question, question] }, "at most 3 questions"],
-    [{ questions: [{ ...question, options: ["Only one"] }] }, "question 1 needs 2 to 4 distinct options"],
+    [{ questions: [{ ...question, options: [] }] }, "question 1 needs 1 to 4 distinct options"],
+    [{ questions: [{ ...question, options: ["A", "B", "C", "D", "E"] }] }, "question 1 needs 1 to 4 distinct options"],
     [{ questions: [{ options: question.options }] }, "question 1 needs question text"],
   ])("rejects invalid input %#", (args, message) => {
     expect(parseUserQuestions(args)).toContain(message);
@@ -121,7 +122,11 @@ describe("user.ask execution", () => {
         useCompactSystemPrompt: () => false,
       });
       expect(routing.routeToolNames("nvidia", "test-model")).toContain(USER_ASK_TOOL_NAME);
-      expect(routing.selectToolDefs(true, false, "nvidia", "test-model")!.map((tool) => tool.name)).toContain(USER_ASK_TOOL_NAME);
+      const tools = routing.selectToolDefs(true, false, "nvidia", "test-model");
+      const ask = tools?.find((tool) => tool.name === USER_ASK_TOOL_NAME);
+      expect(ask?.parameters).toMatchObject({
+        properties: { questions: { items: { properties: { options: { minItems: 1, maxItems: 4 } } } } },
+      });
     }
   });
 });
