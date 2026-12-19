@@ -81,7 +81,9 @@ function assertSpacing(view: Awaited<ReturnType<typeof mountStatus>>, queued = t
   assert.equal(context.index + context[0].trimEnd().length, composer.x + composer.width - 1, `context stays inside the composer border: ${row}`);
   const beforeContext = row.slice(0, context.index);
   const branchStart = beforeContext.indexOf("\ue0a0");
-  const locationLeads = branchStart >= 0 && !/│|ctrl\+|queued|\dq\b|esc/.test(beforeContext.slice(0, branchStart));
+  const beforeBranch = branchStart >= 0 ? beforeContext.slice(0, branchStart) : "";
+  const hasSegments = /│|ctrl\+|queued|esc/.test(beforeBranch) || /^\s*\d+q/.test(beforeBranch);
+  const locationLeads = branchStart >= 0 && !hasSegments;
   if (locationLeads) {
     assert.match(row.slice(composer.x, composer.x + 3), /^ {2}\S/, `an idle footer leads with the location under the badge: ${row}`);
   } else if (branchStart >= 0 && beforeContext.slice(branchStart + 1).trim() !== "") {
