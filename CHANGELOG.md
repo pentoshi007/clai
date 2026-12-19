@@ -1,5 +1,43 @@
 # Changelog
 
+## v5.16.0 — 2026-12-19
+
+### Parallel tool execution
+
+- Run independent foreground tools concurrently with a rolling pool of up to eight slots. A slot is reused as soon as any call finishes instead of waiting for a fixed batch, while writes, approvals, and unsafe or uncertain calls remain exclusive ordering barriers.
+- Size the pool from available CPU and memory, scaling concurrency down under pressure and falling back to serial execution when resource probes are unavailable or invalid. Calls are serialized rather than rejected.
+- Bound lookahead to four times the active capacity so large bursts retain only a small window of pending receipts, then record results, skips, and failures in original request order without duplicates or dropped calls.
+- Resolve prerequisites without holding an execution slot, keep dependency waits from consuming process capacity, and reconcile tool-call IDs in linear time for large batches.
+- Admit explicit `after` scheduling only for safe foreground work: known read-only inspections and version probes, plain git inspections, read-only curl requests, and inline probes without file or network I/O. Interactive, elevated, background, redirecting, and mutating commands serialize automatically.
+- Clarify shared scheduling guidance in the system prompt and describe the optional `shell.exec` `after` field so independent foreground commands run together while conflicting work stays ordered.
+
+### Terminal interfaces
+
+- Animate the red, green, and yellow tool ball only while a call is actually running. Queued and waiting cards show a static grey ball, including siblings of running calls, and finished tools keep their final color.
+- Share one 600 ms timer across running tool cards in OpenTUI, skip timers for queued, idle, reduced-motion, or uncolored cards, and reuse cached Classic blocks for queued cards that are not animating.
+- Close unfinished queued and running tool cards when a turn ends, aborts, or errors, distinguishing a call that had started from one that never ran.
+- Align Classic and OpenTUI context editing, including `Ctrl+L` and an ASCII `^L` fallback, replace the font-dependent context marker with a standard single-width `✎`, and keep the status line and context-limit chip layout consistent across terminal widths.
+- Keep single bold spans inline in thinking and separate only consecutive highlights.
+- Allow one to four suggested answers in `user.ask` alongside the built-in typing option.
+
+### Free-1 and session behavior
+
+- Start new sessions at the highest supported non-Ultra effort and restore each session's saved effort exactly, including off and explicit Ultra.
+- Raise only OpenCode Free-1's special 250k default for published 200k context windows to 300k, and add a stable clai instructions and tool-schema handoff for Free-1 without changing other routes.
+- Document the Free-1 context policy in `PROVIDERS.md`.
+
+### Agent skills
+
+- Add the Superman hunter's mandate and three non-negotiables: recon before testing, program scope and rules as law, and blockers recorded and parked instead of stopping the hunt. A newly discovered surface reopens recon for its asset before testing.
+- Require a phase-wise `plan.md` for big or significant targets once recon saturates, assigning every recorded surface to a severity-ordered phase before the first test.
+- Tighten report submission rules so every script, report, and evidence file uses relative paths inside `submission/`, and remind compacted sessions to load `clai-superman-skill` for security engagements.
+
+### Tests and reliability
+
+- Extend cross-platform CI coverage for context controls, thinking layout, session effort, Free-1 routing, and terminal status navigation, and make the queued-indicator footer check work on Windows.
+- Stabilize independent tool-start ordering in the skill delivery test and isolate startup update toast tests from `CLAI_NO_UPDATE_CHECK`, `CLAI_OFFLINE`, and the persisted last-check timestamp.
+- Add deterministic coverage for resource limits, large bursts, abort and recorder failures, dependency outcomes, slot refills, and both terminals' tool indicators.
+
 ## v5.15.1 — 2026-12-18
 
 ### Agent skills
