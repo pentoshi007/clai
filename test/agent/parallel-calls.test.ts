@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import os from "node:os";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CompletionRequest, NativeToolCall, ToolCall } from "../../src/types.js";
 import type { AgentEvent } from "../../src/agent/events.js";
 import { runAgentTurn } from "../../src/agent/runner.js";
@@ -45,9 +46,23 @@ async function runBatch(calls: ToolCall[], toolCalling: "native" | "text" = "nat
 }
 
 beforeEach(() => { stream.mockReset(); });
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe("scheduling calls in one model response", () => {
+  it("runs independent commands serially under pressure without changing receipts or raising errors", async () => {
+    vi.spyOn(process, "availableMemory").mockReturnValue(64 * 1024 ** 2);
+    const { timeline, receipts, started } = await runBatch([
+      shell("node --version", []), shell("node -p 123", []), read("package.json", [1, 2]),
+    ]);
+    expect(started).toHaveLength(3);
+    expect(timeline.slice(0, 6)).toEqual(started.flatMap(() => ["tool-start", "tool-result"]));
+    expect(receipts.map(message => message.toolCallId)).toEqual(["shell.exec-0", "shell.exec-1", "fs.read-2"]);
+    expect(receipts.map(message => message.ok)).toEqual([true, true, true]);
+  });
+
   it("overlaps explicitly independent foreground commands and releases just the ready dependent", async () => {
+    vi.spyOn(os, "availableParallelism").mockReturnValue(2);
+    vi.spyOn(process, "availableMemory").mockReturnValue(1024 ** 3);
     const calls = [shell('node -e "setTimeout(() => console.log(1), 450)"', []), shell("node --version", []), read("package.json", [2])];
     const { started, timeline, receipts, requests } = await runBatch(calls);
     expect(timeline.slice(0, 4)).toEqual(["tool-start", "tool-start", "tool-result", "tool-start"]);

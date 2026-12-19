@@ -80,8 +80,6 @@ export const reconcileToolCallIds = (
     const fixed = historyNativeCalls[index]!;
     return { ...entry, id: fixed.id, native: fixed };
   });
-  const reboundToRun = toRun
-    .map((old) => rebound.find((entry) => entry.call === old.call) ?? old)
-    .map((entry, index) => ({ ...entry, index }));
+  const reboundToRun = toRun.map((entry, index) => ({ ...rebound[entry.index]!, index }));
   return { historyNativeCalls, bound: rebound, toRun: reboundToRun };
 };

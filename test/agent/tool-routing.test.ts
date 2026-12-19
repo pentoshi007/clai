@@ -42,14 +42,21 @@ describe("tool routing", () => {
     expect(tools.filter(t => t.parameters.properties.after).map(t => t.name))
       .toEqual(base.map(t => t.name).filter(name => schedulable.test(name)));
     expect(base.some(t => t.parameters.properties.after)).toBe(false);
+    const shell = tools.find(tool => tool.name === "shell.exec")!;
+    expect(shell.parameters.properties.after.description).toContain("independent foreground");
     expect(JSON.stringify(agent.selectToolDefs(true, compact, ...route))).toBe(JSON.stringify(tools));
     for (const native of [true, false]) {
       const system = agent.buildStableSystemContent(native, ...route);
+      expect(system).toContain("Run independent tools and foreground commands in parallel");
+      expect(system).toContain("after:[]");
+      expect(system).toContain("shared outputs, ports or locks");
       expect(system.match(/after:\[1,2\]/g)).toHaveLength(1);
       expect(agent.buildStableSystemContent(native, ...route)).toBe(system);
     }
   });
+});
 
+describe("native tool selection", () => {
   it("keeps the tool list independent of skill availability so the cache prefix stays stable", () => {
     const names = routing().routeToolNames("nvidia", "test-model");
     if (availableToolNames().includes("image.ocr")) {
@@ -95,7 +102,9 @@ describe("tool routing", () => {
       routing().selectToolDefs(false, false, "nvidia", "test-model"),
     ).toBeUndefined();
   });
+});
 
+describe("routed tool coverage", () => {
   it("allows routed names plus runner meta tools and includes the MCP wrapper", () => {
     const defs = routing({
       mcpPresent: true,
@@ -134,7 +143,9 @@ describe("tool routing", () => {
     );
     expect(defs?.some((definition) => definition.name === "mcp.call")).toBe(true);
   });
+});
 
+describe("stable tool prefixes", () => {
   it.each([false, true])("pins the initial compact=%s choice across turn budgets", (initial) => {
     const compactPromptModes = new Map<string, boolean>();
     const first = routing({

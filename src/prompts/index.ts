@@ -47,7 +47,7 @@ export const EVIDENCE_ECONOMY = [
 
 const finalResponseContract = "Whenever you stop, pause or wait, send the final message and turn.end in one response. Never defer the call to another round. Send the reply once as text or in answer. Use answered for greetings or questions, needs_user_input for approval or a user action, blocked for blockers, paused for an update and wait, stop_requested when asked to stop, completed for verified completion. Open tasks do not override a pause or authorize resuming on a question. On a turn end check, confirm with reason alone.";
 
-const callSchedulingContract = "Group independent calls in one response: reads overlap automatically; use after:[] on each independent foreground shell.exec. On shell.exec, fs.*, media or web calls, after:[1,2] waits for calls 1 and 2 in this response to succeed. Failure skips dependents. Wait for a new round if inputs need prior output. Serialize writes and shared resources.";
+const callSchedulingContract = "Run independent tools and foreground commands in parallel whenever safe. Reads overlap automatically; use after:[] on each independent foreground shell.exec so processes run together without background jobs. Serialize writes, shared outputs, ports or locks, and uncertain effects. On shell.exec, fs.*, media or web calls, use after:[1,2] only if calls 1 and 2 in this response must succeed; failure skips dependents. Wait for results before choosing inputs that depend on them.";
 
 const taskPlacementContract = "Set one-based position on a new task or batch to insert directly. Use task.move only for existing tasks.";
 

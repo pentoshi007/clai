@@ -891,136 +891,47 @@ describe("malformed fenced tool block detection", () => {
 });
 
 describe("scoped-parallel batch grouping (groupToolCallsForExecution)", () => {
-  // Read-only lookups are parallel-safe; task.update and writes/commands are
-  // barriers. Mirrors the runner's real predicate at the shape level.
-  const READ_ONLY = new Set([
-    "fs.read",
-    "shell.exec",
-    "http.fetch",
-    "web.fetch",
-    "web.search",
-    "sysinfo",
-    "subagent.start",
-  ]);
-  const safe = (c: { name: string }) => READ_ONLY.has(c.name);
+  const shareable = new Set(["fs.read", "shell.exec", "http.fetch", "web.fetch", "web.search", "sysinfo", "subagent.start"]);
+  const safe = (c: { name: string }) => shareable.has(c.name);
   const call = (name: string) => ({ name, args: {} });
 
-  it("groups consecutive read-only calls to run in parallel", () => {
-    const groups = groupToolCallsForExecution(
-      [call("shell.exec"), call("web.search"), call("http.fetch")],
-      safe,
-    );
-    expect(groups).toHaveLength(1);
-    expect(groups[0]!.map((c) => c.name)).toEqual([
-      "shell.exec",
-      "web.search",
-      "http.fetch",
-    ]);
+  it.each([
+    ["consecutive reads", [["shell.exec", "web.search", "http.fetch"]], 4],
+    ["independent gatherers", [["subagent.start", "subagent.start", "subagent.start"]], 3],
+    ["wait before restarting", [["subagent.start"], ["subagent.wait"], ["subagent.start"]], 4],
+    ["independent mixed tools", [["shell.exec", "http.fetch", "web.search", "web.search"]], 8],
+    ["task transitions", [["task.update"], ["shell.exec", "web.search"], ["task.update"]], 4],
+    ["mutating barriers", [["fs.write"], ["shell.exec"], ["pkg.install"]], 4],
+    ["a write between reads", [["fs.read", "fs.read"], ["fs.write"], ["fs.read"]], 4],
+  ] as const)("preserves grouping and order for %s", (_, expected, limit) => {
+    const { groups } = groupToolCallsForExecution(expected.flat().map(call), safe, limit);
+    expect(groups.map(group => group.map(item => item.name))).toEqual(expected);
   });
 
-  it("groups independent context gatherer starts together", () => {
-    const groups = groupToolCallsForExecution(
-      [call("subagent.start"), call("subagent.start"), call("subagent.start")],
-      safe,
-      3,
-    );
-    expect(groups).toHaveLength(1);
-    expect(groups[0]).toHaveLength(3);
+  it("classifies each call once and isolates a call when its safety check throws", () => {
+    const calls = [call("fs.read"), call("shell.exec"), call("fs.read"), call("web.fetch")];
+    const classified: string[] = [];
+    const { groups } = groupToolCallsForExecution(calls, candidate => {
+      classified.push(candidate.name);
+      if (candidate.name === "shell.exec") throw new Error("unknown effect");
+      return safe(candidate);
+    });
+    expect(classified).toEqual(calls.map(item => item.name));
+    expect(groups).toEqual([[calls[0]], [calls[1]], calls.slice(2)]);
   });
 
-  it("keeps wait and restart operations as sequential barriers", () => {
-    const groups = groupToolCallsForExecution(
-      [call("subagent.start"), call("subagent.wait"), call("subagent.start")],
-      safe,
-    );
-    expect(groups.map((group) => group.map((item) => item.name))).toEqual([
-      ["subagent.start"],
-      ["subagent.wait"],
-      ["subagent.start"],
-    ]);
+  it("keeps all eligible commands in one queue with a separate concurrency limit", () => {
+    const calls = Array.from({ length: 5 }, () => call("shell.exec"));
+    const { groups, concurrency } = groupToolCallsForExecution(calls, safe);
+    expect(groups).toEqual([calls]);
+    expect(concurrency).toBe(4);
   });
 
-  it("can group recon calls with dns/http when all are concurrent-safe", () => {
-    const concurrent = (c: { name: string }) =>
-      READ_ONLY.has(c.name);
-    const groups = groupToolCallsForExecution(
-      [
-        call("shell.exec"),
-        call("http.fetch"),
-        call("web.search"),
-        call("web.search"),
-      ],
-      concurrent,
-      8,
-    );
-    expect(groups).toHaveLength(1);
-    expect(groups[0]!.length).toBe(4);
-  });
-
-  it("keeps task.update as a sequential barrier around the work it gates", () => {
-    // in_progress → parallel recon → done must be 3 ordered groups: the
-    // task.update calls never merge with the work, so plan state can't race.
-    const groups = groupToolCallsForExecution(
-      [
-        call("task.update"),
-        call("shell.exec"),
-        call("web.search"),
-        call("task.update"),
-      ],
-      safe,
-    );
-    expect(groups.map((g) => g.map((c) => c.name))).toEqual([
-      ["task.update"],
-      ["shell.exec", "web.search"],
-      ["task.update"],
-    ]);
-  });
-
-  it("never parallelizes writes/commands — each is its own barrier", () => {
-    const groups = groupToolCallsForExecution(
-      [call("fs.write"), call("shell.exec"), call("pkg.install")],
-      safe,
-    );
-    expect(groups.map((g) => g.length)).toEqual([1, 1, 1]);
-  });
-
-  it("caps a parallel group at maxGroupSize (spilling into a second group)", () => {
-    const groups = groupToolCallsForExecution(
-      [
-        call("shell.exec"),
-        call("shell.exec"),
-        call("shell.exec"),
-        call("shell.exec"),
-        call("shell.exec"),
-      ],
-      safe,
-      4,
-    );
-    expect(groups.map((g) => g.length)).toEqual([4, 1]);
-  });
-
-  it("spills oversized batches without dropping calls or changing order", () => {
-    const calls = Array.from({ length: 29 }, (_, index) => ({
-      name: "fs.read",
-      args: { path: String(index) },
-    }));
-    const groups = groupToolCallsForExecution(calls, safe, 8);
-    expect(groups.map((group) => group.length)).toEqual([8, 8, 8, 5]);
-    expect(groups.flat().map((item) => item.args.path)).toEqual(
-      calls.map((item) => item.args.path),
-    );
-  });
-
-  it("splits a read-only run when a write appears mid-batch", () => {
-    const groups = groupToolCallsForExecution(
-      [call("fs.read"), call("fs.read"), call("fs.write"), call("fs.read")],
-      safe,
-    );
-    expect(groups.map((g) => g.map((c) => c.name))).toEqual([
-      ["fs.read", "fs.read"],
-      ["fs.write"],
-      ["fs.read"],
-    ]);
+  it("preserves oversized queues without dropping calls or changing order", () => {
+    const calls = Array.from({ length: 29 }, (_, i) => ({ name: "fs.read", args: { path: String(i) } }));
+    const { groups, concurrency } = groupToolCallsForExecution(calls, safe, 8);
+    expect(concurrency).toBe(8);
+    expect(groups).toEqual([calls]);
   });
 });
 

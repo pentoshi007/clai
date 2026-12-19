@@ -47,12 +47,15 @@ function hasInspectionSideEffects(name: string, args: string[]): boolean {
   return flags.some(arg => /^-[^-]*o|^--(?:output|compress-program)(?:=|$)/.test(arg));
 }
 
+export function isReadOnlyInspection(name: string, args: string[]): boolean {
+  if (name === "command") return args[0] === "-v" && args.length > 1;
+  return INSPECTION_COMMANDS.has(name) && !hasInspectionSideEffects(name, args);
+}
+
 export function isReadOnlyShellCall(call: ToolCall): boolean {
   const segments = foregroundShellSegments(call);
   return segments.length > 0 && segments.every(({ words }) => {
     const name = words[0]!.value.toLowerCase().replace(/\.exe$/, "");
-    const args = words.slice(1).map(word => word.value);
-    if (name === "command") return args[0] === "-v" && args.length > 1;
-    return INSPECTION_COMMANDS.has(name) && !hasInspectionSideEffects(name, args);
+    return isReadOnlyInspection(name, words.slice(1).map(word => word.value));
   });
 }

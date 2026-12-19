@@ -75,29 +75,32 @@ export function countToolFences(text: string): number {
 }
 
 export function groupToolCallsForExecution(
-  calls: ToolCall[],
+  calls: readonly ToolCall[],
   isParallelSafe: (call: ToolCall) => boolean,
-  maxGroupSize = 4,
-): ToolCall[][] {
+  concurrency = 4,
+) {
   const groups: ToolCall[][] = [];
-  let cursor = 0;
-  while (cursor < calls.length) {
-    const group: ToolCall[] = [calls[cursor]!];
-    if (isParallelSafe(calls[cursor]!)) {
-      let j = cursor + 1;
-      while (
-        j < calls.length &&
-        group.length < maxGroupSize &&
-        isParallelSafe(calls[j]!)
-      ) {
-        group.push(calls[j]!);
-        j += 1;
-      }
+  let parallel: ToolCall[] | undefined;
+  for (const call of calls) {
+    let shareable: boolean;
+    try {
+      shareable = isParallelSafe(call);
+    } catch {
+      shareable = false;
     }
-    groups.push(group);
-    cursor += group.length;
+    if (!shareable) {
+      parallel = undefined;
+      groups.push([call]);
+      continue;
+    }
+    if (!parallel) {
+      parallel = [];
+      groups.push(parallel);
+    }
+    parallel.push(call);
   }
-  return groups;
+  const limit = Number.isFinite(concurrency) ? Math.floor(concurrency) : 1;
+  return { groups, concurrency: Math.max(1, limit) };
 }
 
 export function buildTurnHistory(
