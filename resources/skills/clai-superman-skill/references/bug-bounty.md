@@ -45,11 +45,11 @@ Chains must be proven edge by edge with compatible preconditions ([evidence and 
 
 ## Intel loop (between sessions)
 
-Refresh per target: new CVEs/advisories for the fingerprinted stack (version-confirmed, not headline-matched), newly disclosed reports on the program, new features/assets added to scope, and your own untested-surface list. New assets and post-patch regressions are the highest-yield re-entry points; after a fix ships, diff the surface (status flips, new routes, stack drift) and retest siblings of the fixed bug first ([triage](triage.md) regression method).
+Refresh per target: new CVEs/advisories for the fingerprinted stack (version-confirmed, not headline-matched), fresh technique research for that stack, newly disclosed reports on the program, new features/assets added to scope, and your own untested-surface list. New assets and post-patch regressions are the highest-yield re-entry points; after a fix ships, diff the surface (status flips, new routes, stack drift) and retest siblings of the fixed bug first ([triage](triage.md) regression method).
 
 ## Validation and submission economics
 
-Run every candidate through [triage](triage.md) and the false-positive challenge in [evidence and closure](evidence-reporting.md) before drafting. Bounty-specific killers: theoretical impact without a demonstrated step, hygiene dressed as vulnerability, duplicate root causes (search disclosed reports by invariant, not title), and out-of-scope assets. Severity is argued from demonstrated effect in the program's own taxonomy (Bugcrowd VRT where applicable — closest supported category, adjustment justified by impact, never invented categories; see [release review](disclosure.md)). Reports are written plainly, self-contained in `submission/`, and never auto-submitted without the operator's explicit approval where the workflow requires it.
+Run every candidate through [triage](triage.md) and the false-positive challenge in [evidence and closure](evidence-reporting.md) before drafting. Bounty-specific killers: theoretical impact without a demonstrated step, hygiene dressed as vulnerability, duplicate root causes (search disclosed reports by invariant, not title), and out-of-scope assets. Severity is argued from demonstrated effect in the program's own taxonomy (Bugcrowd VRT where applicable — closest supported category, adjustment justified by impact, never invented categories; see [release review](disclosure.md)). Reports are written plainly and self-contained in `submission/`: every script, report and evidence file references only relative paths inside that folder, because the reviewer has no access to the workspace, `evidence/` or local paths. Never auto-submit without the operator's explicit approval where the workflow requires it.
 
 ## Persistence across sessions
 
@@ -58,5 +58,7 @@ Keep the per-target ledger current: tested matrix, negatives with envelopes, par
 ## When blocked
 
 A dead class on this target is data: record the envelope tested, rotate class or target, and let intel (new assets, patches, disclosures) reopen it later. Never manufacture findings to justify time spent — a clean, well-evidenced negative session preserves validity ratio and program trust.
+
+A blocker that needs a human or an unavailable resource — a code, link, login, 2FA click, approval, new account or service — is recorded as `blocked` with the exact prerequisite and human action needed, then parked. Continue immediately with the next unblocked in-scope surface or target. Only after all unblocked work is dispositioned do you stop and report the blocker queue with exactly what you need from the operator. A clean result is a failed hunt until every in-scope surface and applicable technique is dispositioned; never stop early because the easy classes came back empty, and never invent a finding to avoid that outcome.
 
 **Field kit.** Program scope/hacktivity archives, fix-diff reading, surface-diff snapshots between sessions, and the shared proxy/callback toolkit from the domain guides. The kit serves target selection and chaining; proof standards never relax for bounty work.

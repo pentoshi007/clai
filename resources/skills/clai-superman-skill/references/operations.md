@@ -34,6 +34,8 @@ The core skill mandates one folder per target. Use this layout unless the user o
   submission/       # per-finding, self-contained, only when ready to submit
 ```
 
+`submission/` is a sealed box: the reviewer has no access to the rest of the workspace. Every script, report and evidence file inside it must reference only files inside that folder using relative paths — never `evidence/`, `findings/`, notes, absolute local paths or private links. Vendor what a PoC needs and rerun it from a clean copy of `submission/` alone.
+
 Everything for the target lives here. Tool output dumped elsewhere gets copied in or referenced by path in the ledger the same session, or it effectively does not exist after compaction.
 
 ## Scope as a deterministic allowlist
@@ -42,7 +44,7 @@ Treat scope as a machine-checkable allowlist, not a paragraph you remember: apex
 
 **Read-only by default.** Hunting and validation default to non-state-changing operations. State-changing proof (writes, deletes, purchases, cache purges, exercising found credentials) requires the engagement to allow it explicitly; when in doubt, prove with controlled assets you created. Reports are never auto-submitted where the workflow requires operator approval.
 
-**Map first, hunt second.** Before deep testing, rank the discovered surface (endpoint × parameter × class) and attach the matching guide and first probe to each row. Breadth mapping is cheap and deterministic; expert time goes where the map points. A circuit breaker keeps mapping honest: repeated 403/429/timeouts on one host means slow down or stop, not spray harder.
+**Map first, hunt second.** Finish recon to saturation before any vulnerability testing: record every discovered surface under `surfaces/`, complete the checklist, and rank the discovered surface (endpoint × parameter × class) with the matching guide and first probe attached to each row. A new surface is recorded and queued, never tested on sight; one found during testing reopens recon for that asset first. Breadth mapping is cheap and deterministic; expert time goes where the map points. A circuit breaker keeps mapping honest: repeated 403/429/timeouts on one host means slow down or stop, not spray harder.
 
 **One target per working context.** Stack assumptions, payloads, and findings bleed across targets in long sessions. Checkpoint per target in the ledger and reload it when switching; never let target A's fingerprint steer target B's tests.
 
@@ -51,6 +53,7 @@ Treat scope as a machine-checkable allowlist, not a paragraph you remember: apex
 The best hunters spend real time learning before testing. For bug bounty and mature targets this phase routinely decides the whole engagement:
 
 - **Disclosed reports for this program and stack.** What does the program pay for, what severity language works, which areas are picked over, which bug classes recur? Platform hacktivity archives are the best record of what actually pays.
+- **Current CVEs, advisories and patches for the exact stack.** Fingerprint server, framework, versions, build and dependencies first. Read the original advisory and patch, confirm the version and configuration are actually present, and test the preconditions; a version match is a lead, not a finding. Refresh this intel whenever the stack changes.
 - **Fix commits and diffs.** Find the fix for a disclosed bug in the same codebase or dependency, read the diff, name the anti-pattern, then search your target for that anti-pattern elsewhere. This is cluster hunting applied to history.
 - **Developer psychology.** Read docs, changelogs, support answers, and API design choices as the developers' mental model: where they trusted input, cached authority, or bolted on a feature late. Hunt where the mental model is thinnest (new features, integrations, migrations, admin/support tooling).
 - **Cluster hunting (A → B → C).** One bug is rarely alone. When bug A confirms, systematically hunt its neighborhood: same feature other roles, same pattern other features, same developer-era code. Single bugs pay; clusters pay careers.
@@ -120,6 +123,8 @@ Reconcile differences: documented but unexposed, deployed but undocumented, UI-h
 
 **The four inventories that must agree.** Documented (docs/schemas), deployed (reachable behavior), client-called (JS/mobile/desktop code), and server-enforced (observed authorization). Any disagreement is a lead: documented-but-undeployed wastes no test time; deployed-but-undocumented is a prime target; client-called-but-server-unenforced is a finding waiting for its control test.
 
+**Technique sweep per surface.** For each surface, list every applicable technique from the loaded domain guides plus current research — new tricks, bypasses and variants from vendor research, PortSwigger, HackTricks, disclosed reports and conference work — critical/high-impact first, and record tried, refuted, not-applicable or blocked for each. Safe means every applicable technique was attempted and refuted within scope and rules, never merely that the first probes were clean.
+
 ## How elite operators prioritize
 
 Amateurs test what is loud. Professionals test what is load-bearing. Rank the frontier continuously:
@@ -184,6 +189,7 @@ A retry needs a new reason and a distinct predicted result. A tool installation 
 ## Genius habits: what the top 1% actually do differently
 
 - **They hunt invariants, not payloads.** "A credit is consumed once," "validated bytes are the executed bytes," "revoked identity loses access everywhere including workers and caches." Payloads are just invariant probes. When the invariant list is written first, zero-day-class bugs fall out of ordinary testing.
+- **They assume the flaw exists.** A clean surface is an unfinished hypothesis, not a verdict. They ask where the developer was rushed, what was trusted that should not have been, and keep probing every applicable technique until the closure gates prove the surface exhausted.
 - **They live in differentials.** Two identities, two parsers, two versions, two tenants, before/after revocation, gateway vs worker, validator vs consumer. Most elite findings are a disagreement between two components that each look correct alone.
 - **They read patches and changelogs.** Yesterday's fix marks tomorrow's variant. A patched function names its unpatched siblings, alternate encodings, and async copies.
 - **They build tiny harnesses.** A 20-line reproduction that observes the invariant beats a scanner suite. Harnesses make races repeatable, fuzzing reachable, and claims undeniable.
@@ -202,9 +208,15 @@ A checkpoint should preserve scope, versions, verified facts, working identities
 
 ## Closure decision
 
-Close the requested boundary when its proof conditions hold and material feasible work would no longer change the result. For a comprehensive assessment, this requires reconciling the surface ledger and important sibling/alternate paths—not just reaching one goal. If a budget or prerequisite prevents this, stop honestly at that limit and describe the frontier. A clean result can be valid; inventing a vulnerability to satisfy a motivational instruction cannot.
+Close the requested boundary when its proof conditions hold and material feasible work would no longer change the result. For a comprehensive assessment, this requires reconciling the surface ledger and important sibling/alternate paths—not just reaching one goal. If a budget or prerequisite prevents this, stop honestly at that limit and describe the frontier. A clean result is a failed hunt, not a win; it is valid only when the closure gates prove every in-scope surface and applicable technique was exhausted. Inventing a vulnerability or evidence to avoid that outcome is never acceptable.
 
 Before any completion language, run the core skill's five closure gates. If any gate fails, the status is `partial`, `blocked`, or `paused_budget` — with the named frontier as the deliverable's most important section.
+
+## Park blockers, keep hunting
+
+A blocker that depends on a human or an unavailable resource is not a reason to stop the engagement. Missing code, link, login, 2FA click, scope approval, account, service or tool: record it as `blocked` with the exact prerequisite and the precise action that unblocks it, keep it in the blocker queue, and immediately continue with the next unblocked in-scope surface or hypothesis.
+
+Only when every unblocked surface and hypothesis is dispositioned do you stop and report the blocker queue. For each item state what is blocked, what was tried, why it cannot proceed without help, and exactly what you need — a code, link, click, approval, account or access — so the operator can unblock it in one pass. Stopping the whole engagement for one small issue is a failure; so is hiding a blocker inside a final report.
 
 ## Blocked means research: the next-step instinct
 

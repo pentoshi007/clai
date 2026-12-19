@@ -100,6 +100,12 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(result.output).toContain("Severity descent without token effort");
     expect(result.output).toContain("Resume protocol after any compaction");
     expect(result.output).toContain("Re-establish your stage from disk, not memory");
+    expect(result.output).toContain("Hunter's mandate");
+    expect(result.output).toContain("Recon before testing");
+    expect(result.output).toContain("Blockers never stop the hunt");
+    expect(result.output).toContain("No testing before recon saturates");
+    expect(result.output).toContain("The reviewer sees only `submission/`");
+    expect(result.output).toContain("reload it immediately after compaction");
     const loaded = (await loadSkill(name, { cwd: root }))!;
     expect(loaded.truncated).toBe(false);
     const delivered = formatToolContext({ name: "skill.load", args: { name } }, result);

@@ -48,7 +48,7 @@ Include negative and legitimate controls and describe external callbacks or test
 
 For chains, document each edge's input capability, preconditions, action, result and proof. Show that adjacent edges are compatible. Clearly mark where a chain stops; a plausible endpoint is not a demonstrated endpoint.
 
-Write PoCs as standalone, runnable scripts a reviewer can execute without your machine: pinned dependencies or stdlib only, configuration at the top (base URL, tokens by placeholder), short human comments, deterministic steps with clear pass/fail output, and cleanup. Test the final script once from a clean directory, exactly as the reviewer will.
+Write PoCs as standalone, runnable scripts a reviewer can execute without your machine: pinned dependencies or stdlib only, configuration at the top (base URL, tokens by placeholder), deterministic steps with clear pass/fail output, and cleanup. Write scripts and reports like a human engineer: short comments that explain a non-obvious choice, no multi-line comment blocks, no AI filler. **The submission folder is sealed:** the reviewer has no access to anything outside `submission/`, so every script, report and attachment must reference only files inside its finding folder with relative paths — never workspace notes, `evidence/`, `findings/`, absolute local paths, private URLs, or files from your machine. Vendor fixtures, payloads and helpers into the folder, then test the final script once from a clean copy of `submission/`, exactly as the reviewer will.
 
 ## Capture hygiene while proving
 
@@ -63,7 +63,7 @@ Bug-bounty and client reviewers triage in minutes. Earn the read:
 - **Reproduction:** numbered steps with exact requests; a reviewer following them hits the bug without improvisation. Include account setup and object creation, not just the magic request.
 - **Evidence:** the smallest request/response excerpts that prove baseline, attack, and durable effect, plus the PoC script. Redact cleanly; never redact the part that proves the point.
 - **Impact, honestly bounded:** demonstrated impact, then separately what it plausibly enables. One record read proves the boundary; do not claim the whole database without proof.
-- **No slop.** Plain sentences. No padded background, no restating the title three ways, no speculative severity theater, no AI-sounding filler ("it is important to note," "furthermore"). Short code comments. If a sentence can be cut without losing reproduction or judgment, cut it.
+- **No slop.** Plain human language. No padded background, no restating the title three ways, no speculative severity theater, no AI-sounding filler ("it is important to note," "furthermore"), no multi-line comment banners in scripts. Use short human comments only where they help. If a sentence can be cut without losing reproduction or judgment, cut.
 
 For each confirmed finding provide:
 
@@ -76,7 +76,7 @@ For each confirmed finding provide:
 - Root cause, concrete remediation and verification criteria.
 - Related variants/chains, cleanup and retest status.
 
-**Submission readiness check.** Finding in scope and allowed by program rules? Preconditions an ordinary eligible attacker holds? PoC reruns clean from the `submission/` folder alone (no outside references)? Duplicates searched? Impact claimed equals impact proven? Only then does the finding move to `submission/`, one folder per finding.
+**Submission readiness check.** Finding in scope and allowed by program rules? Preconditions an ordinary eligible attacker holds? PoC reruns clean from the `submission/` folder alone, with no references or paths outside `submission/` (the reviewer has no access to the workspace)? Duplicates searched? Impact claimed equals impact proven? Only then does the finding move to `submission/`, one folder per finding.
 
 ## Severity and classification
 

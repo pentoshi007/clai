@@ -63,6 +63,7 @@ it("recovers explicit active skills without treating their whole resource catalo
   expect(body).toContain("while their full bodies are present");
   expect(body).toContain("Budget-omitted or truncated bodies still need loading");
   expect(renderSkillRecovery([])).toContain("Skip unrelated skills and bodies still fully present");
+  expect(renderSkillRecovery([])).toContain("load clai-superman-skill even when it is absent from this index");
 });
 
 it("keeps a bounded deterministic index rather than repeatedly embedding whole skills", () => {

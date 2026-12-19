@@ -58,7 +58,7 @@ Surfaces are not only URLs. Enumerate:
 
 ## Fast triage: the first minutes on a new target
 
-Before the full pipeline, run a fast pass and score the target honestly. Kill signals for depth (record and move on, do not burn hours): only static/marketing surface, no auth/API/user data, uniform edge blocks, empty template scans. Go signals: authenticated surface, APIs with object IDs, uploads, payments/identity flows, multiple roles/tenants, legacy or mobile companions. Classify the URL haul immediately by likely class (parameter names and path shapes suggest IDOR/injection/SSRF/redirect candidates) so hunting starts ranked, not alphabetical. Beware keyword-matching traps: a path containing `admin` or `internal` may be a soft-404 echo — the nonexistent-path control decides, not the name.
+Before the full pipeline, run a fast pass and score the target honestly; triage classifies and ranks candidates, it does not send vulnerability probes. Kill signals for depth (record and move on, do not burn hours): only static/marketing surface, no auth/API/user data, uniform edge blocks, empty template scans. Go signals: authenticated surface, APIs with object IDs, uploads, payments/identity flows, multiple roles/tenants, legacy or mobile companions. Classify the URL haul immediately by likely class (parameter names and path shapes suggest IDOR/injection/SSRF/redirect candidates) so hunting starts ranked, not alphabetical. Beware keyword-matching traps: a path containing `admin` or `internal` may be a soft-404 echo — the nonexistent-path control decides, not the name.
 
 ## Regression and continuous recon
 
@@ -69,6 +69,10 @@ On any return visit, diff before hunting: snapshot the surface (hosts, routes, s
 Discovery without triage drowns the engagement. Sort candidates by: authenticated/admin/management reach, money/identity/data impact, novelty (undocumented, legacy, client-only), and cheap testability. Test in that order. Keep the full list; "not yet" is a disposition, "deleted from the list" is not.
 
 **Recon traps:** scanner-found "endpoints" that are catch-all echoes; out-of-scope lookalikes on shared infrastructure; staging data mistaken for production impact; rate-limit or WAF noise mistaken for absence. Each trap has the same cure: a paired control on an owned resource.
+
+## Recon saturation gate
+
+No vulnerability testing starts until this checklist is complete for the in-scope target: every line done, not-applicable with reason, or blocked with prerequisite, and every discovered item recorded under `surfaces/` with type, source and status. Finding a new host, route, parameter, role or artifact is not a cue to test it — record it and keep mapping. When testing later reveals a new surface, reopen recon for that asset and finish its lines before probing it.
 
 ## The nothing-skipped recon checklist
 
@@ -113,6 +117,7 @@ Recon fails by omission, not by error. Work this list per target and mark every 
 - [ ] File surfaces mapped: upload, import, export, download, archive, conversion, webhooks, callbacks
 - [ ] WebSocket/SSE, GraphQL, gRPC, SOAP/WSDL endpoints located (client code and probing)
 - [ ] Admin, support, debug, actuator/metrics/health, and legacy (.bak, old-version) paths checked with controls
+- [ ] Exact stack fingerprint per host (server, framework, versions, build, libraries) recorded; current CVEs, advisories and fix diffs checked for that stack
 
 **API layer**
 
@@ -121,6 +126,7 @@ Recon fails by omission, not by error. Work this list per target and mark every 
 - [ ] Version matrix built (current, old, mobile, internal) and each version's enforcement sampled
 - [ ] Objects, nested objects, bulk/export/search variants inventoried for the authorization matrix
 - [ ] Hidden parameter discovery run against representative requests (names from JS/docs/framework conventions)
+- [ ] Stack-specific bug research reviewed for the observed versions (vendor advisories, disclosed reports, recent technique writeups)
 
 **Identity, cloud, and code layer**
 
