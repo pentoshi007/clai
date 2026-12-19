@@ -37,6 +37,30 @@ function buildSequencer(prefix = "") {
   );
 }
 
+it.each([
+  ["turn-aborted", {}], ["turn-ended", { finalAnswer: "done", steps: 1 }], ["turn-error", { message: "interrupted" }],
+] as const)("stops unfinished cards on %s without losing completed parallel results", (end, payload) => {
+  const seq = buildSequencer();
+  const turn = asTurnId("parallel");
+  const a = asToolCallId("a");
+  const b = asToolCallId("b");
+  const c = asToolCallId("c");
+  const state = fold([
+    seq.build("turn-started", { prompt: "inspect" }, turn),
+    ...[a, b, c].map(toolCallId => seq.build("tool-call", { toolCallId, name: "shell.exec", argsDisplay: "pwd" }, turn)),
+    seq.build("tool-started", { toolCallId: a }, turn),
+    seq.build("tool-started", { toolCallId: b }, turn),
+    seq.build("tool-result", { toolCallId: b, ok: true, summary: "done" }, turn),
+    seq.build("status", { text: "waiting" }, turn),
+  ]);
+  const tools = (s: TranscriptState) => transcriptItems(s).filter(item => item.kind === "tool");
+  expect(tools(state).map(item => item.status)).toEqual(["running", "ok", "queued"]);
+  const closed = tools(applyAppEvent(state, seq.build(end, payload, turn)));
+  expect(closed.map(item => item.status)).toEqual(["blocked", "ok", "blocked"]);
+  expect(closed[0]!.reason).not.toContain("Nothing ran");
+  expect(closed[2]!.reason).toContain("Nothing ran");
+});
+
 describe("transcript reducer (V2-050)", () => {
   it("creates a user item from turn-started", () => {
     const seq = buildSequencer();

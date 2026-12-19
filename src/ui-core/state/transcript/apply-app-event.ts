@@ -44,7 +44,7 @@ function validTurnTokens(tokens: unknown): tokens is number {
   return typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0;
 }
 
-function closePending(state: TranscriptState, event: AnyAppEvent): TranscriptState {
+function closePending(state: TranscriptState, event: EventFor<"turn-ended" | "turn-aborted" | "turn-error">): TranscriptState {
   let next = settlePendingTools(state, event);
   if (next.pendingAssistantId) {
     next = updateItem(next, next.pendingAssistantId, item => ({ ...(item as AssistantItem), streaming: false }));

@@ -16,14 +16,22 @@ function updateToolItem(state: TranscriptState, toolCallId: ToolItem["toolCallId
   return state;
 }
 
-export function settlePendingTools(state: TranscriptState, event: AnyAppEvent): TranscriptState {
+export function settlePendingTools(
+  state: TranscriptState, event: ToolEvent<"status" | "turn-ended" | "turn-aborted" | "turn-error">,
+): TranscriptState {
   let next = state;
   for (let index = state.order.length - 1; index >= 0; index -= 1) {
     const item = state.byId.get(state.order[index]!);
-    if (item?.kind !== "tool" || !item.pending || item.turnId !== event.turnId) continue;
+    if (!item) continue;
+    if (item.kind === "turn-summary") break;
+    if (item.kind !== "tool" || item.turnId !== event.turnId) continue;
+    if (item.status !== "running" && item.status !== "queued") continue;
+    if (event.type === "status" && !item.pending) continue;
     next = updateItem(next, item.id, () => ({
       ...item, pending: false, status: "blocked", endedAt: event.timestamp,
-      reason: "This tool call was not completed. Nothing ran.",
+      reason: item.status === "running"
+        ? "The turn ended before this tool returned a result."
+        : "This tool call was not completed. Nothing ran.",
     }));
   }
   return next;

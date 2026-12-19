@@ -37,9 +37,14 @@ for (const width of [40, 80, 120]) {
   function Fixture() {
     const [item, setItem] = useState(initial);
     update = setItem;
-    return createElement(ToolCard, {
-      item, theme, services, spool: services.session.spool, expanded: false, onToggle() {}, contentWidth: width,
-    });
+    const cards: ToolItem[] = [item];
+    if (item.status === "running") {
+      cards.push({ ...item, id: "sibling", toolCallId: asToolCallId("sibling") });
+      cards.push({ ...initial, id: "waiting", toolCallId: asToolCallId("waiting"), pending: false });
+    }
+    return cards.map(card => createElement(ToolCard, {
+      key: card.id, item: card, theme, services, spool: services.session.spool, expanded: false, onToggle() {}, contentWidth: width,
+    }));
   }
   const start = intervals.mock.calls.length;
   const setup = await testRender(createElement(ServicesProvider, {
@@ -73,15 +78,22 @@ for (const width of [40, 80, 120]) {
   };
   try {
     await settle();
+    const timers = () => intervals.mock.calls.slice(start).filter(args => args[1] === TOOL_BALL_INTERVAL_MS);
+    const grey = RGBA.fromHex(theme.muted).toInts();
+    assert.deepEqual(ball().fg.toInts(), grey, "Pending arguments use a grey ball");
+    await settle(() => { now = TOOL_BALL_INTERVAL_MS; update({ ...initial, pending: false }); });
+    assert.deepEqual(ball().fg.toInts(), grey, "Queued stays grey");
+    assert.equal(timers().length, 0, "Waiting cards never subscribe to a ball timer");
+    const running = { ...initial, pending: false, status: "running" as const, startedAt: now };
+    await settle(() => { update(running); });
     const timer = ballTimer();
-    const tick = intervals.mock.calls.findLast((args, position) => position >= start && args[1] === TOOL_BALL_INTERVAL_MS)![0] as () => void;
-    assert.deepEqual(ball().fg.toInts(), RED.toInts(), "Pending starts on the first palette colour");
-    await settle(() => { now = TOOL_BALL_INTERVAL_MS; tick(); });
-    assert.deepEqual(ball().fg.toInts(), GREEN.toInts(), "Pending rotates to the next colour");
-    await settle(() => { update({ ...initial, pending: false, status: "running", startedAt: 0 }); });
-    const running = ball().fg.toInts();
-    await settle(() => { now += TOOL_BALL_INTERVAL_MS; tick(); });
-    assert.notDeepEqual(ball().fg.toInts(), running, "Running keeps rotating");
+    assert.equal(timers().length, 1, "Concurrent cards share a clock");
+    const tick = timers()[0]![0] as () => void;
+    const colors = () => setup.captureSpans().lines.flatMap(line =>
+      line.spans.filter(span => span.text.includes("●")).map(span => span.fg.toInts()));
+    assert.deepEqual(colors(), [GREEN.toInts(), GREEN.toInts(), grey]);
+    await settle(() => { now += 2 * TOOL_BALL_INTERVAL_MS; tick(); });
+    assert.deepEqual(colors(), [RED.toInts(), RED.toInts(), grey]);
     for (const status of ["ok", "failed", "blocked"] as const) {
       await settle(() => { update({ ...initial, pending: false, status, endedAt: now }); });
       const settled = ball().fg.toInts();
@@ -91,8 +103,9 @@ for (const width of [40, 80, 120]) {
       await settle(() => { now += 1000; setup.renderer.requestRender(); });
       assert.deepEqual(ball().fg.toInts(), settled, `${status} stays static`);
     }
-    await settle(() => { update(initial); });
+    await settle(() => { update(running); });
     const activeTimer = ballTimer();
+    assert.notEqual(activeTimer, timer);
     await act(async () => { services.dispose(); setup.renderer.destroy(); });
     assert.ok(clear.mock.calls.some(([value]) => value === activeTimer), "Unmount stops active ball timers");
     console.log(`Native tool-status ball: ${width} columns, one-cell ball, rotation and terminal-state cleanup passed`);

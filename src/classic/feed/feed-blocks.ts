@@ -189,15 +189,16 @@ function sameInputs(left: BlockInputs, right: BlockInputs): boolean {
 
 function blockInputs(ctx: BlockContext, item: TranscriptItem, kind: BlockKind): BlockInputs {
   const tool = item.kind === "tool" ? item : undefined;
+  const timed = tool ? tool.pending || tool.status === "running" : isOpen(item);
   return {
     item,
     kind,
     width: ctx.width,
     ink: ctx.ink,
-    expanded: item.kind === "user" ? ctx.state.itemOverrides.get(item.id) ?? false : isItemExpanded(ctx.state, item),
+    expanded: item.kind === "user" ? ctx.state.itemOverrides.get(item.id) === true : isItemExpanded(ctx.state, item),
     diffExpanded: tool ? isFileDiffExpanded(ctx.state, item.id) : false,
     output: tool ? ctx.spool.version?.(tool.toolCallId) ?? ctx.spool.tail(tool.toolCallId) : undefined,
-    now: isOpen(item) ? ctx.now : undefined,
+    now: timed ? ctx.now : undefined,
   };
 }
 
