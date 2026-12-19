@@ -25,6 +25,7 @@ The core skill mandates one folder per target. Use this layout unless the user o
   scope.md          # program rules verbatim, in/out scope, reward/impact rules, rate limits
   instructions.md   # accounts and constraints; credentials by secure reference only
   ledger.md         # the working ledger below, kept live
+  plan.md           # big/significant targets: phase-wise testing plan written after recon, before testing
   surfaces/         # index + one record per surface/family, written as each surface is found, status updated as tested
   notes/            # dated working notes (one note per target, updated as you learn)
   evidence/         # raw captures, responses, logs; redacted copies feed reports
@@ -44,7 +45,21 @@ Treat scope as a machine-checkable allowlist, not a paragraph you remember: apex
 
 **Read-only by default.** Hunting and validation default to non-state-changing operations. State-changing proof (writes, deletes, purchases, cache purges, exercising found credentials) requires the engagement to allow it explicitly; when in doubt, prove with controlled assets you created. Reports are never auto-submitted where the workflow requires operator approval.
 
-**Map first, hunt second.** Finish recon to saturation before any vulnerability testing: record every discovered surface under `surfaces/`, complete the checklist, and rank the discovered surface (endpoint × parameter × class) with the matching guide and first probe attached to each row. A new surface is recorded and queued, never tested on sight; one found during testing reopens recon for that asset first. Breadth mapping is cheap and deterministic; expert time goes where the map points. A circuit breaker keeps mapping honest: repeated 403/429/timeouts on one host means slow down or stop, not spray harder.
+**Map first, hunt second.** Finish recon to saturation before any vulnerability testing: record every discovered surface under `surfaces/`, complete the checklist, and rank the discovered surface (endpoint × parameter × class) with the matching guide and first probe attached to each row. A new surface is recorded and queued, never tested on sight; one found during testing reopens recon for that asset first. Breadth mapping is cheap and deterministic; expert time goes where the map points. A circuit breaker keeps mapping honest: repeated 403/429/timeouts on one host means slow down or stop, not spray harder. For a big or significant target, that ranked map becomes a written phase plan before the first test (below).
+
+## Plan the hunt before testing big targets
+
+When the in-scope estate is big or significant — a flagship bug-bounty program such as Meta or Microsoft, or any target whose surface map is long — recon is not followed by ad-hoc testing. After recon saturates, every in-scope surface is recorded in `surfaces/` and nothing is left unrecorded, write `plan.md` in the target folder root before the first test.
+
+The plan is the engagement's route through the whole map:
+
+- **Group every surface into phases.** Each phase covers one category or coherent family that shares a guide and an enforcement boundary (identity/session, object authorization, injection, file handling, GraphQL operations, admin plane, cloud, mobile, and so on). Every surface in `surfaces/` appears in exactly one phase — the plan is also the coverage check that nothing is missed.
+- **Order phases by severity potential.** Critical/high-impact categories go first (identity, tenant/object authorization, money/state invariants, management planes, trust-boundary crossings), then the rest in descending order; inside a phase, order surfaces the same way.
+- **Make each phase executable.** For every phase list its surfaces with IDs, the guides and technique families that apply, dependencies and prerequisites (accounts, roles, approvals), the expected experiments, and the exit criteria — every surface dispositioned, not merely scanned.
+- **Write the optimal sequence, not a flat list.** Sequence phases so shared setup (accounts, harnesses, proxies, roles) is reused, dependent work follows its prerequisite, and each phase can be checkpointed and resumed from disk alone.
+- **Keep it live.** Check off surfaces as they are dispositioned, add newly discovered surfaces through recon (opening or extending a phase), and re-rank when evidence changes the picture.
+
+`plan.md` is written only after recon saturation and before testing begins: not while surfaces are still being discovered, and no test starts while the plan leaves an in-scope surface unassigned. Small targets keep their plan in the ledger; the standalone `plan.md` is for the big scopes where a flat list loses work.
 
 **One target per working context.** Stack assumptions, payloads, and findings bleed across targets in long sessions. Checkpoint per target in the ledger and reload it when switching; never let target A's fingerprint steer target B's tests.
 

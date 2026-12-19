@@ -106,6 +106,9 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(result.output).toContain("No testing before recon saturates");
     expect(result.output).toContain("The reviewer sees only `submission/`");
     expect(result.output).toContain("reload it immediately after compaction");
+    expect(result.output).toContain("Big targets get a phase plan before testing");
+    expect(result.output).toContain("Big targets get a written phase plan");
+    expect(result.output).toContain("write `plan.md` in the target folder root");
     const loaded = (await loadSkill(name, { cwd: root }))!;
     expect(loaded.truncated).toBe(false);
     const delivered = formatToolContext({ name: "skill.load", args: { name } }, result);

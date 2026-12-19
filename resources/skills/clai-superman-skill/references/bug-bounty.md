@@ -21,6 +21,7 @@ If the language is mixed, default to bounty discipline (strictest validation) un
 - **One target per working context.** Findings, payloads, and stack assumptions bleed across targets in a long session; checkpoint per target in the ledger ([operations](operations.md)) and reload it on return instead of trusting memory.
 - **Rotation clock:** if ~20 minutes pass without progress on one endpoint/class, rotate (different endpoint, class, or axis of expansion). Stop signals: uniform 403s, 20+ identical responses, five stacked preconditions, 30+ minutes stuck. Rotation is not surrender — park the lead with its reopening condition.
 - **Pre-hunt intelligence pays most:** disclosed reports for this program/stack (what pays, what severity language works, what is picked over), fix diffs for disclosed bugs (hunt the same anti-pattern elsewhere), and developer psychology (new features, integrations, migrations, and admin/support tooling are where the mental model is thinnest).
+- **Big programs get a phase plan.** On a flagship scope (Meta, Microsoft, comparably huge estates) recon yields a long surface list; after recon saturates and before the first test, write `plan.md` in the target folder root — phases grouped by category, ordered by severity potential, covering every recorded surface — then work it phase by phase and update it as phases land. The plan is how a big program stays systematic, efficient, and misses nothing.
 
 ## Target selection: go / no-go
 
@@ -53,7 +54,7 @@ Run every candidate through [triage](triage.md) and the false-positive challenge
 
 ## Persistence across sessions
 
-Keep the per-target ledger current: tested matrix, negatives with envelopes, parked leads with reopening conditions, and confirmed findings. Cross-target memory (which classes pay on which stacks) is generic craft knowledge — record it without target-identifying data unless the operator opts into persistent per-target recall. On return, reload the ledger and resume at the frontier instead of re-running recon.
+Keep the per-target ledger current: tested matrix, negatives with envelopes, parked leads with reopening conditions, and confirmed findings. Cross-target memory (which classes pay on which stacks) is generic craft knowledge — record it without target-identifying data unless the operator opts into persistent per-target recall. On return, reload the ledger and `plan.md` (big targets) and resume at the frontier instead of re-running recon.
 
 ## When blocked
 

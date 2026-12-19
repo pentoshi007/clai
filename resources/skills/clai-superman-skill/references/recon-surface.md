@@ -74,6 +74,8 @@ Discovery without triage drowns the engagement. Sort candidates by: authenticate
 
 No vulnerability testing starts until this checklist is complete for the in-scope target: every line done, not-applicable with reason, or blocked with prerequisite, and every discovered item recorded under `surfaces/` with type, source and status. Finding a new host, route, parameter, role or artifact is not a cue to test it — record it and keep mapping. When testing later reveals a new surface, reopen recon for that asset and finish its lines before probing it.
 
+When the gate passes on a big or significant target — a flagship bug-bounty scope such as Meta or Microsoft, or any long surface list — the next artifact is `plan.md` in the target folder root: the comprehensive phase-wise testing plan covering every recorded surface and category, written before the first test. If the map is not complete enough to assign every surface to a phase, the gate has not passed.
+
 ## The nothing-skipped recon checklist
 
 Recon fails by omission, not by error. Work this list per target and mark every line done, not-applicable with reason, or blocked with prerequisite. Do not start deep testing on a branch whose recon lines are still blank — you will test the wrong surface beautifully.
