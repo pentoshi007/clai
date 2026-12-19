@@ -37,7 +37,9 @@ function lastToast(services: AppServices): string | undefined {
 }
 
 beforeEach(() => {
-  updateConfig({ disableKeychain: true });
+  vi.stubEnv("CLAI_NO_UPDATE_CHECK", undefined);
+  vi.stubEnv("CLAI_OFFLINE", undefined);
+  updateConfig({ disableKeychain: true, lastUpdateCheck: 0 });
 });
 
 afterEach(() => {
