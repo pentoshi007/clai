@@ -1,5 +1,18 @@
 # Changelog
 
+## v5.16.1 — 2026-12-20
+
+### Updating clai
+
+- Run `clai update` as your normal user. On Linux and macOS, `sudo` can now prompt in the terminal when replacing a protected executable or updating a protected global package. The rest of clai runs without elevated privileges.
+- On Windows, check write access before staging, explain when UAC approval is needed, and verify the update worker before it runs with administrator privileges. Declining approval cancels the update.
+- Older versions still use their existing updater for this upgrade. If it cannot replace your installation, use the original installation method to install v5.16.1.
+
+### Compaction and session recovery
+
+- Allow more room for summaries of large sessions without making ordinary summaries longer. Preserve the original request prefix for prompt caching and keep the original context if the provider truncates the summary.
+- After compaction, reload the Superman skill and read only general guidance and references for the current or next phase. Continue unblocked work rather than stopping at a partial progress report.
+
 ## v5.16.0 — 2026-12-19
 
 ### Parallel tool execution
