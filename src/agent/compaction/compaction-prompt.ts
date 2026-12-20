@@ -121,7 +121,7 @@ const FORMAT = [
   `Do not write a "${RECENT_PROMPTS_HEADING.replace(/^## /, "")}" section; the application appends the verbatim prompts.`,
 ];
 
-const SUPERMAN_RECOVERY = "If clai-superman-skill was loaded or its SKILL.md was read earlier in this session (including before prior compactions), explicitly tell the next agent to reload clai-superman-skill with skill.load, read it in full again and re-read the applicable references with fs.read before resuming that work. A catalog entry or mention alone is not a load.";
+const SUPERMAN_RECOVERY = "If clai-superman-skill was loaded or its SKILL.md was read earlier in this session (including before prior compactions), explicitly tell the next agent to reload clai-superman-skill with skill.load, read it in full again and re-read with fs.read only the generally applicable guides and the references for the current phase or the phase about to start — never guides for phases whose work is already complete. Also tell it to continue the remaining untested non-blocked in-scope surfaces without stopping to report progress, blockers or pending tasks; a clean result is not completion. A catalog entry or mention alone is not a load.";
 
 const QUALITY = [
   "",

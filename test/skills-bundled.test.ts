@@ -41,6 +41,48 @@ async function writeOverride(path: string, body = "Controlled local instructions
   await writeFile(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: Local security assessment guidance.\n---\n\n${body}\n`);
 }
 
+function expectCoreSections(output: string): void {
+  const sections = [
+    "[bundled/clai]",
+    "references/novel-research.md",
+    "While the target type is unknown, you may read general behavioral guidance",
+    "MUST read the matching domain reference",
+    "Loading this entrypoint alone is not enough",
+    "Make that read the next step if the guide is not already in context",
+    "Check the effect, not the exit status",
+    "After each compaction",
+    "Skip unrelated guides and content still fully present",
+    "When work reveals a new domain",
+    "before testing it",
+    "blocked means research, never surrender",
+    "Nothing gets skipped",
+    "The starting kit (read first, before recon)",
+    "The engagement lifecycle",
+    "Recon to saturation (the most important stage; never hurry it)",
+    "Document surfaces incrementally",
+    "surfaces/",
+    "Severity descent without token effort",
+    "Resume protocol after any compaction",
+    "Re-establish your stage from disk, not memory",
+    "Hunter's mandate",
+    "Recon before testing",
+    "Blockers never stop the hunt",
+    "No testing before recon saturates",
+    "The reviewer sees only `submission/`",
+    "reload it immediately after compaction",
+    "Big targets get a phase plan before testing",
+    "Big targets get a written phase plan",
+    "write `plan.md` in the target folder root",
+    "Never stop with untested unblocked surfaces",
+    "no finding is a failure for clai",
+    "After compaction, re-read the starting kit only if you are back at recon",
+    "Never re-read references for phases whose work is already complete",
+    "Do **not** re-read references for phases whose work is already complete",
+    "Resuming means continuing the untested non-blocked surfaces in the same turn",
+  ];
+  for (const section of sections) expect(output).toContain(section);
+}
+
 describe("bundled skill discovery and progressive loading", () => {
   it("discovers a fallback without materializing files or exposing instruction bodies", async () => {
     const index = await getSkillIndex({ cwd: root });
@@ -69,46 +111,20 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(catalog).toContain("load clai-superman-skill before investigating unless already loaded");
     expect(catalog).toContain("ANY domain");
     expect(catalog).toContain("read the matching bundled domain reference with fs.read each time a new surface or domain appears");
-    expect(catalog).toContain("reload the core plus needed references after compaction");
+    expect(catalog).toContain("after compaction reload the core and re-read only the references for the current or next phase");
+    expect(catalog).toContain("do not stop early to report progress");
     expect(catalog).toContain("closure gates");
     expect(catalog).not.toContain("The investigation loop");
     expect(renderSkillCatalog({ skills: other, prompt })).not.toContain("clai-superman-skill");
     expect(existsSync(bundled().root)).toBe(false);
   });
+});
 
+describe("bundled skill loading", () => {
   it("loads the full core and readable references through the real tools", async () => {
     const result = await skillLoadTool({ name });
     expect(result.ok).toBe(true);
-    expect(result.output).toContain("[bundled/clai]");
-    expect(result.output).toContain("references/novel-research.md");
-    expect(result.output).toContain("While the target type is unknown, you may read general behavioral guidance");
-    expect(result.output).toContain("MUST read the matching domain reference");
-    expect(result.output).toContain("Loading this entrypoint alone is not enough");
-    expect(result.output).toContain("Make that read the next step if the guide is not already in context");
-    expect(result.output).toContain("Check the effect, not the exit status");
-    expect(result.output).toContain("After each compaction");
-    expect(result.output).toContain("Skip unrelated guides and content still fully present");
-    expect(result.output).toContain("When work reveals a new domain");
-    expect(result.output).toContain("before testing it");
-    expect(result.output).toContain("blocked means research, never surrender");
-    expect(result.output).toContain("Nothing gets skipped");
-    expect(result.output).toContain("The starting kit (read first, before recon)");
-    expect(result.output).toContain("The engagement lifecycle");
-    expect(result.output).toContain("Recon to saturation (the most important stage; never hurry it)");
-    expect(result.output).toContain("Document surfaces incrementally");
-    expect(result.output).toContain("surfaces/");
-    expect(result.output).toContain("Severity descent without token effort");
-    expect(result.output).toContain("Resume protocol after any compaction");
-    expect(result.output).toContain("Re-establish your stage from disk, not memory");
-    expect(result.output).toContain("Hunter's mandate");
-    expect(result.output).toContain("Recon before testing");
-    expect(result.output).toContain("Blockers never stop the hunt");
-    expect(result.output).toContain("No testing before recon saturates");
-    expect(result.output).toContain("The reviewer sees only `submission/`");
-    expect(result.output).toContain("reload it immediately after compaction");
-    expect(result.output).toContain("Big targets get a phase plan before testing");
-    expect(result.output).toContain("Big targets get a written phase plan");
-    expect(result.output).toContain("write `plan.md` in the target folder root");
+    expectCoreSections(result.output);
     const loaded = (await loadSkill(name, { cwd: root }))!;
     expect(loaded.truncated).toBe(false);
     const delivered = formatToolContext({ name: "skill.load", args: { name } }, result);
@@ -146,7 +162,9 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(explicit.skillsBlock).not.toContain("A useful harness:");
     expect(existsSync(bundled().file)).toBe(true);
   });
+});
 
+describe("bundled skill relevance", () => {
   it.each([
     "Perform an API pentesting assessment of tenant authorization",
     "Research novel vulnerabilities in a native protocol parser",

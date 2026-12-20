@@ -64,6 +64,9 @@ it("recovers explicit active skills without treating their whole resource catalo
   expect(body).toContain("Budget-omitted or truncated bodies still need loading");
   expect(renderSkillRecovery([])).toContain("Skip unrelated skills and bodies still fully present");
   expect(renderSkillRecovery([])).toContain("load clai-superman-skill even when it is absent from this index");
+  expect(renderSkillRecovery([])).toContain("never those for completed phases");
+  expect(renderSkillRecovery([])).toContain("without stopping to report progress");
+  expect(renderSkillRecovery([])).toContain("a clean result is not completion");
 });
 
 it("keeps a bounded deterministic index rather than repeatedly embedding whole skills", () => {
@@ -204,5 +207,8 @@ it("keeps Superman recovery even after newer guides fill the bounded index", () 
   expect(skills[0]).toMatchObject({ name, file });
   expect(skills.at(-1)).toEqual(guides.at(-1));
   expect(renderSkillRecovery(skills)).toContain(`reload ${name} with skill.load, read it in full again`);
+  expect(renderSkillRecovery(skills)).toContain("never references for phases whose work is already complete");
+  expect(renderSkillRecovery(skills)).toContain("Continue the remaining untested non-blocked in-scope surfaces without stopping to report progress");
+  expect(renderSkillRecovery(skills)).toContain("a clean result is not completion");
   expect(renderSkillRecovery(guides)).not.toContain(`reload ${name}`);
 });

@@ -81,9 +81,13 @@ describe("plan and compaction prompt contracts", () => {
     for (const prompt of [session, handoff]) {
       expect(prompt).toContain("The output budget is a ceiling, not a target.");
       expect(prompt).toContain("reload clai-superman-skill with skill.load, read it in full again");
+      expect(prompt).toContain("re-read with fs.read only the generally applicable guides and the references for the current phase or the phase about to start");
+      expect(prompt).toContain("never guides for phases whose work is already complete");
+      expect(prompt).toContain("continue the remaining untested non-blocked in-scope surfaces without stopping to report progress");
+      expect(prompt).toContain("a clean result is not completion");
     }
-    expect(sha256(session)).toBe("0526fadfefcc4b1aba0d1988d41eb80cbcd9e626cde35dc0d3f71ab827ec5291");
-    expect(sha256(handoff)).toBe("7a8c7c950a39de13847f9fa3b4e674d15944e435922412f4ef192f95634f9bc0");
+    expect(sha256(session)).toBe("2c8cc42daab9b5775525410250b5b8b47e76c524785c082b360b1f11e89a6ee6");
+    expect(sha256(handoff)).toBe("1a87e6853c4fb966cf11ebb6ef452b78284a0a5b9547ede96fee1ced48a14f2a");
   });
 
   it("injects full plan detail and acceptance criteria even with a small request-context budget", () => {

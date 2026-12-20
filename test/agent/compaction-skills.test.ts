@@ -41,6 +41,10 @@ it.each([true, false])("recovers loaded skills and references across repeated co
     const summarize = vi.fn(async (prompt: string) => {
       expect(prompt).toContain(`If ${name} was loaded or its SKILL.md was read earlier in this session`);
       expect(prompt).toContain(`reload ${name} with skill.load, read it in full again`);
+      expect(prompt).toContain("re-read with fs.read only the generally applicable guides and the references for the current phase or the phase about to start");
+      expect(prompt).toContain("never guides for phases whose work is already complete");
+      expect(prompt).toContain("continue the remaining untested non-blocked in-scope surfaces without stopping to report progress");
+      expect(prompt).toContain("a clean result is not completion");
       return summary;
     });
     const result = await compactMessagesWithSummary(messages, summarize, { budgetTokens: 0 });
@@ -52,7 +56,10 @@ it.each([true, false])("recovers loaded skills and references across repeated co
     expect(memory.content).toContain(file);
     expect(memory.content).toContain("references/web-api.md");
     expect(memory.content).toContain(`reload ${name} with skill.load, read it in full again`);
-    expect(memory.content).toContain("re-read the applicable references with fs.read");
+    expect(memory.content).toContain("re-read with fs.read only the generally applicable guides and the references for the current phase or the phase about to start");
+    expect(memory.content).toContain("never references for phases whose work is already complete");
+    expect(memory.content).toContain("Continue the remaining untested non-blocked in-scope surfaces without stopping to report progress");
+    expect(memory.content).toContain("a clean result is not completion");
     expect(memory.content.match(/## Skill recovery after compaction/g)).toHaveLength(1);
     expect(memory.content).not.toContain("Full core instructions");
     expect(memory.content).not.toContain("Full domain reference");

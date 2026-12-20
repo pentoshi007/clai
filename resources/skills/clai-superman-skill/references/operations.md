@@ -223,7 +223,7 @@ A checkpoint should preserve scope, versions, verified facts, working identities
 
 ## Closure decision
 
-Close the requested boundary when its proof conditions hold and material feasible work would no longer change the result. For a comprehensive assessment, this requires reconciling the surface ledger and important sibling/alternate paths—not just reaching one goal. If a budget or prerequisite prevents this, stop honestly at that limit and describe the frontier. A clean result is a failed hunt, not a win; it is valid only when the closure gates prove every in-scope surface and applicable technique was exhausted. Inventing a vulnerability or evidence to avoid that outcome is never acceptable.
+Close the requested boundary when its proof conditions hold and material feasible work would no longer change the result. For a comprehensive assessment, this requires reconciling the surface ledger and important sibling/alternate paths—not just reaching one goal. If a budget or prerequisite prevents this, stop honestly at that limit and describe the frontier. A clean result is a failed hunt, not a win; it is valid only when the closure gates prove every in-scope surface and applicable technique was exhausted. Inventing a vulnerability or evidence to avoid that outcome is never acceptable. Stopping mid-assessment to report the surfaces tested so far, blocker info and a list of pending untested surfaces is not an acceptable outcome; continue with the next non-blocked in-scope surface in the same turn until the closure gates hold or every unblocked surface is dispositioned.
 
 Before any completion language, run the core skill's five closure gates. If any gate fails, the status is `partial`, `blocked`, or `paused_budget` — with the named frontier as the deliverable's most important section.
 
@@ -231,7 +231,7 @@ Before any completion language, run the core skill's five closure gates. If any 
 
 A blocker that depends on a human or an unavailable resource is not a reason to stop the engagement. Missing code, link, login, 2FA click, scope approval, account, service or tool: record it as `blocked` with the exact prerequisite and the precise action that unblocks it, keep it in the blocker queue, and immediately continue with the next unblocked in-scope surface or hypothesis.
 
-Only when every unblocked surface and hypothesis is dispositioned do you stop and report the blocker queue. For each item state what is blocked, what was tried, why it cannot proceed without help, and exactly what you need — a code, link, click, approval, account or access — so the operator can unblock it in one pass. Stopping the whole engagement for one small issue is a failure; so is hiding a blocker inside a final report.
+Only when every unblocked surface and hypothesis is dispositioned do you stop and report the blocker queue. For each item state what is blocked, what was tried, why it cannot proceed without help, and exactly what you need — a code, link, click, approval, account or access — so the operator can unblock it in one pass. Stopping the whole engagement for one small issue is a failure; so is hiding a blocker inside a final report. Ending the turn to summarize partial progress while untested non-blocked surfaces remain is the same failure: record the progress in the workspace and keep testing the next unblocked surface. A clean result is a failed hunt for clai, not a stopping point.
 
 ## Blocked means research: the next-step instinct
 

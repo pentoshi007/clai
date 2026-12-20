@@ -241,15 +241,15 @@ export function withoutSkillRecovery(text: string): string {
 
 export function renderSkillRecovery(skills: readonly CompactedSkill[]): string {
   const security = skills.some(skill => skill.name === SUPERMAN)
-    ? `Before resuming that work, reload ${SUPERMAN} with skill.load, read it in full again and re-read the applicable references with fs.read.`
-    : `For any security engagement, load ${SUPERMAN} even when it is absent from this index, then re-read the domain references the current stage needs.`;
+    ? `Before resuming that work, reload ${SUPERMAN} with skill.load, read it in full again and re-read with fs.read only the generally applicable guides and the references for the current phase or the phase about to start — never references for phases whose work is already complete. Continue the remaining untested non-blocked in-scope surfaces without stopping to report progress, blockers or pending tasks; a clean result is not completion.`
+    : `For any security engagement, load ${SUPERMAN} even when it is absent from this index, then read only the domain references the current phase needs — generally applicable guides and those for the phase in progress or about to start, never those for completed phases — and continue the remaining untested non-blocked in-scope surfaces without stopping to report progress, blockers or pending tasks; a clean result is not completion.`;
   return [
     RECOVERY_HEADING,
-    `A recorded skill load is not its instructions. Before continuing after this compaction, first use skill.load for any still-relevant core missing from live context. ${security} Re-establish your current stage from durable artifacts on disk (ledger, surface records, findings, plan/task state) rather than memory, and use fs.read for the references required by that stage and the current step. Recheck applicability when the step changes. Skip unrelated skills and bodies still fully present. Summaries, clipped results and 'loaded' markers do not count as full content.`,
+    `A recorded skill load is not its instructions. Before continuing after this compaction, first use skill.load for any still-relevant core missing from live context. ${security} Re-establish your current stage from durable artifacts on disk (ledger, surface records, findings, plan/task state) rather than memory, and use fs.read only for the references required by the current stage and the next step. Recheck applicability when the step changes. Skip unrelated skills and bodies still fully present. Summaries, clipped results and 'loaded' markers do not count as full content.`,
     ...skills.map(skill => [
       `- ${skill.name}: ${JSON.stringify(skill.file)}${skill.incomplete ? " (incomplete core)" : ""}`,
       ...(skill.resources.length ? [`  Previously read resources, relative to that skill directory: ${skill.resources.map(resource => JSON.stringify(resource)).join(", ")}`] : []),
     ].join("\n")),
-    ...(skills.length ? ["This is a bounded recent-load index, not an exhaustive applicability list; load other guidance when the current task needs it."] : []),
+    ...(skills.length ? ["This is a bounded recent-load index, not an exhaustive applicability list or a re-read list; load only what the current phase or the phase about to start needs, and load other guidance when the current task requires it."] : []),
   ].join("\n");
 }

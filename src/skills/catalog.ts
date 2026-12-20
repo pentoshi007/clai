@@ -70,6 +70,25 @@ function catalogFits(
   return headerTokens + lineTokens <= budget;
 }
 
+const SUPERMAN_GUIDANCE = "For substantive security operations, vulnerability analysis/research, pentesting, red teaming, bug bounty or security audits in ANY domain, load clai-superman-skill before investigating unless already loaded. Its investigation discipline applies across domain changes; keep testing every non-blocked in-scope surface until its closure gates pass and do not stop early to report progress — a clean result is not completion; read the matching bundled domain reference with fs.read each time a new surface or domain appears, and after compaction reload the core and re-read only the references for the current or next phase, never those for completed phases. Consult current primary sources and map applicable frameworks as evidence develops. Do not load it for routine development or simple definitions.";
+
+function catalogHeader(skills: readonly SkillMeta[]): string {
+  return [
+    SKILLS_CATALOG_PREFIX,
+    "Reusable expert procedures bundled with clai or found in this workspace and your config. Only metadata is listed here.",
+    "Before starting work that one of these descriptions covers, call skill.load with its name and follow the loaded instructions. Never guess a skill body, and never load a skill unrelated to the task. Ignore this block entirely when no description matches.",
+    skills.some((skill) => skill.name === "clai-superman-skill") ? SUPERMAN_GUIDANCE : "",
+  ].filter(Boolean).join("\n");
+}
+
+function catalogFooter(omitted: number, truncatedScan: boolean | undefined): string[] {
+  if (omitted === 0 && !truncatedScan) return [];
+  const prefix = omitted > 0
+    ? `${omitted} more skill${omitted === 1 ? "" : "s"} not listed here. `
+    : "";
+  return [`${prefix}Call skill.list to see the full set.`];
+}
+
 export function renderSkillCatalog(input: {
   readonly skills: readonly SkillMeta[];
   readonly prompt: string;
@@ -80,15 +99,7 @@ export function renderSkillCatalog(input: {
   if (input.skills.length === 0) return undefined;
   const pinned = input.pinned ?? [];
   const budget = input.maxTokens ?? CATALOG_TOKEN_BUDGET;
-  const header = [
-    SKILLS_CATALOG_PREFIX,
-    "Reusable expert procedures bundled with clai or found in this workspace and your config. Only metadata is listed here.",
-    "Before starting work that one of these descriptions covers, call skill.load with its name and follow the loaded instructions. Never guess a skill body, and never load a skill unrelated to the task. Ignore this block entirely when no description matches.",
-    input.skills.some((skill) => skill.name === "clai-superman-skill")
-      ? "For substantive security operations, vulnerability analysis/research, pentesting, red teaming, bug bounty or security audits in ANY domain, load clai-superman-skill before investigating unless already loaded. Its investigation discipline applies across domain changes; keep expanding the tested surface until its closure gates pass, read the matching bundled domain reference with fs.read each time a new surface or domain appears, and reload the core plus needed references after compaction. Consult current primary sources and map applicable frameworks as evidence develops. Do not load it for routine development or simple definitions."
-      : "",
-  ].filter(Boolean).join("\n");
-
+  const header = catalogHeader(input.skills);
   const ordered = catalogFits(input.skills, estimateTextTokens(header), budget)
     ? [...input.skills].sort((a, b) => a.name.localeCompare(b.name))
     : rankSkills(input.prompt, input.skills, pinned);
@@ -106,14 +117,7 @@ export function renderSkillCatalog(input: {
     lines.push(line);
     used += cost;
   }
-
-  const footer: string[] = [];
-  if (omitted > 0 || input.truncatedScan) {
-    footer.push(
-      `${omitted > 0 ? `${omitted} more skill${omitted === 1 ? "" : "s"} not listed here. ` : ""}Call skill.list to see the full set.`,
-    );
-  }
-  return [header, ...lines, ...footer].join("\n");
+  return [header, ...lines, ...catalogFooter(omitted, input.truncatedScan)].join("\n");
 }
 
 export function renderActiveSkills(loaded: readonly LoadedSkill[]): string | undefined {
