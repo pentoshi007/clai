@@ -1,5 +1,6 @@
 import { stripReasoningMarkers } from "../llm/reasoning-marker.js";
 import { requestTokenCalibration } from "../llm/token-estimate-calibration.js";
+import { routeOutputTokenLimit } from "../llm/provider-profiles.js";
 import type { ProviderId } from "../types.js";
 import { nextMarkdownFence } from "./compaction/markdown-fence.js";
 import type { CompactionRetryReason } from "./compaction/compaction-prompt.js";
@@ -27,16 +28,18 @@ export const COMPACTION_MAX_COMPLETION_TOKENS = 12_288;
 
 export const COMPACTION_INPUT_SAFETY_TOKENS = 4_096;
 
+export function compactionOutputCeiling(provider: ProviderId | undefined, model: string | undefined): number {
+  if (!provider || !model) return Infinity;
+  return routeOutputTokenLimit(provider, model) ?? Infinity;
+}
+
 export function compactionSinglePassInputBudget(
   contextLimitTokens: number,
+  outputCeiling = Infinity,
 ): number {
   if (!Number.isFinite(contextLimitTokens)) return 0;
-  return Math.max(
-    0,
-    Math.floor(contextLimitTokens) -
-      COMPACTION_MAX_COMPLETION_TOKENS -
-      COMPACTION_INPUT_SAFETY_TOKENS,
-  );
+  const reserve = Math.min(COMPACTION_MAX_COMPLETION_TOKENS, outputCeiling);
+  return Math.max(0, Math.floor(contextLimitTokens) - reserve - COMPACTION_INPUT_SAFETY_TOKENS);
 }
 
 export function calibratedCompactionSinglePassInputBudget(
@@ -44,7 +47,7 @@ export function calibratedCompactionSinglePassInputBudget(
   provider: ProviderId | undefined,
   model: string | undefined,
 ): number {
-  const nominalInputBudget = compactionSinglePassInputBudget(contextLimitTokens);
+  const nominalInputBudget = compactionSinglePassInputBudget(contextLimitTokens, compactionOutputCeiling(provider, model));
   const calibration = requestTokenCalibration(provider, model);
   return calibration && calibration.ratio > 1
     ? Math.floor(nominalInputBudget / calibration.ratio)

@@ -62,20 +62,28 @@ describe("token overhead contracts", () => {
       expect(list).not.toContain("image.view");
     }
   });
+});
 
+describe("plan and compaction prompt contracts", () => {
   it("preserves full plan-mode and compaction requirements with current inspection guidance", () => {
     expect(sha256(planModeDirective())).toBe("cc179aa1a3b1e89aba8e7f4869edbb73cafe0eda0215e0e76c4d2ed436113cff");
     expect(COMPACTION_SYSTEM_PROMPT).toContain("Follow the format in the user message exactly");
     expect(sha256(COMPACTION_SYSTEM_PROMPT)).toBe("1ceb421a40a1024a3eac51e8453740791403cd639064057ed97dc87a34c707cc");
-    expect(sha256(buildCompactionUserPrompt({
+    const session = buildCompactionUserPrompt({
       source: { kind: "transcript", text: "User asked to fix retry count. Read /project/state.mjs: retryLimit=2. fs.edit changed retryLimit to 3. node check.mjs exited 0." },
       durableState: "ACTIVE PLAN: t1 done; t2 pending: set backoffMs=100 without changing CRLF.",
-    }))).toBe("b9be92a2c714da69ee176aa9e1f9135debab27994d47e2d3110345e09a18fa28");
-    expect(sha256(buildCompactionUserPrompt({
+    });
+    const handoff = buildCompactionUserPrompt({
       source: { kind: "transcript", text: "Read /project/package.json: Vite installed. Existing source has a mock payment form. Verified webhook route requires signature validation." },
       durableState: "ACTIVE PLAN: Implement signature validation; verify invalid signatures and replay protection.",
       purpose: "plan-implement",
-    }))).toBe("385cc60f79c995193374efc4b90509d7a2d4f24f5ecbec33db831c842b1d57d6");
+    });
+    for (const prompt of [session, handoff]) {
+      expect(prompt).toContain("The output budget is a ceiling, not a target.");
+      expect(prompt).toContain("reload clai-superman-skill with skill.load, read it in full again");
+    }
+    expect(sha256(session)).toBe("0526fadfefcc4b1aba0d1988d41eb80cbcd9e626cde35dc0d3f71ab827ec5291");
+    expect(sha256(handoff)).toBe("7a8c7c950a39de13847f9fa3b4e674d15944e435922412f4ef192f95634f9bc0");
   });
 
   it("injects full plan detail and acceptance criteria even with a small request-context budget", () => {
@@ -99,7 +107,9 @@ describe("token overhead contracts", () => {
     expect(messages.some((message) => message.content.includes(plan.detail))).toBe(true);
     expect(messages.some((message) => message.content.includes(plan.tasks[0]!.acceptanceCriteria!.trim()))).toBe(true);
   });
+});
 
+describe("turn prefix contracts", () => {
   it("retains the user task once and anchors it independently of internal notices", () => {
     const prompt = "Change the export retry policy to four attempts, preserving its backoff.";
     const { messages } = composeTurnMessages({

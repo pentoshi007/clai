@@ -104,16 +104,15 @@ export interface CompactionServices {
   readonly maybeAutoCompact: ReturnType<typeof createCompactionCoordinator>;
 }
 
-export const createCompactionServices = (
-  input: CompactionServicesInput,
-): CompactionServices => {
-  const summarize = createCompactionSummarizer({
+function automaticSummarizer(input: CompactionServicesInput) {
+  return createCompactionSummarizer({
     provider: input.provider(),
     model: input.model(),
     signal: input.signal,
     history: input.messages,
     state: input.executionState,
     currentContextLimitTokens: input.contextLimitTokens,
+    measureRequestTokens: input.measureRequestTokens,
     toolsForSourceMessages: input.selectTools,
     requestSettings: () => {
       const snapshot = input.requestSnapshot();
@@ -131,14 +130,10 @@ export const createCompactionServices = (
     writeDelta: input.writeDelta,
     onUsage: input.onUsage,
   });
+}
 
-  const estimateNextRequestTokens = createCompactionRequestEstimator({
-    provider: input.provider,
-    model: input.model,
-    selectTools: input.selectToolsForResolvedDialect,
-  });
-
-  const buildDurableEnvelope = createCompactionDurableEnvelopeBuilder({
+function automaticEnvelope(input: CompactionServicesInput) {
+  return createCompactionDurableEnvelopeBuilder({
     messages: input.messages,
     outcome: input.outcome,
     ledger: input.ledger,
@@ -150,7 +145,18 @@ export const createCompactionServices = (
     getRecentJobs: input.recentJobs,
     getSubagents: input.subagents,
   });
+}
 
+export const createCompactionServices = (
+  input: CompactionServicesInput,
+): CompactionServices => {
+  const summarize = automaticSummarizer(input);
+  const buildDurableEnvelope = automaticEnvelope(input);
+  const estimateNextRequestTokens = createCompactionRequestEstimator({
+    provider: input.provider,
+    model: input.model,
+    selectTools: input.selectToolsForResolvedDialect,
+  });
   const maybeAutoCompact = createCompactionCoordinator({
     messages: input.messages,
     provider: input.provider,

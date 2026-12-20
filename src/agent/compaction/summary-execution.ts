@@ -1,45 +1,33 @@
 import type { OperationLedger } from "../../llm/operation-ledger.js";
-import { clonePlain } from "../../llm/plain-clone.js";
 import { completeWithProvider, streamWithProvider } from "../../llm/router.js";
-import { modelMaxOutputTokens } from "../../llm/context-windows.js";
-import { effortReasoningBudgetTokens } from "../../llm/reasoning-controls.js";
 import { streamAlreadyEmitted } from "../../llm/stream-progress.js";
 import { isEmptyCompletionError } from "../../llm/routing/error-classification.js";
 import { isInvalidReasoningContentError } from "../../llm/reasoning-errors.js";
 import { withoutReasoningReplay } from "../../llm/routing/attempt-request.js";
+import { outputTokenAdaptedRequest } from "../../llm/routing/request-option-fallback.js";
 import type { ChatMessage, CompletionRequest, CompletionResult, ProviderId, SuccessfulRequestSnapshot } from "../../types.js";
 import { createThinkingStreamParser, stripThinking } from "../../ui/thinking.js";
 import {
-  buildCompactionRetryPrompt,
   COMPACTION_INPUT_SAFETY_TOKENS,
   compactionSummaryError,
   compactionSummaryIssue,
   isCompactionCompletionTruncated,
   looksLikeTranscriptReplay,
   normalizeCompactionSummary,
-  type CompactionRetryReason,
   type CompactionSummaryIssue,
 } from "../compaction-summary.js";
-import { accountAssembledRequest, RequestOverLimitError } from "../request-accounting.js";
-import type { RequestAccounting } from "../request-accounting.js";
+import { RequestOverLimitError } from "../request-accounting.js";
 import { isAbortError } from "../session-policy.js";
-import { projectToolHistory } from "../tool-history.js";
-
-const RETRY_SYSTEM_SUFFIX =
-  "\nReturn only a complete continuation-memory summary. Do not include analysis, reasoning, or <think> tags.";
+import {
+  buildSummaryRequest,
+  cloneTextOnlyMessage,
+  CompactionOverLimitError,
+  preserveCodexEffort,
+  sizeSummaryRequest,
+  summaryRetryRequest,
+} from "./summary-request.js";
 
 const COMPACTION_ERROR_RETRY_DELAY_MS = 1_500;
-
-const COMPACTION_THINKING = {
-  enabled: false,
-  effort: "low" as const,
-};
-
-function cloneTextOnlyMessage(message: ChatMessage): ChatMessage {
-  const { images: _images, ...textOnly } = message;
-  return clonePlain(textOnly);
-}
-
 function cloneCompatibilityMessage(message: ChatMessage): ChatMessage {
   const clone = cloneTextOnlyMessage(message);
   delete clone.reasoningBlock;
@@ -209,17 +197,7 @@ function isCompactionRetryableError(error: unknown, signal?: AbortSignal): boole
   return true;
 }
 
-export class CompactionOverLimitError extends Error {
-  constructor(
-    message: string,
-    readonly requestTokens: number,
-    readonly effectiveSafeTokens: number | undefined,
-  ) {
-    super(message);
-    this.name = "CompactionOverLimitError";
-  }
-}
-
+export { CompactionOverLimitError, buildCompactionReplayMessages, comparableMessage, missingHistoryTail } from "./summary-request.js";
 export function isCompactionOverLimitError(
   error: unknown,
 ): error is CompactionOverLimitError {
@@ -238,6 +216,7 @@ export interface CompactionSummaryExecution {
   readonly requestSettings?: Omit<SuccessfulRequestSnapshot, "messages"> | undefined;
   readonly history?: readonly ChatMessage[] | undefined;
   readonly contextLimitTokens?: number | undefined;
+  readonly measureRequestTokens?: ((estimatedTokens: number) => number | undefined) | undefined;
   readonly tools?: CompletionRequest["tools"] | undefined;
   readonly allowModelFallback?: boolean | undefined;
   readonly stream: boolean;
@@ -296,379 +275,151 @@ function assessSummaryDraft(completion: SummaryCompletion, maxTokens: number): {
   return { visible, issue: compactionSummaryIssue(visible) };
 }
 
+type RunSummaryAttempt = (request: CompletionRequest, replace?: boolean) => Promise<CompletionResult>;
+
+async function initialSummaryAttempt(execution: CompactionSummaryExecution, runAttempt: RunSummaryAttempt) {
+  const budget = sizeSummaryRequest(execution, buildSummaryRequest(execution));
+  try {
+    return { budget, completion: await runAttempt(budget.request) };
+  } catch (error) {
+    if (streamAlreadyEmitted(error) || isAbortError(error, execution.signal)) throw error;
+    if (execution.qualityRetry !== false && isEmptyCompletionError(error)) {
+      return { budget, completion: { text: "", finishReason: "stop" } };
+    }
+    if (!budget.expanded) throw error;
+    const request = outputTokenAdaptedRequest(budget.request, error, COMPACTION_INPUT_SAFETY_TOKENS);
+    if (!request) throw error;
+    return {
+      budget: { request, ceiling: request.maxTokens, expanded: false },
+      completion: await runAttempt(request),
+    };
+  }
+}
+
 async function executeSummaryAttempts(
   execution: CompactionSummaryExecution,
-  request: CompletionRequest,
-  runAttempt: (request: CompletionRequest, replace?: boolean) => Promise<CompletionResult>,
-  retryRequestFor: (reason: CompactionRetryReason) => CompletionRequest | undefined,
+  runAttempt: RunSummaryAttempt,
 ): Promise<string> {
-  const completion = await runAttempt(request).catch((error: unknown): SummaryCompletion => {
-    if (execution.qualityRetry === false || !isEmptyCompletionError(error)) throw error;
-    return { text: "", finishReason: "stop" };
-  });
-  const first = assessSummaryDraft(completion, request.maxTokens ?? execution.maxTokens);
+  const { budget, completion } = await initialSummaryAttempt(execution, runAttempt);
+  const first = assessSummaryDraft(completion, budget.request.maxTokens);
   if (!first.issue) return first.visible;
 
   const { reason, description } = first.issue;
   const canRetry = reason === "truncated" ? execution.retryOnTruncation : execution.qualityRetry;
   if (canRetry === false) throw compactionSummaryError(description);
 
-  const retryRequest = retryRequestFor(reason);
+  const retryRequest = summaryRetryRequest(execution, budget, reason);
   if (!retryRequest) return salvageTruncatedSummary(first.visible, description);
   const result = await runAttempt(retryRequest, true);
-  const retry = assessSummaryDraft(result, retryRequest.maxTokens ?? execution.maxTokens);
+  const retry = assessSummaryDraft(result, retryRequest.maxTokens);
   if (!retry.issue) return retry.visible;
-  if (retry.issue.reason === "truncated") {
+  if (retry.issue.reason === "truncated" && execution.retryOnTruncation !== false) {
     const failure = reason === "truncated" ? `${OUTPUT_LIMIT_DESCRIPTION} twice` : OUTPUT_LIMIT_DESCRIPTION;
     return salvageTruncatedSummary(retry.visible, failure);
   }
   throw compactionSummaryError(retry.issue.description);
 }
 
-export function comparableMessage(message: ChatMessage): string {
-  const {
-    images: _images,
-    reasoningBlock: _reasoningBlock,
-    reasoningArtifacts: _reasoningArtifacts,
-    responsesReplay: _responsesReplay,
-    compaction: _compaction,
-    ...rest
-  } = message;
-  return JSON.stringify(rest);
-}
-
-export function missingHistoryTail(
-  requestMessages: readonly ChatMessage[],
-  history: readonly ChatMessage[],
-  textOnly = true,
-): ChatMessage[] {
-  let requestIndex = 0;
-  let matchedHistory = 0;
-  while (matchedHistory < history.length) {
-    const expected = comparableMessage(history[matchedHistory]!);
-    let found = -1;
-    for (let index = requestIndex; index < requestMessages.length; index += 1) {
-      if (comparableMessage(requestMessages[index]!) === expected) {
-        found = index;
-        break;
-      }
-    }
-    if (found < 0) break;
-    requestIndex = found + 1;
-    matchedHistory += 1;
-  }
-  return history
-    .slice(matchedHistory)
-    .map(textOnly ? cloneTextOnlyMessage : clonePlain);
-}
-
-export function buildCompactionReplayMessages(
-  baseRequest: SuccessfulRequestSnapshot,
-  history: readonly ChatMessage[],
-  userPrompt: string,
-): ChatMessage[] {
-  return [
-    ...baseRequest.messages.map(clonePlain),
-    ...missingHistoryTail(baseRequest.messages, history, false),
-    { role: "user" as const, content: userPrompt },
-  ];
-}
-
-export async function executeCompactionSummary(
+async function runProviderAttempt(
   execution: CompactionSummaryExecution,
-): Promise<string> {
-  const attemptMessages = (
-    userPrompt: string,
-    systemContent: string,
-  ): ChatMessage[] => {
-    if (execution.baseRequest) {
-      return buildCompactionReplayMessages(
-        execution.baseRequest,
-        execution.history ?? [],
-        userPrompt,
-      );
-    }
-    return execution.sourceMessages
-      ? [
-          ...execution.sourceMessages.map((message) =>
-            execution.requestSettings ? structuredClone(message) : cloneTextOnlyMessage(message),
-          ),
-          { role: "user" as const, content: userPrompt },
-        ]
-      : [
-          { role: "system" as const, content: systemContent },
-          { role: "user" as const, content: userPrompt },
-        ];
+  request: CompletionRequest,
+  replace: boolean,
+): Promise<CompletionResult> {
+  const routerOptions = {
+    maxRetries: 0,
+    singleDispatch: true,
+    ...(execution.operation ? { operation: execution.operation } : {}),
   };
-
-  const baseRequest = execution.baseRequest;
-  const settings = baseRequest ?? execution.requestSettings;
-  if (
-    baseRequest &&
-    (projectToolHistory(baseRequest.messages).changed ||
-      baseRequest.messages.some((message) =>
-        message.content.includes("[context-note]"),
-      ))
-  ) {
-    throw new Error(
-      "compaction failed: captured request contains legacy or oversized completed tool history",
-    );
-  }
-  const request: CompletionRequest = {
-    provider: settings?.provider ?? execution.provider,
-    model: settings?.model ?? execution.model,
-    purpose: "compaction",
-    messages: attemptMessages(execution.prompt, execution.systemContent),
-    maxTokens: execution.maxTokens,
-    ...(settings
-      ? {
-          ...(settings.temperature !== undefined
-            ? { temperature: settings.temperature }
-            : {}),
-          ...(settings.thinking
-            ? { thinking: structuredClone(settings.thinking) }
-            : {}),
-          ...(settings.forceReasoningReplay !== undefined
-            ? { forceReasoningReplay: settings.forceReasoningReplay }
-            : {}),
-          ...(settings.tools
-            ? { tools: settings.tools.map((tool) => structuredClone(tool)) }
-            : {}),
-          ...(settings.toolChoice !== undefined
-            ? { toolChoice: structuredClone(settings.toolChoice) }
-            : {}),
-          ...(settings.parallelToolCalls !== undefined
-            ? { parallelToolCalls: settings.parallelToolCalls }
-            : {}),
-        }
-      : {
-          temperature: 0.1,
-          thinking: COMPACTION_THINKING,
-          ...(execution.allowModelFallback ? { allowModelFallback: true } : {}),
-          ...(execution.tools?.length
-            ? {
-                tools: execution.tools.map((tool) => structuredClone(tool)),
-                toolChoice: "none" as const,
-              }
-            : {}),
-        }),
-    ...(execution.signal ? { signal: execution.signal } : {}),
-  };
-  const preserveCodexEffort = request.provider === "codex" && request.thinking?.enabled === true;
-
-  const attemptAccounting = (
-    attemptRequest: CompletionRequest,
-  ): RequestAccounting | undefined => {
-    const provider = attemptRequest.provider ?? execution.provider;
-    const model = attemptRequest.model ?? execution.model;
-    if (!provider || !model) return undefined;
-    return accountAssembledRequest({
-      provider,
-      model,
-      messages: attemptRequest.messages,
-      stream: execution.stream,
-      ...(attemptRequest.tools?.length ? { tools: attemptRequest.tools } : {}),
-      ...(attemptRequest.toolChoice !== undefined
-        ? { toolChoice: attemptRequest.toolChoice }
-        : {}),
-      ...(attemptRequest.parallelToolCalls !== undefined
-        ? { parallelToolCalls: attemptRequest.parallelToolCalls }
-        : {}),
-      ...(attemptRequest.thinking ? { reasoning: attemptRequest.thinking } : {}),
-      ...(execution.contextLimitTokens !== undefined
-        ? { contextLimitTokens: execution.contextLimitTokens }
-        : {}),
-      reservedOutputTokens: attemptRequest.maxTokens ?? execution.maxTokens,
-      safetyMarginTokens: COMPACTION_INPUT_SAFETY_TOKENS,
-    }).accounting;
-  };
-
-  const outputHeadroomTokens = (
-    attemptRequest: CompletionRequest,
-    wanted: number,
-  ): number => {
-    if (wanted <= 0) return 0;
-    const current = attemptRequest.maxTokens ?? execution.maxTokens;
-    const ceiling = modelMaxOutputTokens(
-      attemptRequest.provider ?? execution.provider,
-      attemptRequest.model ?? execution.model,
-    );
-    const byCeiling = ceiling === undefined ? wanted : ceiling - current;
-    const byContext = attemptAccounting(attemptRequest)?.headroomTokens ?? wanted;
-    return Math.max(0, Math.min(wanted, byCeiling, byContext));
-  };
-
-  const grownRequest = (
-    attemptRequest: CompletionRequest,
-    wanted: number,
-  ): CompletionRequest | undefined => {
-    const extra = outputHeadroomTokens(attemptRequest, wanted);
-    if (extra <= 0) return undefined;
-    return {
-      ...attemptRequest,
-      maxTokens: (attemptRequest.maxTokens ?? execution.maxTokens) + extra,
-    };
-  };
-
-  const withReasoningHeadroom = (
-    attemptRequest: CompletionRequest,
-  ): CompletionRequest => {
-    if (attemptRequest.thinking?.enabled !== true) return attemptRequest;
-    return (
-      grownRequest(
-        attemptRequest,
-        effortReasoningBudgetTokens(attemptRequest.thinking.effort),
-      ) ?? attemptRequest
-    );
-  };
-
-  const truncationRetryRequest = (
-    attemptRequest: CompletionRequest,
-  ): CompletionRequest | undefined => {
-    const grown = grownRequest(attemptRequest, execution.maxTokens);
-    if (grown) return grown;
-    if (preserveCodexEffort) return undefined;
-    if (attemptRequest.thinking?.enabled !== true) return undefined;
-    return { ...attemptRequest, thinking: COMPACTION_THINKING };
-  };
-
-  const assertRequestFits = (attemptRequest: CompletionRequest): void => {
-    const accounting = attemptAccounting(attemptRequest);
-    if (!accounting?.overLimit) return;
-    throw new CompactionOverLimitError(
-      `compaction failed: summary request exceeds the context limit: needs about ${accounting.requestTokens.toLocaleString()} input tokens but only ${accounting.limit.effectiveSafeTokens?.toLocaleString()} fit after reserving summary output — original context retained`,
-      accounting.requestTokens,
-      accounting.limit.effectiveSafeTokens,
-    );
-  };
-
-  const runProviderAttempt = async (
-    attemptRequest: CompletionRequest,
-    replace = false,
-  ) => {
-    assertRequestFits(attemptRequest);
-    const routerOptions = {
-      maxRetries: 0,
-      singleDispatch: true,
-      ...(execution.operation ? { operation: execution.operation } : {}),
-    };
-    if (!execution.stream) {
-      const result = await completeWithProvider(attemptRequest, routerOptions);
-      execution.onUsage?.(result);
-      return result;
-    }
-    if (replace) execution.onToken?.("", true);
-    const parser = createThinkingStreamParser(
-      (text) => execution.onToken?.(text),
-      undefined,
-      { remember: false },
-    );
-    const result = await streamWithProvider(
-      attemptRequest,
-      (token) => parser.push(token),
-      { onStatus: () => undefined, ...routerOptions },
-    );
-    parser.finish();
+  if (!execution.stream) {
+    const result = await completeWithProvider(request, routerOptions);
     execution.onUsage?.(result);
     return result;
-  };
+  }
+  if (replace) execution.onToken?.("", true);
+  const parser = createThinkingStreamParser(
+    (text) => execution.onToken?.(text),
+    undefined,
+    { remember: false },
+  );
+  const result = await streamWithProvider(
+    request,
+    (token) => parser.push(token),
+    { onStatus: () => undefined, ...routerOptions },
+  );
+  parser.finish();
+  execution.onUsage?.(result);
+  return result;
+}
 
-  const sleepBeforeRetry = async (): Promise<void> => {
-    const delayMs = execution.retryDelayMs ?? COMPACTION_ERROR_RETRY_DELAY_MS;
-    if (delayMs <= 0) return;
-    if (execution.signal?.aborted) {
-      throw execution.signal.reason ?? new Error("Aborted");
-    }
-    await new Promise<void>((resolve, reject) => {
-      const signal = execution.signal;
-      const timer = setTimeout(() => {
-        cleanup();
-        resolve();
-      }, delayMs);
-      const onAbort = (): void => {
-        clearTimeout(timer);
-        cleanup();
-        reject(signal?.reason ?? new Error("Aborted"));
-      };
-      const cleanup = (): void => {
-        signal?.removeEventListener("abort", onAbort);
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-    });
-  };
-
-  const runTransientAttempt = async (
-    attemptRequest: CompletionRequest,
-    replace = false,
-  ) => {
-    try {
-      return await runProviderAttempt(attemptRequest, replace);
-    } catch (error) {
-      if (
-        !execution.retryOnServerError ||
-        !isCompactionRetryableError(error, execution.signal)
-      ) {
-        throw error;
-      }
-      await sleepBeforeRetry();
-      return await runProviderAttempt(attemptRequest, replace);
-    }
-  };
-
-  let reasoningReplayRejected = false;
-  const runAttempt = async (
-    attemptRequest: CompletionRequest,
-    replace = false,
-  ) => {
-    if (reasoningReplayRejected) attemptRequest = withoutReasoningReplay(attemptRequest);
-    try {
-      return await runTransientAttempt(attemptRequest, replace);
-    } catch (error) {
-      const hasReplay = attemptRequest.messages.some((message) =>
-        message.responsesReplay || message.reasoningArtifacts?.length || message.reasoningBlock,
-      );
-      if (
-        !reasoningReplayRejected && hasReplay &&
-        !streamAlreadyEmitted(error) && !isAbortError(error, execution.signal) &&
-        isInvalidReasoningContentError(error)
-      ) {
-        reasoningReplayRejected = true;
-        return await runTransientAttempt(withoutReasoningReplay(attemptRequest), replace);
-      }
-      if (execution.retryOnRequestShapeRejection === false || preserveCodexEffort) throw error;
-      if (!isRequestShapeRejection(error, execution.signal)) throw error;
-      const compatibility = compactionCompatibilityRequest(attemptRequest);
-      if (!compatibility) {
-        throw requestRejectionError({ error, retried: false });
-      }
-      try {
-        return await runTransientAttempt(compatibility.request);
-      } catch (retryError) {
-        if (!isRequestShapeRejection(retryError, execution.signal)) {
-          throw retryError;
-        }
-        throw requestRejectionError({
-          error: retryError,
-          retried: true,
-          removed: compatibility.removed,
-        });
-      }
-    }
-  };
-
-  const sizedRequest = withReasoningHeadroom(request);
-  return executeSummaryAttempts(execution, sizedRequest, runAttempt, (reason) => {
-    if (reason === "truncated") return truncationRetryRequest(sizedRequest);
-    const lowerReasoning = !preserveCodexEffort && reason === "reasoning-only" &&
-      sizedRequest.thinking?.enabled === true;
-    return {
-      ...sizedRequest,
-      messages: attemptMessages(
-        buildCompactionRetryPrompt(execution.prompt, reason),
-        `${execution.systemContent}${RETRY_SYSTEM_SUFFIX}`,
-      ),
-      temperature: 0,
-      ...(lowerReasoning ? { thinking: COMPACTION_THINKING } : {}),
+async function sleepBeforeRetry(execution: CompactionSummaryExecution): Promise<void> {
+  const delayMs = execution.retryDelayMs ?? COMPACTION_ERROR_RETRY_DELAY_MS;
+  if (delayMs <= 0) return;
+  const { signal } = execution;
+  if (signal?.aborted) throw signal.reason ?? new Error("Aborted");
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, delayMs);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error("Aborted"));
     };
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+async function runTransientAttempt(
+  execution: CompactionSummaryExecution,
+  request: CompletionRequest,
+  replace = false,
+): Promise<CompletionResult> {
+  try {
+    return await runProviderAttempt(execution, request, replace);
+  } catch (error) {
+    if (!execution.retryOnServerError || !isCompactionRetryableError(error, execution.signal)) throw error;
+    await sleepBeforeRetry(execution);
+    return runProviderAttempt(execution, request, replace);
+  }
+}
+
+async function retryCompatibility(
+  execution: CompactionSummaryExecution,
+  request: CompletionRequest,
+  error: unknown,
+): Promise<CompletionResult> {
+  if (execution.retryOnRequestShapeRejection === false || preserveCodexEffort(request)) throw error;
+  if (!isRequestShapeRejection(error, execution.signal)) throw error;
+  const compatibility = compactionCompatibilityRequest(request);
+  if (!compatibility) throw requestRejectionError({ error, retried: false });
+  try {
+    return await runTransientAttempt(execution, compatibility.request);
+  } catch (retryError) {
+    if (!isRequestShapeRejection(retryError, execution.signal)) throw retryError;
+    throw requestRejectionError({ error: retryError, retried: true, removed: compatibility.removed });
+  }
+}
+
+function rejectedReplay(request: CompletionRequest, error: unknown): boolean {
+  if (streamAlreadyEmitted(error) || isAbortError(error, request.signal)) return false;
+  return isInvalidReasoningContentError(error) && request.messages.some(message =>
+    message.responsesReplay || message.reasoningArtifacts?.length || message.reasoningBlock,
+  );
+}
+
+export async function executeCompactionSummary(execution: CompactionSummaryExecution): Promise<string> {
+  let reasoningReplayRejected = false;
+  const runAttempt = async (request: CompletionRequest, replace = false) => {
+    if (reasoningReplayRejected) request = withoutReasoningReplay(request);
+    try {
+      return await runTransientAttempt(execution, request, replace);
+    } catch (error) {
+      if (reasoningReplayRejected || !rejectedReplay(request, error)) {
+        return retryCompatibility(execution, request, error);
+      }
+      reasoningReplayRejected = true;
+      return runTransientAttempt(execution, withoutReasoningReplay(request), replace);
+    }
+  };
+  return executeSummaryAttempts(execution, runAttempt);
 }

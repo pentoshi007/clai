@@ -35,7 +35,10 @@ function errorText(error: unknown): string | undefined {
   return `${message}\n${body}`.toLowerCase().replace(/(\d),(?=\d{3}\b)/g, "$1");
 }
 
-export function outputTokenRejection(error: unknown): OutputTokenRejection | undefined {
+export function outputTokenRejection(
+  error: unknown,
+  contextMargin = CONTEXT_FIT_MARGIN_TOKENS,
+): OutputTokenRejection | undefined {
   const text = errorText(error);
   if (!text || !/max_(?:completion_|output_)?tokens|maxoutputtokens|output tokens|completion tokens/.test(text)) {
     return undefined;
@@ -48,7 +51,7 @@ export function outputTokenRejection(error: unknown): OutputTokenRejection | und
     const match = pattern.exec(text);
     if (match) {
       return {
-        maxTokens: Number(match[1]) - Number(match[2]) - CONTEXT_FIT_MARGIN_TOKENS,
+        maxTokens: Number(match[1]) - Number(match[2]) - contextMargin,
         modelCap: false,
       };
     }
@@ -56,12 +59,13 @@ export function outputTokenRejection(error: unknown): OutputTokenRejection | und
   return undefined;
 }
 
-function outputTokenAdaptedRequest(
+export function outputTokenAdaptedRequest(
   request: CompletionRequest,
   error: unknown,
-): CompletionRequest | undefined {
+  contextMargin?: number,
+): (CompletionRequest & { maxTokens: number }) | undefined {
   if (request.maxTokens === undefined) return undefined;
-  const rejection = outputTokenRejection(error);
+  const rejection = outputTokenRejection(error, contextMargin);
   if (!rejection || !Number.isFinite(rejection.maxTokens)) return undefined;
   if (rejection.maxTokens < MIN_RETRY_OUTPUT_TOKENS || rejection.maxTokens >= request.maxTokens) {
     return undefined;

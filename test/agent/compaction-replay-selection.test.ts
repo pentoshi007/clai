@@ -66,3 +66,12 @@ describe("compaction replay selection", () => {
     expect(select(snapshot, undefined)).toBe(snapshot);
   });
 });
+
+it.each(["Session memory from compacted earlier turns:\n\nPrevious work.", "PROJECT INSTRUCTIONS\nUse consistent names."])(
+  "matches persisted history after the normal request's leading system prompt: %s", content => {
+    const history = [{ role: "system" as const, content }, ...snapshot.messages.slice(1)];
+    const captured = { ...snapshot, messages: [snapshot.messages[0]!, ...history] };
+    expect(select(captured, 1_000_000, history)).toBe(captured);
+    expect(select(snapshot, 1_000_000, history)).toBeUndefined();
+  },
+);

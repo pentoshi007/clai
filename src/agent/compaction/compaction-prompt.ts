@@ -121,6 +121,8 @@ const FORMAT = [
   `Do not write a "${RECENT_PROMPTS_HEADING.replace(/^## /, "")}" section; the application appends the verbatim prompts.`,
 ];
 
+const SUPERMAN_RECOVERY = "If clai-superman-skill was loaded or its SKILL.md was read earlier in this session (including before prior compactions), explicitly tell the next agent to reload clai-superman-skill with skill.load, read it in full again and re-read the applicable references with fs.read before resuming that work. A catalog entry or mention alone is not a load.";
+
 const QUALITY = [
   "",
   "QUALITY",
@@ -130,9 +132,10 @@ const QUALITY = [
   "- State each fact once, in the section where the next agent will look for it.",
   "- Delegated workers are subagents: record each one's id and attempt, task, status, whether its result was read, and the conclusions of results already read; retained reports stay recoverable by id and attempt. Keep background jobs and Responder tasks separate from subagents. The RESPONDER RESULT LEDGER is authoritative: never describe a consumed=true result as unread, and keep unread results pending.",
   "- Approval and mode gates: plan-mode gather-only or wait-for-approval limits end only when the user accepts the plan; research-only or no-implementation limits the user set for the current topic stay in force. Compaction never grants approval, and an answered question never authorizes new work.",
-  "- Record names and exact paths of still-relevant skills and references, not copies of their instructions. A prior load is historical, not proof that its full body survives compaction; never tell the next agent not to reload content that was lost. The application appends authoritative skill-recovery guidance.",
+  "- Record names and paths of relevant skills and references, not their bodies. Prior loads do not survive as instructions. The application appends authoritative skill-recovery guidance.",
+  `- ${SUPERMAN_RECOVERY}`,
   "- Refer to credentials and secrets by purpose only; their values are carried separately.",
-  "- Length: as long as needed to lose nothing that matters and no longer, usually 1,500 to 4,000 tokens and up to about 6,000 for long sessions with several tasks. Plain Markdown with bullets, no code fences around the whole memory. Finish each heading and bullet you start; concise bullet fragments are fine.",
+  "- Length: use the shortest complete memory, usually 1,500 to 4,000 tokens or less. For dense, long sessions use more only for distinct consequential details. The output budget is a ceiling, not a target. Keep room for every required section. Use plain Markdown, no enclosing code fence. Finish each heading and bullet you start.",
 ];
 
 function sourceLines(source: CompactionSource): string[] {
@@ -192,6 +195,7 @@ export function buildCompactionChunkPrompt(input: {
     "### Work done — each change as path:line or symbol (before → after), commands with short results, commits and pushes, failed or reverted attempts.",
     "### State at the end of the region — what was in progress, pending next steps, open problems.",
     "",
+    SUPERMAN_RECOVERY,
     "Use exact identifiers. Never copy transcript lines, tool-call syntax or long output, and never write secret values.",
     "",
     "SOURCE (region):",

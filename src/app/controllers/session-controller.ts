@@ -1047,6 +1047,27 @@ export class SessionController implements Disposable {
     this.notifyState();
   }
 
+  private compactionSource() {
+    const provider = this.provider ?? getConfig().defaultProvider;
+    const model = this.model ?? getProviderModel(provider);
+    const contextLimitTokens = customContextLimit(provider, model);
+    const thinking = { ...this.thinkingValue };
+    return {
+      provider,
+      model,
+      history: [...this.history],
+      contextLimitTokens,
+      requestTokensBefore: this.requestScopedContextTokens(),
+      requestTokensBeforeMeasurement: this.requestScopedContextMeasurement(),
+      successfulRequest: this.lastMainRequestSnapshot,
+      requestSettings: { provider, model, thinking },
+      requestPrefix: this.deps.agent.requestPrefix?.(
+        { provider, model, mode: this.mode, contextLimitTokens, thinking },
+        this.policy,
+      ),
+    };
+  }
+
   async compact(
     sessionTranscript?: string,
     keepRecent = 2,
@@ -1059,14 +1080,7 @@ export class SessionController implements Disposable {
     if (this.turn.running) throw new Error("a turn is already running");
     if (this.compactingFlag) throw new Error("compaction already in progress");
 
-    const cfg = getConfig();
-    const provider = this.provider ?? cfg.defaultProvider;
-    const model = this.model ?? getProviderModel(provider);
-    const contextLimitTokens = customContextLimit(provider, model);
-    const history = [...this.history];
-    const persist = options.persist !== false;
-    const requestTokensBefore = this.requestScopedContextTokens();
-    const requestTokensBeforeMeasurement = this.requestScopedContextMeasurement();
+    const source = this.compactionSource();
     const generation = this.lifecycleGeneration;
     const compactionId = String(this.sequencer.ids.message());
     const abortController = new AbortController();
@@ -1075,40 +1089,17 @@ export class SessionController implements Disposable {
     if (signal?.aborted) abortController.abort();
     else signal?.addEventListener("abort", () => abortController.abort(), { once: true });
     this.notifyState();
-
-    const requestSettings: Omit<SuccessfulRequestSnapshot, "messages"> | undefined = provider === "codex"
-      ? { provider, model, thinking: { ...this.thinkingValue } }
-      : undefined;
-    const resumedRequest: SuccessfulRequestSnapshot | undefined =
-      this.lastMainRequestSnapshot ??
-      (requestTokensBefore !== undefined
-        ? { provider, model, messages: history, ...requestSettings }
-        : undefined);
-
     try {
-      const durableEnvelope = await this.compactionEnvelope(history);
+      const durableEnvelope = await this.compactionEnvelope(source.history);
       return await withSessionAffinity(this.sessionIdValue, () =>
         runSessionCompaction({
-          history,
+          ...source,
           sessionTranscript,
           keepRecent,
           signal: abortController.signal,
           purpose: options.purpose,
-          ...(durableEnvelope ? { durableEnvelope } : {}),
-          provider,
-          model,
-          ...(resumedRequest ? { successfulRequest: resumedRequest } : {}),
-          ...(requestSettings ? { requestSettings } : {}),
-          requestPrefix: this.deps.agent.requestPrefix?.(
-            { provider, model, mode: this.mode, contextLimitTokens, thinking: this.thinkingValue },
-            this.policy,
-          ),
-          contextLimitTokens,
-          ...(requestTokensBefore !== undefined ? { requestTokensBefore } : {}),
-          ...(requestTokensBeforeMeasurement
-            ? { requestTokensBeforeMeasurement }
-            : {}),
-          persist,
+          durableEnvelope,
+          persist: options.persist !== false,
           compactionId,
           sequencer: this.sequencer,
           emit: this.deps.emit,
@@ -1118,11 +1109,7 @@ export class SessionController implements Disposable {
             if (result.summarized) {
               this.contentVersion += 1;
               this.lastMainRequestSnapshot = undefined;
-              this.noteContextCompacted(
-                reported.afterTokens,
-                reported.scope,
-                compactionId,
-              );
+              this.noteContextCompacted(reported.afterTokens, reported.scope, compactionId);
             }
             this.notifyState();
           },

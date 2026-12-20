@@ -191,3 +191,18 @@ it("requires an intact receipt for each file, not a collapsed batch, pointer or 
   const full = result({ id: "full", name: "fs.read", args: { path, after: [], offset: 1, limit: 200 } }, "1: All lines\n# hasMore=false");
   expect(compactedSkills([...history, ...full])).toEqual([{ ...skill, resources: ["page.md"] }]);
 });
+
+it("keeps Superman recovery even after newer guides fill the bounded index", () => {
+  const guides = Array.from({ length: 15 }, (_, index) => ({
+    name: `guide-${index}`, file: join(tmpdir(), `guide-${index}`, "SKILL.md"), resources: [],
+  }));
+  const skills = compactedSkills([
+    ...load({ name, file, resources: [] }),
+    ...guides.flatMap(guide => load(guide)),
+  ]);
+  expect(skills).toHaveLength(12);
+  expect(skills[0]).toMatchObject({ name, file });
+  expect(skills.at(-1)).toEqual(guides.at(-1));
+  expect(renderSkillRecovery(skills)).toContain(`reload ${name} with skill.load, read it in full again`);
+  expect(renderSkillRecovery(guides)).not.toContain(`reload ${name}`);
+});

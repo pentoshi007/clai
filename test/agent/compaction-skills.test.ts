@@ -38,7 +38,11 @@ it.each([true, false])("recovers loaded skills and references across repeated co
   let messages = history(native);
   for (let round = 0; round < 3; round += 1) {
     const before = structuredClone(messages);
-    const summarize = vi.fn(async () => summary);
+    const summarize = vi.fn(async (prompt: string) => {
+      expect(prompt).toContain(`If ${name} was loaded or its SKILL.md was read earlier in this session`);
+      expect(prompt).toContain(`reload ${name} with skill.load, read it in full again`);
+      return summary;
+    });
     const result = await compactMessagesWithSummary(messages, summarize, { budgetTokens: 0 });
     const memory = result.messages.find(isCompactionMemoryMessage)!;
     expect(result.summarized).toBe(true);
@@ -47,8 +51,8 @@ it.each([true, false])("recovers loaded skills and references across repeated co
     expect(memory.content).toContain(name);
     expect(memory.content).toContain(file);
     expect(memory.content).toContain("references/web-api.md");
-    expect(memory.content).toContain("skill.load");
-    expect(memory.content).toContain("fs.read");
+    expect(memory.content).toContain(`reload ${name} with skill.load, read it in full again`);
+    expect(memory.content).toContain("re-read the applicable references with fs.read");
     expect(memory.content.match(/## Skill recovery after compaction/g)).toHaveLength(1);
     expect(memory.content).not.toContain("Full core instructions");
     expect(memory.content).not.toContain("Full domain reference");

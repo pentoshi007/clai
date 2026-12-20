@@ -5,6 +5,7 @@ import { isProviderFailureStatus } from "../../../llm/key-rotation.js";
 import { stripToolCallSurfaces } from "../../rendering/strip-tool-surfaces.js";
 import { formatGoalUpdate } from "../../rendering/goal-format.js";
 import { appendItem, moveItemBefore, removeItem, updateItem } from "../transcript-struct.js";
+import { compactionFailureDetail } from "../transcript-types.js";
 import type { AssistantItem, CompactedItem, NoticeItem, NoticeLevel, ThinkingItem, TranscriptState, TurnSummaryItem } from "../transcript-types.js";
 import { appendDelta, clearStripStream, closePendingThinking, finalizeMessage } from "./message-lifecycle.js";
 import { settlePendingTools, toolEventHandlers } from "./tool-lifecycle.js";
@@ -204,7 +205,7 @@ function applyCompactionFailed(state: TranscriptState, event: EventFor<"compacti
       measurement: event.payload.measurement,
     }),
     sequence: event.sequence, turnId: event.turnId, summary: "", afterTokens: retainedTokens,
-    streaming: false, error: event.payload.message,
+    streaming: false, error: compactionFailureDetail(event.payload.message),
     startedAt: existing?.kind === "compacted" ? existing.startedAt ?? existing.timestamp : event.timestamp,
     endedAt: event.timestamp,
   };

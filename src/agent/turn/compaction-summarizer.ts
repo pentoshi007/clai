@@ -27,6 +27,7 @@ export interface CompactionSummarizerPorts {
   readonly history: ChatMessage[];
   readonly state: CompactionExecutionState;
   readonly currentContextLimitTokens: () => number | undefined;
+  readonly measureRequestTokens?: ((estimatedTokens: number) => number | undefined) | undefined;
   readonly toolsForSourceMessages: () => ToolDefinition[] | undefined;
   readonly requestSettings?: (() => Omit<SuccessfulRequestSnapshot, "messages">) | undefined;
   readonly writeDelta: (id: string, text: string, replace?: boolean) => void;
@@ -34,51 +35,42 @@ export interface CompactionSummarizerPorts {
   readonly execute?: typeof executeCompactionSummary | undefined;
 }
 
+function summarySource(ports: CompactionSummarizerPorts, sourceMessages: readonly ChatMessage[] | undefined) {
+  const replay = ports.state.replaySnapshot;
+  if (replay) return { baseRequest: replay, history: ports.history };
+  const requestSettings = ports.requestSettings?.();
+  if (requestSettings) return { sourceMessages, requestSettings };
+  return { sourceMessages, tools: sourceMessages ? ports.toolsForSourceMessages() : undefined };
+}
+
 const summarize = async (
   ports: CompactionSummarizerPorts,
   summaryPrompt: string,
   stage?: CompactionSummaryStage,
 ): Promise<string> => {
-    const streamFinalSummary = stage?.phase !== "map";
-    const compactionId = streamFinalSummary ? ports.state.activeId : undefined;
-    const maxTokens =
-      stage?.phase === "map"
-        ? COMPACTION_MAP_MAX_COMPLETION_TOKENS
-        : COMPACTION_MAX_COMPLETION_TOKENS;
-    const sourceMessages = stage?.sourceMessages;
-    const compactionTools = sourceMessages ? ports.toolsForSourceMessages() : undefined;
-    const replay = ports.state.replaySnapshot;
-    const contextLimitTokens = ports.currentContextLimitTokens();
-    const execute = ports.execute ?? executeCompactionSummary;
-    const requestSettings = ports.requestSettings?.();
-    return execute({
-      provider: ports.provider,
-      model: ports.model,
-      systemContent: COMPACTION_SYSTEM_PROMPT,
-      prompt: summaryPrompt,
-      maxTokens,
-      signal: ports.signal,
-      ...(requestSettings ? { requestSettings } : {}),
-      ...(replay
-        ? {
-            baseRequest: replay,
-            history: ports.history,
-          }
-        : {
-            ...(sourceMessages ? { sourceMessages } : {}),
-            ...(compactionTools?.length ? { tools: compactionTools } : {}),
-          }),
-      ...(contextLimitTokens !== undefined ? { contextLimitTokens } : {}),
-      ...(ports.state.activeLedger ? { operation: ports.state.activeLedger } : {}),
-      qualityRetry: true,
-      retryOnServerError: false,
-      retryOnTruncation: false,
-      retryOnRequestShapeRejection: false,
-      stream: true,
-      onToken: compactionId
-        ? (text, replace) => ports.writeDelta(compactionId, text, replace)
-        : undefined,
-      ...(ports.onUsage ? { onUsage: ports.onUsage } : {}),
+  const map = stage?.phase === "map";
+  const compactionId = map ? undefined : ports.state.activeId;
+  const execute = ports.execute ?? executeCompactionSummary;
+  return execute({
+    provider: ports.provider,
+    model: ports.model,
+    systemContent: COMPACTION_SYSTEM_PROMPT,
+    prompt: summaryPrompt,
+    maxTokens: map ? COMPACTION_MAP_MAX_COMPLETION_TOKENS : COMPACTION_MAX_COMPLETION_TOKENS,
+    signal: ports.signal,
+    ...summarySource(ports, stage?.sourceMessages),
+    contextLimitTokens: ports.currentContextLimitTokens(),
+    measureRequestTokens: ports.measureRequestTokens,
+    operation: ports.state.activeLedger,
+    qualityRetry: true,
+    retryOnServerError: false,
+    retryOnTruncation: false,
+    retryOnRequestShapeRejection: false,
+    stream: true,
+    onToken: compactionId
+      ? (text, replace) => ports.writeDelta(compactionId, text, replace)
+      : undefined,
+    onUsage: ports.onUsage,
   });
 };
 

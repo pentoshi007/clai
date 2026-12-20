@@ -24,14 +24,16 @@ import {
   type CompactResult,
 } from "../../agent/context-manager.js";
 import { projectToolHistory } from "../../agent/tool-history.js";
+import { compactionFailureMessage } from "../../agent/turn/compaction-messages.js";
 import { buildContextBreakdown } from "../../agent/context-breakdown.js";
 import { isDurableInjectedBlock } from "../../agent/durable-blocks.js";
-import { accountAssembledRequest } from "../../agent/request-accounting.js";
+import { accountAssembledRequest, estimateMessageTokens } from "../../agent/request-accounting.js";
 import { calibratedRequestTokens } from "../../llm/token-estimate-calibration.js";
 import { effectiveContextWindowTokens } from "../../llm/context-windows.js";
 import { contextAttemptFromOperationUsage } from "../../llm/context-snapshot.js";
 import { claimDiscardedAttemptUsage } from "../../llm/operation-usage.js";
 import {
+  isOperationPolicyError,
   OperationLedger,
   singleAdmissionOperationPolicy,
 } from "../../llm/operation-ledger.js";
@@ -55,37 +57,23 @@ export async function summarizeForSessionCompact(
     requestSettings?: Omit<SuccessfulRequestSnapshot, "messages"> | undefined;
     history?: readonly ChatMessage[] | undefined;
     contextLimitTokens?: number | undefined;
+    measureRequestTokens?: ((estimatedTokens: number) => number | undefined) | undefined;
     operation?: OperationLedger | undefined;
     onToken?: ((token: string, replace?: boolean) => void) | undefined;
     onUsage?: ((completion: CompletionResult) => void) | undefined;
   },
 ): Promise<string> {
-  const maxTokens =
-    opts.stage === "map"
-      ? COMPACTION_MAP_MAX_COMPLETION_TOKENS
-      : COMPACTION_MAX_COMPLETION_TOKENS;
+  const { stage, purpose: _purpose, ...request } = opts;
   return executeCompactionSummary({
-    provider: opts.provider,
-    model: opts.model,
+    ...request,
     systemContent: COMPACTION_SYSTEM_PROMPT,
     prompt,
-    maxTokens,
-    signal: opts.signal,
-    ...(opts.sourceMessages ? { sourceMessages: opts.sourceMessages } : {}),
-    ...(opts.baseRequest ? { baseRequest: opts.baseRequest } : {}),
-    ...(opts.requestSettings ? { requestSettings: opts.requestSettings } : {}),
-    ...(opts.history ? { history: opts.history } : {}),
-    ...(opts.contextLimitTokens !== undefined
-      ? { contextLimitTokens: opts.contextLimitTokens }
-      : {}),
-    ...(opts.operation ? { operation: opts.operation } : {}),
+    maxTokens: stage === "map" ? COMPACTION_MAP_MAX_COMPLETION_TOKENS : COMPACTION_MAX_COMPLETION_TOKENS,
     stream: Boolean(opts.onToken),
     retryOnServerError: false,
     retryOnTruncation: false,
     retryOnRequestShapeRejection: false,
     qualityRetry: false,
-    onToken: opts.onToken,
-    onUsage: opts.onUsage,
   });
 }
 
@@ -125,248 +113,231 @@ export interface ReportedCompaction {
 
 export type SessionCompactResult = CompactResult & { readonly report?: ReportedCompaction };
 
-export async function runSessionCompaction(
-  options: RunSessionCompactionOptions,
-): Promise<SessionCompactResult> {
-  type CompactionEventType =
-    | "token-usage"
-    | "compaction-started"
-    | "compaction-delta"
-    | "compaction-completed"
-    | "compaction-failed";
-  const emit = <T extends CompactionEventType>(
-    type: T,
-    payload: AppEventPayloads[T],
-  ): void => {
-    options.emit(
-      options.sequencer.build(type, payload, undefined) as AnyAppEvent,
-    );
-  };
+type CompactionEventType =
+  | "token-usage"
+  | "compaction-started"
+  | "compaction-delta"
+  | "compaction-completed"
+  | "compaction-failed";
 
-  const history = projectToolHistory(options.history).messages;
-  const successfulRequest = options.successfulRequest;
-  const replayRequest = successfulRequest
-    ? projectToolHistory(successfulRequest.messages).changed
-      ? undefined
-      : successfulRequest
-    : undefined;
-  const contextLimitTokens = effectiveContextWindowTokens(
-    successfulRequest?.provider ?? options.provider,
-    successfulRequest?.model ?? options.model,
-    options.contextLimitTokens,
-  );
-  const instruction = buildDirectCompactionPrompt({
-    messages: history,
-    ...(options.durableEnvelope ? { durableState: options.durableEnvelope } : {}),
-    ...(options.purpose ? { purpose: options.purpose } : {}),
+function emit<T extends CompactionEventType>(
+  options: RunSessionCompactionOptions,
+  type: T,
+  payload: AppEventPayloads[T],
+): void {
+  options.emit(options.sequencer.build(type, payload, undefined) as AnyAppEvent);
+}
+
+function reportUsage(options: RunSessionCompactionOptions, completion: CompletionResult): void {
+  if (!options.isCurrent()) return;
+  for (const discarded of claimDiscardedAttemptUsage(completion.operationUsage)) {
+    emit(options, "token-usage", { ...discarded.usage, provider: discarded.provider, model: discarded.model, auxiliary: true });
+  }
+  if (!completion.usage) return;
+  const attempt = contextAttemptFromOperationUsage(completion.operationUsage);
+  emit(options, "token-usage", {
+    ...completion.usage,
+    provider: completion.provider,
+    model: completion.model,
+    ...(completion.api ? { api: completion.api } : {}),
+    ...(attempt.kind === "generation" ? { attempt } : {}),
+    auxiliary: true,
   });
-  const replayPlan = replayRequest
-    ? planCompactionReplay({
-        baseRequest: replayRequest,
-        history,
-        prompt: instruction,
-        maxTokens: COMPACTION_MAX_COMPLETION_TOKENS,
-        contextLimitTokens,
-        stream: true,
-      })
-    : undefined;
-  const measuredBeforeTokens =
-    typeof options.requestTokensBefore === "number" &&
-    Number.isFinite(options.requestTokensBefore) &&
-    options.requestTokensBefore > 0
-      ? Math.floor(options.requestTokensBefore)
-      : undefined;
-  const provider = options.provider ?? successfulRequest?.provider;
-  const sameProvider = successfulRequest?.provider === provider;
-  const model = options.model ?? (sameProvider ? successfulRequest?.model : undefined);
-  const routeRequest = sameProvider && successfulRequest?.model === model ? successfulRequest : undefined;
-  const sentSystem = routeRequest?.messages[0];
-  const stableSystem = sentSystem?.role === "system" &&
-    !isDurableInjectedBlock(sentSystem) && !isCompactionMemoryMessage(sentSystem);
-  const systemPrompt = options.requestPrefix?.systemPrompt ?? (stableSystem ? sentSystem.content : undefined);
-  const requestPrefix = options.requestPrefix ?? routeRequest;
-  const tools = requestPrefix?.tools;
-  const scope = provider && model && (systemPrompt !== undefined || tools?.length)
+}
+
+function stableSystem(request: SuccessfulRequestSnapshot | undefined): string | undefined {
+  const head = request?.messages[0];
+  if (head?.role !== "system" || isDurableInjectedBlock(head) || isCompactionMemoryMessage(head)) return undefined;
+  return head.content;
+}
+
+function missingSystem(messages: readonly ChatMessage[], systemPrompt: string | undefined): ChatMessage[] {
+  if (systemPrompt === undefined) return [];
+  const head = messages[0];
+  if (head?.role === "system" && head.content === systemPrompt) return [];
+  return [{ role: "system", content: systemPrompt }];
+}
+
+function continuationRoute(options: RunSessionCompactionOptions) {
+  const snapshot = options.successfulRequest;
+  const provider = options.provider ?? snapshot?.provider;
+  const matchingProvider = snapshot?.provider === provider ? snapshot : undefined;
+  const model = options.model ?? matchingProvider?.model;
+  const captured = matchingProvider?.model === model ? matchingProvider : undefined;
+  return { provider, model, captured };
+}
+
+function sessionProjection(options: RunSessionCompactionOptions) {
+  const { provider, model, captured } = continuationRoute(options);
+  const systemPrompt = options.requestPrefix?.systemPrompt ?? stableSystem(captured);
+  const { tools, thinking } = options.requestPrefix ?? captured ?? {};
+  const scope: ReportedCompaction["scope"] = provider && model && (systemPrompt !== undefined || tools?.length)
     ? "assembled-request"
     : "message-history";
-  const estimate = (retained: readonly ChatMessage[]): number => {
-    if (!provider || !model) {
-      return calibratedRequestTokens(provider, model, estimateMessagesTokens(retained));
-    }
-    const head = retained[0];
-    const hasSystemPrompt = head?.role === "system" && head.content === systemPrompt;
-    const messages = systemPrompt !== undefined && !hasSystemPrompt
-      ? [{ role: "system" as const, content: systemPrompt }, ...retained]
-      : retained;
+  const estimate = (messages: readonly ChatMessage[]): number => {
+    if (!provider || !model) return calibratedRequestTokens(provider, model, estimateMessagesTokens(messages));
     return accountAssembledRequest({
-      provider,
-      model,
-      messages,
-      stream: true,
+      provider, model, stream: true,
+      messages: [...missingSystem(messages, systemPrompt), ...messages],
       tools,
-      reasoning: requestPrefix?.thinking,
+      reasoning: thinking,
     }).accounting.requestTokens;
   };
-  const beforeTokens = measuredBeforeTokens ?? replayPlan?.continuationAccounting.requestTokens ??
-    estimate(history);
-  const measurement = measuredBeforeTokens !== undefined
-    ? options.requestTokensBeforeMeasurement ?? "estimated"
-    : "estimated";
-  if (options.persist) {
-    emit("compaction-started", {
-      compactionId: options.compactionId,
-      beforeTokens,
-      ...(measurement === "provider-reported"
-        ? { measurement: "provider-reported" as const }
-        : {}),
+  return { scope, estimate };
+}
+
+function sessionRequestSettings(options: RunSessionCompactionOptions): Omit<SuccessfulRequestSnapshot, "messages"> | undefined {
+  const { successfulRequest, requestSettings, requestPrefix, provider, model } = options;
+  if (successfulRequest) return successfulRequest;
+  if (!requestPrefix || !provider || !model) return requestSettings;
+  const { tools, thinking } = requestPrefix;
+  return {
+    provider, model, thinking,
+    ...(tools?.length ? { tools, toolChoice: "auto", parallelToolCalls: true } : {}),
+    ...requestSettings,
+  };
+}
+
+function sessionSource(options: RunSessionCompactionOptions) {
+  const history = projectToolHistory(options.history).messages;
+  const snapshot = options.successfulRequest;
+  const requestSettings = sessionRequestSettings(options);
+  const { provider = options.provider, model = options.model, tools } = requestSettings ?? {};
+  const contextLimitTokens = effectiveContextWindowTokens(provider, model, options.contextLimitTokens);
+  const instruction = buildDirectCompactionPrompt({
+    messages: history,
+    durableState: options.durableEnvelope,
+    purpose: options.purpose,
+  });
+  const replay = snapshot && planCompactionReplay({
+    baseRequest: snapshot, history, prompt: instruction,
+    maxTokens: COMPACTION_MAX_COMPLETION_TOKENS, contextLimitTokens, stream: true,
+  });
+  const prefix = missingSystem(history, stableSystem(snapshot) ?? options.requestPrefix?.systemPrompt);
+  const budget = calibratedCompactionSinglePassInputBudget(contextLimitTokens, provider, model);
+  const overhead = estimateMessagesTokens(prefix) + buildContextBreakdown([], tools).estimatedTotalTokens;
+  return {
+    history, instruction, provider, model, contextLimitTokens, requestSettings, prefix,
+    singlePassInputBudgetTokens: Math.max(0, budget - overhead),
+    replayRequest: replay && !replay.accounting.overLimit ? snapshot : undefined,
+    continuationTokens: replay?.continuationAccounting.requestTokens,
+  };
+}
+
+function previousTokenCount(options: RunSessionCompactionOptions): number | undefined {
+  const tokens = options.requestTokensBefore;
+  return typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0 ? Math.floor(tokens) : undefined;
+}
+
+function sessionMeasurement(options: RunSessionCompactionOptions, source: ReturnType<typeof sessionSource>) {
+  const projection = sessionProjection(options);
+  const measured = previousTokenCount(options);
+  const beforeTokens = measured ?? source.continuationTokens ?? projection.estimate(source.history);
+  const measurement: ReportedCompaction["measurement"] = measured === undefined
+    ? "estimated"
+    : options.requestTokensBeforeMeasurement ?? "estimated";
+  const event = {
+    compactionId: options.compactionId,
+    ...(measurement === "provider-reported" ? { measurement } : {}),
+  };
+  const report = (messages: readonly ChatMessage[]): ReportedCompaction => ({
+    beforeTokens, measurement, afterTokens: projection.estimate(messages), scope: projection.scope,
+  });
+  return { beforeTokens, event, report };
+}
+
+function sessionSummary(
+  options: RunSessionCompactionOptions,
+  source: ReturnType<typeof sessionSource>,
+  operation: OperationLedger,
+  replay: SuccessfulRequestSnapshot | undefined,
+): Parameters<typeof compactMessagesWithSummary>[1] {
+  const { provider, model, contextLimitTokens, history, requestSettings, prefix } = source;
+  const onToken = (text: string, replace?: boolean) => {
+    if (!options.isCurrent()) return;
+    emit(options, "compaction-delta", { compactionId: options.compactionId, text, ...(replace ? { replace } : {}) });
+  };
+  const measured = options.requestTokensBeforeMeasurement === "provider-reported" ? previousTokenCount(options) : undefined;
+  return (prompt, stage = { phase: "single" }) => {
+    const instruction = replay ? source.instruction : prompt;
+    const messages = stage.sourceMessages ?? [];
+    const fullHistory = replay || messages.length === history.length;
+    return summarizeForSessionCompact(instruction, {
+      provider, model, requestSettings, contextLimitTokens, operation,
+      signal: options.signal,
+      purpose: options.purpose,
+      stage: stage.phase,
+      ...(replay ? { baseRequest: replay, history } : { sourceMessages: [...prefix, ...messages] }),
+      measureRequestTokens: measured && fullHistory
+        ? () => measured + estimateMessageTokens({ role: "user", content: instruction }) : undefined,
+      onUsage: completion => reportUsage(options, completion),
+      onToken: options.persist && stage.phase !== "map" ? onToken : undefined,
     });
-  }
+  };
+}
 
-  let settled = false;
-  const operation = new OperationLedger(
-    singleAdmissionOperationPolicy("compaction"),
-  );
+async function compactSessionSource(options: RunSessionCompactionOptions, source: ReturnType<typeof sessionSource>) {
+  const operation = new OperationLedger(singleAdmissionOperationPolicy("compaction", 2));
+  const execute = (forcePrefixSlice: boolean) => {
+    const replay = forcePrefixSlice ? undefined : source.replayRequest;
+    return compactMessagesWithSummary(source.history, sessionSummary(options, source, operation, replay), {
+      budgetTokens: 0,
+      keepRecent: options.keepRecent,
+      purpose: options.purpose,
+      durableEnvelope: options.durableEnvelope,
+      singleAdmission: true,
+      forceDirectSinglePass: Boolean(replay),
+      forcePrefixSlice,
+      singlePassInputBudgetTokens: source.singlePassInputBudgetTokens,
+    });
+  };
   try {
-    const execute = (forcePrefixSlice: boolean): Promise<CompactResult> => {
-      const replay =
-        !forcePrefixSlice && replayPlan && !replayPlan.accounting.overLimit
-          ? replayRequest
-          : undefined;
-      const requestSettings = successfulRequest ?? options.requestSettings;
-      const requestProvider = requestSettings?.provider ?? options.provider;
-      const requestModel = requestSettings?.model ?? options.model;
-      return compactMessagesWithSummary(
-        history,
-        (prompt, stage) =>
-          summarizeForSessionCompact(replay ? instruction : prompt, {
-            provider: requestProvider,
-            model: requestModel,
-            signal: options.signal,
-            purpose: options.purpose,
-            stage: stage?.phase,
-            ...(requestSettings ? { requestSettings } : {}),
-            ...(replay
-              ? {
-                  baseRequest: replay,
-                  history,
-                }
-              : {
-                  ...(stage?.sourceMessages
-                    ? { sourceMessages: stage.sourceMessages }
-                    : {}),
-                }),
-            contextLimitTokens,
-            operation,
-            onUsage: (completion) => {
-              if (!options.isCurrent()) return;
-              for (const discarded of claimDiscardedAttemptUsage(completion.operationUsage)) {
-                emit("token-usage", { ...discarded.usage, provider: discarded.provider, model: discarded.model, auxiliary: true });
-              }
-              if (!completion.usage) return;
-              const attempt = contextAttemptFromOperationUsage(completion.operationUsage);
-              emit("token-usage", {
-                ...completion.usage,
-                provider: completion.provider,
-                model: completion.model,
-                ...(completion.api ? { api: completion.api } : {}),
-                ...(attempt.kind === "generation" ? { attempt } : {}),
-                auxiliary: true,
-              });
-            },
-            ...(options.persist && stage?.phase !== "map"
-              ? {
-                  onToken: (text: string, replace?: boolean) => {
-                    if (options.isCurrent()) {
-                      emit("compaction-delta", {
-                        compactionId: options.compactionId,
-                        text,
-                        ...(replace ? { replace: true } : {}),
-                      });
-                    }
-                  },
-                }
-              : {}),
-          }),
-        {
-          budgetTokens: 0,
-          keepRecent: options.keepRecent,
-          purpose: options.purpose,
-          ...(options.durableEnvelope ? { durableEnvelope: options.durableEnvelope } : {}),
-          singleAdmission: true,
-          ...(replay ? { forceDirectSinglePass: true } : {}),
-          ...(forcePrefixSlice ? { forcePrefixSlice: true } : {}),
-          singlePassInputBudgetTokens:
-            Math.max(
-              0,
-              calibratedCompactionSinglePassInputBudget(
-                contextLimitTokens,
-                requestProvider,
-                requestModel,
-              ) - buildContextBreakdown([], requestSettings?.tools).estimatedTotalTokens,
-            ),
-        },
-      );
-    };
-
-    let result: CompactResult;
-    try {
-      result = await execute(false);
-    } catch (error) {
-      if (!isCompactionOverLimitError(error)) throw error;
-      result = await execute(true);
-    }
-
-    if (!options.isCurrent()) return result;
-    const reported: ReportedCompaction = {
-      beforeTokens,
-      afterTokens: estimate(result.messages),
-      measurement,
-      scope,
-    };
-    options.commit(result, reported);
-    if (options.persist && result.summarized) {
-      const summary =
-        [...result.messages]
-          .reverse()
-          .find((message) => isCompactionMemoryMessage(message))?.content ??
-        "Compacted context";
-      emit("compaction-completed", {
-        compactionId: options.compactionId,
-        summary,
-        beforeTokens: reported.beforeTokens,
-        afterTokens: reported.afterTokens,
-        ...(reported.measurement === "provider-reported"
-          ? { measurement: "provider-reported" as const }
-          : {}),
-        contextScope: reported.scope,
-      });
-    } else if (options.persist) {
-      emit("compaction-failed", {
-        compactionId: options.compactionId,
-        message: "There was no closed history to compact.",
-        retainedTokens: beforeTokens,
-        ...(measurement === "provider-reported"
-          ? { measurement: "provider-reported" as const }
-          : {}),
-      });
-    }
-    if (options.persist) settled = true;
-    if (options.persist && result.summarized) {
-      await options.persistNow();
-    }
-    return { ...result, report: reported };
+    return await execute(false);
   } catch (error) {
-    if (options.persist && !settled && options.isCurrent()) {
+    if (!isCompactionOverLimitError(error)) throw error;
+    return execute(true);
+  }
+}
+
+function emitCompactionResult(
+  options: RunSessionCompactionOptions,
+  event: ReturnType<typeof sessionMeasurement>["event"],
+  result: CompactResult,
+  reported: ReportedCompaction,
+): void {
+  const { beforeTokens, afterTokens, scope } = reported;
+  if (!result.summarized) {
+    emit(options, "compaction-failed", {
+      ...event, message: "There was no closed history to compact.", retainedTokens: beforeTokens,
+    });
+    return;
+  }
+  const summary = [...result.messages].reverse().find(isCompactionMemoryMessage)?.content ?? "Compacted context";
+  emit(options, "compaction-completed", { ...event, beforeTokens, summary, afterTokens, contextScope: scope });
+}
+
+export async function runSessionCompaction(options: RunSessionCompactionOptions): Promise<SessionCompactResult> {
+  const source = sessionSource(options);
+  const { event, beforeTokens, report } = sessionMeasurement(options, source);
+  if (options.persist) emit(options, "compaction-started", { ...event, beforeTokens });
+  let result: CompactResult;
+  let reported: ReportedCompaction;
+  try {
+    result = await compactSessionSource(options, source);
+    if (!options.isCurrent()) return result;
+    reported = report(result.messages);
+    options.commit(result, reported);
+    if (options.persist) emitCompactionResult(options, event, result, reported);
+  } catch (error) {
+    if (options.persist && options.isCurrent()) {
       const message = error instanceof Error ? error.message : String(error);
-      emit("compaction-failed", {
-        compactionId: options.compactionId,
-        message: /aborted/i.test(message) ? "Compaction was cancelled." : message,
+      emit(options, "compaction-failed", {
+        ...event, message: compactionFailureMessage({ message, policyLimited: isOperationPolicyError(error) }),
         retainedTokens: beforeTokens,
-        ...(measurement === "provider-reported"
-          ? { measurement: "provider-reported" as const }
-          : {}),
       });
     }
     throw error;
   }
+  if (options.persist && result.summarized) await options.persistNow();
+  return { ...result, report: reported };
 }

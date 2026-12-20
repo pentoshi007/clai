@@ -37,7 +37,7 @@ import {
 import { formatSessionUsage } from "../rendering/format-usage.js";
 import { createUsagePagerSource } from "../rendering/usage-pager-source.js";
 import { serializeTranscriptForCompaction } from "../state/transcript-compaction.js";
-import { compactionTokenLabel, conversationItemCount } from "../state/transcript-types.js";
+import { compactionFailureDetail, compactionTokenLabel, conversationItemCount } from "../state/transcript-types.js";
 
 import { notify } from "../notify.js";
 
@@ -450,7 +450,17 @@ export function handleUsage(services: AppServices): void {
   );
 }
 
-export async function handleCompact(services: AppServices): Promise<void> {  if (services.session.getState().running) {
+function showCompactionFailure(services: AppServices, error: unknown): void {
+  if (error instanceof Error && error.name === "AbortError") {
+    notice(services, "info", "compaction cancelled");
+    return;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  notice(services, "warn", `Compaction failed: ${compactionFailureDetail(message)}`);
+}
+
+export async function handleCompact(services: AppServices): Promise<void> {
+  if (services.session.getState().running) {
     notice(services, "warn", "wait for the current operation to finish");
     return;
   }
@@ -479,15 +489,7 @@ export async function handleCompact(services: AppServices): Promise<void> {  if 
       key: "compact", durationMs: 2200,
     });
   } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") {
-      notice(services, "info", "compaction cancelled");
-      return;
-    }
-    notice(
-      services,
-      "warn",
-      `compaction failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    showCompactionFailure(services, error);
   }
 }
 

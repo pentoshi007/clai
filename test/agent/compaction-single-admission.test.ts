@@ -626,3 +626,30 @@ describe("single-admission chunking strategies", () => {
     expect(dispatches).toBe(0);
   });
 });
+
+it("keeps the full wire prefix when the provider first reports a smaller completion cap", async () => {
+  slotsByProvider = { nvidia: keySlots(["nvapi-a"]) };
+  const message = "max_tokens must be less than or equal to 32768";
+  const transport = installScript(
+    () => new Response(JSON.stringify({ error: { message } }), { status: 400 }),
+    () => streamedSummary(USABLE_SUMMARY),
+  );
+  const ledger = new OperationLedger(singleAdmissionOperationPolicy("compaction", 2));
+  const { summarizeForSessionCompact } = await import("../../src/app/controllers/session-compact-helper.js");
+  const sourceMessages: ChatMessage[] = [
+    { role: "system", content: "Stable system prefix." },
+    { role: "user", content: "evidence ".repeat(300_000) },
+  ];
+  const visible = await summarizeForSessionCompact("Summarize the history.", {
+    provider: "nvidia", model: "fixture/large-window", contextLimitTokens: 1_000_000,
+    sourceMessages, operation: ledger, onToken: vi.fn(),
+  });
+  expect(visible).toBe(USABLE_SUMMARY);
+  expect(transport.generations).toHaveLength(2);
+  const [initial, adjusted] = transport.generations;
+  expect(initial!.body).toMatchObject({ max_tokens: 65_536 });
+  expect(adjusted!.body).toMatchObject({ max_tokens: 32_768 });
+  const withoutBudget = (body: unknown) => JSON.stringify(body, (key, value: unknown) => key === "max_tokens" ? undefined : value);
+  expect(withoutBudget(initial!.body) === withoutBudget(adjusted!.body)).toBe(true);
+  expect(ledger.admissionsUsed).toBe(2);
+});

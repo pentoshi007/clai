@@ -55,3 +55,12 @@ describe("live compaction source", () => {
     } finally { source.dispose(); h.dispose(); }
   });
 });
+
+it("shows only one failure label for a prefixed summary error", async () => {
+  const { h, seq, emit, source } = fixture();
+  try {
+    const detail = "model hit the summary output limit — original context retained";
+    emit(seq.build("compaction-failed", { compactionId: "live", message: `compaction failed: ${detail}` }));
+    expect(await source.readAll()).toBe(`Compaction failed: ${detail}`);
+  } finally { source.dispose(); h.dispose(); }
+});

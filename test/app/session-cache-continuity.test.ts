@@ -97,6 +97,27 @@ function wire(request: CompletionRequest, dialect: WireDialect): unknown[] {
   return body.input ?? body.messages;
 }
 
+function expectSameControls(previous: CompletionRequest, next: CompletionRequest) {
+  expect(next.provider).toBe(previous.provider);
+  expect(next.model).toBe(previous.model);
+  expect(next.temperature).toBe(previous.temperature);
+  expect(next.forceReasoningReplay).toBe(previous.forceReasoningReplay);
+  expect(next.tools).toEqual(previous.tools);
+  expect(next.thinking).toEqual(previous.thinking);
+  expect(next.toolChoice).toEqual(previous.toolChoice);
+  expect(next.parallelToolCalls).toEqual(previous.parallelToolCalls);
+}
+
+function expectWirePrefixes(requests: CompletionRequest[], dialect: WireDialect) {
+  for (let index = 1; index < requests.length; index += 1) {
+    const previous = requests[index - 1]!;
+    const next = requests[index]!;
+    const prefix = wire(previous, dialect);
+    expect(JSON.stringify(wire(next, dialect).slice(0, prefix.length)) === JSON.stringify(prefix)).toBe(true);
+    expectSameControls(previous, next);
+  }
+}
+
 describe("production session cache continuity", () => {
   it.each<[ProviderId, string, WireDialect]>([
     ["explabs", "gpt-5.6-luna", "chat"],
@@ -105,25 +126,7 @@ describe("production session cache continuity", () => {
   ])("keeps %s %s %s tools, settings and rendered prefixes unchanged across single/multi reads and compaction", async (provider, model, dialect) => {
     const paths = [join(directory, "one.ts"), join(directory, "two.ts")];
     await Promise.all(paths.map((path, index) => writeFile(path, `export const value = ${index};\n`)));
-    const requests: CompletionRequest[] = [];
-    const affinities: Array<string | undefined> = [];
-    stream.mockImplementation(async (request: CompletionRequest, onToken: (text: string) => void, options?: StreamWithProviderOptions) => {
-      requests.push(successfulRequestSnapshot(provider, model, request));
-      affinities.push(currentSessionAffinity());
-      options?.onSuccessfulRequest?.(successfulRequestSnapshot(provider, model, request));
-      if (requests.length <= 2) {
-        const args = requests.length === 1
-          ? { path: paths[0], offset: 1, limit: 1 }
-          : { files: [{ path: paths[0], pattern: "export" }, { path: paths[1], startLine: 1, endLine: 1 }] };
-        return { provider, model, text: "", finishReason: "tool_calls", toolCalls: [{ id: `read-${requests.length}`, name: "fs.read", args }] };
-      }
-      return declaredAnswer(request, summary, onToken);
-    });
-    complete.mockImplementation(async (request: CompletionRequest) => {
-      requests.push({ ...successfulRequestSnapshot(provider, model, request), purpose: request.purpose });
-      affinities.push(currentSessionAffinity());
-      return { provider, model, text: summary, finishReason: "stop" };
-    });
+    const { requests, affinities } = captureTurns(provider, model, paths);
     session = new SessionController({
       agent: createCurrentAgentPort(), mode: "ask", provider, model, sessionId: `read-cache-${provider}-${dialect}`,
       emit: () => {}, noHistory: true,
@@ -136,19 +139,39 @@ describe("production session cache continuity", () => {
     expect((await session.compact(undefined, 2, undefined, { persist: false })).summarized).toBe(true);
     expect(requests).toHaveLength(4);
     expect(requests[3]!.purpose).toBe("compaction");
-    for (let index = 1; index < requests.length; index += 1) {
-      const previous = requests[index - 1]!;
-      const next = requests[index]!;
-      const prefix = wire(previous, dialect);
-      expect(wire(next, dialect).slice(0, prefix.length)).toEqual(prefix);
-      expect(next.tools).toEqual(previous.tools);
-      expect(next.thinking).toEqual(previous.thinking);
-      expect(next.toolChoice).toEqual(previous.toolChoice);
-      expect(next.parallelToolCalls).toEqual(previous.parallelToolCalls);
-    }
+    expectWirePrefixes(requests, dialect);
     expect(new Set(affinities)).toEqual(new Set([`read-cache-${provider}-${dialect}`]));
   }, 30_000);
+});
 
+function captureTurns(provider: ProviderId, model: string, paths?: readonly string[]) {
+  const requests: CompletionRequest[] = [];
+  const affinities: Array<string | undefined> = [];
+  const capture = (request: CompletionRequest) => {
+    const snapshot = successfulRequestSnapshot(provider, model, request);
+    requests.push({ ...snapshot, messages: [...snapshot.messages], tools: snapshot.tools?.slice(), purpose: request.purpose });
+    affinities.push(currentSessionAffinity());
+    return snapshot;
+  };
+  stream.mockImplementation(async (request: CompletionRequest, onToken: (text: string) => void, options?: StreamWithProviderOptions) => {
+    const snapshot = capture(request);
+    options?.onSuccessfulRequest?.(snapshot);
+    if (paths && requests.length <= 2) {
+      const args = requests.length === 1
+        ? { path: paths[0], offset: 1, limit: 1 }
+        : { files: [{ path: paths[0], pattern: "export" }, { path: paths[1], startLine: 1, endLine: 1 }] };
+      return { provider, model, text: "", finishReason: "tool_calls", toolCalls: [{ id: `read-${requests.length}`, name: "fs.read", args }] };
+    }
+    return declaredAnswer(request, summary, onToken);
+  });
+  complete.mockImplementation(async (request: CompletionRequest) => {
+    capture(request);
+    return { provider, model, text: summary, finishReason: "stop" };
+  });
+  return { requests, affinities };
+}
+
+describe("queued turn cache continuity", () => {
   it.each<[ProviderId, string, WireDialect, "manual" | "automatic"]>([
     ["kiro", "claude-opus-5.5-thinking", "kiro", "manual"],
     ["kiro", "claude-sonnet-4.5-thinking", "kiro", "automatic"],
@@ -160,33 +183,12 @@ describe("production session cache continuity", () => {
     ["explabs", "gpt-5.6-luna", "responses", "automatic"],
     ["openai", "gpt-5", "responses", "automatic"],
   ])("preserves large %s %s %s prefixes through completed turns, queued prompts and %s compaction", async (provider, model, dialect, compaction) => {
-    const requests: CompletionRequest[] = [];
-    const affinities: Array<string | undefined> = [];
-    const capture = (request: CompletionRequest) => {
-      requests.push({ ...successfulRequestSnapshot(provider, model, request), purpose: request.purpose });
-      affinities.push(currentSessionAffinity());
-      return { provider, model, text: summary, finishReason: "stop" as const };
-    };
-    stream.mockImplementation(async (request: CompletionRequest, onToken: (text: string) => void, options?: StreamWithProviderOptions) => {
-      capture(request);
-      options?.onSuccessfulRequest?.(successfulRequestSnapshot(provider, model, request));
-      return declaredAnswer(request, summary, onToken);
-    });
-    complete.mockImplementation(async (request: CompletionRequest) => capture(request));
+    const { requests, affinities } = captureTurns(provider, model);
     session = new SessionController({
-      agent: createCurrentAgentPort(),
-      provider,
-      model,
-      sessionId: `cache-${provider}-${dialect}`,
-      emit: () => {},
-      noHistory: false,
+      agent: createCurrentAgentPort(), provider, model, sessionId: `cache-${provider}-${dialect}`,
+      emit: () => {}, noHistory: false,
       titleCompleter: async () => "TITLE: Cache continuity",
-      persistence: {
-        saveSession: async () => {},
-        loadPlan: async () => undefined,
-        savePlan: async () => {},
-        deletePlan: async () => {},
-      },
+      persistence: { async saveSession() {}, async loadPlan() { return undefined; }, async savePlan() {}, async deletePlan() {} },
     });
     session.setContextLimitTokens(1_000_000);
     const first = await session.submit(`Explain this evidence without tools:\n${"evidence detail ".repeat(45_000)}`);
@@ -221,18 +223,11 @@ describe("production session cache continuity", () => {
     }
     expect(requests[4]!.purpose).toBe("compaction");
     expect(new Set(affinities)).toEqual(new Set([`cache-${provider}-${dialect}`]));
-    for (let index = 1; index <= 4; index += 1) {
-      const previous = requests[index - 1]!;
-      const next = requests[index]!;
-      const prefix = wire(previous, dialect);
-      expect(JSON.stringify(wire(next, dialect).slice(0, prefix.length)) === JSON.stringify(prefix)).toBe(true);
-      expect(next.tools).toEqual(previous.tools);
-      expect(next.toolChoice).toEqual(previous.toolChoice);
-      expect(next.parallelToolCalls).toEqual(previous.parallelToolCalls);
-      expect(next.thinking).toEqual(previous.thinking);
-    }
+    expectWirePrefixes(requests.slice(0, 5), dialect);
   }, 60_000);
+});
 
+describe("restored session cache continuity", () => {
   it.each(["native", "text"] as const)("projects a resumed compaction using the next %s request's prefix", async (toolCalling) => {
     updateConfig({ toolCalling });
     const provider = "openai";
@@ -265,6 +260,10 @@ describe("production session cache continuity", () => {
     expect((await session.submit("What was the conclusion? Answer without tools.")).status).toBe("completed");
     const next = requests.find((request) => request.purpose === "turn")!;
     expect(Boolean(next.tools?.length)).toBe(toolCalling === "native");
+    const compact = requests.find((request) => request.purpose === "compaction")!;
+    expect(compact.messages[0]?.content === next.messages[0]?.content).toBe(true);
+    expect(compact.messages[1]?.content).toBe("Review the sample.");
+    expectSameControls(compact, next);
     expect(next.messages.slice(1, result.messages.length + 1)).toEqual(result.messages);
     const retained = accountAssembledRequest({
       provider, model, messages: next.messages.slice(0, result.messages.length + 1),

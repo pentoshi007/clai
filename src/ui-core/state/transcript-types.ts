@@ -79,6 +79,10 @@ export interface CompactedItem extends ItemBase {
   )[] | undefined;
 }
 
+export function compactionFailureDetail(message: string): string {
+  return message.replace(/^(?:compaction failed:\s*)+/i, "");
+}
+
 export function compactionTokenLabel(
   item: Pick<
     CompactedItem,

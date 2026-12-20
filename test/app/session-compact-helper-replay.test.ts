@@ -448,3 +448,28 @@ describe("runSessionCompaction cache-preserving replay", () => {
     });
   });
 });
+
+it("commits a complete large memory in one streaming request without duplicating the cached prefix", async () => {
+  const large = { role: "user" as const, content: "Historical evidence. ".repeat(124_000) };
+  const snapshot = { ...SNAPSHOT, messages: [SNAPSHOT.messages[0]!, large, ...SNAPSHOT.messages.slice(1)] };
+  const answer = { role: "assistant" as const, content: "Finished the review." };
+  const { options, committed } = harness([...snapshot.messages.slice(1), answer]);
+  const detail = Array.from({ length: 1_200 }, (_, index) => `- Checked module ${index} and confirmed the expected result.`);
+  const summary = ["## Work done", ...detail, "## Current state and next steps", "Run the final build."].join("\n");
+  stream.mockReset().mockResolvedValueOnce({ ...okResult(), text: summary });
+  const result = await runSessionCompaction({
+    ...options, persist: true, successfulRequest: snapshot,
+    requestTokensBefore: 800_000, requestTokensBeforeMeasurement: "provider-reported",
+  });
+  expect(stream).toHaveBeenCalledTimes(1);
+  const sent = stream.mock.calls[0]![0];
+  expect(sent.maxTokens).toBe(65_536 + 8_192);
+  expect(sent.messages.slice(0, -1)).toEqual([...snapshot.messages, answer]);
+  expect(sent.messages.at(-1).content).toContain("a ceiling, not a target");
+  expect(result.strategy).toBe("direct");
+  expect(committed).toHaveLength(1);
+  const memory = committed[0]!.find(isCompactionMemoryMessage)!;
+  expect(memory.content).toContain(detail.at(-1));
+  expect(memory.content).toContain("Run the final build.");
+  expect(memory.content).not.toContain("cut short");
+});

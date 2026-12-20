@@ -9,6 +9,7 @@ import { latestKeyedBlock } from "../injected-blocks.js";
 import { withoutSection } from "../compaction/memory-sections.js";
 
 const RECOVERY_HEADING = "## Skill recovery after compaction";
+const SUPERMAN = "clai-superman-skill";
 const MAX_SKILLS = 12;
 const MAX_RESOURCES = 8;
 const MAX_RECOVERY_CHARS = 6000;
@@ -198,16 +199,20 @@ function rememberTool(skills: Map<string, CompactedSkill>, message: ChatMessage,
 }
 
 function boundedSkills(skills: Map<string, CompactedSkill>): CompactedSkill[] {
-  const selected: CompactedSkill[] = [];
+  const priority = skills.get(SUPERMAN);
+  const recent = [...skills.values()].reverse();
+  if (priority) recent.unshift(priority);
+  const selected = new Set<CompactedSkill>();
   let remaining = MAX_RECOVERY_CHARS;
-  for (const skill of [...skills.values()].reverse()) {
+  for (const skill of recent) {
+    if (selected.has(skill)) continue;
     const cost = JSON.stringify(skill).length + 100;
     if (cost > remaining) continue;
-    selected.push(skill);
+    selected.add(skill);
     remaining -= cost;
-    if (selected.length === MAX_SKILLS) break;
+    if (selected.size === MAX_SKILLS) break;
   }
-  return selected.reverse();
+  return [...skills.values()].filter(skill => selected.has(skill));
 }
 
 export function compactedSkills(messages: readonly ChatMessage[]): CompactedSkill[] {
@@ -235,9 +240,12 @@ export function withoutSkillRecovery(text: string): string {
 }
 
 export function renderSkillRecovery(skills: readonly CompactedSkill[]): string {
+  const security = skills.some(skill => skill.name === SUPERMAN)
+    ? `Before resuming that work, reload ${SUPERMAN} with skill.load, read it in full again and re-read the applicable references with fs.read.`
+    : `For any security engagement, load ${SUPERMAN} even when it is absent from this index, then re-read the domain references the current stage needs.`;
   return [
     RECOVERY_HEADING,
-    "A recorded skill load is not its instructions. Before continuing after this compaction, first use skill.load for any still-relevant core missing from live context. For any security engagement, load clai-superman-skill even when it is absent from this index, then re-read the domain references the current stage needs. Then re-establish your current stage from durable artifacts on disk (ledger, surface records, findings, plan/task state) rather than memory, and use fs.read for the references required by that stage and the current step, before doing that work. Recheck applicability when the step changes. Skip unrelated skills and bodies still fully present. Summaries, clipped results and 'loaded' markers do not count as full content.",
+    `A recorded skill load is not its instructions. Before continuing after this compaction, first use skill.load for any still-relevant core missing from live context. ${security} Re-establish your current stage from durable artifacts on disk (ledger, surface records, findings, plan/task state) rather than memory, and use fs.read for the references required by that stage and the current step. Recheck applicability when the step changes. Skip unrelated skills and bodies still fully present. Summaries, clipped results and 'loaded' markers do not count as full content.`,
     ...skills.map(skill => [
       `- ${skill.name}: ${JSON.stringify(skill.file)}${skill.incomplete ? " (incomplete core)" : ""}`,
       ...(skill.resources.length ? [`  Previously read resources, relative to that skill directory: ${skill.resources.map(resource => JSON.stringify(resource)).join(", ")}`] : []),
