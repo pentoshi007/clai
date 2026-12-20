@@ -2,11 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { accessSync, chmodSync, constants, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { evictSudoSession, formatSudoStdinPassword, looksLikeSudoAuthError, obtainSudoPassword } from "../../tools/sudo-session.js";
 import { canonicalPath } from "./detection.js";
 import { downloadBinary } from "./download.js";
-import { currentPlatformTarget, ELEVATION_TIMEOUT_MS, mirrorBaseUrl, REPO, type PerformUpdateOptions, type UpdateElevation, type UpdateInstallResult } from "./installers.js";
-import { runUpdateCommand, throwIfCancelled } from "./process.js";
+import { authorizeUpdate, runElevatedUpdate } from "./elevation.js";
+import { currentPlatformTarget, mirrorBaseUrl, REPO, type PerformUpdateOptions, type UpdateInstallResult } from "./installers.js";
+import { throwIfCancelled } from "./process.js";
 import { verifyExecutable } from "./verification.js";
 import { stageWindowsUpdate } from "./windows-stage.js";
 
@@ -17,8 +17,9 @@ function digest(bytes: Buffer): string {
 export function writableDirectory(path: string, platform = process.platform): boolean {
   try {
     if (platform === "win32") {
-      const probe = mkdtempSync(join(path, ".clai-write-probe-"));
-      rmSync(probe, { recursive: true });
+      const probe = join(path, `.clai-write-probe-${randomUUID()}`);
+      writeFileSync(probe, "", { flag: "wx" });
+      rmSync(probe);
     } else accessSync(path, constants.W_OK | constants.X_OK);
     return true;
   } catch { return false; }
@@ -51,65 +52,71 @@ async function verifiedDownload(urls: readonly string[], expected: string, optio
   throw failure;
 }
 
-async function authorizeReplacement(destination: string, options: PerformUpdateOptions): Promise<UpdateElevation | undefined> {
-  if (options.elevation?.auth.status === "cancelled") throw new Error("update cancelled before replacing the executable");
-  if (options.elevation?.auth.status === "failed") throw new Error("sudo authentication failed");
-  if (options.elevation || writableDirectory(dirname(destination)) || !options.requestSecret) return options.elevation;
-  const auth = await obtainSudoPassword({
-    requestSecret: options.requestSecret,
-    operation: { name: "clai.update", args: { version: options.version, destination, elevation: "sudo", action: "install verified update atomically" } },
-    title: "Administrator access",
-    prompt: `Updating clai needs admin permission to replace ${destination}. Enter your sudo password; it is sent only to sudo stdin. Esc cancels.`,
-    ...(options.signal ? { signal: options.signal } : {}),
-  }, {});
-  if (auth.status === "failed") throw new Error(`sudo authentication failed — could not replace ${destination}`);
-  if (auth.status === "cancelled") throw new Error("update cancelled before replacing the executable");
-  return { auth };
+async function downloadRelease(file: string, options: PerformUpdateOptions) {
+  const base = `https://github.com/${options.repo ?? REPO}/releases/download/v${options.version}/${file}`;
+  const mirror = `${mirrorBaseUrl()}/v${options.version}/${file}`;
+  const useMirror = process.env.CLAI_NO_MIRROR !== "1";
+  const sums = useMirror ? [`${base}.sha256`, `${mirror}.sha256`] : [`${base}.sha256`];
+  const expected = await binaryChecksum(sums, options);
+  options.log?.(`Downloading ${file} (v${options.version})…`);
+  const bytes = await verifiedDownload(useMirror ? [mirror, base] : [base], expected, options);
+  return { bytes, expected };
 }
 
-async function promote(source: string, destination: string, options: PerformUpdateOptions, elevation?: UpdateElevation): Promise<void> {
+function replaceDirectly(source: string, destination: string): void {
   const pending = `${destination}.update-${randomUUID()}`;
+  copyFileSync(source, pending, constants.COPYFILE_EXCL);
   try {
-    copyFileSync(source, pending, constants.COPYFILE_EXCL);
     chmodSync(pending, 0o755);
     renameSync(pending, destination);
-    return;
+  } finally { rmSync(pending, { force: true }); }
+}
+
+const protectedReplacement = `set -eu
+exec </dev/null
+stage=$(mktemp "$3.update.XXXXXX")
+trap 'rm -f "$stage"' EXIT
+install -m 755 "$2" "$stage"
+if command -v sha256sum >/dev/null 2>&1; then
+  actual=$(sha256sum < "$stage")
+else
+  actual=$(shasum -a 256 < "$stage")
+fi
+[ "\${actual%% *}" = "$1" ] || { echo 'Staged binary checksum mismatch' >&2; exit 1; }
+mv -f "$stage" "$3"`;
+
+async function promote(source: string, destination: string, expected: string, options: PerformUpdateOptions): Promise<void> {
+  throwIfCancelled(options.signal);
+  try {
+    replaceDirectly(source, destination);
   } catch (error) {
     const code = error instanceof Error && "code" in error ? error.code : undefined;
     if (code !== "EACCES" && code !== "EPERM") throw error;
-  } finally { rmSync(pending, { force: true }); }
-  if (elevation?.auth.status === "cancelled") throw new Error("update cancelled before replacing the executable");
-  const password = elevation?.auth.status === "granted" ? elevation.auth.password : undefined;
-  const args = password === undefined ? ["-n"] : ["-S", "-p", ""];
-  const script = 'set -eu; stage=$(mktemp "$2.update.XXXXXX"); trap \'rm -f "$stage"\' EXIT; install -m 755 "$1" "$stage"; mv -f "$stage" "$2"';
-  try {
-    await runUpdateCommand({ file: "sudo", args: [...args, "--", "sh", "-c", script, "clai-update", source, destination] }, {
-      signal: options.signal,
-      timeoutMs: password === undefined ? ELEVATION_TIMEOUT_MS : 30_000,
-      ...(password === undefined ? {} : { input: formatSudoStdinPassword(password) }),
-    });
-  } catch (error) {
-    if (password && error instanceof Error && looksLikeSudoAuthError(error.message)) evictSudoSession(password);
-    throwIfCancelled(options.signal);
-    throw new Error(`needs elevated permission to replace ${destination} — run \`sudo clai update\` using this installation, or retry the admin prompt`);
+    const args = ["-c", protectedReplacement, "clai-update", expected, source, destination];
+    await runElevatedUpdate({ file: "sh", args }, destination, options);
   }
+  if (digest(readFileSync(destination)) !== expected) throw new Error("installed binary checksum mismatch");
+}
+
+function unchanged(destination: string, previousDigest: string): boolean {
+  try { return digest(readFileSync(destination)) === previousDigest; } catch { return false; }
+}
+
+async function prepareReplacement(options: PerformUpdateOptions) {
+  const destination = canonicalPath(options.execPath ?? options.method.executablePath ?? process.execPath);
+  if (process.platform === "win32") return { destination };
+  const prompt = options.requestSecret && !writableDirectory(dirname(destination));
+  if (!options.elevation && !prompt) return { destination };
+  return { destination, elevation: await authorizeUpdate(destination, options) };
 }
 
 export async function installDirectBinary(options: PerformUpdateOptions): Promise<UpdateInstallResult> {
   throwIfCancelled(options.signal);
   const target = options.target ?? currentPlatformTarget();
-  const destination = canonicalPath(options.execPath ?? options.method.executablePath ?? process.execPath);
-  const base = `https://github.com/${options.repo ?? REPO}/releases/download/v${options.version}`;
-  const mirror = `${mirrorBaseUrl()}/v${options.version}`;
-  const useMirror = process.env.CLAI_NO_MIRROR !== "1";
-  const binaryUrls = useMirror ? [`${mirror}/${target.file}`, `${base}/${target.file}`] : [`${base}/${target.file}`];
-  const sums = useMirror ? [`${base}/${target.file}.sha256`, `${mirror}/${target.file}.sha256`] : [`${base}/${target.file}.sha256`];
-  const elevation = process.platform === "win32" ? undefined : await authorizeReplacement(destination, options);
+  const { destination, elevation } = await prepareReplacement(options);
   const previous = readFileSync(destination);
   const previousDigest = digest(previous);
-  const expected = await binaryChecksum(sums, options);
-  options.log?.(`Downloading ${target.file} (v${options.version})…`);
-  const bytes = await verifiedDownload(binaryUrls, expected, options);
+  const { bytes, expected } = await downloadRelease(target.file, options);
   const stage = mkdtempSync(join(tmpdir(), "clai-update-"));
   let preserve = false;
   try {
@@ -118,24 +125,21 @@ export async function installDirectBinary(options: PerformUpdateOptions): Promis
     writeFileSync(source, bytes, { mode: 0o755 });
     writeFileSync(backup, previous, { mode: 0o755 });
     await verifyExecutable(source, options.version, { signal: options.signal });
-    if (digest(readFileSync(destination)) !== previousDigest) throw new Error("installation changed during update; retry without other update processes");
+    if (!unchanged(destination, previousDigest)) throw new Error("installation changed during update; retry without other update processes");
     throwIfCancelled(options.signal);
     options.onProgress?.({ phase: "installing", detail: destination });
     if (process.platform === "win32") {
-      const statusFile = await stageWindowsUpdate({ kind: "binary", source, destination, digest: expected, previousDigest, version: options.version }, { signal: options.signal, ...(options.lockFile ? { lockFile: options.lockFile, lockToken: options.lockToken } : {}) }, !writableDirectory(dirname(destination)));
+      const task = { kind: "binary", source, destination, digest: expected, previousDigest, version: options.version } as const;
+      const statusFile = await stageWindowsUpdate(task, options, !writableDirectory(dirname(destination)));
       return { ok: true, method: "binary", outcome: "staged", needsRestart: true, statusFile, message: `verified update staged; close this installation to apply it. Result: ${statusFile}` };
     }
-    throwIfCancelled(options.signal);
     try {
-      await promote(source, destination, { ...options, signal: undefined }, elevation);
-      if (digest(readFileSync(destination)) !== expected) throw new Error("installed binary checksum mismatch");
+      await promote(source, destination, expected, { ...options, elevation });
       const installedVersion = await verifyExecutable(destination, options.version);
       return { ok: true, method: "binary", outcome: "applied", installedVersion, needsRestart: true, message: `installed and verified v${installedVersion} → ${destination}` };
     } catch (error) {
-      let unchanged = false;
-      try { unchanged = digest(readFileSync(destination)) === previousDigest; } catch {}
-      if (unchanged) throw error;
-      try { await promote(backup, destination, { ...options, signal: undefined }, elevation); }
+      if (unchanged(destination, previousDigest)) throw error;
+      try { await promote(backup, destination, previousDigest, { ...options, elevation, signal: undefined }); }
       catch { preserve = true; throw new Error(`update verification and rollback failed for ${destination}; recovery executable retained at ${backup}`); }
       throw new Error(`update verification failed; previous executable restored: ${error instanceof Error ? error.message : String(error)}`);
     }

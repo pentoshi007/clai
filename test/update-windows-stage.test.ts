@@ -40,7 +40,7 @@ vi.mock("../src/commands/update/process.js", async (original) => ({ ...await ori
 const task: WindowsUpdateTask = { kind: "commands", commands: [], verification: { file: process.execPath, args: ["--version"] }, version: "9.9.9", allowNewer: false };
 beforeEach(() => {
   vi.mocked(runUpdateCommand).mockImplementation(async (command) => {
-    const match = /try \{ & '((?:[^']|'')+)' \}/.exec(bootstrapFrom(command));
+    const match = /(?:try \{ & |ReadAllBytes\()'((?:[^']|'')+)'/.exec(bootstrapFrom(command));
     if (!match?.[1]) throw new Error("missing worker launch script");
     acknowledge(match[1].replace(/''/g, "'"));
     return "";
@@ -101,6 +101,9 @@ describe("Windows staged-worker acceptance", () => {
     await vi.advanceTimersByTimeAsync(20_100);
     expect(await result).toBe(state.statuses[0]);
   });
+});
+
+describe("Windows staging failures", () => {
   it("bounds a worker that never acknowledges readiness", async () => {
     vi.useFakeTimers(); state.mode = "none";
     const result = expect(stageWindowsUpdate(task)).rejects.toThrow(/did not acknowledge/);
@@ -130,17 +133,31 @@ describe("Windows staged-worker acceptance", () => {
     vi.mocked(runUpdateCommand).mockRejectedValue(new Error("powershell unavailable"));
     await expect(stageWindowsUpdate(task)).rejects.toThrow(/powershell unavailable/);
   });
-  it("requests UAC, then checks readiness before reporting staging", async () => {
-    const receipt = await stageWindowsUpdate(task, {}, true);
+});
+
+describe("Windows administrator approval", () => {
+  it("announces UAC, requests it for the worker and waits for readiness before reporting staging", async () => {
+    const log = vi.fn();
+    const receipt = await stageWindowsUpdate(task, { log }, true);
     expect(receipt).toBe(state.statuses[0]);
-    const launch = vi.mocked(runUpdateCommand).mock.calls[0]![0].args.at(-1);
+    const command = vi.mocked(runUpdateCommand).mock.calls[0]![0];
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("User Account Control"));
+    expect(log).toHaveBeenCalledBefore(vi.mocked(runUpdateCommand));
+    const launch = command.args.at(-1);
     expect(launch).toContain("-Verb RunAs");
-    expect(launch).not.toContain("-RedirectStandardError");
-    expect(launch).not.toContain("-RedirectStandardOutput");
+    expect(launch).toContain("NativeErrorCode -eq 1223");
+    expect(launch).not.toContain("-RedirectStandard");
+    expect(bootstrapFrom(command)).toContain("Staged update worker changed");
     expect(state.spawns).toBe(0);
   });
-  it("reports declined UAC without staging success", async () => {
-    vi.mocked(runUpdateCommand).mockRejectedValue(new Error("UAC declined"));
-    await expect(stageWindowsUpdate(task, {}, true)).rejects.toThrow(/UAC declined/);
+  it.each(["powershell.exe exited with status 1223", "The operation was canceled by the user.", "UAC declined"])("treats denied UAC as cancellation: %s", async (message) => {
+    vi.mocked(runUpdateCommand).mockImplementation(async (command) => {
+      const script = /ReadAllBytes\('((?:[^']|'')+)'/.exec(bootstrapFrom(command))![1]!;
+      taskFrom(script.replace(/''/g, "'"));
+      throw new Error(message);
+    });
+    await expect(stageWindowsUpdate(task, {}, true)).rejects.toThrow(/^update cancelled.*UAC declined/);
+    expect(runUpdateCommand).toHaveBeenCalledOnce();
+    expect(state.directories.every((path) => !existsSync(path))).toBe(true);
   });
 });

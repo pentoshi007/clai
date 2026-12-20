@@ -157,3 +157,25 @@ describe.skipIf(process.platform !== "win32")("native Windows staging handshake 
     }, 120_000);
   }
 });
+
+describe.skipIf(!powershell)("PowerShell administrator bootstrap", () => {
+  it.each([false, true])("executes only the approved worker bytes (changed=%s)", async (changed) => {
+    const root = mkdtempSync(join(tmpdir(), "clai-approval's & %fixture%-"));
+    roots.push(root);
+    const script = join(root, "worker.ps1");
+    const failure = join(root, "failure.log");
+    const approved = "Write-Output 'approved worker'";
+    writeFileSync(script, approved);
+    const launch = windowsWorkerLaunch(script, failure, approved);
+    const encoded = /-EncodedCommand ([A-Za-z0-9+/=]+)/.exec(launch.args.at(-1)!)![1]!;
+    if (changed) writeFileSync(script, "Write-Output 'modified worker'");
+    const run = runUpdateCommand({ file: powershell!, args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded] });
+    if (changed) {
+      await expect(run).rejects.toThrow(/status 1/);
+      expect(readFileSync(failure, "utf8")).toContain("Staged update worker changed");
+      return;
+    }
+    await expect(run).resolves.toBe("approved worker");
+    expect(existsSync(failure)).toBe(false);
+  }, 30_000);
+});

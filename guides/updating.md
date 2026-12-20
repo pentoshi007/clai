@@ -14,7 +14,12 @@ Run `/update` inside clai, or `clai update` from your terminal. The updater iden
 
 Native assets support macOS, Linux and Windows on x64/ARM64. Homebrew and Scoop can install a newer formula/manifest version than the release initially checked; the updater verifies and reports the actual version. Unknown ownership, dirty/divergent source checkouts, unsupported custom pnpm bundle dependencies and unsafe percent-containing paths through unidentified Windows `.cmd` wrappers are refused with guidance rather than modifying a guessed installation. Package-manager updates follow that manager's installation semantics.
 
-Configuration, history and stored credentials are not replaced. Protected POSIX installations use the masked administrator prompt or cached/noninteractive sudo; the plain CLI reports guidance instead of hanging for a hidden password. Cancellation is supported before native promotion; an atomic replacement already underway finishes verification or rollback.
+Configuration, history and stored credentials are not replaced. Run `clai update` as your normal user. Writable installations need no administrator prompt.
+
+- **Linux and macOS:** When a verified binary needs to replace a protected executable, or a global package manager needs elevated access, `sudo` can prompt directly in your terminal. Type your password there; it won't echo. The CLI does not read or save it. Inside clai, `/update` uses the masked prompt or an existing credential instead. Without an interactive terminal or a masked prompt, only noninteractive authorization is attempted.
+- **Windows:** Approve the Windows User Account Control (UAC) prompt if the installer needs administrator permission. Windows never asks for a sudo password.
+
+You can cancel at the permission prompt without replacing the executable. Native updates verify the installed version and roll back if verification fails.
 
 Windows updates are **staged**, not reported as already installed. Close the running installation and reopen clai afterwards. The worker waits up to two minutes for that process and, for native binaries, other holders of the exact executable. It verifies the result and writes the persistent JSON receipt path shown by `/update` or `clai update`. Inspect that receipt for `applied` or `failed`; if waiting times out, close all instances and retry. Protected Windows installations may request UAC approval.
 

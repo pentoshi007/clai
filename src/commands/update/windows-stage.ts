@@ -141,11 +141,58 @@ try {
 `;
 }
 
-export function windowsWorkerLaunch(script: string, startupError: string, elevated = false): UpdateCommand {
-  const bootstrap = `$ErrorActionPreference = 'Stop'; try { & ${psQuote(script)} } catch { $_.Exception.Message | Set-Content -LiteralPath ${psQuote(startupError)} -Encoding UTF8; exit 1 }`;
+function verifiedWorker(script: string, source: string): string {
+  const expected = createHash("sha256").update(source).digest("hex");
+  return `$bytes = [IO.File]::ReadAllBytes(${psQuote(script)})
+$hash = [Security.Cryptography.SHA256]::Create()
+try { $actual = [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-', '') } finally { $hash.Dispose() }
+if ($actual -ne '${expected}') { throw 'Staged update worker changed before administrator approval.' }
+& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($bytes)))`;
+}
+
+export function windowsWorkerLaunch(script: string, startupError: string, elevatedSource?: string): UpdateCommand {
+  const run = elevatedSource === undefined ? `& ${psQuote(script)}` : verifiedWorker(script, elevatedSource);
+  const bootstrap = `$ErrorActionPreference = 'Stop'; try { ${run} } catch { $_.Exception.Message | Set-Content -LiteralPath ${psQuote(startupError)} -Encoding UTF8; exit 1 }`;
   const argumentsText = `-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${Buffer.from(bootstrap, "utf16le").toString("base64")}`;
-  const invocation = `$ErrorActionPreference = 'Stop'; Start-Process -WindowStyle Hidden -Verb ${elevated ? "RunAs" : "Open"} -FilePath powershell.exe -ArgumentList ${psQuote(argumentsText)}`;
+  const verb = elevatedSource === undefined ? "Open" : "RunAs";
+  const invocation = `$ErrorActionPreference = 'Stop'; try { Start-Process -WindowStyle Hidden -Verb ${verb} -FilePath powershell.exe -ArgumentList ${psQuote(argumentsText)} } catch {
+  $cause = $_.Exception
+  while ($cause) {
+    if ($cause.NativeErrorCode -eq 1223 -or ($cause.HResult -band 65535) -eq 1223) { exit 1223 }
+    $cause = $cause.InnerException
+  }
+  throw
+}`;
   return { file: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", invocation] };
+}
+
+async function launchWorker(command: UpdateCommand, options: RunOptions, elevated: boolean): Promise<void> {
+  if (elevated) options.log?.("Administrator permission needed. Approve the Windows User Account Control (UAC) prompt to install the update.");
+  try {
+    await runUpdateCommand(command, { signal: options.signal, timeoutMs: 120_000 });
+  } catch (error) {
+    throwIfCancelled(options.signal);
+    if (elevated && error instanceof Error && /status 1223\b|cancelled by the user|canceled by the user|UAC declined/i.test(error.message)) {
+      throw new Error("update cancelled — UAC declined administrator permission");
+    }
+    throw error;
+  }
+}
+
+async function waitForWorker(stage: string, status: string, startupError: string, signal?: AbortSignal): Promise<void> {
+  const deadline = Date.now() + 60_000;
+  while (!existsSync(join(stage, "ready"))) {
+    throwIfCancelled(signal);
+    if (Date.now() >= deadline || !existsSync(stage) || existsSync(startupError)) {
+      const failure = [status, startupError]
+        .filter((path) => existsSync(path))
+        .map((path) => readFileSync(path, "utf8").replace(/^\uFEFF/, "").trim())
+        .find((message) => message.length > 0) ?? "worker did not acknowledge the staged update after 60 seconds";
+      throw new Error(`could not stage Windows update: ${failure.slice(0, 500)}`);
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+  }
+  throwIfCancelled(signal);
 }
 
 export async function stageWindowsUpdate(task: WindowsUpdateTask, options: RunOptions & { readonly lockFile?: string; readonly lockToken?: string | undefined } = {}, elevated = false): Promise<string> {
@@ -157,25 +204,18 @@ export async function stageWindowsUpdate(task: WindowsUpdateTask, options: RunOp
   const startupError = `${status}.startup-error.log`;
   let accepted = false;
   try {
-    const stagedTask = task.kind === "binary" ? { ...task, source: join(stage, "clai.exe") } : task;
-    if (task.kind === "binary" && stagedTask.kind === "binary") copyFileSync(task.source, stagedTask.source);
+    let stagedTask = task;
+    if (task.kind === "binary") {
+      stagedTask = { ...task, source: join(stage, "clai.exe") };
+      copyFileSync(task.source, stagedTask.source);
+    }
     const encoded = Buffer.from(JSON.stringify({ task: stagedTask, stage, status, pid: process.pid, lockFile: options.lockFile, lockToken: options.lockToken })).toString("base64");
     const script = join(stage, "apply-update.ps1");
-    writeFileSync(script, windowsUpdateScript(encoded));
-    await runUpdateCommand(windowsWorkerLaunch(script, startupError, elevated), { ...options, timeoutMs: 120_000 });
-    const deadline = Date.now() + 60_000;
-    while (!existsSync(join(stage, "ready"))) {
-      throwIfCancelled(options.signal);
-      if (Date.now() >= deadline || !existsSync(stage) || existsSync(startupError)) {
-        const failure = [status, startupError]
-          .filter((path) => existsSync(path))
-          .map((path) => readFileSync(path, "utf8").replace(/^\uFEFF/, "").trim())
-          .find((message) => message.length > 0) ?? "worker did not acknowledge the staged update after 60 seconds";
-        throw new Error(`could not stage Windows update: ${failure.slice(0, 500)}`);
-      }
-      await new Promise<void>((resolve) => setTimeout(resolve, 100));
-    }
-    throwIfCancelled(options.signal);
+    const source = windowsUpdateScript(encoded);
+    writeFileSync(script, source, { flag: "wx" });
+    const command = windowsWorkerLaunch(script, startupError, elevated ? source : undefined);
+    await launchWorker(command, options, elevated);
+    await waitForWorker(stage, status, startupError, options.signal);
     accepted = true;
     return status;
   } finally {

@@ -99,6 +99,22 @@ export async function installUpdate(
   return result;
 }
 
+function reportInstallation(result: UpdateInstallResult, version: string, manualUrl: string): void {
+  if (!result.ok) {
+    process.exitCode = 1;
+    console.log(chalk.yellow(`  ${result.message}`));
+    console.log(chalk.dim(`  Manual: ${manualUrl}`));
+    return;
+  }
+  if (result.outcome === "staged") {
+    console.log(chalk.yellow(`  Update staged: ${result.message}`));
+  } else {
+    console.log(chalk.green(`  ✓ Updated to ${result.installedVersion ?? version} (${result.message})`));
+    updateConfig({ lastUpdateCheck: Date.now() });
+  }
+  if (result.needsRestart) console.log(chalk.dim("  Close this installation and reopen clai to use the update."));
+}
+
 export async function runUpdate(): Promise<void> {
   console.log(chalk.dim("  Checking for updates..."));
   const controller = new AbortController();
@@ -121,19 +137,12 @@ export async function runUpdate(): Promise<void> {
     console.log(chalk.yellow(`  ⬆ New version available: ${CURRENT_VERSION} → ${remoteVer}`));
     if (release.published_at) console.log(chalk.dim(`  Released: ${release.published_at}`));
     const result = await installUpdate(remoteVer, (line) => console.log(line), "inherit", undefined, controller.signal);
-    if (result.ok) {
-      if (result.outcome === "staged") console.log(chalk.yellow(`  Update staged: ${result.message}`));
-      else console.log(chalk.green(`  ✓ Updated to ${result.installedVersion ?? remoteVer} (${result.message})`));
-      if (result.needsRestart) console.log(chalk.dim("  Close this installation and reopen clai to use the update."));
-      if (result.outcome !== "staged") updateConfig({ lastUpdateCheck: Date.now() });
-      return;
-    }
-    process.exitCode = 1;
-    console.log(chalk.yellow(`  ${result.message}`));
-    console.log(chalk.dim(`  Manual: ${release.html_url}`));
+    reportInstallation(result, remoteVer, release.html_url);
   } catch (error) {
     process.exitCode = 1;
-    console.log(chalk.red(`  ✗ Update failed: ${error instanceof Error ? error.message : String(error)}`));
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.startsWith("update cancelled")) console.log(chalk.yellow(`  ${message}`));
+    else console.log(chalk.red(`  ✗ Update failed: ${message}`));
   } finally {
     process.removeListener("SIGINT", abort);
     process.removeListener("SIGTERM", abort);

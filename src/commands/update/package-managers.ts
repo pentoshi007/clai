@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, posix, win32 } from "node:path";
-import { formatSudoStdinPassword, obtainSudoPassword } from "../../tools/sudo-session.js";
+import { runElevatedUpdate } from "./elevation.js";
 import { PACKAGE_NAME, REPO, type InstallMethod, type PerformUpdateOptions, type UpdateInstallResult } from "./installers.js";
 import { writableDirectory } from "./native.js";
 import { runUpdateCommand, throwIfCancelled, windowsCommand, type UpdateCommand } from "./process.js";
@@ -55,33 +55,27 @@ function absoluteManager(file: string): string {
   throw new Error(`could not locate ${file}; install the original package manager before updating`);
 }
 
+function protectedGlobalTarget(method: InstallMethod): string | undefined {
+  if (method.scope !== "global" || !method.prefix) return undefined;
+  if (method.type === "scoop") return method.prefix;
+  if (!method.packageRoot) return undefined;
+  const scope = dirname(method.packageRoot);
+  if (!writableDirectory(scope)) return method.packageRoot;
+  if (method.type !== "npm") return undefined;
+  const bin = process.platform === "win32" ? method.prefix : join(method.prefix, "bin");
+  return [dirname(scope), bin].find((path) => existsSync(path) && !writableDirectory(path));
+}
+
 async function runManager(command: UpdateCommand, options: PerformUpdateOptions): Promise<void> {
-  const method = options.method;
-  if (method.scope !== "global" || !method.packageRoot || writableDirectory(dirname(method.packageRoot))) {
+  const destination = protectedGlobalTarget(options.method);
+  if (!destination) {
     await runUpdateCommand(command, { signal: options.signal, log: options.log });
     return;
   }
-  const auth = options.elevation?.auth ?? (options.requestSecret ? await obtainSudoPassword({
-    requestSecret: options.requestSecret,
-    title: "Administrator access",
-    prompt: `Updating this ${method.type} installation at ${method.packageRoot} needs sudo permission. Enter your password; Esc cancels.`,
-    operation: { name: "clai.update", args: { version: options.version, destination: method.packageRoot, manager: method.type, elevation: "sudo" } },
-    ...(options.signal ? { signal: options.signal } : {}),
-  }, {}) : undefined);
-  if (auth?.status === "cancelled") throw new Error("update cancelled before the package-manager operation");
-  if (auth?.status === "failed") throw new Error("sudo authentication failed before the package-manager operation");
-  throwIfCancelled(options.signal);
-  const args = auth?.status === "granted" ? ["-S", "-p", ""] : ["-n"];
   const env = { PATH: process.env.PATH ?? "", ...command.env };
   const environment = Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined).map(([key, value]) => `${key}=${value}`);
-  try {
-    await runUpdateCommand({ file: "sudo", args: [...args, "--", "env", ...environment, absoluteManager(command.file), ...command.args], ...(command.cwd ? { cwd: command.cwd } : {}) }, {
-      signal: options.signal, log: options.log, ...(auth?.status === "granted" ? { input: formatSudoStdinPassword(auth.password) } : {}),
-    });
-  } catch (error) {
-    throwIfCancelled(options.signal);
-    throw new Error(`could not update protected ${method.type} installation at ${method.packageRoot}; retry the administrator prompt or run this installation's update with sudo: ${error instanceof Error ? error.message : String(error)}`);
-  }
+  const args = [...environment, absoluteManager(command.file), ...command.args];
+  await runElevatedUpdate({ file: "env", args, ...(command.cwd ? { cwd: command.cwd } : {}) }, destination, options);
 }
 
 const JS_MANAGER_ENTRIES = { npm: [["npm", "bin", "npm-cli.js"]], pnpm: [["pnpm", "bin", "pnpm.mjs"], ["pnpm", "bin", "pnpm.cjs"]], yarn: [["yarn", "bin", "yarn.js"]] } as const;
@@ -129,8 +123,9 @@ export async function installViaPackageManager(options: PerformUpdateOptions): P
   const allowNewer = options.method.type === "brew" || options.method.type === "scoop";
   options.onProgress?.({ phase: "installing", detail: `${options.method.type} · ${options.method.prefix ?? options.method.detail}` });
   if (process.platform === "win32") {
-    const elevated = options.method.scope === "global" && options.method.prefix !== undefined && !writableDirectory(options.method.packageRoot ? dirname(options.method.packageRoot) : options.method.prefix);
-    const statusFile = await stageWindowsUpdate({ kind: "commands", commands: commands.map(windowsCommand), verification: windowsCommand(verification), version: options.version, allowNewer }, { signal: options.signal, ...(options.lockFile ? { lockFile: options.lockFile, lockToken: options.lockToken } : {}) }, elevated);
+    const elevated = protectedGlobalTarget(options.method) !== undefined;
+    const task = { kind: "commands", commands: commands.map(windowsCommand), verification: windowsCommand(verification), version: options.version, allowNewer } as const;
+    const statusFile = await stageWindowsUpdate(task, options, elevated);
     return { ok: true, method: options.method.type, outcome: "staged", needsRestart: true, statusFile, message: `update staged for this ${options.method.type} installation; close clai to apply and verify it. Result: ${statusFile}` };
   }
   for (const command of commands) {
