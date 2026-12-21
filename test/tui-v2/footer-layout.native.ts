@@ -78,9 +78,10 @@ try {
   await settle(() => activeHandlers?.onEvent({
     type: "generation-progress", metrics: { phase: "reasoning", outputTokens: 1_000, durationMs: 4_000, estimated: true },
   }));
-  assert.match(setup.captureCharFrame().split("\n")[39]!, /think ~250\.0 tps/);
+  assert.match(setup.captureCharFrame().split("\n")[39]!, /~250\.0 tps/);
+  assert.doesNotMatch(setup.captureCharFrame(), /think|thk/);
   await settle(() => setup.resize(24, 30));
-  assert.match(setup.captureCharFrame().split("\n")[29]!, /thk ~250\.0 tps/);
+  assert.match(setup.captureCharFrame().split("\n")[29]!, /~250\.0 tps/);
   await settle(() => activeHandlers?.onEvent({ type: "generation-progress", metrics: { phase: "response", outputTokens: 123, durationMs: 2_000, estimated: true } }));
   for (const busy of [true, false]) {
     if (!busy) await act(async () => {

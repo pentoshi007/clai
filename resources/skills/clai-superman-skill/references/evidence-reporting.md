@@ -20,11 +20,13 @@ For HTTP preserve method/URL, relevant headers, body, status, redirect chain, co
 
 For native/mobile/runtime work preserve artifact hash/build, platform, input/state, principal/process context, minimal trace/stack and observed effect. For cloud/AD preserve actual identity/session and effective policy context. For stochastic AI tests record relevant history/configuration, retrieved artifacts, exact tool calls and successes/trials.
 
-Record timestamp/timezone, environment/version, tool options, capture truncation, relevant sampling and artifact path/hash. Screenshots illustrate; raw transactions, inputs, state and traces make reproduction possible. Never fabricate missing output, exit status, privilege, callbacks or data.
+Record timestamp/timezone, environment/version, tool options, capture truncation, relevant sampling and artifact path/hash. Screenshots illustrate; raw transactions, inputs, state and traces make reproduction possible. Never fabricate missing output, exit status, privilege, callbacks or data. When a proxy or rewriter modified a request, the rewritten bytes are not target truth — keep the provenance and prefer the target's own recorded response as the evidence.
 
 Use secure storage and redacted report excerpts. Do not put secrets in command arguments, public reports, reusable instructions or model context. A unique canary or metadata proof is usually preferable to real sensitive data. Respect retention and do not upload client artifacts to public sandboxes without permission.
 
 ## False-positive challenge
+
+Before confirming, argue the opposite case along five axes: **reachability** (can a real attacker get there?), **preconditions** (does exploitation need an unrealistic starting position?), **downstream controls** (does something between trigger and goal block the impact?), **scope** (is the affected asset inside the authorized scope?), and **simpler explanation** (is there a benign reason for the observation?). Eliminations need evidence at the same bar as confirmations — cite the specific request, response or control that kills the candidate; "probably validated downstream", "looks by design" or "internal only" eliminate nothing.
 
 Before confirming, answer the questions relevant to this mechanism:
 
@@ -35,7 +37,7 @@ Before confirming, answer the questions relevant to this mechanism:
 - Could caching, shared state, redirects, reflection, test instrumentation or preexisting data explain the signal?
 - Was the security effect independently observed, not just claimed by the tool/model or inferred from a response code?
 - Do sanitization, a dominating check, a transaction, permissions, mitigation or unreachable feature defeat the path?
-- Can a fresh controlled state reproduce the effect? If nondeterministic, are the observed conditions and trial counts stated?
+- Can a fresh controlled state reproduce the effect? If nondeterministic, are the observed conditions and trial counts stated? When you believe a finding is confirmed, re-trigger it through a different path or an independent command instead of restating the first evidence — a self-check that repeats the same request proves nothing new.
 - Does the conclusion depend on an unproved chain edge, unrealistic capability, unavailable role or destructive assumption?
 
 When evidence conflicts, use [triage](triage.md) to separate contradicted claims from missing evidence. Before sharing, use [release review](disclosure.md) for duplicate handling, redaction and corrections. Match known issues by cause and fix, not title alone.
@@ -51,6 +53,7 @@ Apply these before a candidate becomes a confirmed finding; they complement the 
 - **Counterevidence and confidence rationale.** When confidence is not high, write what you tested that did not work and why the conclusion still holds. Both are optional fields in a report, never a reason to withhold a proven finding — and never a substitute for proof.
 - **Priority discipline.** Low-impact oracles (account-existence checks, username enumeration, response-timing differences) and low-yield misconfigurations (permissive CORS alone) are not standalone findings; record them only when they directly chain into account takeover, authentication bypass, or mass data exposure.
 - **Duplicate handling.** Before registering, search existing findings for the same root cause, endpoint and parameter. The same defect again extends that finding's evidence; a genuinely distinct entry point, parameter or privilege level is its own finding.
+- **Zero findings is a valid outcome.** Never soften these gates to manufacture output; a precise negative ("class X tested across surfaces Y with method Z; clean") recorded as a fact is real work.
 
 ## Minimal safe PoC
 
@@ -59,6 +62,8 @@ A PoC should include setup, controlled identities/objects, exact input/sequence,
 Include negative and legitimate controls and describe external callbacks or test infrastructure. Prevent retries from multiplying state changes. Document rate/concurrency and stop conditions for stateful tests. If execution would exceed scope or allowed impact, supply the established evidence and label the remaining consequence untested rather than executing it anyway.
 
 For chains, document each edge's input capability, preconditions, action, result and proof. Show that adjacent edges are compatible. Clearly mark where a chain stops; a plausible endpoint is not a demonstrated endpoint.
+
+Persist every confirmed finding as a replayable artifact (the exact request or curl command, or the captured exchange) and mark whether it is safe to re-run or one-shot (nonce- or state-dependent), so retests and the reporter can re-verify it. When evidence is bound or versioned (an `evidence_version`-style field), re-read the current binding and version before editing; a version conflict means the evidence changed — refetch and retry instead of overwriting. Report evidence quotes verbatim from the captured proof response (whitespace-normalized); never paraphrase or invent one.
 
 Write PoCs as standalone, runnable scripts a reviewer can execute without your machine: pinned dependencies or stdlib only, configuration at the top (base URL, tokens by placeholder), deterministic steps with clear pass/fail output, and cleanup. Write scripts and reports like a human engineer: short comments that explain a non-obvious choice, no multi-line comment blocks, no AI filler. **The submission folder is sealed:** the reviewer has no access to anything outside `submission/`, so every script, report and attachment must reference only files inside its finding folder with relative paths — never workspace notes, `evidence/`, `findings/`, absolute local paths, private URLs, or files from your machine. Vendor fixtures, payloads and helpers into the folder, then test the final script once from a clean copy of `submission/`, exactly as the reviewer will.
 

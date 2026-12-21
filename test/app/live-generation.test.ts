@@ -27,7 +27,7 @@ it.each([false, true])("streams real provider throughput into the session footer
     now = 1_000;
     wire!.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", thinking: " think".repeat(100) }, done: false })}\n`));
     await vi.waitFor(() => expect(session.getState().generation?.phase).toBe("reasoning"));
-    expect(footerMetrics(session.getState().contextUsage!, session.getState().generation, 80).rate).toBe("think ~100.0 tps");
+    expect(footerMetrics(session.getState().contextUsage!, session.getState().generation, 80).rate).toBe("~100.0 tps");
     now = 2_000;
     wire!.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", content: " answer".repeat(30) }, done: false })}\n`));
     await vi.waitFor(() => expect(session.getState().generation).toEqual({ phase: "response", outputTokens: 30, durationMs: 1_000, estimated: true }));

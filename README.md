@@ -225,6 +225,7 @@ Run `clai set <provider>` to add a key (`--from-env <variable>` imports one from
 | `/subagents`, `/orchestrator` | Delegate work to subagents |
 | `/mcp`, `/skills` | MCP servers and Agent Skills |
 | `/rea` | Install, update and use Reverse Engineer Anything and its analysis engines; `@rea` attaches it to a prompt |
+| `/setup` | Send a prompt that installs or updates the security tools listed in the superman skill's tooling reference on this machine |
 | `/minimise` | Detach and keep the agent running |
 
 Type `/` for suggestions and `@` to mention files. `/help` lists everything and `/shortcuts` shows key bindings. See the [command reference](guides/commands.md).

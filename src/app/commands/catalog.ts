@@ -29,6 +29,10 @@ export const slashCommands: SlashCommand[] = [
     description: "reverse engineer anything · install, update or attach @rea · engines installs Ghidra on request · prompt-cache safe",
   },
   {
+    command: "/setup",
+    description: "send a prompt that installs or updates the security tools listed in the superman skill's tooling reference on this machine",
+  },
+  {
     command: "/rtk",
     usage: "[on|off|status|install|update]",
     description: "compress shell output with rtk to save tokens, prompt-cache safe",

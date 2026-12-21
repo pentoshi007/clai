@@ -4,12 +4,10 @@ import { contextChipForDensity, contextEditPrefix } from "./context-limit.js";
 import { statusDensityForWidth } from "./status-segments.js";
 import { renderColumns } from "./text-width.js";
 
-function rateLabel(generation: GenerationProgress | undefined, available: number): string | undefined {
+function rateLabel(generation: GenerationProgress | undefined): string | undefined {
   const speed = generationTokensPerSecond(generation);
   if (speed === undefined) return undefined;
-  const rate = `${generation?.estimated ? "~" : ""}${speed.toFixed(1)} tps`;
-  if (generation?.phase !== "reasoning") return rate;
-  return renderColumns(`think ${rate}`) <= available ? `think ${rate}` : `thk ${rate}`;
+  return `${generation?.estimated ? "~" : ""}${speed.toFixed(1)} tps`;
 }
 
 /**
@@ -27,7 +25,7 @@ export function footerMetrics(
   const chip = contextChipForDensity(usage, density);
   const context = density === "xs" || density === "sm" ? chip?.split("/")[0] : chip;
   const available = Math.max(0, Math.floor(columns) - 9);
-  const rate = rateLabel(generation, available);
+  const rate = rateLabel(generation);
   const labelled = context ? `${contextEditPrefix(unicode)}${context}` : undefined;
   if (rate && renderColumns(rate) <= available) {
     const fitsContext = labelled && renderColumns(`${rate} · ${labelled}`) <= available;

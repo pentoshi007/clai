@@ -1,6 +1,6 @@
 # Source audits, changes and supply-chain trust
 
-Use for security code review, repository audits, dependencies, CI/CD and release pipelines. A code audit is not an invitation to edit, install or execute the repository; preserve the user's requested mode. Treat untrusted repositories and build hooks as attacker-controlled input. Elite auditors think in attacker-controlled data flowing to privileged interpreters. Everything else is navigation.
+Use for security code review, repository audits, dependencies, CI/CD and release pipelines. A code audit is not an invitation to edit, install or execute the repository; preserve the user's requested mode. Treat untrusted repositories and build hooks as attacker-controlled input. Elite auditors think in attacker-controlled data flowing to privileged interpreters. Everything else is navigation. Findings cover first-party production code: exclude test code, build and packaging scripts, vendored or third-party code, generated code and documentation — except security-relevant infrastructure configuration checked into the repository (reverse-proxy and nginx directives, trust-proxy settings, header forwarding, TLS termination, CORS policy), which is in scope when it changes the application's security assumptions.
 
 ## Build a causal model before searching
 
@@ -27,6 +27,8 @@ Reconcile forward and backward paths. A source pattern with no reachable sink an
 4. **Close every inventory line with an explicit disposition:** traced to a sink, tested and safe, or eliminated with cited evidence. A candidate failing reachability, attacker control, or new capability is a hardening note, never a finding.
 5. **Audit every parameter at each outbound call site**, not only the traced input; a scoping parameter (tenant, account, owner id) substituted, dropped, defaulted or widened between validation and the call is an authorization-bypass candidate. A sink is cleared only when all its call sites are checked; a property is server-controlled only when all its writers are.
 6. **Cross-check counts before summarizing:** every inventoried entry appears exactly once as confirmed, eliminated, or downgraded; every confirmed finding has its PoC and disposition.
+7. **Never stop at an abstraction boundary:** a router, dispatcher, middleware chain, strategy selector or callback is a fork into multiple traces — follow each to its conclusion. An early-return guard protects only what it validates; a sanitizer whose scope mismatches the sink (an HTML encoder guarding a URL, URL-encoding guarding SQL) is itself a finding. Follow input through stores to every reader, and through responses when it controls a scheme/host/port or selects a resource — enumerate response-mapper fields for sensitive data reaching the caller.
+8. **Transitive caller search on every candidate sink:** grep all callers, then callers of callers, to entry points or exhaustion; every additional production path is a potential finding. Search output navigates; reading the sink source judges.
 
 ## Language/runtime families
 
@@ -56,6 +58,8 @@ Use CodeQL, Semgrep or other analyzers when a modeled family benefits from scale
 For a custom rule, start with a real seed and positive/negative fixtures; confirm the known instance hits. Broaden the root-cause pattern along meaningful axes and triage all candidate classes. Tune against false positives without excluding a plausible variant merely for convenience. A SARIF record or taint path is a hypothesis until reachability, guards and impact are checked. Elites write queries from a confirmed bug outward (variant analysis) rather than running default packs and drowning. See [novel research](novel-research.md).
 
 Use [novel research](novel-research.md) for properties, differential testing and variants. Do not claim the entire repository audited when only changed files or reachable service paths were examined. State the audited slice (entrypoints, modules, commit range) and the unexamined remainder as a coverage statement.
+
+An offline source-surface extractor is the fastest first pass on a supplied repository: it runs without executing target code, skips build, dependency and VCS directories, rejects symlinks resolving outside the source root, caps its lists, and redacts matched secret literals to a preview with a hash. It yields routes, auth hints and sink `file:line` locations to review in priority order; open only the flagged locations and read the data flow before testing. Static sinks are leads, not findings. A scan result reported as unexecuted or unavailable means the PoC did not run — not that the code is clean; verify in a sandbox or lab and report only reproduced findings. When execution is genuinely impossible, a static trace PoC must name the concrete input at the entry, `file:line` at every propagation step, the literal dangerous value reaching the sink, and the concrete impact, labeled `static-analysis-unexecuted`; when it is possible, deploy the component locally and prove the attacker's goal end to end.
 
 ## Dependencies and build/release chains
 

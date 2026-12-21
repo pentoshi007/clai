@@ -68,10 +68,11 @@ it.each([40, 80])("renders live, exact, idle, and next-turn TPS below the classi
   try {
     await vi.waitFor(() => expect(handlers).toBeDefined());
     handlers!.onEvent({ type: "generation-progress", metrics: { phase: "reasoning", outputTokens: 1_000, durationMs: 4_000 } });
-    await vi.waitFor(() => expect(footer()).toContain("think 250.0 tps"));
+    await vi.waitFor(() => expect(footer()).toContain("250.0 tps"));
+    expect(footer()).not.toMatch(/think|thk/);
     handlers!.onEvent({ type: "generation-progress", metrics: { phase: "response", outputTokens: 100, durationMs: 2_000, estimated: true } });
     await vi.waitFor(() => expect(footer()).toContain("~50.0 tps"));
-    expect(footer()).not.toContain("think ");
+    expect(footer()).not.toMatch(/think|thk/);
     expect(h.services.session.getState().running).toBe(true);
     handlers!.onEvent({
       type: "generation-completed", metrics: { outputTokens: 1_123, durationMs: 6_000 },

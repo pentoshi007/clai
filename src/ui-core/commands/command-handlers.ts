@@ -34,6 +34,7 @@ import { handleMcp } from "./mcp-commands.js";
 import { handleSkills } from "./skill-commands.js";
 import { handleRtk } from "./rtk-commands.js";
 import { handleRea } from "./rea-commands.js";
+import { handleSetup } from "./setup-commands.js";
 import { handlePrompts } from "./prompt-commands.js";
 import { handleSettings } from "./settings-commands.js";
 import { handleCreds } from "./credential-commands.js";
@@ -83,6 +84,7 @@ export function attachCommandHandlers(services: AppServices): void {
   c.setHandler("subagents", (i) => handleSubagents(services, i));
   c.setHandler("rtk", (i) => handleRtk(services, i));
   c.setHandler("rea", (i) => handleRea(services, i));
+  c.setHandler("setup", (i) => void handleSetup(services, i));
   c.setHandler("model", (i) => handleModel(services, i));
   c.setHandler("provider", (i) => handleProvider(services, i));
   c.setHandler("search", (i) => handleSearch(services, i));

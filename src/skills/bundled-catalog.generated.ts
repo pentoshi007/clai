@@ -4,7 +4,7 @@ export const BUNDLED_SKILLS: readonly BundledSkillDefinition[] = [
   {
     "name": "clai-superman-skill",
     "description": "Evidence-driven security operations, vulnerability research, pentesting and red teaming across web/API/JS, mobile, AD/identity, cloud, systems, wireless/IoT and AI/LLM agents. Use for security assessments, exploit validation, novel bug hunts, security code audits and incident/detection investigations; not routine development, ordinary debugging or simple security definitions.",
-    "digest": "add78b07edb147317f38ff52916e355f4a70bff8d3aaf4de9f6c2f2c3977b179",
+    "digest": "6b3260defd5ddf5c838282968b95af7ec4ab953e7c8f997e5441ab7e1b52b5e9",
     "resources": [
       "references/ai-agents.md",
       "references/bug-bounty.md",
@@ -30,6 +30,7 @@ export const BUNDLED_SKILLS: readonly BundledSkillDefinition[] = [
       "references/sources.md",
       "references/sweep-methodology.md",
       "references/systems-protocols.md",
+      "references/tooling-by-phase.md",
       "references/triage.md",
       "references/web-api-protocols.md",
       "references/web-api.md",

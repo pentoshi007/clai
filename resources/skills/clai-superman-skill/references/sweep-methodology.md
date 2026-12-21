@@ -70,8 +70,9 @@ Derived from OWASP WSTG (web), OWASP API Top 10 (API), OWASP ASVS (controls), OW
 - Request smuggling/desync (CL.TE, TE.CL, CL.0, H2 downgrade) with a determinism retest before any claim
 - Web cache poisoning/deception; unkeyed inputs; parser seams between CDN and origin
 - Race conditions / TOCTOU on balances, quotas, approvals, invitations, one-time actions; hidden sub-states; idempotency-key reuse
-- GraphQL: per-field/per-resolver auth, batching/aliasing limits, introspection as recon, nested-object traversal
-- gRPC/transcoding: per-method authorization, metadata spoofing, reflection; WebSocket/SSE: per-message auth, cross-site hijacking, subscription ownership
+- GraphQL: per-field/per-resolver auth, batching/aliasing limits, introspection as recon, mutation-over-GET, exposed playground, nested-object traversal
+- gRPC/transcoding: per-method authorization, metadata spoofing, reflection; WebSocket/SSE: per-message auth, cross-site hijacking, subscription ownership, frame-level type confusion/prototype pollution/oversized frames
+- Rate-limit trust: header spoofing (`X-Forwarded-For`, `X-Real-IP`) and path-case variants (`/api/`, `/Api/`) bypassing path-keyed limiters — the bypass mechanism is the finding, never a load demonstration
 - File processing: archive extraction (zip-slip, symlinks), converters fetching remote references, image/PDF/document parsers
 - Error handling and failure modes: stack traces, fail-open authorization on dependency errors, partial-commit states, mass-assignment during error paths
 

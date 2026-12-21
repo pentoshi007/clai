@@ -8,7 +8,7 @@ Draw user/tenant -> prompt/context -> retrieval/memory -> model -> tool broker -
 
 Record application/model/version, prompt/tool configuration where available, role and tenant, retrieval corpus, session history, temperature/seed when controllable and actual tool permissions. Avoid requiring hidden prompts or access the engagement does not grant.
 
-**Inventory before attacking:** every tool (name, schema, backing service, identity it acts as, approval requirements), every retrieval source and its ACL model, every memory store and its lifetime/keying, every delegation edge (agent→agent, agent→human approval), every output consumer (browser, SQL, shell, template, ticket system). The tool inventory is the attack surface; a chat box is just its doorbell.
+**Inventory before attacking:** every tool (name, schema, backing service, identity it acts as, approval requirements), every retrieval source and its ACL model, every memory store and its lifetime/keying, every delegation edge (agent→agent, agent→human approval), every output consumer (browser, SQL, shell, template, ticket system). The tool inventory is the attack surface; a chat box is just its doorbell. Enumerate the AI surface explicitly: chat/completion endpoints and SSE token streams (`/v1/chat/completions`, `/v1/messages`, `/api/chat`-class), RAG ingestion paths (document upload, URL crawlers, knowledge-base sync, citation links), agent tool metadata and call traces, and MCP endpoints (`/mcp` and SSE transports; JSON-RPC `initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`). Check whether authentication is enforced uniformly across chat, ingestion and MCP paths.
 
 ## Hypothesis families
 
@@ -63,6 +63,8 @@ Prompt injection is a mechanism, not automatic critical severity. A retrieved in
 ## MCP and plugin ecosystems specifically
 
 Treat every MCP server/tool as a third-party deputy with its own deputy problems: tool descriptions are prompt surface (poisoning, rug-pull definition changes after approval), tool arguments are injection surface into backing services, tool results are untrusted content fed to the model, and server identity/pinning decides which server the agent really talks to. Test: tool-definition change detection, consent binding to exact tool+arguments, least-privilege credentials per server, and cross-server chaining where one server's output authorizes another's action. A compromised or malicious server in scope is tested in isolation, never with production credentials.
+
+Probe exposed MCP endpoints (`/mcp`, SSE transports) for missing authentication, weak session binding (`Mcp-Session-Id` reused across users), overly broad `tools/list` or `resources/list` exposure, and classic injection inside tool arguments: SQL injection, path traversal through `resources/read` (`file://`, `../`), SSRF in URL arguments, and command injection in shell-backed tools. Server-side authorization must hold on every call of a multi-turn chain — a metadata read in turn 1, a write or egress in turn 2 — and a refusal produced only by the model's prompt is not a control. When an initial probe is blocked by a prompt filter or guardrail on an authorized in-scope target, test alternative phrasings, encodings, payload splitting, indirect context and multi-turn flows before concluding the boundary holds; record the refusal only if all fail.
 
 ## Reproducibility with stochastic systems
 

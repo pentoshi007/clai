@@ -176,7 +176,7 @@ describe("live generation callbacks", () => {
     handlers.onEvent({ type: "model-submitted" });
     expect(rate(h.session)).toBeUndefined();
     handlers.onEvent({ type: "generation-progress", metrics: { ...metrics, phase: "reasoning" } });
-    expect(rate(h.session)).toBe("think 40.0 tps");
+    expect(rate(h.session)).toBe("40.0 tps");
     handlers.onEvent({ type: "generation-progress", metrics: { ...metrics, phase: "response" } });
     expect(rate(h.session)).toBe("40.0 tps");
     handlers.onEvent({
