@@ -8,6 +8,7 @@ import * as commands from "../src/commands/update/process.js";
 import { sourceCleanupWorker } from "../src/commands/update/source-worker.js";
 
 const roots: string[] = [];
+const sourceBuildTimeoutMs = 30_000;
 function git(root: string, args: string[]): string {
   return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
@@ -22,16 +23,17 @@ function packageFiles(root: string, version: string, buildFails = false, install
 }
 function fixture(buildFails = false, installationFails = false) {
   const temp = mkdtempSync(join(tmpdir(), "clai-source-update-")); roots.push(temp);
+  const gitConfig = join(temp, "gitconfig");
+  writeFileSync(gitConfig, "[user]\nname = Updater fixture\nemail = fixture@example.test\n");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", gitConfig);
+  vi.stubEnv("npm_config_offline", "true");
   const upstream = join(temp, "upstream"); mkdirSync(upstream);
   git(upstream, ["init", "-b", "main"]);
-  git(upstream, ["config", "user.name", "Updater fixture"]);
-  git(upstream, ["config", "user.email", "fixture@example.test"]);
   writeFileSync(join(upstream, ".gitignore"), "node_modules\ndist\n");
   packageFiles(upstream, "4.14.4");
   git(upstream, ["add", "."]); git(upstream, ["commit", "-m", "old"]);
   const root = join(temp, "active");
   execFileSync("git", ["clone", "--quiet", upstream, root], { stdio: "pipe" });
-  git(root, ["config", "user.name", "Updater fixture"]); git(root, ["config", "user.email", "fixture@example.test"]);
   execFileSync(process.execPath, ["build.mjs"], { cwd: root, stdio: "pipe" });
   const head = git(root, ["rev-parse", "HEAD"]);
   packageFiles(upstream, "9.9.9", buildFails, installationFails);
@@ -53,7 +55,11 @@ function kept(root: string, head: string): void {
   expect(readFileSync(join(root, "node_modules", "fixture"), "utf8")).toBe("4.14.4");
   expect(readdirSync(root).some((name) => name.startsWith(".clai-update-"))).toBe(false);
 }
-afterEach(() => { vi.restoreAllMocks(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
 describe.skipIf(process.platform === "win32")("automatic source updates with real git/npm/build/runtime operations", () => {
   it("builds separately, fast-forwards, promotes and verifies without touching user configuration", async () => {
@@ -65,18 +71,18 @@ describe.skipIf(process.platform === "win32")("automatic source updates with rea
     expect(readFileSync(config, "utf8")).toBe('{"fixture":"preserve"}');
     expect(git(root, ["status", "--porcelain"])).toBe("");
     expect(git(root, ["worktree", "list", "--porcelain"]).match(/^worktree /gm)).toHaveLength(1);
-  });
+  }, sourceBuildTimeoutMs);
   it("keeps the checkout, dependencies and distribution when the isolated build fails", async () => {
     const { root, head, options } = fixture(true); trustedFixtureTransport();
     await expect(performUpdate(options)).rejects.toThrow(/status 1/);
     kept(root, head);
-  });
+  }, sourceBuildTimeoutMs);
   it("restores tracked files and old dependencies if installed runtime proof fails", async () => {
     const { root, head, options } = fixture(false, true); trustedFixtureTransport();
     await expect(performUpdate(options)).rejects.toThrow(/runtime verification failed/);
     kept(root, head);
     expect(git(root, ["status", "--porcelain"])).toBe("");
-  });
+  }, sourceBuildTimeoutMs);
   it("refuses dirty checkouts without modifying them", async () => {
     const { root, head, options } = fixture();
     const file = join(root, "package.json"); const changed = readFileSync(file, "utf8") + "\n"; writeFileSync(file, changed);
