@@ -38,7 +38,7 @@ Own-account proofs only; never leave poison that real users will receive beyond 
 High bystander risk: prefer replicas and own-request victim controls; never poison shared sockets/caches indiscriminately to "see if it works."
 
 - **Suitability first:** a front/back pair that parses framing differently (length vs transfer-encoding families, HTTP/2-to-HTTP/1 translation, obfuscated header handling). Single-server targets rarely qualify — say so and move on.
-- **Confirmation requires paired evidence:** your smuggled prefix affecting a subsequent controlled request (yours, on a controlled connection), with timing-only claims treated as leads. One timeout proves nothing.
+- **Confirmation requires paired evidence:** your smuggled prefix affecting a subsequent controlled request (yours, on a controlled connection), with timing-only claims treated as leads. One timeout proves nothing — and before any probe, send the identical clean request three times: if that baseline varies, the verdict is pool or configuration drift (record it as its own finding) and desync is inconclusive for that path. Any desync signal is provisional until a determinism retest of at least 10 probe repeats plus 5 clean controls on the same connection pattern; clean controls that also flip mean load-balancer drift, not request parsing. A front layer returning 400/422 for an ambiguous shape is a safe-shape negative for that shape — record what was not fuzzed; a gateway "no route" deny means nothing was proxied and nothing was tested.
 - **Impact proof:** the effect must land on a request other than the smuggling request itself (your second controlled request is the minimum victim).
 
 ## Races and state-machine abuse

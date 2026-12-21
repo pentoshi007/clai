@@ -40,6 +40,18 @@ Before confirming, answer the questions relevant to this mechanism:
 
 When evidence conflicts, use [triage](triage.md) to separate contradicted claims from missing evidence. Before sharing, use [release review](disclosure.md) for duplicate handling, redaction and corrections. Match known issues by cause and fix, not title alone.
 
+## Finding quality gates (calibrate before confirming)
+
+Apply these before a candidate becomes a confirmed finding; they complement the false-positive challenge above.
+
+- **End-to-end attacker outcome.** The PoC must show the attacker's goal achieved (unauthorized data actually returned, the injected command actually executing with output, another principal's resource actually read or modified), not merely that a vulnerable pattern exists or a vulnerable code path ran. When the mechanism fires but a downstream control blocks the goal, record a hardening note, not a finding.
+- **Measured impact.** State the attacker outcome as a number with its denominator ("3 of 20 payload variants returned other-tenant rows; 17 rejected"; "commands executed: 2, output returned: yes") and what the defense blocked. "The attacker can dump the table" is a claim; a measured count is evidence. If no number is obtainable, record what was attempted and why it is not measurable.
+- **Proof basis label.** Every finding states one of: `executed-live` (triggered against the real target), `executed-lab` (reproduced in a controlled replica) or `static-analysis-unexecuted`. Executed outranks static; anything never triggered is potential/suspect, never confirmed.
+- **Testing bounds.** State-changing requests are in bounds when they are the finding's mechanism. Prove the mechanism on your own objects or accounts first, then confirm cross-entity reach on at most three non-owned objects with the smallest request that demonstrates the boundary; prefer reversible values, restore originals where possible, and record every touched object ID in the evidence.
+- **Counterevidence and confidence rationale.** When confidence is not high, write what you tested that did not work and why the conclusion still holds. Both are optional fields in a report, never a reason to withhold a proven finding — and never a substitute for proof.
+- **Priority discipline.** Low-impact oracles (account-existence checks, username enumeration, response-timing differences) and low-yield misconfigurations (permissive CORS alone) are not standalone findings; record them only when they directly chain into account takeover, authentication bypass, or mass data exposure.
+- **Duplicate handling.** Before registering, search existing findings for the same root cause, endpoint and parameter. The same defect again extends that finding's evidence; a genuinely distinct entry point, parameter or privilege level is its own finding.
+
 ## Minimal safe PoC
 
 A PoC should include setup, controlled identities/objects, exact input/sequence, expected legitimate behavior, observed unauthorized behavior and cleanup. It should do only enough to demonstrate the property. Prefer one owned record, one harmless execution marker, one canary file or a read-only identity/capability check to dumping data or modifying production controls.

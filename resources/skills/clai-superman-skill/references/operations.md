@@ -91,6 +91,8 @@ Reuse an engagement's existing artifacts. For multi-stage work, keep these recor
 
 Ledger hygiene that separates pros from tourists:
 
+- **Write the wave debrief before moving on.** End each sub-investigation or parallel wave with three lists in the surface record and ledger: **falsified claims** (hypothesis plus the observed result that killed it, with evidence pointer), **observed deltas** (an observable status/header/cookie/redirect/field change with its exchange pair) and **adjacent pivots** (the next testable direction and why). A falsification without evidence stays open; pivots backed by recorded evidence are prioritized. Later planning reads this record instead of re-running the same tests ([external estate lessons](external-estate.md#end-of-wave-writeback)).
+
 - **Stable IDs** (`S-014`, `H-007`) so findings, evidence files and chat references stay joinable across days and compactions.
 - **One row per envelope.** Same URL with a different role, tenant, state, or API version is a different surface row until shared enforcement is proven.
 - **Evidence pointers, not evidence dumps.** Path/hash/line references in the ledger; raw captures in the evidence store. Secrets by secure reference only.
@@ -107,6 +109,10 @@ Use dispositions precisely:
 - **Blocked:** missing access, hardware, approval, availability or another prerequisite.
 - **Not applicable:** architecture or product behavior gives a defensible reason, with evidence.
 - **Untested:** discovered but no adequate assessment yet. Never relabel this "passed."
+
+**Scope every negative to its dimensions.** A negative observation (403/404, "not injectable", "no redirect") closes only the exact tuple it tested: host, path, method, principal/role, and state. Record the untested dimensions beside it (other methods, other roles, other parameters, cached vs fresh, mobile vs web) so nobody prunes those surfaces early. A newer conclusive (verified or negative-with-explicit-dimensions) observation supersedes an older blindspot for the same tuple; an incomplete, blocked or untyped observation never erases an open one. Generalize one probe into "no SQLi/access-control issue on this host" only with a discovery artifact covering the other dimensions.
+
+**Serialize stateful targets.** When a target has session, balance, inventory or authorization state that mutations can corrupt for other tests, run one mutating experiment at a time per host (or take a lease and wait for it) and use read-only work elsewhere meanwhile. Never sleep-poll for the lease, and never let two concurrent mutating tests on the same object contaminate each other's result or leave the target in a state that invalidates later claims. Record the ordering and any shared state touched in the ledger.
 
 A negative result has an envelope: build, vantage, principal, operation, representation, state and experiment. Reopen it when a material part of the envelope changes. Deduplicate by that envelope and hypothesis, not just URL or function name.
 
@@ -139,6 +145,35 @@ Reconcile differences: documented but unexposed, deployed but undocumented, UI-h
 **The four inventories that must agree.** Documented (docs/schemas), deployed (reachable behavior), client-called (JS/mobile/desktop code), and server-enforced (observed authorization). Any disagreement is a lead: documented-but-undeployed wastes no test time; deployed-but-undocumented is a prime target; client-called-but-server-unenforced is a finding waiting for its control test.
 
 **Technique sweep per surface.** For each surface, list every applicable technique from the loaded domain guides plus current research — new tricks, bypasses and variants from vendor research, PortSwigger, HackTricks, disclosed reports and conference work — critical/high-impact first, and record tried, refuted, not-applicable or blocked for each. Safe means every applicable technique was attempted and refuted within scope and rules, never merely that the first probes were clean.
+
+**Exhaustion needs an artifact.** A route or surface space may be declared exhausted only after a recorded discovery artifact covers: a real wordlist run (a curated API wordlist, at least ~50 entries, not a handful of root guesses), nested paths under every discovered route, a parameter matrix, an HTTP method matrix, and a static docs/JS review. A shallow burst of 404s on root nouns is never exhaustion; a bare claim of it is a test failure.
+
+## Completion rules for confirmed primitives
+
+Once a defect is confirmed, a deterministic checklist enumerates which higher-impact consequences are still untested — run it before closing that surface, so a confirmed primitive is not filed at its first, weakest form. Test each applicable chain only inside scope and only when preconditions are actually met (proven edge by edge, per the ladder):
+
+| Confirmed primitive | Check next |
+| --- | --- |
+| Any verified held capability (file read, SSRF, token mint, write access) | Every open requirement or capability target on the same host it could satisfy — bridge the two before marking the surface closed |
+| File read / traversal / LFI | App secrets reachable from it (`.env`-class config, framework secret key, `/proc/self/environ`) and whether those enable session forgery or code execution |
+| SSRF | Authorized internal services, local admin APIs, and cloud metadata endpoints reachable from the target |
+| SQL injection | Authentication bypass, privileged token/hash extraction, database file read/write escalation |
+| XSS with a live auth or admin surface | Account takeover routes: CSRF-token read, email/password change, or an admin state mutation from the victim context |
+| File upload | Extension/MIME bypass, filename path traversal, SVG/HTML stored XSS, or server-side execution |
+| AI/LLM/RAG/MCP surface observed | Indirect prompt injection, cross-tenant retrieval isolation, tool authorization, and a deterministic out-of-band proof |
+| Two or more test accounts plus an object surface | Cross-identity object matrix: IDs created by actor A replayed under actor B and unauthenticated |
+
+An applicable row whose preconditions are met and whose check is not run is an open surface, not a closed one. If the precondition is missing (only one account, no admin surface), record that as the blocker and the exact artifact that would unblock it.
+
+## Self-assessment against fixation and thrash
+
+Each round, judge your own last several tests against two failure modes and correct course:
+
+- **Single-route fixation:** the same route, payload family or endpoint repeated with no new result. Stop repeating it, review its falsified claims, and pivot to an orthogonal open frontier cell or a different vulnerability class.
+- **Shallow switching:** the surface changes every round but none is deepened. Stop hopping; deepen one recorded unpursued delta or adjacent pivot until it yields a fact or a falsified claim.
+- **Diversity floor:** while the goal is unmet and every open lead crowds one entry point, prioritize a fundamentally different uncovered direction (another entry surface, asset class, or exploit chain) over another synonym of the current one.
+
+The fix is one discriminating experiment tied to recorded evidence — not a new scan of the same kind.
 
 ## How elite operators prioritize
 

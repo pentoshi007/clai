@@ -19,6 +19,15 @@ Reconcile forward and backward paths. A source pattern with no reachable sink an
 
 **Invariant-first auditing (how zero-days are found in code).** Write the security invariants the system must hold (see [novel research](novel-research.md)). Then hunt violations by reading state transitions: create/update/delete/restore/migrate, approval, revocation, expiry, retry, partial failure. Logic bugs cluster where two operations share state without sharing enforcement. Follow the money/identity/state, not the linter.
 
+**Completeness artifacts for a large audit.** When the codebase is big or partitioned, the audit needs an artifact that proves nothing was silently dropped:
+
+1. **Inventory every attacker-reachable input first** (routes/handlers, RPC methods, message consumers, file parsers, uploads, imports/exports, webhooks, scheduled jobs with external influence) with `file:line` for each handler. Write it to the workspace before deep tracing.
+2. **Build the shared defense catalog before hunting:** middleware, auth wrappers, sanitizers, ORM base classes, framework validators and their enforcement order. Later elimination searches the whole codebase for these, not only the partition.
+3. **Trace forward per input and per vulnerability class**, down to the actual sink source (search navigates; reading the code judges).
+4. **Close every inventory line with an explicit disposition:** traced to a sink, tested and safe, or eliminated with cited evidence. A candidate failing reachability, attacker control, or new capability is a hardening note, never a finding.
+5. **Audit every parameter at each outbound call site**, not only the traced input; a scoping parameter (tenant, account, owner id) substituted, dropped, defaulted or widened between validation and the call is an authorization-bypass candidate. A sink is cleared only when all its call sites are checked; a property is server-controlled only when all its writers are.
+6. **Cross-check counts before summarizing:** every inventoried entry appears exactly once as confirmed, eliminated, or downgraded; every confirmed finding has its PoC and disposition.
+
 ## Language/runtime families
 
 | Surface | Useful hypotheses |

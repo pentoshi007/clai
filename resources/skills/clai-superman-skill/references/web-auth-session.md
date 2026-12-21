@@ -21,8 +21,11 @@ List each entrance separately — they rarely share enforcement: main login, adm
 
 Also map exits and changes: logout, password change, email change, MFA enroll/disable, session revoke-all, account delete, and recovery. Each is an authentication decision; test whether it demands the assurance it should (current password, step-up MFA) and whether it revokes what it should (other sessions, remember-device tokens, API keys, refresh tokens).
 
-## Registration and login
+## Registration, login, and credential testing
 
+- **Targeted identities only.** Test the users you were authorized to test with owner-sanctioned patterns; stop at the first authentication with one read-only proof and record "authorized by owner" beside the evidence. Never lock real users out or spray outside the agreed list.
+- **Lockout probe before any login battery.** Many daemons blackhole connections after N attempts without ever locking the account. Send a tiny probe burst first and measure the ban window: a fast matrix that dies at attempt N proved a defense, not a harness failure — say which, and correct the claim.
+- **Uniform errors yield to a crash differential.** If one identifier returns 500 while others return the standard error, validate with random controls on the same domain before calling it an oracle.
 - **Normalization confusion:** case, whitespace, Unicode, and email canonicalization (`+` tags, dots, IDN) creating duplicate or colliding accounts. Register the variant, then test which account receives recovery mail and which identity sessions bind to.
 - **Verification gates that are UI-only:** skip the verification step and call the post-verification API directly with the unverified session; replay a verification token against a different account; check whether unverified accounts can use sensitive operations.
 - **Oracles:** distinct errors, timing, or response sizes for valid vs invalid users, and for correct-password-wrong-MFA vs wrong-password. An oracle plus weak throttling is a credential attack; alone it is usually an observation.

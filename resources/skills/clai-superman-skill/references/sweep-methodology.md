@@ -1,0 +1,119 @@
+# Class-complete bug sweep and priority order
+
+Use during Stage 3 testing and Stage 5 severity descent: this is the canonical list of bug classes every in-scope surface is swept against, the order to test them in, and what to do when a control or edge blocks one of them. Technique depth lives in the matching domain guide; this file is the coverage ledger behind it.
+
+## The researcher's mentality (non-negotiable)
+
+Think and work like a top real-world security researcher, not a scanner operator:
+
+- **Hunt, don't audit for compliance.** Every surface is an opportunity until evidence refutes it. A clean result is an untested hypothesis, never a win.
+- **Try every applicable bug class, every time a condition for it appears.** No class is skipped because the first one came back clean, because it is tedious, or because the first payload failed. If a new input, role, state or version appears, re-sweep the classes it enables.
+- **High-impact first, always.** Prioritize by what a report pays and what breaks the target: auth bypass, object authorization, RCE, injection to data, SSRF to metadata, secrets and business-logic invariants before the small stuff. Never burn the budget polishing a low-severity observation while a critical class is untested.
+- **Do not give up on a blocker.** A WAF block, a filtered payload, a 403 or a failed login is the start of the next step, not the end. Research the blocking product and version, apply known effective bypass techniques one variable at a time with a control, try the class elsewhere (another surface, version, channel, oracle), and keep going until the ladder is genuinely exhausted — then record the blocked envelope and immediately move to the next unblocked work.
+- **Efficient and genius about it.** No blind spraying, no cosmetic repeats. One discriminating experiment beats ten noisy probes; measure, read the response, learn from it, and let each result choose the next move. Change one dimension per attempt, state the expected effect first, and never re-run the same failing test without a new reason.
+- **Honest at every step.** Never fabricate evidence or inflate impact to avoid a negative; an honest, precisely-scoped negative after real work is acceptable, a fabricated finding is not.
+
+## Priority tiers: what to try first, every time
+
+Order work by what a report pays and what breaks the target, not by what is easiest to run. Within a surface, sweep down the tiers; across the estate, finish the tier on every reachable surface before dropping the next tier to the same effort.
+
+| Tier | Classes (sweep these before anything below) |
+| --- | --- |
+| **P0 — critical / high impact** | Authentication bypass and broken auth (MFA bypass, session/cookie forgery, JWT/`alg:none`, OAuth/SAML redirect and assertion confusion, reset poisoning); object and function authorization (IDOR/BOLA/BFLA, cross-tenant read/write, mass assignment of role/owner/price fields); RCE (command/SSTI/deserialization/expression injection, file upload to execution); SQL/NoSQL injection reaching data; SSRF to internal services or cloud metadata; arbitrary file read/write and path traversal; production secrets and keys in client or artifacts; business-logic invariant breaks (price, balance, quota, refund, approval skip) |
+| **P1 — high** | Stored XSS to a privileged viewer or admin surface; CSRF on state-changing actions; XXE; request smuggling and cache poisoning/deception; subdomain takeover on OAuth/CSP/cookie-trust hosts; open redirect chained to token theft; token/secret leakage via logs, Referer, exports; privilege escalation on hosts/services; CI/CD and dependency-confusion paths |
+| **P2 — medium** | Reflected/DOM XSS without a privileged sink; blind SSRF without reach proof; rate-limit bypass chained to an oracle; information disclosure that unlocks a P0 path (keys, internal routes, version+build proof with a reachable CVE); IDOR that leaks only low-sensitivity metadata |
+| **P3 — low / observations** | Hardening gaps, header gaps, verbose errors, enumeration-only oracles, CORS reflections that read nothing — record as observations, report only when chained into a higher tier |
+
+A tier is a priority, not a filter: P1/P2/P3 classes are still swept on every surface before it is closed. When time is short, spend it on the highest tier with an untested precondition you can satisfy.
+
+## The class checklist to sweep per surface
+
+Derived from OWASP WSTG (web), OWASP API Top 10 (API), OWASP ASVS (controls), OWASP Top 10 (2025) and CWE (weakness mapping) plus the domain guides. On each surface (route × method × role × state), take the applicable rows and give each one a disposition — tried+refuted with envelope, confirmed, not-applicable with reason, or blocked with prerequisite.
+
+**Input and injection**
+- SQL / NoSQL / LDAP / XPath injection; ORM injection; second-order injection through stored data
+- OS command and argument injection; template injection (SSTI) and expression-language injection; code injection
+- Deserialization (Java/PHP/Python/.NET/Node), YAML/XML deserialization; object injection
+- XXE / XML entity expansion and parser differentials; file upload content and parser confusion
+- Path traversal / LFI / arbitrary file read/write; path normalization and encoding confusion
+- Header injection, CRLF, log injection, email header injection; host-header and forwarded-header trust
+- Prototype pollution (client and server); type confusion (scalar vs array vs object; duplicate keys)
+- Stored-XSS carriers: filenames, error echoes, profile fields, headers rendered in admin views
+
+**Access control**
+- BOLA/IDOR on every object verb (read, write, delete, export, share, bulk); nested and indirect object references; bulk endpoints accepting ID lists
+- BFLA/function-level: admin/privileged operations reachable by lower roles; HTTP method swaps; old API versions with weaker enforcement
+- Tenant isolation: cross-tenant reads/writes via any channel (UI, API, export, search, GraphQL, worker, cache)
+- Missing authentication on internal/undocumented endpoints; forced browsing; feature-flag and debug routes
+- Property-level (mass assignment / excessive data exposure): privileged fields accepted on write, extra fields returned on read
+- Role-change and account-lifecycle edges: downgraded/removed users, invitation acceptance, impersonation helpers
+
+**Session and identity**
+- Authentication entrances: login, API/mobile/legacy login, SSO callbacks, passwordless; enforcement parity across them
+- MFA/step-up: enforcement placement, bypass via remember-device/recovery/alternate entrance, OTP reuse and limits
+- Session: fixation, rotation, invalidation on logout/password change/revoke-all, cross-portal/cross-service token reuse
+- JWT: `alg:none`, RS→HS confusion, weak HMAC secret (offline crack with evidence), `kid`/`jku` injection, scope/audience confusion
+- OAuth/OIDC: `redirect_uri` validation, missing `state`/PKCE, code replay, account-linking and email-verification gaps
+- SAML: unsigned assertion, signature stripping, XSW, audience/recipient checks, replay
+- Password recovery: token entropy, lifetime, single-use, binding, host-header poisoning, bypass of MFA
+- Cookie scope: wildcard-domain cookie trust, `Secure`/`HttpOnly`/`SameSite` only when a theft path is proven
+
+**Client side**
+- Reflected, stored, DOM XSS; sinks (`innerHTML`, `eval`, navigation, `src`); sanitizer differentials
+- CSRF on state-changing GET/POST; token binding; SameSite in a real browser
+- CORS: credentialed read from an attacker origin; `null` origin; regex/subdomain trust flaws
+- Clickjacking on consequential actions; `postMessage` origin/source checks; DOM clobbering; prototype pollution to gadget
+- Open redirect and `window.opener`/postMessage leakage; service-worker and cached-response trust
+
+**Server-side and protocol**
+- SSRF (callback first, then internal reach/metadata); DNS rebinding; URL-parser confusion; redirect chaining
+- Request smuggling/desync (CL.TE, TE.CL, CL.0, H2 downgrade) with a determinism retest before any claim
+- Web cache poisoning/deception; unkeyed inputs; parser seams between CDN and origin
+- Race conditions / TOCTOU on balances, quotas, approvals, invitations, one-time actions; hidden sub-states; idempotency-key reuse
+- GraphQL: per-field/per-resolver auth, batching/aliasing limits, introspection as recon, nested-object traversal
+- gRPC/transcoding: per-method authorization, metadata spoofing, reflection; WebSocket/SSE: per-message auth, cross-site hijacking, subscription ownership
+- File processing: archive extraction (zip-slip, symlinks), converters fetching remote references, image/PDF/document parsers
+- Error handling and failure modes: stack traces, fail-open authorization on dependency errors, partial-commit states, mass-assignment during error paths
+
+**Business logic and state**
+- Workflow step skip/reorder, replay completion, interrupt between stages, alter related resource after validation
+- Negative/zero/fractional/extreme amounts, currency and unit confusion, coupon/credit stacking, client-trusted price/status
+- Verification and confirmation gates enforced only in UI; signature validation of webhooks and callbacks
+- Export/import/restore/purge/transfer endpoints: authorization, data scope, and mass-action abuse
+
+**Infrastructure, cloud, ops**
+- Exposed management planes (actuators, debug consoles, dashboards, databases, queues, orchestration) reachable from lower trust
+- TLS/DNS/mail: dangling records, zone transfer, IPv6 parity gaps, mTLS header spoofing; weak DMARC only when spoofing is demonstrated
+- Cloud: IAM policy and role trust, metadata access, public storage, function/queue triggers, OIDC subject conditions
+- CI/CD: untrusted-input injection into privileged workflows, runner and cache trust, mutable action pins, secret leakage
+- LLM/AI surfaces: indirect prompt injection, cross-tenant retrieval, tool-broker abuse, MCP tool-description poisoning
+
+## Always try every applicable class — condition, then class
+
+After a surface's first clean result, do not retire it. Enumerate which classes above apply to that surface's actual behavior and test each one with a real experiment (baseline, control, observed effect). A class is "not applicable" only with a cited reason (no such input, no such sink, no such state). When a new parameter, header, role, state, or version is discovered, re-run the applicable rows for it — the class sweep belongs to the surface's envelope, not to the URL alone.
+
+## When something blocks a class: keep going
+
+A block is a step in the attack, not a stopping point. Before recording a class as blocked, run the whole recovery ladder and log each attempt:
+
+1. **Identify the blocking layer.** WAF/CDN, gateway, application, auth, rate limit, network reachability — from the block page, headers, and the exact dimension (path, parameter, value, header, method, size) that triggers it.
+2. **Try the known-bypass ladder for that class** (the matching guide's bypass section; for WAF, [edge and WAF](edge-waf.md)): representation (encoding, Unicode, case, whitespace, null/control chars), request shape (content type, method, method-override, HTTP version, chunking), parser differential (duplicate params/headers/keys, path normalization, boundary confusion), alternate authorized surface (old API version, mobile API, GraphQL vs REST, worker/queue ingress, sibling vhost), origin discovery (the edge is not the origin).
+3. **Research the blocker by exact product and version.** Search primary sources for the WAF/gateway's inspection model, its known bypass techniques, and its own CVEs, plus current technique writeups (PortSwigger Top 10, vendor research, disclosed reports on the same stack). Apply only the techniques this target's behavior supports, one variable at a time, with a benign control.
+4. **Try the same class at a different surface or state.** If a parameter is filtered at the edge but the same operation exists behind an older API version, a batch endpoint, an import, a webhook, a worker or a different role, test there — enforcement rarely matches across channels.
+5. **Try a different encoding/parser chain.** Count normalize/validate/consume layers and aim at the seam: e.g. double-URL-encoded value decoded at the origin, JSON duplicate keys where the edge takes first and the origin takes last, multipart filename where the extension check and the executor disagree.
+6. **Change the oracle or the engine.** Callback listener, timing with interleaved controls, durable state read-back, second tenant view, or a controlled replica where instrumentation is allowed.
+7. **Sibling technique from the same class.** Different payload family, different injection context (header vs body vs cookie vs path), different HTTP verb, different content type, or a related class on the same invariant.
+
+Only when the ladder is exhausted for the class on that surface and time-box is spent do you record it as **blocked** with the layer, the representations tried, the research sources consulted, and the exact artifact or access that would unblock it — then immediately move to the next unblocked class or surface. Never stop the engagement on one blocked class; never pad the blocked note with "WAF blocked" without the dimension and the attempted bypasses. Never route around a scope or program-rule denial — that is a refusal, not a bypass target.
+
+## Close-out per surface
+
+Before a surface gets a final disposition, read its record back and confirm:
+
+- every applicable class row has a result (confirmed, refuted-with-envelope, not-applicable-with-reason, or blocked-with-ladder);
+- any confirmed class has had its completion-rule chains checked ([operations](operations.md#completion-rules-for-confirmed-primitives)) and its siblings swept (same root cause across roles, versions, channels, endpoints);
+- the highest-tier descents have real experiments, not a scanner pass for the record;
+- a blocked class names the layer, the attempted bypasses and the research consulted;
+- no class was skipped silently — a silent skip is a coverage failure, not a clean result.
+
+**Field kit.** The domain guide for each class (rung of its bypass ladder), the tech fingerprint for exact versions, disclosed reports and current technique research for the stack, a benign control for every bypass probe, and the engagement ledger to record each class disposition as it lands.

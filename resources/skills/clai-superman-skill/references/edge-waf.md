@@ -60,6 +60,10 @@ Report: the blocking layer identified, exact bypass representation (one request 
 
 Edge work is parser research. Nothing passes: fingerprint precisely which layer blocks (managed rule, anomaly score, challenge, rate, routing) and research that product's inspection model — what it normalizes, where it stops inspecting, which content types it parses. Payload dies at the origin too: the bug may not exist in that representation; return to [web and API](web-api.md) and change hypothesis, not encoding. One representation passes: minimize it, record the exact differential, and research whether sibling parsers (API gateway, backend framework, worker) share it — "shared-parser confusion," where components reuse parsing assumptions, is an active research theme. Origin hunt fails: deepen [recon](recon-surface.md) sources (history, certificates, mail, grey-cloud names) rather than scanning harder. Still blocked after honest ladder work: record the blocked envelope (layer, dimension, representations tried) and test through an alternate authorized surface. Flooding, challenge-solving farms, and fingerprint forgery are not next steps unless the engagement explicitly scopes bot-control evaluation.
 
+## Determinism and framing retest
+
+A desync or framing claim needs the same determinism bar as a race: three identical clean requests first (varying baseline = drift, not parser safety), then at least 10 probe repeats with 5 clean controls on the same connection pattern; a canary whose clean control also flips is load-balancer drift. A 400/422 rejecting an ambiguous shape is a safe-shape negative for that shape (record what was not fuzzed) and a gateway deny means nothing reached the origin. Full cheat sheet: [external estate lessons](external-estate.md#determinism-before-any-desync-or-noise-sensitive-claim).
+
 ## Micro-bypasses practitioners reach for first
 
 Rules are usually written against literal strings; origins interpret. These one-variable moves, tested with a benign twin, resolve a surprising share of "WAF blocked" stalls. Try in order, one at a time:

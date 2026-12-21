@@ -70,6 +70,10 @@ Discovery without triage drowns the engagement. Sort candidates by: authenticate
 
 **Recon traps:** scanner-found "endpoints" that are catch-all echoes; out-of-scope lookalikes on shared infrastructure; staging data mistaken for production impact; rate-limit or WAF noise mistaken for absence. Each trap has the same cure: a paired control on an owned resource.
 
+## Multi-host external estates
+
+Before any packet to an IP, confirm ownership from the registry allocation of that exact address; before trusting a scanner's empty result, verify its completion trailer and cross-check parsed counts against its own summary; before publishing a negative from a shared edge, confirm the normal request is stable across repeats (varying baseline = pool drift, not parser safety). Dashboards and monitoring hosts are credential vaults worth probing at login time, and a version-scrubbed service can still date itself through offered crypto suites. Full field rules: [external estate lessons](external-estate.md).
+
 ## Recon saturation gate
 
 No vulnerability testing starts until this checklist is complete for the in-scope target: every line done, not-applicable with reason, or blocked with prerequisite, and every discovered item recorded under `surfaces/` with type, source and status. Finding a new host, route, parameter, role or artifact is not a cue to test it — record it and keep mapping. When testing later reveals a new surface, reopen recon for that asset and finish its lines before probing it.
@@ -157,7 +161,7 @@ Recon blocked usually means a source is missing, not that assets are. Subdomains
 
 **Field kit (methods, not magic).** The public recon canon is tool-shaped for a reason: multi-source subdomain enumeration (Amass, Subfinder-class), resolution and live probing (dnsx/httpx-class), template scanning as hypothesis generation (Nuclei-class — every template hit still needs your paired control), content discovery (ffuf-class with derived lists), and continuous asset-graph thinking (BBOT/ProjectDiscovery-class pipelines). Run them as generators into the ledger, never as verdicts. Payload and technique references (PayloadsAllTheThings, HackTricks) shape probes; they do not replace understanding this target.
 
-**Signature moves practitioners try early:** combine at least two subdomain sources and diff them (the diff is the value); read every TLS certificate's SAN list for hidden names; mine JS before directory brute force; calibrate the catch-all on minute one; check the Wayback Machine for the routes the app forgot; fingerprint the stack, then read that stack's specific playbook page instead of generic lists.
+**Signature moves practitioners try early:** combine at least two subdomain sources and diff them (the diff is the value); read every TLS certificate's SAN list for hidden names; mine JS before directory brute force; calibrate the catch-all on minute one; check the Wayback Machine for the routes the app forgot; fingerprint the stack, then read that stack's specific playbook page instead of generic lists. For client-rendered apps, harvest every lazy chunk and mount the post-login shell with stubs before testing — method in [SPA and client recon](web-spa-recon.md); for multi-host external estates, apply the ownership, census and determinism rules in [external estate lessons](external-estate.md) before trusting any negative.
 
 ## Research shelf (open these when stuck)
 
