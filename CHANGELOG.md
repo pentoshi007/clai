@@ -1,5 +1,27 @@
 # Changelog
 
+## v5.17.0 — 2026-12-21
+
+### Built-in MCP servers
+
+- Ship Chrome, Firefox, Caido, and ZAP as built-in MCP servers. They appear as **available** in `/mcp` on new installations and after updating, with no project file or `/mcp add` step. Pick one in `/mcp`, or mention it in agent mode (for example `@mcp:firefox Show the open tabs`), and it starts on demand; nothing is installed or launched by listing, refreshing, or selecting all live servers.
+- A server you configure yourself with the same name always takes precedence, even when disabled or invalid, and session servers do too. Set `CLAI_MCP_BUILTINS=off` to hide the defaults, or a comma-separated subset such as `CLAI_MCP_BUILTINS=chrome,zap` to keep only some. Restart clai after changing these variables.
+- Chrome and Firefox run through their official MCP servers in isolated, headless profiles rather than your signed-in browser. Install Chrome (or Chromium on Linux) or Firefox 153+ locally, or point `CLAI_CHROME_PATH` / `CLAI_FIREFOX_PATH` at an executable. If Firefox reports that its process unexpectedly closed, update Firefox or set `CLAI_FIREFOX_PATH` to a current executable.
+
+### Full Caido and ZAP tool sets
+
+- Caido runs the pinned `caido-mcp-server` with its full default tool set — 86 tools across history, replay, WebSocket, race, scopes, findings, automate, intercept, tamper, workflows, environments, admin, and OOB — with no read-only mode or toolset restriction. Set `CAIDO_ACCESS_TOKEN` (or legacy `CAIDO_PAT`) to a local instance token, or use an existing Caido MCP login; `CAIDO_URL` overrides the default `http://127.0.0.1:8080`. Upstream credential redaction stays on, so sensitive header values are masked in results.
+- ZAP connects to the MCP Integration add-on's full catalog: spider, AJAX spider, and active scan start/stop/status, contexts, history, report generation, passive scan status, and the `zap_list_resources` / `zap_read_resource` tools for `zap://` resources. Set `ZAP_MCP_KEY` to the raw security key from **Options → MCP Integration** (not a `Bearer` token); the default endpoint is `https://localhost:8282`, overridable with the loopback-only `ZAP_MCP_URL`. Trust your ZAP root CA before launching (for example via `NODE_EXTRA_CA_CERTS`); TLS verification stays enabled and redirects are refused.
+- Tools that send traffic or change state follow clai's normal confirmation policy in agent mode. Ask mode remains limited to tools the server marks read-only, and configured secrets are redacted from catalogs, results, and errors.
+
+### First-use provisioning
+
+- On macOS, Windows, and Linux (x64 and ARM64), first use may download into the `tools/mcp` folder of your clai data directory: the browser servers from a pinned npm lockfile with lifecycle scripts disabled, plus SHA-256-verified geckodriver and Caido binaries from upstream releases. A compatible local Node.js with npm is used when present (`CLAI_MCP_NODE` selects one explicitly), with a checksum-verified private Node runtime as fallback. Browsers and the Caido/ZAP desktop apps themselves are not installed.
+
+### Tests and CI
+
+- Add coverage for default discovery, config precedence, provisioning integrity and cache recovery, full Caido/ZAP catalog passthrough, and picker/agent behavior, plus a built-output smoke script that now runs in CI on every platform.
+
 ## v5.16.1 — 2026-12-20
 
 ### Updating clai
