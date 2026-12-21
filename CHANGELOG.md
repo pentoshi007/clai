@@ -18,9 +18,32 @@
 
 - On macOS, Windows, and Linux (x64 and ARM64), first use may download into the `tools/mcp` folder of your clai data directory: the browser servers from a pinned npm lockfile with lifecycle scripts disabled, plus SHA-256-verified geckodriver and Caido binaries from upstream releases. A compatible local Node.js with npm is used when present (`CLAI_MCP_NODE` selects one explicitly), with a checksum-verified private Node runtime as fallback. Browsers and the Caido/ZAP desktop apps themselves are not installed.
 
+### Setup tooling command
+
+- Add `/setup` to send a normal agent prompt that detects the OS and architecture, checks every security tool in the superman skill's tooling reference that applies to this machine, installs missing ones, updates outdated ones with the same package manager, verifies each installed tool runs, and finishes with a concise table of already present, installed, updated, skipped, and failed tools. Extra text after `/setup` is appended as additional instructions, and the prompt is queued when a turn is already running.
+- Add the tooling-by-phase reference to the superman skill and document `/setup` in the README and command reference.
+
+### Generation speed and turn completion
+
+- Track reasoning and response streaming separately: each phase keeps its own token counter and elapsed time, so switching from thinking to answering no longer divides answer tokens by total turn time. Final answer metrics add completed response phases, include an `answer` sent through `turn.end` when it was not streamed, and reconcile with provider-reported token counts when available; billing is unchanged.
+- The footer shows the raw generation rate, with `~` marking a rate estimated from streamed text, and no separate `think`/`thk` label, in both Classic and OpenTUI.
+- Compaction token labels show `~` only for estimated counts: a provider-exact post-compaction measurement is displayed without the estimate mark, and measurement precision is preserved across session reloads.
+- Place the `turn.end` boundary reminder in the request context and append a fresh copy when the nearest cue is more than 8,192 estimated tokens back, so long tool runs and greetings still finish in one turn instead of being split into another round. The appended reminder never rewrites earlier messages, and final-message recovery requests are left intact.
+
+### Compaction
+
+- Bound post-compaction history without rewriting reusable prefixes: fit visible continuation records beside the original tool-aligned prefix when replay alone exhausts the summary budget, summarize them chronologically with the conversation, and keep bounded redacted excerpts of unsummarized tool calls and results, including failures, when a partial summary is unavoidable.
+- Preserve live requests, active tool groups, and the reusable wire prefix across repeated compactions; remove duplicate injected instructions, observations, and stale request blocks only from the replacement history. Covered for encrypted replay, oversized writes, repeated compactions, and serialized prefixes on Responses, Chat, Gemini, and Anthropic.
+
+### Agent skills
+
+- Add three reference modules to the `clai-superman-skill`: class-complete sweep methodology with a bug-class checklist, P0–P3 priority tiers and a bypass/research ladder for blocked classes; SPA and client-side recon with chunk-map harvesting, stub-mounted post-login shells and multi-sample parameter inference; and external-estate field lessons on ownership, CT/DNS census, scanner failures, determinism retests and verdict vocabulary. Add a tooling-by-phase reference with the phase/situation tool map, pacing, wordlists, raw-wire and race tooling, missing-tool handling, and the canonical `/setup` tool inventory.
+- Strengthen the skill core and domain guides with falsification-first differentials, constant-gate sweep stops, dimension-scoped negatives, measured impact with a proof-basis label, discovery-completeness artifacts before any exhaustion claim, confirmed-primitive completion chains and stored traffic reuse, plus refreshed guidance for offline artifact extraction, MCP endpoint authorization, EDR telemetry surfaces, vendor-fix patch recovery, mobile instrumentation and red-team work. Regenerate the embedded skill catalog and content.
+
 ### Tests and CI
 
 - Add coverage for default discovery, config precedence, provisioning integrity and cache recovery, full Caido/ZAP catalog passthrough, and picker/agent behavior, plus a built-output smoke script that now runs in CI on every platform.
+- Add regression coverage for compaction footprint and prefix continuity, phase-separated generation progress, the refreshed turn boundary reminder in native and text protocols, the footer generation rate in both terminals, and `/setup`; sync the tool catalog guard and isolate source-update builds.
 
 ## v5.16.1 — 2026-12-20
 
