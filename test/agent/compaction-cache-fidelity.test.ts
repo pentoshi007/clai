@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage, CompletionRequest } from "../../src/types.js";
-import { buildAnthropicBody } from "../../src/llm/anthropic.js";
+import { expectWirePrefix, wirePrefix } from "./wire-prefix.js";
 import { successfulRequestSnapshot } from "../../src/llm/routing/attempt-request.js";
 import { compactMessagesWithSummary, isCompactionMemoryMessage } from "../../src/agent/context-manager.js";
 import { carriedUserInstructions, renderUserInstructions } from "../../src/agent/context/compaction-user-instructions.js";
@@ -48,13 +48,6 @@ function request(): CompletionRequest {
   };
 }
 
-function blocks(body: { messages: Array<{ role: string; content: string | Array<Record<string, unknown>> }> }) {
-  return body.messages.flatMap(({ role, content }) => {
-    const parts = typeof content === "string" ? [{ type: "text", text: content }] : content;
-    return parts.map(({ cache_control: _, ...block }) => ({ role, ...block }));
-  });
-}
-
 beforeEach(() => {
   complete.mockReset().mockResolvedValue({
     provider: "anthropic",
@@ -64,41 +57,37 @@ beforeEach(() => {
   });
 });
 
+const rule = { id: "S1", scope: "session" as const, text: "Preserve public API compatibility." };
+const style = { id: "S2", scope: "session" as const, text: "Use descriptive test names." };
+const reworded = { ...rule, text: "Keep public APIs backward compatible." };
+const quote = "Allow breaking API changes only on the v2 branch.";
+const replacement = { id: "S3", scope: "session" as const, text: quote };
+const taskRule = { id: "T1", scope: "task" as const, task: "API review", text: "Do not touch the generated client." };
+const projectBlock = "PROJECT INSTRUCTIONS\n--- .clai/INSTRUCTIONS.md (this project) ---\n- Use the existing formatter.";
+const story = "## Active goal\nApply the verified test fix.\n\n## Work done\n- Inspected the failing test.\n\n## Current state and next steps\n1. Apply the verified fix.";
+const rounds = [
+  { text: `${story}\n\n${renderUserInstructions([reworded, style])}`, expected: [reworded, style] },
+  { text: `## User instructions\n- [S1] (retired) user: "missing source quote"\n\n${story}`, expected: [reworded, style] },
+  {
+    text: `## User instructions\n- [S1] (retired) user: ${JSON.stringify(quote)}\n- (session) ${quote}\n\n${story}`,
+    user: quote, expected: [style, replacement],
+  },
+  { text: `${renderUserInstructions([taskRule])}\n\n${story}`, expected: [style, replacement, taskRule] },
+  { text: `${renderUserInstructions([taskRule, style])}\n\n${story}`, expected: [style, replacement, taskRule] },
+  { text: story, expected: [style, replacement] },
+];
+
 describe("compaction request cache fidelity", () => {
   it("keeps instructions, project files and a cache-identical request prefix over six single-request compactions", async () => {
-    const rule = { id: "S1", scope: "session" as const, text: "Preserve public API compatibility." };
-    const style = { id: "S2", scope: "session" as const, text: "Use descriptive test names." };
-    const reworded = { ...rule, text: "Keep public APIs backward compatible." };
-    const quote = "Allow breaking API changes only on the v2 branch.";
-    const replacement = { id: "S3", scope: "session" as const, text: quote };
-    const taskRule = { id: "T1", scope: "task" as const, task: "API review", text: "Do not touch the generated client." };
-    const projectBlock = "PROJECT INSTRUCTIONS\n--- .clai/INSTRUCTIONS.md (this project) ---\n- Use the existing formatter.";
-    const story = "## Active goal\nApply the verified test fix.\n\n## Work done\n- Inspected the failing test.\n\n## Current state and next steps\n1. Apply the verified fix.";
-    const generated = [
-      `${story}\n\n${renderUserInstructions([reworded, style])}`,
-      `## User instructions\n- [S1] (retired) user: "missing source quote"\n\n${story}`,
-      `## User instructions\n- [S1] (retired) user: ${JSON.stringify(quote)}\n- (session) ${quote}\n\n${story}`,
-      `${renderUserInstructions([taskRule])}\n\n${story}`,
-      `${renderUserInstructions([taskRule, style])}\n\n${story}`,
-      story,
-    ];
-    const expected = [
-      [reworded, style],
-      [reworded, style],
-      [style, replacement],
-      [style, replacement, taskRule],
-      [style, replacement, taskRule],
-      [style, replacement],
-    ];
     let original = request();
     original.messages.splice(1, 1,
       { role: "system", content: projectBlock },
       { role: "system", content: `Session memory from compacted earlier turns:\n\n${renderUserInstructions([rule, style])}\n\n${story}`, compaction: { recentUserPrompts: [], userInstructions: [rule, style] } },
     );
 
-    for (let round = 0; round < generated.length; round += 1) {
-      if (round === 2) original.messages.at(-1)!.content = quote;
-      complete.mockResolvedValueOnce({ provider: original.provider, model: original.model, text: generated[round], finishReason: "stop" });
+    for (const [round, { text, user, expected }] of rounds.entries()) {
+      if (user) original.messages.at(-1)!.content = user;
+      complete.mockResolvedValueOnce({ provider: original.provider, model: original.model, text, finishReason: "stop" });
       const snapshot = successfulRequestSnapshot("anthropic", original.model!, original);
       const history: ChatMessage[] = [...original.messages, { role: "assistant", content: "The test review is complete." }];
       const before = structuredClone(history);
@@ -111,7 +100,7 @@ describe("compaction request cache fidelity", () => {
       expect(complete).toHaveBeenCalledTimes(round + 1);
       expect(result.strategy).toBe("direct");
       expect(result.messages[0]).toEqual(original.messages[0]);
-      expect(carriedUserInstructions(result.messages)).toEqual(expected[round]);
+      expect(carriedUserInstructions(result.messages)).toEqual(expected);
       const memory = result.messages.find(isCompactionMemoryMessage)!;
       expect(memory.content).not.toContain("(retired)");
       expect(memory.content.match(/## User instructions/g)).toHaveLength(1);
@@ -120,13 +109,7 @@ describe("compaction request cache fidelity", () => {
 
       const sent = complete.mock.calls[round]![0] as CompletionRequest;
       expect(sent.messages.slice(0, snapshot.messages.length)).toEqual(snapshot.messages);
-      const priorWire = JSON.parse(buildAnthropicBody(original, false));
-      const compactionWire = JSON.parse(buildAnthropicBody(sent, false));
-      expect(compactionWire.system).toEqual(priorWire.system);
-      expect(compactionWire.tools).toEqual(priorWire.tools);
-      expect(compactionWire.thinking).toEqual(priorWire.thinking);
-      expect(compactionWire.tool_choice).toEqual(priorWire.tool_choice);
-      expect(blocks(compactionWire).slice(0, blocks(priorWire).length)).toEqual(blocks(priorWire));
+      expectWirePrefix(original, sent, "anthropic");
 
       const candidate = prepareCompactionCandidateMessages({
         messages: result.messages,
@@ -139,7 +122,9 @@ describe("compaction request cache fidelity", () => {
       original = { ...original, messages: JSON.parse(JSON.stringify([...candidate, { role: "user", content: `Review module ${round + 1}.` }])) };
     }
   });
+});
 
+describe("scope preservation during automatic compaction", () => {
   it("sends both scope lists after auto-compaction without editing the replay prefix", async () => {
     const original = request();
     const requestContext = `${REQUEST_CONTEXT_PREFIX}\n${scopeContextMessage({
@@ -162,16 +147,15 @@ describe("compaction request cache fidelity", () => {
     expect(result.summarized).toBe(true);
     expect(complete).toHaveBeenCalledTimes(1);
     const summaryRequest = complete.mock.calls[0]![0] as CompletionRequest;
-    const previousWire = JSON.parse(buildAnthropicBody(original, false));
-    const summaryWire = JSON.parse(buildAnthropicBody(summaryRequest, false));
-    const resumedWire = JSON.parse(buildAnthropicBody({ ...original, messages: result.messages }, false));
-    expect(blocks(summaryWire).slice(0, blocks(previousWire).length)).toEqual(blocks(previousWire));
-    expect(resumedWire.system).toEqual(previousWire.system);
-    expect(resumedWire.tools).toEqual(previousWire.tools);
-    expect(blocks(resumedWire).at(-1)).toMatchObject({ text: expect.stringContaining(requestContext) });
+    expectWirePrefix(original, summaryRequest, "anthropic");
+    const resumed = wirePrefix({ ...original, messages: result.messages }, "anthropic");
+    expect(resumed.header).toBe(wirePrefix(original, "anthropic").header);
+    expect(resumed.timeline.at(-1)).toContain(JSON.stringify(requestContext).slice(1, -1));
   });
+});
 
-  it("quotes a single active prompt without rewriting the cached replay prefix", async () => {
+describe("replay of live prompts and inherited instructions", () => {
+  it("retains the active prompt once without rewriting the cached replay prefix", async () => {
     const original = request();
     const prompt: ChatMessage = { role: "user", content: "Fix scrolling without dropping any transcript content." };
     original.messages = [original.messages[0]!, prompt];
@@ -191,16 +175,10 @@ describe("compaction request cache fidelity", () => {
     expect(complete).toHaveBeenCalledTimes(1);
     const sent = complete.mock.calls[0]![0] as CompletionRequest;
     expect(sent.messages.slice(0, snapshot.messages.length)).toEqual(snapshot.messages);
-    const priorWire = JSON.parse(buildAnthropicBody(original, false));
-    const compactionWire = JSON.parse(buildAnthropicBody(sent, false));
-    expect(compactionWire.system).toEqual(priorWire.system);
-    expect(compactionWire.tools).toEqual(priorWire.tools);
-    expect(compactionWire.thinking).toEqual(priorWire.thinking);
-    expect(compactionWire.tool_choice).toEqual(priorWire.tool_choice);
-    expect(blocks(compactionWire).slice(0, blocks(priorWire).length)).toEqual(blocks(priorWire));
+    expectWirePrefix(original, sent, "anthropic");
     const memory = result.messages.find(isCompactionMemoryMessage)!;
-    expect(memory.content).toContain(`> ${prompt.content}`);
-    expect(memory.content).not.toContain("See the retained user message below.");
+    expect(memory.content).not.toContain(prompt.content);
+    expect(result.messages.filter(message => message.content.includes(prompt.content))).toEqual([prompt]);
     expect(memory.compaction?.recentUserPrompts).toEqual([]);
     expect(result.messages).toContain(prompt);
     expect(history).toEqual(before);
@@ -228,16 +206,17 @@ describe("compaction request cache fidelity", () => {
     expect(sent.messages.slice(0, snapshot.messages.length)).toEqual(snapshot.messages);
     expect(sent.messages.at(-1)?.content).toContain(rule.text);
     expect(sent.messages.at(-1)?.content).toContain("INSTRUCTIONS CARRIED FROM THE PREVIOUS MEMORY");
-    const priorWire = JSON.parse(buildAnthropicBody(original, false));
-    const compactionWire = JSON.parse(buildAnthropicBody(sent, false));
-    expect(compactionWire.system).toEqual(priorWire.system);
-    expect(compactionWire.tools).toEqual(priorWire.tools);
-    expect(compactionWire.thinking).toEqual(priorWire.thinking);
-    expect(blocks(compactionWire).slice(0, blocks(priorWire).length)).toEqual(blocks(priorWire));
+    expectWirePrefix(original, sent, "anthropic");
     expect(carriedUserInstructions(result.messages)).toEqual([rule]);
     expect(history).toEqual(before);
   });
+});
 
+describe("last successful request settings", () => {
+  const fallback = {
+    provider: "openai", model: "other-model", systemContent: "Summarize", maxTokens: 12_288,
+    stream: false, qualityRetry: false, retryOnTruncation: false, retryOnRequestShapeRejection: false,
+  } as const;
   it("preserves image blocks and generation settings through the serialized replay prefix", async () => {
     const original = request();
     const snapshot = successfulRequestSnapshot("anthropic", "claude-sonnet-4-5", original);
@@ -254,19 +233,7 @@ describe("compaction request cache fidelity", () => {
     });
     expect(plan?.messages.slice(0, snapshot.messages.length)).toEqual(snapshot.messages);
 
-    await executeCompactionSummary({
-      provider: "openai",
-      model: "other-model",
-      systemContent: "Unused summary system",
-      prompt: "Summarize the session.",
-      maxTokens: 12_288,
-      baseRequest: snapshot,
-      history,
-      stream: false,
-      qualityRetry: false,
-      retryOnTruncation: false,
-      retryOnRequestShapeRejection: false,
-    });
+    await executeCompactionSummary({ ...fallback, prompt: "Summarize the session.", baseRequest: snapshot, history });
 
     expect(complete).toHaveBeenCalledTimes(1);
     const sent = complete.mock.calls[0]![0] as CompletionRequest;
@@ -275,13 +242,7 @@ describe("compaction request cache fidelity", () => {
     expect(sent.provider).toBe(original.provider);
     expect(sent.model).toBe(original.model);
     expect(sent.messages).toEqual(plan?.messages);
-    const before = JSON.parse(buildAnthropicBody(original, false));
-    const after = JSON.parse(buildAnthropicBody(sent, false));
-    expect(after.tools).toEqual(before.tools);
-    expect(after.system).toEqual(before.system);
-    expect(after.thinking).toEqual(before.thinking);
-    expect(after.tool_choice).toEqual(before.tool_choice);
-    expect(blocks(after).slice(0, blocks(before).length)).toEqual(blocks(before));
+    expectWirePrefix(original, sent, "anthropic");
     expect(original).toEqual(request());
   });
 
@@ -290,19 +251,7 @@ describe("compaction request cache fidelity", () => {
     const snapshot = successfulRequestSnapshot("anthropic", "claude-sonnet-4-5", original);
     const sourceMessages = original.messages.slice(0, 3);
 
-    await executeCompactionSummary({
-      provider: "openai",
-      model: "other-model",
-      systemContent: "Summarize",
-      prompt: "Summarize only this prefix.",
-      maxTokens: 12_288,
-      requestSettings: snapshot,
-      sourceMessages,
-      stream: false,
-      qualityRetry: false,
-      retryOnTruncation: false,
-      retryOnRequestShapeRejection: false,
-    });
+    await executeCompactionSummary({ ...fallback, prompt: "Summarize only this prefix.", requestSettings: snapshot, sourceMessages });
 
     expect(complete).toHaveBeenCalledTimes(1);
     const sent = complete.mock.calls[0]![0] as CompletionRequest;
@@ -318,7 +267,9 @@ describe("compaction request cache fidelity", () => {
     });
     expect(sent.messages.slice(0, sourceMessages.length)).toEqual(sourceMessages);
   });
+});
 
+describe("compaction quality retries", () => {
   it.each([
     ["reasoning-only", () => ({
       provider: "anthropic",

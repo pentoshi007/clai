@@ -6,7 +6,8 @@ import {
   AGENT_INSTRUCTIONS_PREFIX,
 } from "../../src/agent/injected-blocks.js";
 import { PLAN_CONTEXT_PREFIX } from "../../src/agent/plan-tool.js";
-import { prepareCompactionCandidateMessages } from "../../src/agent/turn/compaction-candidate.js";
+import { prepareCompactionCandidateMessages, refreshCompactedSession } from "../../src/agent/turn/compaction-candidate.js";
+import { upsertRequestContextMessage } from "../../src/llm/system-messages.js";
 
 const plan: SessionPlan = {
   sessionId: "session-1",
@@ -40,6 +41,7 @@ describe("compaction candidate preparation", () => {
 
     expect(source).toEqual(baseMessages());
     expect(candidate).not.toBe(source);
+    expect(candidate.some(message => message.content.includes("stale"))).toBe(false);
     expect(candidate.slice(-3).map((message) => message.content)).toEqual([
       `${AGENT_INSTRUCTIONS_PREFIX}\ncurrent rules`,
       `${ACTIVE_SKILLS_PREFIX}\ncurrent skills`,
@@ -67,4 +69,20 @@ describe("compaction candidate preparation", () => {
     expect(latestLive(ACTIVE_SKILLS_PREFIX)).toBe(false);
     expect(latestLive(PLAN_CONTEXT_PREFIX)).toBe(true);
   });
+});
+
+it.each([true, false])("retains a single copy of the current scope whether session state is refreshed or suppressed (%s)", refresh => {
+  const scope = "ENGAGEMENT SCOPE\nCurrent scope applies.";
+  const standalone = `REQUEST CONTEXT\n${scope}`;
+  const full = `REQUEST CONTEXT\nCurrent mode\n\n${scope}\n\nEnvironment`;
+  const messages: ChatMessage[] = [{ role: "system", content: standalone }];
+  const planBlock = { role: "system", content: "ACTIVE PLAN for this session" } as const;
+  messages.push(planBlock);
+  refreshCompactedSession(messages, () => {
+    if (refresh) upsertRequestContextMessage(messages, full);
+  });
+  expect(messages).toEqual([{ role: "system", content: refresh ? full : standalone }, planBlock]);
+  upsertRequestContextMessage(messages, "REQUEST CONTEXT\nNext turn");
+  expect(messages).toHaveLength(3);
+  expect(messages[1]).toBe(planBlock);
 });

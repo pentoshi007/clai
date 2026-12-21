@@ -1,10 +1,11 @@
-import type { ChatMessage, ProviderId, ToolDefinition } from "../../types.js";
+import type { ChatMessage, ProviderId, ReasoningPreference, ToolDefinition } from "../../types.js";
 import { accountAssembledRequest } from "../request-accounting.js";
 
 export interface CompactionRequestEstimatorPorts {
   readonly provider: () => ProviderId;
   readonly model: () => string;
   readonly selectTools: () => ToolDefinition[] | undefined;
+  readonly thinking?: (() => ReasoningPreference | undefined) | undefined;
 }
 
 const estimate = (
@@ -17,7 +18,8 @@ const estimate = (
     model: ports.model(),
     messages,
     stream: true,
-    ...(tools?.length ? { tools } : {}),
+    reasoning: ports.thinking?.(),
+    ...(tools?.length ? { tools, toolChoice: "auto", parallelToolCalls: true } : {}),
   }).accounting.requestTokens;
 };
 

@@ -103,8 +103,10 @@ describe("recent conversation memory", () => {
     const third = await compactMessagesWithSummary(second.messages, async () => SUMMARY);
     expect(recentUserPrompts(third.messages).map((prompt) => prompt.content)).toEqual(prompts);
   });
+});
 
-  it.each(["summary", "mechanical"] as const)("quotes the only live prompt through repeated %s compaction", async (strategy) => {
+describe("unfinished requests and tool groups", () => {
+  it.each(["summary", "mechanical"] as const)("keeps a single live prompt through repeated %s compaction", async (strategy) => {
     const request: ChatMessage = { role: "user", content: "Fix scrolling on the cloud VM.\nKeep every transcript item." };
     let history: ChatMessage[] = [
       { role: "system", content: "Stable instructions" },
@@ -118,8 +120,8 @@ describe("recent conversation memory", () => {
         ? (await compactMessagesWithSummary(history, async () => SUMMARY, { budgetTokens: 0, preserveActiveTurn: true })).messages
         : compactMessages(history, { budgetTokens: 0 });
       const memory = result.find(isCompactionMemoryMessage)!;
-      expect(memory.content).toContain("> Fix scrolling on the cloud VM.\n> Keep every transcript item.");
-      expect(memory.content).not.toContain("See the retained user message below.");
+      expect(memory.content).not.toContain("Fix scrolling on the cloud VM.");
+      expect(memory.content).toContain("the full message is retained live");
       expect(memory.content.match(/### \d+\./g)).toHaveLength(1);
       expect(memory.compaction?.recentUserPrompts).toEqual([]);
       expect(recentUserPrompts(result).map(({ content }) => content)).toEqual([request.content]);
@@ -158,7 +160,9 @@ describe("recent conversation memory", () => {
     expect(result.messages).toContain(history[6]);
     assertValidToolProtocol(result.messages);
   });
+});
 
+describe("real prompts versus recovery messages", () => {
   it("keeps the live request when automatic compaction follows a text response", async () => {
     const history = researchHistory();
     const result = await compactMessagesWithSummary(history, async () => SUMMARY, { preserveActiveTurn: true });
@@ -178,13 +182,15 @@ describe("recent conversation memory", () => {
     const result = await compactMessagesWithSummary(history, async () => SUMMARY);
     const memory = result.messages.find(isCompactionMemoryMessage)!;
 
-    expect(memory.content.match(/> Explain caching/g)).toHaveLength(2);
-    expect(memory.content).not.toContain("See the retained user message below.");
+    expect(memory.content.match(/> Explain caching/g)).toHaveLength(1);
+    expect(result.messages.map(message => message.content).join("\n").match(/Explain caching/g)).toHaveLength(2);
     expect(recentUserPrompts(result.messages).map(({ content }) => content)).toEqual(["Explain caching", "Explain caching"]);
     expect(memory.content).not.toContain("> You wrote a message");
     expect(result.messages.some((message) => message === history[2])).toBe(true);
   });
+});
 
+describe("bounded prompt excerpts", () => {
   it("bounds historical prompt excerpts while preserving both ends and redacting secrets", async () => {
     const secret = "sk-abcdefgh123456789";
     const prompt = `opening ${secret} ${"evidence ".repeat(20_000)} closing constraint`;
@@ -214,15 +220,17 @@ describe("recent conversation memory", () => {
     ], async () => SUMMARY, { budgetTokens: 0, preserveActiveTurn: true });
     const memory = result.messages.find(isCompactionMemoryMessage)!;
 
-    expect(memory.content).toContain("> opening");
-    expect(memory.content).toContain("closing constraint");
-    expect(memory.content).toContain("excerpt; middle omitted for length");
-    expect(memory.content).not.toContain(secret);
+    expect(memory.content).not.toContain("> opening");
+    expect(memory.content).not.toContain("closing constraint");
+    expect(memory.content).toContain("the full message is retained live");
+    expect(JSON.stringify(memory)).not.toContain(secret);
     expect(recentUserPrompts(result.messages)[0]!.content.length).toBeLessThanOrEqual(RECENT_USER_PROMPT_CHAR_BUDGET);
     expect(result.messages).toContain(request);
     expect(request.content).toContain(secret);
   });
+});
 
+describe("memory eligibility and validation", () => {
   it("distinguishes final answers from tools, reasoning-only responses, and recovery prompts", () => {
     expect(hasCompletedConversationTurn(researchHistory())).toBe(true);
     expect(hasCompletedConversationTurn(researchHistory().slice(0, 9))).toBe(false);

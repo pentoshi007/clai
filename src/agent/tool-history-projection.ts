@@ -406,7 +406,7 @@ export function parseCanonicalTextToolCalls(content: string): NativeToolCall[] {
   return canonicalTextToolFences(content).map((fence) => fence.call);
 }
 
-function removeCanonicalTextToolFences(
+export function removeCanonicalTextToolFences(
   content: string,
   fences: readonly CanonicalTextToolFence[],
 ): string {

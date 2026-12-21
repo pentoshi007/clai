@@ -1,8 +1,14 @@
 import { AGENT_INSTRUCTIONS_PREFIX } from "../../instructions/load.js";
 import { redactSecrets } from "../../llm/provider.js";
-import { hasReasoningMarker } from "../../llm/reasoning-marker.js";
-import { ACTIVE_SKILLS_PREFIX } from "../../skills/catalog.js";
-import { compactionSourcePrefixEnd } from "./compaction-source-prefix.js";
+import { compactionSourcePrefixEnd, fitVisibleContinuation } from "./compaction-source-prefix.js";
+import {
+  compactExcerpt,
+  compactionHistoryStart,
+  POST_COMPACT_SOFT_UPPER_BAND_TOKENS,
+  retainedContinuation,
+  staleCompactionBlock,
+  trimContinuation,
+} from "./compaction-continuation.js";
 import { latestUserMessage } from "./latest-user-message.js";
 import {
   hasCompletedConversationTurn,
@@ -35,9 +41,8 @@ import {
   COMPACTION_SYSTEM_PROMPT,
   normalizeCompactionSummary,
 } from "../compaction-summary.js";
-import { DURABLE_ENVELOPE_PREFIX, isDurableEnvelopeContent } from "../durable-envelope.js";
-import { isDurableInjectedBlock } from "../durable-blocks.js";
-import { latestKeyedBlock, MCP_CONTEXT_PREFIX, upsertAgentInstructionsMessage } from "../injected-blocks.js";
+import { DURABLE_ENVELOPE_PREFIX } from "../durable-envelope.js";
+import { latestKeyedBlock, upsertAgentInstructionsMessage } from "../injected-blocks.js";
 import { estimateMessagesTokens } from "../request-accounting.js";
 import { isResponderResultLedgerMessage, RESPONDER_RESULT_LEDGER_PREFIX } from "../responder-context.js";
 import {
@@ -47,7 +52,7 @@ import {
   projectToolHistory,
 } from "../tool-history.js";
 
-export const POST_COMPACT_SOFT_UPPER_BAND_TOKENS = 20_000;
+export { POST_COMPACT_SOFT_UPPER_BAND_TOKENS };
 
 type TailPreferMax = { tool: number; assistant: number; user: number };
 
@@ -109,563 +114,236 @@ export interface CompactionSummaryStage {
   readonly sourceMessages?: readonly ChatMessage[] | undefined;
 }
 
-export async function compactMessagesWithSummary(
-  messages: ChatMessage[],
-  summarize: (
-    prompt: string,
-    stage?: CompactionSummaryStage,
-  ) => Promise<string>,
-  options: CompactOptions = {},
-  sessionTranscript?: string | undefined,
-): Promise<CompactResult> {
-  messages = projectToolHistory(messages).messages;
-  const before = messages.length;
-  const beforeTokens = estimateMessagesTokens(messages);
-  const isForced = options.budgetTokens === 0;
+type Summarize = (prompt: string, stage?: CompactionSummaryStage) => Promise<string>;
+type Summary = { text: string; strategy: CompactionStrategy; retainedStart: number };
 
-  let keepRecent = Math.max(2, options.keepRecent ?? DEFAULT_KEEP_RECENT);
-  const completedTurn = options.preserveActiveTurn !== true &&
-    hasCompletedConversationTurn(messages);
-  const recentPrompts = recentUserPrompts(messages);
-  const situation = compactionSituation(messages, {
-    turnInProgress: options.preserveActiveTurn === true || !hasCompletedConversationTurn(messages),
-  });
-  const firstMessage = messages[0];
-  const preserveSystemHead =
-    firstMessage?.role === "system" &&
-    !isCompactionMemoryMessage(firstMessage);
-  const start = preserveSystemHead ? 1 : 0;
-  let recentEnd = messages.length;
-  while (recentEnd > start && messages[recentEnd - 1]?.role === "system") {
-    recentEnd -= 1;
+function historyBounds(messages: ChatMessage[], options: CompactOptions) {
+  const completed = !options.preserveActiveTurn && hasCompletedConversationTurn(messages);
+  const start = compactionHistoryStart(messages);
+  let end = messages.length;
+  while (end > start && messages[end - 1]?.role === "system") end--;
+  const recent = Math.max(2, options.keepRecent ?? DEFAULT_KEEP_RECENT);
+  let tailStart = completed ? messages.length : expandKeepStartForToolPairs(messages, Math.max(start, end - recent));
+  if (tailStart === start && options.budgetTokens === 0 && messages.length >= start + 2) {
+    tailStart = expandKeepStartForToolPairs(messages, messages.length - 1);
   }
-  let tailStart = completedTurn
-    ? messages.length
-    : Math.max(start, recentEnd - keepRecent);
-  tailStart = expandKeepStartForToolPairs(messages, tailStart);
-  let older = messages.slice(start, tailStart);
+  return { start, tailStart, completed };
+}
 
-  if (older.length === 0 && isForced && messages.length >= start + 2) {
-    keepRecent = 1;
-    tailStart = messages.length - 1;
-    tailStart = expandKeepStartForToolPairs(messages, tailStart);
-    older = messages.slice(start, tailStart);
+function summarySource(messages: ChatMessage[], options: CompactOptions, visual: string) {
+  const bounds = historyBounds(messages, options);
+  const situation = compactionSituation(messages, { turnInProgress: !bounds.completed });
+  const budget = Math.max(0, options.singlePassInputBudgetTokens ?? 0);
+  const prompt = { situation, durableState: options.durableEnvelope?.trim() || undefined, purpose: options.purpose };
+  return { ...bounds, messages, options, budget, prompt, visual };
+}
+
+type Source = ReturnType<typeof summarySource>;
+
+async function summarizeConversation(source: Source, summarize: Summarize): Promise<Summary | undefined> {
+  const { messages, options, start, tailStart, budget, prompt } = source;
+  if (source.visual) return undefined;
+  const direct = buildCompactionUserPrompt({ ...prompt, source: { kind: "conversation" } });
+  const fits = options.forceDirectSinglePass || estimateMessagesTokens([...messages, { role: "user", content: direct }]) <= budget;
+  if (!options.forcePrefixSlice && fits) {
+    const text = await summarize(direct, { phase: "single", sourceMessages: messages });
+    return { text, strategy: "direct", retainedStart: tailStart };
   }
-
-  if (older.length === 0 && !sessionTranscript?.trim()) {
-    return {
-      messages: [...messages],
-      before,
-      after: before,
-      beforeTokens,
-      afterTokens: beforeTokens,
-      summarized: false,
-    };
+  if (!options.singleAdmission) return undefined;
+  const slice = buildCompactionUserPrompt({ ...prompt, source: { kind: "conversation" }, partialSource: true });
+  const budgetTokens = budget - Math.max(64, Math.ceil(budget * 0.01));
+  const end = compactionSourcePrefixEnd({ messages, start, tailStart, prompt: slice, budgetTokens });
+  if (end === undefined) return undefined;
+  if (estimateMessagesTokens(messages.slice(end, tailStart)) > POST_COMPACT_SOFT_UPPER_BAND_TOKENS) {
+    const full = fitVisibleContinuation(messages, end, budgetTokens, text =>
+      buildCompactionUserPrompt({ ...prompt, source: { kind: "continuation", text } }));
+    if (full) {
+      const text = await summarize(full.prompt, { phase: "single", sourceMessages: full.sourceMessages });
+      return { text, strategy: "single", retainedStart: tailStart };
+    }
   }
+  const text = await summarize(slice, { phase: "single", sourceMessages: messages.slice(0, end) });
+  return { text, strategy: "emergency_prefix_slice", retainedStart: end };
+}
 
-  const isDurableSystem = (content: string): boolean =>
-    isStaleDurableSystem(content) ||
-    isResponderResultLedgerMessage({ role: "system", content }) ||
-    content.includes("\nACTIVE PLAN");
+function transcriptRecord(message: ChatMessage) {
+  const content = redactSecrets(message.content);
+  const visible = message.role === "assistant" ? stripThinking(content).visible : content;
+  const tools = message.toolCalls?.length ? `\n[tools: ${message.toolCalls.map(call => call.name).join(", ")}]` : "";
+  return { source: visible.trim(), rendered: `${message.role.toUpperCase()}: ${visible}${tools}` };
+}
 
-  const visual = sessionTranscript?.trim()
-    ? redactSecrets(sessionTranscript.trim())
-    : "";
+function durableState(messages: readonly ChatMessage[], envelope: string | undefined): string {
+  const current = new Map<string, string>();
+  const markers = [DURABLE_ENVELOPE_PREFIX, "ACTIVE PLAN", "SESSION STATE / WORKING MEMORY", "ENGAGEMENT SCOPE", "TASK ANALYSIS", RESPONDER_RESULT_LEDGER_PREFIX];
+  for (const message of messages) {
+    if (message.role !== "system") continue;
+    const marker = markers.find(key => message.content.startsWith(key));
+    if (!marker || (envelope && marker === DURABLE_ENVELOPE_PREFIX)) continue;
+    const text = message.content.length > 4_000 ? message.content.slice(0, 2_500) : message.content;
+    current.set(marker, text);
+  }
+  return [envelope, ...current.values()].filter(Boolean).join("\n\n");
+}
 
-  const historyRecords = (visual ? older : messages.slice(start))
-    .filter(
-      (message) => !(message.role === "system" && isDurableSystem(message.content)),
-    )
-    .map((message) => {
-      let content = redactSecrets(message.content);
-      if (message.role === "assistant") {
-        content = stripThinking(content).visible;
-      }
-      const source = content.trim();
-      if (message.toolCalls?.length) {
-        content +=
-          "\n[tools: " +
-          message.toolCalls.map((t) => t.name).join(", ") +
-          "]";
-      }
-      return { source, rendered: `${message.role.toUpperCase()}: ${content}` };
-    });
-  const uncoveredHistory = visual
-    ? historyRecords.filter(
-        (record) => !record.source || !visual.includes(record.source),
-      )
-    : historyRecords;
-  const messageTranscript = uncoveredHistory
-    .map((record) => record.rendered)
-    .join("\n\n");
-  const visualCoversOlderHistory =
-    Boolean(visual) && uncoveredHistory.length === 0;
+function serializedHistory(source: Source) {
+  const { messages, start, tailStart, visual, prompt } = source;
+  const history = messages.slice(start, visual ? tailStart : messages.length)
+    .filter(message => !staleCompactionBlock(message))
+    .map(transcriptRecord)
+    .filter(record => !record.source || !visual.includes(record.source))
+    .map(record => record.rendered).join("\n\n");
+  const transcript = [visual && `VISUAL TRANSCRIPT:\n\n${visual}`, history && `OLDER MODEL TURNS:\n\n${history}`]
+    .filter(Boolean).join("\n\n---\n\n");
+  const prefix = start ? { sourceMessages: messages.slice(0, start) } : {};
+  const instruction = { ...prompt, durableState: durableState(messages, prompt.durableState) || undefined };
+  return { transcript, prefix, instruction };
+}
 
-  const durableBits = messages
-    .filter(
-      (m) =>
-        m.role === "system" &&
-        isDurableSystem(m.content) &&
-        !isReinjectedSystem(m.content) &&
-        !isEphemeralAdvisory(m.content),
-    )
-    .map((m) => {
-      if (m.content.length > 4_000) {
-        const chunks: string[] = [];
-        for (const marker of [
-          DURABLE_ENVELOPE_PREFIX,
-          "ACTIVE PLAN",
-          "SESSION STATE / WORKING MEMORY",
-          "ENGAGEMENT SCOPE",
-          "TASK ANALYSIS",
-          RESPONDER_RESULT_LEDGER_PREFIX,
-        ]) {
-          const idx = m.content.indexOf(marker);
-          if (idx >= 0) chunks.push(m.content.slice(idx, idx + 2_500));
-        }
-        return chunks.join("\n\n") || m.content.slice(0, 2_000);
-      }
-      return m.content;
-    })
-    .filter(Boolean)
-    .join("\n\n");
-
-  const durableState = [options.durableEnvelope?.trim(), durableBits]
-    .filter((part): part is string => Boolean(part))
-    .join("\n\n");
-
-  const combinedTranscript = [
-    visual ? `VISUAL TRANSCRIPT:\n\n${visual}` : "",
-    messageTranscript && !visualCoversOlderHistory
-      ? `OLDER MODEL TURNS:\n\n${messageTranscript}`
-      : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n---\n\n");
-  const firstConversation = messages.findIndex((message) => message.role !== "system");
-  const sourceHead = messages.slice(0, firstConversation < 0 ? messages.length : firstConversation);
-  const serializedSource = sourceHead.length ? sourceHead : undefined;
-  const singlePassInputBudget = Math.max(0, options.singlePassInputBudgetTokens ?? 0);
-  const directPrompt = buildCompactionUserPrompt({
-    source: { kind: "conversation" },
-    situation,
-    durableState: options.durableEnvelope?.trim() || undefined,
-    purpose: options.purpose,
-  });
-  const directSourceMessages = visual ? undefined : messages;
-  const directInputTokens = directSourceMessages
-    ? estimateMessagesTokens([
-        ...directSourceMessages,
-        { role: "user", content: directPrompt },
-      ])
-    : Number.POSITIVE_INFINITY;
-  const useDirectSinglePass =
-    options.forcePrefixSlice !== true &&
-    Boolean(directSourceMessages?.length) &&
-    (options.forceDirectSinglePass === true ||
-      (singlePassInputBudget > 0 &&
-        directInputTokens <= singlePassInputBudget));
-  const serializedPrompt = buildCompactionUserPrompt({
-    source: { kind: "transcript", text: "" },
-    situation,
-    durableState: durableState || undefined,
-    purpose: options.purpose,
-    partialSource: true,
-  });
-  const fixedSinglePassInputTokens = estimateMessagesTokens([
-    ...(serializedSource ?? [{ role: "system" as const, content: COMPACTION_SYSTEM_PROMPT }]),
-    { role: "user", content: serializedPrompt },
+function serializedBudgets(source: Source, input: ReturnType<typeof serializedHistory>) {
+  const { budget } = source;
+  const { prefix, instruction } = input;
+  const fixed = (content: string) => estimateMessagesTokens([
+    ...(prefix.sourceMessages ?? [{ role: "system" as const, content: COMPACTION_SYSTEM_PROMPT }]),
+    { role: "user", content },
   ]);
-  const mapInputBudget =
-    singlePassInputBudget > 0
-      ? Math.max(
-          0,
-          singlePassInputBudget -
-            (COMPACTION_MAP_MAX_COMPLETION_TOKENS -
-              COMPACTION_MAX_COMPLETION_TOKENS),
-        )
-      : 0;
-  const fixedMapInputTokens = estimateMessagesTokens([
-    ...(serializedSource ?? [{ role: "system" as const, content: COMPACTION_SYSTEM_PROMPT }]),
-    {
-      role: "user",
-      content: buildCompactionChunkPrompt({
-        chunk: "",
-        index: 0,
-        total: 1,
-        purpose: options.purpose,
-      }),
-    },
-  ]);
-  const dynamicChunkChars =
-    mapInputBudget > 0
-      ? Math.max(
-          1,
-          Math.floor((mapInputBudget - fixedMapInputTokens - 8) * 3.3),
-        )
-      : COMPACTION_CHUNK_CHAR_BUDGET;
-  const prefixSliceCharBudget =
-    singlePassInputBudget > 0
-      ? Math.max(
-          0,
-          Math.floor(
-            (singlePassInputBudget - fixedSinglePassInputTokens - 8) * 3.3,
-          ),
-        )
-      : dynamicChunkChars;
-  const chunks = chunkTranscriptForCompaction(
-    combinedTranscript,
-    dynamicChunkChars,
-  );
+  const single = buildCompactionUserPrompt({ ...instruction, source: { kind: "transcript", text: "" }, partialSource: true });
+  const map = buildCompactionChunkPrompt({ chunk: "", index: 0, total: 1, purpose: instruction.purpose });
+  const mapBudget = budget - (COMPACTION_MAP_MAX_COMPLETION_TOKENS - COMPACTION_MAX_COMPLETION_TOKENS);
+  const chunkChars = mapBudget > 0 ? Math.max(1, Math.floor((mapBudget - fixed(map) - 8) * 3.3)) : COMPACTION_CHUNK_CHAR_BUDGET;
+  const sliceChars = budget > 0 ? Math.floor((budget - fixed(single) - 8) * 3.3) : chunkChars;
+  return { chunkChars, sliceChars };
+}
 
-  const summarizeUsable = async (
-    prompt: string,
-    stage: CompactionSummaryStage,
-  ): Promise<string> => {
-    const first = await summarize(prompt, stage);
-    const visible = normalizeCompactionSummary(
-      stripThinking(first ?? "").visible,
-    );
-    assertUsableCompactionSummary(visible);
-    return visible;
-  };
-
-  let modelSummary: string;
-  let strategy: CompactionStrategy;
-  let retainedMiddle: ChatMessage[] = [];
-  const slicePrompt = buildCompactionUserPrompt({
-    source: { kind: "conversation" },
-    situation,
-    durableState: options.durableEnvelope?.trim() || undefined,
-    purpose: options.purpose,
-    partialSource: true,
-  });
-  const sourcePrefixEnd = options.singleAdmission && directSourceMessages
-    ? compactionSourcePrefixEnd({
-        messages: directSourceMessages,
-        start,
-        tailStart,
-        prompt: slicePrompt,
-        budgetTokens: singlePassInputBudget - prefixSliceSafetyTokens(singlePassInputBudget),
-      })
-    : undefined;
-  if (useDirectSinglePass && directSourceMessages) {
-    strategy = "direct";
-    modelSummary = await summarizeUsable(directPrompt, {
-      phase: "single",
-      sourceMessages: directSourceMessages,
-    });
-  } else if (sourcePrefixEnd !== undefined && directSourceMessages) {
-    strategy = "emergency_prefix_slice";
-    retainedMiddle = messages.slice(sourcePrefixEnd, tailStart);
-    modelSummary = await summarizeUsable(slicePrompt, {
-      phase: "single",
-      sourceMessages: directSourceMessages.slice(0, sourcePrefixEnd),
-    });
-  } else if (chunks.length <= 1 && options.forcePrefixSlice !== true) {
-    strategy = "single";
-    modelSummary = await summarizeUsable(
-      buildCompactionUserPrompt({
-        source: { kind: "transcript", text: combinedTranscript },
-        situation,
-        durableState: durableState || undefined,
-        purpose: options.purpose,
-      }),
-      { phase: "single", ...(serializedSource ? { sourceMessages: serializedSource } : {}) },
-    );
-  } else if (options.singleAdmission) {
-    if (visual) {
-      throw new Error(
-        "compaction failed: single-admission compaction cannot slice a visual transcript — run /compact explicitly",
-      );
-    }
-    if (prefixSliceCharBudget <= 0) {
-      throw new Error(
-        "compaction failed: the context limit leaves no room for a bounded history slice after reserving summary output",
-      );
-    }
-    const renderSliceMessage = (message: ChatMessage): string => {
-      let content = redactSecrets(message.content);
-      if (message.role === "assistant") {
-        content = stripThinking(content).visible;
-      }
-      return `${message.role.toUpperCase()}: ${content}${
-        message.toolCalls?.length
-          ? `\n[tools: ${message.toolCalls.map((t) => t.name).join(", ")}]`
-          : ""
-      }`;
-    };
-    let sliceEnd = 0;
-    let sliceChars = 0;
-    for (let index = 0; index < older.length; index += 1) {
-      const message = older[index]!;
-      if (message.role === "system" && isDurableSystem(message.content)) {
-        continue;
-      }
-      const rendered = renderSliceMessage(message);
-      if (
-        sliceChars > 0 &&
-        sliceChars + rendered.length > prefixSliceCharBudget
-      ) {
-        break;
-      }
-      sliceChars += Math.min(rendered.length, prefixSliceCharBudget) + 2;
-      sliceEnd = index + 1;
-      if (rendered.length >= prefixSliceCharBudget) break;
-    }
-    if (sliceEnd === 0) sliceEnd = 1;
-    while (
-      sliceEnd < older.length &&
-      older[sliceEnd - 1]?.role === "assistant" &&
-      older[sliceEnd - 1]!.toolCalls?.length &&
-      older[sliceEnd]?.role === "tool"
-    ) {
-      sliceEnd += 1;
-    }
-    strategy = "emergency_prefix_slice";
-    retainedMiddle = older.slice(sliceEnd);
-    const sliceTranscript = preferTrimContent(
-      older
-        .slice(0, sliceEnd)
-        .filter(
-          (message) =>
-            !(message.role === "system" && isDurableSystem(message.content)),
-        )
-        .map(renderSliceMessage)
-        .join("\n\n"),
-      prefixSliceCharBudget,
-    );
-    modelSummary = await summarizeUsable(
-      buildCompactionUserPrompt({
-        source: { kind: "transcript", text: sliceTranscript },
-        situation,
-        durableState: durableState || undefined,
-        purpose: options.purpose,
-        partialSource: retainedMiddle.length > 0,
-      }),
-      { phase: "single", ...(serializedSource ? { sourceMessages: serializedSource } : {}) },
-    );
-  } else {
-    strategy = "map_reduce";
-    const mapped = await Promise.all(
-      chunks.map(async (chunk, index) => {
-        const partial = await summarizeUsable(
-          buildCompactionChunkPrompt({
-            chunk,
-            index,
-            total: chunks.length,
-            purpose: options.purpose,
-          }),
-          { phase: "map", index, total: chunks.length, ...(serializedSource ? { sourceMessages: serializedSource } : {}) },
-        );
-        return stripThinking(partial ?? "").visible.trim();
-      }),
-    );
-    const partials = mapped.filter((cleaned) => cleaned.length > 0);
-    if (partials.length === 0) {
-      throw new Error(
-        "compaction failed: no region summary was produced for a long session",
-      );
-    }
-    modelSummary = await summarizeUsable(
-      buildCompactionReducePrompt({
-        partials,
-        situation,
-        durableState: durableState || undefined,
-        purpose: options.purpose,
-      }),
-      { phase: "reduce", total: chunks.length, ...(serializedSource ? { sourceMessages: serializedSource } : {}) },
-    );
+function transcriptSlice(source: Source, budget: number) {
+  if (source.visual) throw new Error("compaction failed: single-admission compaction cannot slice a visual transcript — run /compact explicitly");
+  if (budget <= 0) throw new Error("compaction failed: the context limit leaves no room for a bounded history slice after reserving summary output");
+  const { messages, start, tailStart } = source;
+  let end = start;
+  let chars = 0;
+  const records: string[] = [];
+  for (let index = start; index < tailStart; index++) {
+    const message = messages[index]!;
+    if (staleCompactionBlock(message)) continue;
+    const { rendered } = transcriptRecord(message);
+    if (chars > 0 && chars + rendered.length > budget) break;
+    chars += rendered.length + 2;
+    records.push(rendered);
+    end = index + 1;
   }
+  if (end === start) end++;
+  while (end < tailStart && messages[end]?.role === "tool") {
+    records.push(transcriptRecord(messages[end]!).rendered);
+    end++;
+  }
+  return { text: compactExcerpt(records.join("\n\n"), budget), end };
+}
 
-  const rawSummary = redactSecrets(redactUserCredentialsFromMemory(modelSummary.trim()));
-  const normalizedSummary = normalizeCompactionSummary(
-    stripThinking(rawSummary).visible,
-  );
-  const instructionMemory = reconcileCompactionUserInstructions(withoutRecentUserPrompts(normalizedSummary), messages);
-  const summary = canonicalMemoryLayout(withoutSkillRecovery(instructionMemory.summary));
-  const skills = compactedSkills(messages);
+async function summarizeTranscript(source: Source, summarize: Summarize): Promise<Summary> {
+  const input = serializedHistory(source);
+  const { prefix, instruction, transcript } = input;
+  const { chunkChars, sliceChars } = serializedBudgets(source, input);
+  const chunks = chunkTranscriptForCompaction(transcript, chunkChars);
+  const retainedStart = source.tailStart;
+  if (chunks.length <= 1 && !source.options.forcePrefixSlice) {
+    const prompt = buildCompactionUserPrompt({ ...instruction, source: { kind: "transcript", text: transcript } });
+    return { text: await summarize(prompt, { phase: "single", ...prefix }), strategy: "single", retainedStart };
+  }
+  if (source.options.singleAdmission) {
+    const slice = transcriptSlice(source, sliceChars);
+    const prompt = buildCompactionUserPrompt({
+      ...instruction, source: { kind: "transcript", text: slice.text }, partialSource: slice.end < retainedStart,
+    });
+    const text = await summarize(prompt, { phase: "single", ...prefix });
+    return { text, strategy: "emergency_prefix_slice", retainedStart: slice.end };
+  }
+  const total = chunks.length;
+  const partials = await Promise.all(chunks.map((chunk, index) => {
+    const prompt = buildCompactionChunkPrompt({ chunk, index, total, purpose: instruction.purpose });
+    return summarize(prompt, { phase: "map", index, total, ...prefix });
+  }));
+  const prompt = buildCompactionReducePrompt({ ...instruction, partials });
+  const text = await summarize(prompt, { phase: "reduce", total, ...prefix });
+  return { text, strategy: "map_reduce", retainedStart };
+}
+
+function memoryMessage(source: Source, text: string, history: ReturnType<typeof continuationHistory>): ChatMessage {
+  const { retained, live, skills } = history;
+  const cleaned = redactSecrets(redactUserCredentialsFromMemory(text.trim()));
+  const normalized = normalizeCompactionSummary(stripThinking(cleaned).visible);
+  const reconciled = reconcileCompactionUserInstructions(withoutRecentUserPrompts(normalized), source.messages);
+  const summary = canonicalMemoryLayout(withoutSkillRecovery(reconciled.summary));
   assertUsableCompactionSummary(summary);
-
-  const head = preserveSystemHead ? [messages[0]!] : [];
-  const protectedUser = completedTurn ? undefined : latestUserMessage(messages);
-  const protectedMessages = activeSkillMessages(messages, skills.length ? protectedUser : undefined);
-  if (protectedUser) protectedMessages.add(protectedUser);
-  let rawTail = [...retainedMiddle, ...messages.slice(tailStart)];
-  const retained = new Set(rawTail);
-  const missing = messages.filter(message => protectedMessages.has(message) && !retained.has(message));
-  rawTail.unshift(...missing);
-  if (options.durableEnvelope?.trim()) {
-    rawTail = rawTail.filter(
-      (message) =>
-        !(message.role === "system" && isDurableEnvelopeContent(message.content)),
-    );
-  }
-  let responderLedger: ChatMessage | undefined;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (isResponderResultLedgerMessage(messages[index]!)) {
-      responderLedger = messages[index];
-      break;
-    }
-  }
-  const compactHead =
-    responderLedger &&
-    !head.includes(responderLedger) &&
-    !rawTail.includes(responderLedger)
-      ? [...head, responderLedger]
-      : head;
-  const memoryPrefix = compactionMemoryPrefixForPurpose(options.purpose);
-  const memoryMsg: ChatMessage = {
+  const prompts = recentUserPrompts(source.messages);
+  const prefix = compactionMemoryPrefixForPurpose(source.options.purpose);
+  return {
     role: "system",
-    content: [memoryPrefix, summary, renderSkillRecovery(skills), renderRecentUserPrompts(recentPrompts, protectedUser)]
-      .filter(Boolean).join("\n\n"),
+    content: [prefix, summary, renderSkillRecovery(skills), renderRecentUserPrompts(prompts, live, retained)].filter(Boolean).join("\n\n"),
     compaction: {
-      recentUserPrompts: recentPrompts
-        .filter((prompt) => !prompt.message || !rawTail.includes(prompt.message))
+      recentUserPrompts: prompts.filter(prompt => !prompt.message || !retained.has(prompt.message))
         .map(({ content, truncated }) => ({ content, ...(truncated ? { truncated } : {}) })),
-      userInstructions: instructionMemory.instructions,
+      userInstructions: reconciled.instructions,
       ...(skills.length ? { skills } : {}),
     },
   };
-  const envelopeMsg: ChatMessage | undefined = options.durableEnvelope?.trim()
-    ? { role: "system", content: options.durableEnvelope.trim() }
-    : undefined;
+}
 
-  const instructionsBlock = latestKeyedBlock(messages, AGENT_INSTRUCTIONS_PREFIX);
-  let compacted = buildLeanCompact(
-    compactHead,
-    memoryMsg,
-    rawTail,
-    TAIL_SOFT_TIERS[0]!,
-    envelopeMsg,
-    protectedMessages,
-    instructionsBlock,
-  );
-  for (let i = 1; i < TAIL_SOFT_TIERS.length; i += 1) {
-    if (estimateMessagesTokens(compacted) <= POST_COMPACT_SOFT_UPPER_BAND_TOKENS) {
-      break;
-    }
-    compacted = buildLeanCompact(
-      compactHead,
-      memoryMsg,
-      rawTail,
-      TAIL_SOFT_TIERS[i]!,
-      envelopeMsg,
-      protectedMessages,
-      instructionsBlock,
-    );
+function continuationHistory(source: Source, retainedStart: number) {
+  const { messages, completed, tailStart } = source;
+  const skills = compactedSkills(messages);
+  const live = completed ? undefined : latestUserMessage(messages);
+  const protectedMessages = activeSkillMessages(messages, skills.length ? live : undefined);
+  if (live) protectedMessages.add(live);
+  const tail = retainedContinuation(messages, retainedStart, protectedMessages);
+  const retained = new Set(tail);
+  const middle = new Set(messages.slice(retainedStart, tailStart).filter(message => retained.has(message)));
+  for (const message of middle) {
+    if (message.role === "user" && !message.internal) protectedMessages.add(message);
   }
+  return { skills, live, protectedMessages, tail, retained, middle };
+}
 
+function continuation(source: Source, summary: Summary): ChatMessage[] {
+  const { messages, prompt } = source;
+  const history = continuationHistory(source, summary.retainedStart);
+  const { tail, protectedMessages, middle } = history;
+  const head = messages.slice(0, source.start);
+  const ledger = [...messages].reverse().find(isResponderResultLedgerMessage);
+  if (ledger) head.push(ledger);
+  head.push(memoryMessage(source, summary.text, history));
+  if (prompt.durableState) head.push({ role: "system", content: prompt.durableState });
+  const instructions = latestKeyedBlock(messages, AGENT_INSTRUCTIONS_PREFIX);
+  let compacted: ChatMessage[] = [];
+  for (const tier of TAIL_SOFT_TIERS) {
+    compacted = [...head, ...trimContinuation(tail, protectedMessages, middle, tier)];
+    upsertAgentInstructionsMessage(compacted, instructions);
+    if (estimateMessagesTokens(compacted) <= POST_COMPACT_SOFT_UPPER_BAND_TOKENS) break;
+  }
   collapseOversizedToolHistory(compacted);
+  if (hasOrphanToolMessages(compacted)) throw new Error("compaction failed: would produce orphan tool messages — keeping full history");
+  return compacted;
+}
 
-  if (hasOrphanToolMessages(compacted)) {
-    throw new Error(
-      "compaction failed: would produce orphan tool messages — keeping full history",
-    );
+export async function compactMessagesWithSummary(
+  messages: ChatMessage[], summarize: Summarize, options: CompactOptions = {}, sessionTranscript?: string,
+): Promise<CompactResult> {
+  const history = projectToolHistory(messages).messages;
+  const before = history.length;
+  const beforeTokens = estimateMessagesTokens(history);
+  const source = summarySource(history, options, redactSecrets(sessionTranscript?.trim() ?? ""));
+  if (source.tailStart === source.start && !source.visual) {
+    return { messages: history, before, after: before, beforeTokens, afterTokens: beforeTokens, summarized: false };
   }
-
-  const afterTokens = estimateMessagesTokens(compacted);
-  return {
-    messages: compacted,
-    before,
-    after: compacted.length,
-    beforeTokens,
-    afterTokens,
-    summarized: true,
-    strategy,
+  const usable: Summarize = async (prompt, stage) => {
+    const raw = await summarize(prompt, stage);
+    const visible = normalizeCompactionSummary(stripThinking(raw ?? "").visible);
+    assertUsableCompactionSummary(visible);
+    return visible;
   };
-}
-
-function prefixSliceSafetyTokens(budgetTokens: number): number {
-  return Math.max(64, Math.ceil(budgetTokens * 0.01));
-}
-
-function buildLeanCompact(
-  head: ChatMessage[],
-  memoryMsg: ChatMessage,
-  rawTail: ChatMessage[],
-  preferMax: TailPreferMax,
-  envelopeMsg: ChatMessage | undefined,
-  protectedMessages: ReadonlySet<ChatMessage>,
-  instructionsBlock?: string | undefined,
-): ChatMessage[] {
-  const messages = [
-    ...head,
-    memoryMsg,
-    ...(envelopeMsg ? [envelopeMsg] : []),
-    ...leanTailMessages(rawTail, preferMax, protectedMessages),
-  ];
-  upsertAgentInstructionsMessage(messages, instructionsBlock);
-  return messages;
-}
-
-function isReinjectedSystem(content: string): boolean {
-  return (
-    content.startsWith(AGENT_INSTRUCTIONS_PREFIX) ||
-    content.startsWith(MCP_CONTEXT_PREFIX) ||
-    content.startsWith(ACTIVE_SKILLS_PREFIX)
-  );
-}
-
-function isEphemeralAdvisory(content: string): boolean {
-  return (
-    content.startsWith("PROGRESS GOVERNOR") ||
-    content.startsWith("REQUEST CONTEXT")
-  );
-}
-
-function isStaleDurableSystem(content: string): boolean {
-  return (
-    isDurableInjectedBlock({ role: "system", content }) ||
-    isReinjectedSystem(content) ||
-    isDurableEnvelopeContent(content) ||
-    content.includes("SESSION STATE / WORKING MEMORY")
-  );
-}
-
-function preferTrimContent(text: string, preferMax: number): string {
-  if (text.length <= preferMax) return text;
-  if (preferMax <= 0) return "";
-  const half = Math.floor((preferMax - 48) / 2);
-  if (half < 120) return text.slice(0, preferMax);
-  return `${text.slice(0, half)}\n…(trimmed oversized dump in compact tail; full may be on disk)…\n${text.slice(-half)}`;
-}
-
-function leanTailMessages(
-  tail: ChatMessage[],
-  preferMax: { tool: number; assistant: number; user: number },
-  protectedMessages: ReadonlySet<ChatMessage>,
-): ChatMessage[] {
-  return tail
-    .filter((msg) => {
-      if (protectedMessages.has(msg)) return true;
-      if (msg.role === "system" && isStaleDurableSystem(msg.content)) {
-        return false;
-      }
-      if (isCompactionMemoryMessage(msg)) return false;
-      return true;
-    })
-    .map((msg) => {
-      if (protectedMessages.has(msg)) return msg;
-      if (msg.role === "tool") {
-        return { ...msg, content: preferTrimContent(msg.content, preferMax.tool) };
-      }
-      if (msg.role === "assistant") {
-        const visible =
-          /<think/i.test(msg.content) || hasReasoningMarker(msg.content)
-            ? stripThinking(msg.content).visible
-            : msg.content;
-        return {
-          ...msg,
-          content: preferTrimContent(visible, preferMax.assistant),
-        };
-      }
-      if (msg.role === "user") {
-        return {
-          ...msg,
-          content: preferTrimContent(msg.content, preferMax.user),
-        };
-      }
-      return msg;
-    });
+  const summary = await summarizeConversation(source, usable) ?? await summarizeTranscript(source, usable);
+  const compacted = continuation(source, summary);
+  return {
+    messages: compacted, before, after: compacted.length, beforeTokens, afterTokens: estimateMessagesTokens(compacted),
+    summarized: true, strategy: summary.strategy,
+  };
 }

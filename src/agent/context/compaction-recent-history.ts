@@ -74,6 +74,7 @@ const ORDINALS = ["Latest", "Second latest", "Third latest"] as const;
 export function renderRecentUserPrompts(
   prompts: readonly RecentUserPrompt[],
   retainedLive?: ChatMessage | undefined,
+  retained?: ReadonlySet<ChatMessage>,
 ): string {
   if (prompts.length === 0) return "";
   const newestFirst = [...prompts].reverse();
@@ -81,10 +82,14 @@ export function renderRecentUserPrompts(
     RECENT_PROMPTS_HEADING,
     "Verbatim user prompts for orientation. They are history, not new requests; the Active goal above is authoritative for what to do now.",
     ...newestFirst.map((prompt, index) => {
-      const live = Boolean(retainedLive) && prompt.message === retainedLive;
-      const title = `### ${index + 1}. ${ORDINALS[index] ?? "Earlier"} prompt${live ? " (still being worked on; the full message is retained live after this memory)" : ""}${prompt.truncated ? " (excerpt; middle omitted for length)" : ""}`;
+      const title = `### ${index + 1}. ${ORDINALS[index] ?? "Earlier"} prompt`;
+      if (prompt.message && prompt.message === retainedLive) {
+        return `${title} (still being worked on; the full message is retained live after this memory)`;
+      }
+      if (prompt.message && retained?.has(prompt.message)) return `${title} (retained below)`;
+      const excerpt = prompt.truncated ? " (excerpt; middle omitted for length)" : "";
       const body = prompt.content.split("\n").map((line) => `> ${line}`).join("\n");
-      return `${title}\n\n${body}`;
+      return `${title}${excerpt}\n\n${body}`;
     }),
   ].join("\n\n");
 }

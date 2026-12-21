@@ -242,28 +242,34 @@ function outcomeLines(outcome: OutcomeEnvelope, lines: string[]): void {
         .join("; ")}`,
     );
   }
-  const passes = outcome.evidence.filter((record) => record.result === "pass");
-  if (passes.length > 0) {
-    const recent = passes.slice(-MAX_LIST_ENTRIES);
-    lines.push(
-      `Verified checks: ${recent.map((record) => `${record.source.tool} ${clip(record.observation, 70)}`).join("; ")}`,
-    );
+  const completed = outcome.completedOperations?.slice(-MAX_LIST_ENTRIES) ?? [];
+  const checks = outcome.evidence
+    .filter(record => record.result === "pass" && record.freshness === "current")
+    .slice(-MAX_LIST_ENTRIES)
+    .map(record => checkExcerpt(record.source.tool, record.observation));
+  const uniqueChecks = new Set(checks.reverse());
+  for (const entry of completed) {
+    if (entry.ok) uniqueChecks.delete(checkExcerpt(entry.tool, entry.observation));
+  }
+  if (uniqueChecks.size > 0) {
+    lines.push(`Verified checks: ${[...uniqueChecks].reverse().join("; ")}`);
   }
   if (outcome.failedHypotheses.length > 0) {
-    const recent = outcome.failedHypotheses.slice(-MAX_LIST_ENTRIES);
-    lines.push(
-      `Failed approaches (do not repeat): ${recent.map((entry) => `${entry.signature} — ${clip(entry.premise, 90)}`).join("; ")}`,
-    );
+    const recent = outcome.failedHypotheses.slice(-MAX_LIST_ENTRIES)
+      .map(entry => `${entry.signature} — ${clip(entry.premise, 90)}`);
+    lines.push(`Failed approaches (do not repeat): ${[...new Set(recent)].join("; ")}`);
   }
-  const completed = outcome.completedOperations ?? [];
   if (completed.length > 0) {
     lines.push(
       `Completed read-only operations (do not repeat identical calls): ${completed
-        .slice(-MAX_LIST_ENTRIES)
         .map((entry) => `${entry.signature} ${clip(entry.summary, 90)} — ${clip(entry.observation, 80)}${entry.artifact ? ` artifact=${entry.artifact}` : ""}`)
         .join("; ")}`,
     );
   }
+}
+
+function checkExcerpt(tool: string, observation: string): string {
+  return `${tool} ${clip(observation, 70)}`;
 }
 
 function renderJob(job: EnvelopeJobState): string {

@@ -12,6 +12,7 @@ import {
 import { isResponderResultLedgerMessage } from "./responder-context.js";
 import { AGENT_INSTRUCTIONS_PREFIX, latestKeyedBlock, upsertAgentInstructionsMessage } from "./injected-blocks.js";
 import { latestUserMessage } from "./context/latest-user-message.js";
+import { compactionHistoryStart, retainedContinuation, trimContinuation } from "./context/compaction-continuation.js";
 import { hasCompletedConversationTurn, recentUserPrompts, renderRecentUserPrompts, withoutRecentUserPrompts } from "./context/compaction-recent-history.js";
 import { carriedUserInstructions, renderUserInstructions, withoutUserInstructionSection } from "./context/compaction-user-instructions.js";
 import { activeSkillMessages, compactedSkills, renderSkillRecovery, withoutSkillRecovery } from "./context/compaction-skills.js";
@@ -49,83 +50,62 @@ function assistantVisibleOnly(message: ChatMessage): ChatMessage {
   };
 }
 
-export function compactMessages(
-  messages: ChatMessage[],
-  options: CompactOptions = {},
-): ChatMessage[] {
-  messages = projectToolHistory(messages).messages;
-  const budget = options.budgetTokens ?? DEFAULT_BUDGET_TOKENS;
-  const keepRecent = Math.max(2, options.keepRecent ?? DEFAULT_KEEP_RECENT);
-  if (messages.length <= keepRecent + 1) return messages;
-  if (estimateMessagesTokens(messages) <= budget) return messages;
-
-  const head: ChatMessage[] = [];
-  let start = 0;
-  if (
-    messages[0]?.role === "system" &&
-    !isCompactionMemoryMessage(messages[0])
-  ) {
-    head.push(messages[0]);
-    start = 1;
-  }
-
-  let tailStart = Math.max(start, messages.length - keepRecent);
-  tailStart = expandKeepStartForToolPairs(messages, tailStart);
-  const latestUser = latestUserMessage(messages);
-  const skills = compactedSkills(messages);
-  const active = activeSkillMessages(messages, skills.length && !hasCompletedConversationTurn(messages) ? latestUser : undefined);
-  const tail = messages.filter((msg, i) => i >= tailStart || active.has(msg)).map(assistantVisibleOnly);
-  const middle = messages.slice(start, tailStart).filter(msg => !active.has(msg));
-  if (middle.length === 0) return messages;
-
+function earlierTurnNotes(middle: ChatMessage[]): string {
   const bullets: string[] = [];
   for (const raw of middle) {
     const msg = assistantVisibleOnly(raw);
     if (isCompactionMemoryMessage(msg)) {
       const carried = earlierMemoryBody(msg.content);
       if (carried) bullets.push(`- earlier memory:\n${carried}`);
-    } else if (msg.role === "user") {
-      bullets.push(`- user asked: ${oneLine(msg.content, 200)}`);
-    } else if (msg.role === "assistant") {
-      const line = oneLine(msg.content, 200);
-      if (line) bullets.push(`- assistant: ${line}`);
-      if (msg.toolCalls?.length) {
-        bullets.push(
-          `- assistant tools: ${msg.toolCalls.map((t) => t.name).join(", ")}`,
-        );
-      }
-    } else if (msg.role === "tool") {
-      bullets.push(`- tool result: ${oneLine(msg.content, 200)}`);
+      continue;
     }
+    const line = oneLine(msg.content, 200);
+    if (msg.role === "user") bullets.push(`- user asked: ${line}`);
+    if (msg.role === "tool") bullets.push(`- tool result: ${line}`);
+    if (msg.role !== "assistant") continue;
+    if (line) bullets.push(`- assistant: ${line}`);
+    if (msg.toolCalls?.length) bullets.push(`- assistant tools: ${msg.toolCalls.map(t => t.name).join(", ")}`);
   }
+  return bullets.join("\n");
+}
 
+function mechanicalMemory(messages: ChatMessage[], middle: ChatMessage[], retained: ReadonlySet<ChatMessage>, skills: ReturnType<typeof compactedSkills>): ChatMessage {
   const userInstructions = carriedUserInstructions(messages);
-  const memo: ChatMessage = {
+  const prompts = recentUserPrompts(messages);
+  const live = hasCompletedConversationTurn(messages) ? undefined : latestUserMessage(messages);
+  const quoted = new Set(prompts.map(prompt => prompt.message));
+  const notes = earlierTurnNotes(middle.filter(message => !quoted.has(message)));
+  const sections = [renderUserInstructions(userInstructions), notes, renderSkillRecovery(skills), renderRecentUserPrompts(prompts, live, retained)];
+  return {
     role: "system",
-    content:
-      `${MECHANICAL_MEMORY_PREFIX} to fit the context budget. Full artifacts (when produced) are saved on disk and can be expanded with /output.\n\n` +
-      [renderUserInstructions(userInstructions), bullets.join("\n"), renderSkillRecovery(skills), renderRecentUserPrompts(recentUserPrompts(messages), hasCompletedConversationTurn(messages) ? undefined : latestUser)].filter(Boolean).join("\n\n"),
+    content: `${MECHANICAL_MEMORY_PREFIX} to fit the context budget. Full artifacts (when produced) are saved on disk and can be expanded with /output.\n\n${sections.filter(Boolean).join("\n\n")}`,
     compaction: {
-      recentUserPrompts: recentUserPrompts(messages)
-        .filter((prompt) => !prompt.message || (!tail.includes(prompt.message) && prompt.message !== latestUser))
+      recentUserPrompts: prompts.filter(prompt => !prompt.message || !retained.has(prompt.message))
         .map(({ content, truncated }) => ({ content, ...(truncated ? { truncated } : {}) })),
       userInstructions,
       ...(skills.length ? { skills } : {}),
     },
   };
+}
 
-  let ledger: ChatMessage | undefined;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (isResponderResultLedgerMessage(messages[index]!)) {
-      ledger = messages[index];
-      break;
-    }
-  }
-  const preservedLedger =
-    ledger && !head.includes(ledger) && !tail.includes(ledger) ? [ledger] : [];
-  const preservedUser =
-    latestUser && !tail.includes(latestUser) ? [latestUser] : [];
-  const compacted = [...head, memo, ...preservedUser, ...preservedLedger, ...tail];
+export function compactMessages(messages: ChatMessage[], options: CompactOptions = {}): ChatMessage[] {
+  messages = projectToolHistory(messages).messages;
+  const budget = options.budgetTokens ?? DEFAULT_BUDGET_TOKENS;
+  const keepRecent = Math.max(2, options.keepRecent ?? DEFAULT_KEEP_RECENT);
+  if (messages.length <= keepRecent + 1 || estimateMessagesTokens(messages) <= budget) return messages;
+  const start = compactionHistoryStart(messages);
+  const tailStart = expandKeepStartForToolPairs(messages, Math.max(start, messages.length - keepRecent));
+  const latestUser = latestUserMessage(messages);
+  const skills = compactedSkills(messages);
+  const active = activeSkillMessages(messages, hasCompletedConversationTurn(messages) ? undefined : latestUser);
+  if (latestUser) active.add(latestUser);
+  const middle = messages.slice(start, tailStart).filter(message => !active.has(message));
+  if (!middle.length && !latestUser) return messages;
+  const retained = retainedContinuation(messages, tailStart, active);
+  const memo = mechanicalMemory(messages, middle, new Set(retained), skills);
+  const ledger = [...messages].reverse().find(isResponderResultLedgerMessage);
+  const tail = trimContinuation(retained, active, new Set(), { tool: 6_000, assistant: 8_000, user: 8_000 });
+  const compacted = [...messages.slice(0, start), memo, ...(ledger ? [ledger] : []), ...tail];
   upsertAgentInstructionsMessage(compacted, latestKeyedBlock(messages, AGENT_INSTRUCTIONS_PREFIX));
   return compacted;
 }

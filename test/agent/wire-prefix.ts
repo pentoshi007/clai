@@ -1,3 +1,4 @@
+import { expect } from "vitest";
 import type { CompletionRequest } from "../../src/types.js";
 import { buildAnthropicBody } from "../../src/llm/anthropic.js";
 import { geminiBody } from "../../src/llm/gemini.js";
@@ -51,4 +52,15 @@ export function wirePrefix(request: CompletionRequest, route: Route): Prefix {
   }
   const body: { tools: Json; prompt_cache_key: Json; messages: Json[] } = JSON.parse(buildChatBody({ ...request, providerId: request.provider, stream: false }));
   return { header: JSON.stringify([body.tools, body.prompt_cache_key]), timeline: body.messages.map(part => JSON.stringify(withoutCacheMarkers(part))) };
+}
+
+export function expectWirePrefix(earlier: CompletionRequest, later: CompletionRequest, route: Route): void {
+  const before = wirePrefix(earlier, route);
+  const after = wirePrefix(later, route);
+  expect(after.header).toBe(before.header);
+  expect(before.timeline.length).toBeGreaterThan(0);
+  expect(after.timeline.slice(0, before.timeline.length)).toEqual(before.timeline);
+  expect(later.toolChoice).toEqual(earlier.toolChoice);
+  expect(later.thinking).toEqual(earlier.thinking);
+  expect(later.parallelToolCalls).toBe(earlier.parallelToolCalls);
 }

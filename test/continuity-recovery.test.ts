@@ -9,7 +9,7 @@ import { previousTurnSignal } from "../src/app/controllers/turn-continuation.js"
 import { createTurnOutcome } from "../src/agent/turn-outcome.js";
 import { asTurnId } from "../src/app/events/app-event.js";
 import { compactionAttemptKey } from "../src/agent/compaction-attempt.js";
-import { createOutcome, recordToolEvidence } from "../src/agent/outcomes.js";
+import { createOutcome, recordToolEvidence, type OutcomeEnvelope } from "../src/agent/outcomes.js";
 
 describe("compaction retry identity", () => {
   const base = {
@@ -97,6 +97,37 @@ describe("compaction retry identity", () => {
       }),
     );
   });
+});
+
+it("renders each check once without merging criterion evidence or dropping read signatures", () => {
+  const outcome = createOutcome({
+    sessionId: "checks", userIntent: "fix broken tests", kind: "bugfix",
+    criteria: ["reproduction", "implementation", "verification"].map(id => ({
+      id, statement: id, required: true, domain: "general",
+    })),
+  });
+  const state: OutcomeEnvelope = { schemaVersion: 1, outcome, evidence: [], failedHypotheses: [] };
+  const check = { tool: "shell.exec", args: { command: "npm test" }, ok: true };
+  const stale = recordToolEvidence(state, { ...check, callId: "old", output: "outdated result" });
+  for (const entry of stale) entry.freshness = "stale";
+  recordToolEvidence(state, { ...check, callId: "a", output: "Ran 9 tests" });
+  recordToolEvidence(state, { ...check, callId: "b", output: "Ran 12 tests" });
+  recordToolEvidence(state, {
+    tool: "fs.read", callId: "c", ok: true, args: { path: "result.txt" }, output: "first line\nsecond line",
+  });
+  state.failedHypotheses = ["one", "two"].map(suffix => ({
+    signature: "shell.exec:1", premise: `failed attempt ${"x".repeat(90)} ${suffix}`, observedAt: outcome.updatedAt,
+  }));
+  expect(state.evidence).toHaveLength(7);
+  const preserved = structuredClone(state);
+  const envelope = buildDurableEnvelope({ outcome: state });
+  expect(envelope).not.toContain("outdated result");
+  expect(envelope?.match(/failed attempt/g)).toHaveLength(1);
+  expect(envelope).toContain("Verified checks: shell.exec Ran 9 tests; shell.exec Ran 12 tests");
+  expect(envelope?.match(/Ran \d+ tests/g)).toHaveLength(2);
+  expect(envelope?.match(/first line second line/g)).toHaveLength(1);
+  expect(envelope).toContain(state.completedOperations!.at(-1)!.signature);
+  expect(state).toEqual(preserved);
 });
 
 describe("compaction continuity: background work survives", () => {

@@ -1,10 +1,14 @@
 import type { ChatMessage } from "../../types.js";
 import type { SessionPlan } from "../../store/plan.js";
+import { isRequestContextSystemMessage, REQUEST_CONTEXT_PREFIX } from "../../llm/system-messages.js";
 import {
+  ACTIVE_SKILLS_PREFIX,
+  AGENT_INSTRUCTIONS_PREFIX,
   upsertActiveSkillsMessage,
   upsertAgentInstructionsMessage,
 } from "../injected-blocks.js";
 import {
+  PLAN_CONTEXT_PREFIX,
   planContextMessage,
   upsertPlanContextMessage,
 } from "../plan-tool.js";
@@ -20,7 +24,11 @@ export interface CompactionCandidateInput {
 export const prepareCompactionCandidateMessages = (
   input: CompactionCandidateInput,
 ): ChatMessage[] => {
-  const messages = [...input.messages];
+  const replaced = [AGENT_INSTRUCTIONS_PREFIX, ACTIVE_SKILLS_PREFIX];
+  if (input.livePlan) replaced.push(PLAN_CONTEXT_PREFIX);
+  const messages = input.messages.filter(message =>
+    message.role !== "system" || !replaced.some(prefix => message.content.startsWith(prefix)),
+  );
   upsertAgentInstructionsMessage(messages, input.agentInstructionsBlock);
   upsertActiveSkillsMessage(messages, input.activeSkillsBlock);
   if (input.livePlan) {
@@ -31,3 +39,17 @@ export const prepareCompactionCandidateMessages = (
   }
   return messages;
 };
+
+export function refreshCompactedSession(messages: ChatMessage[], refresh: () => void): void {
+  const scopeIndex = messages.findIndex(isRequestContextSystemMessage);
+  const start = messages.length;
+  refresh();
+  if (scopeIndex < 0) return;
+  const replacement = messages.findIndex((message, index) => index >= start && isRequestContextSystemMessage(message));
+  if (replacement < 0) return;
+  const scope = messages[scopeIndex]!.content.slice(REQUEST_CONTEXT_PREFIX.length).trim();
+  const context = messages[replacement]!;
+  if (!context.content.includes(scope)) return;
+  messages[scopeIndex] = context;
+  messages.splice(replacement, 1);
+}

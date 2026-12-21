@@ -20,6 +20,7 @@ import type {
   CompactionExecutionState,
 } from "../compaction-summarizer.js";
 import type { CompactionAttemptLedger } from "../../compaction-attempt.js";
+import { refreshCompactedSession } from "../compaction-candidate.js";
 import { createCompactionSummarizer } from "../compaction-summarizer.js";
 import { createCompactionRequestEstimator } from "../compaction-request-estimator.js";
 import { createCompactionDurableEnvelopeBuilder } from "../compaction-durable-envelope.js";
@@ -156,6 +157,7 @@ export const createCompactionServices = (
     provider: input.provider,
     model: input.model,
     selectTools: input.selectToolsForResolvedDialect,
+    thinking: input.thinking,
   });
   const maybeAutoCompact = createCompactionCoordinator({
     messages: input.messages,
@@ -185,7 +187,7 @@ export const createCompactionServices = (
     skillsBlock: input.skillsBlock,
     planApproved: input.planApproved,
     resetReadOnlyGuard: input.resetReadOnlyGuard,
-    refreshSessionState: input.refreshSessionState,
+    refreshSessionState: plan => refreshCompactedSession(input.messages, () => input.refreshSessionState(plan)),
     setLastCompactionMsgCount: input.setLastCompactionMsgCount,
     writeStarted: input.writeStarted,
     writeFailed: input.writeFailed,

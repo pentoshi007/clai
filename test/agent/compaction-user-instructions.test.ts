@@ -72,7 +72,9 @@ describe("user instruction continuity across compactions", () => {
     );
     expect(result.instructions).toEqual([STYLE, LINES]);
   });
+});
 
+describe("retiring session and task rules", () => {
   it("retires a session rule only with a quote from a newer user message", () => {
     const messages: ChatMessage[] = [
       memory([STYLE, LINES]),
@@ -114,7 +116,9 @@ describe("user instruction continuity across compactions", () => {
     expect(result.instructions).toEqual([STYLE]);
     expect(result.summary.indexOf("## Active goal")).toBeLessThan(result.summary.indexOf("## User instructions"));
   });
+});
 
+describe("instruction normalization", () => {
   it("migrates instructions stored by the previous memory format", () => {
     const legacy: ChatMessage = {
       role: "system",
@@ -154,27 +158,22 @@ describe("user instruction continuity across compactions", () => {
     );
     expect(JSON.stringify(result)).not.toContain("StagingPassword123!");
   });
+});
 
+describe("instruction inheritance across compaction strategies", () => {
   it("carries session rules through repeated real compactions while the goal moves on", async () => {
     let messages: ChatMessage[] = [
       { role: "system", content: "Stable application rules." },
       { role: "user", content: `Fix the UI widths. ${STYLE.text} While doing the UI changes, do not increase the composer width.` },
       { role: "assistant", content: "UI widths fixed." },
     ];
-    const outputs = [
-      `${story("No active task.")}\n\n${renderUserInstructions([STYLE, WIDTH])}`,
-      story("Implement /creds."),
-      story("Write tests and push to GitHub."),
-    ];
+    const followUps = ["Implement /creds.", "Write tests and push to GitHub."];
     const prompts: string[] = [];
-    for (const [round, output] of outputs.entries()) {
-      if (round > 0) messages.push(
-        { role: "user", content: round === 1 ? "Implement /creds." : "Write tests and push to GitHub." },
-        { role: "assistant", content: "Done." },
-      );
+    for (const task of [undefined, ...followUps]) {
+      if (task) messages.push({ role: "user", content: task }, { role: "assistant", content: "Done." });
       const result = await compactMessagesWithSummary(messages, async (prompt) => {
         prompts.push(prompt);
-        return output;
+        return task ? story(task) : `${story("No active task.")}\n\n${renderUserInstructions([STYLE, WIDTH])}`;
       }, { budgetTokens: 0, singlePassInputBudgetTokens: 200_000 });
       messages = result.messages;
       expect(messages.filter(isCompactionMemoryMessage)).toHaveLength(1);
@@ -202,7 +201,8 @@ describe("user instruction continuity across compactions", () => {
     expect(carriedUserInstructions(result)).toEqual([STYLE, WIDTH]);
     const memoryText = result.find(isCompactionMemoryMessage)!.content;
     expect(memoryText).not.toContain("still being worked on");
-    expect(memoryText).toContain("> recent request");
+    expect(memoryText).not.toContain("> recent request");
+    expect(result.filter(message => message.content.includes("recent request"))).toEqual([messages[3]]);
   });
 
   it("puts inherited instructions in direct and reduce prompts", () => {
