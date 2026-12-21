@@ -51,6 +51,7 @@ export async function runAgent(
   options: AgentOptions = {},
 ): Promise<string> {
   let finalAnswer: string | undefined;
+  await options.mcp?.prepareMentions(options.displayPrompt ?? prompt, options.mode, options.signal);
   const outcome = await runAgentTurn(prompt, {
     ...options,
     onEvent: (event) => {

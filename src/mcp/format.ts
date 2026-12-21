@@ -3,7 +3,6 @@ import type {
   McpServerConfig,
   McpServerDefinition,
   McpServerStatus,
-  McpServerStatusKind,
   McpSnapshot,
   McpToolMetadata,
 } from "./types.js";
@@ -52,21 +51,8 @@ export function redactServerConfig(definition: McpServerDefinition): DisplayServ
   };
 }
 
-function statusSymbol(status: McpServerStatusKind): string {
-  switch (status) {
-    case "ready":
-      return "ready";
-    case "degraded":
-      return "degraded";
-    case "disabled":
-      return "disabled";
-    case "stopped":
-      return "stopped";
-    case "connecting":
-      return "connecting";
-    default:
-      return "error";
-  }
+export function serverChoices(snapshot: McpSnapshot): readonly McpServerStatus[] {
+  return [...snapshot.statuses, ...(snapshot.available ?? [])];
 }
 
 function riskLabel(tool: McpToolMetadata): string {
@@ -84,7 +70,7 @@ export function formatToolLine(tool: McpToolMetadata): string {
 export function formatStatusLine(status: McpServerStatus): string {
   const info = status.serverInfo ? ` (${status.serverInfo.name} ${status.serverInfo.version})` : "";
   const detail = status.detail ? ` - ${status.detail}` : "";
-  return `${statusSymbol(status.status)}  ${status.name}${info} [${status.transport} · ${status.source.kind}] tools=${status.toolCount} · ${status.source.path}${detail}`;
+  return `${status.status}  ${status.name}${info} [${status.transport} · ${status.source.kind}] tools=${status.toolCount} · ${status.source.path}${detail}`;
 }
 
 export function formatStatuses(statuses: readonly McpServerStatus[]): string {
@@ -94,7 +80,7 @@ export function formatStatuses(statuses: readonly McpServerStatus[]): string {
 
 export function formatCatalog(snapshot: McpSnapshot): string {
   const lines: string[] = [];
-  for (const status of snapshot.statuses) {
+  for (const status of serverChoices(snapshot)) {
     lines.push(formatStatusLine(status));
     const tools = snapshot.tools.filter((tool) => tool.serverName === status.name);
     for (const tool of tools) lines.push(formatToolLine(tool));

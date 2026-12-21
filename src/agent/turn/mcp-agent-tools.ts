@@ -34,40 +34,45 @@ export const mcpAgentToolTarget = (
   return undefined;
 };
 
+function catalogQuery(args: ToolCall["args"]) {
+  return {
+    ...(typeof args.query === "string" ? { query: args.query } : {}),
+    ...(typeof args.cursor === "string" ? { cursor: args.cursor } : {}),
+    ...(typeof args.limit === "number" ? { limit: args.limit } : {}),
+  };
+}
+
 export const runMcpAgentTool = async (
   mcp: McpRuntime,
   call: ToolCall,
   options: { readonly askMode?: boolean; readonly planMode?: boolean; readonly signal?: AbortSignal | undefined } = {},
 ): Promise<ToolResult> => {
-  const args = call.args ?? {};
-  if (call.name === "rea.manage") return manageRea(mcp, typeof args.action === "string" ? args.action : "status", {
-    ...(options.signal ? { signal: options.signal } : {}),
-  });
-  const mode = { ...(options.askMode ? { askMode: true } : {}), ...(options.planMode ? { planMode: true } : {}) };
-  if (call.name === "mcp.list") return mcp.agentList(mode);
-  if (call.name === "mcp.tools") {
-    return mcp.agentTools(
-      typeof args.server === "string" ? args.server : undefined,
-      {
-        ...(typeof args.query === "string" ? { query: args.query } : {}),
-        ...(typeof args.cursor === "string" ? { cursor: args.cursor } : {}),
-        ...(typeof args.limit === "number" ? { limit: args.limit } : {}),
-        ...mode,
-      },
-    );
+  const { name, args } = call;
+  const { signal, ...mode } = options;
+  if (name === "rea.manage") {
+    const action = typeof args.action === "string" ? args.action : "status";
+    return manageRea(mcp, action, signal ? { signal } : {});
   }
-  if (call.name === "mcp.enable") return mcp.agentEnable(mcpAgentToolTarget(args), options.signal);
-  if (call.name === "mcp.connect") {
-    return mcp.agentConnect(typeof args.server === "string" ? args.server : "");
+  if (name === "mcp.list") return mcp.agentList(mode);
+  if (name === "mcp.enable") return mcp.agentEnable(mcpAgentToolTarget(args), signal);
+  if (name === "mcp.tools") {
+    const server = typeof args.server === "string" ? args.server : undefined;
+    return mcp.agentTools(server, { ...catalogQuery(args), ...mode });
   }
-  if (call.name === "mcp.add") {
+  return configureServer(mcp, call, signal);
+};
+
+function configureServer(mcp: McpRuntime, { name, args }: ToolCall, signal?: AbortSignal): Promise<ToolResult> {
+  if (name === "mcp.add") {
     return mcp.agentAdd({
       ...(typeof args.name === "string" ? { name: args.name } : {}),
       ...(typeof args.json === "string" ? { json: args.json } : {}),
     });
   }
-  return mcp.agentLogin(typeof args.server === "string" ? args.server : "");
-};
+  const server = typeof args.server === "string" ? args.server : "";
+  if (name === "mcp.connect") return mcp.agentConnect(server, signal);
+  return mcp.agentLogin(server);
+}
 
 export const mcpAgentOutput = (call: ToolCall, result: ToolResult): string => {
   const text = result.output.trim();
@@ -89,6 +94,27 @@ async function selectsManagedRea(runtime: McpRuntime, target: ReturnType<typeof 
   if (named) return true;
   const { server, selected } = reaConnection(runtime);
   return server?.status === "ready" && !selected;
+}
+
+async function startsBuiltin(runtime: McpRuntime, call: ToolCall): Promise<boolean> {
+  if (call.name !== "mcp.enable" && call.name !== "mcp.connect") return false;
+  const target = call.name === "mcp.connect" ? call.args.server : mcpAgentToolTarget(call.args);
+  const names = Array.isArray(target) ? target : [target];
+  const { snapshot } = await runtime.ensureReady();
+  if (snapshot.available?.some((server) => names.includes(server.name))) return true;
+  return call.name === "mcp.connect" && snapshot.statuses.some((server) =>
+    server.source.kind === "clai-builtin" && names.includes(server.name));
+}
+
+async function planningRestriction(runtime: McpRuntime, call: ToolCall): Promise<string | undefined> {
+  if (await startsBuiltin(runtime, call)) {
+    return "Starting built-in servers requires agent mode or the user's /mcp command.";
+  }
+  if (call.name === "rea.manage" ||
+    (call.name === "mcp.enable" && await selectsManagedRea(runtime, mcpAgentToolTarget(call.args)))) {
+    return "REA installation and session changes require agent mode; use status or guide while planning.";
+  }
+  return undefined;
 }
 
 const failCall = (
@@ -128,10 +154,8 @@ const execute = async (
     );
   }
   if (!readOnly && ports.planMode) {
-    if (call.name === "rea.manage" ||
-      (call.name === "mcp.enable" && await selectsManagedRea(runtime, mcpAgentToolTarget(call.args)))) {
-      return failCall(ports, toolEventId, call, "REA installation and session changes require agent mode; use status or guide while planning.");
-    }
+    const reason = await planningRestriction(runtime, call);
+    if (reason) return failCall(ports, toolEventId, call, reason);
   }
   if (!readOnly && !(await ports.confirm(call))) {
     return failCall(ports, toolEventId, call, "Cancelled.", true);
@@ -142,6 +166,12 @@ const execute = async (
     ...(ports.planMode ? { planMode: true } : {}),
     signal: ports.signal,
   });
+  return presentResult(ports, toolEventId, call, result);
+};
+
+const presentResult = async (
+  ports: McpAgentToolPorts, toolEventId: string, call: ToolCall, result: ToolResult,
+): Promise<SingleToolResult> => {
   const shown = mcpAgentOutput(call, result);
   const artifactPath = shown.length > 24_000 ? await saveToolOutput(call, shown) : undefined;
   const framed = { ...result, output: shown, ...(artifactPath ? { outputPath: artifactPath } : {}) };

@@ -35,7 +35,8 @@ export function createCurrentAgentPort(
         thinking: thinking ?? config.thinking,
       };
     },
-    runTurn(request, handlers) {
+    async runTurn(request, handlers) {
+      await options.mcp?.prepareMentions(request.displayPrompt ?? request.prompt, request.mode, handlers.signal);
       return runAgentTurn(request.prompt, {
         ...(options.mcp ? { mcp: options.mcp } : {}),
         provider: request.provider,

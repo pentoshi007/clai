@@ -1,4 +1,6 @@
 import { discoverMcpServers } from "./discovery.js";
+import { SETUP_TIMEOUT } from "./builtins/cache.js";
+import { builtinDefinitions, builtinLaunch, zapTransport } from "./builtins/servers.js";
 import { pathToFileURL } from "node:url";
 import { safeCwd } from "../os/cwd.js";
 import { McpClient, type McpClientOptions } from "./client.js";
@@ -267,67 +269,66 @@ export class McpManager {
     });
   }
 
-  private async refreshConnections(options: { force?: boolean }): Promise<McpSnapshot> {
-    if (this.closed) return this.snapshot();
+  private discover(): McpDiscoveryResult {
     const discovered = discoverMcpServers(this.options.discovery ?? {});
     const claimed = new Set([...discovered.servers, ...discovered.invalid].map((server) => server.name));
-    this.discovery = {
-      ...discovered,
-      servers: [...discovered.servers, ...[...this.sessionServers.values()].filter((server) => !claimed.has(server.name))],
-    };
-    const next = new Map<string, McpServerDefinition>();
-    for (const definition of this.discovery.servers) next.set(definition.name, definition);
+    const sessions = [...this.sessionServers.values()].filter((server) => !claimed.has(server.name));
+    const configured = { ...discovered, servers: [...discovered.servers, ...sessions] };
+    const defaults = builtinDefinitions(configured, this.options.discovery?.env ?? process.env);
+    return { ...configured, servers: [...configured.servers, ...defaults] };
+  }
 
-    for (const [name, state] of [...this.connections]) {
-      if (!next.has(name)) {
-        await this.disposeConnection(state);
-        this.connections.delete(name);
-      }
+  private async refreshConnections(options: { force?: boolean }): Promise<McpSnapshot> {
+    if (this.closed) return this.snapshot();
+    this.discovery = this.discover();
+    const next = new Map(this.discovery.servers.map((definition) => [definition.name, definition]));
+    for (const [name, state] of this.connections) {
+      const replacement = next.get(name);
+      const wasBuiltin = state.definition.source.kind === "clai-builtin";
+      if (replacement && wasBuiltin === (replacement.source.kind === "clai-builtin")) continue;
+      await this.disposeConnection(state);
+      this.connections.delete(name);
     }
-
     const toConnect: McpServerDefinition[] = [];
     for (const definition of this.discovery.servers) {
-      const idle: McpServerStatusKind | undefined = definition.disabled
-        ? "disabled"
-        : this.stopped.has(definition.name)
-          ? "stopped"
-          : undefined;
-      if (idle !== undefined) {
-        const existing = this.connections.get(definition.name);
-        if (existing) await this.disposeConnection(existing);
-        this.setIdleConnection(definition, idle);
-        continue;
-      }
-      const existing = this.connections.get(definition.name);
-      const reusable =
-        existing !== undefined &&
-        existing.status === "ready" &&
-        existing.definition.signature === definition.signature &&
-        options.force !== true;
-      if (reusable) {
-        existing.definition = definition;
-        continue;
-      }
-      if (existing) await this.disposeConnection(existing);
-      this.connections.set(definition.name, {
-        definition,
-        client: undefined,
-        status: "connecting",
-        tools: [],
-        detail: undefined,
-        serverInfo: undefined,
-        protocolVersion: undefined,
-      });
-      toConnect.push(definition);
+      if (await this.prepareConnection(definition, options.force === true)) toConnect.push(definition);
     }
-
     await runBounded(
       toConnect,
       this.options.connectConcurrency ?? DEFAULT_CONNECT_CONCURRENCY,
       (definition) => this.connect(definition),
     );
-
     return this.snapshot();
+  }
+
+  private async prepareConnection(definition: McpServerDefinition, force: boolean): Promise<boolean> {
+    const existing = this.connections.get(definition.name);
+    if (definition.disabled || this.stopped.has(definition.name)) {
+      if (existing) await this.disposeConnection(existing);
+      this.setIdleConnection(definition, definition.disabled ? "disabled" : "stopped");
+      return false;
+    }
+    if (!existing && definition.source.kind === "clai-builtin") return false;
+    if (existing && !await this.replaceConnection(existing, definition, force)) return false;
+    this.setConnecting(definition);
+    return true;
+  }
+
+  private async replaceConnection(state: ConnectionState, definition: McpServerDefinition, force: boolean): Promise<boolean> {
+    const reusable = state.status === "ready" || definition.source.kind === "clai-builtin";
+    if (reusable && !force && state.definition.signature === definition.signature) {
+      state.definition = definition;
+      return false;
+    }
+    await this.disposeConnection(state);
+    return true;
+  }
+
+  private setConnecting(definition: McpServerDefinition): void {
+    this.connections.set(definition.name, {
+      definition, client: undefined, status: "connecting", tools: [],
+      detail: undefined, serverInfo: undefined, protocolVersion: undefined,
+    });
   }
 
   forceRefresh(): Promise<McpSnapshot> {
@@ -367,11 +368,24 @@ export class McpManager {
     return this.snapshot();
   }
 
-  async reconnect(name: string): Promise<McpSnapshot> {
-    return this.enqueue(() => this.reconnectConnection(name));
+  async reconnect(name: string, signal?: AbortSignal): Promise<McpSnapshot> {
+    return this.enqueue(() => this.reconnectConnection(name, signal));
   }
 
-  private async reconnectConnection(name: string): Promise<McpSnapshot> {
+  async startAvailable(names: readonly string[], signal?: AbortSignal): Promise<McpSnapshot> {
+    return this.enqueue(async () => {
+      for (const name of names) {
+        signal?.throwIfAborted();
+        if (this.availableBuiltins().some((entry) => entry.name === name)) {
+          await this.reconnectConnection(name, signal);
+        }
+      }
+      return this.snapshot();
+    });
+  }
+
+  private async reconnectConnection(name: string, signal?: AbortSignal): Promise<McpSnapshot> {
+    signal?.throwIfAborted();
     if (this.closed) return this.snapshot();
     const definition = this.findDefinition(name);
     if (!definition) return this.snapshot();
@@ -383,35 +397,55 @@ export class McpManager {
       this.setIdleConnection(definition, "disabled");
       return this.snapshot();
     }
-    this.connections.set(resolved, {
-      definition,
-      client: undefined,
-      status: "connecting",
-      tools: [],
-      detail: undefined,
-      serverInfo: undefined,
-      protocolVersion: undefined,
-    });
-    await this.connect(definition);
+    this.setConnecting(definition);
+    const parent = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal;
+    await this.connect(definition, parent);
+    if (parent.aborted && definition.source.kind === "clai-builtin") {
+      const state = this.connections.get(resolved);
+      if (state) await this.disposeConnection(state);
+      this.connections.delete(resolved);
+    }
     return this.snapshot();
   }
 
-  private async connect(definition: McpServerDefinition): Promise<void> {
+  private async prepareTransport(definition: McpServerDefinition, parent: AbortSignal): Promise<McpTransport> {
+    parent.throwIfAborted();
+    if (definition.source.kind !== "clai-builtin" || this.options.transportFactory) return this.createTransport(definition);
+    if (definition.config.transport !== "stdio") return zapTransport(definition);
+    const { signal, dispose } = withTimeout(parent, SETUP_TIMEOUT);
+    try {
+      const env = this.options.discovery?.env ?? process.env;
+      const launch = await builtinLaunch(definition.name, definition.config, env, signal);
+      signal.throwIfAborted();
+      return new StdioTransport(launch, { baseEnv: {}, requestTimeoutMs: this.requestTimeoutMs });
+    } finally {
+      dispose();
+    }
+  }
+
+  private async connect(definition: McpServerDefinition, signal = this.lifetime.signal): Promise<void> {
     const state = this.connections.get(definition.name);
     if (!state) return;
-    const burpDast = isBurpDastServer(definition.name);
-    const issue = burpDast ? burpDastConnectionIssue(definition.config) : undefined;
+    const issue = isBurpDastServer(definition.name) ? burpDastConnectionIssue(definition.config) : undefined;
     if (issue) {
       state.status = "error";
       state.detail = issue;
       return;
     }
-    const primaryError = await this.attemptConnect(definition, state, this.createTransport(definition));
-    if (burpDast || !(primaryError instanceof McpTransportError)) return;
+    let transport: McpTransport;
+    try {
+      transport = await this.prepareTransport(definition, signal);
+    } catch (error) {
+      state.status = "error";
+      state.detail = this.connectionError(definition, error);
+      return;
+    }
+    const primaryError = await this.attemptConnect(definition, state, transport, signal);
+    if (!(primaryError instanceof McpTransportError)) return;
     const status = primaryError.status ?? 0;
     const fallback = this.fallbackTransportFor(definition, status);
     if (!fallback) return;
-    const fallbackError = await this.attemptConnect(definition, state, fallback);
+    const fallbackError = await this.attemptConnect(definition, state, fallback, signal);
     if (fallbackError !== undefined) return;
     const note = `primary ${definition.config.transport} transport failed with ${status}; connected via ${fallback.kind} fallback`;
     state.detail = [state.detail, note].filter(Boolean).join(" · ");
@@ -421,7 +455,7 @@ export class McpManager {
     definition: McpServerDefinition,
     status: number,
   ): McpTransport | undefined {
-    if (this.options.transportFactory) return undefined;
+    if (this.options.transportFactory || definition.source.kind === "clai-builtin" || isBurpDastServer(definition.name)) return undefined;
     if (![400, 404, 405, 410, 415].includes(status)) return undefined;
     const config = definition.config;
     if (config.transport === "stdio") return undefined;
@@ -443,13 +477,15 @@ export class McpManager {
     definition: McpServerDefinition,
     state: ConnectionState,
     transport: McpTransport,
+    parent: AbortSignal,
   ): Promise<unknown> {
     let client: McpClient | undefined;
     const timeoutMs = definition.config.connectTimeoutMs ?? this.connectTimeoutMs;
-    const { signal, dispose } = withTimeout(this.lifetime.signal, timeoutMs);
+    const { signal, dispose } = withTimeout(parent, timeoutMs);
     const burpDast = isBurpDastServer(definition.name);
     try {
-      const roots = burpDast ? undefined : () => [
+      const managed = burpDast || definition.source.kind === "clai-builtin";
+      const roots = managed ? undefined : () => [
         { uri: pathToFileURL(this.options.discovery?.workspaceFolder ?? safeCwd()).href },
       ];
       client = new McpClient(transport, { roots, ...this.options.clientOptions });
@@ -462,7 +498,7 @@ export class McpManager {
         signal,
       );
       state.client = client;
-      state.serverInfo = burpDast ? undefined : init.serverInfo;
+      state.serverInfo = managed ? undefined : init.serverInfo;
       state.protocolVersion = init.protocolVersion;
       try {
         this.applyCatalog(state, await client.listTools({ timeoutMs, signal }));
@@ -485,7 +521,12 @@ export class McpManager {
   }
 
   private connectionError(definition: McpServerDefinition, error: unknown): string {
-    if (isBurpDastServer(definition.name) && error instanceof McpTransportError && error.status) {
+    if (!(error instanceof McpTransportError)) return describeError(error, this.mergedSecrets(definition));
+    if (definition.source.kind === "clai-builtin" && definition.name === "zap") {
+      if (error.status) return `ZAP returned HTTP ${error.status}. Check ZAP_MCP_KEY, the configured port and Secure Only mode.`;
+      if (error.kind === "network") return "Cannot reach ZAP. Check the local MCP add-on, ZAP_MCP_URL and trust of its TLS certificate.";
+    }
+    if (isBurpDastServer(definition.name) && error.status) {
       if (error.status === 401 || error.status === 403) {
         return `Burp Suite DAST returned HTTP ${error.status}. Check the API key and its read permissions, then reconnect.`;
       }
@@ -496,9 +537,15 @@ export class McpManager {
 
   private applyCatalog(state: ConnectionState, descriptors: readonly McpToolDescriptor[]): void {
     state.tools = this.catalogTools(state.definition, descriptors);
-    const missingReports = isBurpDastServer(state.definition.name) && state.tools.length === 0;
-    state.status = missingReports ? "degraded" : "ready";
-    state.detail = missingReports ? "No supported read-only Burp Suite DAST reporting tools were advertised." : undefined;
+    const restricted = isBurpDastServer(state.definition.name) || state.definition.source.kind === "clai-builtin";
+    const empty = restricted && state.tools.length === 0;
+    state.status = empty ? "degraded" : "ready";
+    state.detail = empty ? this.emptyCatalogDetail(state.definition) : undefined;
+  }
+
+  private emptyCatalogDetail(definition: McpServerDefinition): string {
+    if (isBurpDastServer(definition.name)) return "No supported read-only Burp Suite DAST reporting tools were advertised.";
+    return `No supported ${definition.name} tools were advertised. Check the installed version and reconnect.`;
   }
 
   private catalogTools(
@@ -506,7 +553,7 @@ export class McpManager {
     descriptors: readonly McpToolDescriptor[],
   ): McpToolMetadata[] {
     const burpDast = isBurpDastServer(definition.name);
-    const secrets = burpDast ? this.mergedSecrets(definition) : [];
+    const secrets = this.mergedSecrets(definition);
     const unique = new Map<string, McpToolDescriptor>();
     for (const tool of descriptors) {
       if (definition.toolSelection !== "all" && !definition.toolSelection.includes(tool.name))
@@ -516,7 +563,9 @@ export class McpManager {
     }
     const selected = [...unique.values()].sort((left, right) =>
       left.name.localeCompare(right.name),
-    );
+    ).map((tool) => tool.description
+      ? { ...tool, description: redactSecrets(tool.description, secrets) }
+      : tool);
     const allocated = allocateWireNames(
       selected.map((tool) => ({
         serverName: definition.name,
@@ -632,6 +681,7 @@ export class McpManager {
     const snapshot: McpSnapshot = {
       createdAt: Date.now(),
       statuses: Object.freeze(statuses),
+      available: Object.freeze(this.availableBuiltins()),
       tools: Object.freeze(tools),
       toolsByCanonicalName: byCanonical,
       toolsByWireName: byWire,
@@ -639,6 +689,17 @@ export class McpManager {
       invalid: this.discovery.invalid as readonly McpInvalidServer[],
     };
     return Object.freeze(snapshot);
+  }
+
+  private availableBuiltins(): McpServerStatus[] {
+    if (this.closed) return [];
+    return this.discovery.servers
+      .filter(({ source, name }) => source.kind === "clai-builtin" && !this.connections.has(name))
+      .map(({ name, config, source, signature }) => ({
+        name, source, signature, transport: config.transport, toolCount: 0, status: "available",
+        detail: name === "zap" ? "connects on selection; requires the ZAP MCP Integration add-on"
+          : "starts on selection; first use may download verified dependencies",
+      }));
   }
 
   private toStatus(state: ConnectionState): McpServerStatus {

@@ -38,7 +38,7 @@ const NO_MENU: CompletionMenu = { kind: "none" };
 const EMPTY_SPANS: readonly EditorSpan[] = [];
 
 export interface McpMentionTarget {
-  serverNames(): ReadonlySet<string>;
+  serverNames(includeAvailable?: boolean): ReadonlySet<string>;
   applyMentionSelection(text: string): unknown;
 }
 
@@ -428,7 +428,7 @@ export class ComposerController {
   private publish(snapshot: Omit<ComposerSnapshot, "mentionSpans">): void {
     const text = snapshot.state.text;
     const skills = skillNamesSnapshot();
-    const servers = this.deps.mcp?.serverNames() ?? new Set<string>();
+    const servers = this.deps.mcp?.serverNames(true) ?? new Set<string>();
     const spans: EditorSpan[] = [
       ...composerMentionSpans(text, skills, servers),
       ...pastePlaceholderRanges(text, snapshot.pastes).map(({ start, end }) => ({ start, end, color: "aqua" as const })),

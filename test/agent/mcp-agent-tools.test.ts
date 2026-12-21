@@ -231,3 +231,16 @@ describe("mcp agent tool execution", () => {
     ).toMatchObject({ ok: false, contextOutput: "boom" });
   });
 });
+
+it.each(["mcp.connect", "mcp.enable"])("does not provision built-ins through %s while planning", async (name) => {
+  const { stub, calls } = runtime();
+  const snapshot = { available: [{ name: "zap" }], statuses: [] };
+  Object.assign(stub, { ensureReady: async () => ({ snapshot }) });
+  const confirm = vi.fn(async () => true);
+  const { ports: port } = ports({ planMode: true, confirm });
+  const result = await createMcpAgentToolExecutor(port)(stub, call(name, { server: "zap" }), "plan");
+  expect(result.ok).toBe(false);
+  expect(result.result.output).toContain("/mcp");
+  expect(calls).toEqual([]);
+  expect(confirm).not.toHaveBeenCalled();
+});

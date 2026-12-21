@@ -456,7 +456,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   ),
   def(
     "mcp.enable",
-    'Enable MCP tools for this session so their tools become callable. Pass server (one name) or servers (several names) to select specific servers, "all" to enable every live server, or "off" to disable. Changes only this session\'s selection; it never edits configuration.',
+    'Select MCP tools for this session. Pass server or servers by name. Built-ins (chrome, firefox, caido, zap) start on demand and may download verified dependencies. Use "all" for already live servers or "off" to disable. Never edits configuration.',
     {
       type: "object",
       properties: {

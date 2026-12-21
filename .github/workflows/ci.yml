@@ -62,6 +62,7 @@ jobs:
       - name: Smoke-test the built entrypoint
         run: |
           node dist/index.js --version
+          node scripts/mcp-builtins-smoke.mjs
           node dist/index.js --help > /dev/null
       # Classic pty smoke runs here (node 22 leg only) so ubuntu coverage needs
       # no dedicated job; classic-posix below provides the macOS leg.
@@ -197,6 +198,7 @@ jobs:
         run: |
           npm run build
           node dist/index.js --version
+          node scripts/mcp-builtins-smoke.mjs
       - name: Standalone executable smoke
         shell: bash
         run: |

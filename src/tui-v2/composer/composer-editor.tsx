@@ -319,7 +319,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
     const editor = editorRef.current;
     if (!editor) return;
     const text = editor.plainText;
-    const servers = services.mcp.serverNames();
+    const servers = services.mcp.serverNames(true);
     paintDraftMentions({
       editor,
       text,

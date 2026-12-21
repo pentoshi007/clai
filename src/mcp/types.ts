@@ -62,6 +62,7 @@ export type McpConfigSourceKind =
   | "vscode-project"
   | "clai-user"
   | "clai-session"
+  | "clai-builtin"
   | "copilot-user"
   | "claude-user"
   | "vscode-user";
@@ -86,6 +87,7 @@ export const MCP_SOURCE_LABELS: Readonly<Record<McpConfigSourceKind, string>> = 
   "vscode-project": ".vscode/mcp.json (VS Code compatibility)",
   "clai-user": "clai user MCP config",
   "clai-session": "session only",
+  "clai-builtin": "built-in · starts on demand",
   "copilot-user": "~/.copilot/mcp-config.json (user)",
   "claude-user": "Claude user config",
   "vscode-user": "VS Code user config (compatibility)",
@@ -248,6 +250,7 @@ export interface McpNormalizedResult {
 }
 
 export type McpServerStatusKind =
+  | "available"
   | "ready"
   | "degraded"
   | "disabled"
@@ -270,6 +273,7 @@ export interface McpServerStatus {
 export interface McpSnapshot {
   readonly createdAt: number;
   readonly statuses: readonly McpServerStatus[];
+  readonly available?: readonly McpServerStatus[];
   readonly tools: readonly McpToolMetadata[];
   readonly toolsByCanonicalName: ReadonlyMap<string, McpToolMetadata>;
   readonly toolsByWireName: ReadonlyMap<string, McpToolMetadata>;

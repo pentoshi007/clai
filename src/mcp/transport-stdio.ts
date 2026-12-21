@@ -89,23 +89,28 @@ export class StdioTransport implements McpTransport {
     return merged;
   }
 
+  private startProcess(): ChildProcessWithoutNullStreams {
+    const subprocess = execa(this.config.command, [...this.config.args], {
+      shell: false,
+      stdio: ["pipe", "pipe", "pipe"],
+      buffer: false,
+      reject: false,
+      cleanup: false,
+      extendEnv: false,
+      env: this.buildEnv(),
+      detached: supportsProcessGroups(),
+      windowsHide: true,
+      ...(this.config.cwd !== undefined ? { cwd: this.config.cwd } : {}),
+    });
+    void subprocess.catch(() => undefined);
+    return subprocess as unknown as ChildProcessWithoutNullStreams;
+  }
+
   private spawnChild(): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       let child: ChildProcessWithoutNullStreams;
       try {
-        const subprocess = execa(this.config.command, [...this.config.args], {
-          shell: false,
-          stdio: ["pipe", "pipe", "pipe"],
-          buffer: false,
-          reject: false,
-          cleanup: false,
-          env: this.buildEnv(),
-          detached: supportsProcessGroups(),
-          windowsHide: true,
-          ...(this.config.cwd !== undefined ? { cwd: this.config.cwd } : {}),
-        });
-        void subprocess.catch(() => undefined);
-        child = subprocess as unknown as ChildProcessWithoutNullStreams;
+        child = this.startProcess();
       } catch (error) {
         reject(
           new McpTransportError(

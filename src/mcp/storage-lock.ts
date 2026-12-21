@@ -5,17 +5,55 @@ import { setTimeout as delay } from "node:timers/promises";
 import { getDataDir } from "../store/paths.js";
 import { McpTransportError } from "./transport.js";
 
+async function staleDirectory(path: string): Promise<boolean> {
+  const info = await stat(path).catch(() => undefined);
+  return !!info && Date.now() - info.mtimeMs > 5_000;
+}
+
+function ownerExited(token: string): boolean {
+  const pid = Number(token.split(":")[0]);
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+async function reapStaleLock(lock: string, owner: string): Promise<boolean> {
+  const existing = await readFile(owner, "utf8").catch(() => undefined);
+  const stale = existing ? ownerExited(existing) : await staleDirectory(lock);
+  if (!stale) return false;
+  const reaper = `${lock}.reaper`;
+  try {
+    await mkdir(reaper, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (await staleDirectory(reaper)) await rm(reaper, { recursive: true, force: true });
+    return false;
+  }
+  try {
+    if ((await readFile(owner, "utf8").catch(() => undefined)) !== existing) return false;
+    await rm(lock, { recursive: true, force: true });
+    return true;
+  } finally {
+    await rm(reaper, { recursive: true, force: true });
+  }
+}
+
 export async function withMcpStorageLock<T>(
   key: string,
   operation: () => Promise<T>,
   signal?: AbortSignal,
+  waitMs = 20_000,
 ): Promise<T> {
   const directory = join(getDataDir(), "mcp-locks");
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const lock = join(directory, `${createHash("sha256").update(key).digest("hex")}.lock`);
   const owner = join(lock, "owner");
   const token = `${process.pid}:${randomUUID()}`;
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + waitMs;
   for (;;) {
     if (signal?.aborted)
       throw new McpTransportError("cancelled", "MCP storage operation cancelled.");
@@ -30,36 +68,7 @@ export async function withMcpStorageLock<T>(
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const existing = await readFile(owner, "utf8").catch(() => undefined);
-      const pid = Number(existing?.split(":")[0]);
-      let alive = true;
-      if (Number.isSafeInteger(pid) && pid > 0) {
-        try {
-          process.kill(pid, 0);
-        } catch (failure) {
-          alive = (failure as NodeJS.ErrnoException).code !== "ESRCH";
-        }
-      }
-      const info = await stat(lock).catch(() => undefined);
-      const abandoned = !existing && info && Date.now() - info.mtimeMs > 5_000;
-      if (!alive || abandoned) {
-        const reaper = `${lock}.reaper`;
-        let acquired = false;
-        try {
-          await mkdir(reaper, { mode: 0o700 });
-          acquired = true;
-          if ((await readFile(owner, "utf8").catch(() => undefined)) === existing)
-            await rm(lock, { recursive: true, force: true });
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-          const reaperInfo = await stat(reaper).catch(() => undefined);
-          if (reaperInfo && Date.now() - reaperInfo.mtimeMs > 5_000)
-            await rm(reaper, { recursive: true, force: true });
-        } finally {
-          if (acquired) await rm(reaper, { recursive: true, force: true });
-        }
-        if (acquired) continue;
-      }
+      if (await reapStaleLock(lock, owner)) continue;
       if (Date.now() >= deadline)
         throw new McpTransportError(
           "timeout",

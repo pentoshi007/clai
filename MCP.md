@@ -28,6 +28,38 @@ Submitting an `@mcp:<server>` mention retains that selection for follow-up promp
 | `/mcp start <server>` | Reconnect a stopped server. |
 | `/mcp refresh` | Reload configuration and reconnect configured servers. |
 
+## Built-in servers
+
+Chrome, Firefox, Caido and ZAP appear as **available** in `/mcp` on new installations and after updating clai. No project file or `mcp.add` is needed. A configured server with the same name takes precedence, even when disabled or invalid. Set `CLAI_MCP_BUILTINS=off` to hide the defaults, or use a comma-separated list such as `chrome,firefox` to keep only those defaults. Explicit configurations are unaffected.
+
+| Command | What you need |
+| --- | --- |
+| `/mcp chrome` | A current local Chrome installation, or Chromium on Linux. Set `CLAI_CHROME_PATH` for a nonstandard executable. |
+| `/mcp firefox` | Local Firefox 153 or newer. Set `CLAI_FIREFOX_PATH` for a nonstandard executable. |
+| `/mcp caido` | A running local Caido instance and a local access token or existing Caido MCP login. |
+| `/mcp zap` | A running local ZAP instance with the MCP Integration add-on, a trusted certificate and a security key. |
+
+Choosing a server starts the connection and inserts a mention in the composer. Submit the prompt to select it. In agent mode you can also type a mention directly, for example `@mcp:firefox Show the open tabs`. In ask or plan mode, start it with `/mcp <name>` first. `/mcp all` selects live servers only. Listing, opening the picker and refreshing do not install dormant defaults. `/mcp off` hides tools; `/mcp stop <name>` closes a connection. Use `/mcp status` for errors and `/mcp start <name>` to retry. Restart clai after changing environment variables.
+
+### Browser setup and first use
+
+The [Chrome DevTools server](https://github.com/ChromeDevTools/chrome-devtools-mcp) and [Mozilla Firefox server](https://github.com/mozilla/firefox-mcp) use isolated, headless profiles, not your regular signed-in tabs. Browser path overrides must be absolute paths to executable files, not directories or macOS `.app` bundles. If Firefox reports that its process unexpectedly closed, verify that a current Firefox can start with a new temporary profile and that the temporary directory is writable.
+
+On macOS, Windows and Linux (x64 and ARM64), initial setup may require network access and write access to the clai data directory. clai caches dependencies under `tools/mcp` there. The browser servers share a pinned npm lockfile and install with lifecycle scripts disabled. clai looks for a compatible Node.js and npm (use `CLAI_MCP_NODE` to specify an absolute Node executable) and can download a private, checksum-verified Node runtime from nodejs.org where supported. Firefox also uses a pinned geckodriver. Native helpers are downloaded from upstream GitHub releases and verified against bundled SHA-256 hashes. clai does not install the browser or desktop applications. On systems without a compatible portable runtime, install Node.js with npm locally.
+
+### ZAP
+
+1. Install the [MCP Integration add-on](https://www.zaproxy.org/docs/desktop/addons/mcp-integration/) in ZAP. Open **Options → MCP Integration**. Keep **Secure Only** and the security key enabled. Generate a key if necessary.
+2. Set `ZAP_MCP_KEY` (or `ZAP_MCP_SECURITY_KEY`) in the environment that starts clai. Supply the raw key, **not** a `Bearer` prefix. The [default endpoint](https://www.zaproxy.org/blog/2026-04-02-zap-mcp-server/#configuration) is `https://localhost:8282` at the root, not `/mcp`. For another local port, set `ZAP_MCP_URL` to the corresponding origin.
+3. Trust your own ZAP root CA before launching clai. For a Node.js installation, `NODE_EXTRA_CA_CERTS` can point to its exported PEM file. TLS verification stays enabled; clai does not retry over plaintext. HTTP 401 means you should check the key, not start OAuth.
+4. Run `/mcp zap`, then `/mcp tools zap`. clai exposes the add-on's full tool set: spider, AJAX spider and active scan start/stop/status, contexts, history, reports, passive scan status, and the resource tools (`zap_list_resources` / `zap_read_resource`, covering `zap://alerts`, `zap://contexts`, `zap://history`, `zap://sites` and more). Tools that change state or send traffic follow clai's normal confirmation policy in agent mode; ask mode remains limited to tools the server marks read-only.
+
+### Caido
+
+Start Caido and set `CAIDO_ACCESS_TOKEN` (legacy `CAIDO_PAT`) to a **local instance** token, not a Caido Cloud token. An existing local [Caido MCP server](https://github.com/c0tton-fluff/caido-mcp-server) login is also supported. The default is `http://127.0.0.1:8080`; change `CAIDO_URL` if the local instance listens on another port. The built-in runs the pinned server with its full default tool set (86 tools across history, replay, WebSocket, race, scopes, findings, automate, intercept, tamper, workflows, environments, admin and OOB toolsets; `--compact` only trims output schemas from the catalog). It does **not** pass `--read-only` or restrict toolsets. Mutating tools follow clai's normal confirmation policy in agent mode; ask mode remains limited to tools the server marks read-only. Upstream credential redaction stays on (`CAIDO_ALLOW_SENSITIVE_HEADERS=false`), so sensitive header values are masked in results. For upstream opt-ins such as `--code-mode`, `--plugins` or `--enforce-scope`, define your own `caido` server in MCP config, which takes precedence over the built-in. A successful server handshake does not itself confirm that Caido accepted the token.
+
+Both integrations accept only loopback origins (`localhost`, `127.0.0.1` or `[::1]`) without embedded credentials, paths, queries or fragments. Keep keys out of prompts and project files. Tool results and browser results can be sent to your selected model provider.
+
 ## Burp Suite DAST
 
 In Classic or OpenTUI, run `/mcp add burp-dast` or select **set up Burp Suite DAST** in `/mcp`. Enter your DAST dashboard's HTTPS URL or its exact `/mcp/v1` endpoint. This connects directly to [PortSwigger's built-in MCP server](https://portswigger.net/burp/documentation/dast/user-guide/using-ai/mcp-server); no local bridge or Burp desktop extension is needed.

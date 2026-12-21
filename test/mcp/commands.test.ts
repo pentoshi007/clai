@@ -479,3 +479,28 @@ describe("/mcp shared command", () => {
     app.dispose();
   });
 });
+it("/mcp offers the four defaults and starts a named built-in without editing project config", async () => {
+  const app = services();
+  const config = join(workspace, ".clai", "mcp.json");
+  const before = readFileSync(config, "utf8");
+  const inserted: string[] = [];
+  const release = composerActionPort.registerInsert((text) => inserted.push(text));
+  try {
+    await app.commands.dispatch({ name: "mcp", args: "" });
+    const overlay = app.overlay.getState();
+    if (overlay.kind !== "picker") throw new Error("Expected picker");
+    const available = overlay.request.options.filter(({ label }) => label.startsWith("available · "));
+    expect(available.map(({ value }) => value)).toEqual(["chrome", "firefox", "caido", "zap"]);
+    expect(available.at(-1)?.description).toContain("ZAP_MCP_KEY");
+    app.overlay.close();
+    await app.commands.dispatch({ name: "mcp", args: "Chrome" });
+    await app.commands.dispatch({ name: "mcp", args: "add firefox" });
+    expect(inserted).toEqual(["@mcp:chrome ", "@mcp:firefox "]);
+    expect([...runtime.serverNames()].sort()).toEqual(["chrome", "docs", "firefox"]);
+    expect(runtime.getState().selection.mode).toBe("off");
+    expect(readFileSync(config, "utf8")).toBe(before);
+  } finally {
+    release();
+    app.dispose();
+  }
+});

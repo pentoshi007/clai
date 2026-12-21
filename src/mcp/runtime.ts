@@ -8,15 +8,15 @@ import { reaInputIssue } from "../rea/input-contract.js";
 import { canManageRea, manageRea, reaAvailability } from "../rea/runtime.js";
 import { REA_ENABLE_CALL, REA_SERVER, reaActivationHint } from "../rea/workflow.js";
 import type { RiskDecision } from "../safety/classifier.js";
-import type { ToolDefinition, ToolResult } from "../types.js";
+import type { Mode, ToolDefinition, ToolResult } from "../types.js";
 import { argumentHint, isArgumentRejection, type McpFailureHint } from "./argument-hint.js";
-import { redactSecrets } from "./format.js";
+import { redactSecrets, serverChoices } from "./format.js";
 import { coerceArgumentsForSchema } from "./coerce.js";
 import { writeProjectMcpServer } from "./config-file.js";
 import { KNOWN_MCP_SERVERS, knownMcpServer, planKnownMcpInstall } from "./known-servers.js";
 import { McpManager, type McpManagerOptions } from "./manager.js";
 import { MCP_CONTEXT_CATALOG_CHARS, toolCatalogPage, type McpToolQuery } from "./catalog.js";
-import { mcpMentionNames } from "./mentions.js";
+import { hasMcpMentionSyntax, mcpMentionNames } from "./mentions.js";
 import {
   MCP_TOOL_DESCRIPTION_CHARS,
   compactDescription,
@@ -281,6 +281,22 @@ export class McpRuntime {
     for (const listener of this.listeners) listener();
   }
 
+  private reconcileSelection(snapshot: McpSnapshot, selection: McpRuntimeSelection): McpRuntimeSelection {
+    if (snapshot === this.state.snapshot) return selection;
+    const live = new Map(snapshot.statuses.map(({ name, source }) => [name, source.kind]));
+    const off = { mode: "off" } as const;
+    for (const { name, source } of this.state.snapshot.statuses) {
+      const nowBuiltin = live.get(name) === "clai-builtin";
+      const replaced = nowBuiltin !== (source.kind === "clai-builtin");
+      if (!replaced && live.has(name)) continue;
+      this.base = this.selectionWithout(name, this.base, off);
+      selection = this.selectionWithout(name, selection);
+      if (!replaced && !snapshot.available?.some((server) => server.name === name)) continue;
+      for (const lease of this.leases) lease.selection = this.selectionWithout(name, lease.selection, off);
+    }
+    return selection;
+  }
+
   private publish(input: {
     snapshot?: McpSnapshot | undefined;
     selection?: McpRuntimeSelection | undefined;
@@ -288,21 +304,7 @@ export class McpRuntime {
     error?: string | undefined;
   }): McpRuntimeState {
     const snapshot = input.snapshot ?? this.state.snapshot;
-    if (this.base.mode === "servers") {
-      const names = this.base.serverNames.filter((name) =>
-        snapshot.statuses.some((status) => status.name === name),
-      );
-      this.base = names.length > 0 ? { mode: "servers", serverNames: names } : { mode: "off" };
-    }
-    let selection = input.selection ?? this.state.selection;
-    if (selection.mode === "servers" && snapshot.statuses.length > 0) {
-      const live = selection.serverNames.filter((name) =>
-        snapshot.statuses.some((status) => status.name === name),
-      );
-      if (live.length !== selection.serverNames.length) {
-        selection = live.length > 0 ? { mode: "servers", serverNames: live } : this.base;
-      }
-    }
+    const selection = this.reconcileSelection(snapshot, input.selection ?? this.state.selection);
     const tools = activeTools(snapshot, selection);
     const next: McpRuntimeState = Object.freeze({
       snapshot,
@@ -384,13 +386,23 @@ export class McpRuntime {
     return this.publish({ snapshot, refreshing: false, ...(collision ? { error: collision } : {}) });
   }
 
-  async reconnect(serverName: string): Promise<McpRuntimeState> {
+  async reconnect(serverName: string, signal?: AbortSignal): Promise<McpRuntimeState> {
+    await this.ensureReady();
+    return this.connectServers(() => this.manager.reconnect(serverName, signal));
+  }
+
+  async startAvailable(names: readonly string[], signal?: AbortSignal): Promise<McpRuntimeState> {
+    const state = await this.ensureReady();
+    if (!state.snapshot.available?.some((entry) => names.includes(entry.name))) return state;
+    return this.connectServers(() => this.manager.startAvailable(names, signal));
+  }
+
+  private async connectServers(connect: () => Promise<McpSnapshot>): Promise<McpRuntimeState> {
     if (this.closed) return this.state;
-    if (this.refreshPromise) await this.refreshPromise;
-    this.started = true;
     this.publish({ refreshing: true });
     try {
-      const snapshot = await this.manager.reconnect(serverName);
+      const snapshot = await connect();
+      if (this.closed) return this.state;
       const collision = this.registerSnapshotTools(snapshot);
       return this.publish({
         snapshot,
@@ -467,12 +479,12 @@ export class McpRuntime {
     return state;
   }
 
-  serverNames(): ReadonlySet<string> {
-    return new Set(
-      this.state.snapshot.statuses
-        .filter((status) => status.status === "ready")
-        .map((status) => status.name),
-    );
+  serverNames(includeAvailable = false): ReadonlySet<string> {
+    const { snapshot } = this.state;
+    const choices = includeAvailable ? serverChoices(snapshot) : snapshot.statuses;
+    return new Set(choices
+      .filter(({ status }) => status === "ready" || status === "available")
+      .map(({ name }) => name));
   }
 
   private assertKnownServers(serverNames: readonly string[]): void {
@@ -506,8 +518,21 @@ export class McpRuntime {
     return this.publish({ selection });
   }
 
+  async prepareMentions(text: string, mode: Mode = "agent", signal?: AbortSignal): Promise<void> {
+    if (mode !== "agent" || !hasMcpMentionSyntax(text)) return;
+    signal?.throwIfAborted();
+    const { snapshot } = await this.ensureReady();
+    const available = new Set(snapshot.available?.map(({ name }) => name));
+    const names = mcpMentionNames(text, available);
+    if (!names.length) return;
+    await this.startAvailable(names, signal);
+    signal?.throwIfAborted();
+  }
+
   commitMentionSelection(text: string): McpRuntimeState {
-    const names = mcpMentionNames(text, this.serverNames());
+    const selectable = this.state.snapshot.statuses.filter((entry) => entry.status === "ready" ||
+      (entry.source.kind === "clai-builtin" && (entry.status === "error" || entry.status === "degraded")));
+    const names = mcpMentionNames(text, new Set(selectable.map(({ name }) => name)));
     return names.length > 0 ? this.selectServers(names) : this.state;
   }
 
@@ -663,13 +688,16 @@ export class McpRuntime {
   private normalizeResult(tool: McpToolMetadata, result: McpNormalizedResult): ToolResult {
     const secrets = this.secretsFor(tool.serverName);
     const text = redactSecrets(result.text.trim(), secrets);
+    const outcome = result.ok ? "completed successfully" : "reported an error";
+    let output = text || `MCP tool ${tool.canonicalName} ${outcome} without textual output.`;
+    if (!result.ok && tool.serverName === "firefox" && /unexpectedly closed|profile folder/i.test(text)) {
+      const builtin = this.manager.getDiscovery().servers.some((server) =>
+        server.name === tool.serverName && server.source.kind === "clai-builtin");
+      if (builtin) output += "\nCheck that Firefox can start with a new temporary profile. Update Firefox or set CLAI_FIREFOX_PATH to a current executable and restart clai.";
+    }
     return {
       ok: result.ok,
-      output:
-        text ||
-        (result.ok
-          ? `MCP tool ${tool.canonicalName} completed successfully without textual output.`
-          : `MCP tool ${tool.canonicalName} reported an error without textual output.`),
+      output,
       exitCode: result.ok ? 0 : 1,
       ...(result.chatImages.length > 0 ? { images: [...result.chatImages] } : {}),
     };
@@ -742,12 +770,14 @@ export class McpRuntime {
   async agentList(options: McpAgentMode = {}): Promise<ToolResult> {
     await this.ensureReady();
     const state = this.state;
-    const statuses = state.snapshot.statuses;
+    const statuses = serverChoices(state.snapshot);
     const lines = [`MCP selection: ${mcpSelectionLabel(state.selection)}.`];
-    if (statuses.length === 0) {
-      lines.push("No MCP servers are configured.");
-    }
+    if (statuses.length === 0) lines.push("No MCP servers are configured.");
     for (const status of statuses) {
+      if (status.status === "available") {
+        lines.push(`- ${status.name}: available; ${status.source.path}; ${status.detail}`);
+        continue;
+      }
       lines.push(
         `- ${status.name}: ${status.status}; transport=${status.transport}; source=${status.source.kind}; tools=${status.toolCount}${status.detail ? `; ${status.detail}` : ""}`,
       );
@@ -759,16 +789,30 @@ export class McpRuntime {
           .join(", ")}`,
       );
     }
-    if (state.selection.mode === "off" && statuses.some((status) => status.status === "ready")) {
-      lines.push(
-        options.askMode
-          ? "Ask the user to select a configured server with /mcp <server> or @mcp:<server>."
-          : 'Use mcp.enable to select configured servers, then call active tools through mcp.call.',
-      );
+    const readOnly = options.askMode || options.planMode;
+    if (state.selection.mode === "off") {
+      lines.push(readOnly
+        ? "Ask the user to select a server with /mcp <server>."
+        : "Use mcp.enable with a specific server to start a built-in or select a connected server, then use mcp.call.");
     }
-    const rea = this.reaSelectionHint(this.liveView(), options.askMode || options.planMode);
+    const rea = this.reaSelectionHint(this.liveView(), readOnly);
     if (rea) lines.push(rea);
     return { ok: true, output: lines.join("\n"), exitCode: 0 };
+  }
+
+  private emptyCatalog(view: McpView, server?: string, readOnly?: boolean): ToolResult {
+    if (!server) {
+      return { ok: true, output: "No live MCP tools are available. Use mcp.list to inspect servers and their connection status.", exitCode: 0 };
+    }
+    const status = serverChoices(view.snapshot).find((entry) => entry.name === server);
+    if (status?.status === "available") {
+      const action = readOnly ? `ask the user to run /mcp ${server}` : `use mcp.enable for ${server}`;
+      return { ok: true, output: `${status.source.path} is available on demand; ${action} to load its tools.`, exitCode: 0 };
+    }
+    const rea = server === REA_SERVER ? this.reaSelectionHint(view, readOnly) : undefined;
+    const detail = status ? ` Status: ${status.status}${status.detail ? ` (${status.detail})` : ""}.` : "";
+    const next = rea ?? "Use mcp.list to inspect servers; mcp.connect reconnects a configured server and mcp.login starts required OAuth sign-in.";
+    return { ok: true, output: `No live MCP tools for server "${server}".${detail} ${next}`, exitCode: 0 };
   }
 
   async agentTools(
@@ -782,19 +826,7 @@ export class McpRuntime {
     const tools = view.snapshot.tools.filter(
       (tool) => !resolved || tool.serverName === resolved,
     );
-    if (tools.length === 0) {
-      const status = view.snapshot.statuses.find((entry) => entry.name === resolved);
-      const rea = resolved === REA_SERVER ? this.reaSelectionHint(view, readOnly) : undefined;
-      const detail = status ? ` Status: ${status.status}${status.detail ? ` (${status.detail})` : ""}.` : "";
-      const next = rea ?? "Use mcp.list to inspect servers; mcp.connect reconnects a configured server and mcp.login starts required OAuth sign-in.";
-      return {
-        ok: true,
-        output: server
-          ? `No live MCP tools for server "${server}".${detail} ${next}`
-          : "No live MCP tools are available. Use mcp.list to inspect servers and their connection status.",
-        exitCode: 0,
-      };
-    }
+    if (tools.length === 0) return this.emptyCatalog(view, resolved, readOnly);
     const views = this.views();
     const managedRea = canManageRea(view.snapshot);
     const reaEnable = readOnly ? "/rea use (user)" : REA_ENABLE_CALL;
@@ -855,29 +887,40 @@ export class McpRuntime {
         };
       }
       const names = typeof target === "string" ? [target] : [...new Set(target)];
-      if (names.includes(REA_SERVER) && canManageRea(this.state.snapshot)) {
-        this.assertKnownServers(names.filter((name) => name !== REA_SERVER));
-        const connected = await manageRea(this, "enable", signal ? { signal } : {});
-        if (!connected.ok) return connected;
-        signal?.throwIfAborted();
-        this.selectServers(names);
-        return names.length === 1 ? connected : {
-          ...connected,
-          output: `Enabled MCP servers: ${names.join(", ")}.\n${connected.output}`,
-        };
-      }
-      const state = this.selectServers(names);
-      return {
-        ok: true,
-        output: this.enabledSummary(`Enabled MCP servers: ${names.join(", ")}.`, state),
-        exitCode: 0,
-      };
+      return await this.enableNamedServers(names, signal);
     } catch (error) {
       return { ok: false, output: errorText(error), exitCode: 1 };
     }
   }
 
-  async agentConnect(serverName: string): Promise<ToolResult> {
+  private async enableNamedServers(names: string[], signal?: AbortSignal): Promise<ToolResult> {
+    const useRea = names.includes(REA_SERVER) && canManageRea(this.state.snapshot);
+    await this.prepareSelection(useRea ? names.filter((name) => name !== REA_SERVER) : names, signal);
+    const options = signal ? { signal } : {};
+    const connected = useRea ? await manageRea(this, "enable", options) : undefined;
+    if (connected && !connected.ok) return connected;
+    signal?.throwIfAborted();
+    const state = this.selectServers(names);
+    const summary = `Enabled MCP servers: ${names.join(", ")}.`;
+    if (!connected) return { ok: true, output: this.enabledSummary(summary, state), exitCode: 0 };
+    return names.length === 1 ? connected : { ...connected, output: `${summary}\n${connected.output}` };
+  }
+
+  private async prepareSelection(names: readonly string[], signal?: AbortSignal): Promise<void> {
+    const choices = serverChoices(this.state.snapshot);
+    for (const name of names) {
+      if (!choices.some((status) => status.name === name)) throw new Error(`Unknown MCP server "${name}".`);
+    }
+    const state = await this.startAvailable(names, signal);
+    signal?.throwIfAborted();
+    const failed = state.snapshot.statuses.filter((entry) =>
+      entry.source.kind === "clai-builtin" && names.includes(entry.name) && entry.status !== "ready");
+    if (failed.length) {
+      throw new Error(failed.map(({ name, status, detail }) => `${name} is ${status}: ${detail}. Use /mcp start ${name} to retry.`).join("\n"));
+    }
+  }
+
+  async agentConnect(serverName: string, signal?: AbortSignal): Promise<ToolResult> {
     if (!serverName || serverName.trim().length === 0) {
       return {
         ok: false,
@@ -885,7 +928,8 @@ export class McpRuntime {
         exitCode: 1,
       };
     }
-    const state = await this.reconnect(serverName);
+    const state = await this.reconnect(serverName, signal);
+    if (signal?.aborted) return { ok: false, output: "MCP connection cancelled.", exitCode: 1 };
     const resolved = this.manager.resolveServerName(serverName) ?? serverName;
     const status = state.snapshot.statuses.find((entry) => entry.name === resolved);
     if (!status) {
@@ -905,49 +949,42 @@ export class McpRuntime {
 
   async agentAdd(options: { name?: string; json?: string }): Promise<ToolResult> {
     const json = options.json?.trim();
+    if (json) return this.saveServer(json, false);
     const name = options.name?.trim();
-    if (!json && !name) {
+    const catalog = KNOWN_MCP_SERVERS.map((server) => server.id).join(", ");
+    if (!name) {
+      return { ok: false, output: `mcp.add requires a catalog name or a JSON server definition. Catalog: ${catalog}.`, exitCode: 1 };
+    }
+    const known = knownMcpServer(name);
+    if (!known) {
+      const choices = serverChoices((await this.ensureReady()).snapshot);
+      const builtin = choices.find((entry) => entry.name === name.toLowerCase() && entry.source.kind === "clai-builtin");
+      if (builtin) return { ok: true, output: `${builtin.name} is built in. Use mcp.enable to select it. No config written.`, exitCode: 0 };
+      return { ok: false, output: `Unknown catalog server "${name}". Available: ${catalog}. Or pass json with a full server definition.`, exitCode: 1 };
+    }
+    const existing = this.state.snapshot.statuses.find((status) => status.name === known.id);
+    if (existing) {
+      return {
+        ok: true,
+        output: `MCP server ${known.id} is already configured (${existing.status}${existing.detail ? ` · ${existing.detail}` : ""}). Use mcp.connect to reconnect or mcp.enable to activate it.`,
+        exitCode: 0,
+      };
+    }
+    const plan = planKnownMcpInstall(known);
+    if (plan.missingSecrets.length > 0) {
+      const needs = plan.missingSecrets
+        .map((secret) => `${secret.env}${secret.hint ? ` (get it: ${secret.hint})` : ""}`)
+        .join(", ");
       return {
         ok: false,
-        output: `mcp.add requires a catalog name or a JSON server definition. Catalog: ${KNOWN_MCP_SERVERS.map((server) => server.id).join(", ")}.`,
+        output: `MCP server ${known.id} needs ${needs}. Export the environment variable(s), or ask the user to run /mcp add ${known.id} which prompts for them securely.`,
         exitCode: 1,
       };
     }
-    let snippet: string;
-    let oauth = false;
-    if (json) {
-      snippet = json;
-    } else {
-      const known = knownMcpServer(name!);
-      if (!known) {
-        return {
-          ok: false,
-          output: `Unknown catalog server "${name}". Available: ${KNOWN_MCP_SERVERS.map((server) => server.id).join(", ")}. Or pass json with a full server definition.`,
-          exitCode: 1,
-        };
-      }
-      const existing = this.state.snapshot.statuses.find((status) => status.name === known.id);
-      if (existing) {
-        return {
-          ok: true,
-          output: `MCP server ${known.id} is already configured (${existing.status}${existing.detail ? ` · ${existing.detail}` : ""}). Use mcp.connect to reconnect or mcp.enable to activate it.`,
-          exitCode: 0,
-        };
-      }
-      const plan = planKnownMcpInstall(known);
-      if (plan.missingSecrets.length > 0) {
-        const needs = plan.missingSecrets
-          .map((secret) => `${secret.env}${secret.hint ? ` (get it: ${secret.hint})` : ""}`)
-          .join(", ");
-        return {
-          ok: false,
-          output: `MCP server ${known.id} needs ${needs}. Export the environment variable(s), or ask the user to run /mcp add ${known.id} which prompts for them securely.`,
-          exitCode: 1,
-        };
-      }
-      oauth = known.oauth === true;
-      snippet = JSON.stringify({ [known.id]: plan.entry });
-    }
+    return this.saveServer(JSON.stringify({ [known.id]: plan.entry }), known.oauth === true);
+  }
+
+  private async saveServer(snippet: string, oauth: boolean): Promise<ToolResult> {
     const workspaceFolder = this.manager.discoveryWorkspaceFolder;
     const written = await writeProjectMcpServer(snippet, {
       ...(workspaceFolder ? { workspaceFolder } : {}),
@@ -978,11 +1015,8 @@ export class McpRuntime {
         exitCode: 0,
       };
     }
-    return {
-      ok: false,
-      output: `${base} · status: ${status?.status ?? "not discovered"}${status?.detail ? ` · ${status.detail}` : ""}.`,
-      exitCode: 1,
-    };
+    const detail = status ? [status.status, status.detail].filter(Boolean).join(" · ") : "not discovered";
+    return { ok: false, output: `${base} · status: ${detail}.`, exitCode: 1 };
   }
 
   async agentLogin(serverName: string): Promise<ToolResult> {

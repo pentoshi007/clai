@@ -241,7 +241,7 @@ Type `/` for suggestions and `@` to mention files. `/help` lists everything and 
 | [Configuration and privacy](guides/configuration.md) | Config file, private mode, retention, credential storage and the encrypted `/creds` vault |
 | [Updating](guides/updating.md) | How `clai update` handles each installation method |
 | [Providers](PROVIDERS.md) | Account flows, API keys, endpoints and provider-specific behavior |
-| [MCP](MCP.md) | Adding, authenticating and troubleshooting MCP servers |
+| [MCP](MCP.md) | [Built-in Chrome, Firefox, Caido and ZAP](MCP.md#built-in-servers), custom servers, authentication and troubleshooting |
 | [REA](REA.md) | On-demand reverse engineering, portable installation and cache-safe agent workflows |
 
 ## Privacy and security

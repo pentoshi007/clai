@@ -1,7 +1,7 @@
 import { execFile, type ExecFileException } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access, chmod, mkdir, realpath } from "node:fs/promises";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { promisify, stripVTControlCharacters } from "node:util";
 import semver from "semver";
 import { findExecutable } from "../os/command.js";
@@ -64,33 +64,39 @@ export function isNodeExecutable(path: string): boolean {
   return NODE_EXECUTABLE.test(path);
 }
 
-async function existingNode(nodeRange?: string, signal?: AbortSignal): Promise<ReaNode | undefined> {
-  const probe = { ...(signal ? { signal } : {}), timeout: 5_000 };
-  const configured = process.env.CLAI_REA_NODE;
-  const candidates = [...new Set([
+async function npmForNode(node: string, signal?: AbortSignal): Promise<string | undefined> {
+  const bin = dirname(node);
+  const paths = [
+    join(bin, "node_modules", "npm", "bin", "npm-cli.js"),
+    join(bin, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+    join(bin, "..", "share", "nodejs", "npm", "bin", "npm-cli.js"),
+  ];
+  for (const npm of paths) {
+    try {
+      await access(npm);
+      await runReaNode(node, [npm, "--version"], { ...(signal ? { signal } : {}), timeout: 5_000, cwd: bin });
+      return npm;
+    } catch { signal?.throwIfAborted(); }
+  }
+  return undefined;
+}
+
+export async function findNodeWithNpm(
+  configured: string | undefined, compatible: (version: string) => boolean, signal?: AbortSignal,
+): Promise<ReaNode | undefined> {
+  const candidates = new Set([
     configured,
     isNodeExecutable(process.execPath) ? process.execPath : undefined,
     await findExecutable("node"),
-  ])];
+  ].filter((path): path is string => !!path && isAbsolute(path)));
   for (const candidate of candidates) {
     signal?.throwIfAborted();
-    if (!candidate) continue;
     try {
       const node = await realpath(candidate);
-      const version = await runReaNode(node, ["--version"], probe);
-      if (!supportsReaNode(version, nodeRange)) continue;
-      const bin = dirname(node);
-      const paths = [
-        join(bin, "node_modules", "npm", "bin", "npm-cli.js"),
-        join(bin, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
-      ];
-      for (const npm of paths) {
-        try {
-          await access(npm);
-          await runReaNode(node, [npm, "--version"], probe);
-          return { node, npm };
-        } catch { signal?.throwIfAborted(); }
-      }
+      const version = await runReaNode(node, ["--version"], { ...(signal ? { signal } : {}), timeout: 5_000 });
+      if (!compatible(version)) continue;
+      const npm = await npmForNode(node, signal);
+      if (npm) return { node, npm };
     } catch { signal?.throwIfAborted(); }
   }
   return undefined;
@@ -158,7 +164,8 @@ export async function downloadReaNode(
 export async function resolveReaNode(directory: string, options: ReaNodeOptions = {}): Promise<ReaNode> {
   const { signal, nodeRange } = options;
   signal?.throwIfAborted();
-  const existing = options.portableRuntime ? undefined : await existingNode(nodeRange, signal);
+  const existing = options.portableRuntime ? undefined
+    : await findNodeWithNpm(process.env.CLAI_REA_NODE, (version) => supportsReaNode(version, nodeRange), signal);
   if (existing) return existing;
   const runtime = await downloadReaNode(directory, { platform: process.platform, arch: process.arch, musl: isMusl() }, options);
   try {
