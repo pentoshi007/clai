@@ -134,6 +134,7 @@ export interface AppEventPayloads {
     readonly afterTokens: number;
   };
   "token-usage": {
+    readonly afterCompactionId?: string | undefined;
     readonly promptTokens: number;
     readonly completionTokens: number;
     readonly totalTokens: number;

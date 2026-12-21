@@ -417,6 +417,7 @@ export interface CompletionResult {
   responseId?: string | undefined;
   usage?: TokenUsage | undefined;
   generationDurationMs?: number | undefined;
+  generationProgress?: import("./llm/generation-metrics.js").GenerationProgress | null | undefined;
   operationUsage?: import("./llm/operation-usage.js").OperationUsageSnapshot | undefined;
   reasoningBlock?: ReasoningBlock | undefined;
   reasoningArtifacts?: readonly ReasoningArtifact[] | undefined;

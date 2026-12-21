@@ -60,10 +60,10 @@ function harness() {
   };
 }
 
-describe("session footer generation metrics", () => {
-  const outcome = createTurnOutcome({ status: "succeeded", answer: "hi", steps: 2, remainingCriteria: [] });
-  const ended: AgentEvent = { type: "turn-end", finalAnswer: "hi", steps: 2, outcome };
+const outcome = createTurnOutcome({ status: "succeeded", answer: "hi", steps: 2, remainingCriteria: [] });
+const ended: AgentEvent = { type: "turn-end", finalAnswer: "hi", steps: 2, outcome };
 
+describe("session footer generation metrics", () => {
   it.each([
     ended, { type: "turn-aborted" }, { type: "turn-error", message: "failed" },
   ] satisfies AgentEvent[])("settles the footer to the same aggregate as the $type summary", async (terminal) => {
@@ -119,7 +119,9 @@ describe("session footer generation metrics", () => {
     await next.turn;
     expect(rate(h.session)).toBe("41.0 tps");
   });
+});
 
+describe("turn aggregates and exact usage", () => {
   it("includes measured zero-token rounds and resets the aggregate on the next turn", async () => {
     const h = harness();
     const first = await h.start();
@@ -163,6 +165,32 @@ describe("session footer generation metrics", () => {
     await turn;
     expect(rate(h.session)).toBe("60.0 tps");
   });
+});
+
+describe("live generation callbacks", () => {
+  it("clears the last speed on dispatch and keeps thinking out of the response average", async () => {
+    const h = harness();
+    const { turn, handlers } = await h.start();
+    const metrics = { outputTokens: 80, durationMs: 2_000 };
+    handlers.onEvent({ type: "generation-completed", metrics });
+    handlers.onEvent({ type: "model-submitted" });
+    expect(rate(h.session)).toBeUndefined();
+    handlers.onEvent({ type: "generation-progress", metrics: { ...metrics, phase: "reasoning" } });
+    expect(rate(h.session)).toBe("think 40.0 tps");
+    handlers.onEvent({ type: "generation-progress", metrics: { ...metrics, phase: "response" } });
+    expect(rate(h.session)).toBe("40.0 tps");
+    handlers.onEvent({
+      type: "generation-completed",
+      metrics: { outputTokens: 1_060, durationMs: 7_000 },
+      progress: { outputTokens: 60, durationMs: 3_000, phase: "response" },
+    });
+    expect(rate(h.session)).toBe("20.0 tps");
+    handlers.onEvent(ended);
+    h.finish();
+    await turn;
+    expect(rate(h.session)).toBe("28.0 tps");
+    expect(h.summary()?.generation).toEqual({ outputTokens: 1_140, durationMs: 9_000 });
+  });
 
   it("does not republish identical readings or accept late callbacks from settled turns", async () => {
     const h = harness();
@@ -183,7 +211,9 @@ describe("session footer generation metrics", () => {
     h.finish();
     await next.turn;
   });
+});
 
+describe("generation lifecycle changes", () => {
   it.each(["provider", "model", "reset"] as const)("clears %s changes and fences metrics from an old route or lifecycle", async (change) => {
     const h = harness();
     const { turn, handlers } = await h.start();

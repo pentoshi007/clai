@@ -10,6 +10,7 @@ import { sanitizeDisplayText as sanitizeAssistantText } from "../../../ui-core/r
 import { rememberThinking } from "../../../ui/thinking.js";
 import { RequestOverLimitError } from "../../request-accounting.js";
 import { classifyStreamFailure, resetStreamRecoveryState } from "../../stream-recovery.js";
+import { refreshTurnEndReminder } from "../turn-completion.js";
 import { assembleRequest } from "./request-assembly.js";
 import { withoutRepeatedHandoff } from "./declared-turn-end.js";
 import { recoverFromStreamFailure, type StreamFailurePorts, type StreamFailureState } from "./stream-failure.js";
@@ -106,8 +107,8 @@ function failurePorts(deps: TurnLoopDeps, input: RoundRequestInput): StreamFailu
 
 async function recoverRound(deps: TurnLoopDeps, input: RoundRequestInput, error: unknown): Promise<void> {
   if (deps.options.signal?.aborted) {
-    const metrics = interruptedGenerationMetrics(error);
-    if (metrics) deps.emit({ type: "generation-completed", metrics });
+    const measurement = interruptedGenerationMetrics(error);
+    if (measurement) deps.emit({ type: "generation-completed", ...measurement });
     throw error;
   }
   if (error instanceof RequestOverLimitError) return recoverDispatchOverLimit(deps, error);
@@ -138,8 +139,13 @@ export async function requestRound(deps: TurnLoopDeps, input: RoundRequestInput)
   let result: CompletedRound | undefined;
   try {
     refreshSystemPrompt(deps);
+    refreshTurnEndReminder(deps.messages, deps.nativeToolsActive());
     result = await withSteerRequest(deps, (messages, onSubmitted) => dispatchRound(deps, input, messages, onSubmitted));
-    deps.emit({ type: "generation-completed", metrics: completionGenerationMetrics(result.completion) });
+    deps.emit({
+      type: "generation-completed",
+      metrics: completionGenerationMetrics(result.completion),
+      progress: result.completion.generationProgress,
+    });
     deps.loop.freeTierConsecutiveFailures = 0;
     resetStreamRecoveryState(deps.recoveryState);
     deps.loop.allowModelFallback = false;

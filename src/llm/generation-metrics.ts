@@ -6,10 +6,16 @@ export interface GenerationMetrics {
 }
 
 export interface GenerationProgress extends GenerationMetrics {
+  readonly phase?: "reasoning" | "response" | undefined;
   readonly estimated?: true | undefined;
 }
 
-const interruptedGenerations = new WeakMap<object, GenerationMetrics>();
+export type GenerationMeasurement = {
+  readonly metrics?: GenerationMetrics | undefined;
+  readonly progress?: GenerationProgress | null | undefined;
+};
+
+const interruptedGenerations = new WeakMap<object, GenerationMeasurement>();
 
 export function validGenerationMetrics(value: unknown): value is GenerationMetrics {
   if (typeof value !== "object" || value === null) return false;
@@ -33,13 +39,15 @@ export function completionGenerationMetrics(completion: CompletionResult): Gener
   return reportedGenerationMetrics(completion.usage, completion.generationDurationMs);
 }
 
-export function recordInterruptedGeneration(error: unknown, usage: TokenUsage | undefined, durationMs: number): void {
+export function recordInterruptedGeneration(
+  error: unknown, usage: TokenUsage | undefined, durationMs: number, progress?: GenerationProgress | null,
+): void {
   if (!error || typeof error !== "object" || interruptedGenerations.has(error)) return;
   const metrics = reportedGenerationMetrics(usage, durationMs);
-  if (metrics) interruptedGenerations.set(error, metrics);
+  if (metrics) interruptedGenerations.set(error, { metrics, progress });
 }
 
-export function interruptedGenerationMetrics(error: unknown): GenerationMetrics | undefined {
+export function interruptedGenerationMetrics(error: unknown): GenerationMeasurement | undefined {
   const visited = new Set<object>();
   let current = error;
   while (current && typeof current === "object" && !visited.has(current)) {

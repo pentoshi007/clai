@@ -1,4 +1,29 @@
 import type { TurnEndReason } from "../../tools/turn-end.js";
+import type { ChatMessage } from "../../types.js";
+import { estimateMessageTokens } from "../request-accounting.js";
+
+const REMINDER_WINDOW_TOKENS = 8_192;
+export const TURN_BOUNDARY_PREFIX = "TURN BOUNDARY: ";
+
+export function turnEndReminder(native: boolean): string {
+  const action = native
+    ? "call turn.end with reason and your reply in answer or accompanying text, not both"
+    : "follow your reply with the turn.end tool block";
+  return `${TURN_BOUNDARY_PREFIX}Never stop at prose. To finish or pause, ${action} in the same response. For greetings use answered.`;
+}
+
+export function refreshTurnEndReminder(messages: ChatMessage[], native: boolean): void {
+  const last = messages.at(-1);
+  if (last?.role === "user" && last.internal) return;
+  const reminder = turnEndReminder(native);
+  let remaining = REMINDER_WINDOW_TOKENS;
+  for (let index = messages.length - 1; index > 0 && remaining > 0; index--) {
+    const message = messages[index]!;
+    if (message.role === "system" && message.content.endsWith(reminder)) return;
+    remaining -= estimateMessageTokens(message);
+  }
+  messages.push({ role: "system", content: reminder });
+}
 
 export interface TurnCompletionState {
   declaredAtStep: number | undefined;

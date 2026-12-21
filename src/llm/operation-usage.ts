@@ -15,7 +15,7 @@ import { sessionCacheAffinityKey } from "./cache-affinity.js";
 import { currentSessionAffinity } from "./session-affinity.js";
 import { acknowledgeGenerationSubmission } from "./generation-submission.js";
 import { recordInterruptedGeneration } from "./generation-metrics.js";
-import { GenerationProgressTracker } from "./generation-progress.js";
+import type { GenerationProgressTracker } from "./generation-progress.js";
 import type { ProviderStreamEvent } from "./stream-events.js";
 
 export type AttemptUsageValue =
@@ -358,29 +358,42 @@ async function fetchWithAdmission(
   }
 }
 
+function completedGeneration(context: GenerationAttemptContext, result: CompletionResult): CompletionResult {
+  const generationDurationMs = result.generationDurationMs ?? Math.max(0, performance.now() - context.startedAt);
+  settleActiveAttempt(context, "success", result.usage);
+  if (!context.progress || result.generationProgress !== undefined) return { ...result, generationDurationMs };
+  const progress = context.progress.finish(generationDurationMs, result.usage, result.toolCalls);
+  return { ...result, generationDurationMs, generationProgress: progress ?? null };
+}
+
+function interruptedGeneration(context: GenerationAttemptContext, error: unknown, usage: TokenUsage | undefined): void {
+  const elapsed = performance.now() - context.startedAt;
+  const progress = context.progress ? context.progress.finish(elapsed, usage) ?? null : undefined;
+  recordInterruptedGeneration(error, usage, elapsed, progress);
+}
+
 export async function runGenerationAttempt(
   request: CompletionRequest,
   input: GenerationAttemptInput,
   run: () => Promise<CompletionResult>,
 ): Promise<CompletionResult> {
-  const { attemptUsage, signal } = request;
+  const { attemptUsage, signal, purpose, onGenerationProgress } = request;
+  const track = input.mode === "stream" && (purpose === undefined || purpose === "turn");
+  const tracker = track && onGenerationProgress ? await import("./generation-progress.js") : undefined;
   const context: GenerationAttemptContext = { attemptUsage, signal, input, admissions: 0, startedAt: performance.now() };
-  if (input.mode === "stream" && request.onGenerationProgress &&
-      (request.purpose === undefined || request.purpose === "turn")) {
-    context.progress = new GenerationProgressTracker(request.onGenerationProgress, context.startedAt, request.signal);
+  if (tracker && onGenerationProgress) {
+    context.progress = new tracker.GenerationProgressTracker(onGenerationProgress, context.startedAt, signal);
   }
   const scope: AttemptScope = { current: context };
   return attemptScopes.run(scope, async () => {
     try {
       const result = await run();
       acknowledgeGenerationSubmission();
-      const generationDurationMs = result.generationDurationMs ?? Math.max(0, performance.now() - context.startedAt);
-      settleActiveAttempt(context, "success", result.usage);
-      return { ...result, generationDurationMs };
+      return completedGeneration(context, result);
     } catch (error) {
       const usage = failedAttemptUsage(context, error);
       const cancelled = signal?.aborted;
-      if (cancelled) recordInterruptedGeneration(error, usage, performance.now() - context.startedAt);
+      if (cancelled) interruptedGeneration(context, error, usage);
       settleActiveAttempt(
         context,
         cancelled ? "cancelled" : "failure",

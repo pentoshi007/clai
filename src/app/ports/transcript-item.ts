@@ -72,6 +72,7 @@ export interface CompactedItem {
   error?: string | undefined;
   beforeTokens?: number | undefined;
   afterTokens?: number | undefined;
+  afterMeasurement?: "provider-exact" | "provider-ratio" | undefined;
   measurement?: "provider-reported" | "estimated" | undefined;
   startedAt?: number | undefined;
   endedAt?: number | undefined;

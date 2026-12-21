@@ -75,10 +75,19 @@ try {
   let pending: ReturnType<typeof services.session.submit> | undefined;
   await settle(() => { pending = services.session.submit("measure generation"); });
   assert.ok(finish);
-  await settle(() => activeHandlers?.onEvent?.({ type: "generation-progress", metrics: { outputTokens: 123, durationMs: 2_000, estimated: true } }));
+  await settle(() => activeHandlers?.onEvent({
+    type: "generation-progress", metrics: { phase: "reasoning", outputTokens: 1_000, durationMs: 4_000, estimated: true },
+  }));
+  assert.match(setup.captureCharFrame().split("\n")[39]!, /think ~250\.0 tps/);
+  await settle(() => setup.resize(24, 30));
+  assert.match(setup.captureCharFrame().split("\n")[29]!, /thk ~250\.0 tps/);
+  await settle(() => activeHandlers?.onEvent({ type: "generation-progress", metrics: { phase: "response", outputTokens: 123, durationMs: 2_000, estimated: true } }));
   for (const busy of [true, false]) {
     if (!busy) await act(async () => {
-      activeHandlers?.onEvent?.({ type: "generation-completed", metrics: { outputTokens: 123, durationMs: 2_000 } });
+      activeHandlers?.onEvent({
+        type: "generation-completed", metrics: { outputTokens: 1_123, durationMs: 6_000 },
+        progress: { phase: "response", outputTokens: 123, durationMs: 2_000 },
+      });
       finish?.();
       await pending;
     });

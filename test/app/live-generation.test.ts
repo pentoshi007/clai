@@ -25,15 +25,19 @@ it.each([false, true])("streams real provider throughput into the session footer
   try {
     await vi.waitFor(() => { expect(transport.generations).toHaveLength(1); expect(wire).toBeDefined(); });
     now = 1_000;
-    wire!.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", content: "x".repeat(99) }, done: false })}\n`));
-    await vi.waitFor(() => expect(session.getState().generation).toEqual({ outputTokens: 30, durationMs: 1_000, estimated: true }));
+    wire!.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", thinking: " think".repeat(100) }, done: false })}\n`));
+    await vi.waitFor(() => expect(session.getState().generation?.phase).toBe("reasoning"));
+    expect(footerMetrics(session.getState().contextUsage!, session.getState().generation, 80).rate).toBe("think ~100.0 tps");
+    now = 2_000;
+    wire!.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", content: " answer".repeat(30) }, done: false })}\n`));
+    await vi.waitFor(() => expect(session.getState().generation).toEqual({ phase: "response", outputTokens: 30, durationMs: 1_000, estimated: true }));
     expect(session.getState().running).toBe(true);
     const live = session.getState();
     expect(footerMetrics(live.contextUsage!, live.generation, 80).rate).toBe("~30.0 tps");
-    now = 2_000;
-    await vi.waitFor(() => expect(session.getState().generation).toEqual({ outputTokens: 30, durationMs: 2_000, estimated: true }));
-    expect(footerMetrics(session.getState().contextUsage!, session.getState().generation, 80).rate).toBe("~15.0 tps");
     now = 3_000;
+    await vi.waitFor(() => expect(session.getState().generation).toEqual({ phase: "response", outputTokens: 30, durationMs: 2_000, estimated: true }));
+    expect(footerMetrics(session.getState().contextUsage!, session.getState().generation, 80).rate).toBe("~15.0 tps");
+    now = 4_000;
     if (aborted) {
       session.abort();
     } else {
@@ -43,16 +47,16 @@ it.each([false, true])("streams real provider throughput into the session footer
     await pending;
     const idle = session.getState();
     expect(idle.running).toBe(false);
-    expect(footerMetrics(idle.contextUsage!, idle.generation, 80).rate).toBe(aborted ? "~15.0 tps" : "40.0 tps");
+    expect(footerMetrics(idle.contextUsage!, idle.generation, 80).rate).toBe(aborted ? "~15.0 tps" : "~10.0 tps");
     const summary = transcriptItems(services.transcript.getState()).find((item) => item.kind === "turn-summary");
-    expect(summary?.generation).toEqual(aborted ? undefined : { outputTokens: 120, durationMs: 3_000 });
+    expect(summary?.generation).toEqual(aborted ? undefined : { outputTokens: 120, durationMs: 4_000 });
   } finally {
     services.dispose();
     await pending.catch(() => undefined);
   }
 }, 15_000);
 
-it("settles real multi-request provider throughput to the same facts as the turn summary", async () => {
+it("aggregates response speed separately from provider totals that include tool calls", async () => {
   let now = 0;
   vi.spyOn(performance, "now").mockImplementation(() => now);
   const wires: ReadableStreamDefaultController<Uint8Array>[] = [];
@@ -81,8 +85,8 @@ it("settles real multi-request provider throughput to the same facts as the turn
     expect(session.getState().running).toBe(false);
     const summary = transcriptItems(services.transcript.getState()).find((item) => item.kind === "turn-summary");
     expect(summary?.generation).toEqual({ outputTokens: 566, durationMs: 10_000 });
-    expect(session.getState().generation).toEqual(summary?.generation);
-    expect(footerMetrics(session.getState().contextUsage!, session.getState().generation, 80).rate).toBe("56.6 tps");
+    expect(session.getState().generation).toEqual({ phase: "response", outputTokens: 3, durationMs: 10_000, estimated: true });
+    expect(footerMetrics(session.getState().contextUsage!, session.getState().generation, 80).rate).toBe("~0.3 tps");
   } finally {
     services.dispose();
     await pending.catch(() => undefined);

@@ -237,12 +237,42 @@ it.each(Object.entries(greetingReplies))("checks only undeclared River greetings
   expect(displayed).toEqual([greeting]);
   expect(bodies).toHaveLength("text" in step ? 2 : 1);
   expect(JSON.stringify(bodies[0]!.tools)).toContain(wireToolName(bodies[0]!, "turn.end"));
+  expect(promptItems(bodies[0]!).slice(1).join("\n")).toMatch(/TURN BOUNDARY: .*turn\.end.*same response/);
   if ("text" in step) {
     const first = promptItems(bodies[0]!);
     expect(promptItems(bodies[1]!).slice(0, first.length)).toEqual(first);
     expect(bodies[1]!.tools).toEqual(bodies[0]!.tools);
     expect(promptItems(bodies[1]!).at(-1)).toContain("TURN END CHECK:");
   }
+});
+
+it("keeps the one-response contract near the user across long history without changing previous wire bytes", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (!String(url).includes("/chat/completions")) return Response.json({ data: [] });
+    const body: Record<string, unknown> = JSON.parse(String(init?.body));
+    bodies.push(body);
+    return reply({ tool: "turn.end", args: { reason: "answered", answer: greeting } }, bodies.length, false, body);
+  });
+  let history: ChatMessage[] = [{ role: "user", content: "Previous task" }, { role: "assistant", content: " detail".repeat(12_000) }];
+  const session = createSessionPolicy("river-long-greeting");
+  for (const prompt of ["hi", "hello again"]) {
+    const result = await runAgentTurn(prompt, {
+      provider: "river", model: "deepseek-ai/DeepSeek-V4.1-Flash-1017", toolCalling: "native", session, history,
+      onMessages: messages => { history = messages; },
+    });
+    expect(result.turnEndReason).toBe("answered");
+  }
+  expect(bodies).toHaveLength(2);
+  const first = promptItems(bodies[0]!);
+  expect(first.join("").length).toBeGreaterThan(84_000);
+  const latest = first.findIndex(item => item.includes('"content":"hi"'));
+  expect(latest).toBeGreaterThan(0);
+  expect(first.slice(latest + 1).join("")).toContain("TURN BOUNDARY:");
+  expect(promptItems(bodies[1]!).slice(0, first.length)).toEqual(first);
+  expect(bodies[1]!.tools).toEqual(bodies[0]!.tools);
+  expect(bodies[1]!.tool_choice).toEqual(bodies[0]!.tool_choice);
+  expect(JSON.stringify(bodies)).not.toContain("TURN END CHECK:");
 });
 
 describe.each(ROUTES)("%s keeps its wire prefix across rounds and turns", (provider, model) => {

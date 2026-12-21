@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { providerIds, type ToolCall } from "../../src/types.js";
+import { providerIds, type ChatMessage, type ToolCall } from "../../src/types.js";
 import {
   resolveDeclaredTurnEnd,
   type DeclaredTurnEndInput,
@@ -9,6 +9,9 @@ import {
   isTurnEndChecked,
   isTurnEndDeclared,
   recordTurnEndCheck,
+  refreshTurnEndReminder,
+  turnEndReminder,
+  TURN_END_FINAL_MESSAGE_REQUEST,
 } from "../../src/agent/turn/turn-completion.js";
 import { createTurnCounters } from "../../src/agent/turn/turn-counters.js";
 import { runMetaTool, type MetaToolPorts } from "../../src/agent/turn/tool-execution/meta-tools.js";
@@ -93,6 +96,32 @@ describe("turn.end registration", () => {
     for (const reason of TURN_END_REASONS) expect(isTurnEndReason(reason)).toBe(true);
     expect(isTurnEndReason("done")).toBe(false);
     expect(isTurnEndReason(undefined)).toBe(false);
+  });
+});
+
+describe("recent turn boundary", () => {
+  it.each([true, false])("refreshes a distant cue once without moving any prefix bytes (native=%s)", native => {
+    const cue = turnEndReminder(native);
+    const messages: ChatMessage[] = [
+      { role: "system", content: "stable" }, { role: "user", content: "check this" },
+      { role: "system", content: `REQUEST CONTEXT\n${cue}` },
+    ];
+    refreshTurnEndReminder(messages, native);
+    expect(messages).toHaveLength(3);
+    messages.push({ role: "tool", content: "result".repeat(8_000), toolCallId: "large" });
+    const prefix = structuredClone(messages);
+    refreshTurnEndReminder(messages, native);
+    refreshTurnEndReminder(messages, native);
+    expect(messages).toEqual([...prefix, { role: "system", content: cue }]);
+  });
+
+  it("restores the rule after compaction but does not contradict final-message recovery", () => {
+    const messages: ChatMessage[] = [{ role: "system", content: "stable" }, { role: "system", content: "new memory" }];
+    refreshTurnEndReminder(messages, true);
+    expect(messages.at(-1)?.content).toBe(turnEndReminder(true));
+    messages.push({ role: "user", content: TURN_END_FINAL_MESSAGE_REQUEST, internal: true });
+    refreshTurnEndReminder(messages, false);
+    expect(messages.at(-1)?.content).toBe(TURN_END_FINAL_MESSAGE_REQUEST);
   });
 });
 

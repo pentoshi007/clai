@@ -1,5 +1,5 @@
 import type { ContextAttemptReference, ContextSnapshotScope } from "../llm/context-snapshot.js";
-import type { GenerationMetrics, GenerationProgress } from "../llm/generation-metrics.js";
+import type { GenerationMeasurement, GenerationProgress } from "../llm/generation-metrics.js";
 import type { DeferredReasoning } from "../llm/stream-events.js";
 import type { SessionPlan } from "../store/plan.js";
 import type { ProviderId, TokenUsage } from "../types.js";
@@ -43,7 +43,7 @@ export type AgentEvent =
       prompt: string;
     }
   | { type: "generation-progress"; metrics: GenerationProgress }
-  | { type: "generation-completed"; metrics?: GenerationMetrics | undefined }
+  | ({ type: "generation-completed" } & GenerationMeasurement)
   | { type: "turn-end"; outcome: TurnOutcome; finalAnswer: string; steps: number }
   | { type: "turn-aborted" }
   | { type: "turn-error"; message: string }

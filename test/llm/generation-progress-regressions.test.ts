@@ -33,11 +33,11 @@ describe("live throughput regressions", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const { progress, publish } = tracker();
     now = 1_000;
-    progress.observe({ type: "answer_delta", text: "x".repeat(330) });
-    expect(publish).toHaveBeenLastCalledWith({ outputTokens: 100, durationMs: 1_000, estimated: true });
+    progress.observe({ type: "answer_delta", text: " test".repeat(100) });
+    expect(publish).toHaveBeenLastCalledWith({ phase: "response", outputTokens: 100, durationMs: 1_000, estimated: true });
     now = 10_000;
     vi.advanceTimersByTime(9_000);
-    expect(publish).toHaveBeenLastCalledWith({ outputTokens: 100, durationMs: 10_000, estimated: true });
+    expect(publish).toHaveBeenLastCalledWith({ phase: "response", outputTokens: 100, durationMs: 10_000, estimated: true });
   });
 
   it.each(["close", "abort", "reset"] as const)("stops stale sampling on %s", (settle) => {
@@ -45,7 +45,7 @@ describe("live throughput regressions", () => {
     const controller = new AbortController();
     const { progress, publish } = tracker(controller.signal);
     now = 1_000;
-    progress.observe({ type: "answer_delta", text: "x".repeat(330) });
+    progress.observe({ type: "answer_delta", text: " test".repeat(100) });
     expect(vi.getTimerCount()).toBe(1);
     if (settle === "close") progress.close();
     if (settle === "abort") controller.abort();
@@ -57,8 +57,8 @@ describe("live throughput regressions", () => {
     expect(vi.getTimerCount()).toBe(0);
     if (settle === "reset") {
       now = 6_000;
-      progress.observe({ type: "answer_delta", text: "x".repeat(33) });
-      expect(publish).toHaveBeenLastCalledWith({ outputTokens: 10, durationMs: 5_000, estimated: true });
+      progress.observe({ type: "answer_delta", text: " test".repeat(10) });
+      expect(publish).toHaveBeenLastCalledWith({ phase: "response", outputTokens: 10, durationMs: 5_000, estimated: true });
       expect(vi.getTimerCount()).toBe(1);
     }
   });
@@ -71,29 +71,32 @@ describe("live throughput regressions", () => {
     const cancelled = tracker(controller.signal);
     now = 1_000;
     active.progress.observe({ type: "answer_delta", text: "" });
-    cancelled.progress.observe({ type: "answer_delta", text: "x".repeat(330) });
+    cancelled.progress.observe({ type: "answer_delta", text: " test".repeat(100) });
     expect(vi.getTimerCount()).toBe(0);
     expect(active.publish).not.toHaveBeenCalled();
     expect(cancelled.publish).not.toHaveBeenCalled();
   });
 
+});
+
+describe("provider counter reconciliation", () => {
   it("immediately replaces an estimate with exact usage inside the update throttle", () => {
     const { progress, publish } = tracker();
     now = 1_000;
-    progress.observe({ type: "answer_delta", text: "x".repeat(330) });
+    progress.observe({ type: "answer_delta", text: " test".repeat(100) });
     now = 1_010;
     progress.observeUsage(usage);
-    expect(publish).toHaveBeenLastCalledWith({ outputTokens: 20, durationMs: 1_010 });
+    expect(publish).toHaveBeenLastCalledWith({ phase: "response", outputTokens: 20, durationMs: 1_010 });
   });
 
   it("throttles frequent exact counters without losing the latest measurement", () => {
     const { progress, publish } = tracker();
     for (now = 1; now <= 1_000; now++) progress.observeUsage({ ...usage, completionTokens: now });
     expect(publish).toHaveBeenCalledTimes(4);
-    expect(publish).toHaveBeenLastCalledWith({ outputTokens: 1_000, durationMs: 1_000 });
+    expect(publish).toHaveBeenLastCalledWith({ phase: "response", outputTokens: 1_000, durationMs: 1_000 });
   });
 
-  it("counts reasoning and tool output when progress is the only stream observer", async () => {
+  it("tracks reasoning and response independently of tool bytes with only a progress observer", async () => {
     const publish = vi.fn();
     const provider: LlmProvider = {
       id: "openai", displayName: "fixture", defaultModel: "fixture", validateKey: () => true,
@@ -102,16 +105,16 @@ describe("live throughput regressions", () => {
       async stream(request, _auth, onToken) {
         now = 1_000;
         request.onStreamEvent?.({ type: "reasoning_delta", text: "x".repeat(99) });
-        expect(publish).toHaveBeenLastCalledWith({ outputTokens: 30, durationMs: 1_000, estimated: true });
+        expect(publish).toHaveBeenLastCalledWith({ phase: "reasoning", outputTokens: 13, durationMs: 1_000, estimated: true });
         now = 1_250;
         request.onToolCallDelta?.({ index: 0, name: "run", argumentsBytes: 66 });
         now = 1_500;
-        onToken("x".repeat(33));
+        onToken(" test".repeat(10));
         return { provider: "openai", model: "fixture", text: "done" };
       },
     };
     await tryStreamOnce(provider, "openai", { messages: [], onGenerationProgress: publish }, "fixture", {}, () => {}, undefined, "initial");
-    expect(publish).toHaveBeenLastCalledWith({ outputTokens: 61, durationMs: 1_500, estimated: true });
+    expect(publish).toHaveBeenLastCalledWith({ phase: "response", outputTokens: 10, durationMs: 500, estimated: true });
   });
 });
 
@@ -136,11 +139,11 @@ function frame(at: number, payload: Record<string, unknown>) {
 it.each(["openai", "gemini"] as const)("does not count %s output twice when usage and text share a frame", async (family) => {
   const frames = family === "openai" ? [
     frame(1_000, { choices: [{ delta: { content: "x".repeat(99) } }], usage: { completion_tokens: 30 } }),
-    frame(1_250, { choices: [{ delta: { content: "x".repeat(33) } }] }),
+    frame(1_250, { choices: [{ delta: { content: " test".repeat(10) } }] }),
     frame(1_500, { choices: [{ delta: {}, finish_reason: "stop" }], usage: { completion_tokens: 40 } }),
   ] : [
     frame(1_000, { candidates: [{ content: { parts: [{ text: "x".repeat(99) }] } }], usageMetadata: { candidatesTokenCount: 30 } }),
-    frame(1_250, { candidates: [{ content: { parts: [{ text: "x".repeat(33) }] } }] }),
+    frame(1_250, { candidates: [{ content: { parts: [{ text: " test".repeat(10) }] } }] }),
     frame(1_500, { candidates: [{ finishReason: "STOP" }], usageMetadata: { candidatesTokenCount: 40 } }),
   ];
   const encoder = new TextEncoder();
@@ -156,7 +159,7 @@ it.each(["openai", "gemini"] as const)("does not count %s output twice when usag
   const request: CompletionRequest = { provider: family, model: "fixture", messages: [], onStreamEvent() {}, onGenerationProgress: publish };
   const completion = await tryStreamOnce(family === "openai" ? chatProvider : geminiProvider, family, request, "fixture", { apiKey: "fixture" }, () => {}, undefined, "initial");
   expect(publish.mock.calls.find(([metrics]) => metrics.durationMs === 1_250)?.[0])
-    .toEqual({ outputTokens: 40, durationMs: 1_250, estimated: true });
+    .toEqual({ phase: "response", outputTokens: 40, durationMs: 1_250, estimated: true });
   expect(completion.usage?.completionTokens).toBe(40);
   expect(completion.generationDurationMs).toBe(1_500);
 });

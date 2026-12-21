@@ -68,6 +68,7 @@ export interface CompactedItem extends ItemBase {
   readonly summary: string;
   readonly beforeTokens: number;
   readonly afterTokens?: number | undefined;
+  readonly afterMeasurement?: "provider-exact" | "provider-ratio" | undefined;
   readonly measurement?: "provider-reported" | "estimated" | undefined;
   readonly streaming?: boolean | undefined;
   readonly error?: string | undefined;
@@ -83,14 +84,17 @@ export function compactionFailureDetail(message: string): string {
   return message.replace(/^(?:compaction failed:\s*)+/i, "");
 }
 
+function tokenCount(value: number, measured: boolean): string {
+  return `${measured ? "" : "~"}${value.toLocaleString()}`;
+}
+
 export function compactionTokenLabel(
   item: Pick<
     CompactedItem,
-    "streaming" | "error" | "beforeTokens" | "afterTokens" | "measurement"
+    "streaming" | "error" | "beforeTokens" | "afterTokens" | "measurement" | "afterMeasurement"
   >,
 ): string {
-  const estimateMark = item.measurement === "provider-reported" ? "" : "~";
-  const before = item.beforeTokens > 0 ? estimateMark + item.beforeTokens.toLocaleString() : "";
+  const before = item.beforeTokens > 0 ? tokenCount(item.beforeTokens, item.measurement === "provider-reported") : "";
   if (item.error) {
     return before ? `${before} tokens → original retained` : "original retained";
   }
@@ -98,9 +102,8 @@ export function compactionTokenLabel(
   if (item.streaming || after <= 0) {
     return before ? `${before} tokens before` : "";
   }
-  return before
-    ? `${before} → ~${after.toLocaleString()} tokens`
-    : `~${after.toLocaleString()} tokens`;
+  const result = `${tokenCount(after, item.afterMeasurement === "provider-exact")} tokens`;
+  return before ? `${before} → ${result}` : result;
 }
 
 export interface TurnSummaryItem extends ItemBase {

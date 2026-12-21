@@ -2,6 +2,7 @@ import { assistantMarkupText } from "../../../agent/parser/assistant-markup.js";
 import type { AnyAppEvent, AppEvent, AppEventPayloads, AppEventType } from "../../../app/events/app-event.js";
 import { sumLineChanges } from "../../../app/controllers/session-changes.js";
 import { isProviderFailureStatus } from "../../../llm/key-rotation.js";
+import { isProviderMeasuredPrompt } from "../../../llm/provider-context-usage.js";
 import { stripToolCallSurfaces } from "../../rendering/strip-tool-surfaces.js";
 import { formatGoalUpdate } from "../../rendering/goal-format.js";
 import { appendItem, moveItemBefore, removeItem, updateItem } from "../transcript-struct.js";
@@ -212,6 +213,19 @@ function applyCompactionFailed(state: TranscriptState, event: EventFor<"compacti
   return existing ? updateItem(state, id, () => failed) : appendItem(state, failed);
 }
 
+function applyCompactionUsage(state: TranscriptState, event: EventFor<"token-usage">): TranscriptState {
+  const usage = event.payload;
+  if (!usage.afterCompactionId || !isProviderMeasuredPrompt(usage) || !Number.isFinite(usage.promptTokens)) return state;
+  const id = `compacted-${usage.afterCompactionId}`;
+  const item = state.byId.get(id);
+  if (item?.kind !== "compacted" || item.turnId !== event.turnId || item.error || item.streaming) return state;
+  return updateItem(state, id, () => ({
+    ...item,
+    afterTokens: usage.promptTokens,
+    afterMeasurement: usage.exact ? "provider-exact" : "provider-ratio",
+  }));
+}
+
 function applyCompacted(state: TranscriptState, event: EventFor<"compacted">): TranscriptState {
   return appendItem(state, {
     id: `compacted-${event.id}`, sequence: event.sequence, turnId: event.turnId,
@@ -257,7 +271,7 @@ const eventHandlers: { [K in AppEventType]: (state: TranscriptState, event: AppE
   "plan-updated": unchanged,
   "plan-cleared": unchanged,
   "confirm-requested": unchanged,
-  "token-usage": unchanged,
+  "token-usage": applyCompactionUsage,
   "goal-updated": applyGoalUpdated,
 };
 

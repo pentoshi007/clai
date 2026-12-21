@@ -67,10 +67,16 @@ it.each([40, 80])("renders live, exact, idle, and next-turn TPS below the classi
   let pending = h.services.session.submit("measure generation");
   try {
     await vi.waitFor(() => expect(handlers).toBeDefined());
-    handlers!.onEvent?.({ type: "generation-progress", metrics: { outputTokens: 100, durationMs: 2_000, estimated: true } });
+    handlers!.onEvent({ type: "generation-progress", metrics: { phase: "reasoning", outputTokens: 1_000, durationMs: 4_000 } });
+    await vi.waitFor(() => expect(footer()).toContain("think 250.0 tps"));
+    handlers!.onEvent({ type: "generation-progress", metrics: { phase: "response", outputTokens: 100, durationMs: 2_000, estimated: true } });
     await vi.waitFor(() => expect(footer()).toContain("~50.0 tps"));
+    expect(footer()).not.toContain("think ");
     expect(h.services.session.getState().running).toBe(true);
-    handlers!.onEvent?.({ type: "generation-completed", metrics: { outputTokens: 123, durationMs: 2_000 } });
+    handlers!.onEvent({
+      type: "generation-completed", metrics: { outputTokens: 1_123, durationMs: 6_000 },
+      progress: { phase: "response", outputTokens: 123, durationMs: 2_000 },
+    });
     finish?.();
     await pending;
     await vi.waitFor(() => expect(footer()).toContain("61.5 tps"));

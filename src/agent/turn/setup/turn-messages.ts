@@ -2,6 +2,7 @@ import type { ChatImage, ChatMessage, Mode } from "../../../types.js";
 import type { SessionPlan } from "../../../store/plan.js";
 import type { AgentPromptSection } from "../../prompt-composer.js";
 import { buildPromptSections } from "../prompt-sections.js";
+import { turnEndReminder } from "../turn-completion.js";
 import { composeAgentSystemPrompt } from "../../prompt-composer.js";
 import { assembleTurnMessages } from "../message-assembly.js";
 import { planContextMessage, upsertPlanContextMessage } from "../../plan-tool.js";
@@ -84,7 +85,7 @@ export const composeTurnMessages = (input: TurnMessagesInput): TurnMessages => {
     images: input.images,
     history: input.history,
     systemPrompt: input.stableSystemContent(input.nativeToolsActive),
-    requestContext,
+    requestContext: `${requestContext}\n\n${turnEndReminder(input.nativeToolsActive)}`,
   });
   upsertRequestContextMessage(messages, requestContextMessage);
   upsertKeyed(messages, MCP_CONTEXT_PREFIX, mcpContext);

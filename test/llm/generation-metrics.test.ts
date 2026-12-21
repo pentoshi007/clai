@@ -131,7 +131,7 @@ describe("interrupted generation measurements", () => {
       controller.abort();
       throw error;
     })).rejects.toBe(error);
-    expect(interruptedGenerationMetrics(error)).toEqual({ outputTokens: 100, durationMs: 3_000 });
+    expect(interruptedGenerationMetrics(error)?.metrics).toEqual({ outputTokens: 100, durationMs: 3_000 });
   });
 
   it.each([undefined, { ...result.usage!, exact: false }])("does not invent partial output counters from %j", async (usage) => {
@@ -149,7 +149,7 @@ describe("interrupted generation measurements", () => {
     const error = Object.freeze(new DOMException("cancelled", "AbortError"));
     recordInterruptedGeneration(error, result.usage, 2_000);
     recordInterruptedGeneration(error, result.usage, 10_000);
-    expect(interruptedGenerationMetrics(new Error("wrapped", { cause: error })))
+    expect(interruptedGenerationMetrics(new Error("wrapped", { cause: error }))?.metrics)
       .toEqual({ outputTokens: 100, durationMs: 2_000 });
     const cycle = new Error("cycle");
     Object.defineProperty(cycle, "cause", { value: cycle });

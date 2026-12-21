@@ -1,4 +1,4 @@
-import type { CompletionRequest, CompletionResult } from "../types.js";
+import type { CompletionRequest, CompletionResult, NativeToolCall } from "../types.js";
 import {
   defaultModels,
   type LlmProvider,
@@ -11,7 +11,7 @@ import {
   readStreamLines,
   streamIdleBudgets,
 } from "./http.js";
-import { generationFetch } from "./operation-usage.js";
+import { generationFetch, observeGenerationStreamEvent } from "./operation-usage.js";
 import {
   parseOllamaToolCalls,
   toOllamaToolMessages,
@@ -21,7 +21,6 @@ import { modelContextWindow, parseOllamaUsage } from "./token-usage.js";
 import { resolveSampling } from "./sampling.js";
 import { compileRequestPlan } from "./request-plan.js";
 import { OLLAMA_STREAM_TERMINAL, PartialStreamError } from "./stream-terminal.js";
-import type { TokenUsage } from "../types.js";
 import { OLLAMA_MAX_NUM_CTX, registerOllamaModelLimits } from "./ollama-model-limits.js";
 import { onModelListInvalidated } from "./model-list-cache.js";
 
@@ -102,6 +101,36 @@ onModelListInvalidated("ollama", () => {
   lastOllamaFetchTime = 0;
 });
 
+type OllamaFrame = {
+  message?: { content?: string; thinking?: string; tool_calls?: Parameters<typeof parseOllamaToolCalls>[0] };
+  error?: string;
+  done?: boolean;
+  prompt_eval_count?: number;
+  eval_count?: number;
+};
+
+function parseOllamaFrame(line: string): OllamaFrame | undefined {
+  if (!line.trim()) return undefined;
+  let frame: OllamaFrame;
+  try {
+    frame = JSON.parse(line) as OllamaFrame;
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+  if (typeof frame.error === "string" && frame.error.trim()) throw new Error(`Ollama: ${frame.error}`);
+  return frame;
+}
+
+function ollamaResult(model: string, text: string, toolCalls: NativeToolCall[], frame: OllamaFrame): CompletionResult {
+  const usage = parseOllamaUsage(frame);
+  return {
+    text, provider: "ollama", model, api: "ollama-chat",
+    ...(toolCalls.length ? { toolCalls, finishReason: "tool_calls" } : {}),
+    ...(usage ? { usage } : {}),
+  };
+}
+
 export const ollamaProvider: LlmProvider = {
   id: "ollama",
   displayName: "Ollama",
@@ -147,38 +176,13 @@ export const ollamaProvider: LlmProvider = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    const data = await readJson<{
-      message?: {
-        content?: string;
-        tool_calls?: Array<{
-          id?: string;
-          function?: {
-            name?: string;
-            arguments?: string | Record<string, unknown>;
-          };
-        }>;
-      };
-      prompt_eval_count?: number;
-      eval_count?: number;
-    }>(response);
+    const data = await readJson<OllamaFrame>(response);
     const toolCalls = parseOllamaToolCalls(data.message?.tool_calls);
     const text = data.message?.content?.trim() ?? "";
     if (!text && toolCalls.length === 0) {
       throw new Error("Ollama returned no completion text");
     }
-    const usage = parseOllamaUsage({
-      prompt_eval_count: data.prompt_eval_count,
-      eval_count: data.eval_count,
-    });
-    return {
-      text,
-      provider: "ollama",
-      model,
-      api: "ollama-chat",
-      ...(toolCalls.length ? { toolCalls } : {}),
-      ...(toolCalls.length ? { finishReason: "tool_calls" } : {}),
-      ...(usage ? { usage } : {}),
-    };
+    return ollamaResult(model, text, toolCalls, data);
   },
   async stream(
     request: CompletionRequest,
@@ -199,75 +203,30 @@ export const ollamaProvider: LlmProvider = {
       throw new Error("Ollama returned no stream body");
     }
     let full = "";
-    let toolCalls = parseOllamaToolCalls(undefined);
-    let streamUsage: TokenUsage | undefined;
-
+    let reasoningBytes = 0;
+    const toolCalls: NativeToolCall[] = [];
     for await (const line of readStreamLines(response, {
       signal: request.signal,
       ...streamIdleBudgets(Boolean(request.thinking?.enabled)),
-      outputProgress: () => full.length + toolCalls.length,
+      outputProgress: () => full.length + reasoningBytes + toolCalls.length,
     })) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const parsed = JSON.parse(trimmed) as {
-          error?: string;
-          message?: {
-            content?: string;
-            tool_calls?: Array<{
-              id?: string;
-              function?: {
-                name?: string;
-                arguments?: string | Record<string, unknown>;
-              };
-            }>;
-          };
-          done?: boolean;
-          prompt_eval_count?: number;
-          eval_count?: number;
-        };
-        if (typeof parsed.error === "string" && parsed.error.trim()) {
-          throw new Error(`Ollama: ${parsed.error}`);
-        }
-        const token = parsed.message?.content;
-        if (token) {
-          full += token;
-          onToken(token);
-        }
-        if (parsed.message?.tool_calls?.length) {
-          toolCalls = [
-            ...toolCalls,
-            ...parseOllamaToolCalls(parsed.message.tool_calls),
-          ];
-        }
-        if (parsed.done) {
-          streamUsage =
-            parseOllamaUsage({
-              prompt_eval_count: parsed.prompt_eval_count,
-              eval_count: parsed.eval_count,
-            }) ?? streamUsage;
-          return {
-            text: full,
-            provider: "ollama",
-            model,
-            api: "ollama-chat",
-            ...(toolCalls.length ? { toolCalls } : {}),
-            ...(toolCalls.length ? { finishReason: "tool_calls" } : {}),
-            ...(streamUsage ? { usage: streamUsage } : {}),
-          };
-        }
-      } catch (frameError) {
-        if (!(frameError instanceof SyntaxError)) throw frameError;
+      const frame = parseOllamaFrame(line);
+      if (!frame) continue;
+      const { content, thinking, tool_calls } = frame.message ?? {};
+      if (typeof thinking === "string") {
+        reasoningBytes += thinking.length;
+        observeGenerationStreamEvent({ type: "reasoning_delta", text: thinking });
       }
+      if (content) {
+        full += content;
+        onToken(content);
+      }
+      toolCalls.push(...parseOllamaToolCalls(tool_calls));
+      if (frame.done) return ollamaResult(model, full, toolCalls, frame);
     }
-    let ollamaToolArgumentBytes = 0;
-    for (const call of toolCalls) {
-      ollamaToolArgumentBytes += JSON.stringify(call.args ?? {}).length;
-    }
+    const toolArgumentBytes = toolCalls.reduce((sum, call) => sum + JSON.stringify(call.args ?? {}).length, 0);
     throw new PartialStreamError("Ollama", OLLAMA_STREAM_TERMINAL.proofs, {
-      answerBytes: full.length,
-      reasoningBytes: 0,
-      toolArgumentBytes: ollamaToolArgumentBytes,
+      answerBytes: full.length, reasoningBytes, toolArgumentBytes,
     });
   },
 };

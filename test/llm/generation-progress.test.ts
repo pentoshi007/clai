@@ -41,15 +41,15 @@ describe("live generation throughput", () => {
     expect(single.publish).not.toHaveBeenCalled();
     now = 1_000;
     for (const { progress } of [single, split]) progress.observe({ type: "answer_delta", text: "x".repeat(33) });
-    expect(single.publish).toHaveBeenCalledExactlyOnceWith({ outputTokens: 40, durationMs: 1_000, estimated: true });
+    expect(single.publish).toHaveBeenCalledExactlyOnceWith({ phase: "response", outputTokens: 17, durationMs: 1_000, estimated: true });
     expect(split.publish.mock.calls).toEqual(single.publish.mock.calls);
   });
 
-  it("includes reasoning, commentary, answer, and each tool's incremental arguments once", () => {
+  it("counts commentary and answers without folding thinking or tool argument bytes into them", () => {
     const { progress, publish } = tracker();
-    progress.observe({ type: "reasoning_delta", text: "x".repeat(33) });
-    progress.observe({ type: "commentary_delta", text: "x".repeat(33) });
-    progress.observe({ type: "answer_delta", text: "x".repeat(33) });
+    progress.observe({ type: "reasoning_delta", text: " think".repeat(50) });
+    progress.observe({ type: "commentary_delta", text: " test".repeat(10) });
+    progress.observe({ type: "answer_delta", text: " answer".repeat(10) });
     for (const index of [0, 1]) {
       progress.observe({ type: "tool_call_started", index, name: "run" });
       const argumentsBytes = index === 0 ? 66 : 33;
@@ -58,8 +58,8 @@ describe("live generation throughput", () => {
       progress.observe({ type: "tool_call_completed", index, name: "run" });
     }
     now = 1_000;
-    progress.observe({ type: "answer_delta", text: "x".repeat(27) });
-    expect(publish).toHaveBeenCalledExactlyOnceWith({ outputTokens: 70, durationMs: 1_000, estimated: true });
+    progress.observe({ type: "answer_delta", text: " answer".repeat(7) });
+    expect(publish).toHaveBeenCalledExactlyOnceWith({ phase: "response", outputTokens: 27, durationMs: 1_000, estimated: true });
     now = 2_000;
     progress.observe({ type: "tool_call_completed", index: 0, name: "run" });
     progress.observe({ type: "tool_arguments_delta", index: 0, argumentsBytes: 65 });
@@ -72,28 +72,30 @@ describe("live generation throughput", () => {
     const timeout = vi.spyOn(globalThis, "setTimeout");
     for (now = 1; now <= 1_000; now++) progress.observe({ type: "answer_delta", text: "x" });
     expect(publish).toHaveBeenCalledTimes(4);
-    expect(publish.mock.calls.at(-1)?.[0]).toEqual({ outputTokens: 304, durationMs: 1_000, estimated: true });
+    expect(publish.mock.calls.at(-1)?.[0]).toEqual({ phase: "response", outputTokens: 125, durationMs: 1_000, estimated: true });
     progress.close();
     now = 60_000;
     expect(publish).toHaveBeenCalledTimes(4);
     expect(interval).toHaveBeenCalledTimes(1);
     expect(timeout).not.toHaveBeenCalled();
   });
+});
 
+describe("provider usage and settlement", () => {
   it("uses exact provider counters when available and does not double-count reasoning or input", () => {
     const { progress, publish } = tracker();
     now = 1_000;
-    progress.observe({ type: "reasoning_delta", text: "x".repeat(33) });
-    expect(publish).toHaveBeenLastCalledWith({ outputTokens: 10, durationMs: 1_000, estimated: true });
+    progress.observe({ type: "reasoning_delta", text: " think".repeat(10) });
+    expect(publish).toHaveBeenLastCalledWith({ phase: "reasoning", outputTokens: 10, durationMs: 1_000, estimated: true });
     now = 2_000;
     progress.observeUsage(usage);
-    expect(publish).toHaveBeenLastCalledWith({ outputTokens: 100, durationMs: 2_000 });
+    expect(publish).toHaveBeenLastCalledWith({ phase: "reasoning", outputTokens: 60, durationMs: 2_000 });
     now = 2_500;
-    progress.observe({ type: "answer_delta", text: "x".repeat(33) });
-    expect(publish).toHaveBeenLastCalledWith({ outputTokens: 110, durationMs: 2_500, estimated: true });
+    progress.observe({ type: "answer_delta", text: " test".repeat(10) });
+    expect(publish).toHaveBeenLastCalledWith({ phase: "response", outputTokens: 10, durationMs: 500, estimated: true });
     now = 3_000;
     progress.observe({ type: "usage_observed", usage: { ...usage, completionTokens: 120 } });
-    expect(publish).toHaveBeenLastCalledWith({ outputTokens: 120, durationMs: 3_000 });
+    expect(publish).toHaveBeenLastCalledWith({ phase: "response", outputTokens: 60, durationMs: 1_000 });
   });
 
   it("does not treat unknown usage, empty deltas, artifacts, or protocol metadata as tokens", () => {
@@ -134,14 +136,14 @@ describe("generation progress integration", () => {
       async ping() {}, async complete() { return result; },
       async stream(request, _auth, onToken) {
         now = 1_000;
-        onToken("x".repeat(99));
-        expect(publish).toHaveBeenLastCalledWith({ outputTokens: 30, durationMs: 1_000, estimated: true });
+        onToken(" test".repeat(30));
+        expect(publish).toHaveBeenLastCalledWith({ phase: "response", outputTokens: 30, durationMs: 1_000, estimated: true });
         now = 2_000;
-        request.onStreamEvent?.({ type: "reasoning_delta", text: "x".repeat(33) });
-        expect(publish).toHaveBeenLastCalledWith({ outputTokens: 40, durationMs: 2_000, estimated: true });
+        request.onStreamEvent?.({ type: "reasoning_delta", text: " think".repeat(10) });
+        expect(publish).toHaveBeenLastCalledWith({ phase: "reasoning", outputTokens: 10, durationMs: 1_000, estimated: true });
         now = 3_000;
         observeStreamUsage(usage);
-        expect(publish).toHaveBeenLastCalledWith({ outputTokens: 100, durationMs: 3_000 });
+        expect(publish).toHaveBeenLastCalledWith({ phase: "reasoning", outputTokens: 60, durationMs: 2_000 });
         await new Promise<void>((resolve) => { finish = resolve; });
         return result;
       },
@@ -170,9 +172,11 @@ describe("generation progress integration", () => {
       observeGenerationStreamEvent({ type: "answer_delta", text: "x".repeat(99) });
       return result;
     });
-    expect(publish).toHaveBeenCalledExactlyOnceWith({ outputTokens: 30, durationMs: 1_000, estimated: true });
+    expect(publish).toHaveBeenCalledExactlyOnceWith({ phase: "response", outputTokens: 13, durationMs: 1_000, estimated: true });
   });
+});
 
+describe("generation attempt isolation", () => {
   it("does not leak probe or auxiliary usage into the main generation", async () => {
     const publish = vi.fn();
     await runGenerationAttempt({ messages: [], onGenerationProgress: publish }, attempt, async () => {
@@ -194,7 +198,7 @@ describe("generation progress integration", () => {
       observeGenerationStreamEvent({ type: "answer_delta", text: "x".repeat(33) });
       return result;
     });
-    expect(publish).toHaveBeenCalledExactlyOnceWith({ outputTokens: 10, durationMs: 4_000, estimated: true });
+    expect(publish).toHaveBeenCalledExactlyOnceWith({ phase: "response", outputTokens: 5, durationMs: 4_000, estimated: true });
   });
 
   it("isolates concurrent streams and closes inherited async contexts after settlement", async () => {
@@ -209,8 +213,8 @@ describe("generation progress integration", () => {
       late.push(() => runInScope(() => observeStreamUsage(usage)));
       return result;
     })));
-    expect(first).toHaveBeenCalledExactlyOnceWith({ outputTokens: 10, durationMs: 1_000, estimated: true });
-    expect(second).toHaveBeenCalledExactlyOnceWith({ outputTokens: 20, durationMs: 1_000, estimated: true });
+    expect(first).toHaveBeenCalledExactlyOnceWith({ phase: "response", outputTokens: 5, durationMs: 1_000, estimated: true });
+    expect(second).toHaveBeenCalledExactlyOnceWith({ phase: "response", outputTokens: 9, durationMs: 1_000, estimated: true });
     now = 2_000;
     for (const emit of late) emit();
     expect(first).toHaveBeenCalledTimes(1);

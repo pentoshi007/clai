@@ -42,6 +42,22 @@ async function simulate(prompt: string, replies: Reply[], toolCalling: "native" 
 beforeEach(() => { stream.mockReset(); });
 
 describe("intentional turn boundaries", () => {
+  it.each(["native", "text"] as const)("puts the %s ending rule next to the latest greeting, not in another round", async protocol => {
+    const reply = protocol === "native" ? end("answered", "Hello!") : {
+      text: 'Hello!\n```tool\n{"name":"turn.end","args":{"reason":"answered"}}\n```',
+    };
+    const { requests, displayed, outcome } = await simulate("hi", [reply], protocol);
+    expect(requests).toHaveLength(1);
+    const messages = requests[0]!.messages;
+    const tail = messages.slice(messages.findIndex(message => message.role === "user") + 1);
+    const cue = tail.map(message => message.content).join("\n").split("TURN BOUNDARY: ").at(1);
+    expect(cue).toMatch(/turn\.end.*same response/);
+    expect(cue).toContain("greetings");
+    expect(cue).toContain(protocol === "native" ? "answer" : "tool block");
+    expect(outcome.turnEndReason).toBe("answered");
+    expect(displayed).toEqual(["Hello!"]);
+  });
+
   it.each([
     ["Hi", "Hello!", "answered"],
     ["What is a security audit?", "A review of controls and supporting evidence.", "answered"],
@@ -72,7 +88,9 @@ describe("intentional turn boundaries", () => {
     expect(saved?.outcome.status).toBe(result.outcome.status);
     expect(saved?.evidence.some(record => record.source.tool === "assistant.final")).toBe(false);
   });
+});
 
+describe("turn declaration and confirmation", () => {
   it.each([
     ["native", { ...end("paused"), text: "Waiting for approval." }],
     ["text", { text: 'Waiting for approval.\n```tool\n{"name":"turn.end","args":{"reason":"paused"}}\n```' }],

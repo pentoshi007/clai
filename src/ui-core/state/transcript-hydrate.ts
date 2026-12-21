@@ -106,90 +106,56 @@ type AnyTranscriptItem =
   | import("./transcript-types.js").TranscriptItem
   | ClassicTranscriptItem;
 
+function serializeTool(item: Extract<AnyTranscriptItem, { kind: "tool" }>, output: string): ClassicTranscriptItem {
+  const durationMs = item.endedAt !== undefined && item.timestamp !== undefined
+    ? Math.max(0, item.endedAt - item.timestamp)
+    : undefined;
+  let status: Extract<ClassicTranscriptItem, { kind: "tool" }>["status"] = "ok";
+  if (item.status === "failed" || item.status === "fail") status = "fail";
+  if (item.status === "blocked") status = "blocked";
+  return {
+    kind: "tool", id: item.id, name: item.name, argsDisplay: item.argsDisplay,
+    output: persistedToolOutput(item, output), status, exitCode: item.exitCode,
+    summary: item.summary, artifactPath: item.artifactPath,
+    ...(item.fileChanges ? { fileChanges: item.fileChanges } : {}),
+    timestamp: item.timestamp, endedAt: item.endedAt,
+    ...(durationMs !== undefined ? { durationMs } : {}), done: true,
+  };
+}
+
 function serializeTranscriptItem(
   item: AnyTranscriptItem,
   resolveToolOutput: (item: AnyTranscriptItem) => string,
 ): ClassicTranscriptItem | undefined {
+  const base = { id: item.id, done: true };
   switch (item.kind) {
-    case "user":
-      return { kind: "user", id: item.id, text: item.text, done: true };
-    case "assistant":
-      return {
-        kind: "assistant",
-        id: item.id,
-        text: item.text,
-        streaming: false,
-        done: true,
-      };
+    case "user": return { ...base, kind: "user", text: item.text };
+    case "assistant": return { ...base, kind: "assistant", text: item.text, streaming: false };
     case "thinking":
       return {
-        kind: "thinking",
-        id: item.id,
-        content: item.content,
-        done: true,
+        ...base, kind: "thinking", content: item.content, startedAt: item.startedAt, endedAt: item.endedAt,
         ...(item.privateReasoningTokens !== undefined ? { privateReasoningTokens: item.privateReasoningTokens } : {}),
-        startedAt: item.startedAt,
-        endedAt: item.endedAt,
       };
-    case "tool": {
-      const output = persistedToolOutput(item, resolveToolOutput(item));
-      const durationMs =
-        item.endedAt !== undefined && item.timestamp !== undefined
-          ? Math.max(0, item.endedAt - item.timestamp)
-          : undefined;
-      return {
-        kind: "tool",
-        id: item.id,
-        name: item.name,
-        argsDisplay: item.argsDisplay,
-        output,
-        status:
-          item.status === "failed" || item.status === "fail"
-            ? "fail"
-            : item.status === "running" || item.status === "queued"
-              ? "ok"
-              : item.status,
-        exitCode: item.exitCode,
-        summary: item.summary,
-        artifactPath: item.artifactPath,
-        ...(item.fileChanges ? { fileChanges: item.fileChanges } : {}),
-        timestamp: item.timestamp,
-        endedAt: item.endedAt,
-        ...(durationMs !== undefined ? { durationMs } : {}),
-        done: true,
-      };
-    }
-    case "notice":
-      return undefined;
+    case "tool": return serializeTool(item, resolveToolOutput(item));
     case "turn-summary":
       return {
-        kind: "turn-summary",
-        id: item.id,
-        durationMs: item.durationMs,
-        status: item.status,
-        timestamp: item.timestamp,
-        ...(item.changes ? { changes: item.changes } : {}),
-        ...(item.generation ? { generation: item.generation } : {}),
-        ...(item.tokens !== undefined ? { tokens: item.tokens } : {}),
-        done: true,
+        ...base, kind: "turn-summary", durationMs: item.durationMs, status: item.status, timestamp: item.timestamp,
+        changes: item.changes, generation: item.generation, tokens: item.tokens,
       };
-    case "compacted":
-      return {
-        kind: "compacted",
-        id: item.id,
-        summary: item.summary,
-        originalItems: [],
-        done: true,
-        beforeTokens: item.beforeTokens,
-        afterTokens: item.afterTokens,
-        ...(item.measurement ? { measurement: item.measurement } : {}),
-        startedAt: item.startedAt,
-        endedAt: item.endedAt,
-        ...(item.error ? { error: item.error } : {}),
-      };
-    default:
-      return undefined;
+    case "compacted": return serializeCompaction(item);
+    default: return undefined;
   }
+}
+
+function serializeCompaction(item: Extract<AnyTranscriptItem, { kind: "compacted" }>): ClassicTranscriptItem {
+  return {
+    kind: "compacted", id: item.id, summary: item.summary, originalItems: [], done: true,
+    beforeTokens: item.beforeTokens, afterTokens: item.afterTokens,
+    ...(item.afterMeasurement ? { afterMeasurement: item.afterMeasurement } : {}),
+    ...(item.measurement ? { measurement: item.measurement } : {}),
+    startedAt: item.startedAt, endedAt: item.endedAt,
+    ...(item.error ? { error: item.error } : {}),
+  };
 }
 
 const ARTIFACT_TOOL_OUTPUT_TAIL_CHARS = 4_000;

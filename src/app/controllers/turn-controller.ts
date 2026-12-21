@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AgentEvent } from "../../agent/events.js";
-import type { GenerationProgress } from "../../llm/generation-metrics.js";
+import { addGenerationMetrics, type GenerationProgress } from "../../llm/generation-metrics.js";
 import { renderTurnOutcome, type TurnOutcome } from "../../agent/turn-outcome.js";
 import type { ChatMessage, SuccessfulRequestSnapshot } from "../../types.js";
 import { isAbortError, type SessionPolicy } from "../../agent/session-policy.js";
@@ -47,6 +47,31 @@ export interface TurnControllerDeps {
   readonly spool: OutputSpool;
   readonly emit: (event: AnyAppEvent) => void;
   readonly mintTurnId?: (() => TurnId) | undefined;
+}
+
+function compactionUsage(emit: TurnControllerDeps["emit"]) {
+  let pending: string | undefined;
+  let submitted: string | undefined;
+  return {
+    onSubmitted() {
+      submitted = pending;
+      pending = undefined;
+    },
+    emit(event: AnyAppEvent) {
+      if (event.type === "compaction-completed") {
+        pending = event.payload.contextScope === "assembled-request" ? event.payload.compactionId : undefined;
+        submitted = undefined;
+      }
+      if (event.type === "user-steer" || event.type === "compaction-started") {
+        pending = undefined;
+        submitted = undefined;
+      }
+      if (event.type !== "token-usage" || event.payload.auxiliary || !submitted) return emit(event);
+      const afterCompactionId = submitted;
+      submitted = undefined;
+      emit({ ...event, payload: { ...event.payload, afterCompactionId } });
+    },
+  };
 }
 
 class DeltaCoalescer {
@@ -109,6 +134,19 @@ class DeltaCoalescer {
 
 const defaultMintTurnId = (): TurnId => asTurnId(`turn-${randomUUID()}`);
 
+function addResponseProgress(
+  previous: GenerationProgress | null | undefined,
+  next: GenerationProgress | null | undefined,
+): GenerationProgress | null | undefined {
+  if (next === null || next?.phase === "reasoning") return previous;
+  const total = addGenerationMetrics(previous, next);
+  if (!total) return null;
+  return {
+    ...total,
+    ...(next?.phase ? { phase: next.phase } : {}),
+    ...(previous?.estimated || next?.estimated ? { estimated: true } : {}),
+  };
+}
 
 export class TurnController implements Disposable {
   private ac: AbortController | undefined;
@@ -127,31 +165,20 @@ export class TurnController implements Disposable {
     this.ac?.abort();
   }
 
-  async run(
-    request: RunTurnRequest,
-    options: TurnRunOptions = {},
-  ): Promise<TurnResult> {
-    if (this.disposed) throw new Error("TurnController is disposed");
-    if (this.active) throw new Error("a turn is already running");
-
-    const turnId = (this.deps.mintTurnId ?? defaultMintTurnId)();
-    clearThinking();
-    const ac = new AbortController();
-    this.ac = ac;
-    this.active = true;
-    this.abortReason = undefined;
-
+  private turnEvents(turnId: TurnId, signal: AbortSignal, options: TurnRunOptions) {
     let acceptingEvents = true;
+    let responses: GenerationProgress | null | undefined;
+    const close = () => { acceptingEvents = false; };
+    const usage = compactionUsage(this.deps.emit);
     const adapter = new AgentEventAdapter(
       this.deps.sequencer,
       this.deps.spool,
       (event) => {
-        if (acceptingEvents && (event.type === "turn-ended" ||
-            event.type === "turn-aborted" || event.type === "turn-error")) {
-          acceptingEvents = false;
-          options.onGeneration?.(event.payload.generation);
+        if (event.type === "turn-ended" || event.type === "turn-aborted" || event.type === "turn-error") {
+          close();
+          if (responses) options.onGeneration?.(responses);
         }
-        this.deps.emit(event);
+        usage.emit(event);
       },
       () => this.abortReason,
     );
@@ -165,20 +192,45 @@ export class TurnController implements Disposable {
     const coalescer = new DeltaCoalescer((event) => {
       if (!acceptingEvents) return;
       if (event.type === "turn-start" && options.prepareRequest) return;
-      if (event.type === "model-submitted") acknowledge();
-      if (event.type === "generation-completed" ||
-          (event.type === "generation-progress" && !ac.signal.aborted)) {
-        options.onGeneration?.(event.metrics);
+      if (event.type === "model-submitted") {
+        usage.onSubmitted();
+        acknowledge();
+        options.onGeneration?.(undefined);
+      }
+      if (event.type === "generation-progress" && !signal.aborted) options.onGeneration?.(event.metrics);
+      if (event.type === "generation-completed") {
+        const { progress = event.metrics } = event;
+        responses = addResponseProgress(responses, progress);
+        if (progress) options.onGeneration?.(progress);
       }
       adapter.ingest(event);
     });
+    return { coalescer, adapter, acknowledge, close };
+  }
 
-    const onExternalAbort = () => ac.abort();
-    const external = options.signal;
-    if (external) {
-      if (external.aborted) ac.abort();
-      else external.addEventListener("abort", onExternalAbort, { once: true });
-    }
+  private beginTurn(external: AbortSignal | undefined) {
+    if (this.disposed) throw new Error("TurnController is disposed");
+    if (this.active) throw new Error("a turn is already running");
+    const turnId = (this.deps.mintTurnId ?? defaultMintTurnId)();
+    clearThinking();
+    const ac = new AbortController();
+    this.ac = ac;
+    this.active = true;
+    this.abortReason = undefined;
+    const abort = () => ac.abort();
+    if (external?.aborted) abort();
+    else external?.addEventListener("abort", abort, { once: true });
+    const release = () => {
+      external?.removeEventListener("abort", abort);
+      this.active = false;
+      this.ac = undefined;
+    };
+    return { turnId, ac, release };
+  }
+
+  async run(request: RunTurnRequest, options: TurnRunOptions = {}): Promise<TurnResult> {
+    const { turnId, ac, release } = this.beginTurn(options.signal);
+    const { adapter, coalescer, acknowledge, close } = this.turnEvents(turnId, ac.signal, options);
 
     let preparing = options.prepareRequest !== undefined;
     try {
@@ -202,12 +254,7 @@ export class TurnController implements Disposable {
       });
       coalescer.flush();
       if (!this.deps.agent.reportsModelSubmission) acknowledge();
-      return {
-        status: "completed",
-        turnId,
-        outcome,
-        finalAnswer: renderTurnOutcome(outcome),
-      };
+      return { status: "completed", turnId, outcome, finalAnswer: renderTurnOutcome(outcome) };
     } catch (error) {
       coalescer.flush();
       const aborted = isAbortError(error, ac.signal);
@@ -216,10 +263,8 @@ export class TurnController implements Disposable {
       if (aborted) return { status: "aborted", turnId };
       return { status: "error", turnId, error: failure };
     } finally {
-      acceptingEvents = false;
-      if (external) external.removeEventListener("abort", onExternalAbort);
-      this.active = false;
-      this.ac = undefined;
+      close();
+      release();
     }
   }
 

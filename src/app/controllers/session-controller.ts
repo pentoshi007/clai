@@ -1449,21 +1449,24 @@ export class SessionController implements Disposable {
         this.lastMainRequestSnapshot = snapshot;
       },
       onGeneration: (metrics) => {
-        if (!metrics || turnGeneration !== this.lifecycleGeneration ||
-            this.effectiveProvider !== provider ||
-            (this.model ?? getProviderModel(provider)) !== model ||
-            generationTokensPerSecond(metrics) === undefined) return;
-        if (this.generation?.outputTokens === metrics.outputTokens &&
-            this.generation.durationMs === metrics.durationMs &&
-            this.generation.estimated === metrics.estimated) return;
-        this.generation = { ...metrics };
-        this.notifyState();
+        if (turnGeneration !== this.lifecycleGeneration || this.effectiveProvider !== provider ||
+            (this.model ?? getProviderModel(provider)) !== model) return;
+        this.setGenerationProgress(metrics);
       },
       onStarted: opts?.onStarted,
       onSubmitted: () => {
         if (turnGeneration === this.lifecycleGeneration) opts?.onSubmitted?.();
       },
     };
+  }
+
+  private setGenerationProgress(metrics: GenerationProgress | undefined): void {
+    if (metrics && generationTokensPerSecond(metrics) === undefined) return;
+    const current = this.generation;
+    if (current?.outputTokens === metrics?.outputTokens && current?.durationMs === metrics?.durationMs &&
+        current?.estimated === metrics?.estimated && current?.phase === metrics?.phase) return;
+    this.generation = metrics && { ...metrics };
+    this.notifyState();
   }
 
   private async finishTurn(result: TurnResult, turnGeneration: number): Promise<void> {
