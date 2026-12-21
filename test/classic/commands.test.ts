@@ -737,6 +737,20 @@ describe("classic command parity (W12)", () => {
     services.overlay.close();
   });
 
+  spec(["setup"], "/setup submits a prompt that installs the superman tooling inventory", async () => {
+    const { services } = open();
+    type SubmitResult = Awaited<ReturnType<AppServices["session"]["submit"]>>;
+    const submit = vi
+      .spyOn(services.session, "submit")
+      .mockResolvedValue({ status: "completed" } as SubmitResult);
+    await run(services, "setup", "only the recon tools");
+    expect(submit).toHaveBeenCalledTimes(1);
+    const prompt = submit.mock.calls[0]?.[0] ?? "";
+    expect(prompt).toContain("references/tooling-by-phase.md");
+    expect(prompt).toContain("Tool inventory (the /setup list)");
+    expect(prompt).toContain("Additional instructions: only the recon tools");
+  });
+
   spec(["creds"], "/creds opens the encrypted credential picker without revealing stored text", async () => {
     const { services } = open();
     await run(services, "creds");
