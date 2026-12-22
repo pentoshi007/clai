@@ -1,8 +1,10 @@
 import type { ProviderId } from "../types.js";
+import { antigravityDefaultModel } from "./antigravity/antigravity-models.js";
 
 export const CHATGPT_SUBSCRIPTION_DISPLAY_NAME = "Chatgpt Subscription(free/go/plus/pro)";
 export const GITHUB_COPILOT_DISPLAY_NAME = "Github Copilot";
 export const KIRO_DISPLAY_NAME = "Kiro AI";
+export const ANTIGRAVITY_DISPLAY_NAME = "Google Antigravity";
 
 export const providerAliases: Record<string, ProviderId> = {
   free: "free",
@@ -173,6 +175,13 @@ export const providerAliases: Record<string, ProviderId> = {
   silk: "silkcompute",
   subq: "subq",
   "subq.ai": "subq",
+  antigravity: "antigravity",
+  agy: "antigravity",
+  "antigravity-cli": "antigravity",
+  antigravitycli: "antigravity",
+  "google-antigravity": "antigravity",
+  "google antigravity": "antigravity",
+  googleantigravity: "antigravity",
 };
 
 export const defaultModels: Record<ProviderId, string> = {
@@ -222,6 +231,9 @@ export const defaultModels: Record<ProviderId, string> = {
   respan: "gpt-5.5",
   silkcompute: "deepseek-v4.1-flash-1017-uncensored",
   subq: "subq-savant-1.4",
+  get antigravity() {
+    return antigravityDefaultModel();
+  },
 };
 
 export function isZenSavantFreeModel(unscopedModel: string): boolean {
@@ -311,4 +323,5 @@ export const envVars: Record<ProviderId, string | undefined> = {
   respan: "RESPAN_API_KEY",
   silkcompute: "SILK_API_KEY",
   subq: "SUBQ_API_KEY",
+  antigravity: "ANTIGRAVITY_API_KEY",
 };

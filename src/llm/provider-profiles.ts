@@ -45,6 +45,7 @@ const NATIVE_WIRE_API: Partial<Record<ProviderId, WireApi>> = {
   codex: "responses",
   subq: "responses",
   grok: "responses",
+  antigravity: "gemini-generate-content",
 };
 
 export function providerWireApi(provider: ProviderId, model: string): WireApi {

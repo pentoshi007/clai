@@ -18,6 +18,7 @@ import type { KeysEditorAnswer } from "../controllers/overlay-controller.js";
 import {notice, openEndpointsEditor, openSearchKeysEditor, resolveEditorRowsDetailed} from "./keys/editors.js";
 import { pickAuthMethod } from "./keys/auth-picker.js";
 import { openQoderKeysFlow } from "./keys/qoder.js";
+import { openAntigravityKeysFlow } from "./keys/antigravity.js";
 import {
   maybeRefreshClineToken,
   pollClineDeviceAuth,
@@ -2060,6 +2061,11 @@ export async function openLlmKeysEditor(
 
   if (id === "omnirush") {
     await openOmnirushKeysFlow(services);
+    return;
+  }
+
+  if (id === "antigravity") {
+    await openAntigravityKeysFlow(services);
     return;
   }
 

@@ -77,6 +77,7 @@ export const providerCategory: Record<ProviderId, ProviderCategory> = {
   respan: "paid-cloud",
   silkcompute: "paid-cloud",
   subq: "paid-cloud",
+  antigravity: "free-cloud",
 };
 
 export function resolveProviderCategory(provider: ProviderId): ProviderCategory {

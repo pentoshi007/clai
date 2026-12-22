@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { providers } from "../../src/llm/router.js";
 import { resetReasoningKnowledge } from "../../src/llm/capabilities.js";
+import { withSessionAffinity } from "../../src/llm/session-affinity.js";
+import { resetAntigravityRequestIdentities } from "../../src/llm/antigravity/antigravity-wire.js";
 import { CONFORMANCE_ROUTES } from "./routes.js";
 import { installFakeTransport } from "./fake-transport.js";
 import {
@@ -56,7 +58,19 @@ describe("serialized request snapshots", () => {
           model: route.model,
         });
         const provider = providers[route.provider];
-        await provider.complete(requestForCase(route, requestCase), route.auth);
+        const request = requestForCase(route, requestCase);
+        if (route.provider === "antigravity") {
+          resetAntigravityRequestIdentities();
+          vi.useFakeTimers({ toFake: ["Date"] });
+          vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+          try {
+            await withSessionAffinity("conformance", () => provider.complete(request, route.auth));
+          } finally {
+            vi.useRealTimers();
+          }
+        } else {
+          await provider.complete(request, route.auth);
+        }
 
         const scenarioGenerations = transport.generations.filter((generation) =>
           generation.url.includes(route.urlContains) &&

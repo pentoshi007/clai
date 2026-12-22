@@ -212,6 +212,34 @@ export const FAMILY_LAYERS: Partial<Record<ProviderId, ProviderProfileLayer>> = 
     },
     terminal: { proofs: ["finish-reason"], naturalEofAccepted: false },
   },
+  antigravity: {
+    evidence: codeFact("antigravity-v1internal"),
+    transport: { authType: "native", systemPolicy: "provider-system-field" },
+    capabilities: { tools: "supported", images: "supported" },
+    reasoning: {
+      generation: "mandatory",
+      generationEvidence: codeFact("antigravity-google-models"),
+      control: {
+        dialect: "gemini-thinking-config",
+        status: "supported",
+        evidence: codeFact("antigravity-thinking-level"),
+      },
+      disable: "unsupported",
+      disableForm: "none-documented",
+      outputShapes: ["thought-signature"],
+      replayScope: "tool-turn",
+      finalTurnPreservation: "supported",
+    },
+    cache: {
+      kind: "explicit-breakpoint",
+      cacheAffectingFields: ["systemInstruction", "contents", "tools", "cachedContent"],
+    },
+    usage: {
+      cachedInput: ["usageMetadata.cachedContentTokenCount"],
+      reasoningOutput: ["usageMetadata.thoughtsTokenCount"],
+    },
+    terminal: { proofs: ["finish-reason"], naturalEofAccepted: false },
+  },
   meta: {
     evidence: providerDoc("meta-responses"),
     transport: { authType: "native", systemPolicy: "provider-system-field" },

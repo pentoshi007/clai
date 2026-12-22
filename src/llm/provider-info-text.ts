@@ -1,4 +1,5 @@
 import {
+  ANTIGRAVITY_DISPLAY_NAME,
   CHATGPT_SUBSCRIPTION_DISPLAY_NAME,
   GITHUB_COPILOT_DISPLAY_NAME,
   KIRO_DISPLAY_NAME,
@@ -1639,4 +1640,76 @@ GOOD TO KNOW
     normal thinking block, so /think and /effort behave as usual.
   - Tool calls, vision, and web search are advertised per model by the
     gateway catalog.`,
+  antigravity: `${ANTIGRAVITY_DISPLAY_NAME} — sign in with Google and use the Antigravity CLI models
+
+WHAT IT IS
+  The Antigravity CLI (agy) provider. clai mirrors the agy 1.6.2 binary:
+  the same Google OAuth sign-in and refresh clients, the same v1internal
+  JSON wrapper, headers, request ids, labels, and SSE response envelope.
+
+AUTH
+  Sign in with Google (browser callback or paste the authorization code):
+    clai auth antigravity
+  Paste the authorization code / callback URL (works over SSH):
+    clai auth antigravity --headless
+  Import an existing agy CLI login:
+    clai auth antigravity --import
+  Or store an access token directly:
+    clai set antigravity <access-token>       env: ANTIGRAVITY_API_KEY
+  agy stores its login in ~/.gemini/antigravity-cli/antigravity-oauth-token
+  (access token, refresh token, expiry, email). clai reuses that file for
+  --import and keeps its own copy of the credential in its multi-key store.
+  Tokens refresh automatically before expiry and after a 401/403. Refresh
+  tokens from agy use agy's refresh client; refresh tokens from
+  clai auth antigravity use the login client, and clai falls back to the
+  other client on unauthorized_client. The rotated access token is saved in
+  place. Generation needs an Antigravity project from loadCodeAssist; if the
+  account has none, set ANTIGRAVITY_PROJECT (or GOOGLE_CLOUD_PROJECT) to a
+  Google Cloud project with the Cloud AI Companion API enabled, or sign in
+  with an account that has Antigravity access (--import reuses agy's).
+
+ENDPOINTS
+  API    https://daily-cloudcode-pa.googleapis.com
+         /v1internal:loadCodeAssist · /v1internal:fetchAvailableModels
+         /v1internal:streamGenerateContent?alt=sse · /v1internal:generateContent
+         /v1internal:retrieveUserQuotaSummary · /v1internal:fetchUserInfo
+         /v1internal:countTokens
+  OAuth  https://accounts.google.com/o/oauth2/auth
+         https://oauth2.googleapis.com/token
+         https://www.googleapis.com/oauth2/v2/userinfo
+
+MODELS
+  Models, context and output limits, and supported efforts are read live
+  from fetchAvailableModels: the agent list from agentModelSorts, maxTokens
+  and maxOutputTokens per model, and thinking levels from
+  groupedModels.<family>.supportedThinkingLevels or the variant suffixes.
+  /model lists base model names only (for example gemini-helium,
+  gemini-4-hydrogen, or the account's live families such as gemini-4-carbon
+  and claude-opus-5-5); /effort selects the thinking level for the model
+  (low, medium, high, xhigh, and max where the family supports it). The
+  default model is the catalog's defaultAgentModelId base id, falling back
+  to the first listed model or gemini-helium. Fallback base ids when the
+  catalog is unavailable:
+    gemini-helium     Gemini Helium — default
+    gemini-4-hydrogen Gemini Hydrogen
+  Fallback limits are 1,048,576 context tokens, 262,144 output tokens,
+  image input, thinking, and low/medium/high/xhigh efforts.
+  At request time clai maps the base model plus the effective effort to the
+  agy variant id (gemini-helium-xhigh), the matching labels.model_enum, and
+  generationConfig.thinkingConfig.thinkingLevel (low=LOW, medium=MEDIUM,
+  high=HIGH, xhigh=100, max=200), exactly like agy. Variant ids such as
+  gemini-helium-low still work as explicit model names.
+  /usage shows the account details from agy's own endpoints: the Google
+  account email, name and id (oauth2/v2/userinfo, falling back to the email
+  in loadCodeAssist), plan and plan id (paidTier/currentTier), region
+  (fetchUserInfo), project, Google One AI credit availability, and the weekly
+  and five-hour quota remaining with reset times from retrieveUserQuotaSummary,
+  refreshed automatically.
+
+GOOD TO KNOW
+  - Requests are gzip-compressed at 1,024 bytes or more, like agy.
+  - Native Gemini function declarations and function responses are used;
+    thought signatures are replayed on tool-call turns.
+  - Classed as free-cloud, so /freeonly keeps it in the fallback chain.
+  - Aliases: antigravity, agy, antigravity-cli, google-antigravity.`,
 };

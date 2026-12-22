@@ -520,6 +520,7 @@ export const knownModels: Record<string, string[]> = {
     "kimi-k3.1-pro",
     "deepseek-v4.1-flash-1017",
   ],
+  antigravity: ["gemini-helium", "gemini-4-hydrogen"],
 };
 
 export function getKnownModels(provider: string): string[] {

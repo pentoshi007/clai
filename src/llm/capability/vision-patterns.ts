@@ -258,6 +258,7 @@ export const visionPatterns: Record<ProviderId, RegExp[]> = {
   respan: [/(?:^|\/)o(?:1|3|4-mini)(?:-pro)?(?:-\d{4}-\d{2}-\d{2})?$/i, /vision/i],
   silkcompute: [/kimi-k[3-9]/i, /(?:^|[/-])hy\d/i, /vision/i],
   subq: SUBQ_SAVANT_PATTERNS,
+  antigravity: [/gemini-helium/i, /gemini-4-hydrogen/i, /gemini-4-carbon/i, /gemini-4-neon/i, /gemini/i],
 };
 
 export const preferredVisionModels: Partial<Record<ProviderId, string>> = {
@@ -294,6 +295,7 @@ export const preferredVisionModels: Partial<Record<ProviderId, string>> = {
   unaligned: "gpt-6-luna",
   respan: "gpt-5.5",
   silkcompute: "hy4-uncensored",
+  antigravity: "gemini-helium",
 };
 
 function matchesPattern(patterns: readonly RegExp[], model: string): boolean {

@@ -830,6 +830,649 @@ exports[`serialized request snapshots > anthropic / tools 1`] = `
 }
 `;
 
+exports[`serialized request snapshots > antigravity / images 1`] = `
+{
+  "body": {
+    "model": "gemini-helium-high",
+    "project": "conformance-project",
+    "request": {
+      "contents": [
+        {
+          "parts": [
+            {
+              "text": "first user turn",
+            },
+          ],
+          "role": "user",
+        },
+        {
+          "parts": [
+            {
+              "text": "first assistant answer",
+            },
+          ],
+          "role": "model",
+        },
+        {
+          "parts": [
+            {
+              "text": "describe this image",
+            },
+            {
+              "inlineData": {
+                "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+                "mimeType": "image/png",
+              },
+            },
+          ],
+          "role": "user",
+        },
+      ],
+      "generationConfig": {
+        "maxOutputTokens": 1024,
+        "temperature": 0.2,
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "HIGH",
+        },
+      },
+      "labels": {
+        "cascade_id": "5bc2f374-66ed-4da1-a973-057271adc45a",
+        "last_step_index": "0",
+        "model_enum": "MODEL_PLACEHOLDER_M556",
+        "request_id": "db33a2ce-fdaa-4d31-a3de-21cb0b50a39b-0",
+        "root_cascade_id": "5bc2f374-66ed-4da1-a973-057271adc45a",
+        "trajectory_id": "db33a2ce-fdaa-4d31-a3de-21cb0b50a39b",
+        "trajectory_source": "CORTEX_TRAJECTORY_SOURCE_CLI",
+        "used_claude": "false",
+        "used_claude_conservative": "false",
+        "used_non_gemini_model": "false",
+      },
+      "sessionId": "6184238582276817331",
+      "systemInstruction": {
+        "parts": [
+          {
+            "text": "stable system prefix for cache reuse",
+          },
+        ],
+        "role": "user",
+      },
+    },
+    "requestId": "agent/5bc2f374-66ed-4da1-a973-057271adc45a/1767225600000/db33a2ce-fdaa-4d31-a3de-21cb0b50a39b/1",
+    "requestType": "agent",
+    "userAgent": "antigravity",
+  },
+  "headers": {
+    "authorization": "<redacted>",
+    "content-encoding": "gzip",
+    "content-type": "application/json",
+    "user-agent": "antigravity/cli/1.6.2 (aidev_client; os_type=linux; arch=arm64; cl=1050352594; auth_method=consumer)",
+  },
+  "method": "POST",
+  "url": "https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent",
+}
+`;
+
+exports[`serialized request snapshots > antigravity / minimal 1`] = `
+{
+  "body": {
+    "model": "gemini-helium-high",
+    "project": "conformance-project",
+    "request": {
+      "contents": [
+        {
+          "parts": [
+            {
+              "text": "first user turn",
+            },
+          ],
+          "role": "user",
+        },
+        {
+          "parts": [
+            {
+              "text": "first assistant answer",
+            },
+          ],
+          "role": "model",
+        },
+        {
+          "parts": [
+            {
+              "text": "second user turn",
+            },
+          ],
+          "role": "user",
+        },
+      ],
+      "generationConfig": {
+        "maxOutputTokens": 1024,
+        "temperature": 0.2,
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "HIGH",
+        },
+      },
+      "labels": {
+        "cascade_id": "5bc2f374-66ed-4da1-a973-057271adc45a",
+        "last_step_index": "0",
+        "model_enum": "MODEL_PLACEHOLDER_M556",
+        "request_id": "db33a2ce-fdaa-4d31-a3de-21cb0b50a39b-0",
+        "root_cascade_id": "5bc2f374-66ed-4da1-a973-057271adc45a",
+        "trajectory_id": "db33a2ce-fdaa-4d31-a3de-21cb0b50a39b",
+        "trajectory_source": "CORTEX_TRAJECTORY_SOURCE_CLI",
+        "used_claude": "false",
+        "used_claude_conservative": "false",
+        "used_non_gemini_model": "false",
+      },
+      "sessionId": "6184238582276817331",
+      "systemInstruction": {
+        "parts": [
+          {
+            "text": "stable system prefix for cache reuse",
+          },
+        ],
+        "role": "user",
+      },
+    },
+    "requestId": "agent/5bc2f374-66ed-4da1-a973-057271adc45a/1767225600000/db33a2ce-fdaa-4d31-a3de-21cb0b50a39b/1",
+    "requestType": "agent",
+    "userAgent": "antigravity",
+  },
+  "headers": {
+    "authorization": "<redacted>",
+    "content-encoding": "gzip",
+    "content-type": "application/json",
+    "user-agent": "antigravity/cli/1.6.2 (aidev_client; os_type=linux; arch=arm64; cl=1050352594; auth_method=consumer)",
+  },
+  "method": "POST",
+  "url": "https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent",
+}
+`;
+
+exports[`serialized request snapshots > antigravity / reasoning-control 1`] = `
+{
+  "body": {
+    "model": "gemini-helium-high",
+    "project": "conformance-project",
+    "request": {
+      "contents": [
+        {
+          "parts": [
+            {
+              "text": "first user turn",
+            },
+          ],
+          "role": "user",
+        },
+        {
+          "parts": [
+            {
+              "text": "first assistant answer",
+            },
+          ],
+          "role": "model",
+        },
+        {
+          "parts": [
+            {
+              "text": "second user turn",
+            },
+          ],
+          "role": "user",
+        },
+      ],
+      "generationConfig": {
+        "maxOutputTokens": 1024,
+        "temperature": 0.2,
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "HIGH",
+        },
+      },
+      "labels": {
+        "cascade_id": "5bc2f374-66ed-4da1-a973-057271adc45a",
+        "last_step_index": "0",
+        "model_enum": "MODEL_PLACEHOLDER_M556",
+        "request_id": "db33a2ce-fdaa-4d31-a3de-21cb0b50a39b-0",
+        "root_cascade_id": "5bc2f374-66ed-4da1-a973-057271adc45a",
+        "trajectory_id": "db33a2ce-fdaa-4d31-a3de-21cb0b50a39b",
+        "trajectory_source": "CORTEX_TRAJECTORY_SOURCE_CLI",
+        "used_claude": "false",
+        "used_claude_conservative": "false",
+        "used_non_gemini_model": "false",
+      },
+      "sessionId": "6184238582276817331",
+      "systemInstruction": {
+        "parts": [
+          {
+            "text": "stable system prefix for cache reuse",
+          },
+        ],
+        "role": "user",
+      },
+    },
+    "requestId": "agent/5bc2f374-66ed-4da1-a973-057271adc45a/1767225600000/db33a2ce-fdaa-4d31-a3de-21cb0b50a39b/1",
+    "requestType": "agent",
+    "userAgent": "antigravity",
+  },
+  "headers": {
+    "authorization": "<redacted>",
+    "content-encoding": "gzip",
+    "content-type": "application/json",
+    "user-agent": "antigravity/cli/1.6.2 (aidev_client; os_type=linux; arch=arm64; cl=1050352594; auth_method=consumer)",
+  },
+  "method": "POST",
+  "url": "https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent",
+}
+`;
+
+exports[`serialized request snapshots > antigravity / tool-loop-replay 1`] = `
+{
+  "body": {
+    "model": "gemini-helium-medium",
+    "project": "conformance-project",
+    "request": {
+      "contents": [
+        {
+          "parts": [
+            {
+              "text": "first user turn",
+            },
+          ],
+          "role": "user",
+        },
+        {
+          "parts": [
+            {
+              "text": "first assistant answer",
+            },
+          ],
+          "role": "model",
+        },
+        {
+          "parts": [
+            {
+              "text": "read the example file",
+            },
+          ],
+          "role": "user",
+        },
+        {
+          "parts": [
+            {
+              "functionCall": {
+                "args": {
+                  "path": "docs/example.md",
+                },
+                "id": "call_replay_1",
+                "name": "fs_read",
+              },
+              "thoughtSignature": "skip_thought_signature_validator",
+            },
+          ],
+          "role": "model",
+        },
+        {
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "call_replay_1",
+                "name": "fs_read",
+                "response": {
+                  "result": "example file contents",
+                },
+              },
+            },
+          ],
+          "role": "model",
+        },
+      ],
+      "generationConfig": {
+        "maxOutputTokens": 1024,
+        "temperature": 0.2,
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "MEDIUM",
+        },
+      },
+      "labels": {
+        "cascade_id": "5bc2f374-66ed-4da1-a973-057271adc45a",
+        "last_step_index": "0",
+        "model_enum": "MODEL_PLACEHOLDER_M557",
+        "request_id": "db33a2ce-fdaa-4d31-a3de-21cb0b50a39b-0",
+        "root_cascade_id": "5bc2f374-66ed-4da1-a973-057271adc45a",
+        "trajectory_id": "db33a2ce-fdaa-4d31-a3de-21cb0b50a39b",
+        "trajectory_source": "CORTEX_TRAJECTORY_SOURCE_CLI",
+        "used_claude": "false",
+        "used_claude_conservative": "false",
+        "used_non_gemini_model": "false",
+      },
+      "sessionId": "6184238582276817331",
+      "systemInstruction": {
+        "parts": [
+          {
+            "text": "stable system prefix for cache reuse",
+          },
+        ],
+        "role": "user",
+      },
+      "tools": [
+        {
+          "functionDeclarations": [
+            {
+              "description": "read a file",
+              "name": "fs_read",
+              "parameters": {
+                "properties": {
+                  "limit": {
+                    "type": "number",
+                  },
+                  "path": {
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "path",
+                ],
+                "type": "object",
+              },
+            },
+            {
+              "description": "run a shell command",
+              "name": "shell_run",
+              "parameters": {
+                "properties": {
+                  "command": {
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "command",
+                ],
+                "type": "object",
+              },
+            },
+          ],
+        },
+      ],
+    },
+    "requestId": "agent/5bc2f374-66ed-4da1-a973-057271adc45a/1767225600000/db33a2ce-fdaa-4d31-a3de-21cb0b50a39b/1",
+    "requestType": "agent",
+    "userAgent": "antigravity",
+  },
+  "headers": {
+    "authorization": "<redacted>",
+    "content-encoding": "gzip",
+    "content-type": "application/json",
+    "user-agent": "antigravity/cli/1.6.2 (aidev_client; os_type=linux; arch=arm64; cl=1050352594; auth_method=consumer)",
+  },
+  "method": "POST",
+  "url": "https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent",
+}
+`;
+
+exports[`serialized request snapshots > antigravity / tool-loop-replay-unsigned 1`] = `
+{
+  "body": {
+    "model": "gemini-helium-medium",
+    "project": "conformance-project",
+    "request": {
+      "contents": [
+        {
+          "parts": [
+            {
+              "text": "first user turn",
+            },
+          ],
+          "role": "user",
+        },
+        {
+          "parts": [
+            {
+              "text": "first assistant answer",
+            },
+          ],
+          "role": "model",
+        },
+        {
+          "parts": [
+            {
+              "text": "read the example file",
+            },
+          ],
+          "role": "user",
+        },
+        {
+          "parts": [
+            {
+              "functionCall": {
+                "args": {
+                  "path": "docs/example.md",
+                },
+                "id": "call_replay_1",
+                "name": "fs_read",
+              },
+              "thoughtSignature": "skip_thought_signature_validator",
+            },
+          ],
+          "role": "model",
+        },
+        {
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "call_replay_1",
+                "name": "fs_read",
+                "response": {
+                  "result": "example file contents",
+                },
+              },
+            },
+          ],
+          "role": "model",
+        },
+      ],
+      "generationConfig": {
+        "maxOutputTokens": 1024,
+        "temperature": 0.2,
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "MEDIUM",
+        },
+      },
+      "labels": {
+        "cascade_id": "5bc2f374-66ed-4da1-a973-057271adc45a",
+        "last_step_index": "0",
+        "model_enum": "MODEL_PLACEHOLDER_M557",
+        "request_id": "db33a2ce-fdaa-4d31-a3de-21cb0b50a39b-0",
+        "root_cascade_id": "5bc2f374-66ed-4da1-a973-057271adc45a",
+        "trajectory_id": "db33a2ce-fdaa-4d31-a3de-21cb0b50a39b",
+        "trajectory_source": "CORTEX_TRAJECTORY_SOURCE_CLI",
+        "used_claude": "false",
+        "used_claude_conservative": "false",
+        "used_non_gemini_model": "false",
+      },
+      "sessionId": "6184238582276817331",
+      "systemInstruction": {
+        "parts": [
+          {
+            "text": "stable system prefix for cache reuse",
+          },
+        ],
+        "role": "user",
+      },
+      "tools": [
+        {
+          "functionDeclarations": [
+            {
+              "description": "read a file",
+              "name": "fs_read",
+              "parameters": {
+                "properties": {
+                  "limit": {
+                    "type": "number",
+                  },
+                  "path": {
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "path",
+                ],
+                "type": "object",
+              },
+            },
+            {
+              "description": "run a shell command",
+              "name": "shell_run",
+              "parameters": {
+                "properties": {
+                  "command": {
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "command",
+                ],
+                "type": "object",
+              },
+            },
+          ],
+        },
+      ],
+    },
+    "requestId": "agent/5bc2f374-66ed-4da1-a973-057271adc45a/1767225600000/db33a2ce-fdaa-4d31-a3de-21cb0b50a39b/1",
+    "requestType": "agent",
+    "userAgent": "antigravity",
+  },
+  "headers": {
+    "authorization": "<redacted>",
+    "content-encoding": "gzip",
+    "content-type": "application/json",
+    "user-agent": "antigravity/cli/1.6.2 (aidev_client; os_type=linux; arch=arm64; cl=1050352594; auth_method=consumer)",
+  },
+  "method": "POST",
+  "url": "https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent",
+}
+`;
+
+exports[`serialized request snapshots > antigravity / tools 1`] = `
+{
+  "body": {
+    "model": "gemini-helium-high",
+    "project": "conformance-project",
+    "request": {
+      "contents": [
+        {
+          "parts": [
+            {
+              "text": "first user turn",
+            },
+          ],
+          "role": "user",
+        },
+        {
+          "parts": [
+            {
+              "text": "first assistant answer",
+            },
+          ],
+          "role": "model",
+        },
+        {
+          "parts": [
+            {
+              "text": "second user turn",
+            },
+          ],
+          "role": "user",
+        },
+      ],
+      "generationConfig": {
+        "maxOutputTokens": 1024,
+        "temperature": 0.2,
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "HIGH",
+        },
+      },
+      "labels": {
+        "cascade_id": "5bc2f374-66ed-4da1-a973-057271adc45a",
+        "last_step_index": "0",
+        "model_enum": "MODEL_PLACEHOLDER_M556",
+        "request_id": "db33a2ce-fdaa-4d31-a3de-21cb0b50a39b-0",
+        "root_cascade_id": "5bc2f374-66ed-4da1-a973-057271adc45a",
+        "trajectory_id": "db33a2ce-fdaa-4d31-a3de-21cb0b50a39b",
+        "trajectory_source": "CORTEX_TRAJECTORY_SOURCE_CLI",
+        "used_claude": "false",
+        "used_claude_conservative": "false",
+        "used_non_gemini_model": "false",
+      },
+      "sessionId": "6184238582276817331",
+      "systemInstruction": {
+        "parts": [
+          {
+            "text": "stable system prefix for cache reuse",
+          },
+        ],
+        "role": "user",
+      },
+      "tools": [
+        {
+          "functionDeclarations": [
+            {
+              "description": "read a file",
+              "name": "fs_read",
+              "parameters": {
+                "properties": {
+                  "limit": {
+                    "type": "number",
+                  },
+                  "path": {
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "path",
+                ],
+                "type": "object",
+              },
+            },
+            {
+              "description": "run a shell command",
+              "name": "shell_run",
+              "parameters": {
+                "properties": {
+                  "command": {
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "command",
+                ],
+                "type": "object",
+              },
+            },
+          ],
+        },
+      ],
+    },
+    "requestId": "agent/5bc2f374-66ed-4da1-a973-057271adc45a/1767225600000/db33a2ce-fdaa-4d31-a3de-21cb0b50a39b/1",
+    "requestType": "agent",
+    "userAgent": "antigravity",
+  },
+  "headers": {
+    "authorization": "<redacted>",
+    "content-encoding": "gzip",
+    "content-type": "application/json",
+    "user-agent": "antigravity/cli/1.6.2 (aidev_client; os_type=linux; arch=arm64; cl=1050352594; auth_method=consumer)",
+  },
+  "method": "POST",
+  "url": "https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent",
+}
+`;
+
 exports[`serialized request snapshots > aws-mantle-anthropic / images 1`] = `
 {
   "body": {

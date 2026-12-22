@@ -134,10 +134,18 @@ function reasoningOptions(provider: ProviderId, model: string, values: readonly 
   }));
 }
 
+type RefreshingEffortProvider = "grok" | "subq" | "antigravity";
+
+const REFRESHING_EFFORT_LABELS: Readonly<Record<RefreshingEffortProvider, string>> = {
+  grok: "Grok",
+  subq: "SubQ",
+  antigravity: "Antigravity",
+};
+
 export function handleReasoning(services: AppServices, invocation: CommandInvocation): void | Promise<void> {
   const state = services.session.getState();
   const provider = state.provider ?? getConfig().defaultProvider;
-  if (provider === "grok" || provider === "subq") {
+  if (provider === "grok" || provider === "subq" || provider === "antigravity") {
     const model = state.model ?? getProviderModel(provider);
     if (provider === "grok" || !modelCatalogFacts(provider, model)) return refreshEffortPicker(services, invocation, provider, model);
     return showReasoningPicker(services, invocation, provider, model);
@@ -145,10 +153,9 @@ export function handleReasoning(services: AppServices, invocation: CommandInvoca
   showReasoningPicker(services, invocation, provider, state.model ?? "");
 }
 
-async function refreshEffortPicker(services: AppServices, invocation: CommandInvocation, provider: "grok" | "subq", model: string): Promise<void> {
+async function refreshEffortPicker(services: AppServices, invocation: CommandInvocation, provider: RefreshingEffortProvider, model: string): Promise<void> {
   await listProviderModels(provider).catch(() => {
-    const label = provider === "subq" ? "SubQ" : "Grok";
-    services.session.notice("warn", `Could not refresh ${label} model capabilities · using known information`);
+    services.session.notice("warn", `Could not refresh ${REFRESHING_EFFORT_LABELS[provider]} model capabilities · using known information`);
   });
   const current = services.session.getState();
   if ((current.provider ?? getConfig().defaultProvider) !== provider || (current.model ?? getProviderModel(provider)) !== model) return;
@@ -158,6 +165,7 @@ async function refreshEffortPicker(services: AppServices, invocation: CommandInv
 function effortWarning(provider: ProviderId, values: readonly string[], value: string): string | undefined {
   if (values.includes(value)) return undefined;
   if (provider === "subq") return values.length ? `Supported SubQ efforts: ${values.join(", ")}` : "This SubQ model has no adjustable effort controls.";
+  if (provider === "antigravity") return values.length ? `Supported Antigravity efforts: ${values.join(", ")}` : "This Antigravity model has no adjustable effort controls.";
   if (provider !== "grok") return undefined;
   if (value === "ultra" && values.some((level) => level !== "off")) return undefined;
   return values.length ? `Supported Grok efforts: ${values.join(", ")}` : "This Grok model has no advertised effort controls.";
@@ -178,7 +186,7 @@ function showReasoningPicker(services: AppServices, invocation: CommandInvocatio
   }
   const options = reasoningOptions(provider, model, values, services.session.getState().thinking);
   if (options.length === 0) {
-    const detail = provider === "grok" || provider === "subq" ? "has no advertised effort controls" : "uses reasoning without adjustable effort controls";
+    const detail = provider === "grok" || provider === "subq" || provider === "antigravity" ? "has no advertised effort controls" : "uses reasoning without adjustable effort controls";
     services.session.notice("info", `${provider}/${model} ${detail}`);
     return;
   }
@@ -218,6 +226,7 @@ export function reasoningOptionValues(provider: ProviderId, model: string): read
   if (provider === "grok") return accepted.map((effort) => effort === "none" ? "off" : effort).filter((effort) => effort in REASONING_DESCRIPTIONS);
   const supportsThinking = modelSupportsThinking(provider, model);
   const evidence = modelReasoningEvidence(provider, model);
+  if (provider === "antigravity" && !supportsThinking) return [];
   if (!supportsThinking && evidence !== "unknown" && evidence !== "rejected") return ["off"];
   const published = pickerReasoningCatalog(provider, model);
   const toggles = reasoningToggleOptions(provider, accepted, published);
@@ -233,6 +242,7 @@ function familyReasoningIsMandatory(
   model: string,
   published: { readonly mandatory?: boolean | undefined } | undefined,
 ): boolean {
+  if (provider === "antigravity") return true;
   const facts = published ?? (provider === "river" ? modelCatalogFacts(provider, model)?.reasoning : undefined);
   return facts?.mandatory !== false && modelReasoningIsMandatory(model);
 }

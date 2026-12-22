@@ -52,6 +52,7 @@ const providerToolDialect: Record<ProviderId, ToolDialect> = {
   respan: "openai",
   silkcompute: "openai",
   subq: "openai",
+  antigravity: "gemini",
 };
 
 const nativeToolsDenylist: RegExp[] = [

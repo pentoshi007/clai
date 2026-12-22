@@ -54,6 +54,11 @@ import { metaModelReasoning } from "./meta-models.js";
 import { riverModelFacts } from "./river-models.js";
 import { sarvamModelFacts, sarvamReasoningEfforts } from "./sarvam-models.js";
 import { subqEffectiveEffort, subqModelFacts } from "./subq-models.js";
+import {
+  antigravityModelEffort,
+  antigravityModelEfforts,
+  antigravityModelMetadata,
+} from "./antigravity/antigravity-models.js";
 import { resetMainEffortKnowledge, resolvedMainEffort } from "./main-effort-discovery.js";
 import { scopedModelCatalogFacts } from "./catalog-context.js";
 import {
@@ -190,6 +195,10 @@ export function effectiveThinkingEffort(
   model: string,
   thinking: ReasoningPreference | undefined,
 ): ReasoningEffort | undefined {
+  if (provider === "antigravity") {
+    if (!thinking?.enabled) return antigravityModelEffort(model);
+    return enabledThinkingEffort(provider, model, thinking.effort);
+  }
   if (provider === "grok") {
     const efforts = displayReasoningEfforts(provider, model) ?? [];
     if (!thinking || !efforts.length) return undefined;
@@ -436,6 +445,7 @@ export function modelSupportsThinking(
 }
 
 function declaredThinkingSupport(provider: ProviderId, model: string): boolean {
+  if (provider === "antigravity") return antigravityModelMetadata(model).supportsThinking;
   if (provider === "meta") {
     const supported = metaModelReasoning(model, modelCatalogFacts(provider, model)?.reasoning)?.supported;
     if (supported !== undefined) return supported;
@@ -614,6 +624,12 @@ export function catalogAdvertisedEfforts(
     if (reasoning?.supported === false) return [];
     return catalogEffortList((reasoning ?? documentedMistralReasoning(model))?.supportedEfforts);
   }
+  if (provider === "antigravity") {
+    const reasoning = modelCatalogFacts(provider, model)?.reasoning;
+    if (reasoning?.supported === false) return [];
+    const efforts = catalogEffortList(reasoning?.supportedEfforts);
+    if (efforts?.length) return efforts;
+  }
   const key = reasoningKey(provider, model);
   const registered = catalogReasoningEfforts.get(key);
   if (registered?.length) return registered;
@@ -640,6 +656,7 @@ export function modelReasoningEfforts(
   }
   const advertised = catalogAdvertisedEfforts(provider, model);
   if (advertised !== undefined) return advertised;
+  if (provider === "antigravity") return antigravityModelEfforts(model);
   if (provider === "gemini") {
     const { efforts } = geminiThinkingSpec(
       model,

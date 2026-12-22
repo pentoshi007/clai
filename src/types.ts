@@ -45,6 +45,7 @@ export const providerIds = [
   "respan",
   "silkcompute",
   "subq",
+  "antigravity",
 ] as const;
 
 export type ProviderId = (typeof providerIds)[number];

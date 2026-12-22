@@ -33,7 +33,13 @@ import {
   startClineDeviceAuth,
 } from "../llm/cline-auth.js";
 export { authQoder } from "./qoder.js";
+export { authAntigravity } from "./antigravity.js";
 import type { ClineOAuthTokens } from "../llm/cline-auth.js";
+import {
+  antigravityCredentialMetadata,
+  storeAntigravityCredential,
+} from "../llm/antigravity/antigravity-auth.js";
+import { resolveAntigravityCredentialInteractive } from "./antigravity.js";
 import {
   importExistingOmnirushAuth,
   pollOmnirushDeviceAuth,
@@ -193,6 +199,8 @@ function invalidFormatHint(provider: ProviderId): string {
     return "GLM keys are alphanumeric or id.secret (from https://open.bigmodel.cn or https://z.ai)";
   if (provider === "minimax")
     return "MiniMax keys are alphanumeric (from https://intl.minimaxi.com or https://api.minimax.chat)";
+  if (provider === "antigravity")
+    return "Antigravity uses Google sign-in — run `clai auth antigravity` (or --import to reuse an agy login)";
   if (provider === "freebuff")
     return "Freebuff uses browser sign-in — run `clai auth freebuff` (or import with --import)";
   if (provider === "codex")
@@ -235,7 +243,7 @@ export async function setProviderKey(
   }
 
   let secret = providerUsesEndpoints(provider) ? keyArg : (urls[0] ?? keyArg);
-  let clineMetadata: ReturnType<typeof clineCredentialMetadata> | undefined;
+  let credentialMetadata: ReturnType<typeof clineCredentialMetadata> | undefined;
   if (options.fromEnv) {
     secret = process.env[options.fromEnv];
     if (!secret)
@@ -253,7 +261,7 @@ export async function setProviderKey(
       return;
     }
     secret = tokens.accessToken;
-    clineMetadata = clineCredentialMetadata(tokens);
+    credentialMetadata = clineCredentialMetadata(tokens);
   }
   if (!secret && provider === "codex" && !options.fromEnv) {
     const credential = await resolveCodexCredentialInteractive();
@@ -285,6 +293,15 @@ export async function setProviderKey(
       console.log("cancelled");
       return;
     }
+  }
+  if (!secret && provider === "antigravity" && !options.fromEnv) {
+    const credential = await resolveAntigravityCredentialInteractive();
+    if (!credential) {
+      console.log("cancelled");
+      return;
+    }
+    secret = credential.accessToken;
+    credentialMetadata = antigravityCredentialMetadata(credential);
   }
   if (!secret) {
     secret = await promptForSecret(provider);
@@ -329,8 +346,10 @@ export async function setProviderKey(
     updateConfig({ ollamaHost: secret });
     setDefaultProvider(provider);
   } else {
-    const storage = clineMetadata
-      ? await appendProviderKey(provider, secret, clineMetadata)
+    const storage = credentialMetadata
+      ? provider === "antigravity"
+        ? await storeAntigravityCredential({ accessToken: secret, ...credentialMetadata })
+        : await appendProviderKey(provider, secret, credentialMetadata)
       : await appendProviderKey(provider, secret);
     if (storage === "fallback") {
       process.exitCode = 3;
@@ -486,10 +505,16 @@ export async function ensureProviderConfigured(
   }
   const secret = await getProviderSecret(provider);
   if (secret.value || envValue(provider) || provider === "ollama" || provider === "free") {
-    if (provider === "grok" || provider === "subq") await prefetchProviderCatalog(provider);
+    if (provider === "grok" || provider === "subq" || provider === "antigravity") await prefetchProviderCatalog(provider);
     return;
   }
   if (!process.stdin.isTTY) return;
+  if (provider === "antigravity") {
+    const credential = await resolveAntigravityCredentialInteractive();
+    if (!credential) return;
+    await storeAntigravityCredential(credential);
+    return;
+  }
   const entered = await promptForSecret(provider);
   if (!entered) return;
   await setProviderKey(provider, entered, { skipPing: false });
@@ -548,6 +573,13 @@ export async function useProvider(providerValue: string): Promise<void> {
         return;
       }
       await appendProviderKey("freebuff", token);
+    } else if (provider === "antigravity") {
+      const credential = await resolveAntigravityCredentialInteractive();
+      if (!credential) {
+        console.log("provider unchanged");
+        return;
+      }
+      await storeAntigravityCredential(credential);
     } else {
       const entered = await promptForSecret(provider);
       if (!entered) {

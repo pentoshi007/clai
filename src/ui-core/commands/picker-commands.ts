@@ -5,6 +5,10 @@ import { isFallbackModelList } from "../../llm/model-list-cache.js";
 import { modelMaxOutputTokens, providerAdvertisedContextWindow } from "../../llm/context-windows.js";
 import { GROK_BASE_URL } from "../../llm/grok-catalog.js";
 import { displayReasoningEfforts } from "../../llm/capabilities.js";
+import {
+  antigravityBaseModelId,
+  antigravityModelMetadata,
+} from "../../llm/antigravity/antigravity-models.js";
 import { SUBQ_BASE_URL } from "../../llm/subq-catalog.js";
 import { formatTokenCount } from "../../llm/token-usage.js";
 import { defaultModels, normalizeEndpointUrl, redactSecrets } from "../../llm/provider.js";
@@ -74,11 +78,12 @@ export async function resolveModelsForProvider(
 }
 
 function modelPickerDetails(provider: ProviderId, model: string): string | undefined {
-  if (provider !== "subq" && provider !== "grok") return undefined;
-  const context = providerAdvertisedContextWindow(provider, model);
-  const output = modelMaxOutputTokens(provider, model);
+  if (provider !== "subq" && provider !== "grok" && provider !== "antigravity") return undefined;
+  const metadata = provider === "antigravity" ? antigravityModelMetadata(model) : undefined;
+  const context = providerAdvertisedContextWindow(provider, model) ?? metadata?.maxTokens;
+  const output = modelMaxOutputTokens(provider, model, metadata?.maxOutputTokens);
   const details = [context && `${formatTokenCount(context)} context`, output && `${formatTokenCount(output)} output`];
-  if (provider === "grok") {
+  if (provider === "grok" || provider === "antigravity") {
     const efforts = displayReasoningEfforts(provider, model);
     details.push(efforts?.length ? `effort ${efforts.map((level) => level === "none" ? "off" : level).join(", ")}` : undefined);
   }
@@ -134,19 +139,20 @@ async function openModelPicker(services: AppServices, provider: ProviderId, curr
     return;
   }
 
-  if (action === "activate" && source === "live" && !models.includes(currentModel)) {
+  const activeModel = provider === "antigravity" ? antigravityBaseModelId(currentModel) : currentModel;
+  if (action === "activate" && source === "live" && !models.includes(activeModel)) {
     currentModel = models[0]!;
     applyModel(services, provider, currentModel);
   }
   services.overlay.openPicker(
     {
       title: `Models · ${label}${source === "live" ? " · live" : ""}`,
-      ...(provider === "grok" || provider === "subq" ? { twoLine: true } : {}),
+      ...(provider === "grok" || provider === "subq" || provider === "antigravity" ? { twoLine: true } : {}),
       options: models.map((value) => ({
         value,
         label: value,
         description: modelPickerDetails(provider, value),
-        active: value === currentModel,
+        active: value === activeModel,
       })),
     },
     (value) => {
@@ -414,6 +420,7 @@ const PROVIDER_BASE_URLS: Record<string, string> = {
   respan: "https://gateway.respan.ai/v1",
   silkcompute: "https://api.silkcompute.com/v1",
   subq: SUBQ_BASE_URL,
+  antigravity: "https://daily-cloudcode-pa.googleapis.com",
 };
 
 function providerBaseUrl(provider: ProviderId): string | undefined {
@@ -506,6 +513,23 @@ async function signInQoder(services: AppServices): Promise<boolean> {
   }
 }
 
+async function signInAntigravity(services: AppServices): Promise<boolean> {
+  const { runAntigravityAuthForUI } = await import("./keys/antigravity.js");
+  const { storeAntigravityCredential } = await import("../../llm/antigravity/antigravity-auth.js");
+  const tokens = await runAntigravityAuthForUI(services);
+  if (!tokens) {
+    services.session.notice("info", "cancelled · provider unchanged");
+    return false;
+  }
+  try {
+    await storeAntigravityCredential(tokens);
+    return true;
+  } catch (error) {
+    services.session.notice("warn", `Could not save Antigravity sign-in: ${error instanceof Error ? error.message : String(error)} · provider unchanged`);
+    return false;
+  }
+}
+
 async function signInWithEncodedKey(services: AppServices, next: "codex" | "kiro"): Promise<boolean> {
   const auth = await import("./key-commands.js");
   if (next === "codex") {
@@ -527,6 +551,7 @@ async function signInWithEncodedKey(services: AppServices, next: "codex" | "kiro
 }
 
 async function signInProvider(services: AppServices, next: ProviderId): Promise<boolean | undefined> {
+  if (next === "antigravity") return signInAntigravity(services);
   if (next === "codex" || next === "kiro") return signInWithEncodedKey(services, next);
   if (next === "cline" || next === "omnirush") return signInWithTokens(services, next);
   if (next !== "copilot" && next !== "freebuff") return undefined;
@@ -559,6 +584,7 @@ async function ensureProviderCredentials(services: AppServices, next: ProviderId
   if (next === "ollama" || next === "free" || envValue(next) || (await getProviderSecret(next)).value) return true;
   services.overlay.close();
   if (next === "qoder") return signInQoder(services);
+  if (next === "antigravity") return signInAntigravity(services);
   const result = await signInProvider(services, next);
   if (result === undefined) return promptProviderKey(services, next);
   if (!result) {

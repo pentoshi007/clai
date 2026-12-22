@@ -1,3 +1,4 @@
+import { gunzipSync } from "node:zlib";
 import { vi } from "vitest";
 
 import {
@@ -48,6 +49,13 @@ function headerRecord(init: RequestInit | undefined): Record<string, string> {
 
 function parseBody(init: RequestInit | undefined): unknown {
   const body = init?.body;
+  if (body instanceof Uint8Array) {
+    try {
+      return JSON.parse(gunzipSync(body).toString("utf8"));
+    } catch {
+      return undefined;
+    }
+  }
   if (typeof body !== "string") return undefined;
   try {
     return JSON.parse(body);
@@ -101,6 +109,15 @@ export function installTransport(
       }
       if (url.endsWith("/files") && init?.body instanceof FormData) {
         return jsonResponse({ id: "file_conformance", status: "processed" });
+      }
+      if (url.endsWith("/v1internal:loadCodeAssist")) {
+        return jsonResponse({
+          cloudaicompanionProject: "conformance-project",
+          currentTier: { id: "free-tier", name: "Antigravity" },
+        });
+      }
+      if (url.endsWith("/v1internal:fetchAvailableModels")) {
+        return jsonResponse({ models: {} });
       }
       if (!isGeneration(url)) {
         return jsonResponse({ data: [], models: [] });

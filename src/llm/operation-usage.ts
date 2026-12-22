@@ -300,11 +300,12 @@ export async function generationFetch(
   input: string | URL | Request,
   init?: RequestInit,
   forwardSessionAffinity = true,
+  fetcher: typeof fetch = fetch,
 ): Promise<Response> {
   const affinity = currentSessionAffinity();
   if (affinity && forwardSessionAffinity) init = withSessionAffinityHeaders(init, affinity);
   const unrecorded = unrecordedTransportStorage.getStore();
-  if (unrecorded) return fetch(input, cappedTransportInit(init, unrecorded.maxOutputTokens));
+  if (unrecorded) return fetcher(input, cappedTransportInit(init, unrecorded.maxOutputTokens));
   const context = currentAttempt();
   if (context) {
     context.startedAt = performance.now();
@@ -312,11 +313,11 @@ export async function generationFetch(
     context.progress?.reset(context.startedAt);
   }
   if (!context?.attemptUsage) {
-    const response = await fetch(input, init);
+    const response = await fetcher(input, init);
     if (response.ok) acknowledgeGenerationSubmission();
     return response;
   }
-  return fetchWithAdmission(context, context.attemptUsage, input, init);
+  return fetchWithAdmission(context, context.attemptUsage, input, init, fetcher);
 }
 
 async function fetchWithAdmission(
@@ -324,6 +325,7 @@ async function fetchWithAdmission(
   usage: GenerationAttemptUsageSink,
   input: string | URL | Request,
   init: RequestInit | undefined,
+  fetcher: typeof fetch,
 ): Promise<Response> {
   if (context.active) {
     throw new Error("generation admission started before the prior admission settled");
@@ -340,7 +342,7 @@ async function fetchWithAdmission(
     ...(requestFingerprint ? { requestFingerprint } : {}),
   });
   try {
-    const response = await fetch(input, init);
+    const response = await fetcher(input, init);
     if (!response.ok) {
       settleActiveAttempt(context, "failure", undefined, response.status);
     } else {

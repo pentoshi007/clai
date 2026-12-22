@@ -14,6 +14,7 @@ Use `/provider` to switch providers, `/model` to select a model, `/models` to br
 | Kiro | `clai auth kiro` | Social login, AWS Builder ID, or IAM Identity Center; supported local sign-ins can be imported. |
 | OmniRush | `clai auth omnirush` | Device-code sign-in; `--import` reuses an existing OmniRush CLI login. |
 | Qoder | `clai auth qoder` | Browser or headless sign-in, Qoder CLI import, or personal access token via `--pat`. |
+| Antigravity | `clai auth antigravity` | Google sign-in via browser loopback or `--headless` code paste; `--import` reuses an existing Antigravity CLI (`agy`) sign-in. |
 | Freebuff | `clai auth freebuff` | Browser/headless sign-in or token import; generation requires separate server admission. See [Freebuff](#freebuff). |
 
 Authentication stores a credential; `clai use <provider>` selects the default provider:
@@ -65,6 +66,17 @@ Select reasoning with `/effort`, for example `/effort xhigh`. clai sends Qoder's
 
 `/models` retrieves Qoder's account-visible catalog, with cached or bundled choices if discovery is unavailable. When Qoder queues a model request, clai displays the queue status and resumes the request when the model becomes available. The default queue wait limit is one hour; `QODER_MODEL_QUEUE_MAX_WAIT_MS` sets a different limit in milliseconds. Cancelling the turn stops the wait and releases the queue lease. Reported input, output, cache, and reasoning usage feeds the session totals.
 
+### Antigravity
+
+```sh
+clai auth antigravity --import
+clai use antigravity
+```
+
+`--import` reuses an Antigravity CLI (`agy`) sign-in from `~/.gemini/antigravity-cli/antigravity-oauth-token`. `clai auth antigravity` signs in with Google using the same OAuth client, scopes, and token refresh as `agy`; `--browser` opens the loopback callback on `http://localhost:<port>/auth/callback`, and `--headless` prints a link and accepts the pasted code or callback URL. Stored tokens are refreshed automatically before expiry and on an authentication rejection: agy refresh tokens use agy's refresh client, login refresh tokens use the login client, and clai falls back to the other client on `unauthorized_client`. Generation needs an Antigravity project from `loadCodeAssist`; if the account has none, set `ANTIGRAVITY_PROJECT` (or `GOOGLE_CLOUD_PROJECT`) to a Google Cloud project with the Cloud AI Companion API enabled, or sign in with an account that has Antigravity access.
+
+Models, context and output limits, and supported efforts come live from `fetchAvailableModels`: the agent model list from `agentModelSorts`, `maxTokens`/`maxOutputTokens` per model, and the thinking levels from `groupedModels.<family>.supportedThinkingLevels` or the variant suffixes. `/model` lists base model names only (for example `gemini-helium`, `gemini-4-hydrogen`, or the account's live families such as `gemini-4-carbon` and `claude-opus-5-5`), and `/effort` selects the thinking level for the model (`low`, `medium`, `high`, `xhigh`, and `max` where the family supports it). The default model is the catalog's `defaultAgentModelId` base id, falling back to the first listed model or `gemini-helium`. When the catalog is unavailable, clai falls back to the base ids `gemini-helium` and `gemini-4-hydrogen` with 1,048,576 context, 262,144 output, and `low`/`medium`/`high`/`xhigh` efforts. At request time clai maps the base model plus the effective effort to the agy variant id (`gemini-helium-xhigh`), the matching `labels.model_enum`, and `generationConfig.thinkingConfig.thinkingLevel` (`low`=`LOW`, `medium`=`MEDIUM`, `high`=`HIGH`, `xhigh`=`100`, `max`=`200`), exactly like `agy`; variant ids such as `gemini-helium-low` still work as explicit model names. `/usage` shows the account details from `agy`'s own endpoints: the Google account email, name and id (`oauth2/v2/userinfo`, with the `loadCodeAssist` upgrade-link email as fallback), plan and plan id (`paidTier`/`currentTier`), region (`fetchUserInfo`), project, Google One AI credit availability, and the weekly and five-hour quota remaining with reset times from `retrieveUserQuotaSummary`. Aliases include `agy`, `antigravity-cli`, and `google-antigravity`.
+
 ### Freebuff
 
 Freebuff sign-in and model discovery are supported. Generation first requests a server session with a zero wallet-spend limit. Admission can be refused because of server compatibility, account restrictions, concurrent-session limits, quota, or model availability; successful sign-in and a visible model catalog do not establish inference access.
@@ -94,6 +106,7 @@ An environment credential is also used directly when no stored credentials take 
 | --- | --- | --- |
 | Keyless Free | `free` | None required; optional `FREE_API_KEY`. |
 | Anthropic | `anthropic` | `ANTHROPIC_API_KEY` |
+| Google Antigravity | `antigravity` (`agy`) | `ANTIGRAVITY_API_KEY` |
 | DeepSeek | `deepseek` | `DEEPSEEK_API_KEY` |
 | Google Gemini | `gemini` | `GEMINI_API_KEY` |
 | GLM / Zhipu | `glm` | `GLM_API_KEY`, `ZHIPU_API_KEY`, or `ZAI_API_KEY` |

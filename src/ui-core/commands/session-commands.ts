@@ -25,6 +25,7 @@ import { usageCacheHitRate } from "../../app/controllers/session-usage-ledger.js
 import { getProviderSecret } from "../../store/keys.js";
 import { fetchKiroUsageLimits } from "../../llm/kiro.js";
 import { fetchCodexUsage } from "../../llm/codex-usage.js";
+import { fetchAntigravityUsage } from "../../llm/antigravity/antigravity-usage.js";
 import type { KiroUsageLimits } from "../../llm/kiro-auth.js";
 import {
   ensureProviderBalancePolling,
@@ -321,9 +322,12 @@ function resetCountdown(resetAt: number): string {
 
 function balanceBody(balance: ProviderBalance): string[] {
   const lines: string[] = [];
-  if (balance.provider === "codex" && balance.accountEmail) lines.push(`account: \`${balance.accountEmail}\``);
+  if (balance.accountEmail) lines.push(`account: \`${balance.accountEmail}\``);
   if (balance.plan) lines.push(`plan: **${balance.plan}**`);
-  if (balance.provider === "codex") {
+  for (const detail of balance.details ?? []) {
+    lines.push(`${detail.label}: ${detail.value}`);
+  }
+  if (balance.provider === "codex" || balance.resetsRemaining !== undefined) {
     lines.push(`resets remaining: **${balance.resetsRemaining ?? "not reported"}**`);
   }
   for (const shown of balance.breakdowns) {
@@ -335,18 +339,19 @@ function balanceBody(balance: ProviderBalance): string[] {
       lines.push(`${shown.label.toLowerCase()}: **${formatCredits(shown.used)} / ${formatCredits(shown.limit)}**${pct} · ${formatCredits(remaining)} remaining`);
     }
     if (shown.nextResetAt) {
-      const countdown = balance.provider === "codex" ? ` (in ${resetCountdown(shown.nextResetAt)})` : "";
-      lines.push(`resets: ${new Date(shown.nextResetAt).toISOString().replace("T", " ").replace(/\.\d{3}Z$/, " UTC")}${countdown}`);
+      lines.push(`resets: ${new Date(shown.nextResetAt).toISOString().replace("T", " ").replace(/\.\d{3}Z$/, " UTC")} (in ${resetCountdown(shown.nextResetAt)})`);
     }
+    if (shown.description) lines.push(`_${shown.description}_`);
     if (shown.overages > 0) {
       lines.push(`overages: ${formatCredits(shown.overages)} ${shown.currency ?? "USD"}`);
     }
   }
   if (balance.credits) {
     const credits = balance.credits;
-    lines.push(credits.unlimited ? "credits: **unlimited**"
-      : credits.remaining !== undefined ? `credits: **${formatCredits(credits.remaining)} remaining**`
-        : `credits: ${credits.available ? "available" : "none available"}`);
+    const label = credits.label ? ` · ${credits.label}` : "";
+    lines.push(credits.unlimited ? `credits: **unlimited**${label}`
+      : credits.remaining !== undefined ? `credits: **${formatCredits(credits.remaining)} remaining**${label}`
+        : `credits: ${credits.available ? "available" : "none available"}${label}`);
   }
   if (balance.overageStatus) lines.push(`overages: ${balance.overageStatus.toLowerCase()}`);
   if (balance.limitReached) lines.push("subscription limit reached");
@@ -396,11 +401,12 @@ export function formatKiroQuotaSection(
 export function handleUsage(services: AppServices): void {
   const provider = services.session.getState().provider;
   let releaseBalance: (() => void) | undefined;
-  if (provider === "kiro" || provider === "codex") {
+  if (provider === "kiro" || provider === "codex" || provider === "antigravity") {
     releaseBalance = ensureProviderBalancePolling(provider, async (selectAccount) => {
       const secret = await getProviderSecret(provider);
       if (!secret.value) return undefined;
       if (provider === "codex") return fetchCodexUsage({ apiKey: secret.value }, selectAccount);
+      if (provider === "antigravity") return fetchAntigravityUsage({ apiKey: secret.value }, selectAccount);
       return kiroBalanceFromLimits(await fetchKiroUsageLimits({ apiKey: secret.value }));
     });
   }
@@ -410,10 +416,22 @@ export function handleUsage(services: AppServices): void {
       sessionId: state.sessionId,
       ...(state.title ? { title: state.title } : {}),
     });
-    if (state.provider !== "kiro" && state.provider !== "codex") return body;
+    if (
+      state.provider !== "kiro" &&
+      state.provider !== "codex" &&
+      state.provider !== "antigravity"
+    ) {
+      return body;
+    }
     const snapshot = getProviderBalanceSnapshot(state.provider);
     if (snapshot.state === "idle") return body;
-    return `${body}\n${formatProviderBalanceSection(state.provider === "codex" ? "ChatGPT subscription" : "Kiro AI", snapshot)}`;
+    const title =
+      state.provider === "codex"
+        ? "ChatGPT subscription"
+        : state.provider === "antigravity"
+          ? "Google Antigravity"
+          : "Kiro AI";
+    return `${body}\n${formatProviderBalanceSection(title, snapshot)}`;
   };
   const report = services.session.usageReport();
   const source = createUsagePagerSource({

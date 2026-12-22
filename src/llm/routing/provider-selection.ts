@@ -11,6 +11,7 @@ import {
 } from "../../store/keys.js";
 import type { ProviderId } from "../../types.js";
 import { agentrouterProvider } from "../agentrouter.js";
+import { antigravityProvider } from "../antigravity/antigravity.js";
 import { anthropicProvider } from "../anthropic.js";
 import { grokProvider } from "../grok.js";
 import { mistralProvider } from "../mistral.js";
@@ -106,6 +107,7 @@ export const providers: Record<ProviderId, LlmProvider> = {
   respan: respanProvider,
   silkcompute: silkcomputeProvider,
   subq: subqProvider,
+  antigravity: antigravityProvider,
 };
 
 const fallbackOrder: ProviderId[] = [
@@ -154,6 +156,7 @@ const fallbackOrder: ProviderId[] = [
   "respan",
   "silkcompute",
   "subq",
+  "antigravity",
 ];
 
 function allFallbackIds(): ProviderId[] {

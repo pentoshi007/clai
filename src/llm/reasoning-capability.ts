@@ -213,6 +213,7 @@ export const REASONING_PATTERNS: Record<ProviderId, RegExp[]> = {
   respan: FRONTIER_GATEWAY_REASONING_PATTERNS,
   silkcompute: OPEN_WEIGHT_REASONING_PATTERNS,
   subq: SUBQ_SAVANT_PATTERNS,
+  antigravity: [/gemini-helium/i, /gemini-4-hydrogen/i, /gemini-4-carbon/i, /gemini-4-neon/i, /gemini/i],
 };
 
 export function endpointAcceptedEfforts(

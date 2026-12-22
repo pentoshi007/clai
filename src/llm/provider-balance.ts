@@ -4,6 +4,11 @@ import { getDataDir } from "../store/paths.js";
 import type { ProviderId } from "../types.js";
 import type { KiroUsageLimits } from "./kiro-auth.js";
 
+export interface BalanceDetail {
+  readonly label: string;
+  readonly value: string;
+}
+
 export interface BalanceBreakdown {
   readonly label: string;
   readonly used: number;
@@ -12,6 +17,7 @@ export interface BalanceBreakdown {
   readonly currency?: string | undefined;
   readonly unit?: "percent" | undefined;
   readonly nextResetAt?: number | undefined;
+  readonly description?: string | undefined;
 }
 
 export interface ProviderBalance {
@@ -23,11 +29,13 @@ export interface ProviderBalance {
   readonly fetchedAt: number;
   readonly accountId?: string | undefined;
   readonly accountEmail?: string | undefined;
+  readonly details?: readonly BalanceDetail[] | undefined;
   readonly resetsRemaining?: number | undefined;
   readonly credits?: {
     readonly remaining?: number | undefined;
     readonly unlimited: boolean;
     readonly available: boolean;
+    readonly label?: string | undefined;
   } | undefined;
   readonly limitReached?: boolean | undefined;
 }

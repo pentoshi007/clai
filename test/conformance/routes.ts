@@ -277,6 +277,16 @@ export const CONFORMANCE_ROUTES: readonly ConformanceRoute[] = [
     streamUrlContains: ":streamGenerateContent",
   },
   {
+    id: "antigravity",
+    provider: "antigravity",
+    family: "gemini_generate_content",
+    model: "gemini-helium-high",
+    auth: { apiKey: "ya29.conformance-antigravity-token" },
+    urlContains: ":generateContent",
+    streamUrlContains: ":streamGenerateContent",
+    note: "Antigravity CLI (agy) OAuth bearer token against v1internal",
+  },
+  {
     id: "grok",
     provider: "grok",
     family: "meta_responses",

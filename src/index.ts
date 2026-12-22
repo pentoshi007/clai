@@ -459,10 +459,10 @@ async function main(): Promise<void> {
   program
     .command("auth")
     .description(
-      "authenticate a provider via browser/device flow (Qoder, Freebuff, Cline, ChatGPT Subscription, Github Copilot, Kiro, Omnirush)",
+      "authenticate a provider via browser/device flow (Qoder, Freebuff, Cline, ChatGPT Subscription, Github Copilot, Kiro, Omnirush, Antigravity)",
     )
-    .argument("<provider>", "provider id (qoder, freebuff, cline, chatgpt, copilot, kiro, omnirush)")
-    .option("--import", "import an existing app sign-in (Qoder/Freebuff/Cline/ChatGPT Subscription/Github Copilot/Kiro/Omnirush)")
+    .argument("<provider>", "provider id (qoder, freebuff, cline, chatgpt, copilot, kiro, omnirush, antigravity)")
+    .option("--import", "import an existing app sign-in (Qoder/Freebuff/Cline/ChatGPT Subscription/Github Copilot/Kiro/Omnirush/Antigravity)")
     .option("--browser", "authenticate via browser")
     .option("--headless", "authenticate via headless/device flow")
     .option("--pat", "prompt securely for a Qoder personal access token")
@@ -476,9 +476,28 @@ async function main(): Promise<void> {
           pat?: boolean | undefined;
         },
       ) => {
-        const { authCline, authCodex, authCopilot, authFreebuff, authKiro, authOmnirush, authQoder } =
-          await import("./commands/providers.js");
+        const {
+          authAntigravity,
+          authCline,
+          authCodex,
+          authCopilot,
+          authFreebuff,
+          authKiro,
+          authOmnirush,
+          authQoder,
+        } = await import("./commands/providers.js");
         const id = provider.trim().toLowerCase();
+        if (
+          id === "antigravity" ||
+          id === "agy" ||
+          id === "antigravity-cli" ||
+          id === "antigravitycli" ||
+          id === "google-antigravity" ||
+          id.includes("antigravity")
+        ) {
+          await authAntigravity("antigravity", options);
+          return;
+        }
         if (
           id === "codex" ||
           id === "chatgpt" ||

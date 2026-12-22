@@ -13,6 +13,7 @@ import { nvidiaModelLayer } from "./model-layers/nvidia-layer.js";
 import { modelCatalogFacts } from "./capabilities.js";
 import { constellationModelLayer } from "./constellation-profile.js";
 import { geminiModelLayer } from "./gemini-thinking.js";
+import { antigravityModelMetadata } from "./antigravity/antigravity-models.js";
 import { hinokiModelLayer } from "./hinoki-profile.js";
 import { openAiEffortCatalogLayer } from "./catalog-effort-layer.js";
 import { catalogDrivesEffortLayer } from "./capability/catalog-trust.js";
@@ -241,10 +242,30 @@ function metaModelLayer(model: string): ProviderProfileLayer {
   };
 }
 
+function antigravityModelLayer(model: string): ProviderProfileLayer {
+  const metadata = antigravityModelMetadata(model);
+  return {
+    evidence: codeFact("antigravity-v1internal"),
+    capabilities: {
+      images: metadata.supportsImages ? "supported" : "unsupported",
+    },
+    reasoning: {
+      generation: metadata.supportsThinking ? "mandatory" : "none",
+      acceptedEfforts: metadata.supportsThinking ? metadata.supportedEfforts : [],
+    },
+    limits: {
+      contextTokens: metadata.maxTokens,
+      outputTokens: metadata.maxOutputTokens,
+      source: metadata.live ? "catalog" : "provider-doc",
+    },
+  };
+}
+
 export function modelLayerFor(
   provider: ProviderId,
   model: string,
 ): ProviderProfileLayer | undefined {
+  if (provider === "antigravity") return antigravityModelLayer(model);
   if (provider === "meta") return metaModelLayer(model);
   if (provider === "constellation") return constellationModelLayer(modelCatalogFacts(provider, model));
   if (provider === "hinoki") return hinokiModelLayer(modelCatalogFacts(provider, model));
