@@ -51,13 +51,6 @@ function subqDialect(
   };
 }
 
-function subqResult(result: CompletionResult, request: CompletionRequest): CompletionResult {
-  const toolsEnabled = request.toolChoice !== "none" && Boolean(request.tools?.length);
-  const toolCalls = toolsEnabled ? result.toolCalls : undefined;
-  if (result.finishReason === "length" || result.finishReason === "incomplete") return { ...result, toolCalls: undefined };
-  return { ...result, ...(result.toolCalls ? { toolCalls } : {}), finishReason: toolCalls?.length ? "tool_calls" : "stop" };
-}
-
 function recoverMissingInput(error: unknown, { baseUrl, apiKey }: SubqConnection, history: readonly ChatMessage[], parent: SubqContinuation | undefined): boolean {
   if (!(error instanceof ProviderError) || !error.message.includes("Provider request failed with HTTP 404")) return false;
   const missingParent = parent !== undefined && subqErrorCode(error, 404, "response_not_found");
@@ -68,7 +61,12 @@ function recoverMissingInput(error: unknown, { baseUrl, apiKey }: SubqConnection
   return true;
 }
 
-async function requestSubq(request: CompletionRequest, auth: ProviderAuth, onToken?: (token: string) => void): Promise<CompletionResult> {
+async function requestSubq(
+  request: CompletionRequest,
+  auth: ProviderAuth,
+  onStatus?: (message: string) => void,
+  onToken?: (token: string) => void,
+): Promise<CompletionResult> {
   request.signal?.throwIfAborted();
   const connection = subqConnection(auth);
   const { baseUrl, apiKey } = connection;
@@ -91,12 +89,29 @@ async function requestSubq(request: CompletionRequest, auth: ProviderAuth, onTok
     if (!recoverMissingInput(error, connection, history, continuation)) throw error;
     raw = await run();
   }
-  const result = subqResult(raw, request);
+  if (raw.finishReason === "incomplete") {
+    onStatus?.("SubQ returned an incomplete response. Any partial tool calls were discarded.");
+    return raw;
+  }
+  if (raw.finishReason === "length") return raw;
+  return recordSubqTurn(scope, history, request, raw);
+}
+
+function recordSubqTurn(
+  scope: string | undefined,
+  history: readonly ChatMessage[],
+  request: CompletionRequest,
+  raw: CompletionResult,
+): CompletionResult {
+  const hasCalls = Boolean(raw.toolCalls?.length);
+  if (hasCalls && (request.toolChoice === "none" || !request.tools?.length)) {
+    return { ...raw, toolCalls: undefined, finishReason: "stop" };
+  }
+  const result = { ...raw, finishReason: hasCalls ? "tool_calls" : "stop" };
   const text = assistantMarkupText(result.text);
-  const stored = text !== result.text && (text.trim() || result.toolCalls?.length) ? { ...result, text } : result;
-  const usableParent = !(raw.toolCalls?.length && !result.toolCalls?.length);
-  if (usableParent) rememberSubqContinuation(scope, history, stored);
-  return result.toolCalls?.length ? stored : result;
+  const stored = text.trim() || hasCalls ? { ...result, text } : result;
+  rememberSubqContinuation(scope, history, stored);
+  return hasCalls ? stored : result;
 }
 
 export const subqProvider: LlmProvider = {
@@ -112,6 +127,6 @@ export const subqProvider: LlmProvider = {
   listModels: listSubqModels,
   withModelMetadata: withSubqModelMetadata,
   isKeyScopedError: (error) => subqErrorCode(error, 403, "model_not_allowed"),
-  complete: (request, auth) => requestSubq(request, auth),
-  stream: (request, auth, onToken) => requestSubq(request, auth, onToken),
+  complete: requestSubq,
+  stream: (request, auth, onToken, onStatus) => requestSubq(request, auth, onStatus, onToken),
 };

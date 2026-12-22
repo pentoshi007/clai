@@ -3,6 +3,7 @@ import { ProviderError, STREAM_STALL_MARKER } from "../llm/http.js";
 import { rateLimitWaitMsFor } from "../llm/key-rotation.js";
 import { isHardQuotaError } from "../llm/quota-signals.js";
 import { isContentPolicyError } from "../llm/reasoning-errors.js";
+import { isPartialStreamError } from "../llm/stream-terminal.js";
 import { isEmptyCompletionError } from "../llm/router.js";
 import {
   SERVER_ERROR_MAX_ATTEMPTS,
@@ -109,77 +110,41 @@ function errorText(error: unknown): string {
     .toLowerCase();
 }
 
+function capacityFailure(error: unknown, status: number, msg: string): StreamFailureKind | undefined {
+  if (status === 413 || /\b413\b|input limit|context length|context window|maximum context|too large|reduce the length|exceeded the provider input|prompt is too long|token limit/.test(msg)) {
+    return "context-overflow";
+  }
+  if (isHardQuotaError(error)) return "non-retriable";
+  if (status === 429 || /\b429\b|rate limit|rate-limited|too many requests|retry after|quota exceeded/.test(msg)) return "rate-limit";
+  if ((status >= 500 && status <= 599) || /\b50[0-4]\b|upstream provider (unavailable|error)|server error \(5|bad gateway|service unavailable|gateway timeout|overloaded/.test(msg)) {
+    return "server";
+  }
+  return undefined;
+}
+
+function requestFailure(status: number, msg: string): StreamFailureKind {
+  if (status === 401 || status === 403 || /\b401\b|\b403\b|unauthorized|authentication\/authorization failed|invalid api key|forbidden/.test(msg)) {
+    return "auth";
+  }
+  if (status === 404 || status === 422 || /\b404\b|\b422\b|not found|rejected the request body/.test(msg)) return "not-found";
+  return "unknown";
+}
+
 export function classifyStreamFailure(error: unknown): StreamFailureKind {
   if (error instanceof ProviderError && error.retryable === false) return "non-retriable";
   const status = errorStatus(error);
   const msg = errorText(error);
-
-  if (/\babort(ed)?\b|operation was aborted|the operation was cancelled/.test(msg)) {
-    return "aborted";
-  }
-
+  if (/\babort(ed)?\b|operation was aborted|the operation was cancelled/.test(msg)) return "aborted";
   if (isContentPolicyError(error)) return "content-policy";
-
-  if (
-    status === 413 ||
-    /\b413\b|input limit|context length|context window|maximum context|too large|reduce the length|exceeded the provider input|prompt is too long|token limit/.test(
-      msg,
-    )
-  ) {
-    return "context-overflow";
-  }
-
-  if (isHardQuotaError(error)) return "non-retriable";
-
-  if (
-    status === 429 ||
-    /\b429\b|rate limit|rate-limited|too many requests|retry after|quota exceeded/.test(
-      msg,
-    )
-  ) {
-    return "rate-limit";
-  }
-
-  if (
-    (status >= 500 && status <= 599) ||
-    /\b50[0-4]\b|upstream provider (unavailable|error)|server error \(5|bad gateway|service unavailable|gateway timeout|overloaded/.test(
-      msg,
-    )
-  ) {
-    return "server";
-  }
-
+  if (isPartialStreamError(error)) return "network";
+  const capacity = capacityFailure(error, status, msg);
+  if (capacity) return capacity;
   if (new RegExp(STREAM_STALL_MARKER, "i").test(msg)) return "stall";
-
-  if (
-    /connection glitch|socket connection was closed|econnreset|etimedout|econnrefused|enotfound|fetch failed|network error|premature close|stream stalled|transport timeout|unexpected end of file|request timed out|connection dropped|timed out before any response/.test(
-      msg,
-    )
-  ) {
+  if (/stream ended without terminal proof|connection glitch|socket connection was closed|econnreset|etimedout|econnrefused|enotfound|fetch failed|network error|premature close|stream stalled|transport timeout|unexpected end of file|request timed out|connection dropped|timed out before any response/.test(msg)) {
     return "network";
   }
-
   if (isEmptyCompletionError(error)) return "empty";
-
-  if (
-    status === 401 ||
-    status === 403 ||
-    /\b401\b|\b403\b|unauthorized|authentication\/authorization failed|invalid api key|forbidden/.test(
-      msg,
-    )
-  ) {
-    return "auth";
-  }
-
-  if (
-    status === 404 ||
-    status === 422 ||
-    /\b404\b|\b422\b|not found|rejected the request body/.test(msg)
-  ) {
-    return "not-found";
-  }
-
-  return "unknown";
+  return requestFailure(status, msg);
 }
 
 export function createStreamRecoveryState(): StreamRecoveryState {

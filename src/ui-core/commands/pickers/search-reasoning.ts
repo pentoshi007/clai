@@ -137,18 +137,30 @@ function reasoningOptions(provider: ProviderId, model: string, values: readonly 
 export function handleReasoning(services: AppServices, invocation: CommandInvocation): void | Promise<void> {
   const state = services.session.getState();
   const provider = state.provider ?? getConfig().defaultProvider;
-  if (provider === "grok") return refreshGrokEffortPicker(services, invocation);
+  if (provider === "grok" || provider === "subq") {
+    const model = state.model ?? getProviderModel(provider);
+    if (provider === "grok" || !modelCatalogFacts(provider, model)) return refreshEffortPicker(services, invocation, provider, model);
+    return showReasoningPicker(services, invocation, provider, model);
+  }
   showReasoningPicker(services, invocation, provider, state.model ?? "");
 }
 
-async function refreshGrokEffortPicker(services: AppServices, invocation: CommandInvocation): Promise<void> {
-  const model = services.session.getState().model ?? getProviderModel("grok");
-  await listProviderModels("grok").catch(() => {
-    services.session.notice("warn", "Could not refresh Grok model capabilities · using known information");
+async function refreshEffortPicker(services: AppServices, invocation: CommandInvocation, provider: "grok" | "subq", model: string): Promise<void> {
+  await listProviderModels(provider).catch(() => {
+    const label = provider === "subq" ? "SubQ" : "Grok";
+    services.session.notice("warn", `Could not refresh ${label} model capabilities · using known information`);
   });
   const current = services.session.getState();
-  if ((current.provider ?? getConfig().defaultProvider) !== "grok" || (current.model ?? getProviderModel("grok")) !== model) return;
-  showReasoningPicker(services, invocation, "grok", model);
+  if ((current.provider ?? getConfig().defaultProvider) !== provider || (current.model ?? getProviderModel(provider)) !== model) return;
+  showReasoningPicker(services, invocation, provider, model);
+}
+
+function effortWarning(provider: ProviderId, values: readonly string[], value: string): string | undefined {
+  if (values.includes(value)) return undefined;
+  if (provider === "subq") return values.length ? `Supported SubQ efforts: ${values.join(", ")}` : "This SubQ model has no adjustable effort controls.";
+  if (provider !== "grok") return undefined;
+  if (value === "ultra" && values.some((level) => level !== "off")) return undefined;
+  return values.length ? `Supported Grok efforts: ${values.join(", ")}` : "This Grok model has no advertised effort controls.";
 }
 
 function showReasoningPicker(services: AppServices, invocation: CommandInvocation, provider: ProviderId, model: string): void {
@@ -156,12 +168,9 @@ function showReasoningPicker(services: AppServices, invocation: CommandInvocatio
   if (invocation.args) {
     const arg = invocation.args.trim().toLowerCase();
     const value = provider === "grok" && arg === "none" ? "off" : arg;
-    if (provider === "grok" && !values.includes(value) && !(value === "ultra" && values.some((level) => level !== "off"))) {
-      services.session.notice("warn", values.length ? `Supported Grok efforts: ${values.join(", ")}` : "This Grok model has no advertised effort controls.");
-      return;
-    }
-    if (provider === "subq" && !values.includes(value)) {
-      services.session.notice("warn", values.length ? `Supported SubQ efforts: ${values.join(", ")}` : "This SubQ model has no adjustable effort controls.");
+    const warning = effortWarning(provider, values, value);
+    if (warning) {
+      services.session.notice("warn", warning);
       return;
     }
     applyReasoning(services, value);
@@ -169,7 +178,7 @@ function showReasoningPicker(services: AppServices, invocation: CommandInvocatio
   }
   const options = reasoningOptions(provider, model, values, services.session.getState().thinking);
   if (options.length === 0) {
-    const detail = provider === "grok" ? "has no advertised effort controls" : "uses reasoning without adjustable effort controls";
+    const detail = provider === "grok" || provider === "subq" ? "has no advertised effort controls" : "uses reasoning without adjustable effort controls";
     services.session.notice("info", `${provider}/${model} ${detail}`);
     return;
   }

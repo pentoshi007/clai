@@ -1,6 +1,7 @@
 import type { ChatMessage, CompletionResult, ProviderId } from "../../../types.js";
 import { routeOutputTokenLimit } from "../../../llm/provider-profiles.js";
 import { outputBudgetWasExhausted } from "../../reliability-policy.js";
+import { interruptedWhitespace } from "../continuation-overlap.js";
 import {
   appendInterruptedReasoning,
   interruptedReasoningBrief,
@@ -95,7 +96,7 @@ const preserveAndContinue = (
   if (hasVisible) {
     state.visibleCommitted = true;
     ports.pushAssistantHistory(input.assistantVisible);
-    state.interruptedVisible = input.canonicalVisible;
+    state.interruptedVisible = input.canonicalVisible + interruptedWhitespace(input.assistantVisible, input.completion.text);
     state.lowYieldResumptions = 0;
   } else {
     ports.commitAssistantRetry(input.assistantVisible);
@@ -103,7 +104,7 @@ const preserveAndContinue = (
   }
   ports.notify(
     "warn",
-    "response used the whole output budget — preserving it and continuing once with a larger output budget at the same reasoning effort",
+    "response used the whole output budget — preserving it and continuing once at the same reasoning effort",
   );
   ports.messages.push(
     ports.recoveryUserMessage(

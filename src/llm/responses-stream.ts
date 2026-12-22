@@ -22,7 +22,7 @@ import {
 import {
   assembleCompletionResult,
   collectEofToolCalls,
-  isOutputBudgetIncomplete,
+  responseInterruption,
   parseResponsesOutput,
   parseResponsesUsage,
   responsesReasoningArtifacts,
@@ -169,12 +169,9 @@ function jsonFallbackResult(
       parseResponsesUsage((data as Record<string, unknown>).usage),
     Boolean(parsed.reasoningSummary.trim()),
   );
-  const outputBudgetIncomplete = isOutputBudgetIncomplete(
-    data as Record<string, unknown>,
-    ctx.config.outputBudgetFromUsage,
-  );
+  const interruption = responseInterruption(data, ctx.config);
   if (
-    !outputBudgetIncomplete &&
+    !interruption &&
     !parsed.text.trim() &&
     parsed.toolCalls.length === 0 &&
     !parsed.reasoningSummary.trim()
@@ -196,7 +193,7 @@ function jsonFallbackResult(
     parsed,
     usage,
     reasoningArtifacts,
-    outputBudgetIncomplete,
+    interruption,
   });
 }
 
@@ -245,6 +242,20 @@ function throwIfStreamAborted(
   if (controller.signal.aborted) throw new Error("Stream aborted");
 }
 
+function responsesLineProcessor(ctx: StreamEventContext) {
+  const frames = createSseFrameAssembler();
+  let eventType: string | undefined;
+  return (line: string): CompletionResult | undefined => {
+    if (line.startsWith("event:")) eventType = line.slice(6).trim();
+    if (!line.trim()) eventType = undefined;
+    const payload = frames.pushLine(line);
+    if (payload === undefined) return undefined;
+    const result = processStreamPayload(ctx, payload, eventType);
+    eventType = undefined;
+    return result;
+  };
+}
+
 async function runResponsesStreamLoop(
   ctx: StreamEventContext,
   response: Response,
@@ -259,31 +270,24 @@ async function runResponsesStreamLoop(
   watchdog.controller.signal.addEventListener("abort", cancelReaderOnAbort, {
     once: true,
   });
-  const sseFrames = createSseFrameAssembler();
-  let eventType: string | undefined;
+  const processLine = responsesLineProcessor(ctx);
   try {
     while (true) {
       throwIfStreamAborted(request, watchdog.controller);
-      const { done, value } = await readWithAbort(
-        reader,
-        watchdog.controller.signal,
-      );
+      const { done, value } = await readWithAbort(reader, watchdog.controller.signal);
       throwIfStreamAborted(request, watchdog.controller);
       if (done) break;
-      if (value && value.byteLength > 0) watchdog.noteTransportActivity();
+      if (value.byteLength) watchdog.noteTransportActivity();
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
       for (const line of lines) {
-        if (line.startsWith("event:")) eventType = line.slice(6).trim();
-        else if (!line.trim()) eventType = undefined;
-        const payload = sseFrames.pushLine(line);
-        if (payload === undefined) continue;
-        const finished = processStreamPayload(ctx, payload, eventType);
-        eventType = undefined;
-        if (finished) return finished;
+        const result = processLine(line);
+        if (result) return result;
       }
     }
+    const last = processLine(buffer + decoder.decode());
+    if (last) return last;
     maybeAppendPrivateReasoning(ctx);
     requireStreamTerminalProof(config, state);
     return finalizeStreamResult(ctx, collectEofToolCalls(state.toolCallState));

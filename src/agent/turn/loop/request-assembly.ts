@@ -4,7 +4,7 @@ import type {
   ReasoningPreference,
   ToolDefinition,
 } from "../../../types.js";
-import type { resolveToolDialect } from "../../../llm/capabilities.js";
+import { routeReasoningIsMandatory, type resolveToolDialect } from "../../../llm/capabilities.js";
 import { routeOutputTokenLimit } from "../../../llm/provider-profiles.js";
 import {
   buildContextBreakdown,
@@ -21,6 +21,7 @@ import {
 } from "../../tool-history.js";
 import {
   accountAssembledRequest,
+  type RequestAccounting,
   RequestOverLimitError,
   resolveEffectiveContextLimit,
 } from "../../request-accounting.js";
@@ -76,53 +77,65 @@ const overLimitMessage = (
 ): string =>
   `request (~${requestTokens.toLocaleString()} tokens) exceeds the model's safe context window (~${safeTokens.toLocaleString()} tokens) — run /compact, trim large outputs, or raise the session context limit`;
 
+function stepBudget(ports: RequestAssemblyPorts, state: RequestAssemblyState, toolsAttached: boolean) {
+  const routeOutputLimit = routeOutputTokenLimit(ports.provider, ports.model);
+  const mandatoryThinking = ports.provider === "subq" && routeReasoningIsMandatory(ports.provider, ports.model);
+  const stepBudgetInput = {
+    nativeToolsActive: ports.nativeToolsActive,
+    toolsAttached,
+    truncationDepth: state.truncatedBudgetRounds,
+    thinkingEnabled: mandatoryThinking || Boolean(ports.thinking?.enabled),
+    minimumTokens: state.continuationBudgetFloor,
+  };
+  const preferred = resolveStepMaxTokens({ ...stepBudgetInput, outputTokenLimit: routeOutputLimit });
+  const unknownLimit = resolveStepMaxTokens(stepBudgetInput);
+  const fallback = Math.min(unknownLimit, routeOutputLimit ?? unknownLimit);
+  const { limitTokens, safetyMarginTokens, reservedOutputTokens } = resolveEffectiveContextLimit({
+    provider: ports.provider,
+    model: ports.model,
+    contextLimitTokens: ports.contextLimitTokens,
+  });
+  const smallWindow = limitTokens !== undefined && fallback + safetyMarginTokens + reservedOutputTokens >= limitTokens;
+  const minimumStepMaxTokens = smallWindow ? Math.max(1, Math.min(fallback, reservedOutputTokens)) : fallback;
+  const availableOutputTokens = (requestTokens: number): number => {
+    if (preferred <= fallback) return minimumStepMaxTokens;
+    const free = limitTokens === undefined ? preferred : limitTokens - requestTokens - safetyMarginTokens;
+    return Math.max(minimumStepMaxTokens, Math.min(preferred, free));
+  };
+  return { routeOutputLimit, minimumStepMaxTokens, availableOutputTokens };
+}
+
+async function enforceRequestLimit(ports: RequestAssemblyPorts, accounting: RequestAccounting, measuredTokens: number | undefined) {
+  const { effectiveSafeTokens, source, reservedOutputTokens, safetyMarginTokens } = accounting.limit;
+  const requestTokens = measuredTokens ?? accounting.requestTokens;
+  if (effectiveSafeTokens === undefined || requestTokens <= effectiveSafeTokens) return;
+  await ports.audit("agent.request.over-limit-blocked", {
+    provider: ports.provider,
+    model: ports.model,
+    requestTokens,
+    tokenMeasurement: measuredTokens === undefined ? "estimated" : "provider-reported",
+    estimatedTokens: accounting.requestTokens,
+    effectiveSafeTokens,
+    limitSource: source,
+    reservedOutputTokens,
+    safetyMarginTokens,
+  });
+  ports.notify("warn", overLimitMessage(requestTokens, effectiveSafeTokens));
+  throw new RequestOverLimitError(
+    `request (~${requestTokens.toLocaleString()} tokens) exceeds the effective safe context limit (~${effectiveSafeTokens.toLocaleString()} tokens); dispatch blocked`,
+  );
+}
+
 export const assembleRequest = async (
   ports: RequestAssemblyPorts,
   state: RequestAssemblyState,
 ): Promise<AssembledRequest> => {
   const tools = ports.selectTools();
   const toolsAttached = Boolean(tools?.length);
-  const contextBreakdown = buildContextBreakdown(
-    ports.messages,
-    toolsAttached ? tools : undefined,
-  );
+  const contextBreakdown = buildContextBreakdown(ports.messages, toolsAttached ? tools : undefined);
   const estimatedInputTokens = ports.estimateRequestTokens(ports.messages);
   showFreeTierAdvisories(ports, state);
-
-  const routeOutputLimit = routeOutputTokenLimit(ports.provider, ports.model);
-  const stepBudgetInput = {
-    nativeToolsActive: ports.nativeToolsActive,
-    toolsAttached,
-    truncationDepth: state.truncatedBudgetRounds,
-    thinkingEnabled: Boolean(ports.thinking?.enabled),
-    minimumTokens: state.continuationBudgetFloor,
-  };
-  const preferredStepMaxTokens = resolveStepMaxTokens({
-    ...stepBudgetInput,
-    outputTokenLimit: routeOutputLimit,
-  });
-  const unknownLimitStepMaxTokens = resolveStepMaxTokens(stepBudgetInput);
-  const contextLimit = resolveEffectiveContextLimit({
-    provider: ports.provider,
-    model: ports.model,
-    contextLimitTokens: ports.contextLimitTokens,
-  });
-  const fallbackStepMaxTokens = Math.min(
-    unknownLimitStepMaxTokens,
-    routeOutputLimit ?? unknownLimitStepMaxTokens,
-  );
-  const minimumStepMaxTokens =
-    contextLimit.limitTokens !== undefined &&
-    fallbackStepMaxTokens +
-      contextLimit.safetyMarginTokens +
-      contextLimit.reservedOutputTokens >=
-      contextLimit.limitTokens
-      ? Math.max(
-          1,
-          Math.min(fallbackStepMaxTokens, contextLimit.reservedOutputTokens),
-        )
-      : fallbackStepMaxTokens;
-
+  const { routeOutputLimit, minimumStepMaxTokens, availableOutputTokens } = stepBudget(ports, state, toolsAttached);
   repairToolProtocol(ports.messages);
   assertValidToolProtocol(ports.messages);
 
@@ -133,26 +146,11 @@ export const assembleRequest = async (
     stream: true,
     reservedOutputTokens: minimumStepMaxTokens,
     reasoning: ports.thinking,
-    ...(toolsAttached && tools?.length
-      ? { tools, toolChoice: "auto" as const, parallelToolCalls: true }
-      : {}),
-    ...(ports.contextLimitTokens !== undefined
-      ? { contextLimitTokens: ports.contextLimitTokens }
-      : {}),
+    ...(toolsAttached ? { tools, toolChoice: "auto" as const, parallelToolCalls: true } : {}),
+    ...(ports.contextLimitTokens !== undefined ? { contextLimitTokens: ports.contextLimitTokens } : {}),
   }).accounting;
   const measuredTokens = ports.measureRequestTokens?.(estimatedInputTokens);
-  const requestTokens = measuredTokens ?? finalAccounting.requestTokens;
-  const freeOutputTokens =
-    contextLimit.limitTokens === undefined
-      ? preferredStepMaxTokens
-      : contextLimit.limitTokens - requestTokens - contextLimit.safetyMarginTokens;
-  const stepMaxTokens =
-    preferredStepMaxTokens > fallbackStepMaxTokens
-      ? Math.max(
-          minimumStepMaxTokens,
-          Math.min(preferredStepMaxTokens, freeOutputTokens),
-        )
-      : minimumStepMaxTokens;
+  const stepMaxTokens = availableOutputTokens(measuredTokens ?? finalAccounting.requestTokens);
 
   await ports.audit("agent.turn", {
     provider: ports.provider,
@@ -174,24 +172,7 @@ export const assembleRequest = async (
       : {}),
   });
 
-  const effectiveSafeTokens = finalAccounting.limit.effectiveSafeTokens;
-  if (effectiveSafeTokens !== undefined && requestTokens > effectiveSafeTokens) {
-    await ports.audit("agent.request.over-limit-blocked", {
-      provider: ports.provider,
-      model: ports.model,
-      requestTokens,
-      tokenMeasurement: measuredTokens === undefined ? "estimated" : "provider-reported",
-      estimatedTokens: finalAccounting.requestTokens,
-      effectiveSafeTokens,
-      limitSource: finalAccounting.limit.source,
-      reservedOutputTokens: finalAccounting.limit.reservedOutputTokens,
-      safetyMarginTokens: finalAccounting.limit.safetyMarginTokens,
-    });
-    ports.notify("warn", overLimitMessage(requestTokens, effectiveSafeTokens));
-    throw new RequestOverLimitError(
-      `request (~${requestTokens.toLocaleString()} tokens) exceeds the effective safe context limit (~${effectiveSafeTokens.toLocaleString()} tokens); dispatch blocked`,
-    );
-  }
+  await enforceRequestLimit(ports, finalAccounting, measuredTokens);
 
   return {
     tools,

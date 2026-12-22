@@ -1,6 +1,6 @@
 import type { CompletionResult, ProviderId, TokenUsage } from "../../../types.js";
 import { stripThinking } from "../../../ui/thinking.js";
-import { trimExactContinuationOverlap } from "../continuation-overlap.js";
+import { resumedText } from "../continuation-overlap.js";
 import { recordRequestTokenObservation } from "../../../llm/token-estimate-calibration.js";
 import { effectivePromptTokens } from "../../../llm/token-usage.js";
 import { contextAttemptFromOperationUsage } from "../../../llm/context-snapshot.js";
@@ -103,25 +103,13 @@ export const interpretCompletion = (input: {
   ]
     .filter(Boolean)
     .join("\n\n");
-  const continuedVisible = trimExactContinuationOverlap(
-    input.interruptedVisible,
-    split.visible,
-  );
+  const continuedVisible = resumedText(input.interruptedVisible, split.visible, input.completion.text);
   const hasThinking = thinkContent.length > 0;
+  const hasNativeReasoning = input.completion.reasoningArtifacts?.length || input.completion.reasoningBlock;
   return {
-    assistantText: {
-      visible: continuedVisible,
-      hasThinking,
-      thinkContent,
-    },
+    assistantText: { visible: continuedVisible, hasThinking, thinkContent },
     canonicalVisible: input.interruptedVisible + continuedVisible,
     thinkContent,
-    retryReasoning:
-      input.completion.reasoningArtifacts?.length ||
-      input.completion.reasoningBlock
-        ? input.completion
-        : hasThinking
-          ? { reasoningBlock: { text: thinkContent } }
-          : input.completion,
+    retryReasoning: hasThinking && !hasNativeReasoning ? { reasoningBlock: { text: thinkContent } } : input.completion,
   };
 };

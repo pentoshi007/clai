@@ -111,6 +111,11 @@ export async function handleModel(
   }
 
   const currentModel = state.model ?? getProviderModel(provider);
+  await openModelPicker(services, provider, currentModel, refresh ? "refresh" : "list");
+}
+
+async function openModelPicker(services: AppServices, provider: ProviderId, currentModel: string, action: "list" | "refresh" | "activate") {
+  const refresh = action === "refresh";
   const label = getProvider(provider).displayName;
   const fetchingToastId = services.toast.info(`${refresh ? "refreshing" : "fetching"} ${label} models…`, {
     key: "model-fetch",
@@ -129,10 +134,14 @@ export async function handleModel(
     return;
   }
 
+  if (action === "activate" && source === "live" && !models.includes(currentModel)) {
+    currentModel = models[0]!;
+    applyModel(services, provider, currentModel);
+  }
   services.overlay.openPicker(
     {
       title: `Models · ${label}${source === "live" ? " · live" : ""}`,
-      ...(provider === "grok" ? { twoLine: true } : {}),
+      ...(provider === "grok" || provider === "subq" ? { twoLine: true } : {}),
       options: models.map((value) => ({
         value,
         label: value,
@@ -480,182 +489,116 @@ export function handleProvider(services: AppServices, invocation: CommandInvocat
   })();
 }
 
-async function activateProvider(services: AppServices, next: ProviderId): Promise<void> {
-  if (next === "modal") {
-    if (!(await ensureModalCredentials(services))) return;
-  } else {
-    const configured =
-      next === "ollama" || next === "free" || Boolean(envValue(next)) || Boolean((await getProviderSecret(next)).value);
-    if (!configured) {
-      if (next === "qoder") {
-        services.overlay.close();
-        const { runQoderAuthForUI } = await import("./keys/qoder.js");
-        const { storeQoderAccount } = await import("../../llm/qoder/qoder-accounts.js");
-        const credential = await runQoderAuthForUI(services);
-        if (!credential) {
-          services.session.notice("info", "cancelled · provider unchanged");
-          return;
-        }
-        try {
-          await storeQoderAccount(credential, true);
-        } catch (error) {
-          services.session.notice("warn", `Could not save Qoder sign-in: ${error instanceof Error ? error.message : String(error)} · provider unchanged`);
-          return;
-        }
-      } else if (next === "cline") {
-        services.overlay.close();
-        const { runClineAuthForUI } = await import("./key-commands.js");
-        const tokens = await runClineAuthForUI(services);
-        if (!tokens) {
-          services.overlay.close();
-          services.session.notice("info", `cancelled · provider unchanged`);
-          return;
-        }
-        await appendProviderKey(next, tokens.accessToken, {
-          ...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}),
-          ...(tokens.expiresAt !== undefined ? { expiresAt: tokens.expiresAt } : {}),
-        });
-      } else if (next === "codex") {
-        services.overlay.close();
-        const { runCodexAuthForUI } = await import("./key-commands.js");
-        const { encodeCodexKey } = await import("../../llm/codex-auth.js");
-        const credential = await runCodexAuthForUI(services);
-        if (!credential) {
-          services.overlay.close();
-          services.session.notice("info", `cancelled · provider unchanged`);
-          return;
-        }
-        const manualKey = (credential as { manualKey?: string }).manualKey;
-        await appendProviderKey(next, manualKey ?? encodeCodexKey(credential));
-      } else if (next === "copilot") {
-        services.overlay.close();
-        const { runCopilotAuthForUI } = await import("./key-commands.js");
-        const token = await runCopilotAuthForUI(services);
-        if (!token) {
-          services.overlay.close();
-          services.session.notice("info", `cancelled · provider unchanged`);
-          return;
-        }
-        await appendProviderKey(next, token);
-      } else if (next === "freebuff") {
-        services.overlay.close();
-        const { runFreebuffAuthForUI } = await import("./key-commands.js");
-        const token = await runFreebuffAuthForUI(services);
-        if (!token) {
-          services.overlay.close();
-          services.session.notice("info", `cancelled · provider unchanged`);
-          return;
-        }
-        await appendProviderKey(next, token);
-      } else if (next === "kiro") {
-        services.overlay.close();
-        const { runKiroAuthForUI } = await import("./key-commands.js");
-        const { encodeKiroKey } = await import("../../llm/kiro-auth.js");
-        const credential = await runKiroAuthForUI(services);
-        if (!credential) {
-          services.overlay.close();
-          services.session.notice("info", `cancelled · provider unchanged`);
-          return;
-        }
-        const key = encodeKiroKey(credential);
-        await appendProviderKey(next, key, {
-          ...(credential.refreshToken ? { refreshToken: credential.refreshToken } : {}),
-          ...(credential.expiresAt !== undefined ? { expiresAt: credential.expiresAt } : {}),
-        });
-      } else if (next === "omnirush") {
-        services.overlay.close();
-        const { runOmnirushAuthForUI } = await import("./key-commands.js");
-        const tokens = await runOmnirushAuthForUI(services);
-        if (!tokens) {
-          services.overlay.close();
-          services.session.notice("info", `cancelled · provider unchanged`);
-          return;
-        }
-        await appendProviderKey(next, tokens.accessToken, {
-          refreshToken: tokens.refreshToken,
-        });
-      } else {
-        services.overlay.close();
-        const label = getProvider(next).displayName;
-        const key = await services.overlay.openSecret({
-          title: `${label} API key`,
-          prompt: `No API key is configured for ${label}. Enter it now to activate this provider.`,
-        });
-        const value = key?.trim();
-        if (!value) {
-          services.session.notice("info", `cancelled · provider unchanged`);
-          return;
-        }
-        if (!getProvider(next).validateKey(value)) {
-          services.session.notice(
-            "warn",
-            `invalid API key format for ${label} · provider unchanged`,
-          );
-          return;
-        }
-        await setProviderSecret(next, value);
-      }
-    }
+async function signInQoder(services: AppServices): Promise<boolean> {
+  const { runQoderAuthForUI } = await import("./keys/qoder.js");
+  const { storeQoderAccount } = await import("../../llm/qoder/qoder-accounts.js");
+  const credential = await runQoderAuthForUI(services);
+  if (!credential) {
+    services.session.notice("info", "cancelled · provider unchanged");
+    return false;
   }
+  try {
+    await storeQoderAccount(credential, true);
+    return true;
+  } catch (error) {
+    services.session.notice("warn", `Could not save Qoder sign-in: ${error instanceof Error ? error.message : String(error)} · provider unchanged`);
+    return false;
+  }
+}
+
+async function signInWithEncodedKey(services: AppServices, next: "codex" | "kiro"): Promise<boolean> {
+  const auth = await import("./key-commands.js");
+  if (next === "codex") {
+    const { encodeCodexKey } = await import("../../llm/codex-auth.js");
+    const credential = await auth.runCodexAuthForUI(services);
+    if (!credential) return false;
+    const manualKey = "manualKey" in credential && typeof credential.manualKey === "string" ? credential.manualKey : undefined;
+    await appendProviderKey(next, manualKey ?? encodeCodexKey(credential));
+    return true;
+  }
+  const { encodeKiroKey } = await import("../../llm/kiro-auth.js");
+  const credential = await auth.runKiroAuthForUI(services);
+  if (!credential) return false;
+  await appendProviderKey(next, encodeKiroKey(credential), {
+    ...(credential.refreshToken ? { refreshToken: credential.refreshToken } : {}),
+    ...(credential.expiresAt !== undefined ? { expiresAt: credential.expiresAt } : {}),
+  });
+  return true;
+}
+
+async function signInProvider(services: AppServices, next: ProviderId): Promise<boolean | undefined> {
+  if (next === "codex" || next === "kiro") return signInWithEncodedKey(services, next);
+  if (next === "cline" || next === "omnirush") return signInWithTokens(services, next);
+  if (next !== "copilot" && next !== "freebuff") return undefined;
+  const auth = await import("./key-commands.js");
+  const token = next === "copilot" ? await auth.runCopilotAuthForUI(services) : await auth.runFreebuffAuthForUI(services);
+  if (!token) return false;
+  await appendProviderKey(next, token);
+  return true;
+}
+
+async function signInWithTokens(services: AppServices, next: "cline" | "omnirush"): Promise<boolean> {
+  const { runClineAuthForUI, runOmnirushAuthForUI } = await import("./key-commands.js");
+  if (next === "omnirush") {
+    const tokens = await runOmnirushAuthForUI(services);
+    if (!tokens) return false;
+    await appendProviderKey(next, tokens.accessToken, { refreshToken: tokens.refreshToken });
+    return true;
+  }
+  const tokens = await runClineAuthForUI(services);
+  if (!tokens) return false;
+  await appendProviderKey(next, tokens.accessToken, {
+    ...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}),
+    ...(tokens.expiresAt !== undefined ? { expiresAt: tokens.expiresAt } : {}),
+  });
+  return true;
+}
+
+async function ensureProviderCredentials(services: AppServices, next: ProviderId): Promise<boolean> {
+  if (next === "modal") return ensureModalCredentials(services);
+  if (next === "ollama" || next === "free" || envValue(next) || (await getProviderSecret(next)).value) return true;
+  services.overlay.close();
+  if (next === "qoder") return signInQoder(services);
+  const result = await signInProvider(services, next);
+  if (result === undefined) return promptProviderKey(services, next);
+  if (!result) {
+    services.overlay.close();
+    services.session.notice("info", "cancelled · provider unchanged");
+  }
+  return result;
+}
+
+async function promptProviderKey(services: AppServices, next: ProviderId): Promise<boolean> {
+  const label = getProvider(next).displayName;
+  const key = await services.overlay.openSecret({
+    title: `${label} API key`,
+    prompt: `No API key is configured for ${label}. Enter it now to activate this provider.`,
+  });
+  const value = key?.trim();
+  if (!value) {
+    services.session.notice("info", "cancelled · provider unchanged");
+    return false;
+  }
+  if (!getProvider(next).validateKey(value)) {
+    services.session.notice("warn", `invalid API key format for ${label} · provider unchanged`);
+    return false;
+  }
+  await setProviderSecret(next, value);
+  return true;
+}
+
+async function activateProvider(services: AppServices, next: ProviderId): Promise<void> {
+  if (!(await ensureProviderCredentials(services, next))) return;
   const label = getProvider(next).displayName;
   let model = getProviderModel(next);
   const isFreeModel = model.startsWith("free-1/") || model.startsWith("free-2/");
-  if (isFreeModel && next !== "free") {
-    model = defaultModels[next];
-  }
+  if (isFreeModel && next !== "free") model = defaultModels[next];
   services.session.setProvider(next);
   services.session.setModel(model);
   await persistSessionModel(services, next, model);
   services.overlay.close();
   services.session.notice("info", `provider → ${label} · model → ${model}`);
-  const fetchingToastId = services.toast.info(`fetching ${label} models…`, {
-    key: "model-fetch",
-    sticky: true,
-  });
-  const { models, source, error } = await resolveModelsForProvider(next, model);
-  services.toast.dismiss(fetchingToastId);
-  if (error) {
-    services.session.notice(
-      "warn",
-      `could not refresh ${label} models: ${error} · showing known models`,
-    );
-  } else if (source === "known" && getProvider(next).listModels) {
-    services.session.notice(
-      "warn",
-      `${label} model list empty from API · showing known models`,
-    );
-  } else if (source === "live") {
-    services.session.notice("info", `${label} · ${models.length} models (live)`);
-    if (models.length > 0 && !models.includes(model)) {
-      model = models[0]!;
-      services.session.setModel(model);
-      void persistSessionModel(services, next, model).catch(() => undefined);
-      services.session.notice("info", `model → ${model}`);
-    }
-  }
-  if (models.length === 0) {
-    services.session.notice(
-      "info",
-      `no models for ${label} — type /model <name> to set one manually`,
-    );
-    return;
-  }
-  services.overlay.openPicker(
-    {
-      title: `Models · ${label}${source === "live" ? " · live" : ""}`,
-      ...(next === "grok" ? { twoLine: true } : {}),
-      options: models.map((value) => ({
-        value,
-        label: value,
-        description: next === "grok" ? modelPickerDetails(next, value) : undefined,
-        active: value === model,
-      })),
-    },
-    (value) => {
-      applyModel(services, next, value, models);
-      services.overlay.close();
-    },
-  );
+  await openModelPicker(services, next, model, "activate");
 }
 
 async function ensureModalCredentials(services: AppServices): Promise<boolean> {

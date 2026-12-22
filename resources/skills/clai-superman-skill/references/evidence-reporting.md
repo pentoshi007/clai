@@ -52,7 +52,7 @@ Apply these before a candidate becomes a confirmed finding; they complement the 
 - **Testing bounds.** State-changing requests are in bounds when they are the finding's mechanism. Prove the mechanism on your own objects or accounts first, then confirm cross-entity reach on at most three non-owned objects with the smallest request that demonstrates the boundary; prefer reversible values, restore originals where possible, and record every touched object ID in the evidence.
 - **Counterevidence and confidence rationale.** When confidence is not high, write what you tested that did not work and why the conclusion still holds. Both are optional fields in a report, never a reason to withhold a proven finding — and never a substitute for proof.
 - **Priority discipline.** Low-impact oracles (account-existence checks, username enumeration, response-timing differences) and low-yield misconfigurations (permissive CORS alone) are not standalone findings; record them only when they directly chain into account takeover, authentication bypass, or mass data exposure.
-- **Duplicate handling.** Before registering, search existing findings for the same root cause, endpoint and parameter. The same defect again extends that finding's evidence; a genuinely distinct entry point, parameter or privilege level is its own finding.
+- **Duplicate handling.** Before registering, run [duplicate checking](duplicate-checking.md) across local findings, program known issues, disclosed reports, advisories and changelogs by root cause, endpoint and parameter, and record the comparison and one-fix analysis. The same defect again extends that finding's evidence; a genuinely distinct entry point, parameter or privilege level is its own finding.
 - **Zero findings is a valid outcome.** Never soften these gates to manufacture output; a precise negative ("class X tested across surfaces Y with method Z; clean") recorded as a fact is real work.
 
 ## Minimal safe PoC
@@ -85,6 +85,7 @@ Bug-bounty and client reviewers triage in minutes. Earn the read:
 For each confirmed finding provide:
 
 - Title, affected asset/interface/build and status/confidence.
+- Scope-and-acceptance proof: exact in-scope asset/surface, verbatim allow rule, accepted vulnerability class and demonstrated impact, plus exclusions, known issues and duplicates checked.
 - Attacker prerequisites and violated security boundary.
 - Reproduction with minimal inputs and expected versus actual behavior.
 - Evidence references and relevant redacted excerpts.
@@ -93,7 +94,7 @@ For each confirmed finding provide:
 - Root cause, concrete remediation and verification criteria.
 - Related variants/chains, cleanup and retest status.
 
-**Submission readiness check.** Finding in scope and allowed by program rules? Preconditions an ordinary eligible attacker holds? PoC reruns clean from the `submission/` folder alone, with no references or paths outside `submission/` (the reviewer has no access to the workspace)? Duplicates searched? Impact claimed equals impact proven? Only then does the finding move to `submission/`, one folder per finding.
+**Submission readiness check.** Finding in scope and allowed by program rules? Preconditions an ordinary eligible attacker holds? PoC reruns clean from the `submission/` folder alone, with no references or paths outside `submission/` (the reviewer has no access to the workspace)? Duplicates searched via [duplicate checking](duplicate-checking.md)? Impact claimed equals impact proven? Record the scope-and-acceptance proof in the surface record, ledger and finding folder — exact in-scope asset/surface, verbatim scope rule it satisfies, demonstrated accepted vulnerability class and impact, and exclusion, known-issue, duplicate-check and known-invalid checks — so a valid in-scope finding is not misread as out of scope or non-impacting and marked "Not Applicable". Only then does the finding move to `submission/`, one folder per finding.
 
 ## Severity and classification
 

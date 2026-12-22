@@ -367,7 +367,7 @@ describe("Free model context discovery", () => {
     expect(modelContextWindow("free-1/shared-free", "free")).toBe(1_048_576);
     expect(modelContextWindow("free-2/shared-free", "free")).toBe(262_144);
     expect(modelMaxOutputTokens("free", "free-2/shared-free")).toBe(32_768);
-    expect(modelContextWindow("mimo-v2.6-flash-free", "free")).toBe(300_000);
+    expect(modelContextWindow("mimo-v2.6-flash-free", "free")).toBe(340_000);
     const metadataRequest = fetchMock.mock.calls.find(([url]) => url === CATALOG_URL)!;
     expect(JSON.stringify(metadataRequest)).not.toContain("private-source-credential");
     clearModelCatalogFacts();
@@ -405,15 +405,15 @@ describe("Free model context discovery", () => {
     const { reloadRememberedModelLimits } = await import("../../src/llm/model-limit-store.js");
     expect(modelContextWindow(`free-1/${id}`, "free")).toBe(250_000);
     await freeProvider.listModels!({});
-    expect(resolveContextWindow({ provider: "free", model: `free-1/${id}` }).tokens).toBe(300_000);
-    expect(modelContextWindow(id, "free")).toBe(300_000);
+    expect(resolveContextWindow({ provider: "free", model: `free-1/${id}` }).tokens).toBe(340_000);
+    expect(modelContextWindow(id, "free")).toBe(340_000);
     expect(modelContextWindow(`free-2/${id}`, "free")).toBe(262_144);
     expect(modelMaxOutputTokens("free", `free-1/${id}`)).toBe(32_000);
     expect(displayReasoningEfforts("free", `free-1/${id}`)).toEqual(["low", "high", "max"]);
     clearModelCatalogFacts();
     reloadRememberedModelLimits();
-    expect(modelContextWindow(`free-1/${id}`, "free")).toBe(300_000);
-    expect(modelContextWindow(id, "free")).toBe(300_000);
+    expect(modelContextWindow(`free-1/${id}`, "free")).toBe(340_000);
+    expect(modelContextWindow(id, "free")).toBe(340_000);
     publishedContext = 400_000;
     vi.mocked(Date.now).mockReturnValue(START + 30 * 60_000);
     await freeProvider.listModels!({});
@@ -427,7 +427,7 @@ describe("Free model context discovery", () => {
     registerModelCatalogFacts("openrouter", { id, contextTokens: 131_072 });
     registerModelCatalogFacts("free", { id: "free-1/deepseek-v4-flash-free", contextTokens: 200_000 });
     expect(modelContextWindow(id, "openrouter")).toBe(131_072);
-    expect(modelContextWindow("free-1/deepseek-v4-flash-free", "free")).toBe(300_000);
+    expect(modelContextWindow("free-1/deepseek-v4-flash-free", "free")).toBe(340_000);
   });
 
   it("applies catalog reasoning efforts to free-1 models", async () => {

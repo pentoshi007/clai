@@ -38,3 +38,18 @@ export const trimExactContinuationOverlap = (
   }
   return matched >= minLength ? current.slice(matched) : current;
 };
+
+export function resumedText(previous: string, visible: string, raw: string): string {
+  if (!previous || !visible) return visible;
+  const suffix = trimExactContinuationOverlap(previous, visible);
+  if (suffix !== visible) return suffix;
+  const body = raw.trimStart();
+  if (!body.startsWith(visible)) return visible;
+  return raw.slice(0, raw.length - body.length) + visible;
+}
+
+export function interruptedWhitespace(visible: string, raw: string): string {
+  const body = raw.trimEnd();
+  if (!visible || !body.endsWith(visible)) return "";
+  return raw.slice(body.length);
+}

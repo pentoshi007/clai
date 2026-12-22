@@ -2,6 +2,8 @@
 
 Use when the boundary is enforced (or broken) in the browser: rendered content, DOM code, cross-origin requests, and embedded contexts. Parent method: [web and API](web-api.md). Browser claims are proven in a real browser, never from response text alone.
 
+Use the available browser tooling to drive the page. When the proof needs a human step — an authenticated session, click, MFA prompt or browser approval — ask the operator for that exact action and keep testing other in-scope surfaces while waiting.
+
 ## XSS: execution is the finding
 
 Classify before payloading: reflected, stored, or DOM-based; and the context — HTML body, attribute, JavaScript string, URL, or template. Probe sanitizer behavior with a unique random marker (8+ alphanumeric characters, no dictionary words — common words collide with page content and manufacture false reflections). Check the baseline page for your marker before claiming reflection.

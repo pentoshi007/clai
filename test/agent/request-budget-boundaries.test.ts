@@ -188,12 +188,7 @@ describe("dispatch output headroom", () => {
 });
 
 describe("reasoning output budget", () => {
-  const thinkingPorts = (
-    provider: "river" | "tokenrouter",
-    model: string,
-    inputTokens: number,
-    contextLimitTokens?: number,
-  ) => ({
+  const thinkingPorts = (provider: "river" | "tokenrouter" | "subq", model: string, inputTokens: number, contextLimitTokens?: number) => ({
     messages: [{ role: "user" as const, content: "x".repeat(Math.ceil(inputTokens * 3.3)) }],
     provider,
     model,
@@ -219,6 +214,17 @@ describe("reasoning output budget", () => {
   it("reserves up to 128k for a known large output limit when the context has room", async () => {
     await expect(assembleRequest(thinkingPorts("river", deepseek, 10_000), state))
       .resolves.toMatchObject({ stepMaxTokens: 131_072 });
+  });
+
+  it("budgets for Savant's mandatory reasoning even when the session preference is off", async () => {
+    const ports = {
+      ...thinkingPorts("subq", "subq-savant-1.5", 10_000),
+      nativeToolsActive: false,
+      thinking: { enabled: false, effort: "none" as const },
+    };
+    await expect(assembleRequest(ports, state)).resolves.toMatchObject({ stepMaxTokens: 128_000 });
+    await expect(assembleRequest({ ...ports, thinking: undefined }, state)).resolves.toMatchObject({ stepMaxTokens: 128_000 });
+    await expect(assembleRequest({ ...ports, contextLimitTokens: 60_000 }, state)).resolves.toMatchObject({ stepMaxTokens: 47_952 });
   });
 
   it("keeps 32k for a route whose output limit is unknown", async () => {

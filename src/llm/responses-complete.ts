@@ -14,7 +14,7 @@ import {
 } from "./responses-http.js";
 import {
   assembleCompletionResult,
-  isOutputBudgetIncomplete,
+  responseInterruption,
   parseResponsesOutput,
   responsesReasoningArtifacts,
 } from "./responses-parse.js";
@@ -51,12 +51,9 @@ export async function responsesComplete(
     parsed.reasoningItemPositions,
   );
   const usage = withReasoningObservation(parsed.usage, Boolean(parsed.reasoningSummary.trim()));
-  const outputBudgetIncomplete = isOutputBudgetIncomplete(
-    data as Record<string, unknown>,
-    config.outputBudgetFromUsage,
-  );
+  const interruption = responseInterruption(data, config);
   if (
-    !outputBudgetIncomplete &&
+    !interruption &&
     !parsed.text.trim() &&
     parsed.toolCalls.length === 0 &&
     !parsed.reasoningSummary.trim()
@@ -74,6 +71,6 @@ export async function responsesComplete(
     parsed,
     usage,
     reasoningArtifacts,
-    outputBudgetIncomplete,
+    interruption,
   });
 }

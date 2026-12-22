@@ -486,7 +486,7 @@ export async function ensureProviderConfigured(
   }
   const secret = await getProviderSecret(provider);
   if (secret.value || envValue(provider) || provider === "ollama" || provider === "free") {
-    if (provider === "grok") await prefetchProviderCatalog(provider);
+    if (provider === "grok" || provider === "subq") await prefetchProviderCatalog(provider);
     return;
   }
   if (!process.stdin.isTTY) return;

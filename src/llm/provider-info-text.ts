@@ -14,14 +14,15 @@ export const providerInfo: Record<string, string> = {
   Default      subq-savant-1.4 · 4,000,000 context · 128,000 output
   Reasoning    Always on: low, high (default), max
 
-  /model refresh loads the key's current Responses-capable models and uses
-  live limits and efforts when supplied. Snap is a Decisions API model.
+  /model refresh lists Responses models available to this key, including
+  subq-savant-1.5 when enabled. New Savant IDs inherit the limits and
+  efforts above unless the catalog overrides them. Snap is Decisions-only.
   Repeat clai set subq to add keys; clai keys lists them and /set manages slots.
   Optional base URL: SUBQ_BASE_URL or clai set subq --url <url>.
 
   SubQ stores Responses turns and uploaded files. clai reuses a matching
   response ID to send only new input, and replays local history when needed.
-  Responses reports zero cached input tokens; chaining does not save billing.
+  Replayed history counts as input. Chaining does not guarantee a cache hit.
 
 Docs: https://docs.subq.ai/endpoints/responses-api/`,
   hinoki: `Hinoki — offensive-security inference

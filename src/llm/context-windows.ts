@@ -201,7 +201,7 @@ export function providerContextOverrideTokens(
 ): number | undefined {
   if (!model) return undefined;
   if (isZenModel(provider, model)) {
-    return discoveredContextWindowTokens(provider, model) === 200_000 ? 300_000 : undefined;
+    return discoveredContextWindowTokens(provider, model) === 200_000 ? 340_000 : undefined;
   }
   const overrides = PROVIDER_CONTEXT_OVERRIDES[provider];
   if (!overrides) return undefined;

@@ -1,5 +1,6 @@
 import type { ProviderId } from "../types.js";
 import { FAMILYLESS_ENDPOINT_LAYERS } from "./provider-profile-layers.js";
+import { SUBQ_SAVANT_PATTERNS } from "./subq-models.js";
 
 const TOKEN_HARBOR_REASONING_PATTERNS: RegExp[] = [
   /claude-(?:opus|sonnet|haiku|fable|mythos)/i,
@@ -211,7 +212,7 @@ export const REASONING_PATTERNS: Record<ProviderId, RegExp[]> = {
   unaligned: FRONTIER_GATEWAY_REASONING_PATTERNS,
   respan: FRONTIER_GATEWAY_REASONING_PATTERNS,
   silkcompute: OPEN_WEIGHT_REASONING_PATTERNS,
-  subq: [/^subq-savant-(?:1\.4|latest)$/],
+  subq: SUBQ_SAVANT_PATTERNS,
 };
 
 export function endpointAcceptedEfforts(

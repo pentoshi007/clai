@@ -48,9 +48,11 @@ Before drafting any report, answer in order; one wrong answer kills or downgrade
 2. **Accepted impact?** The consequence is on the program's accepted list, not its exclusions.
 3. **In-scope root cause?** The vulnerable asset and cause are in scope (not a third-party service the client merely uses).
 4. **Realistic attacker?** No privileged access, physical access, or already-compromised victim required beyond what the claim states.
-5. **Not known/accepted?** Disclosed reports, issues, changelogs, and docs checked by invariant — acknowledged behavior is not a bug.
+5. **Not known/accepted?** Disclosed reports, issues, changelogs, and docs checked by invariant using [duplicate checking](duplicate-checking.md) — acknowledged behavior is not a bug.
 6. **Impact beyond "technically possible"?** XSS shows session/data consequence, SSRF shows internal data, SQLi shows data, access control shows the *other* principal's actual data (two controlled accounts for high/critical; a 200 without their data is a primitive at low). If only possibility is shown, downgrade — do not kill reflexively.
 7. **Not a known-invalid class?** Check the never-submit patterns: hygiene without impact, enumeration alone, missing headers, self-only effects, and policy-vs-state confusions (a deny-list response that is identical whether or not the resource exists is policy, not an oracle).
+
+**Record the gate answers in the surface record and submission report.** State the exact in-scope asset/surface and the verbatim rule covering it, the accepted impact class and demonstrated effect, and the exclusions, known issues, invalid patterns and duplicates checked. Record the duplicate-check sources, candidate originals, fix analysis and unique/duplicate/regression decision in the same record. A valid finding with an ambiguous scope or impact record can be closed "Not Applicable" on submission; make both explicit.
 
 Then run the **pre-severity gate**: substitute your claimed severity ("Critical") into each answer. Critical means impact demonstrated end-to-end on controlled accounts, not impact inferred from a primitive. Statistical claims (timing oracles) need interleaved repeated trials, not single samples. If a submitted finding stops reproducing, retract proactively with a dated note — self-retraction protects validity; silent disappearance and triager retraction both cost more. Keep retracted findings in an appendix with the reason; methodological honesty is evidence of rigor.
 

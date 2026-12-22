@@ -1,5 +1,6 @@
 import type { CompletionResult, NativeToolCall } from "../types.js";
 import { fromWireName, parseToolArguments } from "./tool-protocol.js";
+import { asRecord } from "./catalog-facts.js";
 import { parseResponsesUsage } from "./responses-usage.js";
 export { parseResponsesUsage } from "./responses-usage.js";
 import type { TokenUsage } from "./token-usage.js";
@@ -93,22 +94,16 @@ function parseResponsesFunctionCall(
   };
 }
 
-function appendAssistantMessageText(
-  obj: Record<string, unknown>,
-  current: string,
-): string {
-  const content = obj.content;
-  if (!Array.isArray(content)) return current;
-  let text = current;
-  for (const block of content) {
-    if (block && typeof block === "object") {
-      const b = block as Record<string, unknown>;
-      if (b.type === "output_text" && typeof b.text === "string") {
-        text += b.text as string;
-      }
-    }
-  }
-  return text;
+export function responsePartText(part: unknown): string {
+  const block = asRecord(part);
+  if (block?.type === "output_text" && typeof block.text === "string") return block.text;
+  if (block?.type === "refusal" && typeof block.refusal === "string") return block.refusal;
+  return "";
+}
+
+function appendAssistantMessageText(obj: Record<string, unknown>, current: string): string {
+  if (!Array.isArray(obj.content)) return current;
+  return current + obj.content.map(responsePartText).join("");
 }
 
 export function parseResponsesOutput(data: {
@@ -234,14 +229,6 @@ export function collectEofToolCalls(
   return toolCalls;
 }
 
-function completionFinishReason(
-  toolCalls: readonly NativeToolCall[],
-  outputBudgetIncomplete: boolean,
-): "tool_calls" | "length" | "stop" {
-  if (toolCalls.length) return "tool_calls";
-  return outputBudgetIncomplete ? "length" : "stop";
-}
-
 function reasoningResultFields(
   parsed: ParsedResponsesOutput,
 ): Record<string, unknown> {
@@ -259,15 +246,46 @@ function reasoningResultFields(
   return {};
 }
 
-export function isOutputBudgetIncomplete(
-  data: Record<string, unknown>,
-  outputBudgetFromUsage?: boolean,
-): boolean {
-  const details = data.incomplete_details as Record<string, unknown> | undefined;
-  if (data.status === "incomplete" && details?.reason === "max_output_tokens") return true;
-  if (!outputBudgetFromUsage || typeof data.max_output_tokens !== "number" || data.max_output_tokens <= 0) return false;
+function reachedOutputCap(data: Record<string, unknown>, reason: unknown): boolean {
+  if (reason === "content_filter") return false;
+  if (typeof data.max_output_tokens !== "number" || data.max_output_tokens <= 0) return false;
   const usage = parseResponsesUsage(data.usage);
   return usage !== undefined && usage.completionTokens >= data.max_output_tokens;
+}
+
+export function responseInterruption(
+  data: Record<string, unknown>,
+  config: ResponsesDialectConfig,
+  incompleteEvent = false,
+): "length" | "incomplete" | undefined {
+  const reason = asRecord(data.incomplete_details)?.reason;
+  if ((incompleteEvent || data.status === "incomplete") && reason === "max_output_tokens") return "length";
+  if (config.outputBudgetFromUsage && reachedOutputCap(data, reason)) return "length";
+  if (incompleteEvent) return "incomplete";
+  if (config.providerId === "subq" && hasUnfinishedOutput(data.output, data.status)) return "incomplete";
+  return undefined;
+}
+
+function validFunctionCall(item: Record<string, unknown>): boolean {
+  if (typeof item.call_id !== "string" || !item.call_id.trim()) return false;
+  if (typeof item.name !== "string" || !item.name.trim()) return false;
+  try {
+    const args = typeof item.arguments === "string" ? JSON.parse(item.arguments) : item.arguments;
+    return asRecord(args) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+export function hasUnfinishedOutput(output: unknown, status?: unknown): boolean {
+  if (status !== undefined && status !== "completed") return true;
+  if (!Array.isArray(output)) return false;
+  return output.some((item: unknown) => {
+    const entry = asRecord(item);
+    if (entry?.type !== "function_call" && entry?.type !== "message") return false;
+    if (entry.status !== undefined && entry.status !== "completed") return true;
+    return entry.type === "function_call" && !validFunctionCall(entry);
+  });
 }
 
 export interface CompletionAssembly {
@@ -277,32 +295,26 @@ export interface CompletionAssembly {
   parsed: ParsedResponsesOutput;
   usage: TokenUsage | undefined;
   reasoningArtifacts: ReturnType<typeof responsesReasoningArtifacts>;
-  outputBudgetIncomplete: boolean;
+  interruption: "length" | "incomplete" | undefined;
 }
 
-export function assembleCompletionResult(
-  input: CompletionAssembly,
-): CompletionResult {
-  const {
-    config,
-    model,
-    responseId,
-    parsed,
-    usage,
-    reasoningArtifacts,
-    outputBudgetIncomplete,
-  } = input;
+function completionOutcome({ config, parsed, interruption }: CompletionAssembly) {
+  if (interruption && config.providerId === "subq") return { finishReason: interruption };
+  if (parsed.toolCalls.length) return { toolCalls: parsed.toolCalls, finishReason: "tool_calls" };
+  return { finishReason: interruption ?? "stop" };
+}
+
+export function assembleCompletionResult(input: CompletionAssembly): CompletionResult {
+  const { config, model, responseId, parsed, usage, reasoningArtifacts } = input;
   const api = config.providerId === "meta" ? "meta-responses" : "responses";
   const responsesReplay = captureResponsesReplay(config, model, parsed.outputItems);
-  const toolCalls = config.outputBudgetFromUsage && outputBudgetIncomplete ? [] : parsed.toolCalls;
   return {
     text: parsed.text,
     provider: config.providerId,
     model,
     api,
     ...(config.finishOnTerminalEvent && typeof responseId === "string" ? { responseId } : {}),
-    ...(toolCalls.length ? { toolCalls } : {}),
-    finishReason: completionFinishReason(toolCalls, outputBudgetIncomplete),
+    ...completionOutcome(input),
     ...(usage ? { usage } : {}),
     ...reasoningResultFields(parsed),
     ...(reasoningArtifacts ? { reasoningArtifacts } : {}),

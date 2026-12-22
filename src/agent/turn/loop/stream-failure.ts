@@ -19,7 +19,7 @@ import {
 import { freeTierGuardNotices } from "../../reliability-policy.js";
 import { collapseRepeatedText, textBeforeToolCall } from "../../tool-call-parser.js";
 import { stripThinking } from "../../../ui/thinking.js";
-import { trimExactContinuationOverlap } from "../continuation-overlap.js";
+import { interruptedWhitespace, resumedText } from "../continuation-overlap.js";
 
 function recoveryLimitsFor(
   provider: ProviderId,
@@ -141,10 +141,8 @@ const readPartialStream = (
         stripThinking(collapseRepeatedText(input.accumulatedText)).visible,
       )
     : "";
-  const normalizedVisible = trimExactContinuationOverlap(
-    state.interruptedVisible,
-    rawVisible,
-  );
+  const remaining = resumedText(state.interruptedVisible, rawVisible, input.accumulatedText);
+  const normalizedVisible = remaining + interruptedWhitespace(remaining, input.accumulatedText);
   return {
     present,
     visible: normalizedVisible.trim(),

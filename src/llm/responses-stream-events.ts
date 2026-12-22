@@ -3,11 +3,14 @@ import { ProviderError } from "./http.js";
 import { ChatShapedResponsesPayload } from "./responses-shape.js";
 import { fromWireName } from "./tool-protocol.js";
 import { captureResponsesReplay } from "./responses-replay.js";
-import { responsesError } from "./responses-error.js";
+import { assertResponsesSuccess, responsesError } from "./responses-error.js";
+import { asRecord } from "./catalog-facts.js";
+import { dispatchVisibleText } from "./responses/visible-text.js";
 import type { ResponsesDialectConfig } from "./responses-config.js";
 import {
   collectDoneToolCalls,
-  isOutputBudgetIncomplete,
+  hasUnfinishedOutput,
+  responseInterruption,
 } from "./responses-parse.js";
 import type { ToolCallAccumulator } from "./responses-parse.js";
 import { responsesPrivateReasoningNote } from "./responses-http.js";
@@ -149,47 +152,26 @@ function handleFunctionArgsDone(
   ctx.watchdog.resetIdleTimer();
 }
 
-function handleResponseCompleted(
-  ctx: StreamEventContext,
-  parsed: Record<string, unknown>,
-): void {
-  ctx.state.sawTerminalProof = "response-completed";
-  const resp = (parsed.response ?? parsed) as Record<string, unknown>;
-  if (typeof resp.id === "string") ctx.state.responseId = resp.id;
-  absorbStreamUsage(ctx.state, resp.usage);
-  if (ctx.config.outputBudgetFromUsage && isOutputBudgetIncomplete(resp, true)) {
-    ctx.state.finishReason = "length";
-  } else if (typeof resp.status === "string") {
-    ctx.state.finishReason = resp.status;
-  }
-  absorbResponseOutput(
-    ctx.state,
-    resp,
-    ctx.emitVisible,
-    ctx.emitReasoningDelta,
-    ctx.config.reasoningContent,
-  );
+function terminalResponse(ctx: StreamEventContext, parsed: Record<string, unknown>): Record<string, unknown> {
+  const response = asRecord(parsed.response) ?? parsed;
+  if (ctx.config.providerId !== "subq") return response;
+  assertResponsesSuccess(ctx.config.displayName, response);
+  if (Array.isArray(response.output) && response.output.length) return response;
+  const finalized = [...ctx.state.outputItems.values()];
+  const output = finalized.filter((item) => item.type === "function_call");
+  const unfinished = output.length < ctx.state.toolCallState.size || hasUnfinishedOutput(finalized);
+  return { ...response, output, ...(unfinished ? { status: "incomplete" } : {}) };
 }
 
-function handleResponseIncomplete(
-  ctx: StreamEventContext,
-  parsed: Record<string, unknown>,
-): void {
-  const resp = (parsed.response ?? parsed) as Record<string, unknown>;
-  const details = resp.incomplete_details as
-    Record<string, unknown> | undefined;
-  const reason = typeof details?.reason === "string" ? details.reason : "";
-  absorbStreamUsage(ctx.state, resp.usage);
-  absorbResponseOutput(
-    ctx.state,
-    resp,
-    ctx.emitVisible,
-    ctx.emitReasoningDelta,
-    ctx.config.reasoningContent,
-  );
-  ctx.state.finishReason =
-    reason === "max_output_tokens" ? "length" : "incomplete";
-  ctx.state.sawTerminalProof = "response-incomplete";
+function handleTerminalResponse(ctx: StreamEventContext, parsed: Record<string, unknown>, incomplete: boolean): void {
+  const { state, config } = ctx;
+  const resp = terminalResponse(ctx, parsed);
+  state.sawTerminalProof = incomplete ? "response-incomplete" : "response-completed";
+  if (typeof resp.id === "string") state.responseId = resp.id;
+  absorbStreamUsage(state, resp.usage);
+  const status = typeof resp.status === "string" ? resp.status : state.finishReason;
+  state.finishReason = responseInterruption(resp, config, incomplete) ?? status;
+  absorbResponseOutput(ctx, resp);
 }
 
 function dispatchLifecycleEvent(
@@ -227,22 +209,6 @@ function dispatchItemEvent(
   return false;
 }
 
-function dispatchContentDeltaEvent(
-  ctx: StreamEventContext,
-  type: string | undefined,
-  parsed: Record<string, unknown>,
-): boolean {
-  if (type === "response.output_text.delta") {
-    const delta = typeof parsed.delta === "string" ? parsed.delta : "";
-    if (delta) {
-      ctx.watchdog.resetIdleTimer();
-      ctx.emitVisible(delta);
-    }
-    return true;
-  }
-  return dispatchReasoningEvent(ctx, type, parsed);
-}
-
 function dispatchToolEvent(
   ctx: StreamEventContext,
   type: string | undefined,
@@ -265,19 +231,13 @@ function dispatchTerminalEvent(
   parsed: Record<string, unknown>,
   payload: string,
 ): boolean {
-  if (type === "response.completed") {
-    handleResponseCompleted(ctx, parsed);
+  if (type === "response.completed" || type === "response.incomplete") {
+    handleTerminalResponse(ctx, parsed, type === "response.incomplete");
     return true;
   }
-  if (type === "response.failed" || type === "response.incomplete") {
-    if (type === "response.incomplete") {
-      handleResponseIncomplete(ctx, parsed);
-      return true;
-    }
-    const resp = (parsed.response ?? parsed) as Record<string, unknown>;
-    throw responsesError(ctx.config.displayName, resp.error ?? { message: type }, payload, parsed.headers ?? resp.headers);
-  }
-  return false;
+  if (type !== "response.failed") return false;
+  const resp = asRecord(parsed.response) ?? parsed;
+  throw responsesError(ctx.config.displayName, resp.error ?? { message: type }, payload, parsed.headers ?? resp.headers);
 }
 
 export function dispatchStreamEvent(
@@ -289,10 +249,10 @@ export function dispatchStreamEvent(
     throw responsesError(ctx.config.displayName, parsed.error ?? parsed, payload, parsed.headers);
   }
   const type = parsed.type as string | undefined;
+  if (dispatchVisibleText(ctx, parsed)) return;
   if (dispatchLifecycleEvent(ctx, type, parsed)) return;
   if (dispatchReasoningEvent(ctx, type, parsed)) return;
   if (dispatchItemEvent(ctx, type, parsed)) return;
-  if (dispatchContentDeltaEvent(ctx, type, parsed)) return;
   if (dispatchToolEvent(ctx, type, parsed)) return;
   if (dispatchTerminalEvent(ctx, type, parsed, payload)) return;
   absorbTrailingUsage(ctx, parsed);
@@ -389,6 +349,7 @@ export function finalizeStreamResult(
 function streamFinishReason({ config, state }: StreamEventContext, hasToolCalls: boolean): string | undefined {
   if (hasToolCalls) return state.finishReason ?? "tool_calls";
   if (state.visible.trim()) return state.finishReason;
+  if (config.providerId === "subq" && state.finishReason === "incomplete") return "incomplete";
   if (state.reasoningSeen.trim() || state.finishReason === "length") return state.finishReason ?? "stop";
   throw new ProviderError(`${config.displayName} completed without a visible answer.`);
 }
@@ -426,8 +387,9 @@ function decodeResponsesEvent(payload: string, eventType: string | undefined): R
 
 function finishResponsesEventStream(ctx: StreamEventContext): CompletionResult {
   maybeAppendPrivateReasoning(ctx);
-  const capped = ctx.config.outputBudgetFromUsage && ctx.state.finishReason === "length";
-  return finalizeStreamResult(ctx, capped ? [] : collectDoneToolCalls(ctx.state.toolCallState));
+  const interrupted = ctx.state.finishReason === "length" || ctx.state.finishReason === "incomplete";
+  const discardCalls = ctx.config.providerId === "subq" && interrupted;
+  return finalizeStreamResult(ctx, discardCalls ? [] : collectDoneToolCalls(ctx.state.toolCallState));
 }
 
 export function processStreamPayload(

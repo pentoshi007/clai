@@ -1,4 +1,5 @@
 import type { CompletionRequest } from "../types.js";
+import { asRecord } from "./catalog-facts.js";
 import { toWireName } from "./tool-protocol.js";
 import { wireToolArguments } from "./tool-wire/argument-repair.js";
 import { normalizeTokenUsage, withReasoningObservation } from "./token-usage.js";
@@ -12,6 +13,7 @@ import {
   responsesReasoningArtifacts,
 } from "./responses-parse.js";
 import type {
+  ParsedResponsesOutput,
   ResponsesReasoningItemPosition,
   ToolCallAccumulator,
 } from "./responses-parse.js";
@@ -20,6 +22,7 @@ import type { StreamIdleWatchdog } from "./responses-stream-watchdog.js";
 export interface StreamAccumulator {
   full: string;
   visible: string;
+  readonly visibleParts: Map<string, string>;
   reasoningSeen: string;
   finishReason: string | undefined;
   sawTerminalProof: StreamTerminalProof | undefined;
@@ -40,6 +43,7 @@ export function newStreamAccumulator(): StreamAccumulator {
   return {
     full: "",
     visible: "",
+    visibleParts: new Map(),
     reasoningSeen: "",
     finishReason: undefined,
     sawTerminalProof: undefined,
@@ -109,46 +113,59 @@ function reasoningItemPositionsFor(
   });
 }
 
-export function absorbResponseOutput(
-  state: StreamAccumulator,
-  resp: Record<string, unknown>,
-  emitVisible: (text: string) => void,
-  emitReasoningDelta: (text: string, deferred?: DeferredReasoning) => void,
-  reasoningContent = false,
-): void {
-  if (!Array.isArray(resp.output)) return;
-  for (const [index, item] of resp.output.entries()) {
-    if (item && typeof item === "object" && !Array.isArray(item)) state.outputItems.set(index, item);
+function absorbFinalText(ctx: StreamEventContext, text: string): void {
+  if (!text) return;
+  const { state } = ctx;
+  if (ctx.config.providerId !== "subq") {
+    if (!state.visible.trim()) ctx.emitVisible(text);
+    return;
   }
-  const out = parseResponsesOutput(
-    resp as { output?: unknown; usage?: unknown },
-    reasoningContent,
-  );
+  if (text.startsWith(state.visible)) {
+    const suffix = text.slice(state.visible.length);
+    if (suffix) ctx.emitVisible(suffix);
+    return;
+  }
+  state.full = text;
+}
+
+function absorbFinalCalls(ctx: StreamEventContext, calls: ParsedResponsesOutput["toolCalls"]): void {
+  const { toolCallState } = ctx.state;
+  if (ctx.config.providerId === "subq") toolCallState.clear();
+  const existing = new Set([...toolCallState.values()].map((call) => call.callId));
+  for (const call of calls) {
+    if (existing.has(call.id)) continue;
+    toolCallState.set(call.id, {
+      id: call.id,
+      callId: call.id,
+      name: toWireName(call.name),
+      arguments: wireToolArguments(call.rawArguments, call.args),
+    });
+    existing.add(call.id);
+  }
+}
+
+function absorbFinalReasoning(ctx: StreamEventContext, out: ParsedResponsesOutput): void {
+  const { state } = ctx;
   for (const [index, item] of out.reasoningItems.entries()) {
     const position = out.reasoningItemPositions[index];
     noteReasoningItem(state, item, position?.sequence, position?.toolCallIndex);
   }
-  if (out.reasoningSummary && !state.reasoningSeen.includes(out.reasoningSummary)) {
-    const remaining = out.reasoningSummary.startsWith(state.reasoningSeen)
-      ? out.reasoningSummary.slice(state.reasoningSeen.length)
-      : out.reasoningSummary;
-    const deferred: DeferredReasoning | undefined = state.reasoningSeen.trim() ? undefined : { kind: "summary" };
-    if (remaining) emitReasoningDelta(remaining, deferred);
+  const summary = out.reasoningSummary;
+  if (!summary || state.reasoningSeen.includes(summary)) return;
+  const remaining = summary.startsWith(state.reasoningSeen) ? summary.slice(state.reasoningSeen.length) : summary;
+  ctx.emitReasoningDelta(remaining, state.reasoningSeen.trim() ? undefined : { kind: "summary" });
+}
+
+export function absorbResponseOutput(ctx: StreamEventContext, resp: Record<string, unknown>): void {
+  const output = Array.isArray(resp.output) ? resp.output : [];
+  for (const [index, value] of output.entries()) {
+    const item = asRecord(value);
+    if (item) ctx.state.outputItems.set(index, item);
   }
-  if (out.text && !state.visible.trim()) emitVisible(out.text);
-  for (const tc of out.toolCalls) {
-    const exists = [...state.toolCallState.values()].some(
-      (s) => s.callId === tc.id,
-    );
-    if (!exists) {
-      state.toolCallState.set(tc.id, {
-        id: tc.id,
-        callId: tc.id,
-        name: toWireName(tc.name),
-        arguments: wireToolArguments(tc.rawArguments, tc.args),
-      });
-    }
-  }
+  const out = parseResponsesOutput({ output }, ctx.config.reasoningContent);
+  absorbFinalReasoning(ctx, out);
+  absorbFinalText(ctx, out.text);
+  absorbFinalCalls(ctx, out.toolCalls);
 }
 
 export function streamReasoningReplay(

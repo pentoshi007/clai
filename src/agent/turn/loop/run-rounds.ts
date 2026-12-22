@@ -396,8 +396,10 @@ export const runTurnRounds = async (
             stepMaxTokens: deps.loop.stepMaxTokens,
             notify: deps.writeNotice,
             recoveryUserMessage: deps.recoveryUserMessage,
-            pushAssistantHistory: (historyText) =>
-              deps.pushAssistantHistory(historyText, retryReasoning),
+            pushAssistantHistory: (historyText) => {
+              deps.outputState.visibleCommitted = budgetState.visibleCommitted;
+              deps.pushAssistantHistory(historyText, retryReasoning);
+            },
             commitAssistantRetry,
           },
           budgetState,
