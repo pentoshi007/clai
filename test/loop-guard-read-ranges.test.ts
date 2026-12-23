@@ -51,17 +51,22 @@ describe("loop guard fs.read range handling", () => {
 
   it("dedupes tool output by content, never by file path", () => {
     const policy = { ...getReliabilityPolicy(), toolResultDedup: true };
-    const seenHashes = new Map<string, { toolName: string; count: number }>();
+    const seenHashes = new Map<string, boolean>();
+    const messages = [];
+    const header = "Tool fs.read result (exit=0, ok=true):\n";
     const bodyA = `A${"x".repeat(500)}`;
     const bodyB = `B${"y".repeat(500)}`;
+    const args = { path: "a" };
 
-    const firstA = dedupeToolContextOutput({ content: bodyA, toolName: "fs.read", seenHashes, policy });
-    expect(firstA.deduped).toBe(false);
-    const otherRange = dedupeToolContextOutput({ content: bodyB, toolName: "fs.read", seenHashes, policy });
-    expect(otherRange.deduped).toBe(false);
+    const firstA = dedupeToolContextOutput({ content: bodyA, header, toolName: "fs.read", args, messages, seenHashes, policy });
+    expect(firstA.evidence?.reference).toBeUndefined();
+    messages.push({ role: "tool" as const, content: header + firstA.content, toolResultEvidence: firstA.evidence });
+    const otherRange = dedupeToolContextOutput({ content: bodyB, header, toolName: "fs.read", args, messages, seenHashes, policy });
+    expect(otherRange.evidence?.reference).toBeUndefined();
+    messages.push({ role: "tool" as const, content: header + otherRange.content, toolResultEvidence: otherRange.evidence });
 
-    const repeatA = dedupeToolContextOutput({ content: bodyA, toolName: "fs.read", seenHashes, policy });
-    expect(repeatA.deduped).toBe(true);
+    const repeatA = dedupeToolContextOutput({ content: bodyA, header, toolName: "fs.read", args, messages, seenHashes, policy });
+    expect(repeatA.evidence?.reference).toBe(true);
     expect(repeatA.content).toContain("duplicate tool output");
   });
 });

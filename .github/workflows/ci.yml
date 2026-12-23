@@ -7,23 +7,58 @@ on:
       - main
       - "ui/**"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
+  checks:
+    name: Typecheck, build and smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Set CI directories
+        run: |
+          echo "CLAI_CONFIG_DIR=${RUNNER_TEMP}/clai/config" >> "$GITHUB_ENV"
+          echo "CLAI_DATA_DIR=${RUNNER_TEMP}/clai/data" >> "$GITHUB_ENV"
+          echo "CLAI_ARTIFACT_DIR=${RUNNER_TEMP}/clai/artifacts" >> "$GITHUB_ENV"
+          echo "CLAI_LOG_DIR=${RUNNER_TEMP}/clai/logs" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run embed-prompts:check
+      - run: npm run embed-skills:check
+      - run: npm run typecheck
+      - run: npm run test:host -- test/environment --reporter=dot
+      - run: npm run build
+      - name: Smoke-test the built entrypoint
+        run: |
+          node dist/index.js --version
+          node scripts/mcp-builtins-smoke.mjs
+          node dist/index.js --help > /dev/null
+      - name: Classic pty smoke
+        run: npm run test:classic:pty -- --timeout 20
+      - run: npm run release:verify
+
   node:
-    name: Node ${{ matrix.node }} semantic suite
+    name: Node ${{ matrix.node }} semantic suite (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         node: [22, 24]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      # `runner` context isn't available in job-level `env:` (GitHub Actions
-      # only resolves it inside steps), so derive these from $RUNNER_TEMP here.
       - name: Set CI directories
         run: |
           echo "CLAI_CONFIG_DIR=${RUNNER_TEMP}/clai/config" >> "$GITHUB_ENV"
@@ -46,35 +81,15 @@ jobs:
           npm install --prefix "${RUNNER_TEMP}/clai-updater-managers" pnpm@11.22.0 yarn@1.22.22 --no-audit --no-fund
           echo "${RUNNER_TEMP}/clai-updater-managers/node_modules/.bin" >> "$GITHUB_PATH"
       - run: npm ci
-      - run: npm run embed-prompts:check
-      - run: npm run embed-skills:check
-      - run: npm run typecheck
-      # Canonical locale/timezone are applied before Node starts by
-      # scripts/run-tests.mjs.
-      - name: Deterministic semantic suite
-        run: npm run test:deterministic -- --reporter=default --reporter=json --outputFile.json="${RUNNER_TEMP}/clai/test-results.json"
+      - name: Deterministic semantic suite (shard ${{ matrix.shard }}/4)
+        run: npm run test:deterministic -- --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile.json="${RUNNER_TEMP}/clai/test-results.json"
         env:
           CLAI_TEST_REQUIRE_MANAGERS: "1"
-      # Guard against accidental locale/timezone coupling: the environment
-      # characterization suite must also pass on the raw host env.
-      - run: npm run test:host -- test/environment --reporter=dot
-      - run: npm run build
-      - name: Smoke-test the built entrypoint
-        run: |
-          node dist/index.js --version
-          node scripts/mcp-builtins-smoke.mjs
-          node dist/index.js --help > /dev/null
-      # Classic pty smoke runs here (node 22 leg only) so ubuntu coverage needs
-      # no dedicated job; classic-posix below provides the macOS leg.
-      - name: Classic pty smoke
-        if: matrix.node == 22
-        run: npm run test:classic:pty -- --timeout 20
-      - run: npm run release:verify
       - name: Upload redacted local diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: node-failure-artifacts-${{ matrix.node }}
+          name: node-failure-artifacts-${{ matrix.node }}-shard-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/clai/test-results.json
             ${{ runner.temp }}/clai/logs
@@ -121,11 +136,6 @@ jobs:
           retention-days: 7
 
   process-platforms:
-    # ubuntu is intentionally omitted: the `node` job already runs the full
-    # suite (incl. privilege-boundary + jobs-durable) on ubuntu. This matrix
-    # exists only for cross-OS coverage that ubuntu cannot provide. The macOS
-    # leg also carries the classic POSIX suite so CI needs only one macOS
-    # runner allocation.
     name: Process and privilege (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -147,64 +157,117 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npx vitest run test/privilege-boundary.test.ts --reporter=dot
-      - name: Process-tree termination contract
-        run: npx vitest run test/process-tree.test.ts --reporter=dot
-      - name: Session scratch retention and storage failure contracts
-        run: npx vitest run test/session-workspace-cleanup.test.ts test/os/runtime-error.test.ts test/dev-launcher-failure.test.ts --reporter=dot
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.14
-      - name: Updater provenance, execution and native PowerShell contracts
-        run: npx vitest run test/install-download.test.ts test/update-install.test.ts test/update-detection-regressions.test.ts test/update-provenance.test.ts test/update-execution.test.ts test/update-metadata.test.ts test/update-permissions.test.ts test/update-windows-stage.test.ts test/update-windows-worker.test.ts --reporter=dot
-      - name: Settings, output saving, and attachment colors
+      - run: npm ci
+      - name: Cross-OS host-env contracts
+        shell: bash
         run: |
-          node scripts/run-tests.mjs test/tool-output-saving.test.ts test/classic/app/settings.test.ts test/classic/composer/chip-colors.test.ts test/classic/panels/picker.test.ts test/tui-v2/settings.test.ts --reporter=dot
+          set -euo pipefail
+          files=(
+            test/privilege-boundary.test.ts
+            test/process-tree.test.ts
+            test/session-workspace-cleanup.test.ts
+            test/os/runtime-error.test.ts
+            test/dev-launcher-failure.test.ts
+            test/install-download.test.ts
+            test/update-install.test.ts
+            test/update-detection-regressions.test.ts
+            test/update-provenance.test.ts
+            test/update-execution.test.ts
+            test/update-metadata.test.ts
+            test/update-permissions.test.ts
+            test/update-windows-stage.test.ts
+            test/update-windows-worker.test.ts
+            test/store/session-prompts.test.ts
+            test/app/session-prompts.test.ts
+            test/ui-core/composer/saved-prompt-history.test.ts
+            test/session-runtime/terminal-options.test.ts
+            test/session-runtime/view-manager.test.ts
+            test/ui-core/capabilities.test.ts
+            test/ui-core/minimise-command.test.ts
+            test/os/windows-console.test.ts
+            test/session-runtime/startup.test.ts
+            test/session-runtime/startup-identity.test.ts
+            test/session-runtime/startup.integration.test.ts
+            test/session-runtime/metadata-write.test.ts
+            test/session-runtime/store.test.ts
+            test/session-runtime/cli-pipe.integration.test.ts
+            test/session-runtime/launch.test.ts
+            test/os/process-identity.test.ts
+            test/interactive-session/pipe-process.test.ts
+            test/rtk-install.test.ts
+            test/rtk-maintenance-windows.test.ts
+            test/rtk-windows-binary-fallback.test.ts
+            test/rtk-windows-portable.test.ts
+            test/rtk-archive.test.ts
+            test/rtk-binary-selection.test.ts
+            test/rtk-command.test.ts
+            test/mcp
+          )
+          if [[ "$RUNNER_OS" != "Windows" ]]; then
+            files+=(test/jobs-durable.test.ts test/jobs-resource-hygiene.test.ts)
+          else
+            files+=(test/classic/app/prompts.test.ts)
+          fi
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            files+=(test/classic test/ui-core test/noninteractive)
+          fi
+          npx vitest run "${files[@]}" --reporter=dot
+      - name: Cross-OS canonical-env contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(
+            test/tool-output-saving.test.ts
+            test/tui-v2/settings.test.ts
+            test/tui-v2/context-limit-chip.test.ts
+            test/ui-core/rendering/reasoning-markdown.test.ts
+            test/tui-v2/thinking-markdown.test.ts
+            test/ui-core/effort-picker.test.ts
+            test/store/history-session-thinking.test.ts
+            test/ui-core/session-model-picker.test.ts
+            test/app/session-context-limit-trigger.test.ts
+            test/llm/zen-context-limits.test.ts
+            test/llm/free-model-limits.test.ts
+            test/llm/zen-profile.test.ts
+            test/llm/zen-tools.test.ts
+            test/llm/free-savant-responses.test.ts
+            test/ui-core/question-flow.test.ts
+            test/tui-v2/question-modal.test.ts
+            test/agent/user-ask.test.ts
+            test/credentials.test.ts
+            test/tui-v2/follow-up-mode.test.ts
+            test/conformance/composer-steering.test.ts
+            test/agent/steer-request-boundary.test.ts
+            test/tui-v2/compacted-card-native.test.ts
+            test/rea
+            test/agent/stable-catalog-cache-continuity.test.ts
+          )
+          if [[ "$RUNNER_OS" != "macOS" ]]; then
+            files+=(
+              test/classic/app/settings.test.ts
+              test/classic/composer/chip-colors.test.ts
+              test/classic/panels/picker.test.ts
+              test/classic/chrome/status-density.test.ts
+              test/classic/app/context-limit-chip.test.ts
+              test/classic/app/context-limit-shortcut.test.ts
+              test/classic/app/pager-context-limit.test.ts
+              test/classic/blocks/thinking-lines.test.ts
+              test/classic/panels/question.test.ts
+              test/classic/app/follow-up-mode.test.ts
+              test/classic/blocks/subagent-call-cards.test.ts
+              test/classic/blocks/compacted-cards.test.ts
+            )
+          fi
+          node scripts/run-tests.mjs "${files[@]}" --reporter=dot
           node scripts/run-tests.mjs test/tui-v2/presentation-native.test.ts --testNamePattern="composer-chip-colors|tool-output-preview|status-navigation|footer-layout" --reporter=dot
-      - name: Context controls and thinking layout in both terminal UIs
-        run: >-
-          node scripts/run-tests.mjs test/classic/chrome/status-density.test.ts
-          test/classic/app/context-limit-chip.test.ts test/classic/app/context-limit-shortcut.test.ts
-          test/classic/app/pager-context-limit.test.ts test/tui-v2/context-limit-chip.test.ts
-          test/ui-core/rendering/reasoning-markdown.test.ts test/classic/blocks/thinking-lines.test.ts
-          test/tui-v2/thinking-markdown.test.ts --reporter=dot
-      - name: Session effort, context defaults and Free-1 request contracts
-        run: >-
-          node scripts/run-tests.mjs test/ui-core/effort-picker.test.ts test/store/history-session-thinking.test.ts
-          test/ui-core/session-model-picker.test.ts test/app/session-context-limit-trigger.test.ts
-          test/llm/zen-context-limits.test.ts test/llm/free-model-limits.test.ts
-          test/llm/zen-profile.test.ts test/llm/zen-tools.test.ts test/llm/free-savant-responses.test.ts --reporter=dot
-      - name: Question input and secret handling in both terminal UIs
-        run: node scripts/run-tests.mjs test/ui-core/question-flow.test.ts test/classic/panels/question.test.ts test/tui-v2/question-modal.test.ts test/agent/user-ask.test.ts test/credentials.test.ts --reporter=dot
-      - name: Follow-up delivery and transcript cards in both terminal UIs
-        run: >-
-          node scripts/run-tests.mjs test/classic/app/follow-up-mode.test.ts test/tui-v2/follow-up-mode.test.ts
-          test/conformance/composer-steering.test.ts test/agent/steer-request-boundary.test.ts
-          test/classic/blocks/subagent-call-cards.test.ts test/classic/blocks/compacted-cards.test.ts
-          test/tui-v2/compacted-card-native.test.ts --reporter=dot
-      - name: Prompt history and Classic terminal colors
-        run: npx vitest run test/store/session-prompts.test.ts test/app/session-prompts.test.ts test/classic/app/prompts.test.ts test/ui-core/composer/saved-prompt-history.test.ts test/session-runtime/terminal-options.test.ts test/session-runtime/view-manager.test.ts test/ui-core/capabilities.test.ts --reporter=dot
-      - name: Minimise and Windows console fallback
-        run: npx vitest run test/ui-core/minimise-command.test.ts test/os/windows-console.test.ts --reporter=dot
-      - name: Detached runtime startup, reattachment and process identity
-        run: npx vitest run test/session-runtime/startup.test.ts test/session-runtime/startup-identity.test.ts test/session-runtime/startup.integration.test.ts test/session-runtime/metadata-write.test.ts test/session-runtime/store.test.ts test/session-runtime/cli-pipe.integration.test.ts test/session-runtime/launch.test.ts test/os/process-identity.test.ts test/interactive-session/pipe-process.test.ts --reporter=dot
-      - name: RTK portable installation, updates and archive integrity
-        run: npx vitest run test/rtk-install.test.ts test/rtk-maintenance-windows.test.ts test/rtk-windows-binary-fallback.test.ts test/rtk-windows-portable.test.ts test/rtk-archive.test.ts test/rtk-binary-selection.test.ts test/rtk-command.test.ts --reporter=dot
-      - name: REA installation, lifecycle, composer and cache contracts
-        run: node scripts/run-tests.mjs test/rea test/agent/stable-catalog-cache-continuity.test.ts --reporter=dot
-      - name: MCP transports, authentication, and storage
-        run: npx vitest run test/mcp --reporter=dot
-      - if: runner.os != 'Windows'
-        run: npx vitest run test/jobs-durable.test.ts test/jobs-resource-hygiene.test.ts --reporter=dot
       - name: Built entrypoint smoke
         run: |
           npm run build
           node dist/index.js --version
           node scripts/mcp-builtins-smoke.mjs
-      - name: Classic POSIX UI contracts
-        if: runner.os == 'macOS'
-        run: npx vitest run test/classic test/ui-core test/noninteractive --reporter=dot
       - name: Classic pty smoke
         if: runner.os == 'macOS'
         run: npm run test:classic:pty -- --timeout 20

@@ -88,9 +88,13 @@ async function compactResearchForImplement(
   const messages = session.messages;
   if (messages.length < 4 || estimateMessagesTokens(messages) < PLAN_IMPLEMENT_COMPACT_MIN_TOKENS) return;
 
+  const beforeTranscript = services.transcript.getState();
   try {
     const result = await session.compact(undefined, 2, undefined, { purpose: "plan-implement" });
-    if (!result.summarized) return;
+    if (!result.summarized) {
+      services.transcript.hydrate(beforeTranscript, { rebaseSequence: false });
+      return;
+    }
 
     const freed = Math.max(0, result.beforeTokens - result.afterTokens);
     const pct =
@@ -102,6 +106,7 @@ async function compactResearchForImplement(
       durationMs: 2200,
     });
   } catch {
+    services.transcript.hydrate(beforeTranscript, { rebaseSequence: false });
     notifyWarn(
       services,
       "plan context compaction could not finish",

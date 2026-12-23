@@ -217,14 +217,13 @@ describe("Savant chat continuations", () => {
     vi.stubEnv("SUBQ_API_KEY", auth.apiKey);
     const prefix = "The first part of this response was successfully streamed. ";
     const tail = "This is the ending.";
-    const end = { ...call, name: "turn_end", arguments: '{"reason":"answered"}' };
     const capped = { type: "response.incomplete", response: {
       status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [message(prefix)],
     } };
     const first = cause === "length" ? [delta(prefix), capped] : [delta(prefix)];
     const submit = vi.fn()
       .mockReturnValueOnce(sse(first))
-      .mockReturnValueOnce(sse([delta(tail), terminal(message(tail), end)]));
+      .mockReturnValueOnce(sse([delta(tail), terminal(message(tail))]));
     vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
       if (url.endsWith("/models")) return Response.json({ data: [{ id: request.model }] });
       return submit(JSON.parse(String(init.body)));

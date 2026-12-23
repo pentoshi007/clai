@@ -5,7 +5,6 @@ import { transcriptItems } from "../../src/ui-core/state/transcript-types.js";
 import { installTransport } from "../conformance/fake-transport.js";
 
 const encoder = new TextEncoder();
-const turnEnd = { function: { name: "turn_end", arguments: { reason: "answered" } } };
 let services: AppServices | undefined;
 afterEach(() => { services?.dispose(); services = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -41,7 +40,7 @@ it.each([false, true])("streams real provider throughput into the session footer
     if (aborted) {
       session.abort();
     } else {
-      wire!.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", content: "", tool_calls: [turnEnd] }, done: true, prompt_eval_count: 1_000, eval_count: 120 })}\n`));
+      wire!.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", content: "" }, done: true, prompt_eval_count: 1_000, eval_count: 120 })}\n`));
       wire!.close();
     }
     await pending;
@@ -77,7 +76,7 @@ it("aggregates response speed separately from provider totals that include tool 
     wires[0]!.close();
     await vi.waitFor(() => expect(wires).toHaveLength(2));
     now = 10_000;
-    wires[1]!.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", content: "hi", tool_calls: [turnEnd] }, done: false })}\n`));
+    wires[1]!.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", content: "hi" }, done: false })}\n`));
     wires[1]!.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", content: "" }, done: true, prompt_eval_count: 1_000, eval_count: 500 })}\n`));
     wires[1]!.close();
     await pending;
@@ -85,8 +84,8 @@ it("aggregates response speed separately from provider totals that include tool 
     expect(session.getState().running).toBe(false);
     const summary = transcriptItems(services.transcript.getState()).find((item) => item.kind === "turn-summary");
     expect(summary?.generation).toEqual({ outputTokens: 566, durationMs: 10_000 });
-    expect(session.getState().generation).toEqual({ phase: "response", outputTokens: 3, durationMs: 10_000, estimated: true });
-    expect(footerMetrics(session.getState().contextUsage!, session.getState().generation, 80).rate).toBe("~0.3 tps");
+    expect(session.getState().generation).toEqual({ phase: "response", outputTokens: 502, durationMs: 10_000, estimated: true });
+    expect(footerMetrics(session.getState().contextUsage!, session.getState().generation, 80).rate).toBe("~50.2 tps");
   } finally {
     services.dispose();
     await pending.catch(() => undefined);
