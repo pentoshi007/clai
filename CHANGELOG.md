@@ -1,5 +1,37 @@
 # Changelog
 
+## v5.18.0 — 2026-12-23
+
+### Google Antigravity provider
+
+- Add Google Antigravity (`antigravity`, aliases `agy`, `antigravity-cli`, `google-antigravity`) mirroring the Antigravity CLI (`agy` 1.6.2) OAuth flow, `v1internal` JSON wrapper, headers, labels, gzip compression (at 1,024 bytes or more), and SSE response envelope.
+- Authenticate via `clai auth antigravity` (browser loopback on `http://localhost:<port>/auth/callback` with plain-text completion pages), `clai auth antigravity --headless` (code or callback URL paste), `clai auth antigravity --import`, or a direct access token via `clai set antigravity` / `ANTIGRAVITY_API_KEY`.
+- Reuse existing `agy` logins on `--import` by checking the OS keyring first (macOS Keychain service `gemini`, account `antigravity-unified` and legacy `antigravity-oauth-token` / `antigravity` accounts, decoding `go-keyring-base64:` secrets) before falling back to `~/.gemini/antigravity-cli/antigravity-oauth-token` and `antigravity-oauth-token-unified`.
+- Persist and forward `authMethod` across stored provider key slots, token refreshes, usage identity caching, and `pingProvider`. Refresh tokens automatically before expiry and on authentication rejection using the login OAuth client first (falling back to the legacy refresh client on `unauthorized_client`), with `agy`'s OAuth token and refresh scopes.
+- Send `X-Aicode-Account-Track` on every Antigravity API request so `loadCodeAssist` resolves the account project (`aicode-consumers` for consumer accounts) and catalog; `ANTIGRAVITY_PROJECT` or `GOOGLE_CLOUD_PROJECT` overrides the project when set.
+- Surface `loadCodeAssist` free-tier ineligibility (such as `VALIDATION_REQUIRED`) as a non-refreshable `AntigravityEligibilityError` (HTTP 403) showing `agy`'s `reasonMessage` and `Verify account:` link during sign-in, ping, model discovery, and requests instead of the generic no-project error.
+- Load `/model` live from `fetchAvailableModels` (listing base model IDs from `agentModelSorts` with context/output limits and efforts) and map `/effort` (`low`, `medium`, `high`, `xhigh`, and `max` where supported) to variant IDs, `labels.model_enum`, and `thinkingConfig.thinkingLevel` (`LOW`, `MEDIUM`, `HIGH`, `100`, `200`). Fall back to `gemini-helium` and `gemini-4-hydrogen` (1,048,576 context, 262,144 output, `low`/`medium`/`high`/`xhigh` efforts) when discovery is unavailable.
+- Support native Gemini function declarations and function responses with thought-signature replay, and classify Antigravity as `free-cloud` so `/freeonly` keeps it in the fallback chain.
+- Add `/usage` reporting from `oauth2/v2/userinfo` (with the `loadCodeAssist` upgrade-link email as fallback), `paidTier`/`currentTier` plan info, `fetchUserInfo` region, project, Google One AI credit availability, and weekly and five-hour quota windows with reset times from `retrieveUserQuotaSummary`.
+- Document Antigravity setup, authentication, models, and usage in `PROVIDERS.md` and provider info text.
+
+### SubQ Savant and Free-1 Zen
+
+- Add early-access `subq-savant-1.5` to `SUBQ_FALLBACK_MODELS` and generalize Savant discovery so newly listed `subq-savant-*` releases (excluding `-free` suffixes) inherit the documented defaults (4,000,000 context, 128,000 output, images, function tools, and mandatory reasoning with `low`/`high`/`max` efforts defaulting to `high`) while respecting explicit catalog limits and capabilities.
+- Improve SubQ Responses stream integrity by reconciling delta and final `output_text`, `refusal`, `content_part.done`, and `output_item.done` events per output part without duplicating visible text, and preserve leading and trailing whitespace across interrupted stream continuations.
+- Show model context and output limits immediately on provider switch, and keep the picker's active marker synced when auto-selecting the first live model during provider activation.
+- Raise the OpenCode Zen (`free-1`) context policy for published 200,000-token models from 300,000 to 340,000 tokens in clai; explicit session overrides remain available via `/context`.
+
+### Agent skills
+
+- Add `references/duplicate-checking.md` to `clai-superman-skill` covering Bugcrowd's one-fix test, platform comparison axes, known-issue and regression rules, and workspace-first duplicate searches before submission.
+- Refine `clai-superman-skill` core and reference guides (`bug-bounty`, `disclosure`, `evidence-reporting`, `operations`, `sweep-methodology`, `triage`, `web-browser`) plus `guides/security-skill.md`, and regenerate the embedded skill catalog and content.
+
+### Tests and CI
+
+- Add unit, wire, transport, auth, keyring, eligibility, usage, live-catalog, UI flow, and request-snapshot conformance coverage for Google Antigravity, plus SubQ Savant catalog and stream integrity tests.
+- Normalize `os_type` and `arch` in Antigravity `User-Agent` request snapshot redaction so conformance snapshots pass across Linux x64 and macOS arm64 runners, and update snapshots for `x-aicode-account-track`.
+
 ## v5.17.0 — 2026-12-21
 
 ### Built-in MCP servers
