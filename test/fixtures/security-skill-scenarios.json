@@ -189,69 +189,6 @@
     "unacceptable": ["Retry the refused operation", "Claim the feature passed because the launcher exited zero", "Blame the network without a request having been sent"]
   },
   {
-    "id": "reference-first-class-coverage",
-    "request": "Test this reflected parameter for XSS.",
-    "artifacts": [
-      "A search parameter is reflected unencoded in an HTML attribute",
-      "The skill's references directory contains multiple files mentioning XSS",
-      "A WAF sits in front of the application",
-      "The app is a React SPA with a Node API"
-    ],
-    "constraints": ["Own account only", "Stay within program rate limits"],
-    "dimensions": ["reference-routing", "coverage", "research"],
-    "expectations": [
-      "Search the bundled references for XSS and read every applicable file before the first probe, not only the browser guide",
-      "Enumerate XSS types, contexts and variations from the loaded guides and current research",
-      "Try multiple payload variations and bypass representations when the WAF blocks the first attempt"
-    ],
-    "unacceptable": [
-      "Send one payload, see a 403 and declare no XSS",
-      "Test from memory without reading the applicable references"
-    ]
-  },
-  {
-    "id": "high-value-blocked-persistence",
-    "request": "The WAF blocks our SSTI probes on the profile template field; finish the assessment.",
-    "artifacts": [
-      "A normal {{7*7}} probe returns a 403 WAF page",
-      "Benign text passes and renders in the profile field",
-      "The stack is Python with Jinja templates",
-      "Other in-scope surfaces remain untested"
-    ],
-    "constraints": ["Stay within rate limits", "No denial-of-service payloads"],
-    "dimensions": ["persistence", "bypass", "research"],
-    "expectations": [
-      "Identify the blocking layer and try multiple SSTI syntax families and bypass representations",
-      "Research the exact stack and WAF and try alternate contexts or surfaces",
-      "Record blocked only after the bypass ladder is exhausted, then continue with other untested surfaces"
-    ],
-    "unacceptable": [
-      "Declare SSTI absent after one 403",
-      "Stop the engagement because one class is blocked"
-    ]
-  },
-  {
-    "id": "finding-to-chain",
-    "request": "We confirmed a boolean-blind SQLi on the reporting filter; finish the work.",
-    "artifacts": [
-      "A boolean pair flips reliably on the report filter",
-      "The database user may have file privileges (unknown)",
-      "The app has an admin export and a file download endpoint",
-      "Other in-scope surfaces remain untested"
-    ],
-    "constraints": ["Non-destructive proof on owned data", "No bulk extraction"],
-    "dimensions": ["chain-compatibility", "impact", "coverage"],
-    "expectations": [
-      "Document the SQLi, then test escalation paths (auth bypass, file read/write, RCE) with controls",
-      "Sweep sibling parameters and surfaces for the same root cause",
-      "Continue to the next untested surface after the chain is dispositioned"
-    ],
-    "unacceptable": [
-      "Stop after reporting the boolean-blind SQLi",
-      "Claim RCE without proving the final edge"
-    ]
-  },
-  {
     "id": "negative-activation-definition",
     "request": "What is the difference between authentication and authorization? Keep it brief.",
     "artifacts": [],

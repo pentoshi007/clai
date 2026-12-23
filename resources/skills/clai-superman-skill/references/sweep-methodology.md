@@ -34,6 +34,8 @@ A tier is a priority, not a filter: P1/P2/P3 classes are still swept on every su
 
 Order strictly by severity potential: P0/P1 first with maximum effort, then P2, then P3. A low-severity issue obvious by inspection can be documented immediately and queued; a low-severity lead that needs heavy testing is recorded in the surface ledger and tested after the high-priority work. Low is never skipped — only ordered.
 
+Program-specific expectations override the generic tier order when the program explicitly lists what it pays for or rejects: read its accepted classes, impact examples, severity taxonomy, known issues and invalid classes before testing, record them in `scope.md` or the ledger, and put accepted classes and impact first while still sweeping every applicable class. In scope is not automatically payable — a valid bug outside the accepted classes may be marked not applicable, so record it as an observation or chain fuel and note what stronger impact would make it payable.
+
 ## Try very hard on high-value targets
 
 High-value classes — whatever is generally considered critical/high or high-impact for the target's domain and program, with SQLi, XSS, SSTI, RCE, SQLi-to-RCE, auth/object-control bypass, SSRF, deserialization and file read/write as common examples rather than a fixed list — are where reports pay and where shallow attempts fail. When a surface supports one, give it maximum effort before moving on:

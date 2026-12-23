@@ -15,6 +15,16 @@ The same target yields different valid findings per engagement type. Confirm whi
 
 If the language is mixed, default to bounty discipline (strictest validation) until clarified. Hygiene observations on a bounty target are context and chain fuel, never standalone submissions.
 
+## What the program expects and pays for (read before testing)
+
+Scope tells you where you may test; the program description, severity taxonomy, reward table, VRT/impact examples, known issues and invalid-class list tell you what the company actually wants and will pay for. Read them before the first probe and record them verbatim in `scope.md` or the ledger:
+
+- **Accepted classes and impact examples:** the vulnerability types and demonstrated impacts the program lists as eligible (e.g., account takeover, SQLi, SSRF to metadata, stored XSS to admin) and the severity/payout mapping.
+- **Explicitly rejected or low-value classes:** known issues, out-of-scope vulnerability types, self-XSS, open redirect alone, hygiene and best-practice gaps — record them so you do not burn budget or submit something that will be marked not applicable.
+- **Program-specific wording:** how the program describes accepted impact and severity, so reports map to its own language and taxonomy.
+
+In scope is not the same as payable: a valid in-scope bug can still be marked not applicable if it does not match an accepted class or demonstrated impact. Prioritize surfaces and classes the program pays for first (while still sweeping every applicable class), and when a finding does not clearly match an accepted class, record it as an observation or chain fuel and note what stronger impact would make it payable. Keep this list in mind during recon, testing, triage and report writing.
+
 ## Session discipline
 
 - **Define → select → execute:** name today's feature and impact goal, pick one or two bug classes, and hunt only those. Wandering burns validity and budget.
@@ -54,7 +64,7 @@ Refresh per target: new CVEs/advisories for the fingerprinted stack (version-con
 
 ## Validation and submission economics
 
-Run every candidate through [triage](triage.md) and the false-positive challenge in [evidence and closure](evidence-reporting.md) before drafting. Bounty-specific killers: theoretical impact without a demonstrated step, hygiene dressed as vulnerability, duplicate root causes (run [duplicate checking](duplicate-checking.md) by root cause, not title), and out-of-scope assets. Every candidate carries its scope-and-acceptance record from the surface entry into `submission/`: exact in-scope asset/surface, verbatim allow rule, accepted vulnerability class and demonstrated impact, duplicate-check result with sources, and the exclusions, known issues and duplicates checked, so a valid in-scope issue is not marked "Not Applicable" on submission. Severity is argued from demonstrated effect in the program's own taxonomy (Bugcrowd VRT where applicable — closest supported category, adjustment justified by impact, never invented categories; see [release review](disclosure.md)). Reports are written plainly and self-contained in `submission/`: every script, report and evidence file references only relative paths inside that folder, because the reviewer has no access to the workspace, `evidence/` or local paths. Never auto-submit without the operator's explicit approval where the workflow requires it.
+Run every candidate through [triage](triage.md) and the false-positive challenge in [evidence and closure](evidence-reporting.md) before drafting. Bounty-specific killers: theoretical impact without a demonstrated step, hygiene dressed as vulnerability, duplicate root causes (run [duplicate checking](duplicate-checking.md) by root cause, not title), and out-of-scope assets. Also re-check the program's accepted classes and impact examples: a valid in-scope bug that does not match them can still be marked not applicable, so record it as an observation or chain fuel and note what stronger impact would make it payable. Every candidate carries its scope-and-acceptance record from the surface entry into `submission/`: exact in-scope asset/surface, verbatim allow rule, accepted vulnerability class and demonstrated impact, duplicate-check result with sources, and the exclusions, known issues and duplicates checked, so a valid in-scope issue is not marked "Not Applicable" on submission. Severity is argued from demonstrated effect in the program's own taxonomy (Bugcrowd VRT where applicable — closest supported category, adjustment justified by impact, never invented categories; see [release review](disclosure.md)). Reports are written plainly and self-contained in `submission/`: every script, report and evidence file references only relative paths inside that folder, because the reviewer has no access to the workspace, `evidence/` or local paths. Never auto-submit without the operator's explicit approval where the workflow requires it.
 
 ## Persistence across sessions
 
