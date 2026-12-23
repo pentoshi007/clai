@@ -26,7 +26,7 @@ afterEach(async () => {
 
 const body = "user: deploy\npassword: quoted-\"fixture\"-🙂\n\tHost cloud\n  HostName 127.0.0.1\n-----BEGIN OPENSSH PRIVATE KEY-----\nYWJjZGVmZw==\n-----END OPENSSH PRIVATE KEY-----\n";
 
-describe("encrypted credential vault", () => {
+describe("encrypted credential vault", { timeout: process.platform === "win32" ? 30_000 : 5_000 }, () => {
   it("returns only a credential reference for a submitted secret option", async () => {
     const request = { questions: [{ question: "Configuration?", multiSelect: true, options: [
       { label: "Host", requiresInput: true }, { label: "Credential", requiresInput: "secret" },
