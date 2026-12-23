@@ -15,7 +15,7 @@ Blind SSRF claims require an out-of-band callback you control (unique payload pe
 
 ## Try very hard on SSRF
 
-SSRF is a high-value target: enumerate every type and variation, keep going through filters, and push a confirmed fetch to its deepest in-scope impact.
+SSRF is a high-value target (and the same intensity applies to any class generally considered critical/high in the target's domain or program): enumerate every type and variation, keep going through filters, and push a confirmed fetch to its deepest in-scope impact.
 
 - **Types:** blind callback-only, full-read, semi-blind (error/status/timing), redirect-chained, DNS rebinding, parser-confusion (userinfo, fragment, backslash, encoding, double decode), alternate IP representations (IPv6, decimal, octal, hex, short forms), scheme abuse (`gopher`, `dict`, `file` where reachable), header-injected targets, and fetchers hidden in previews, PDF/screenshot generators, importers, webhooks and converters.
 - **Variations:** try multiple encodings, redirectors, DNS names, ports and URL shapes per sink with a unique callback per candidate; when a filter blocks the normal URL, work the bypass ladder and research the exact fetcher/parser version.

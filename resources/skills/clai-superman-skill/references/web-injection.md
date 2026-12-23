@@ -12,7 +12,7 @@ Use when user input reaches a query language, template engine, filesystem path, 
 
 ## Try very hard: injection is where shallow attempts fail
 
-Injection classes (SQLi, NoSQL, SSTI, command/argument injection, XXE, deserialization, LFI) are high-value targets. When a surface reaches an interpreter, enumerate every attack type and variation from the loaded guides and current research, then try them all — one or two standard payloads never exhaust a class. A WAF, 403/4xx, filter or failed beginner payload starts the bypass ladder ([edge and WAF](edge-waf.md)), not a verdict. When a primitive confirms, push it to its deepest in-scope impact (SQLi → auth bypass, hash/token extraction, file read/write, RCE; SSTI → sandbox escape → RCE; LFI → secrets → session forgery or execution) and prove each edge.
+Injection classes (SQLi, NoSQL, SSTI, command/argument injection, XXE, deserialization, LFI) are high-value targets, and the same intensity applies to any class generally considered critical/high in the target's domain or program. When a surface reaches an interpreter, enumerate every attack type and variation from the loaded guides and current research, then try them all — one or two standard payloads never exhaust a class. A WAF, 403/4xx, filter or failed beginner payload starts the bypass ladder ([edge and WAF](edge-waf.md)), not a verdict. When a primitive confirms, push it to its deepest in-scope impact (SQLi → auth bypass, hash/token extraction, file read/write, RCE; SSTI → sandbox escape → RCE; LFI → secrets → session forgery or execution) and prove each edge.
 
 ## SQL injection
 

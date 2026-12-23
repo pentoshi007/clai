@@ -15,7 +15,7 @@ Classify before payloading: reflected, stored, or DOM-based; and the context —
 
 ## Try very hard on XSS
 
-XSS is a high-value target: enumerate every type and context, then try multiple variations of each before moving on.
+XSS is a high-value target (and the same intensity applies to any class generally considered critical/high in the target's domain or program): enumerate every type and context, then try multiple variations of each before moving on.
 
 - **Types:** reflected, stored, DOM-based, blind/stored-for-admin, mutation XSS, self-XSS only when it chains into a real victim flow, and non-HTML contexts (attribute, JavaScript string, URL, template, CSS, JSON, PDF/email/export renderers).
 - **Variations:** context-specific breakouts, encoding and filter bypasses, sanitizer differentials (namespaces, `srcdoc`, style contexts, allowed-tag gadgets), framework sinks and client-side template injection, WAF bypass representations ([edge and WAF](edge-waf.md)).

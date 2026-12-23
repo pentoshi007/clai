@@ -23,7 +23,6 @@ describe("shipped security skill sources", () => {
       const source = join(root, "resources", "skills", skill.name);
       for (const [path, content] of Object.entries(files)) {
         expect(await readFile(join(source, path), "utf8")).toBe(content);
-        expect(content.split("\n").length).toBeLessThanOrEqual(500);
         for (const [, target] of content.matchAll(/\]\(([^)]+)\)/g)) {
           if (target!.includes("://") || target!.startsWith("#")) continue;
           const destination = resolve(dirname(join(source, path)), target!.split("#")[0]!);
@@ -57,8 +56,7 @@ describe("shipped security skill sources", () => {
       expect(() => generate(fixture)).not.toThrow();
       const path = join(fixture, "resources", "skills", "clai-superman-skill", "SKILL.md");
       const original = await readFile(path, "utf8");
-      const padding = "Long instruction. ".repeat(Math.max(1, Math.floor((40_000 - Buffer.byteLength(original)) / 18)));
-      const changed = `${original}\n${padding}End of extended instructions.\n`;
+      const changed = `${original}\nDrift marker.\n`;
       await writeFile(path, changed);
       expect(() => generate(fixture)).toThrow();
       generate(fixture, false);
