@@ -2,7 +2,7 @@ import { sanitizeDisplayText } from "../../../ui-core/rendering/sanitize-display
 import type { TranscriptMatch } from "../../../ui-core/state/transcript-search.js";
 
 const INLINE_CHARS = 32_768;
-const INLINE_LINES = 512;
+const INLINE_LINES = 1_024;
 const INLINE_LINE_CHARS = 8_192;
 const EXCERPT_CHARS = 384;
 const EXCERPT_LINES = 5;

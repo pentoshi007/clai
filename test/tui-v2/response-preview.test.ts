@@ -7,7 +7,7 @@ import { findMatches } from "../../src/ui-core/state/transcript-search.js";
 import { hydrateSessionVisual } from "../../src/ui-core/state/transcript-hydrate.js";
 
 it("bounds the work before markdown parsing by line count, line length and total source size", () => {
-  const rows = "—\n".repeat(511) + "end";
+  const rows = "—\n".repeat(1023) + "end";
   const line = "x".repeat(8192);
   const body = ("x".repeat(4095) + "\n").repeat(8);
   expect(fitsInlineResponse("**short**\n\nanswer")).toBe(true);
