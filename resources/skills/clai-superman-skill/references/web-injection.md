@@ -10,6 +10,10 @@ Use when user input reaches a query language, template engine, filesystem path, 
 4. **Minimal proof.** One character of your own row, one owned file's contents, one callback with a unique marker. Maximal extraction is noise, risk, and usually unnecessary for severity.
 5. **Automate last.** SQL/command automation only after manual confirmation of context and dialect, at minimal extraction. If the tool and your paired control disagree, the control wins.
 
+## Try very hard: injection is where shallow attempts fail
+
+Injection classes (SQLi, NoSQL, SSTI, command/argument injection, XXE, deserialization, LFI) are high-value targets. When a surface reaches an interpreter, enumerate every attack type and variation from the loaded guides and current research, then try them all — one or two standard payloads never exhaust a class. A WAF, 403/4xx, filter or failed beginner payload starts the bypass ladder ([edge and WAF](edge-waf.md)), not a verdict. When a primitive confirms, push it to its deepest in-scope impact (SQLi → auth bypass, hash/token extraction, file read/write, RCE; SSTI → sandbox escape → RCE; LFI → secrets → session forgery or execution) and prove each edge.
+
 ## SQL injection
 
 Contexts decide everything: numeric, quoted string, identifier/`ORDER BY`, `LIKE`, JSON operators, and second-order (stored now, queried later in admin/export/worker paths). Hunt sorting, filtering, reporting, and date-range parameters as hard as search boxes — identifier contexts are missed by scanners and developers alike.
@@ -17,7 +21,9 @@ Contexts decide everything: numeric, quoted string, identifier/`ORDER BY`, `LIKE
 - **Confirm:** quote-balance errors, boolean pairs (`AND 1=1` vs `AND 1=2` in the same context), then dialect identification from error text or functions before heavy payloads.
 - **Timing:** dialect-correct sleep (`SLEEP`, `pg_sleep`, `WAITFOR DELAY`) with interleaved no-sleep controls, multiple trials. A 200 ms delta on a 10 s payload is noise — retract it.
 - **Bypass ladder:** case/keyword variation, inline comments as whitespace, encoding at the layer the backend decodes, alternative operators per dialect. Change one dimension per request and keep the benign twin.
+- **Try every SQLi type and variation:** error-based, boolean-blind, time-blind, `UNION` (column-count discovery), stacked queries, out-of-band (DNS/HTTP callbacks), second-order (stored then queried in admin/export/worker), identifier/`ORDER BY`/`LIMIT`, `LIKE`, JSON operators, header/cookie/path contexts, ORM raw fragments. For each type try multiple variations: quote/comment styles, case and keyword alternatives, whitespace substitutes, encoding layers, alternative operators and functions per dialect, boolean pairs, and interleaved timing controls. When a WAF or filter blocks the normal payload, work the bypass ladder and research the exact DBMS/WAF/ORM version before recording blocked.
 - **Prove:** `UNION` with column-count discovery, or one substring of your own record blind. File read/write and stacked-query execution are separate proofs with separate permission questions — do not assume them from a boolean oracle.
+- **Escalate SQLi to its deepest impact:** authentication bypass, privileged token/hash extraction, database file read/write, and RCE paths where the DBMS and permissions allow (e.g., `xp_cmdshell`, UDF, `COPY ... TO PROGRAM`, `INTO OUTFILE` plus LFI, SQLite extension loading) — each edge proven separately.
 - **ORM/raw-fragment reality:** modern SQLi lives in raw query fragments, ordering clauses, and ORM escape hatches. In code review, grep for string-built queries and raw fragments, then trace reachability ([code and supply chain](code-supply-chain.md)).
 
 ## NoSQL injection
@@ -35,11 +41,11 @@ Wildcard and balance differentials on controlled directory data: `*` matching be
 
 ## Command injection and argument injection
 
-Separate shell interpretation from direct execution: separators/substitution only work through a shell; argument injection (values starting with `-` reaching CLI tools as flags) works without one and is the modern variant — filenames, URLs, and formats passed to converters, archivers, and media tools. Blind confirmation via controlled callback or timing pairs with controls. A ping-shaped delay without interleaved controls proves nothing.
+Separate shell interpretation from direct execution: separators/substitution only work through a shell; argument injection (values starting with `-` reaching CLI tools as flags) works without one and is the modern variant — filenames, URLs, and formats passed to converters, archivers, and media tools. Try every variation: shell separators (`;`, `|`, `||`, `&&`, `&`, newline), substitution (`$()`, backticks), quote breaking, filter bypasses (encoding, whitespace substitutes, wildcards, variable expansion), blind time/callback confirmation with controls, and argument injection across alternate inputs, headers, filenames and formats that reach the same interpreter. A ping-shaped delay without interleaved controls proves nothing.
 
 ## SSTI: template injection
 
-Fingerprint the engine before escaping it: arithmetic probes in each syntax family (`{{7*7}}`, `${7*7}`, `<%= 7*7 %>` and relatives) — evaluated output (`49`) distinguishes SSTI from reflection. Then research the exact engine/version's sandbox model from primary sources; escapes are engine-specific and version-specific. Rendered reflection alone is not SSTI, and a sandboxed evaluation that cannot reach a consequential object is a bounded finding — say which.
+Fingerprint the engine before escaping it: arithmetic probes in each syntax family (`{{7*7}}`, `${7*7}`, `<%= 7*7 %>`, `#{7*7}`, `*{7*7}`, `@(7*7)` and relatives) — evaluated output (`49`) distinguishes SSTI from reflection. Try every engine family and syntax, then research the exact engine/version's sandbox model from primary sources; escapes are engine-specific and version-specific. Try multiple payload variations for the fingerprinted engine, including blind (time/callback) SSTI and sandbox escapes from current research. Rendered reflection alone is not SSTI, and a sandboxed evaluation that cannot reach a consequential object is a bounded finding — say which. Push a confirmed evaluation toward RCE through the engine's object graph and prove each step.
 
 ## XXE and XML parsers
 
@@ -77,6 +83,6 @@ RCE is usually a composition: template evaluation reaching an OS object, file wr
 
 ## When blocked
 
-Fingerprint harder before spraying wider: exact error text plus framework/library version is a searchable question. Research the interpreter's grammar and the framework's parameterization behavior, then return with one new discriminating probe. WAF shaping the responses moves you to [edge and WAF](edge-waf.md), not to louder payloads.
+Fingerprint harder before spraying wider: exact error text plus framework/library version is a searchable question. Research the interpreter's grammar and the framework's parameterization behavior, then return with one new discriminating probe. Pull current bypasses and payload families from PortSwigger, HackTricks, PayloadsAllTheThings, disclosed reports, conference work and practitioner threads (X/Twitter, blogs) for the exact stack. WAF shaping the responses moves you to [edge and WAF](edge-waf.md), not to louder payloads. Record blocked only after the bypass ladder and multiple variations of every applicable type are exhausted.
 
 **Field kit.** Manual proxy replay for confirmation; dialect-aware automation only after manual proof; a controlled callback listener with one unique payload per sink; language grep patterns for source review (string-built queries, merge functions, deserializers) feeding [code and supply chain](code-supply-chain.md).

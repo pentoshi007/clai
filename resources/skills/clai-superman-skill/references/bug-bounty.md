@@ -44,6 +44,10 @@ One bug is rarely alone. When bug A confirms, hunt its neighborhood before writi
 
 Chains must be proven edge by edge with compatible preconditions ([evidence and closure](evidence-reporting.md)). A conditionally-valid primitive (open redirect, blind SSRF, self-XSS) is chain fuel — hunt the chain before submitting it alone at low severity.
 
+## High-value targets: try very hard
+
+High-value classes — SQLi, XSS, SSTI, RCE, SQLi-to-RCE, auth/object-control bypass, SSRF, deserialization, file read/write — get maximum effort. Read every applicable reference before the first probe, enumerate every attack type and variation from your knowledge and current research (including practitioner threads on X/Twitter and blogs), and try multiple variations of each — not one or two standard commands. A WAF block, 403/4xx or filter starts the bypass ladder ([edge and WAF](edge-waf.md)), not a verdict. When a finding confirms, document it, then push for deeper impact, related privileges, sibling surfaces and escalation chains before moving on; then continue to the next untested surface with the same intensity. Order strictly by severity potential: critical/high first, then medium, then low; obvious low-severity issues can be documented and queued, while low-severity leads that need heavy testing go in the surface ledger and are tested after the high-priority work. Low is never skipped — only ordered.
+
 ## Intel loop (between sessions)
 
 Refresh per target: new CVEs/advisories for the fingerprinted stack (version-confirmed, not headline-matched), fresh technique research for that stack, newly disclosed reports on the program, new features/assets added to scope, and your own untested-surface list. New assets and post-patch regressions are the highest-yield re-entry points; after a fix ships, diff the surface (status flips, new routes, stack drift) and retest siblings of the fixed bug first ([triage](triage.md) regression method).

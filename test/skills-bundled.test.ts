@@ -79,6 +79,11 @@ function expectCoreSections(output: string): void {
     "Never re-read references for phases whose work is already complete",
     "Do **not** re-read references for phases whose work is already complete",
     "Resuming means continuing the untested non-blocked surfaces in the same turn",
+    "Read every relevant reference before touching a surface",
+    "Try very hard on high-value targets",
+    "A finding is a checkpoint, not the finish line",
+    "Resource-first, before any surface work",
+    "Testing XSS means reading every reference that covers XSS",
   ];
   for (const section of sections) expect(output).toContain(section);
 }

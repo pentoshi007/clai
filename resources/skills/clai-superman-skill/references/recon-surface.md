@@ -66,7 +66,7 @@ On any return visit, diff before hunting: snapshot the surface (hosts, routes, s
 
 ## Prioritizing the haul
 
-Discovery without triage drowns the engagement. Sort candidates by: authenticated/admin/management reach, money/identity/data impact, novelty (undocumented, legacy, client-only), and cheap testability. Test in that order. Keep the full list; "not yet" is a disposition, "deleted from the list" is not.
+Discovery without triage drowns the engagement. Sort candidates by: authenticated/admin/management reach, money/identity/data impact, novelty (undocumented, legacy, client-only), and cheap testability. Test in that order. Order strictly by severity potential: high-value classes (SQLi, XSS, SSTI, RCE, auth/object-control bypass, SSRF, deserialization, file read/write) first with maximum effort; obvious low-severity issues can be documented and queued, while low-severity leads that need heavy testing go in the surface ledger and are tested after the high-priority work. Low is never skipped — only ordered. Before testing any surface, read every applicable reference first. Keep the full list; "not yet" is a disposition, "deleted from the list" is not.
 
 **Recon traps:** scanner-found "endpoints" that are catch-all echoes; out-of-scope lookalikes on shared infrastructure; staging data mistaken for production impact; rate-limit or WAF noise mistaken for absence. Each trap has the same cure: a paired control on an owned resource.
 

@@ -13,6 +13,15 @@ Classify before payloading: reflected, stored, or DOM-based; and the context —
 - **Sanitizer probing:** where rich text is allowed, test which tags/attributes survive and whether dangerous combinations (SVG/MathML namespaces, `srcdoc`, style contexts) slip through the allowlist. Framework sinks (`innerHTML`, `dangerouslySetInnerHTML`, template rendering) need a source-to-sink trace in shipped code.
 - **Impact calibration:** self-XSS and victim-click-plus-paste constructions are low or invalid on most programs. Stored execution in another role's view, especially admin/support tooling, is the severity driver — prove whose browser runs it.
 
+## Try very hard on XSS
+
+XSS is a high-value target: enumerate every type and context, then try multiple variations of each before moving on.
+
+- **Types:** reflected, stored, DOM-based, blind/stored-for-admin, mutation XSS, self-XSS only when it chains into a real victim flow, and non-HTML contexts (attribute, JavaScript string, URL, template, CSS, JSON, PDF/email/export renderers).
+- **Variations:** context-specific breakouts, encoding and filter bypasses, sanitizer differentials (namespaces, `srcdoc`, style contexts, allowed-tag gadgets), framework sinks and client-side template injection, WAF bypass representations ([edge and WAF](edge-waf.md)).
+- **Blocked is a step:** CSP, sanitizer, WAF or 403 means change context, sink, role, rendering surface or encoding and research the exact sanitizer/framework version — not "no XSS".
+- **Escalate:** prove execution in a real browser, then push to account takeover (CSRF-token read, email/password change, admin state mutation), privilege escalation or mass victim impact, and sweep sibling sinks for the same root cause.
+
 ## DOM vulnerabilities
 
 - **Source→sink tracing:** sources (`location`, `document.referrer`, storage, `postMessage`, fetched data) into sinks (`innerHTML`, `document.write`, `eval`-family, navigation, `src` assignment). Read the shipped bundle; minified code still shows the seam.
@@ -47,6 +56,6 @@ Where the app builds absolute URLs from `Host`/forwarded headers, the browser-vi
 
 ## When blocked
 
-Read the exact shipped code path (bundle, source map) instead of guessing payloads; research the sanitizer/framework version's known differentials; change context (different sink, different role's view, different rendering surface such as email/PDF/export). Sanitizer and WAF shaping at the edge: [edge and WAF](edge-waf.md).
+Read the exact shipped code path (bundle, source map) instead of guessing payloads; research the sanitizer/framework version's known differentials and current bypass writeups (PortSwigger, HackTricks, disclosed reports, practitioner threads on X/Twitter and blogs); change context (different sink, different role's view, different rendering surface such as email/PDF/export) and try multiple variations before recording blocked. Sanitizer and WAF shaping at the edge: [edge and WAF](edge-waf.md).
 
 **Field kit.** A real browser (plus automation to prove navigation/execution claims), DOM inspection tooling in the proxy suite, a controlled origin to host PoCs, and a callback listener with per-sink tags for blind cases.

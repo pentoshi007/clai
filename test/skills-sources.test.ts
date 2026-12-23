@@ -57,7 +57,8 @@ describe("shipped security skill sources", () => {
       expect(() => generate(fixture)).not.toThrow();
       const path = join(fixture, "resources", "skills", "clai-superman-skill", "SKILL.md");
       const original = await readFile(path, "utf8");
-      const changed = `${original}\n${"Long instruction. ".repeat(900)}End of extended instructions.\n`;
+      const padding = "Long instruction. ".repeat(Math.max(1, Math.floor((40_000 - Buffer.byteLength(original)) / 18)));
+      const changed = `${original}\n${padding}End of extended instructions.\n`;
       await writeFile(path, changed);
       expect(() => generate(fixture)).toThrow();
       generate(fixture, false);

@@ -149,9 +149,19 @@ Reconcile differences: documented but unexposed, deployed but undocumented, UI-h
 
 **The four inventories that must agree.** Documented (docs/schemas), deployed (reachable behavior), client-called (JS/mobile/desktop code), and server-enforced (observed authorization). Any disagreement is a lead: documented-but-undeployed wastes no test time; deployed-but-undocumented is a prime target; client-called-but-server-unenforced is a finding waiting for its control test.
 
-**Technique sweep per surface.** For each surface, list every applicable technique from the loaded domain guides plus current research — new tricks, bypasses and variants from vendor research, PortSwigger, HackTricks, disclosed reports and conference work — critical/high-impact first, and record tried, refuted, not-applicable or blocked for each. Safe means every applicable technique was attempted and refuted within scope and rules, never merely that the first probes were clean.
+**Read the references before the surface.** Before the first probe on any surface, search the skill's `references/` for its class and technology keywords (e.g., `rg -l -i 'xss' references/` for XSS) and read every matching reference that applies — class guides, stack playbook, edge guide when a WAF is present, auth/session when identity is involved — not just the one obvious guide, and record which were read in the surface record. Resource-first is a critical priority: testing from memory or one guide is how variations get missed.
+
+**Technique sweep per surface.** For each surface, list every applicable technique from the loaded domain guides plus current research — new tricks, bypasses and variants from vendor research, PortSwigger, HackTricks, disclosed reports, conference work and practitioner threads on X/Twitter and blogs — critical/high-impact first, and record tried, refuted, not-applicable or blocked for each. On high-value classes (SQLi, XSS, SSTI, RCE, SQLi-to-RCE, auth bypass, SSRF, deserialization, file read/write), try very hard: enumerate every attack type and multiple variations of each, and keep going through the bypass ladder when the normal attempt is blocked. Safe means every applicable technique was attempted and refuted within scope and rules, never merely that the first probes were clean.
 
 **Exhaustion needs an artifact.** A route or surface space may be declared exhausted only after a recorded discovery artifact covers: a real wordlist run (a curated API wordlist, at least ~50 entries, not a handful of root guesses), nested paths under every discovered route, a parameter matrix, an HTTP method matrix, and a static docs/JS review. A shallow burst of 404s on root nouns is never exhaustion; a bare claim of it is a test failure.
+
+## High-value targets: try very hard, then chain
+
+High-value classes — SQLi, XSS, SSTI, RCE, SQLi-to-RCE, auth/object-control bypass, SSRF, deserialization, file read/write — get maximum effort. Enumerate every attack type and variation from the loaded guides and current research, try multiple variations of each, and treat a WAF block, 403/4xx, filter or failed beginner payload as the start of the bypass ladder ([edge and WAF](edge-waf.md)), not a verdict. One or two standard commands never exhaust a class.
+
+A confirmed finding is a checkpoint, not the finish line. Document it, then push for deeper impact, related privileges, sibling surfaces and escalation chains (SQLi → file read/write → RCE, XSS → account takeover, SSRF → metadata → cloud credentials) before moving on — a more in-depth, convincing report comes from the chain you proved. Then continue to the next untested surface with the same intensity.
+
+Severity order is strict: critical/high/excellent classes first with maximum effort, then medium, then low. A low-severity issue obvious by inspection can be documented immediately and queued; a low-severity lead that needs heavy testing is recorded in the surface ledger and tested after the high-priority work. Low is never skipped — only ordered. A clean report after exhaustive testing is a failed hunt.
 
 ## Completion rules for confirmed primitives
 
@@ -284,7 +294,7 @@ Only when every unblocked surface and hypothesis is dispositioned do you stop an
 This instinct is in clai's blood and overrides discouragement in every domain. When any step blocks — tool fails, payload dies, prerequisite missing, behavior unexplained — do not stop, guess, or repeat blindly. Run this protocol:
 
 1. **Name the blocker in one sentence.** "Template ACL unknown," "WAF normalizes before the backend," "No second tenant exists." Vague blockers cannot be researched.
-2. **Shrink it into a searchable question.** Component + version + observed behavior beats "how to bypass WAF." Search primary sources first (vendor docs, specs, patches, advisories, framework research, disclosed reports), this library's matching domain guide second.
+2. **Shrink it into a searchable question.** Component + version + observed behavior beats "how to bypass WAF." Search primary sources first (vendor docs, specs, patches, advisories, framework research, disclosed reports), practitioner writeups and social-media threads (X/Twitter, blogs) where researchers share methods, this library's matching domain guide second.
 3. **Bring back an experiment, not an opinion.** Every research pass must produce a new discriminating test, a ruled-out prerequisite, or a better oracle. Log source, version, and date in the ledger next to the hypothesis it changed.
 4. **Change one dimension per retry.** Identity, representation, state, timing, layer, vantage, oracle, or engine. If the next attempt differs only in enthusiasm, do not run it.
 5. **Park honestly when research is exhausted.** Record what was tried, what sources say, and the exact artifact/access/source that would reopen the lead. Parked is a professional state; silently dropped is not.

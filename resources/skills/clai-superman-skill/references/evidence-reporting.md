@@ -71,6 +71,8 @@ Write PoCs as standalone, runnable scripts a reviewer can execute without your m
 
 Evidence is captured live, so hygiene happens at capture time, not in a cleanup pass afterward. Keep two classes separate: restricted originals (full captures, real identifiers, secret material — stored per engagement rules) and release derivatives (redacted, minimized). While capturing: prefer your own test accounts/objects so most exhibits contain no third-party data at all; capture in proof order (baseline → control → effect → independent confirmation) so the sequence itself tells the story; and never let credentials, session values, or other customers' data ride along in screenshots, proxy exports, or console snippets destined for a report. Detailed redaction mechanics: [release review](disclosure.md).
 
+**Deepen before you file.** A confirmed primitive is the start of the report, not the end: run the completion-rule chains ([operations](operations.md#completion-rules-for-confirmed-primitives)), sweep siblings for the same root cause, and push for deeper impact, related privileges and escalation chains (SQLi → file read/write → RCE, XSS → account takeover, SSRF → metadata → cloud credentials). Report the deepest impact you actually proved, then continue to the next untested surface with the same intensity.
+
 ## Writing reports humans respect
 
 Bug-bounty and client reviewers triage in minutes. Earn the read:

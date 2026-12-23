@@ -13,6 +13,14 @@ Blind SSRF claims require an out-of-band callback you control (unique payload pe
 5. **Prove the boundary in steps:** internal service reached → metadata behavior (token/header requirements) → credential capability validated minimally in [cloud and platforms](cloud-platform.md). Each arrow is its own proof; never dump credential sets.
 6. **Fetchers hide everywhere:** link previews, PDF/screenshot generators (headless browsers fetch with network privilege — test script-driven callbacks), importers, webhook testers, media processors, and XML parsers ([injection](web-injection.md)). Headless-browser SSRF proves fetch from the renderer; metadata access from that context is the next separate step.
 
+## Try very hard on SSRF
+
+SSRF is a high-value target: enumerate every type and variation, keep going through filters, and push a confirmed fetch to its deepest in-scope impact.
+
+- **Types:** blind callback-only, full-read, semi-blind (error/status/timing), redirect-chained, DNS rebinding, parser-confusion (userinfo, fragment, backslash, encoding, double decode), alternate IP representations (IPv6, decimal, octal, hex, short forms), scheme abuse (`gopher`, `dict`, `file` where reachable), header-injected targets, and fetchers hidden in previews, PDF/screenshot generators, importers, webhooks and converters.
+- **Variations:** try multiple encodings, redirectors, DNS names, ports and URL shapes per sink with a unique callback per candidate; when a filter blocks the normal URL, work the bypass ladder and research the exact fetcher/parser version.
+- **Escalate:** callback → internal reach → metadata behavior → credential capability, each edge proven separately; map internal services and local admin APIs reachable from the target.
+
 ## File upload and content handling
 
 Trace the pipeline: validation → storage → serving → post-processing. Each stage trusts a different representation, and bugs live between them.
@@ -21,6 +29,7 @@ Trace the pipeline: validation → storage → serving → post-processing. Each
 - **Storage:** filename/path construction (traversal in names and metadata), overwrite of existing files, archive extraction (zip-slip entries, symlink entries pointing outside the extraction root — test with your own target paths).
 - **Serving:** uploads served from the application origin with an executable or HTML content type become stored XSS or code execution; uploads isolated on a separate domain with safe disposition usually do not. Prove by requesting your file and observing how it is served and whether it executes/renders.
 - **Post-processing:** image/video/document converters fetch remote references inside files (SVG image hrefs, playlist segments, office-document relationships) — that is SSRF via upload; XML inside office formats is XXE via upload ([injection](web-injection.md)). Processor version bugs need build evidence, not format suspicion.
+- **Try multiple variations per stage:** several extension/MIME/magic disagreements, double extensions, case and trailing dot/space variants, polyglots, archive traversal/symlink entries, and serving/execution round-trips before recording blocked.
 - **The write-only trap:** a file that is accepted but never served, parsed, or executed is not a finding. RCE requires the execution round-trip; stored XSS requires the victim-context render.
 
 ## Web cache poisoning and deception
@@ -64,6 +73,6 @@ Send what the code did not anticipate: missing/null/empty/oversized fields, wron
 
 ## When blocked
 
-Change the oracle before changing payloads: callback listener, second client, durable state, cache headers, and error differentials each reveal different layers. Research the exact fetcher/converter/cache implementation's documented behavior for your version. SSRF filter at the edge moves you to [edge and WAF](edge-waf.md); cloud credential continuation moves you to [cloud and platforms](cloud-platform.md).
+Change the oracle before changing payloads: callback listener, second client, durable state, cache headers, and error differentials each reveal different layers. Research the exact fetcher/converter/cache implementation's documented behavior for your version and current bypass writeups (PortSwigger, HackTricks, disclosed reports, practitioner threads on X/Twitter and blogs). SSRF filter at the edge moves you to [edge and WAF](edge-waf.md); cloud credential continuation moves you to [cloud and platforms](cloud-platform.md). Record blocked only after multiple variations and the bypass ladder are exhausted.
 
 **Field kit.** Callback listener with per-sink unique payloads; two clean clients/sessions for cache and race proofs; archive/polyglot crafting for uploads; concurrency tooling with single-packet sync for races; cache-header literacy before any poisoning attempt.
