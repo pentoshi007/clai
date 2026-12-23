@@ -10,15 +10,13 @@ import {
   buildSessionStateBlock,
   upsertSessionStateMessage,
 } from "../session-state.js";
-import { upsertRequestContextMessage } from "../../llm/system-messages.js";
 import {
   planContextMessage,
   removePlanContextMessage,
   upsertPlanContextMessage,
 } from "../plan-tool.js";
 import { buildTurnSessionStateSnapshot } from "./session-state-projection.js";
-import { createPlanContextTracker } from "../plan/context-delta.js";
-import { getReliabilityPolicy } from "../reliability-policy.js";
+import type { PlanContextTracker } from "../plan/context-delta.js";
 
 export type PlanMutator = (
   mutator: (draft: SessionPlan) => boolean | void,
@@ -68,10 +66,10 @@ export const persistTaskEvidence = async (
 export interface SessionStateRefreshPorts {
   readonly messages: ChatMessage[];
   readonly prompt: string;
-  readonly requestContextMessage: string;
-  readonly refreshInjectedBlocks: () => void;
+  readonly refreshInjectedBlocks: (target: ChatMessage[]) => void;
   readonly suppressed: () => boolean;
   readonly activePlan: () => SessionPlan | undefined;
+  readonly planContextTracker: PlanContextTracker | undefined;
   readonly planApproved: () => boolean;
   readonly runningJobs: () => readonly unknown[];
   readonly projectRoot: () => string | undefined;
@@ -89,24 +87,22 @@ export interface SessionStateRefreshPorts {
 
 export const createSessionStateRefresher = (
   ports: SessionStateRefreshPorts,
-): ((plan?: SessionPlan | null | undefined) => void) => {
-  const planContext = getReliabilityPolicy().planDeltas
-    ? createPlanContextTracker()
-    : undefined;
-  const emitPlanContext = (live: SessionPlan): void => {
-    if (planContext) {
-      planContext.emit(ports.messages, live, ports.planApproved());
+): ((plan?: SessionPlan | null | undefined, target?: ChatMessage[]) => void) => {
+  const planContext = ports.planContextTracker;
+  const emitPlanContext = (target: ChatMessage[], live: SessionPlan): void => {
+    if (planContext && target === ports.messages) {
+      planContext.emit(target, live, ports.planApproved());
       return;
     }
-    upsertPlanContextMessage(ports.messages, planContextMessage(live, ports.planApproved()));
+    upsertPlanContextMessage(target, planContextMessage(live, ports.planApproved()));
   };
-  return (plan?: SessionPlan | null | undefined): void => {
-    ports.refreshInjectedBlocks();
+  return (plan, target = ports.messages): void => {
+    ports.refreshInjectedBlocks(target);
     if (ports.suppressed()) return;
     const runningJobs = ports.runningJobs();
     const live = plan === null ? undefined : (plan ?? ports.activePlan());
     if (!ports.requiresState() && !live && runningJobs.length === 0) {
-      if (plan === null) removePlanContextMessage(ports.messages);
+      if (plan === null) removePlanContextMessage(target);
       return;
     }
     const root = ports.projectRoot() ?? live?.meta?.projectRoot;
@@ -123,11 +119,10 @@ export const createSessionStateRefresher = (
       ...flags,
       planInContext: planContext !== undefined,
     });
-    upsertRequestContextMessage(ports.messages, ports.requestContextMessage);
-    if (live) emitPlanContext(live);
-    else removePlanContextMessage(ports.messages);
+    if (live) emitPlanContext(target, live);
+    else removePlanContextMessage(target);
     upsertSessionStateMessage(
-      ports.messages,
+      target,
       buildSessionStateBlock(snapshot),
     );
   };

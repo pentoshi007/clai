@@ -8,7 +8,6 @@ import type { ChatMessage } from "../../../types.js";
 import { extractMentionTokens } from "../../../ui/mentions/expand.js";
 import { buildTurnHistory } from "../../tool-call-parser.js";
 import type { SteerBatch, SteerEntry } from "../steering.js";
-import { createTurnCompletionState } from "../turn-completion.js";
 import type { TurnLoopDeps } from "./deps.js";
 import type { TurnLoopState } from "./state.js";
 
@@ -85,7 +84,6 @@ export async function withSteerRequest<T>(
         batch.settle();
       }
       if (!tail.length) return;
-      Object.assign(deps.counters.completion, createTurnCompletionState());
       deps.counters.consecutiveModelOnlyRounds = 0;
       deps.options.onMessages?.(buildTurnHistory(deps.messages, ""));
     });

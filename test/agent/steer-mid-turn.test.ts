@@ -167,10 +167,10 @@ describe("mid-turn steering delivery", () => {
     expect(result.outcome).toContain("Second summary.");
   });
 
-  it("continues after a declared turn end and requires an answer to the new prompt", async () => {
+  it("continues after a plain answer when a steer arrives during final generation", async () => {
     const route = { provider: "meta" as const, model: "muse-spark-1.2" };
     const inbox = new ManualSteerInbox();
-    const reports = ["First answer.", "", "Updated answer."];
+    const reports = ["First answer.", "Updated answer."];
     const inputs: ChatMessage[][] = [];
     stream.mockImplementation(async (request: CompletionRequest, onToken: (text: string) => void) => {
       inputs.push(request.messages.slice());
@@ -178,14 +178,13 @@ describe("mid-turn steering delivery", () => {
       const text = reports[inputs.length - 1];
       if (text === undefined) throw new Error("Unexpected generation");
       onToken(text);
-      return { ...route, text, toolCalls: [{ id: `end-${inputs.length}`, name: "turn.end", args: { reason: "completed" } }] };
+      return { ...route, text, finishReason: "stop" };
     });
     const outcome = await runAgentTurn(PROMPT, {
       ...route, session: createSessionPolicy("steer-declared-final"), maxSteps: 6, steering: inbox, onEvent: () => {},
     });
+    expect(inputs).toHaveLength(2);
     expect(inputs[1]?.at(-1)).toMatchObject({ role: "user", content: "include the tradeoff" });
-    expect(inputs[1]?.some(m => m.role === "tool" && m.toolCallId === "end-1")).toBe(true);
-    expect(inputs[2]?.at(-1)?.content).toContain("Write your final message");
     expect(outcome.answer).toBe("Updated answer.");
     expect(inbox.settled).toEqual([[1]]);
   });

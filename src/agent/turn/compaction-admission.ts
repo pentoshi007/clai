@@ -1,4 +1,5 @@
-import type { ChatMessage, ProviderId, ToolDefinition } from "../../types.js";
+import { isInternalChatMessage, type ChatMessage, type ProviderId, type ToolDefinition } from "../../types.js";
+import { isCompactionMemoryMessage } from "../compaction/memory-sections.js";
 import type { resolveToolDialect } from "../../llm/capabilities.js";
 import { compactionAttemptKey } from "../compaction-attempt.js";
 import { toolSchemaHash } from "../context-breakdown.js";
@@ -17,7 +18,6 @@ export interface CompactionAdmissionPorts {
   readonly estimateRequestTokens: (messages: readonly ChatMessage[]) => number;
   readonly selectTools: () => readonly ToolDefinition[] | undefined;
   readonly buildDurableEnvelope: () => Promise<string | undefined>;
-  readonly prepareMessages?: (() => void) | undefined;
   readonly isSuppressed: (attemptKey: string) => boolean;
   readonly isExhausted?: ((attemptKey: string) => boolean) | undefined;
   readonly measureRequestTokens?:
@@ -36,6 +36,7 @@ export type CompactionAdmission =
   | {
       readonly admitted: true;
       readonly beforeTokens: number;
+      readonly estimatedBeforeTokens: number;
       readonly measurement: CompactionMeasurement;
       readonly compactTrigger: number;
       readonly durableEnvelope: string | undefined;
@@ -47,6 +48,18 @@ const REJECTED: CompactionAdmission = { admitted: false };
 export interface CompactionAdmissionOptions {
   readonly bypassThreshold?: boolean | undefined;
   readonly retrySuppressed?: boolean | undefined;
+}
+
+function hasEarlierEvidence(messages: readonly ChatMessage[]): boolean {
+  let skippedActiveUser = false;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (isCompactionMemoryMessage(message)) return true;
+    if (message.role === "system" || isInternalChatMessage(message)) continue;
+    if (message.role !== "user" || skippedActiveUser) return true;
+    skippedActiveUser = true;
+  }
+  return false;
 }
 
 export const planCompactionAdmission = async (
@@ -86,9 +99,8 @@ export const planCompactionAdmission = async (
       ? { calibrationRatio: calibration.ratio, calibrationSamples: calibration.samples }
       : {}),
   });
-  if (ports.messages.length <= 2) return REJECTED;
+  if (ports.messages.length <= 2 || !hasEarlierEvidence(ports.messages)) return REJECTED;
   const durableEnvelope = await ports.buildDurableEnvelope();
-  ports.prepareMessages?.();
   const attemptKey = compactionAttemptKey({
     messages: ports.messages,
     provider: ports.provider,
@@ -103,6 +115,7 @@ export const planCompactionAdmission = async (
   return {
     admitted: true,
     beforeTokens,
+    estimatedBeforeTokens: estimatedTokens,
     measurement,
     compactTrigger,
     durableEnvelope,

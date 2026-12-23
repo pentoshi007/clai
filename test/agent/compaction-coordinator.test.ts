@@ -342,3 +342,39 @@ describe("auto-compaction trigger follows the live context limit", () => {
     );
   });
 });
+
+it.each(["estimated", "projected"] as const)("rejects an over-limit %s candidate after restoring live context", async measurement => {
+  const original = messages().map((message, index) => index === 1 ? { ...message, content: "output ".repeat(15_000) } : message);
+  const before = structuredClone(original);
+  const refreshSessionState = vi.fn((_plan, target: ChatMessage[]) => {
+    target.push({ role: "system", content: "runtime context ".repeat(measurement === "estimated" ? 10_000 : 4_000) });
+  });
+  const summarize = vi.fn(async () => "## Current state\nThe earlier report was checked and can be summarized without losing the active request.\n## Next steps\nVerify the last conclusion against the retained evidence.");
+  const writeCompleted = vi.fn();
+  const writeFailed = vi.fn();
+  const clearSuccessfulRequestSnapshot = vi.fn();
+  const coordinator = createCompactionCoordinator(ports({
+    messages: original, contextLimitTokens: () => 48_000, refreshSessionState, summarize,
+    estimateRequestTokens: candidate => candidate === original ? 45_000 : 25_000,
+    measureRequestTokens: measurement === "estimated" ? undefined : estimate => estimate * 2,
+    writeCompleted, writeFailed, clearSuccessfulRequestSnapshot,
+  }));
+  await coordinator("forced", { bypassThreshold: true });
+  await coordinator("forced", { bypassThreshold: true, retrySuppressed: true });
+  expect(summarize).toHaveBeenCalledTimes(1);
+  expect(refreshSessionState).toHaveBeenCalledTimes(1);
+  expect(writeFailed).toHaveBeenCalledWith("compact-test", expect.stringContaining("would not fit"), expect.any(Number), expect.any(String));
+  expect(writeCompleted).not.toHaveBeenCalled();
+  expect(clearSuccessfulRequestSnapshot).not.toHaveBeenCalled();
+  expect(original).toEqual(before);
+});
+
+it("does not pay for the same non-shrinking summary again after a forced retry", async () => {
+  const summarize = vi.fn(async () => "## Current state\n" + "Extra draft text. ".repeat(100));
+  const writeFailed = vi.fn();
+  const coordinator = createCompactionCoordinator(ports({ summarize, writeFailed }));
+  await coordinator("automatic");
+  await coordinator("overflow", { bypassThreshold: true, retrySuppressed: true });
+  expect(summarize).toHaveBeenCalledTimes(1);
+  expect(writeFailed).toHaveBeenCalledTimes(1);
+});

@@ -122,6 +122,9 @@ function safeEngagementActionsForToolCall(
 import { auditLog } from "../store/logs.js";
 import { loadProjectContext } from "../store/project.js";
 import { withSessionAffinity } from "../llm/session-affinity.js";
+import { stepBudget } from "./turn/loop/request-assembly.js";
+import { createPlanContextTracker } from "./plan/context-delta.js";
+import { getReliabilityPolicy } from "./reliability-policy.js";
 import {
   upsertActiveSkillsMessage,
   upsertAgentInstructionsMessage,
@@ -215,6 +218,7 @@ export interface AgentRunOptions {
   onMessages?: ((messages: ChatMessage[]) => void) | undefined;
   onSuccessfulRequest?:
     ((snapshot: SuccessfulRequestSnapshot) => void) | undefined;
+  onRequestSnapshotInvalidated?: (() => void) | undefined;
   previousSuccessfulRequest?: SuccessfulRequestSnapshot | undefined;
   providerReportedContextTokens?: number | undefined;
   onOutcome?:
@@ -490,6 +494,8 @@ export async function runAgentTurn(
     if (reaContext) systemSections.push(reaContext);
     const composeCurrentSystemPrompt = (native: boolean): string =>
       buildStableSystemContent(native);
+    const planContextTracker = getReliabilityPolicy().planDeltas
+      ? (session.planContextTracker ??= createPlanContextTracker()) : undefined;
     const composed = composeTurnMessages({
       prompt,
       displayPrompt: options.displayPrompt,
@@ -505,13 +511,13 @@ export async function runAgentTurn(
       skillsBlock: activeSkillsBlock,
       plan: activePlan,
       planApproved: session.planApproved.value,
+      planContextTracker,
     });
     const messages = composed.messages;
-    const requestContextMessage = composed.requestContextMessage;
     liveMessages = messages;
-    const refreshInjectedBlocks = (): void => {
-      upsertAgentInstructionsMessage(messages, agentInstructionsBlock);
-      upsertActiveSkillsMessage(messages, activeSkillsBlock);
+    const refreshInjectedBlocks = (target: ChatMessage[]): void => {
+      upsertAgentInstructionsMessage(target, agentInstructionsBlock);
+      upsertActiveSkillsMessage(target, activeSkillsBlock);
     };
     const responderWakeSetup = setUpResponderWake({
       prompt,
@@ -541,9 +547,7 @@ export async function runAgentTurn(
       claimNextNotification: (leaseId) =>
         jobManager.claimNextResponderNotification(session.sessionId, leaseId),
     });
-    let refreshSessionState: (
-      plan?: SessionPlan | null | undefined,
-    ) => void = () => undefined;
+    let refreshSessionState: ReturnType<typeof buildSessionStateRefresher> = () => undefined;
     const {
       recoveryUserMessage,
       upsertActionCycleRecovery,
@@ -583,7 +587,6 @@ export async function runAgentTurn(
     refreshSessionState = buildSessionStateRefresher({
       messages,
       prompt,
-      requestContextMessage,
       refreshInjectedBlocks,
       suppressed: idleOrSocialPrompt || informationalQuery,
       requiresState: buildLikeTurn || pentestLikeTurn,
@@ -591,6 +594,7 @@ export async function runAgentTurn(
       pentestSession,
       evidenceFlags,
       activePlan: () => activePlan,
+      planContextTracker,
       planApproved: () => session.planApproved.value,
       runningJobs: () => jobManager.getRunningJobs(session.sessionId),
       projectRoot: getActiveProjectRoot,
@@ -730,10 +734,7 @@ export async function runAgentTurn(
     let lastCompactionMsgCount = 0;
     const compactionAttempts = new CompactionAttemptLedger();
     const compactionExecutionState: CompactionExecutionState = {};
-    const toolResultHashes = new Map<
-      string,
-      { toolName: string; count: number }
-    >();
+    const toolResultHashes = new Map<string, boolean>();
 
     const measureRequestTokens = (estimatedTokens: number): number | undefined =>
       loop.providerMeasurement
@@ -771,8 +772,12 @@ export async function runAgentTurn(
         requestSnapshot: () => loop.lastSuccessfulRequestSnapshot,
         measureRequestTokens,
         thinking: () => thinking,
+        outputReserve: toolsAttached => stepBudget({
+          provider: loop.provider, model: loop.model, contextLimitTokens: currentContextLimitTokens(), nativeToolsActive, thinking,
+        }, loop, toolsAttached).minimumStepMaxTokens,
         clearRequestSnapshot: () => {
           loop.lastSuccessfulRequestSnapshot = undefined;
+          options.onRequestSnapshotInvalidated?.();
         },
         clearProviderMeasurement: () => {
           loop.providerMeasurement = undefined;
@@ -781,7 +786,8 @@ export async function runAgentTurn(
         skillsBlock: () => activeSkillsBlock,
         planApproved: () => session.planApproved.value,
         resetReadOnlyGuard: () => loopGuard.resetReadOnly(),
-        refreshSessionState: (plan) => refreshSessionState(plan),
+        restoreRequestContext: composed.restoreRequestContext,
+        refreshSessionState: (plan, target) => refreshSessionState(plan ?? null, target),
         setLastCompactionMsgCount: (count) => {
           lastCompactionMsgCount = count;
         },

@@ -21,6 +21,7 @@ import { decidePlanCallDeferral } from "./plan-call-deferral.js";
 import { executeToolGroups } from "./group-execution.js";
 import { formatToolArgs } from "../../tool-call-parser.js";
 import { getActiveProjectRoot } from "../../project-root.js";
+import { safeCwd } from "../../../os/cwd.js";
 import { groupToolCallsForExecution } from "../../tool-call-parser.js";
 import { handleEmptyResponse } from "./empty-response.js";
 import { handleOutputBudgetExhaustion } from "./output-budget.js";
@@ -53,9 +54,7 @@ import { requestRound } from "./round-request.js";
 import { createStreamSession } from "./stream-session.js";
 import type { TurnOutcome } from "../../turn-outcome.js";
 import type { TurnLoopDeps } from "./deps.js";
-import { resolveAnswerPath, finishWithAnswer } from "./answer-path.js";
-import { declarationText, isTurnEndCall, resolveDeclaredTurnEnd } from "./declared-turn-end.js";
-import { TURN_END_FINAL_MESSAGE_REQUEST } from "../turn-completion.js";
+import { resolveAnswerPath } from "./answer-path.js";
 import { SubagentInbox, SubagentInboxCapacityError } from "../subagent-inbox.js";
 import { retireRejectedReasoningReplay } from "../../../llm/routing/attempt-request.js";
 import { resolveEffectiveContextLimit } from "../../request-accounting.js";
@@ -453,7 +452,6 @@ export const runTurnRounds = async (
             messages: deps.messages,
             toolsAttached,
             planModeWithoutPlan: deps.isPlanMode && !deps.activePlan,
-            turnEnd: true,
             maxRetries: deps.loop.provider === "kiro" ? 4 : undefined,
             notify: deps.writeNotice,
             commitAssistantRetry,
@@ -570,7 +568,7 @@ export const runTurnRounds = async (
       bound = reconciled.bound;
       toRun = reconciled.toRun;
       const allCalls = toRun.map((b) => b.call);
-      const actionSequenceCalls = bound.filter((entry) => !isTurnEndCall(entry.call)).map((entry) => {
+      const actionSequenceCalls = bound.map((entry) => {
         const candidate = entry.call;
         const stateKey = deps.probeStateKey(candidate);
         return {
@@ -711,7 +709,6 @@ export const runTurnRounds = async (
         Boolean(deps.activePlan && deps.activePlan.tasks.length > 0),
         allCalls.length,
       );
-      const stepsBeforeRound = deps.counters.productiveSteps;
 
       const planRemindedAt = new Set<number>();
       const toolResultRecorder = createToolResultRecorder({
@@ -719,6 +716,7 @@ export const runTurnRounds = async (
         useNativeToolHistory: historyNativeCalls.length > 0,
         deferredPostToolMessages: deps.deferredPostToolMessages,
         seenHashes: deps.toolResultHashes,
+        sourceScope: getActiveProjectRoot() ?? safeCwd(),
         remindedAt: planRemindedAt,
         writeNotice: deps.writeNotice,
       });
@@ -904,33 +902,6 @@ export const runTurnRounds = async (
         deps.moveTurn("aborted", "turn aborted");
         deps.writeAbort();
         return deps.finishTurn(deps.loop.lastAnswer, deps.counters.productiveSteps, "aborted");
-      }
-
-      const trailingDeclaredText =
-        !beforeTool && round.turnEndDeclared && !recoveredFromBareJson
-          ? stripToolCallSurfaces(toolDisplayText).trim() || declarationText(allCalls, "answer")
-          : "";
-      const declaredTurnEnd = resolveDeclaredTurnEnd(deps.counters.completion, {
-        declared: round.turnEndDeclared,
-        calls: allCalls,
-        outcomesNeedReview: round.outcomesNeedReview,
-        visibleText: beforeTool || trailingDeclaredText,
-        stepsBeforeRound,
-        productiveSteps: deps.counters.productiveSteps,
-        unreadResponders: deps.responderClaims.size > 0,
-      });
-      if (declaredTurnEnd.kind === "request-final-message") {
-        deps.messages.push(deps.recoveryUserMessage(TURN_END_FINAL_MESSAGE_REQUEST));
-      } else if (declaredTurnEnd.kind === "finish") {
-        if (!(await subagentInbox.beforeFinal(deps.options.signal, () => {
-          deps.emit({ type: "status", text: "waiting for delegated work" });
-        }, deps.steering))) {
-          return finishWithAnswer(deps, {
-            answer: declaredTurnEnd.answer,
-            displayAnswer: trailingDeclaredText,
-            turnEndReason: declaredTurnEnd.reason,
-          });
-        }
       }
 
       await deps.maybeAutoCompact("post-tool-token-budget");

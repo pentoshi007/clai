@@ -2,7 +2,6 @@ import type { ToolDefinition } from "../types.js";
 import { toSnakeWireName, toWireName } from "../llm/tool-protocol.js";
 import { byName } from "./definitions/selection.js";
 import { TOOL_DEFINITIONS } from "./definitions/aggregate.js";
-import { TURN_END_TOOL_NAME } from "./turn-end.js";
 import { USER_ASK_TOOL_NAME } from "./user-ask.js";
 export { TOOL_DEFINITIONS };
 export {
@@ -25,7 +24,6 @@ export const RESPONDER_TOOL_NAMES = new Set(["job.read"]);
 export const RUNNER_META_TOOL_NAMES = new Set([
   ...PLAN_TOOL_NAMES,
   ...RESPONDER_TOOL_NAMES,
-  TURN_END_TOOL_NAME,
   USER_ASK_TOOL_NAME,
 ]);
 

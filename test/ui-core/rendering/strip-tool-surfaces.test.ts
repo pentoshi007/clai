@@ -72,4 +72,42 @@ describe("stripToolCallSurfaces", () => {
   it("never hides plain prose that merely contains an angle bracket", () => {
     expect(stripToolCallSurfaces("a < b and c < d")).toBe("a < b and c < d");
   });
+
+  it("strips unmatched closing XML tool tags outside code while keeping matched examples", () => {
+    const leaked = "Job finished.\n</parameter>\n</invoke>\n</function>\n</tool_call>";
+    expect(stripToolCallSurfaces(leaked).trim()).toBe("Job finished.");
+    const matched = 'Example <invoke name="example"><parameter>hello</parameter></invoke>.';
+    expect(stripToolCallSurfaces(matched)).toBe(matched);
+    const fenced = "```xml\n</tool_call>\n</parameter>\n```";
+    expect(stripToolCallSurfaces(fenced)).toBe(fenced);
+  });
+
+  it("strips bare leaked tool blocks and hallucinated tool_result simulations outside code", () => {
+    const bare = 'Checking payment path.\n\nshell_exec\n{"command":"rg payment chunks/*.js"}';
+    expect(stripToolCallSurfaces(bare).trim()).toBe("Checking payment path.");
+    const simulated = [
+      "Rate-limited by Cloudflare.",
+      "",
+      "str_replace_editor",
+      "",
+      "I duplicated that call.",
+      "",
+      "shell_exec",
+      '{"command":"curl -sS https://example.com"}',
+      "</tool_call>",
+      "",
+      "tool_result",
+      '{"output":"403"}',
+      "",
+      "Let me check.",
+    ].join("\n");
+    expect(stripToolCallSurfaces(simulated).trim()).toBe("Rate-limited by Cloudflare.");
+    const fenced = '```text\nshell_exec\n{"command":"ls"}\n```';
+    expect(stripToolCallSurfaces(fenced)).toBe(fenced);
+  });
+
+  it("strips trailing bare tool blocks closed by </tool_call>", () => {
+    const raw = 'Inspecting.\n\nshell_exec\n{"command":"ls"}\n</tool_call>';
+    expect(stripToolCallSurfaces(raw).trim()).toBe("Inspecting.");
+  });
 });

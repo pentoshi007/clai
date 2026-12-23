@@ -10,7 +10,7 @@ import type {
   ReasoningPreference,
   SuccessfulRequestSnapshot,
 } from "../../types.js";
-import { planCompactionReplay } from "../compaction-executor.js";
+import { missingStableSystem, planCompactionReplay } from "../compaction-executor.js";
 import { projectToolHistory } from "../tool-history.js";
 import { canRetryWithExcerpt } from "./goal-failure.js";
 import { GOAL_EVALUATOR_SYSTEM_PROMPT, goalEvaluationPrompt } from "./goal-prompts.js";
@@ -31,6 +31,7 @@ export interface GoalEvaluationInput {
   readonly objective: string;
   readonly history: readonly ChatMessage[];
   readonly baseRequest?: SuccessfulRequestSnapshot | undefined;
+  readonly stableSystem?: string | undefined;
   readonly provider: ProviderId;
   readonly model: string;
   readonly thinking?: ReasoningPreference | undefined;
@@ -58,12 +59,13 @@ function replayOutputTokens(base: SuccessfulRequestSnapshot): number {
 
 export function buildGoalReplayRequest(input: GoalEvaluationInput): CompletionRequest | undefined {
   const base = input.baseRequest;
-  if (!base) return undefined;
+  if (base?.provider !== input.provider || base.model !== input.model) return undefined;
   const prompt = goalEvaluationPrompt(input.objective);
   const maxTokens = replayOutputTokens(base);
+  const history = projectToolHistory(input.history).messages;
   const plan = planCompactionReplay({
     baseRequest: base,
-    history: projectToolHistory(input.history).messages,
+    history: [...missingStableSystem(history, input.stableSystem), ...history],
     prompt,
     maxTokens,
     contextLimitTokens: input.contextLimitTokens,

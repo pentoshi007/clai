@@ -45,8 +45,6 @@ export const EVIDENCE_ECONOMY = [
   "Send calls together when inputs are known and they can run safely and independently. Widen checks for material edge cases or missing evidence; never skip them to save tokens.",
 ].join(" ");
 
-const finalResponseContract = "Whenever you stop, pause or wait, send the final message and turn.end in one response. Never defer the call to another round. Send the reply once as text or in answer. Use answered for greetings or questions, needs_user_input for approval or a user action, blocked for blockers, paused for an update and wait, stop_requested when asked to stop, completed for verified completion. Open tasks do not override a pause or authorize resuming on a question. On a turn end check, confirm with reason alone.";
-
 const callSchedulingContract = "Run independent tools and foreground commands in parallel whenever safe. Reads overlap automatically; use after:[] on each independent foreground shell.exec so processes run together without background jobs. Serialize writes, shared outputs, ports or locks, and uncertain effects. On shell.exec, fs.*, media or web calls, use after:[1,2] only if calls 1 and 2 in this response must succeed; failure skips dependents. Wait for results before choosing inputs that depend on them.";
 
 const taskPlacementContract = "Set one-based position on a new task or batch to insert directly. Use task.move only for existing tasks.";
@@ -62,7 +60,7 @@ const compactExecutionContract = `# EXECUTION CONTRACT
 - For complex Agent work call plan.create with {"goal":"<short outcome>","tasks":["…","…"]} or task objects. Skip the written plan and recap. On each follow-up, keep one short goal covering all requests. Use one plan.update for a one-line title covering old and new scope plus only new tasks. If the title still fits, use one task.add with a tasks array. ${taskPlacementContract} Plan mode requires goal, kind, detailed brief and complete tasks.
 - Debug with reproduction + falsifiable hypothesis; verify original failure and regressions; do not weaken checks. If attempts add no evidence, change approach.
 - Track material security surfaces/trust boundaries as tested, untested or blocked. Distinguish suspicions from reproduced findings; use negative controls. Report evidence, impact, remediation and gaps. No finite assessment proves all vulnerabilities were found.
-- Reconcile all requested scope before stopping. Separate confirmed results, assumptions, failed checks and unfinished work. Budgets/missing access are limits to disclose, not evidence of completion. ${finalResponseContract}
+- Reconcile all requested scope before stopping. Separate confirmed results, assumptions, failed checks and unfinished work. Budgets/missing access are limits to disclose, not evidence of completion.
 
 ${projectInstructionPolicy}
 `;
@@ -92,7 +90,7 @@ ${compactExecutionContract}
 {"name":"tool.name","args":{}}
 \`\`\`
 
-After a tool result, next call, or a concise final message followed by the turn.end block in the same message. Emit independent read-only calls together in one message; they run in parallel. No tool calls inside thinking tags.
+After a tool result, next call or concise final answer. Emit independent read-only calls together in one message; they run in parallel. No tool calls inside thinking tags.
 
 # WORKING RULES
 
@@ -271,7 +269,7 @@ function renderPromptTemplate(
   stableEnvironment: boolean,
 ): string {
   const rendered = render(template, {
-    evidence_economy: EVIDENCE_ECONOMY, turn_end_contract: finalResponseContract,
+    evidence_economy: EVIDENCE_ECONOMY,
     call_scheduling: callSchedulingContract, task_placement: taskPlacementContract, ...values,
   });
   return stableEnvironment
@@ -344,30 +342,6 @@ export function applyImageViewAvailability(
       return [];
     })
     .join("\n");
-}
-
-const TURN_END_PROMPT_TEXT: ReadonlyArray<readonly [string, string]> = [
-  [" Stop in one response: your final message plus a turn.end call.", ""],
-  [` ${finalResponseContract}`, ""],
-  [
-    "- After tools run, read outputs, then next tools, or your final message followed by the turn.end block in the same message.",
-    "- After tools run, read outputs, then next tools or final prose.",
-  ],
-  [
-    "After a tool result, next call, or a concise final message followed by the turn.end block in the same message.",
-    "After a tool result, next call or concise final answer.",
-  ],
-];
-
-export function applyTurnEndAvailability(
-  prompt: string,
-  available: boolean,
-): string {
-  if (available) return prompt;
-  return TURN_END_PROMPT_TEXT.reduce(
-    (text, [declared, plain]) => text.replace(declared, plain),
-    prompt,
-  ).replace(/^- turn\.end:.*\n/m, "");
 }
 
 export function currentDateTimeContext(now = new Date()): string {
@@ -470,7 +444,6 @@ export function renderAgentSystemPrompt(
     slimNative?: boolean;
     stableEnvironment?: boolean;
     imageView?: boolean;
-    turnEnd?: boolean;
     subagents?: boolean;
     pentest?: boolean;
   },
@@ -497,10 +470,7 @@ export function renderAgentSystemPrompt(
     stableEnvironment,
   );
   const stablePrompt = applySubagentAvailability(
-    applyTurnEndAvailability(
-      applyImageViewAvailability(rendered, options?.imageView !== false),
-      options?.turnEnd === true,
-    ),
+    applyImageViewAvailability(rendered, options?.imageView !== false),
     options?.subagents !== false,
   );
   return `${stablePrompt}\n\n${FS_EDIT_DISCIPLINE}`;
@@ -513,7 +483,6 @@ export function renderCompactAgentSystemPrompt(
     nativeTools?: boolean;
     stableEnvironment?: boolean;
     imageView?: boolean;
-    turnEnd?: boolean;
     subagents?: boolean;
   },
 ): string {
@@ -524,10 +493,7 @@ export function renderCompactAgentSystemPrompt(
     stableEnvironment,
   );
   return applySubagentAvailability(
-    applyTurnEndAvailability(
-      applyImageViewAvailability(rendered, options?.imageView !== false),
-      options?.turnEnd === true,
-    ),
+    applyImageViewAvailability(rendered, options?.imageView !== false),
     options?.subagents !== false,
   );
 }

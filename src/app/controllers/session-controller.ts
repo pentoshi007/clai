@@ -60,6 +60,8 @@ import { getConfig, getProviderModel } from "../../store/config.js";
 import { beginSessionWorkspace, getActiveSessionWorkspace, type SessionWorkspace } from "../../store/session-workspace.js";
 import { safeCwd } from "../../os/cwd.js";
 import { materializeHistoryImages } from "../../store/history.js";
+import { imageBudgetFor } from "../../attachments/image-content.js";
+import { capturedStableSystem } from "../../agent/compaction-executor.js";
 import {
   runSessionCompaction,
   type SessionCompactResult,
@@ -832,11 +834,15 @@ export class SessionController implements Disposable {
     const provider = base?.provider ?? this.provider ?? config.defaultProvider;
     const model = base?.model ?? this.model ?? getProviderModel(provider);
     const generation = this.lifecycleGeneration;
+    const history = base && this.history.some(message => message.images?.length)
+      ? await materializeHistoryImages(this.history, imageBudgetFor(provider, model), signal)
+      : this.history;
     const evaluation = await withSessionAffinity(this.sessionIdValue, () =>
       evaluateGoal({
         objective,
-        history: this.history,
+        history,
         baseRequest: base,
+        stableSystem: capturedStableSystem(base),
         provider,
         model,
         ...(provider === "codex" ? { thinking: { ...this.thinkingValue } } : {}),
@@ -1082,6 +1088,7 @@ export class SessionController implements Disposable {
 
     const source = this.compactionSource();
     const generation = this.lifecycleGeneration;
+    const version = this.contentVersion;
     const compactionId = String(this.sequencer.ids.message());
     const abortController = new AbortController();
     this.compactingFlag = true;
@@ -1091,21 +1098,30 @@ export class SessionController implements Disposable {
     this.notifyState();
     try {
       const durableEnvelope = await this.compactionEnvelope(source.history);
+      const history = source.history.some(message => message.images?.length)
+        ? await materializeHistoryImages(source.history, imageBudgetFor(source.provider, source.model), abortController.signal)
+        : source.history;
       return await withSessionAffinity(this.sessionIdValue, () =>
         runSessionCompaction({
           ...source,
+          history,
           sessionTranscript,
           keepRecent,
           signal: abortController.signal,
           purpose: options.purpose,
+          continuationPrefix: options.purpose === "plan-implement" ? this.deps.agent.requestPrefix?.({
+            provider: source.provider, model: source.model, mode: "agent",
+            contextLimitTokens: source.contextLimitTokens, thinking: source.requestSettings.thinking,
+          }, this.policy) : undefined,
           durableEnvelope,
           persist: options.persist !== false,
           compactionId,
           sequencer: this.sequencer,
           emit: this.deps.emit,
-          isCurrent: () => generation === this.lifecycleGeneration,
+          isCurrent: () => generation === this.lifecycleGeneration && version === this.contentVersion &&
+            source.contextLimitTokens === customContextLimit(source.provider, source.model),
           commit: (result, reported) => {
-            this.history = result.messages;
+            this.history = pathBackedMessages(result.messages);
             if (result.summarized) {
               this.contentVersion += 1;
               this.lastMainRequestSnapshot = undefined;
@@ -1447,6 +1463,9 @@ export class SessionController implements Disposable {
       onSuccessfulRequest: (snapshot) => {
         if (turnGeneration !== this.lifecycleGeneration) return;
         this.lastMainRequestSnapshot = snapshot;
+      },
+      onRequestSnapshotInvalidated: () => {
+        if (turnGeneration === this.lifecycleGeneration) this.lastMainRequestSnapshot = undefined;
       },
       onGeneration: (metrics) => {
         if (turnGeneration !== this.lifecycleGeneration || this.effectiveProvider !== provider ||

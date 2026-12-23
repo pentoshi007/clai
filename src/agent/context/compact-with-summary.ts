@@ -44,6 +44,8 @@ import {
 import { DURABLE_ENVELOPE_PREFIX } from "../durable-envelope.js";
 import { latestKeyedBlock, upsertAgentInstructionsMessage } from "../injected-blocks.js";
 import { estimateMessagesTokens } from "../request-accounting.js";
+import { CompactionOverLimitError } from "../compaction/summary-request.js";
+import { restoreToolResultReferences } from "../reliability-policy.js";
 import { isResponderResultLedgerMessage, RESPONDER_RESULT_LEDGER_PREFIX } from "../responder-context.js";
 import {
   collapseOversizedToolHistory,
@@ -211,8 +213,10 @@ function serializedBudgets(source: Source, input: ReturnType<typeof serializedHi
   const map = buildCompactionChunkPrompt({ chunk: "", index: 0, total: 1, purpose: instruction.purpose });
   const mapBudget = budget - (COMPACTION_MAP_MAX_COMPLETION_TOKENS - COMPACTION_MAX_COMPLETION_TOKENS);
   const chunkChars = mapBudget > 0 ? Math.max(1, Math.floor((mapBudget - fixed(map) - 8) * 3.3)) : COMPACTION_CHUNK_CHAR_BUDGET;
-  const sliceChars = budget > 0 ? Math.floor((budget - fixed(single) - 8) * 3.3) : chunkChars;
-  return { chunkChars, sliceChars };
+  const fixedTokens = fixed(single) + 8;
+  const bounded = source.options.singlePassInputBudgetTokens !== undefined;
+  const sliceChars = bounded ? Math.floor((budget - fixedTokens) * 3.3) : chunkChars;
+  return { chunkChars, sliceChars, fixedTokens };
 }
 
 function transcriptSlice(source: Source, budget: number) {
@@ -233,7 +237,8 @@ function transcriptSlice(source: Source, budget: number) {
   }
   if (end === start) end++;
   while (end < tailStart && messages[end]?.role === "tool") {
-    records.push(transcriptRecord(messages[end]!).rendered);
+    const receipt = messages[end]!;
+    records.push(transcriptRecord(receipt).rendered);
     end++;
   }
   return { text: compactExcerpt(records.join("\n\n"), budget), end };
@@ -242,10 +247,19 @@ function transcriptSlice(source: Source, budget: number) {
 async function summarizeTranscript(source: Source, summarize: Summarize): Promise<Summary> {
   const input = serializedHistory(source);
   const { prefix, instruction, transcript } = input;
-  const { chunkChars, sliceChars } = serializedBudgets(source, input);
+  const { chunkChars, sliceChars, fixedTokens } = serializedBudgets(source, input);
+  const bounded = source.options.singlePassInputBudgetTokens !== undefined;
+  if (source.options.singleAdmission && sliceChars <= 0 && !source.visual) {
+    throw new CompactionOverLimitError(
+      `compaction failed: the context limit leaves no room for the fixed summary input (~${fixedTokens.toLocaleString()} tokens) after reserving tools and summary output; original context retained`,
+      fixedTokens,
+      source.budget,
+    );
+  }
   const chunks = chunkTranscriptForCompaction(transcript, chunkChars);
   const retainedStart = source.tailStart;
-  if (chunks.length <= 1 && !source.options.forcePrefixSlice) {
+  const transcriptFits = !bounded || transcript.length <= sliceChars;
+  if (chunks.length <= 1 && !source.options.forcePrefixSlice && (transcriptFits || !source.options.singleAdmission)) {
     const prompt = buildCompactionUserPrompt({ ...instruction, source: { kind: "transcript", text: transcript } });
     return { text: await summarize(prompt, { phase: "single", ...prefix }), strategy: "single", retainedStart };
   }
@@ -320,6 +334,7 @@ function continuation(source: Source, summary: Summary): ChatMessage[] {
     if (estimateMessagesTokens(compacted) <= POST_COMPACT_SOFT_UPPER_BAND_TOKENS) break;
   }
   collapseOversizedToolHistory(compacted);
+  restoreToolResultReferences(messages, compacted);
   if (hasOrphanToolMessages(compacted)) throw new Error("compaction failed: would produce orphan tool messages — keeping full history");
   return compacted;
 }

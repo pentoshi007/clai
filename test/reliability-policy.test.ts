@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChatMessage } from "../src/types.js";
 import {
   AUTO_COMPACT_HEADROOM_TOKENS,
   autoCompactHeadroomTokens,
@@ -18,7 +19,7 @@ import {
   dedupeToolContextOutput,
   freeTierGuardNotices,
   getReliabilityPolicy,
-  hashToolResultContent,
+  restoreToolResultReferences,
   outputBudgetWasExhausted,
   resolveStepMaxTokens,
 } from "../src/agent/reliability-policy.js";
@@ -287,79 +288,44 @@ describe("reliability policy (E1–E6)", () => {
     ).toEqual([]);
   });
 
-  it("E5: dedupes identical large tool bodies to a pointer", () => {
-    const body = "x".repeat(500) + "\nunique-tail";
-    const seen = new Map<string, { toolName: string; count: number }>();
-    const first = dedupeToolContextOutput({
-      content: body,
-      toolName: "fs.read",
-      seenHashes: seen,
-    });
-    expect(first.deduped).toBe(false);
-    expect(first.content).toBe(body);
-
-    const second = dedupeToolContextOutput({
-      content: body,
-      toolName: "fs.read",
-      artifactPath: "/tmp/art.txt",
-      seenHashes: seen,
-    });
-    expect(second.deduped).toBe(true);
-    expect(second.content).toMatch(/duplicate tool output/i);
-    expect(second.content).toContain("/tmp/art.txt");
-    expect(second.content).not.toContain("unique-tail");
-    expect(second.hash).toBe(hashToolResultContent(body));
+  it("dedupes the second, third and fourth identical bodies while an exact source remains", () => {
+    const messages: ChatMessage[] = [];
+    const content = "x".repeat(500) + "\nunique-tail";
+    const header = "Tool shell.exec result (exit=0, ok=true):\n";
+    const input = { content, header, toolName: "shell.exec", args: { command: "npm run build" }, seenHashes: new Map(), messages };
+    for (let index = 0; index < 4; index++) {
+      const result = dedupeToolContextOutput(input);
+      expect(result.evidence?.reference === true).toBe(index > 0);
+      if (index > 0) expect(result.content).not.toContain("unique-tail");
+      messages.push({ role: "tool", content: header + result.content, toolResultEvidence: result.evidence });
+    }
+    messages.shift();
+    expect(dedupeToolContextOutput(input).content).toBe(content);
+    restoreToolResultReferences([{ role: "tool", content: header + content, toolResultEvidence: { key: messages[0]!.toolResultEvidence!.key } }], messages);
+    expect(messages[0]!.content).toBe(header + content);
+    expect(messages[0]!.toolResultEvidence?.reference).toBeUndefined();
   });
 
-  it("E5: serves full content again when an already-collapsed body repeats", () => {
-    const body = "z".repeat(600) + "\nrecoverable-tail";
-    const seen = new Map<string, { toolName: string; count: number }>();
-    const first = dedupeToolContextOutput({ content: body, toolName: "fs.read", seenHashes: seen });
-    const second = dedupeToolContextOutput({ content: body, toolName: "fs.read", seenHashes: seen });
-    const third = dedupeToolContextOutput({ content: body, toolName: "fs.read", seenHashes: seen });
-    expect(first.deduped).toBe(false);
-    expect(second.deduped).toBe(true);
-    expect(third.deduped).toBe(false);
-    expect(third.content).toBe(body);
-    expect(third.content).toContain("recoverable-tail");
+  it("does not point to another command or workspace with the same body", () => {
+    const content = "same output ".repeat(100);
+    const header = "Tool shell.exec result (exit=0, ok=true):\n";
+    const messages: ChatMessage[] = [];
+    const input = { content, header, toolName: "shell.exec", args: { command: "npm test" }, sourceScope: "/one", seenHashes: new Map(), messages };
+    const first = dedupeToolContextOutput(input);
+    messages.push({ role: "tool", content: header + content, toolResultEvidence: first.evidence });
+    expect(dedupeToolContextOutput({ ...input, args: { command: "npm run build" } }).content).toBe(content);
+    expect(dedupeToolContextOutput({ ...input, sourceScope: "/two" }).content).toBe(content);
+    expect(dedupeToolContextOutput(input).evidence?.reference).toBe(true);
   });
 
-  it("E5: does not pointer-collapse tiny results", () => {
-    const seen = new Map<string, { toolName: string; count: number }>();
-    const tiny = "ok";
-    const a = dedupeToolContextOutput({
-      content: tiny,
-      toolName: "sysinfo",
-      seenHashes: seen,
-    });
-    const b = dedupeToolContextOutput({
-      content: tiny,
-      toolName: "sysinfo",
-      seenHashes: seen,
-    });
-    expect(a.deduped).toBe(false);
-    expect(b.deduped).toBe(false);
-    expect(b.content).toBe(tiny);
-  });
-
-  it("E5 can be disabled", () => {
+  it("does not pointer-collapse tiny results or when deduplication is disabled", () => {
+    const header = "Tool fs.read result (exit=0, ok=true):\n";
+    const messages: ChatMessage[] = [];
+    const input = { content: "y".repeat(800), header, toolName: "fs.read", args: { path: "main.ts" }, seenHashes: new Map(), messages };
+    expect(dedupeToolContextOutput({ ...input, content: "ok" })).toEqual({ content: "ok" });
+    const source = dedupeToolContextOutput(input);
+    messages.push({ role: "tool", content: header + source.content, toolResultEvidence: source.evidence });
     process.env.CLAI_TOOL_RESULT_DEDUP = "0";
-    const body = "y".repeat(800);
-    const seen = new Map<string, { toolName: string; count: number }>();
-    const policy = getReliabilityPolicy();
-    dedupeToolContextOutput({
-      content: body,
-      toolName: "fs.read",
-      seenHashes: seen,
-      policy,
-    });
-    const second = dedupeToolContextOutput({
-      content: body,
-      toolName: "fs.read",
-      seenHashes: seen,
-      policy,
-    });
-    expect(second.deduped).toBe(false);
-    expect(second.content).toBe(body);
+    expect(dedupeToolContextOutput(input)).toEqual({ content: input.content });
   });
 });

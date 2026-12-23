@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { getConfig, providerCategory } from "../store/config.js";
 import type { ChatMessage, ProviderId } from "../types.js";
 
@@ -163,78 +162,61 @@ export function freeTierGuardNotices(input: {
   return notices;
 }
 
-export function hashToolResultContent(content: string): string {
-  return createHash("sha256").update(content).digest("hex").slice(0, 16);
-}
-
-interface ReadContext {
-  readonly args: Record<string, unknown>;
+interface RepeatableResult {
+  readonly content: string;
   readonly header: string;
+  readonly toolName: string;
+  readonly args: Record<string, unknown>;
+  readonly sourceScope?: string | undefined;
+  readonly messages: readonly ChatMessage[];
+  readonly seenHashes: Map<string, boolean>;
+  readonly policy?: ReliabilityPolicy | undefined;
 }
 
-function hasRetainedRead(
-  messages: readonly ChatMessage[],
-  read: ReadContext,
-  content: string,
-  pointer: string,
-): boolean {
+function retainsCompleteResult(messages: readonly ChatMessage[], key: string, content: string): boolean {
   for (let index = messages.length - 1; index >= 0; index--) {
-    const assistant = messages[index]!;
-    if (assistant.role !== "assistant") continue;
-    const call = assistant.toolCalls?.find((candidate) =>
-      candidate.name === "fs.read" && isDeepStrictEqual(candidate.args, read.args),
-    );
-    if (!call?.id) continue;
-    for (let cursor = index + 1; messages[cursor]?.role === "tool"; cursor++) {
-      const result = messages[cursor]!;
-      if (result.toolCallId !== call.id) continue;
-      if (result.name !== "fs.read" || !result.ok) return false;
-      if (result.content === read.header + pointer) break;
-      return result.content === read.header + content;
-    }
+    const message = messages[index]!;
+    if (message.toolResultEvidence?.key !== key || message.toolResultEvidence.reference) continue;
+    if (message.role === "tool" && message.ok !== false && message.content === content) return true;
   }
   return false;
 }
 
-export function dedupeToolContextOutput(input: {
-  content: string;
-  toolName: string;
-  read?: ReadContext | undefined;
-  artifactPath?: string | undefined;
-  seenHashes: Map<string, { toolName: string; count: number }>;
-  messages?: readonly ChatMessage[] | undefined;
-  policy?: ReliabilityPolicy | undefined;
-}): { content: string; deduped: boolean; hash: string } {
-  const policy = input.policy ?? getReliabilityPolicy();
-  const hash = hashToolResultContent(input.content);
-  const full = { content: input.content, deduped: false, hash };
-  if (!policy.toolResultDedup || input.content.length < 400) {
-    return full;
+export function dedupeToolContextOutput(input: RepeatableResult): {
+  content: string; evidence?: ChatMessage["toolResultEvidence"];
+} {
+  const { content, header, toolName, sourceScope, args, messages, seenHashes } = input;
+  if (content.length < 400 || !(input.policy ?? getReliabilityPolicy()).toolResultDedup) return { content };
+  const key = createHash("sha256").update(JSON.stringify([toolName, args, sourceScope, header])).update(content).digest("hex");
+  const earlier = seenHashes.get(key);
+  seenHashes.set(key, false);
+  const full = { content, evidence: { key } };
+  if (earlier || !retainsCompleteResult(messages, key, header + content)) return full;
+  const preview = content.slice(0, 96).replace(/\s+/g, " ").trim();
+  const pointer = `[duplicate tool output — identical complete ${toolName} result for the same arguments and source; hash=${key.slice(0, 16)}]\nPreview: ${preview}…`;
+  if (pointer.length >= content.length) return full;
+  if (earlier === undefined && toolName === "fs.read") seenHashes.set(key, true);
+  return { content: pointer, evidence: { key, reference: true } };
+}
+
+export function restoreToolResultReferences(source: readonly ChatMessage[], candidate: ChatMessage[]): void {
+  const references = new Set(candidate.flatMap(message => message.toolResultEvidence?.reference ? [message.toolResultEvidence.key] : []));
+  if (!references.size) return;
+  const bodies = new Map<string, string>();
+  for (const message of source) {
+    const evidence = message.toolResultEvidence;
+    if (evidence && !evidence.reference && references.has(evidence.key)) bodies.set(evidence.key, message.content);
   }
-  const { read, messages } = input;
-  const prior = input.seenHashes.get(hash) ?? { toolName: input.toolName, count: 0 };
-  if (prior.count > 0 && messages && !messages.some(
-    (message) => message.role === "tool" && message.content.includes(input.content),
-  )) {
-    prior.count = 0;
+  for (const message of candidate) {
+    const evidence = message.toolResultEvidence;
+    if (evidence && !evidence.reference && bodies.get(evidence.key) === message.content) references.delete(evidence.key);
   }
-  prior.count++;
-  input.seenHashes.set(hash, prior);
-  const firstRead = prior.count === 1 && read !== undefined && messages !== undefined;
-  if (!firstRead && prior.count !== 2) return full;
-  const artifact = input.artifactPath
-    ? ` Full output: ${input.artifactPath}`
-    : "";
-  const head = input.content.slice(0, 200).replace(/\s+/g, " ").trim();
-  const source = firstRead ? "fs.read with the same arguments in history" : `${prior.toolName} this turn`;
-  const content =
-    `[duplicate tool output — identical to earlier ${source}; hash=${hash}]${artifact}\n` +
-    `Preview: ${head}…\n` +
-    `Re-read the prior tool result or artifact if you need the full body; do not assume it changed.`;
-  if (content.length >= input.content.length) return full;
-  if (firstRead) {
-    if (!hasRetainedRead(messages, read, input.content, content)) return full;
-    prior.count++;
+  for (const [index, message] of candidate.entries()) {
+    const evidence = message.toolResultEvidence;
+    if (!evidence?.reference || !references.has(evidence.key)) continue;
+    const content = bodies.get(evidence.key);
+    if (content === undefined) continue;
+    candidate[index] = { ...message, content, toolResultEvidence: { key: evidence.key } };
+    references.delete(evidence.key);
   }
-  return { content, deduped: true, hash };
 }

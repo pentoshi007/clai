@@ -37,16 +37,19 @@ import { forgetMainEffort, resolvedMainEffort, withMainEffortProbe } from "../ma
 import type { LlmProvider, ProviderAuth } from "../provider.js";
 import { legacyReasoningBlockFromArtifacts } from "../reasoning-artifacts.js";
 import { clonePlain } from "../plain-clone.js";
+import { sessionAffinityIdentity } from "../session-affinity.js";
 
 export function successfulRequestSnapshot(
   provider: ProviderId,
   model: string,
   request: CompletionRequest,
 ): SuccessfulRequestSnapshot {
+  const affinity = sessionAffinityIdentity();
   return clonePlain({
     provider,
     model,
     messages: request.messages,
+    ...(affinity ? { lineage: { version: 1 as const, affinity } } : {}),
     ...(request.temperature !== undefined
       ? { temperature: request.temperature }
       : {}),

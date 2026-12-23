@@ -50,6 +50,7 @@ export function createCurrentAgentPort(
         onEvent: handlers.onEvent,
         onMessages: handlers.onMessages,
         onSuccessfulRequest: handlers.onSuccessfulRequest,
+        onRequestSnapshotInvalidated: handlers.onRequestSnapshotInvalidated,
         signal: handlers.signal,
         confirm: handlers.confirm,
         requestSecret: handlers.requestSecret,

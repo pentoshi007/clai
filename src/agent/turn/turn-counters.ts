@@ -1,8 +1,3 @@
-import {
-  createTurnCompletionState,
-  type TurnCompletionState,
-} from "./turn-completion.js";
-
 export const MODEL_ONLY_REPAIR_LIMIT = 6;
 
 export interface TurnCounters {
@@ -12,7 +7,6 @@ export interface TurnCounters {
   malformedFenceRetries: number;
   bareToolJsonRetries: number;
   sentinelToolRetries: number;
-  readonly completion: TurnCompletionState;
 }
 
 export const createTurnCounters = (): TurnCounters => ({
@@ -22,7 +16,6 @@ export const createTurnCounters = (): TurnCounters => ({
   malformedFenceRetries: 0,
   bareToolJsonRetries: 0,
   sentinelToolRetries: 0,
-  completion: createTurnCompletionState(),
 });
 
 export const resetToolRetryCounters = (counters: TurnCounters): void => {

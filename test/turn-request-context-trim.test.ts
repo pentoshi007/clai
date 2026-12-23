@@ -5,7 +5,7 @@ import type { ChatMessage } from "../src/types.js";
 
 const STABLE_BOILERPLATE = "Adaptive professional loop (for work the user wants performed)";
 
-function compose(prompt: string, history?: ChatMessage[]) {
+function compose(prompt: string, history?: ChatMessage[], additionalSections: string[] = []) {
   return composeTurnMessages({
     prompt,
     displayPrompt: prompt,
@@ -15,6 +15,7 @@ function compose(prompt: string, history?: ChatMessage[]) {
     systemSections: [
       "AGENT MODE\nAdaptive professional loop (for work the user wants performed): frame, model, cover, decide, act, verify, reconcile.",
       "REQUEST ENVIRONMENT\nOS: test",
+      ...additionalSections,
     ],
     selectedSkillNames: [],
     nativeToolsActive: true,
@@ -89,4 +90,32 @@ describe("per-prompt request context trim", () => {
     );
     expect(shared.length).toBe(stable1.length);
   });
+});
+
+const rootA = "ACTIVE PROJECT ROOT: /workspace/a";
+const rootB = "ACTIVE PROJECT ROOT: /workspace/b";
+const notes = "Project context from .clai/context.md:\nKeep the exact public identifiers.";
+const stored = (messages: ChatMessage[]) => messages.slice(1);
+
+it("uses only the newest authoritative revision for each section", () => {
+  const first = compose("Inspect the app", [{ role: "tool", content: rootA }], [rootA, notes]);
+  expect(first.requestContextMessage).toContain(rootA);
+  const second = compose("exact", stored(first.messages), [rootB, notes]);
+  expect(second.requestContextMessage).toContain(rootB);
+  expect(second.requestContextMessage).not.toContain(notes);
+  const third = compose("Return to A", stored(second.messages), [rootA]);
+  expect(third.requestContextMessage).toContain(rootA);
+  expect(third.requestContextMessage).toContain("earlier copies are not active context");
+  expect(third.messages.slice(0, second.messages.length)).toEqual(second.messages);
+});
+
+it("recomposes the required project notes and scope when compaction removes their source", () => {
+  const first = compose("Inspect the app", undefined, [rootA, notes]);
+  const followUp = compose("Thanks", stored(first.messages), [rootA, notes]);
+  expect(followUp.requestContextMessage).not.toContain(notes);
+  const compacted: ChatMessage[] = [{ role: "system", content: "Session memory from compacted earlier turns:\nThe project was inspected." }];
+  followUp.restoreRequestContext(compacted);
+  expect(requestContextOf(compacted)).toContain(notes);
+  expect(requestContextOf(compacted)).toContain(rootA);
+  expect(requestContextOf(compacted)).toContain("ENGAGEMENT SCOPE");
 });

@@ -271,13 +271,12 @@ export class SessionGoal {
   }
 
   private afterGoalReply(goal: GoalRecord, outcome: TurnOutcome, userPrompt: boolean): void {
-    const reason = outcome.turnEndReason;
-    if (userPrompt && reason === "answered") {
-      this.hold(goal, "User question answered. Waiting for the next instruction.", true);
+    if (outcome.status === "blocked") {
+      this.hold(goal, outcome.reason ?? "Waiting for the user.", true);
       return;
     }
-    if (reason && reason !== "completed" && reason !== "answered") {
-      this.hold(goal, outcome.reason ?? "Waiting for the user.", reason !== "stop_requested");
+    if (outcome.status === "partial" && userPrompt) {
+      this.hold(goal, outcome.reason ?? "Waiting for the next instruction.", true);
       return;
     }
     if (goal.kickoffPending) return;

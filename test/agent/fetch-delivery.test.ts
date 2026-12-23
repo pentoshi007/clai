@@ -55,13 +55,13 @@ afterEach(async () => {
 
 async function nextModelMessage(call: ToolCall | ToolCall[], contextLimitTokens = 128_000) {
   const route = { provider: "openai", model: "gpt-test" } as const;
-  const end = { name: "turn.end", args: { reason: "answered", answer: "Page reviewed." } };
   const calls = Array.isArray(call) ? call : [call];
   const messages: string[] = [];
   stream.mockImplementation(async (request: CompletionRequest) => {
-    const replies = messages.length ? [end] : calls;
-    const toolCalls = replies.map((reply, index) => ({ ...reply, id: `step-${messages.length}-${index}` }));
+    const first = messages.length === 0;
     messages.push(request.messages.filter((m) => m.role === "tool").map((m) => m.content).join("\n"));
+    if (!first) return { ...route, text: "Page reviewed.", finishReason: "stop" };
+    const toolCalls = calls.map((reply, index) => ({ ...reply, id: `step-0-${index}` }));
     return { ...route, text: "", finishReason: "tool_calls", toolCalls };
   });
   await runAgentTurn("Read the documentation.", {
@@ -142,22 +142,22 @@ it.each([
   const requests: Prefix[] = [];
   const http = vi.fn(async () => new Response("start\n" + "body\n".repeat(32_000) + "SAVED_ONLY\n" + "end\n".repeat(1000)));
   vi.stubGlobal("fetch", http);
-  const end = { name: "turn.end", args: { reason: "answered", answer: "Documentation reviewed." } };
   const first = [{ name: "web.fetch", args: { url } }, { name: "http.fetch", args: { url: `${url}/large` } }];
   const search = { name: "web.search", args: { query: "docs", fetchTop: 2 } };
   const selected = { name: "web.fetch", args: { url: `${url}/part`, topLines: 2, maxOutputBytes: 200 } };
-  const rounds = [first, [selected], [search], [end]];
+  const rounds = [first, [selected], [search]];
   stream.mockImplementation(async (request: CompletionRequest) => {
     const index = requests.length;
     requests.push(wirePrefix(request, route));
-    const toolCalls = (rounds[index] ?? [end]).map((call, i) => ({ ...call, id: `fetch-${index}-${i}` }));
+    if (!rounds[index]) return { provider, model, text: "Documentation reviewed.", finishReason: "stop" };
+    const toolCalls = rounds[index]!.map((call, i) => ({ ...call, id: `fetch-${index}-${i}` }));
     return { provider, model, text: "", finishReason: "tool_calls", toolCalls };
   });
   await runAgentTurn("Read the documentation.", {
     provider, model, session: createSessionPolicy(crypto.randomUUID()), contextLimitTokens: 128_000,
     toolCalling: "native", autoConfirm: true, maxSteps: 6,
   });
-  expect(requests).toHaveLength(rounds.length);
+  expect(requests).toHaveLength(rounds.length + 1);
   expect(http).toHaveBeenCalledTimes(1);
   expect(page).toHaveBeenCalledTimes(4);
   const files = await readdir(dir);

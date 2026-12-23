@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CompletionRequest } from "../../src/types.js";
-import { fingerprintFinalRequest } from "../../src/llm/request-fingerprint.js";
+import { compareRequestPrefixes, fingerprintFinalRequest } from "../../src/llm/request-fingerprint.js";
 import {
   generationFetch,
   OperationUsageRecorder,
@@ -220,5 +220,25 @@ describe("privacy-safe final request fingerprints", () => {
     ]) {
       expect(telemetry).not.toContain(forbidden);
     }
+  });
+});
+
+it("compares rendered history separately from route, controls and transport", () => {
+  const route = { provider: "openai", model: "test" } as const;
+  const messages = [{ role: "system", content: "stable" }, { role: "user", content: "first" }];
+  const body = (options: Record<string, unknown> = {}) => JSON.stringify({
+    model: "test", stream: true, parallel_tool_calls: true, messages, ...options,
+  });
+  const base = fingerprintFinalRequest(route, body(), "https://one.invalid/v1/chat/completions");
+  const next = (options: Record<string, unknown>, host = "one") => fingerprintFinalRequest(route, body(options), `https://${host}.invalid/v1/chat/completions`);
+  expect(compareRequestPrefixes(base, next({ stream: false, max_tokens: 4_096 }))).toEqual({
+    classification: "exact_append_eligible", sharedItems: 2, priorItems: 2,
+  });
+  expect(compareRequestPrefixes(base, next({ parallel_tool_calls: false }))).toMatchObject({
+    classification: "not_eligible", divergence: "controls", sharedItems: 2,
+  });
+  expect(compareRequestPrefixes(base, next({}, "two"))).toMatchObject({ divergence: "route", sharedItems: 2 });
+  expect(compareRequestPrefixes(base, next({ messages: messages.slice(0, 1) }))).toEqual({
+    classification: "partial_prefix_eligible", divergence: "history", sharedItems: 1, priorItems: 2,
   });
 });

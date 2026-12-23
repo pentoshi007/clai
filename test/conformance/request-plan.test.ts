@@ -218,6 +218,7 @@ describe("canonical request plan", () => {
     expect(first.timeline.mutableMessageIndexes).toEqual([1, 4]);
     expect(first.cache.fingerprint.prefixMessageCount).toBe(3);
     expect(changed.cache.fingerprint.prefixSha256).toBe(first.cache.fingerprint.prefixSha256);
+    expect(changed.cache.fingerprint.orderedInputSha256).not.toBe(first.cache.fingerprint.orderedInputSha256);
 
     const stableChanged = compileRequestPlan({
       ...common,

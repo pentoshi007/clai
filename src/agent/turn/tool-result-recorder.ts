@@ -10,7 +10,8 @@ export interface ToolResultRecorderPorts {
   readonly messages: ChatMessage[];
   readonly useNativeToolHistory: boolean;
   readonly deferredPostToolMessages: ChatMessage[];
-  readonly seenHashes: Map<string, { toolName: string; count: number }>;
+  readonly seenHashes: Map<string, boolean>;
+  readonly sourceScope?: string | undefined;
   readonly remindedAt: Set<number>;
   readonly writeNotice: (level: "info" | "warn", text: string) => void;
 }
@@ -60,50 +61,43 @@ const nativeHistoryToolName = (
   return fallback;
 };
 
+function hasCompleteResult(result: ToolResult, content: string): boolean {
+  const elided = result.truncated || result.suppressedRepeat || result.outputPath || result.images?.length || result.subagentReceipt;
+  return result.ok && !result.exitCode && !result.sensitive && !elided && content.length >= 400 && result.output.trim() === content.trim();
+}
+
+function recordedResult(ports: ToolResultRecorderPorts, record: ToolResultRecord) {
+  const { call, result, contextOutput } = record;
+  const header = `Tool ${call.name} result (exit=${result.exitCode ?? 0}, ok=${result.ok}):\n`;
+  const reminder = maybeAppendPlanModeReminder(header + contextOutput, {
+    isPlanMode: record.isPlanMode, planApproved: record.planApproved, hasDraftPlan: record.hasDraftPlan,
+    productiveStep: record.productiveStep, alreadyRemindedAt: ports.remindedAt,
+    step: record.productiveStep, kindHint: record.kindHint,
+  });
+  if (reminder.reminded || !hasCompleteResult(result, contextOutput)) return { ...reminder, evidence: undefined };
+  const deduped = dedupeToolContextOutput({
+    content: contextOutput, toolName: call.name, args: call.args, header, sourceScope: ports.sourceScope,
+    seenHashes: ports.seenHashes, messages: ports.messages,
+  });
+  return { content: header + deduped.content, evidence: deduped.evidence, reminded: false };
+}
+
 export const createToolResultRecorder = (ports: ToolResultRecorderPorts) => ({
   record: (record: ToolResultRecord): void => {
-    const { call, result, contextOutput } = record;
-    const header = `Tool ${call.name} result (exit=${result.exitCode ?? 0}, ok=${result.ok}):\n`;
-    const completeRead = call.name === "fs.read" && result.ok &&
-      !result.sensitive && !result.truncated && !result.suppressedRepeat &&
-      result.output.trim() === contextOutput;
-    const deduped = dedupeToolContextOutput({
-      content: contextOutput,
-      toolName: call.name,
-      read: completeRead ? { args: call.args, header } : undefined,
-      artifactPath: result.outputPath,
-      seenHashes: ports.seenHashes,
-      messages: ports.messages,
-    });
-    const reminded = maybeAppendPlanModeReminder(header + deduped.content, {
-      isPlanMode: record.isPlanMode,
-      planApproved: record.planApproved,
-      hasDraftPlan: record.hasDraftPlan,
-      productiveStep: record.productiveStep,
-      alreadyRemindedAt: ports.remindedAt,
-      step: record.productiveStep,
-      kindHint: record.kindHint,
-    });
-    const toolContent = reminded.content;
-    if (reminded.reminded) {
+    const { call, result, id } = record;
+    const { content, evidence, reminded } = recordedResult(ports, record);
+    if (reminded) {
       ports.remindedAt.add(record.productiveStep);
       ports.writeNotice("info", PLAN_REMINDER_TOAST);
     }
     if (ports.useNativeToolHistory) {
-      appendToolResult(
-        ports.messages,
-        record.id,
-        toolContent,
-        nativeHistoryToolName(ports.messages, record.id, call.name),
-        result.ok,
-      );
+      appendToolResult(ports.messages, id, content, nativeHistoryToolName(ports.messages, id, call.name), result.ok);
     } else {
-      ports.messages.push({ role: "tool", content: toolContent });
+      ports.messages.push({ role: "tool", content });
     }
-    if (result.subagentReceipt && deduped.content.includes(result.output)) {
-      const message = ports.messages.at(-1);
-      if (message) message.subagentReceipt = result.subagentReceipt;
-    }
+    const message = ports.messages[ports.messages.length - 1]!;
+    if (evidence) message.toolResultEvidence = evidence;
+    if (result.subagentReceipt && content.includes(result.output)) message.subagentReceipt = result.subagentReceipt;
     const deferred = deferredImageMessage(call, result);
     if (deferred) ports.deferredPostToolMessages.push(deferred);
   },

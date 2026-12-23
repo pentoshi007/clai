@@ -137,7 +137,7 @@ describe("createToolResultRecorder", () => {
       writeNotice: () => undefined,
     });
     const large = "x".repeat(500);
-    const record = { ...baseRecord, contextOutput: large };
+    const record = { ...baseRecord, contextOutput: large, result: { ...baseRecord.result, output: large } };
     recorder.record(record);
     recorder.record(record);
     expect(messages[0]?.content).toContain(large);
@@ -148,16 +148,17 @@ describe("createToolResultRecorder", () => {
   it("requires the full matching read to remain in history and serves a retry in full", () => {
     const body = "line of source\n".repeat(500).trim();
     const record = { ...baseRecord, contextOutput: body, result: { ok: true, output: body } };
-    const { messages, recorder } = setup(true);
+    const { messages, recorder: earlierTurn } = setup(true);
     const priorCall = { ...baseRecord.call, id: "prior" };
-    messages.push(
-      { role: "assistant", content: "", toolCalls: [priorCall, { ...priorCall, id: "other", args: { path: "b.ts" } }] },
-      { role: "tool", name: "fs.read", toolCallId: "other", ok: true, content: "other result" },
-      { role: "tool", name: "fs.read", toolCallId: "prior", ok: true, content: `Tool fs.read result (exit=0, ok=true):\n${body}` },
-      { role: "user", content: "Check again." },
-    );
+    messages.push({ role: "assistant", content: "", toolCalls: [priorCall] });
+    earlierTurn.record({ ...record, id: "prior" });
+    messages.push({ role: "user", content: "Check again." });
+    const recorder = createToolResultRecorder({
+      messages, useNativeToolHistory: true, deferredPostToolMessages: [], seenHashes: new Map(),
+      remindedAt: new Set(), writeNotice: () => undefined,
+    });
     recorder.record(record);
-    expect(messages.at(-1)?.content).toContain("same arguments in history");
+    expect(messages.at(-1)?.content).toContain("same arguments and source");
     recorder.record({ ...record, id: "retry" });
     expect(messages.at(-1)?.content).toContain(body);
     messages.splice(0, messages.length, { role: "system", content: "Compacted history" });
@@ -211,7 +212,7 @@ describe("createToolResultRecorder", () => {
 it.each(["skill.load", "fs.read"])("restores the full %s body when compaction discarded the original", name => {
   const { messages, recorder } = setup();
   const body = "Required skill instructions. ".repeat(30);
-  const record = { ...baseRecord, call: { name, args: {} }, contextOutput: body };
+  const record = { ...baseRecord, call: { name, args: {} }, result: { ...baseRecord.result, output: body }, contextOutput: body };
   recorder.record(record);
   messages.splice(0, messages.length, { role: "system", content: "Session memory from compacted earlier turns:\nThe skill was loaded." });
   recorder.record(record);

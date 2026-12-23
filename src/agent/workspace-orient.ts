@@ -133,12 +133,38 @@ export function discoverImmediateProjectRoots(
   return projects.slice(0, Math.max(0, maxEntries));
 }
 
+const PROJECT_MARKER_SET: ReadonlySet<string> = new Set(PROJECT_MARKERS);
+const TRANSIENT_BUN_BUILD_RE = /^\.[0-9a-f]{12,}-[0-9a-f]{8,}\.bun-build$/i;
+
+function entryRank(name: string): number {
+  if (PROJECT_MARKER_SET.has(name)) return 0;
+  return name.startsWith(".") ? 2 : 1;
+}
+
+function summarizeDirEntries(names: readonly string[], maxNames: number): {
+  entries: string[];
+  collapsedGenerated?: ReadonlyArray<{ readonly label: string; readonly count: number }>;
+} {
+  let bunBuildCount = 0;
+  const kept: string[] = [];
+  for (const name of names) {
+    if (TRANSIENT_BUN_BUILD_RE.test(name)) bunBuildCount += 1;
+    else kept.push(name);
+  }
+  kept.sort((a, b) => entryRank(a) - entryRank(b) || a.localeCompare(b));
+  return {
+    entries: kept.slice(0, maxNames),
+    ...(bunBuildCount > 0 ? { collapsedGenerated: [{ label: "*.bun-build", count: bunBuildCount }] } : {}),
+  };
+}
+
 export interface DirSnapshot {
   path: string;
   exists: boolean;
   isDir: boolean;
   entryCount: number;
   entries: string[];
+  collapsedGenerated?: ReadonlyArray<{ readonly label: string; readonly count: number }>;
   markers: string[];
   isProject: boolean;
   emptyOrMissing: boolean;
@@ -193,12 +219,14 @@ export function snapshotDir(path: string, maxNames = 36): DirSnapshot {
   }
   const meaningful = names.filter((n) => n !== ".DS_Store" && n !== "Thumbs.db");
   const markers = detectProjectMarkers(resolved);
+  const { entries, collapsedGenerated } = summarizeDirEntries(names, maxNames);
   return {
     path: resolved,
     exists: true,
     isDir: true,
     entryCount: names.length,
-    entries: names.slice(0, maxNames),
+    entries,
+    ...(collapsedGenerated ? { collapsedGenerated } : {}),
     markers,
     isProject: markers.length > 0,
     emptyOrMissing: meaningful.length === 0,
@@ -244,13 +272,15 @@ function formatSnapshot(
     snap.markers.length > 0
       ? `project markers: ${snap.markers.join(", ")}`
       : "project markers: (none detected)";
-  const entries =
-    snap.entries.length > 0
-      ? snap.entries.join(", ") +
-        (snap.entryCount > snap.entries.length
-          ? `, … (+${snap.entryCount - snap.entries.length} more)`
-          : "")
-      : "(empty)";
+  const generated = snap.collapsedGenerated ?? [];
+  const generatedCount = generated.reduce((sum, group) => sum + group.count, 0);
+  const remaining = snap.entryCount - snap.entries.length - generatedCount;
+  const parts = [
+    ...snap.entries,
+    ...generated.map((group) => `(+${group.count} ${group.label} temp)`),
+    ...(remaining > 0 ? [`… (+${remaining} more)`] : []),
+  ];
+  const entries = parts.length > 0 ? parts.join(", ") : "(empty)";
   const kind = untargeted && !snap.emptyOrMissing
     ? UNTARGETED_WORK_STATUS
     : snap.isProject

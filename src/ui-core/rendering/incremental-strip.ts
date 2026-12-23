@@ -2,6 +2,7 @@
 import { DSML_COMPLETE_CONTAINER_SRC } from "../../agent/parser/dsml.js";
 import { readTurnEndMarkup } from "../../agent/parser/assistant-markup.js";
 import { detachedArgumentStart } from "../../agent/parser/detached-arguments.js";
+import { LEAKED_SURFACE_DIRTY_RE } from "../../agent/parser/leaked-tool-surface.js";
 import { scanSqml, type SqmlState } from "../../agent/parser/sqml.js";
 import { stripToolCallSurfaces } from "./strip-tool-surfaces.js";
 
@@ -135,7 +136,7 @@ function pushVisibleChunk(
 ): { stream: StripStream; text: string } {
   let rawTail = stream.rawTail + chunk;
   let stableText = stream.stableText;
-  if (!stream.clean || DIRTY.test(stream.rawTail.slice(-OVERLAP) + chunk)) {
+  if (!stream.clean || DIRTY.test(stream.rawTail.slice(-OVERLAP) + chunk) || LEAKED_SURFACE_DIRTY_RE.test(rawTail)) {
     return pushFilteredChunk(stableText, rawTail);
   }
   if (rawTail.length > TAIL_FLUSH_CHARS) {

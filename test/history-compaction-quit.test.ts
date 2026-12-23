@@ -131,7 +131,7 @@ describe("terminal compaction survives quit (regression)", () => {
     const { getSession } = await import("../src/store/history.js");
 
     const services = createCompositionRoot({
-      agent: scriptedAgent("a fairly detailed answer " + "z ".repeat(60)),
+      agent: scriptedAgent("a fairly detailed answer " + "z ".repeat(1000).trimEnd()),
       provider: "nvidia" as never,
       model: "test-model",
       capabilities: capabilities(),

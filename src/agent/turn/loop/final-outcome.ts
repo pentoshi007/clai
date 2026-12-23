@@ -48,30 +48,19 @@ const reasonFor = (status: TurnOutcomeStatus): string | undefined => {
   return undefined;
 };
 
-function turnPause(reason: string | undefined): Pick<FinalOutcome, "status" | "reason"> | undefined {
-  switch (reason) {
-    case "needs_user_input": return { status: "blocked", reason: "Waiting for user input or confirmation." };
-    case "blocked": return { status: "blocked", reason: "Work is blocked." };
-    case "paused": return { status: "partial", reason: "Paused before continuing work." };
-    case "stop_requested": return { status: "partial", reason: "Stopped at the user's request." };
-  }
-}
-
 export const resolveFinalOutcome = async (
   ports: FinalOutcomePorts,
   answer: string,
-  turnEndReason?: string,
 ): Promise<FinalOutcome> => {
   const plan = planRemainingCriteria(ports.planApproved ? await ports.loadPlan() : undefined);
-  const pause = turnPause(turnEndReason);
   const { outcome, evidence } = ports.outcomeState;
-  if (!pause) recordAnswerEvidence(ports.outcomeState, answer);
+  recordAnswerEvidence(ports.outcomeState, answer);
   const unsupported = outcome.criteria.filter(criterion =>
     criterion.required && !validateCriterionEvidence(criterion, evidence).ok,
   );
   const remainingCriteria = [...new Set([...plan.criteria, ...unsupported.map(criterion => criterion.statement)])];
-  const status = pause?.status ?? plan.status ?? (remainingCriteria.length ? "partial" : "succeeded");
+  const status = plan.status ?? (remainingCriteria.length ? "partial" : "succeeded");
   outcome.status = status;
   await ports.saveOutcomeState(ports.outcomeState);
-  return { status, remainingCriteria, reason: pause?.reason ?? reasonFor(status) };
+  return { status, remainingCriteria, reason: reasonFor(status) };
 };

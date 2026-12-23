@@ -113,7 +113,8 @@ describe("multi-provider cache continuity across text, images, tools, and compac
       messages: turn3Messages,
       tools: TOOLS,
     };
-    const replayMessages = buildCompactionReplayMessages(snapshot, history, "Summarize session");
+    const replayMessages = buildCompactionReplayMessages(snapshot, [turn3Messages[0]!, ...history], "Summarize session");
+    if (!replayMessages) throw new Error("expected exact Anthropic compaction replay");
     requests.push({ provider: "anthropic", model: "claude-sonnet-4-5", messages: replayMessages, tools: TOOLS });
 
     const wireBodies = requests.map((req) => JSON.parse(buildAnthropicBody(req, false)));
@@ -186,7 +187,8 @@ describe("multi-provider cache continuity across text, images, tools, and compac
       messages: turn3Messages,
       tools: TOOLS,
     };
-    const replayMessages = buildCompactionReplayMessages(snapshot, history, "Summarize session");
+    const replayMessages = buildCompactionReplayMessages(snapshot, [turn3Messages[0]!, ...history], "Summarize session");
+    if (!replayMessages) throw new Error("expected exact OpenAI compaction replay");
     requests.push({ provider: "openai", model: "gpt-4o", messages: replayMessages, tools: TOOLS });
 
     const wireBodies = requests.map((req) =>
@@ -267,7 +269,8 @@ describe("multi-provider cache continuity across text, images, tools, and compac
       messages: turn3Messages,
       tools: TOOLS,
     };
-    const replayMessages = buildCompactionReplayMessages(snapshot, history, "Summarize session");
+    const replayMessages = buildCompactionReplayMessages(snapshot, [turn3Messages[0]!, ...history], "Summarize session");
+    if (!replayMessages) throw new Error("expected exact Gemini compaction replay");
     requests.push({ provider: "gemini", model: "gemini-2.5-pro", messages: replayMessages, tools: TOOLS });
 
     const wireBodies = requests.map((req) => JSON.parse(geminiBody(req, false)));

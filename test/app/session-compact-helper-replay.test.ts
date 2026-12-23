@@ -44,7 +44,7 @@ const SNAPSHOT = {
   messages: [
     { role: "system" as const, content: "stable constitution" },
     { role: "user" as const, content: "build the feature" },
-    { role: "assistant" as const, content: "working on it" },
+    { role: "assistant" as const, content: `working on it ${"historical detail ".repeat(120).trimEnd()}` },
   ],
 };
 
@@ -251,7 +251,7 @@ describe("runSessionCompaction cache-preserving replay", () => {
     complete.mockResolvedValueOnce(okResult());
     const history: ChatMessage[] = [
       { role: "user", content: "first question" },
-      { role: "assistant", content: "first answer" },
+      { role: "assistant", content: `first answer ${"detail ".repeat(300).trimEnd()}` },
       { role: "user", content: "second question" },
       { role: "assistant", content: "second answer" },
       { role: "user", content: "now compact" },
@@ -429,7 +429,7 @@ describe("runSessionCompaction cache-preserving replay", () => {
     complete.mockResolvedValueOnce(okResult());
     const history: ChatMessage[] = [
       { role: "user", content: "Review the sample" },
-      { role: "assistant", content: "The sample passed review." },
+      { role: "assistant", content: `The sample passed review. ${"notes ".repeat(400).trimEnd()}` },
       { role: "user", content: "Summarize the findings" },
       { role: "assistant", content: "All findings are resolved." },
     ];

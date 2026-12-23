@@ -1,14 +1,9 @@
 
 import { buildPlanRevisionPrompt } from "../../agent/plan-decision.js";
 import { estimateMessagesTokens } from "../../agent/context-manager.js";
-import {
-  acceptPlanImplementCompaction,
-  extractCompactionSummaryBody,
-  PLAN_IMPLEMENT_COMPACT_MIN_TOKENS,
-} from "../../agent/plan-implement-compact.js";
+import { PLAN_IMPLEMENT_COMPACT_MIN_TOKENS } from "../../agent/plan-implement-compact.js";
 import { isPlanSuccessful, type SessionPlan } from "../../store/plan.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
-import { serializeTranscriptForCompaction } from "../state/transcript-compaction.js";
 import { notify, notifyWarn } from "../notify.js";
 
 export const IMPLEMENT_PROMPT_CODING =
@@ -90,51 +85,12 @@ async function compactResearchForImplement(
   const session = services.session;
   if (session.getState().running || session.getState().compacting) return;
 
-  const beforeMessages = [...session.messages];
-  const beforeContextSnapshot = session.getState().contextSnapshot;
-  const beforeContextUsage = session.getState().contextUsage;
-  const beforeTranscript = services.transcript.getState();
-  const restoreBeforeCompaction = (): void => {
-    services.transcript.hydrate(beforeTranscript, { rebaseSequence: false });
-    session.restoreMessages(
-      beforeMessages,
-      beforeContextSnapshot ?? beforeContextUsage,
-    );
-  };
-  const beforeTokens = estimateMessagesTokens(beforeMessages);
-  if (beforeTokens < PLAN_IMPLEMENT_COMPACT_MIN_TOKENS) return;
-  if (beforeMessages.length < 4) return;
-
-  const transcript = serializeTranscriptForCompaction(
-    services.transcript.getState(),
-    (id) => session.spool.tail(id),
-  );
+  const messages = session.messages;
+  if (messages.length < 4 || estimateMessagesTokens(messages) < PLAN_IMPLEMENT_COMPACT_MIN_TOKENS) return;
 
   try {
-    const result = await session.compact(transcript || undefined, 2, undefined, {
-      purpose: "plan-implement",
-    });
-
+    const result = await session.compact(undefined, 2, undefined, { purpose: "plan-implement" });
     if (!result.summarized) return;
-
-    const decision = acceptPlanImplementCompaction({
-      summarized: result.summarized,
-      summaryBody: extractCompactionSummaryBody(result.messages),
-      beforeTokens: result.beforeTokens,
-      afterTokens: result.afterTokens,
-      afterMessages: result.messages,
-    });
-
-    if (!decision.accept) {
-      restoreBeforeCompaction();
-      await session.persistNow().catch(() => undefined);
-      notifyWarn(
-        services,
-        "plan context compaction skipped — keeping full research history",
-        { key: "plan-compact", durationMs: 2800 },
-      );
-      return;
-    }
 
     const freed = Math.max(0, result.beforeTokens - result.afterTokens);
     const pct =
@@ -146,11 +102,9 @@ async function compactResearchForImplement(
       durationMs: 2200,
     });
   } catch {
-    restoreBeforeCompaction();
-    await session.persistNow().catch(() => undefined);
     notifyWarn(
       services,
-      "plan context compaction failed — keeping full research history",
+      "plan context compaction could not finish",
       { key: "plan-compact", durationMs: 2800 },
     );
   }

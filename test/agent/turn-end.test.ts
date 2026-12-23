@@ -1,249 +1,47 @@
 import { describe, expect, it } from "vitest";
-import { providerIds, type ChatMessage, type ToolCall } from "../../src/types.js";
-import {
-  resolveDeclaredTurnEnd,
-  type DeclaredTurnEndInput,
-} from "../../src/agent/turn/loop/declared-turn-end.js";
-import {
-  createTurnCompletionState,
-  isTurnEndChecked,
-  isTurnEndDeclared,
-  recordTurnEndCheck,
-  refreshTurnEndReminder,
-  turnEndReminder,
-  TURN_END_FINAL_MESSAGE_REQUEST,
-} from "../../src/agent/turn/turn-completion.js";
-import { createTurnCounters } from "../../src/agent/turn/turn-counters.js";
-import { runMetaTool, type MetaToolPorts } from "../../src/agent/turn/tool-execution/meta-tools.js";
-import { getToolDefinitions, RUNNER_META_TOOL_NAMES } from "../../src/tools/definitions.js";
-import { isQuietMetaTool } from "../../src/app/adapters/quiet-meta-tools.js";
-import { TURN_END_REASONS, TURN_END_TOOL_NAME, isTurnEndReason } from "../../src/tools/turn-end.js";
+import { providerIds } from "../../src/types.js";
 import { createToolRouting } from "../../src/agent/turn/tool-routing.js";
 import { renderAgentSystemPrompt, renderCompactAgentSystemPrompt } from "../../src/prompts/index.js";
+import { getToolDefinitions, RUNNER_META_TOOL_NAMES } from "../../src/tools/definitions.js";
+import { isQuietMetaTool } from "../../src/app/adapters/quiet-meta-tools.js";
 
-const turnEnd = (reason: unknown = "completed"): ToolCall => ({
-  name: TURN_END_TOOL_NAME,
-  args: { reason },
-});
-
-const declaration = (
-  overrides: Partial<DeclaredTurnEndInput> = {},
-): DeclaredTurnEndInput => ({
-  declared: true,
-  calls: [turnEnd()],
-  outcomesNeedReview: false,
-  visibleText: "All tests pass and the fix is committed.",
-  stepsBeforeRound: 4,
-  productiveSteps: 5,
-  unreadResponders: false,
-  ...overrides,
-});
-
-describe("turn.end registration", () => {
-  it("is a quiet runner meta tool offered with a closed reason enum", () => {
-    expect(RUNNER_META_TOOL_NAMES.has(TURN_END_TOOL_NAME)).toBe(true);
-    expect(isQuietMetaTool(TURN_END_TOOL_NAME)).toBe(true);
-    const definition = getToolDefinitions().find((entry) => entry.name === TURN_END_TOOL_NAME);
-    expect(definition?.parameters).toMatchObject({
-      required: ["reason"],
-      properties: { reason: { enum: [...TURN_END_REASONS] } },
-    });
+describe("turn.end removal", () => {
+  it("removes turn.end from tool registry and quiet meta tools", () => {
+    expect(RUNNER_META_TOOL_NAMES.has("turn.end")).toBe(false);
+    expect(isQuietMetaTool("turn.end")).toBe(false);
+    expect(getToolDefinitions().some((entry) => entry.name === "turn.end")).toBe(false);
   });
 
-  const promptVariants = (turnEnd: boolean): string[] => [
-    renderAgentSystemPrompt("fs.read, turn.end", { nativeTools: false, turnEnd }),
-    renderAgentSystemPrompt("fs.read, turn.end", { nativeTools: true, turnEnd }),
-    renderAgentSystemPrompt("fs.read, turn.end", { nativeTools: true, slimNative: false, turnEnd }),
-    renderCompactAgentSystemPrompt("fs.read, turn.end", { nativeTools: false, turnEnd }),
-    renderCompactAgentSystemPrompt("fs.read, turn.end", { nativeTools: true, turnEnd }),
-  ];
-
-  it("asks every prompt variant to send the final message and turn.end in one response when enabled", () => {
-    for (const prompt of promptVariants(true)) {
-      expect(prompt).toMatch(/final message[^\n]*turn\.end[^\n]*(same response|one response)|(same response|one response)[^\n]*final message[^\n]*turn\.end/);
-    }
-    const definition = getToolDefinitions().find((entry) => entry.name === TURN_END_TOOL_NAME);
-    expect(definition?.description).toContain("End the current turn in one response, including greetings");
-    expect(definition?.parameters).toMatchObject({ required: ["reason"], properties: { answer: { type: "string" } } });
-  });
-
-  it("leaves no turn.end guidance in any prompt variant when disabled", () => {
-    for (const prompt of promptVariants(false)) {
-      expect(prompt.replace("fs.read, turn.end", "fs.read")).not.toMatch(/turn[ .]end/i);
+  it("omits turn.end guidance from every prompt variant", () => {
+    const prompts = [
+      renderAgentSystemPrompt("fs.read", { nativeTools: false }),
+      renderAgentSystemPrompt("fs.read", { nativeTools: true }),
+      renderAgentSystemPrompt("fs.read", { nativeTools: true, slimNative: false }),
+      renderCompactAgentSystemPrompt("fs.read", { nativeTools: false }),
+      renderCompactAgentSystemPrompt("fs.read", { nativeTools: true }),
+    ];
+    for (const prompt of prompts) {
+      expect(prompt).not.toMatch(/turn[ .]end/i);
       expect(prompt).not.toMatch(/\S {2}\S/);
     }
-    expect(renderAgentSystemPrompt("fs.read", { nativeTools: false })).toContain(
-      "- After tools run, read outputs, then next tools or final prose.",
-    );
-    expect(renderCompactAgentSystemPrompt("fs.read", { nativeTools: false })).toContain(
-      "After a tool result, next call or concise final answer.",
-    );
+    expect(prompts[0]).toContain("- After tools run, read outputs, then next tools or final prose.");
+    expect(prompts[3]).toContain("After a tool result, next call or concise final answer.");
   });
 
-  it.each(["ask", "plan", "agent"] as const)("offers the same completion contract on every %s route", (mode) => {
-    const routing = createToolRouting({ mode, mcpPresent: false, subagents: false,
-      toolCalling: "native", useCompactSystemPrompt: () => false });
+  it.each(["ask", "plan", "agent"] as const)("omits turn.end on every %s route", (mode) => {
+    const routing = createToolRouting({
+      mode,
+      mcpPresent: false,
+      subagents: false,
+      toolCalling: "native",
+      useCompactSystemPrompt: () => false,
+    });
     for (const provider of providerIds) {
-      expect(routing.routeToolNames(provider, "test-model")).toContain(TURN_END_TOOL_NAME);
-      expect(routing.selectToolDefs(true, false, provider, "test-model")?.map(({ name }) => name)).toContain(TURN_END_TOOL_NAME);
+      expect(routing.routeToolNames(provider, "test-model")).not.toContain("turn.end");
+      expect(routing.selectToolDefs(true, false, provider, "test-model")?.map(({ name }) => name)).not.toContain("turn.end");
       for (const native of [false, true]) {
-        expect(routing.buildStableSystemContent(native, provider, "test-model")).toMatch(/final message[^\n]*turn\.end/);
+        expect(routing.buildStableSystemContent(native, provider, "test-model")).not.toMatch(/turn[ .]end/i);
       }
     }
-  });
-
-  it("accepts only the declared reasons", () => {
-    for (const reason of TURN_END_REASONS) expect(isTurnEndReason(reason)).toBe(true);
-    expect(isTurnEndReason("done")).toBe(false);
-    expect(isTurnEndReason(undefined)).toBe(false);
-  });
-});
-
-describe("recent turn boundary", () => {
-  it.each([true, false])("refreshes a distant cue once without moving any prefix bytes (native=%s)", native => {
-    const cue = turnEndReminder(native);
-    const messages: ChatMessage[] = [
-      { role: "system", content: "stable" }, { role: "user", content: "check this" },
-      { role: "system", content: `REQUEST CONTEXT\n${cue}` },
-    ];
-    refreshTurnEndReminder(messages, native);
-    expect(messages).toHaveLength(3);
-    messages.push({ role: "tool", content: "result".repeat(8_000), toolCallId: "large" });
-    const prefix = structuredClone(messages);
-    refreshTurnEndReminder(messages, native);
-    refreshTurnEndReminder(messages, native);
-    expect(messages).toEqual([...prefix, { role: "system", content: cue }]);
-  });
-
-  it("restores the rule after compaction but does not contradict final-message recovery", () => {
-    const messages: ChatMessage[] = [{ role: "system", content: "stable" }, { role: "system", content: "new memory" }];
-    refreshTurnEndReminder(messages, true);
-    expect(messages.at(-1)?.content).toBe(turnEndReminder(true));
-    messages.push({ role: "user", content: TURN_END_FINAL_MESSAGE_REQUEST, internal: true });
-    refreshTurnEndReminder(messages, false);
-    expect(messages.at(-1)?.content).toBe(TURN_END_FINAL_MESSAGE_REQUEST);
-  });
-});
-
-describe("turn completion state", () => {
-  it("starts undeclared and unchecked for every new turn", () => {
-    const counters = createTurnCounters();
-    expect(counters.completion).toEqual(createTurnCompletionState());
-    expect(isTurnEndDeclared(counters.completion, 0)).toBe(false);
-    expect(isTurnEndChecked(counters.completion, 0)).toBe(false);
-    expect(createTurnCounters().completion).not.toBe(counters.completion);
-  });
-
-  it("scopes a check to the productive step it was issued at", () => {
-    const state = createTurnCompletionState();
-    recordTurnEndCheck(state, 3, "Done.");
-    expect(isTurnEndChecked(state, 3)).toBe(true);
-    expect(isTurnEndChecked(state, 4)).toBe(false);
-  });
-});
-
-describe("resolveDeclaredTurnEnd", () => {
-  it("finishes with the visible reply and the declared reason", () => {
-    const state = createTurnCompletionState();
-    const decision = resolveDeclaredTurnEnd(state, declaration({ calls: [turnEnd("answered")] }));
-    expect(decision).toEqual({
-      kind: "finish",
-      answer: "All tests pass and the fix is committed.",
-      reason: "answered",
-    });
-    expect(isTurnEndDeclared(state, 5)).toBe(true);
-  });
-
-  it("finishes alongside successful plan bookkeeping", () => {
-    const decision = resolveDeclaredTurnEnd(
-      createTurnCompletionState(),
-      declaration({ calls: [{ name: "task.update", args: { taskId: "t2", state: "done" } }, turnEnd()] }),
-    );
-    expect(decision.kind).toBe("finish");
-  });
-
-  it("does not count a declaration whose sibling outcomes still need review", () => {
-    const state = createTurnCompletionState();
-    const decision = resolveDeclaredTurnEnd(
-      state,
-      declaration({ calls: [{ name: "shell.exec", args: { command: "npm test" } }, turnEnd()], outcomesNeedReview: true }),
-    );
-    expect(decision).toEqual({ kind: "continue" });
-    expect(isTurnEndDeclared(state, 5)).toBe(false);
-  });
-
-  it("does not finish while Responder results are unread", () => {
-    const state = createTurnCompletionState();
-    expect(resolveDeclaredTurnEnd(state, declaration({ unreadResponders: true }))).toEqual({ kind: "continue" });
-    expect(isTurnEndDeclared(state, 5)).toBe(false);
-  });
-
-  it("ignores rounds without a successful declaration", () => {
-    expect(resolveDeclaredTurnEnd(createTurnCompletionState(), declaration({ declared: false }))).toEqual({
-      kind: "continue",
-    });
-  });
-
-  it("reuses the checked reply when the check is answered by turn.end alone", () => {
-    const state = createTurnCompletionState();
-    recordTurnEndCheck(state, 4, "Should I also regenerate the index?");
-    const decision = resolveDeclaredTurnEnd(
-      state,
-      declaration({ calls: [turnEnd("needs_user_input")], visibleText: "  " }),
-    );
-    expect(decision).toEqual({
-      kind: "finish",
-      answer: "Should I also regenerate the index?",
-      reason: "needs_user_input",
-    });
-  });
-
-  it("asks once for a final message when a bare declaration has nothing to show", () => {
-    const state = createTurnCompletionState();
-    const bare = declaration({ visibleText: "" });
-    expect(resolveDeclaredTurnEnd(state, bare)).toEqual({ kind: "request-final-message" });
-    expect(resolveDeclaredTurnEnd(state, { ...bare, stepsBeforeRound: 5, productiveSteps: 6 })).toEqual({
-      kind: "finish",
-      answer: "",
-      reason: "completed",
-    });
-  });
-
-  it("does not reuse a checked reply from an earlier step", () => {
-    const state = createTurnCompletionState();
-    recordTurnEndCheck(state, 2, "Stale reply.");
-    expect(resolveDeclaredTurnEnd(state, declaration({ visibleText: "" }))).toEqual({
-      kind: "request-final-message",
-    });
-  });
-});
-
-describe("turn.end meta tool", () => {
-  const run = async (call: ToolCall) => {
-    const emitted: string[] = [];
-    const ports = new Proxy({} as MetaToolPorts, {
-      get: (_target, key) =>
-        key === "emitToolResult"
-          ? (_result: unknown, output: string) => emitted.push(output)
-          : () => undefined,
-    });
-    const outcome = await runMetaTool(ports, call);
-    return { outcome, emitted };
-  };
-
-  it("records a valid declaration as a successful tool result", async () => {
-    const { outcome, emitted } = await run(turnEnd("blocked"));
-    expect(outcome.kind).toBe("handled");
-    if (outcome.kind !== "handled") return;
-    expect(outcome.result.ok).toBe(true);
-    expect(emitted[0]).toMatch(/^Turn end declared: blocked\./);
-  });
-
-  it("rejects an unknown reason without ending the turn", async () => {
-    const { outcome } = await run(turnEnd("finished"));
-    expect(outcome.kind).toBe("handled");
-    if (outcome.kind !== "handled") return;
-    expect(outcome.result.ok).toBe(false);
-    expect(outcome.result.contextOutput).toContain(TURN_END_REASONS.join(", "));
   });
 });

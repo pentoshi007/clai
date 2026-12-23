@@ -38,7 +38,7 @@ function smallHistory(count: number): ChatMessage[] {
   for (let i = 0; i < count; i += 1) {
     messages.push({
       role: i % 2 === 0 ? "user" : "assistant",
-      content: `message ${i} with a few words`,
+      content: i % 2 === 0 ? `message ${i} with a few words` : `message ${i} ${"detail ".repeat(1200).trimEnd()}`,
     });
   }
   return messages;

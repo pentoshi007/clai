@@ -2,7 +2,6 @@ import type { ChatMessage, ProviderId } from "../../../types.js";
 import type { SessionPlan } from "../../../store/plan.js";
 import { foregroundRemaining } from "../../../store/plan.js";
 import { markDegradedToolModel } from "../../../llm/tool-protocol.js";
-import { TURN_END_CHECK_MESSAGE } from "../turn-completion.js";
 import { MODEL_ONLY_REPAIR_LIMIT } from "../turn-counters.js";
 
 export interface ModelOnlyRoundPorts {
@@ -10,18 +9,14 @@ export interface ModelOnlyRoundPorts {
   readonly provider: ProviderId;
   readonly model: string;
   readonly toolsAttached: boolean;
-  readonly canDeclareTurnEnd: boolean;
   readonly notify: (level: "info" | "warn", message: string) => void;
   readonly commitAssistantRetry: (text: string) => void;
   readonly recoveryUserMessage: (content: string) => ChatMessage;
   readonly unreadResponderIds: () => readonly string[];
-  readonly awaitingResponderWake: () => boolean;
 }
 
 export interface ModelOnlyRoundInput {
   readonly assistantVisible: string;
-  readonly turnEndDeclared: boolean;
-  readonly turnEndChecked: boolean;
   readonly consecutiveModelOnlyRounds: number;
   readonly plan: SessionPlan | undefined;
 }
@@ -36,7 +31,6 @@ export interface ModelOnlyStop {
 export type ModelOnlyRoundDecision =
   | { readonly kind: "proceed" }
   | { readonly kind: "continue-round" }
-  | { readonly kind: "turn-end-check" }
   | ModelOnlyStop;
 
 const STALLED_MESSAGE =
@@ -83,9 +77,5 @@ export const handleModelOnlyRound = (
 ): ModelOnlyRoundDecision => {
   const unread = ports.unreadResponderIds();
   if (unread.length) return requestResponderReview(ports, input, unread);
-  if (input.turnEndDeclared || input.turnEndChecked) return { kind: "proceed" };
-  if (!ports.canDeclareTurnEnd || ports.awaitingResponderWake()) return { kind: "proceed" };
-  ports.commitAssistantRetry(input.assistantVisible);
-  ports.messages.push(ports.recoveryUserMessage(TURN_END_CHECK_MESSAGE));
-  return { kind: "turn-end-check" };
+  return { kind: "proceed" };
 };

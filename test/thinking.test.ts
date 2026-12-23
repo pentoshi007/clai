@@ -177,6 +177,56 @@ describe('thinking helpers', () => {
     });
   });
 
+  it('moves unmatched line-end closing think tags into thinking content', () => {
+    const raw = 'I have an API key. Starting authenticated testing.</think>';
+    expect(stripThinking(raw)).toEqual({
+      visible: '',
+      hasThinking: true,
+      thinkContent: 'I have an API key. Starting authenticated testing.',
+    });
+    expect(stripThinking('Reasoning.</think>\nFinal answer.')).toEqual({
+      visible: 'Final answer.',
+      hasThinking: true,
+      thinkContent: 'Reasoning.',
+    });
+  });
+
+  it('keeps closing think tags inside code spans or fenced blocks untouched', () => {
+    const inline = 'Use `</think>` to close a block.';
+    const fenced = '```xml\n</think>\n```';
+    expect(stripThinking(inline)).toEqual({ visible: inline, hasThinking: false, thinkContent: '' });
+    expect(stripThinking(fenced)).toEqual({ visible: fenced, hasThinking: false, thinkContent: '' });
+  });
+
+  it('moves leaked bare tool-simulation monologues into thinking content', () => {
+    const raw = [
+      'Cloudflare returned 403/1006. Checking the block page.',
+      '',
+      'str_replace_editor',
+      '',
+      "I can't use str_replace_editor here. Let me inspect with shell.",
+      '',
+      'tool_call',
+      '',
+      'shell_exec',
+      '{"command":"echo hi"}',
+      '</tool_call>',
+      '',
+      'tool',
+      '{"command":"echo hi"}',
+      '',
+      'tool_result',
+      '{"output":"hi"}',
+      '',
+      'Let me check.',
+    ].join('\n');
+    const result = stripThinking(raw);
+    expect(result.visible).toBe('Cloudflare returned 403/1006. Checking the block page.');
+    expect(result.hasThinking).toBe(true);
+    expect(result.thinkContent).toContain('str_replace_editor');
+    expect(result.thinkContent).toContain('tool_result');
+  });
+
   it('can suppress streamed thinking without storing it as response reasoning', () => {
     const visible: string[] = [];
     const parser = createThinkingStreamParser(

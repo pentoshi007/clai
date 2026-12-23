@@ -18,9 +18,9 @@ const read = (path: string, after?: number[]): ToolCall => ({
 const shell = (command: string, after?: number[]): ToolCall => ({
   name: "shell.exec", args: { command, ...(after ? { after } : {}) },
 });
-const finish: ToolCall = { name: "turn.end", args: { reason: "answered", answer: "Results reviewed." } };
 
 function reply(calls: ToolCall[], native: boolean) {
+  if (!calls.length) return { ...route, text: "Results reviewed.", finishReason: "stop" };
   if (!native) return { ...route, text: calls.map(call => '```tool\n' + JSON.stringify(call) + '\n```').join('\n'), finishReason: "stop" };
   const toolCalls: NativeToolCall[] = calls.map((call, i) => ({ id: `${call.name}-${i}`, ...call }));
   return { ...route, text: "", toolCalls, finishReason: "tool_calls" };
@@ -33,7 +33,7 @@ async function runBatch(calls: ToolCall[], toolCalling: "native" | "text" = "nat
   stream.mockImplementation(async (request: CompletionRequest) => {
     if (requests.length > 1) throw new Error("Unexpected follow-up request");
     requests.push({ ...request, messages: structuredClone(request.messages) });
-    return reply(requests.length === 1 ? calls : [finish], toolCalling === "native");
+    return reply(requests.length === 1 ? calls : [], toolCalling === "native");
   });
   await runAgentTurn("Check the project metadata.", {
     ...route, toolCalling, session: createSessionPolicy(crypto.randomUUID()),

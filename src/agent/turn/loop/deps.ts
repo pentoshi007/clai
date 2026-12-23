@@ -84,7 +84,7 @@ export interface TurnLoopDeps extends TurnWriters {
   readonly responderWakeNotificationId: string | undefined;
   readonly wireOccurrences: WireOccurrenceLedger;
   readonly recoveryState: StreamRecoveryState;
-  readonly toolResultHashes: Map<string, { toolName: string; count: number }>;
+  readonly toolResultHashes: Map<string, boolean>;
   readonly alreadyPrintedIds: Set<string>;
   readonly deferredPostToolMessages: ChatMessage[];
   readonly deferredResponderLedgerNotifications: ResponderNotification[];

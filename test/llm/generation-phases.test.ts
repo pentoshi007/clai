@@ -74,18 +74,6 @@ describe("reasoning and response throughput", () => {
 });
 
 describe("stream boundaries and buffered answers", () => {
-  it.each([true, false])("counts a turn.end answer once (streamed=%s) without counting the tool envelope", (streamed) => {
-    now = 2_000;
-    progress.observe({ type: "reasoning_delta", text: " think".repeat(50) });
-    now = 3_000;
-    const answer = " answer".repeat(20);
-    if (streamed) progress.observe({ type: "answer_delta", text: answer });
-    const call = { id: "end", name: "turn.end", args: { reason: "answered", answer } };
-    expect(progress.finish(now, usage(100, 50), [call])).toEqual({
-      phase: "response", estimated: true, outputTokens: 20, durationMs: 1_000,
-    });
-  });
-
   it("does not substitute provider totals for tool-only or unmeasurably short streams", () => {
     now = 4_000;
     progress.observe({ type: "tool_arguments_delta", index: 0, argumentsBytes: 100_000 });

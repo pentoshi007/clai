@@ -5,6 +5,7 @@ import {
   type UsageCharge,
 } from "../../types.js";
 
+import { isProviderMeasuredPrompt } from "../../llm/provider-context-usage.js";
 import { normalizeUsageSource, SessionUsageSources, type SubagentUsageSource } from "./session-usage-source.js";
 
 export interface SessionUsageRoute {
@@ -24,6 +25,8 @@ export interface SessionUsageRoute {
   readonly reasoningTokens: number | undefined;
   readonly reasoningObserved: boolean;
   readonly cacheBasePromptTokens: number | undefined;
+  readonly pairedCachedPromptTokens: number | undefined;
+  readonly pairedCacheRequests: number;
   readonly estimatedRequests: number;
   readonly unmeasuredPromptRequests: number;
   readonly charges: readonly UsageCharge[];
@@ -42,6 +45,8 @@ export interface SessionUsageTotals {
   readonly reasoningTokens: number | undefined;
   readonly reasoningObserved: boolean;
   readonly cacheBasePromptTokens: number | undefined;
+  readonly pairedCachedPromptTokens: number | undefined;
+  readonly pairedCacheRequests: number;
   readonly estimatedRequests: number;
   readonly unmeasuredPromptRequests: number;
   readonly apis: readonly string[];
@@ -70,6 +75,8 @@ export interface PersistedRouteUsage {
   readonly reasoningTokens?: number | undefined;
   readonly reasoningObserved?: boolean | undefined;
   readonly cacheBasePromptTokens?: number | undefined;
+  readonly pairedCachedPromptTokens?: number | undefined;
+  readonly pairedCacheRequests?: number | undefined;
   readonly estimatedRequests?: number | undefined;
   readonly unmeasuredPromptRequests?: number | undefined;
   readonly charges?: readonly UsageCharge[] | undefined;
@@ -92,6 +99,8 @@ interface MutableRoute {
   reasoningTokens: number | undefined;
   reasoningObserved: boolean;
   cacheBasePromptTokens: number | undefined;
+  pairedCachedPromptTokens: number | undefined;
+  pairedCacheRequests: number;
   estimatedRequests: number;
   unmeasuredPromptRequests: number;
   charges: Map<string, UsageCharge>;
@@ -164,6 +173,8 @@ function toRoute(entry: MutableRoute): SessionUsageRoute {
     reasoningTokens: entry.reasoningTokens,
     reasoningObserved: entry.reasoningObserved,
     cacheBasePromptTokens: entry.cacheBasePromptTokens,
+    pairedCachedPromptTokens: entry.pairedCachedPromptTokens,
+    pairedCacheRequests: entry.pairedCacheRequests,
     estimatedRequests: entry.estimatedRequests,
     unmeasuredPromptRequests: entry.unmeasuredPromptRequests,
     charges: Object.freeze([...entry.charges.values()]),
@@ -244,11 +255,25 @@ function restoredCharges(value: unknown): Map<string, UsageCharge> {
 export function usageCacheHitRate(input: {
   readonly cachedPromptTokens: number | undefined;
   readonly cacheBasePromptTokens: number | undefined;
+  readonly pairedCachedPromptTokens?: number | undefined;
 }): number | undefined {
-  const cached = input.cachedPromptTokens;
+  const cached = "pairedCachedPromptTokens" in input ? input.pairedCachedPromptTokens : input.cachedPromptTokens;
   const base = input.cacheBasePromptTokens;
   if (cached === undefined || base === undefined || base <= 0) return undefined;
   return Math.min(1, cached / base);
+}
+
+function restoredCachePair(raw: Record<string, unknown>, requests: number): Pick<MutableRoute, "cacheBasePromptTokens" | "pairedCachedPromptTokens" | "pairedCacheRequests"> {
+  const base = optionalNonNegativeInteger(raw.cacheBasePromptTokens);
+  const legacyReliable = !Object.hasOwn(raw, "pairedCacheRequests") && !raw.unmeasuredPromptRequests && !raw.estimatedRequests;
+  const stored = optionalNonNegativeInteger(raw.pairedCachedPromptTokens);
+  const cached = stored ?? (legacyReliable ? optionalNonNegativeInteger(raw.cachedPromptTokens) : undefined);
+  const valid = base !== undefined && cached !== undefined && cached <= base;
+  return {
+    cacheBasePromptTokens: valid ? base : undefined,
+    pairedCachedPromptTokens: valid ? cached : undefined,
+    pairedCacheRequests: valid ? Math.min(requests, nonNegativeInteger(raw.pairedCacheRequests)) : 0,
+  };
 }
 
 export class SessionUsageLedger {
@@ -285,6 +310,8 @@ export class SessionUsageLedger {
         reasoningTokens: undefined,
         reasoningObserved: false,
         cacheBasePromptTokens: undefined,
+        pairedCachedPromptTokens: undefined,
+        pairedCacheRequests: 0,
         estimatedRequests: 0,
         unmeasuredPromptRequests: 0,
         charges: new Map(),
@@ -320,9 +347,10 @@ export class SessionUsageLedger {
       optionalNonNegativeInteger(usage.reasoningTokens),
     );
     entry.reasoningObserved ||= usage.reasoningObserved === true;
-    if (rawCached !== undefined && promptMeasured) {
-      entry.cacheBasePromptTokens =
-        (entry.cacheBasePromptTokens ?? 0) + promptTokens;
+    if (rawCached !== undefined && isProviderMeasuredPrompt(usage)) {
+      entry.cacheBasePromptTokens = (entry.cacheBasePromptTokens ?? 0) + promptTokens;
+      entry.pairedCachedPromptTokens = (entry.pairedCachedPromptTokens ?? 0) + rawCached;
+      entry.pairedCacheRequests += 1;
     }
     if (!usage.exact) entry.estimatedRequests += 1;
     if (!promptMeasured) entry.unmeasuredPromptRequests += 1;
@@ -358,6 +386,8 @@ export class SessionUsageLedger {
     let reasoningTokens: number | undefined;
     let reasoningObserved = false;
     let cacheBasePromptTokens: number | undefined;
+    let pairedCachedPromptTokens: number | undefined;
+    let pairedCacheRequests = 0;
     let estimatedRequests = 0;
     let unmeasuredPromptRequests = 0;
     let charges: UsageCharge[] = [];
@@ -383,6 +413,8 @@ export class SessionUsageLedger {
         cacheBasePromptTokens,
         route.cacheBasePromptTokens,
       );
+      pairedCachedPromptTokens = addOptional(pairedCachedPromptTokens, route.pairedCachedPromptTokens);
+      pairedCacheRequests += route.pairedCacheRequests;
       estimatedRequests += route.estimatedRequests;
       unmeasuredPromptRequests += route.unmeasuredPromptRequests;
       charges = mergeCharges(charges, route.charges);
@@ -404,6 +436,8 @@ export class SessionUsageLedger {
         reasoningTokens,
         reasoningObserved,
         cacheBasePromptTokens,
+        pairedCachedPromptTokens,
+        pairedCacheRequests,
         estimatedRequests,
         unmeasuredPromptRequests,
         apis: Object.freeze([...totalsApis].sort()),
@@ -444,6 +478,8 @@ export class SessionUsageLedger {
         ...(entry.cacheBasePromptTokens !== undefined
           ? { cacheBasePromptTokens: entry.cacheBasePromptTokens }
           : {}),
+        ...(entry.pairedCachedPromptTokens !== undefined ? { pairedCachedPromptTokens: entry.pairedCachedPromptTokens } : {}),
+        pairedCacheRequests: entry.pairedCacheRequests,
         ...(entry.estimatedRequests > 0
           ? { estimatedRequests: entry.estimatedRequests }
           : {}),
@@ -507,9 +543,7 @@ export class SessionUsageLedger {
         uncachedPromptTokens: optionalNonNegativeInteger(raw.uncachedPromptTokens),
         reasoningTokens: optionalNonNegativeInteger(raw.reasoningTokens),
         reasoningObserved: raw.reasoningObserved === true,
-        cacheBasePromptTokens: optionalNonNegativeInteger(
-          raw.cacheBasePromptTokens,
-        ),
+        ...restoredCachePair(raw, requests),
         estimatedRequests: nonNegativeInteger(raw.estimatedRequests),
         unmeasuredPromptRequests: nonNegativeInteger(raw.unmeasuredPromptRequests),
         charges: restoredCharges(raw.charges),

@@ -1,5 +1,4 @@
 import { createIncrementalCounter } from "gpt-tokenizer";
-import { TURN_END_TOOL_NAME } from "../tools/turn-end.js";
 import type { NativeToolCall, TokenUsage } from "../types.js";
 import { createThinkingStreamParser } from "../ui/thinking.js";
 import { generationTokensPerSecond, type GenerationProgress } from "./generation-metrics.js";
@@ -169,10 +168,6 @@ export class GenerationProgressTracker {
     if (elapsed < UPDATE_INTERVAL_MS) return undefined;
     this.parser.finish();
     this.sawTool ||= Boolean(calls?.length);
-    const answer = calls?.filter((call) => call.name === TURN_END_TOOL_NAME).at(-1)?.args.answer;
-    if (typeof answer === "string" && answer.trim() && !this.counters.response.hasText) {
-      this.append("response", answer);
-    }
     this.applyUsage(usage);
     return this.sample(elapsed);
   }

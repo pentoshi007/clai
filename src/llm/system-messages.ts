@@ -14,6 +14,7 @@ export function isRequestContextSystemMessage(message: ChatMessage): boolean {
 export function upsertRequestContextMessage(
   messages: ChatMessage[],
   content: string,
+  contextRevisions?: ChatMessage["contextRevisions"],
 ): void {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]!;
@@ -22,7 +23,7 @@ export function upsertRequestContextMessage(
       break;
     }
   }
-  messages.push({ role: "system", content });
+  messages.push({ role: "system", content, ...(contextRevisions ? { contextRevisions } : {}) });
 }
 
 export function normalizeSystemMessages(messages: ChatMessage[]): {

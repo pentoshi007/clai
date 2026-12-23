@@ -1,6 +1,7 @@
 import type {
   ChatMessage,
   ProviderId,
+  ReasoningPreference,
   SuccessfulRequestSnapshot,
   ToolDefinition,
 } from "../../types.js";
@@ -40,7 +41,7 @@ export type CompactionAuditPayload = Readonly<
 
 export interface CompactionAttemptLedger {
   readonly isSuppressed: (key: string) => boolean;
-  readonly recordFailure: (key: string) => void;
+  readonly recordFailure: (key: string, deterministic?: boolean) => void;
   readonly recordSuccess: (key: string) => void;
   readonly isExhausted?: ((key: string) => boolean) | undefined;
 }
@@ -70,7 +71,10 @@ export interface CompactionCoordinatorPorts {
   readonly skillsBlock: () => string | undefined;
   readonly planApproved: () => boolean;
   readonly resetReadOnlyGuard: () => void;
-  readonly refreshSessionState: (plan: SessionPlan | undefined) => void;
+  readonly refreshSessionState: (plan: SessionPlan | undefined, target: ChatMessage[]) => void;
+  readonly outputReserve?: ((toolsAttached: boolean) => number) | undefined;
+  readonly thinking?: (() => ReasoningPreference | undefined) | undefined;
+  readonly signal?: AbortSignal | undefined;
   readonly setLastCompactionMsgCount: (count: number) => void;
   readonly writeStarted: (
     id: string,
@@ -105,6 +109,8 @@ const isAbortLike = (error: Error): boolean =>
 
 interface AdmittedCompaction {
   readonly beforeTokens: number;
+  readonly estimatedBeforeTokens: number;
+  readonly source: ChatMessage[];
   readonly measurement: CompactionMeasurement;
   readonly compactTrigger: number;
   readonly durableEnvelope: string | undefined;
@@ -114,264 +120,172 @@ interface AdmittedCompaction {
   readonly ledger: OperationLedger;
 }
 
-const runAdmittedCompaction = async (
-  ports: CompactionCoordinatorPorts,
-  reason: string,
-  force: boolean,
-  admitted: AdmittedCompaction,
-): Promise<void> => {
-  const {
-    beforeTokens,
-    measurement,
-    compactTrigger,
-    durableEnvelope,
-    attemptKey,
-    compactionId,
-    contextLimitTokens,
-    ledger,
-  } = admitted;
-  const execute = (forcePrefixSlice: boolean) =>
-    executeAutomaticCompaction({
-      messages: ports.messages,
-      summarize: ports.summarize,
-      tools: ports.selectTools(),
-      provider: ports.provider(),
-      model: ports.model(),
-      contextLimitTokens,
-      keepRecent: ports.keepRecent,
-      forceDirectSinglePass:
-        !forcePrefixSlice && Boolean(ports.executionState.replaySnapshot),
-      ...(forcePrefixSlice ? { forcePrefixSlice: true } : {}),
-      durableEnvelope,
-    });
-  let result;
+async function summarizeAdmitted(ports: CompactionCoordinatorPorts, reason: string, admitted: AdmittedCompaction) {
+  const execute = (forcePrefixSlice: boolean) => executeAutomaticCompaction({
+    messages: admitted.source,
+    summarize: ports.summarize,
+    tools: ports.selectTools(),
+    provider: ports.provider(),
+    model: ports.model(),
+    contextLimitTokens: admitted.contextLimitTokens,
+    keepRecent: ports.keepRecent,
+    forceDirectSinglePass: !forcePrefixSlice && Boolean(ports.executionState.replaySnapshot),
+    forcePrefixSlice,
+    durableEnvelope: admitted.durableEnvelope,
+  });
   try {
-    result = await execute(false);
+    return await execute(false);
   } catch (error) {
     if (!isCompactionOverLimitError(error)) throw error;
     ports.executionState.replaySnapshot = undefined;
-    ports.audit("agent.compact.slice-fallback", {
-      reason,
-      requestTokens: error.requestTokens,
-      safeLimit: error.effectiveSafeTokens,
-    });
-    result = await execute(true);
+    ports.audit("agent.compact.slice-fallback", { reason, requestTokens: error.requestTokens, safeLimit: error.effectiveSafeTokens });
+    return execute(true);
   }
+}
 
-  if (
-    !shouldApplyAutoCompact({
-      summarized: result.summarized,
-      summaryBody: summaryBodyOf(result.messages),
-      beforeTokens: result.beforeTokens,
-      afterTokens: result.afterTokens,
-      afterMessages: result.messages,
-    })
-  ) {
-    ports.writeFailed(
-      compactionId,
-      "The generated summary was not accepted; the original context was retained.",
-      beforeTokens,
-      measurement,
-    );
+function rejectCandidate(ports: CompactionCoordinatorPorts, admitted: AdmittedCompaction, message: string): void {
+  ports.attempts.recordFailure(admitted.attemptKey, true);
+  ports.writeFailed(admitted.compactionId, message, admitted.beforeTokens, admitted.measurement);
+}
+
+function acceptedCandidateTokens(
+  ports: CompactionCoordinatorPorts,
+  admitted: AdmittedCompaction,
+  candidate: ChatMessage[],
+  reason: string,
+  force: boolean,
+): number | undefined {
+  const afterTokens = ports.estimateRequestTokens(candidate);
+  const { accounting } = measureCompactionFinalFit({
+    provider: ports.provider(), model: ports.model(), messages: candidate,
+    contextLimitTokens: ports.contextLimitTokens(), selectTools: ports.selectTools,
+    outputReserve: ports.outputReserve, thinking: ports.thinking?.(),
+  });
+  const projected = ports.measureRequestTokens?.(afterTokens);
+  const inputTokens = Math.max(accounting.requestTokens, projected ?? afterTokens);
+  const safeLimit = accounting.limit.effectiveSafeTokens ?? Infinity;
+  const target = force ? safeLimit : Math.min(safeLimit, admitted.compactTrigger - 1);
+  if (inputTokens > target) {
+    const dominant = describeDominantContextBlock(candidate);
+    ports.audit("agent.compact.overflow", { reason, candidateTokens: inputTokens, safeLimit, trigger: admitted.compactTrigger, dominant });
+    const message = `Compacted request would not fit (~${inputTokens.toLocaleString()} > ~${target.toLocaleString()} tokens); largest block: ${dominant}. Trim large outputs or use a larger context window.`;
+    rejectCandidate(ports, admitted, message);
+    ports.notify("warn", message);
+    return undefined;
+  }
+  if (afterTokens >= admitted.estimatedBeforeTokens || inputTokens >= admitted.beforeTokens) {
+    rejectCandidate(ports, admitted, "The fully restored summary did not shrink the request; the original context was retained.");
+    return undefined;
+  }
+  return afterTokens;
+}
+
+function commitCompaction(
+  ports: CompactionCoordinatorPorts,
+  admitted: AdmittedCompaction,
+  candidate: ChatMessage[],
+  afterTokens: number,
+  reason: string,
+  strategy: Awaited<ReturnType<typeof executeAutomaticCompaction>>["strategy"],
+): void {
+  const { attemptKey, compactionId, beforeTokens, measurement, ledger } = admitted;
+  ports.messages.splice(0, ports.messages.length, ...candidate);
+  ports.attempts.recordSuccess(attemptKey);
+  ports.resetReadOnlyGuard();
+  ports.clearSuccessfulRequestSnapshot();
+  ports.setLastCompactionMsgCount(ports.messages.length);
+  ports.clearProviderMeasurement();
+  ports.audit("agent.compact", {
+    newLength: candidate.length, estimatedTokens: afterTokens, afterTokens, reason,
+    strategy: strategy ?? "single", compactionAdmissions: ledger.snapshot().attempts.length,
+  });
+  ports.writeCompleted(compactionId, compactionSummaryText(summaryBodyOf(candidate)), beforeTokens, afterTokens, measurement);
+  const before = measurement === "provider-reported" ? `${beforeTokens.toLocaleString("en-US")} tokens` : `~${beforeTokens.toLocaleString("en-US")}`;
+  const afterLabel = strategy === "emergency_prefix_slice" ? " — oldest slice only (lower confidence); run /compact for a full summary" : "";
+  ports.notify("info", `context auto-compacted to fit the window (${before} → ~${afterTokens.toLocaleString("en-US")} tokens)${afterLabel}`);
+}
+
+async function runAdmittedCompaction(
+  ports: CompactionCoordinatorPorts, reason: string, force: boolean, admitted: AdmittedCompaction,
+): Promise<void> {
+  const result = await summarizeAdmitted(ports, reason, admitted);
+  ports.signal?.throwIfAborted();
+  if (!shouldApplyAutoCompact({ ...result, summaryBody: summaryBodyOf(result.messages), afterMessages: result.messages })) {
+    rejectCandidate(ports, admitted, "The generated summary was not accepted; the original context was retained.");
     return;
   }
-
-  const candidateTokens = ports.estimateRequestTokens(result.messages);
-  if (
-    measurement === "estimated" &&
-    !force &&
-    candidateTokens >= compactTrigger
-  ) {
-    const dominant = describeDominantContextBlock(result.messages);
-    ports.attempts.recordFailure(attemptKey);
-    ports.audit("agent.compact.overflow", {
-      reason,
-      candidateTokens,
-      trigger: compactTrigger,
-      dominant,
-    });
-    ports.notify(
-      "warn",
-      `context is still ~${candidateTokens.toLocaleString("en-US")} tokens after compaction (limit ~${compactTrigger.toLocaleString("en-US")}) — largest block: ${dominant}`,
-    );
-    ports.writeFailed(
-      compactionId,
-      `Summary remained over the context limit; largest block: ${dominant}.`,
-      beforeTokens,
-      measurement,
-    );
-    return;
-  }
-
   const livePlan = await ports.loadPlan();
-  const candidateMessages = prepareCompactionCandidateMessages({
+  ports.signal?.throwIfAborted();
+  const candidate = prepareCompactionCandidateMessages({
     messages: result.messages,
     agentInstructionsBlock: ports.instructionsBlock(),
     activeSkillsBlock: ports.skillsBlock(),
     livePlan,
     planApproved: ports.planApproved(),
   });
-  const finalFit = measureCompactionFinalFit({
-    provider: ports.provider(),
-    model: ports.model(),
-    messages: candidateMessages,
-    contextLimitTokens,
+  ports.refreshSessionState(livePlan, candidate);
+  repairToolProtocol(candidate);
+  const afterTokens = acceptedCandidateTokens(ports, admitted, candidate, reason, force);
+  if (afterTokens !== undefined) commitCompaction(ports, admitted, candidate, afterTokens, reason, result.strategy);
+}
+
+function reportCompactionError(ports: CompactionCoordinatorPorts, admitted: AdmittedCompaction, error: unknown): void {
+  const { compactionId, beforeTokens, measurement, attemptKey } = admitted;
+  const message = error instanceof Error ? error.message : String(error);
+  ports.writeFailed(compactionId, compactionFailureMessage({ message, policyLimited: isOperationPolicyError(error) }), beforeTokens, measurement);
+  if (ports.signal?.aborted || (error instanceof Error && isAbortLike(error))) throw error;
+  const deterministic = isCompactionOverLimitError(error);
+  ports.attempts.recordFailure(attemptKey, deterministic);
+  ports.audit("agent.compact.failed", { reason: message });
+  if (!ports.attempts.isExhausted?.(attemptKey)) return;
+  const stopReason = deterministic ? "auto-compaction cannot fit this request" : `auto-compaction failed ${COMPACTION_MAX_ATTEMPTS} times`;
+  ports.notify("warn", `${stopReason}; the original context was retained. Run /compact manually, trim large outputs, or raise the session context limit.`);
+  ports.audit("agent.compact.exhausted", { reason: message });
+}
+
+async function admitCompaction(ports: CompactionCoordinatorPorts, options: CompactionAdmissionOptions) {
+  return planCompactionAdmission({
+    messages: ports.messages,
+    provider: ports.provider(), model: ports.model(), dialect: ports.dialect(),
+    contextLimitTokens: ports.contextLimitTokens(), keepRecent: ports.keepRecent,
+    estimateRequestTokens: ports.estimateRequestTokens,
     selectTools: ports.selectTools,
-  });
-  if (measurement === "estimated" && finalFit.accounting.overLimit) {
-    const dominant = describeDominantContextBlock(candidateMessages);
-    ports.attempts.recordFailure(attemptKey);
-    ports.audit("agent.compact.overflow", {
-      reason,
-      candidateTokens: finalFit.accounting.requestTokens,
-      safeLimit: finalFit.accounting.limit.effectiveSafeTokens,
-      trigger: compactTrigger,
-      dominant,
-    });
-    ports.notify(
-      "warn",
-      `compacted request would still exceed the effective safe context limit (~${finalFit.accounting.requestTokens.toLocaleString("en-US")} > ~${(finalFit.accounting.limit.effectiveSafeTokens ?? 0).toLocaleString("en-US")} tokens) — largest block: ${dominant}; run /compact or trim large outputs`,
-    );
-    ports.writeFailed(
-      compactionId,
-      `Compacted request would not fit the effective safe context limit; largest block: ${dominant}.`,
-      beforeTokens,
-      measurement,
-    );
-    return;
-  }
+    buildDurableEnvelope: ports.buildDurableEnvelope,
+    isSuppressed: ports.attempts.isSuppressed.bind(ports.attempts),
+    isExhausted: ports.attempts.isExhausted?.bind(ports.attempts),
+    measureRequestTokens: ports.measureRequestTokens,
+    audit: ports.audit,
+  }, options);
+}
 
-  ports.messages.splice(0, ports.messages.length, ...candidateMessages);
-  ports.attempts.recordSuccess(attemptKey);
-  ports.resetReadOnlyGuard();
-  ports.clearSuccessfulRequestSnapshot();
-  ports.refreshSessionState(livePlan);
-  ports.setLastCompactionMsgCount(ports.messages.length);
-
-  const afterTokens = ports.estimateRequestTokens(ports.messages);
-  ports.clearProviderMeasurement();
-  ports.audit("agent.compact", {
-    newLength: ports.messages.length,
-    estimatedTokens: afterTokens,
-    afterTokens,
-    reason,
-    strategy: result.strategy ?? "single",
-    compactionAdmissions: ledger.snapshot().attempts.length,
-  });
-  ports.writeCompleted(
-    compactionId,
-    compactionSummaryText(summaryBodyOf(ports.messages)),
-    beforeTokens,
-    afterTokens,
-    measurement,
-  );
-  const tokenLabel =
-    measurement === "provider-reported"
-      ? `${beforeTokens.toLocaleString("en-US")} tokens → ~${afterTokens.toLocaleString("en-US")} tokens`
-      : `~${beforeTokens.toLocaleString("en-US")} → ~${afterTokens.toLocaleString("en-US")} tokens`;
-  ports.notify(
-    "info",
-    `context auto-compacted to fit the window (${tokenLabel})${result.strategy === "emergency_prefix_slice" ? " — oldest slice only (lower confidence); run /compact for a full summary" : ""}`,
-  );
-};
-
-export const createCompactionCoordinator =
-  (ports: CompactionCoordinatorPorts) =>
-  async (
-    reason: string,
-    options: CompactionAdmissionOptions = {},
-  ): Promise<void> => {
-    const contextLimitTokens = ports.contextLimitTokens();
-    const admission = await planCompactionAdmission(
-      {
-        messages: ports.messages,
-        provider: ports.provider(),
-        model: ports.model(),
-        dialect: ports.dialect(),
-        keepRecent: ports.keepRecent,
-        contextLimitTokens,
-        estimateRequestTokens: ports.estimateRequestTokens,
-        selectTools: ports.selectTools,
-        buildDurableEnvelope: ports.buildDurableEnvelope,
-        prepareMessages: () => {
-          if (repairToolProtocol(ports.messages) > 0) {
-            ports.clearSuccessfulRequestSnapshot();
-          }
-        },
-        isSuppressed: (key) => ports.attempts.isSuppressed(key),
-        isExhausted: ports.attempts.isExhausted
-          ? (key) => ports.attempts.isExhausted?.(key) === true
-          : undefined,
-        measureRequestTokens: ports.measureRequestTokens,
-        audit: ports.audit,
-      },
-      options,
-    );
+export const createCompactionCoordinator = (ports: CompactionCoordinatorPorts) =>
+  async (reason: string, options: CompactionAdmissionOptions = {}): Promise<void> => {
+    const admission = await admitCompaction(ports, options);
     if (!admission.admitted) return;
-
-    const compactionId = ports.newCompactionId();
+    ports.signal?.throwIfAborted();
+    const source = [...ports.messages];
+    const repaired = repairToolProtocol(source) > 0;
+    const admitted: AdmittedCompaction = {
+      ...admission, source,
+      compactionId: ports.newCompactionId(),
+      contextLimitTokens: ports.contextLimitTokens(),
+      ledger: new OperationLedger(singleAdmissionOperationPolicy("compaction", 3)),
+    };
+    const { compactionId, ledger, contextLimitTokens, durableEnvelope, beforeTokens, measurement } = admitted;
     ports.executionState.activeId = compactionId;
-    const ledger = new OperationLedger(
-      singleAdmissionOperationPolicy("compaction", 3),
-    );
     ports.executionState.activeLedger = ledger;
-    ports.executionState.replaySnapshot = selectCompactionReplaySnapshot({
-      snapshot: ports.lastSuccessfulRequestSnapshot(),
-      history: ports.messages,
-      provider: ports.provider(),
-      model: ports.model(),
-      contextLimitTokens,
-      durableEnvelope: admission.durableEnvelope,
+    ports.executionState.replaySnapshot = repaired ? undefined : selectCompactionReplaySnapshot({
+      snapshot: ports.lastSuccessfulRequestSnapshot(), history: source,
+      provider: ports.provider(), model: ports.model(), contextLimitTokens, durableEnvelope,
     });
-    ports.writeStarted(
-      compactionId,
-      admission.beforeTokens,
-      admission.measurement,
-    );
-
+    ports.writeStarted(compactionId, beforeTokens, measurement);
     try {
-      await runAdmittedCompaction(
-        ports,
-        reason,
-        options.bypassThreshold === true,
-        {
-          beforeTokens: admission.beforeTokens,
-          measurement: admission.measurement,
-          compactTrigger: admission.compactTrigger,
-        durableEnvelope: admission.durableEnvelope,
-        attemptKey: admission.attemptKey,
-        compactionId,
-        contextLimitTokens,
-        ledger,
-      });
+      await runAdmittedCompaction(ports, reason, options.bypassThreshold === true, admitted);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      ports.writeFailed(
-        compactionId,
-        compactionFailureMessage({
-          message,
-          policyLimited: isOperationPolicyError(error),
-        }),
-        admission.beforeTokens,
-        admission.measurement,
-      );
-      if (error instanceof Error && isAbortLike(error)) throw error;
-      ports.attempts.recordFailure(admission.attemptKey);
-      ports.audit("agent.compact.failed", { reason: message });
-      if (ports.attempts.isExhausted?.(admission.attemptKey)) {
-        ports.notify(
-          "warn",
-          `auto-compaction failed ${COMPACTION_MAX_ATTEMPTS} times and was stopped to avoid a repeated compaction loop; the original context was retained. Run /compact manually, switch model with /model, or raise the session context limit.`,
-        );
-        ports.audit("agent.compact.exhausted", { reason: message });
-      }
+      reportCompactionError(ports, admitted, error);
     } finally {
-      if (ports.executionState.activeId === compactionId) {
-        ports.executionState.activeId = undefined;
-      }
-      if (ports.executionState.activeLedger === ledger) {
-        ports.executionState.activeLedger = undefined;
-      }
+      ports.executionState.activeId = undefined;
+      ports.executionState.activeLedger = undefined;
       ports.executionState.replaySnapshot = undefined;
     }
   };

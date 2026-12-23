@@ -27,10 +27,7 @@ const nextStep = {
 } satisfies CompletionResult;
 
 function finalAnswer(provider: "openai" | "anthropic", model: string, text: string): CompletionResult {
-  return {
-    provider, model, text, finishReason: "stop",
-    toolCalls: [{ id: "finish", name: "turn.end", args: { reason: "answered" } }],
-  };
+  return { provider, model, text, finishReason: "stop" };
 }
 
 async function completedJob(sessionId: string): Promise<string> {

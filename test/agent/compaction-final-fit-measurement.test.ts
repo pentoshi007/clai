@@ -33,6 +33,8 @@ describe("compaction final fit", () => {
         messages,
         stream: true,
         tools,
+        toolChoice: "auto",
+        parallelToolCalls: true,
       }),
     );
     expect(selectTools).toHaveBeenCalledTimes(1);
@@ -78,6 +80,8 @@ describe("compaction final fit", () => {
         messages,
         stream: true,
         tools: selected,
+        toolChoice: "auto",
+        parallelToolCalls: true,
         contextLimitTokens: 100_000,
       }),
     );

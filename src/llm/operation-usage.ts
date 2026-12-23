@@ -320,6 +320,14 @@ export async function generationFetch(
   return fetchWithAdmission(context, context.attemptUsage, input, init, fetcher);
 }
 
+function fingerprintEndpoint(input: string | URL | Request): string | undefined {
+  if (input instanceof URL) return input.origin + input.pathname;
+  const value = typeof input === "string" ? input : input.url;
+  if (!URL.canParse(value)) return undefined;
+  const url = new URL(value);
+  return url.origin + url.pathname;
+}
+
 async function fetchWithAdmission(
   context: GenerationAttemptContext,
   usage: GenerationAttemptUsageSink,
@@ -332,7 +340,7 @@ async function fetchWithAdmission(
   }
   const reason =
     context.admissions === 0 ? context.input.reason : "provider-retry";
-  const requestFingerprint = fingerprintFinalRequest(context.input, init?.body);
+  const requestFingerprint = fingerprintFinalRequest(context.input, init?.body, fingerprintEndpoint(input));
   context.admissions += 1;
   context.active = usage.begin({
     provider: context.input.provider,

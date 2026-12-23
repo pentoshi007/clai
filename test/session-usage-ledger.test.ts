@@ -390,3 +390,20 @@ describe("formatSessionUsage markdown", () => {
     expect(formatSessionUsage(ledger.report(), { sessionId: "s" })).toContain("<0.1%");
   });
 });
+
+it("keeps unpaired reads out of route and total percentages, including after restore", () => {
+  const ledger = new SessionUsageLedger();
+  ledger.record(usage({ promptTokens: 100, cachedPromptTokens: 25 }), "openai", "test");
+  ledger.record(usage({ promptTokensKnown: false, completionTokens: 10, cachedPromptTokens: 50 }), "openai", "test");
+  ledger.record(usage({ promptTokens: 1_000, cachedPromptTokens: 500, exact: false }), "ollama", "estimated");
+  const restored = new SessionUsageLedger();
+  restored.restore(ledger.persist());
+  for (const current of [ledger, restored]) {
+    const { routes, totals } = current.report();
+    expect(routes.find(route => route.model === "test")).toMatchObject({
+      cachedPromptTokens: 75, pairedCachedPromptTokens: 25, cacheBasePromptTokens: 100, pairedCacheRequests: 1,
+    });
+    expect(totals.cachedPromptTokens).toBe(575);
+    expect(usageCacheHitRate(totals)).toBe(0.25);
+  }
+});

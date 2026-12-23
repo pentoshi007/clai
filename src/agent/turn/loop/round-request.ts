@@ -10,9 +10,7 @@ import { sanitizeDisplayText as sanitizeAssistantText } from "../../../ui-core/r
 import { rememberThinking } from "../../../ui/thinking.js";
 import { RequestOverLimitError } from "../../request-accounting.js";
 import { classifyStreamFailure, resetStreamRecoveryState } from "../../stream-recovery.js";
-import { refreshTurnEndReminder } from "../turn-completion.js";
 import { assembleRequest } from "./request-assembly.js";
-import { withoutRepeatedHandoff } from "./declared-turn-end.js";
 import { recoverFromStreamFailure, type StreamFailurePorts, type StreamFailureState } from "./stream-failure.js";
 import { buildStreamRequest } from "./stream-request.js";
 import { withSteerRequest } from "./steer-staging.js";
@@ -85,7 +83,7 @@ async function dispatchRound(deps: TurnLoopDeps, input: RoundRequestInput, messa
       onSuccessfulRequest: streamSession.onSuccessfulRequest, retryRateLimits: false,
     });
     acknowledgeGenerationSubmission();
-    return withoutRepeatedHandoff(result, deps.counters.completion, deps.counters.productiveSteps);
+    return result;
   });
   return { kind: "completed", completion, toolsAttached };
 }
@@ -93,7 +91,7 @@ async function dispatchRound(deps: TurnLoopDeps, input: RoundRequestInput, messa
 function failurePorts(deps: TurnLoopDeps, input: RoundRequestInput): StreamFailurePorts {
   return {
     messages: deps.messages, recoveryState: deps.recoveryState, provider: deps.loop.provider,
-    turnEnd: true, notify: deps.writeNotice,
+    notify: deps.writeNotice,
     emitStatus: (text) => deps.emit({ type: "status", text }),
     emitTokenUsage: (usage, provider, model) => deps.emit({ type: "token-usage", usage, provider, model }),
     emitEmptyAssistantMessage: () => deps.emit({ type: "assistant-message", text: "" }),
@@ -139,7 +137,6 @@ export async function requestRound(deps: TurnLoopDeps, input: RoundRequestInput)
   let result: CompletedRound | undefined;
   try {
     refreshSystemPrompt(deps);
-    refreshTurnEndReminder(deps.messages, deps.nativeToolsActive());
     result = await withSteerRequest(deps, (messages, onSubmitted) => dispatchRound(deps, input, messages, onSubmitted));
     deps.emit({
       type: "generation-completed",

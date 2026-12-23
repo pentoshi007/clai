@@ -43,6 +43,7 @@ describe("compaction admission", () => {
     expect(admission).toEqual({
       admitted: true,
       beforeTokens: trigger,
+      estimatedBeforeTokens: trigger,
       measurement: "estimated",
       compactTrigger: trigger,
       durableEnvelope: "durable state",

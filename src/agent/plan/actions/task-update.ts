@@ -95,10 +95,9 @@ function describeUpdates(updates: Iterable<ResolvedTaskUpdate>): string {
   return [...groups].map(([state, ids]) => `${ids.join(", ")} → ${state}`).join("; ");
 }
 
-function nextTaskNote(plan: SessionPlan, turnEnd: boolean): string {
+function nextTaskNote(plan: SessionPlan): string {
   if (plan.status === "completed") {
-    const finish = turnEnd ? "give your final summary and call turn.end in the same response" : "give your final summary";
-    return `All foreground tasks succeeded or were explicitly skipped. Verify the result and ${finish}. ` +
+    return "All foreground tasks succeeded or were explicitly skipped. Verify the result and give your final summary. " +
       "If a dev server was started: report URL, port, job id, and that it is still running.";
   }
   if (plan.status === "abandoned") {
@@ -125,7 +124,6 @@ function taskUpdateFailure(reason: string): PlanToolResult {
 export async function handleTaskUpdate(
   { args }: ToolCall,
   sessionId: string,
-  turnEnd: boolean,
   work: TaskUpdateWork | undefined,
 ): Promise<PlanToolResult> {
   const changes = parseTaskUpdate(args);
@@ -157,6 +155,6 @@ export async function handleTaskUpdate(
     plan,
     taskWork,
     display: renderPlanForTerminal(plan) + "\n",
-    modelNote: `Updated ${describeUpdates(resolved.values())}. ${nextTaskNote(plan, turnEnd)}`,
+    modelNote: `Updated ${describeUpdates(resolved.values())}. ${nextTaskNote(plan)}`,
   };
 }

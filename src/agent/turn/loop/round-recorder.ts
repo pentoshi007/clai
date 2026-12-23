@@ -6,9 +6,6 @@ import { completedOperationObservationDigest } from "../../outcomes.js";
 import { applyToolEvidenceSignals } from "../evidence-flags.js";
 import { readToolEvidenceSignals } from "../tool-evidence-signals.js";
 import { resetToolRetryCounters } from "../turn-counters.js";
-import { TURN_END_TOOL_NAME } from "../../../tools/turn-end.js";
-import { RUNNER_META_TOOL_NAMES } from "../../../tools/definitions.js";
-import { USER_ASK_TOOL_NAME } from "../../../tools/user-ask.js";
 
 export interface RecordedToolResult {
   readonly call: ToolCall;
@@ -112,11 +109,6 @@ export const createRoundRecorder =
     round.recordedNativeIds.add(id);
     if (res.skipped) round.actionSequenceEligible = false;
     else recordAction(ports, id, res);
-    if (res.call.name === TURN_END_TOOL_NAME) {
-      round.turnEndDeclared ||= res.ok;
-    } else if (!res.ok || !RUNNER_META_TOOL_NAMES.has(res.call.name) || res.call.name === USER_ASK_TOOL_NAME) {
-      round.outcomesNeedReview = true;
-    }
     ports.recordHistory({
       id,
       call: res.call,

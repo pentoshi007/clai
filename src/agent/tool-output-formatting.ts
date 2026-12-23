@@ -312,7 +312,7 @@ function boundedContext(call: ToolCall, result: ToolResult, output: string): str
   const footer = artifactFooter(result.outputPath, truncated || reduced, DEFAULT_CONTEXT_CAP_CHARS, "Output");
   if (!reduced) return text + footer;
   const note = result.outputPath
-    ? `\n(Structured hit summary above; complete log: ${result.outputPath})`
+    ? "\n(Structured hit summary above.)"
     : "\n(Structured hit summary above; filter more at the command next time to shrink the raw log.)";
   return text + footer + note;
 }

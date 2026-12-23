@@ -41,8 +41,7 @@ interface CapturedRound {
   readonly thinkingEnabled: boolean | undefined;
 }
 
-const TURN_END_CALL =
-  '\n```tool\n{"name":"turn.end","args":{"reason":"answered"}}\n```';
+const TURN_END_CALL = "";
 
 function makeSession(id: string) {
   return {

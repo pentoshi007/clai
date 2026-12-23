@@ -106,6 +106,7 @@ export interface RequestPlanCacheFingerprint {
   readonly replayedArtifactCount: number;
   readonly sections: readonly RequestPlanCacheSection[];
   readonly prefixSha256: string;
+  readonly orderedInputSha256: string;
 }
 
 export interface RequestPlanRoutePolicy {
@@ -477,6 +478,11 @@ export function compileRequestPlan(input: CompileRequestPlanInput): RequestPlanV
     });
   });
 
+  const orderedInputDigest = memoized(() => {
+    const hash = createHash("sha256").update("clai.request-plan.ordered-input.v1\0", "utf8");
+    for (const message of messages) hash.update(JSON.stringify(message)).update("\n");
+    return hash.digest("hex");
+  });
   const outputTokenLimit = modelMaxOutputTokens(
     input.provider,
     input.model,
@@ -558,6 +564,9 @@ export function compileRequestPlan(input: CompileRequestPlanInput): RequestPlanV
         },
         get prefixSha256(): string {
           return cacheDigest().prefixSha256;
+        },
+        get orderedInputSha256(): string {
+          return orderedInputDigest();
         },
       }),
     }),

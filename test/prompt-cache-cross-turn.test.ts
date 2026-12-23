@@ -250,9 +250,9 @@ describe("cross-turn prompt cache prefix", () => {
         model: "claude-sonnet-4-5",
         messages: request,
       },
-      history,
+      [request[0]!, ...history],
       "summarize the session",
-    );
+    )!;
 
     expect(replay.slice(0, request.length)).toEqual(request);
     expect(replay.at(-2)).toEqual({ role: "assistant", content: "done" });

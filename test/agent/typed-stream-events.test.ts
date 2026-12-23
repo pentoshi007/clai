@@ -39,9 +39,7 @@ interface CapturedRound {
   readonly messages: readonly string[];
 }
 
-const TURN_END_CALLS = [
-  { id: "turn-end", name: "turn.end", args: { reason: "answered" } },
-];
+const TURN_END_CALLS: never[] = [];
 
 function makeSession(id: string) {
   return {

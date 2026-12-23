@@ -251,7 +251,6 @@ export const runSingleTool = async (
           step: deps.step(),
           autoApprove: !deps.isPlanMode,
           taskKind: kind === "build" ? "coding" : kind,
-          turnEnd: true,
           taskWork: { ledger: deps.toolState.taskWorkLedger, looseWork: deps.sessionLooseWork },
           qualityGate: !deps.toolState.planDraftRejected,
         });

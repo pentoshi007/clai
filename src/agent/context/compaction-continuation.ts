@@ -7,7 +7,8 @@ import { MCP_CONTEXT_PREFIX } from "../injected-blocks.js";
 import { estimateMessageTokens, estimateMessagesTokens } from "../request-accounting.js";
 import { isResponderResultLedgerMessage } from "../responder-context.js";
 import { completedToolGroups, removeCanonicalTextToolFences } from "../tool-history-projection.js";
-import { TURN_BOUNDARY_PREFIX } from "../turn/turn-completion.js";
+
+const LEGACY_TURN_BOUNDARY_PREFIX = "TURN BOUNDARY: ";
 
 export const POST_COMPACT_SOFT_UPPER_BAND_TOKENS = 20_000;
 const EXCERPT_CHAR_BUDGET = 36_000;
@@ -18,7 +19,7 @@ type ToolGroup = ReturnType<typeof completedToolGroups>[number];
 export function staleCompactionBlock(message: ChatMessage): boolean {
   if (message.role !== "system") return false;
   return isDurableInjectedBlock(message) || isResponderResultLedgerMessage(message) ||
-    message.content.startsWith(MCP_CONTEXT_PREFIX) || message.content.startsWith(TURN_BOUNDARY_PREFIX);
+    message.content.startsWith(MCP_CONTEXT_PREFIX) || message.content.startsWith(LEGACY_TURN_BOUNDARY_PREFIX);
 }
 
 export function compactionHistoryStart(messages: readonly ChatMessage[]): number {

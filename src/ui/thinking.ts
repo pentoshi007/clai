@@ -1,4 +1,5 @@
 import chalk from "chalk";
+import { findLeakedSimulationStart, isInsideCode } from "../agent/parser/leaked-tool-surface.js";
 import {
   REASONING_CLOSE,
   REASONING_OPEN,
@@ -74,11 +75,35 @@ function takeLeadingLegacyBlocks(text: string, blocks: string[]): string {
   }
 }
 
+const UNMATCHED_CLOSE_RE = /<\/think(?:ing)?>[ \t]*(?=\r?\n|$)/gi;
+
+function takeUnmatchedCloseBlock(text: string, blocks: string[]): string {
+  if (!text.includes("</") || findOpenTag(text)) return text;
+  let rest = text;
+  for (;;) {
+    const match = [...rest.matchAll(UNMATCHED_CLOSE_RE)].find(
+      (candidate) => !isInsideCode(rest, candidate.index),
+    );
+    if (!match) return rest;
+    blocks.push(rest.slice(0, match.index));
+    rest = rest.slice(match.index + match[0].length);
+  }
+}
+
+function takeLeakedSimulation(text: string, blocks: string[]): string {
+  const start = findLeakedSimulationStart(text);
+  if (start === undefined) return text;
+  blocks.push(text.slice(start));
+  return text.slice(0, start);
+}
+
 export function stripThinking(text: string): ThinkingResult {
   const thinkBlocks: string[] = [];
   const withoutMarkers = takeMarkerBlocks(text, thinkBlocks);
+  const withoutLeading = takeLeadingLegacyBlocks(withoutMarkers, thinkBlocks);
+  const withoutUnmatched = takeUnmatchedCloseBlock(withoutLeading, thinkBlocks);
   const visible = stripReasoningMarkers(
-    takeLeadingLegacyBlocks(withoutMarkers, thinkBlocks),
+    takeLeakedSimulation(withoutUnmatched, thinkBlocks),
   ).trim();
   const thinkContent = trimBlocks(thinkBlocks);
   return { visible, hasThinking: thinkContent.length > 0, thinkContent };

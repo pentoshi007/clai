@@ -9,7 +9,6 @@ import { TOOL_DEFINITIONS_SUBAGENTS } from "./subagents.js";
 import { TOOL_DEFINITIONS_WEB_1 } from "./web-1.js";
 import { TOOL_DEFINITIONS_WEB_2 } from "./web-2.js";
 import { TASK_UPDATE_LIMIT, TASK_UPDATE_STATES } from "../task-update.js";
-import { TURN_END_REASONS, TURN_END_TOOL_NAME } from "../turn-end.js";
 import {
   USER_ASK_HEADER_MAX_CHARS,
   USER_ASK_MAX_OPTIONS,
@@ -286,24 +285,6 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       additionalProperties: false,
     },
     { mutates: true },
-  ),
-  def(
-    TURN_END_TOOL_NAME,
-    "End the current turn in one response, including greetings, answers, intentional pauses and waits. This does not finish the task. Use even with open work when handing control back to the user. Send the reply as text or in `answer`, not both. On a turn end check, confirm an intentional stop with reason alone. Use alone or with successful plan/job bookkeeping only.",
-    {
-      type: "object",
-      properties: {
-        answer: { type: "string", description: "Final message to show the user if not sent as assistant text in this response." },
-        reason: {
-          type: "string",
-          enum: [...TURN_END_REASONS],
-          description:
-            "completed: work done and verified; answered: latest question answered, even mid-task; needs_user_input: waiting for input, approval or a user action; blocked: cannot proceed; paused: intentionally yielding after an update or waiting; stop_requested: user asked you to stop",
-        },
-      },
-      required: ["reason"],
-      additionalProperties: false,
-    },
   ),
   def(
     "job.read",

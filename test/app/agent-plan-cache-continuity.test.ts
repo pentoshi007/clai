@@ -28,7 +28,7 @@ vi.mock("../../src/llm/catalog-prefetch.js", () => ({ prefetchProviderCatalog: a
 type WireDialect = "chat" | "responses";
 type Step = { readonly text?: string; readonly calls?: readonly ToolCall[] };
 
-const SUMMARY = "## Work completed\n- Read the module and recorded its exports.\n\n## Remaining work\n- Implement the remaining tasks.";
+const SUMMARY = "## Work completed\n- Read the module and recorded its exports. The module exposes `value`; the public API must remain unchanged.\n\n## Remaining work\n- Implement the remaining tasks and verify the exported value.";
 const originalThinking = getConfig().thinking;
 const originalToolCalling = getConfig().toolCalling;
 let cwd: string;
@@ -167,6 +167,8 @@ describe("agent-mode cache continuity with a live plan", () => {
       const firstTurn = requests.length;
       await session.submit("What does the module export? Answer without tools.");
       const followUp = requests.length;
+      const planBases = (request: CompletionRequest) => request.messages.filter(message => message.content.startsWith("ACTIVE PLAN for this session")).length;
+      expect(planBases(requests[followUp - 1]!)).toBe(planBases(requests[firstTurn - 1]!));
       expect((await session.compact(undefined, 2, undefined, { persist: false, purpose: "plan-implement" })).summarized).toBe(true);
       expect(requests.at(-1)!.purpose).toBe("compaction");
       expect(firstTurn).toBeGreaterThanOrEqual(4);

@@ -3,7 +3,6 @@ import type { ChatMessage, CompletionRequest, ProviderId } from "../../src/types
 import { buildSummaryRequest } from "../../src/agent/compaction/summary-request.js";
 import { compactMessagesWithSummary } from "../../src/agent/context-manager.js";
 import { createCompactionRequestEstimator } from "../../src/agent/turn/compaction-request-estimator.js";
-import { refreshTurnEndReminder } from "../../src/agent/turn/turn-completion.js";
 import { successfulRequestSnapshot } from "../../src/llm/routing/attempt-request.js";
 import { withSessionAffinity } from "../../src/llm/session-affinity.js";
 import { getToolDefinitions } from "../../src/tools/definitions.js";
@@ -16,7 +15,6 @@ function priorRequest(provider: ProviderId, model: string, output: string): Comp
     { role: "system", content: "Stable system instructions" },
     { role: "user", content: "Verify the package." },
   ];
-  refreshTurnEndReminder(messages, true);
   for (let index = 0; index < 48; index++) {
     const id = `call_${index}`;
     messages.push({
@@ -56,7 +54,6 @@ it.each([
       expect(result.strategy).toBe(partial ? "emergency_prefix_slice" : "single");
       expect(request).toEqual(original);
       const resumed = { ...request, messages: result.messages };
-      refreshTurnEndReminder(resumed.messages, true);
       expect(wirePrefix(resumed, route).header).toBe(wirePrefix(original, route).header);
       const first = structuredClone(resumed);
       const estimate = createCompactionRequestEstimator({
@@ -65,7 +62,6 @@ it.each([
       expect(estimate(resumed.messages)).toBeGreaterThan(0);
       expect(resumed).toEqual(first);
       resumed.messages.push({ role: "assistant", content: "Progress ".repeat(4_000) });
-      refreshTurnEndReminder(resumed.messages, true);
       expectWirePrefix(first, resumed, route);
     }
   });

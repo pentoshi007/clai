@@ -1,4 +1,5 @@
 import { createHash, type Hash } from "node:crypto";
+import { sessionAffinityIdentity } from "./session-affinity.js";
 
 import type {
   GenerationAttemptInput,
@@ -194,7 +195,10 @@ function sectionKind(fieldName: string): RequestFingerprintSectionKind {
 
 function serializerId(
   input: Pick<GenerationAttemptInput, "provider" | "model">,
+  names?: ReadonlySet<string>,
 ): RequestFingerprintSerializerId {
+  if (names?.has("contents")) return "gemini-generate-content";
+  if (names?.has("input") && !names.has("messages")) return input.provider === "meta" ? "meta-responses" : "responses";
   switch (input.provider) {
     case "anthropic":
       return "anthropic-messages";
@@ -222,6 +226,7 @@ function freezeFingerprint(
   body: { byteLength: number; sha256: string },
   sections: readonly RequestFingerprintSection[],
   prefixes: readonly RequestFingerprintPrefix[],
+  affinity?: RequestFingerprintV1["affinity"],
 ): RequestFingerprintV1 {
   return Object.freeze({
     version: REQUEST_FINGERPRINT_VERSION,
@@ -232,6 +237,7 @@ function freezeFingerprint(
     body: Object.freeze({ ...body }),
     sections: Object.freeze(sections.map((section) => Object.freeze({ ...section }))),
     prefixes: Object.freeze(prefixes.map((prefix) => Object.freeze({ ...prefix }))),
+    ...(affinity ? { affinity: Object.freeze(affinity) } : {}),
   });
 }
 
@@ -255,111 +261,91 @@ function wireOnlyFingerprint(
   );
 }
 
+type FingerprintRoute = Pick<GenerationAttemptInput, "provider" | "model">;
+type Boundary = {
+  readonly end: number;
+  readonly itemStart?: number | undefined;
+  readonly section: RequestFingerprintPrefix["section"];
+  readonly boundary: RequestFingerprintPrefix["boundary"];
+  readonly historyItems?: number | undefined;
+};
+
+const TRANSPORT_FIELDS = new Set([
+  "stream", "stream_options", "max_tokens", "max_completion_tokens", "max_output_tokens", "store",
+]);
+
+function sectionAccumulator(kind: RequestFingerprintSectionKind): SectionAccumulator {
+  return {
+    kind, byteLength: 0, itemCount: 0,
+    hash: createHash("sha256").update(`clai.request-fingerprint.section.${kind}.v1\0`, "utf8"),
+  };
+}
+
+function generationControls(field: JsonField, bytes: Buffer): HashChunk {
+  const value = bytes.subarray(field.start, field.end);
+  if (field.name !== "generationConfig") return value;
+  const { maxOutputTokens: _output, ...controls } = JSON.parse(bytes.toString("utf8", field.valueStart, field.end)) as Record<string, unknown>;
+  return JSON.stringify(controls);
+}
+
+function describeWire(bytes: Buffer, fields: readonly JsonField[]) {
+  const sections = new Map<RequestFingerprintSectionKind, SectionAccumulator>();
+  const controls = createHash("sha256");
+  const boundaries: Boundary[] = [];
+  for (const field of fields) {
+    const kind = sectionKind(field.name);
+    let section = sections.get(kind);
+    if (!section) {
+      section = sectionAccumulator(kind);
+      sections.set(kind, section);
+    }
+    const items = kind === "history" ? arrayElements(bytes, { start: field.valueStart, end: field.end }) : [];
+    section.byteLength += updateChunk(section.hash, bytes.subarray(field.start, field.end));
+    section.itemCount += items.length;
+    if (kind === "settings" && !TRANSPORT_FIELDS.has(field.name)) updateChunk(controls, generationControls(field, bytes));
+    for (const [index, item] of items.entries()) {
+      boundaries.push({ end: item.end, itemStart: item.start, section: "history", boundary: "history-item", historyItems: index + 1 });
+    }
+    boundaries.push({ end: field.end, section: kind, boundary: "field", ...(kind === "history" ? { historyItems: items.length } : {}) });
+  }
+  boundaries.push({ end: bytes.length, section: "wire", boundary: "wire" });
+  const fingerprints = [...sections.values()].map(section => ({
+    section: section.kind, byteLength: section.byteLength, sha256: section.hash.digest("hex"),
+    ...(section.kind === "history" ? { itemCount: section.itemCount } : {}),
+  }));
+  return { sections: fingerprints, boundaries, controlsSha256: controls.digest("hex") };
+}
+
+function wirePrefixes(bytes: Buffer, boundaries: readonly Boundary[]): RequestFingerprintPrefix[] {
+  let cursor = 0;
+  let previous: string | undefined;
+  return boundaries.map(({ end, itemStart, section, boundary, historyItems }, index) => {
+    previous = chainedSha256(previous, bytes.subarray(cursor, end));
+    cursor = end;
+    return {
+      ordinal: index + 1, section, boundary, byteLength: end, sha256: previous,
+      ...(historyItems === undefined ? {} : { historyItems }),
+      ...(itemStart === undefined ? {} : { itemSha256: sha256(bytes.subarray(itemStart, end)) }),
+    };
+  });
+}
+
 export function fingerprintFinalRequest(
-  input: Pick<GenerationAttemptInput, "provider" | "model">,
+  input: FingerprintRoute,
   body: BodyInit | null | undefined,
+  endpoint?: string,
 ): RequestFingerprintV1 | undefined {
   if (typeof body !== "string") return undefined;
   try {
     JSON.parse(body);
     const bytes = Buffer.from(body, "utf8");
     const fields = rootJsonFields(bytes);
-    const sections = new Map<RequestFingerprintSectionKind, SectionAccumulator>();
-    const sectionOrder: SectionAccumulator[] = [];
-    const appendSection = (
-      kind: RequestFingerprintSectionKind,
-      value: HashChunk,
-      itemCount = 0,
-    ): void => {
-      let section = sections.get(kind);
-      if (!section) {
-        section = {
-          kind,
-          hash: createHash("sha256").update(
-            `clai.request-fingerprint.section.${kind}.v1\0`,
-            "utf8",
-          ),
-          byteLength: 0,
-          itemCount: 0,
-        };
-        sections.set(kind, section);
-        sectionOrder.push(section);
-      }
-      section.byteLength += updateChunk(section.hash, value);
-      section.itemCount += itemCount;
-    };
-
-    const boundaries: Array<{
-      end: number;
-      section: RequestFingerprintPrefix["section"];
-      boundary: RequestFingerprintPrefix["boundary"];
-      historyItems?: number | undefined;
-    }> = [];
-
-    for (const field of fields) {
-      const kind = sectionKind(field.name);
-      const fieldValue = bytes.subarray(field.start, field.end);
-      const history =
-        kind === "history"
-          ? arrayElements(bytes, { start: field.valueStart, end: field.end })
-          : [];
-      appendSection(kind, fieldValue, history.length);
-      for (let index = 0; index < history.length; index += 1) {
-        boundaries.push({
-          end: history[index]!.end,
-          section: "history",
-          boundary: "history-item",
-          historyItems: index + 1,
-        });
-      }
-      boundaries.push({
-        end: field.end,
-        section: kind,
-        boundary: "field",
-        ...(kind === "history" ? { historyItems: history.length } : {}),
-      });
-    }
-    boundaries.push({
-      end: bytes.length,
-      section: "wire",
-      boundary: "wire",
+    const serializer = serializerId(input, new Set(fields.map(field => field.name)));
+    const routeSha256 = sha256(JSON.stringify([input.provider, input.model, serializer, endpoint, sessionAffinityIdentity()]));
+    const { sections, boundaries, controlsSha256 } = describeWire(bytes, fields);
+    return freezeFingerprint(serializer, { byteLength: bytes.length, sha256: sha256(bytes) }, sections, wirePrefixes(bytes, boundaries), {
+      routeSha256, controlsSha256,
     });
-
-    let cursor = 0;
-    let previous: string | undefined;
-    let prefixBytes = 0;
-    const prefixes: RequestFingerprintPrefix[] = [];
-    for (const boundary of boundaries) {
-      const chunk = bytes.subarray(cursor, boundary.end);
-      prefixBytes += chunk.length;
-      previous = chainedSha256(previous, chunk);
-      prefixes.push({
-        ordinal: prefixes.length + 1,
-        section: boundary.section,
-        boundary: boundary.boundary,
-        byteLength: prefixBytes,
-        sha256: previous,
-        ...(boundary.historyItems !== undefined
-          ? { historyItems: boundary.historyItems }
-          : {}),
-      });
-      cursor = boundary.end;
-    }
-
-    const sectionFingerprints: RequestFingerprintSection[] = sectionOrder.map(
-      (section) => ({
-        section: section.kind,
-        byteLength: section.byteLength,
-        sha256: section.hash.digest("hex"),
-        ...(section.kind === "history" ? { itemCount: section.itemCount } : {}),
-      }),
-    );
-    return freezeFingerprint(
-      serializerId(input),
-      { byteLength: bytes.length, sha256: sha256(bytes) },
-      sectionFingerprints,
-      prefixes,
-    );
   } catch {
     return wireOnlyFingerprint(input, body);
   }
@@ -371,59 +357,36 @@ export type PrefixAffinityClassification =
   | "not_eligible"
   | "unknown";
 
-function historyItemPrefix(
-  fingerprint: RequestFingerprintV1,
-  historyItems: number,
-): RequestFingerprintPrefix | undefined {
-  return fingerprint.prefixes.find(
-    (prefix) =>
-      prefix.section === "history" &&
-      prefix.boundary === "history-item" &&
-      prefix.historyItems === historyItems,
-  );
+function historyItemDigests(fingerprint: RequestFingerprintV1): string[] {
+  return fingerprint.prefixes.flatMap(prefix => prefix.itemSha256 ? [prefix.itemSha256] : []);
 }
 
-function stableHistoryItems(fingerprint: RequestFingerprintV1): number {
-  return fingerprint.prefixes.reduce(
-    (largest, prefix) =>
-      prefix.section === "history" &&
-      prefix.boundary === "history-item" &&
-      prefix.historyItems !== undefined &&
-      prefix.historyItems > largest
-        ? prefix.historyItems
-        : largest,
-    0,
-  );
+function sectionSha256(fingerprint: RequestFingerprintV1, section: RequestFingerprintSectionKind): string | undefined {
+  return fingerprint.sections.find(entry => entry.section === section)?.sha256;
 }
 
-function sectionSha256(
-  fingerprint: RequestFingerprintV1,
-  section: RequestFingerprintSectionKind,
-): string | undefined {
-  return fingerprint.sections.find((entry) => entry.section === section)
-    ?.sha256;
-}
-
-export function classifyPrefixAffinity(
-  prior: RequestFingerprintV1 | undefined,
-  next: RequestFingerprintV1 | undefined,
-): PrefixAffinityClassification {
-  if (!prior || !next) return "unknown";
-  if (prior.serializer.id !== next.serializer.id) return "not_eligible";
-  const items = stableHistoryItems(prior);
-  if (items === 0) return "unknown";
-  const priorPrefix = historyItemPrefix(prior, items);
-  const nextPrefix = historyItemPrefix(next, items);
-  if (!priorPrefix || !nextPrefix) return "unknown";
-  if (
-    sectionSha256(prior, "instructions") !==
-      sectionSha256(next, "instructions") ||
-    sectionSha256(prior, "tools") !== sectionSha256(next, "tools")
-  ) {
-    return "not_eligible";
+export function compareRequestPrefixes(prior: RequestFingerprintV1 | undefined, next: RequestFingerprintV1 | undefined) {
+  const unknown = { classification: "unknown", sharedItems: 0, priorItems: 0 } as const;
+  if (!prior?.affinity || !next?.affinity) return unknown;
+  const previous = historyItemDigests(prior);
+  const current = historyItemDigests(next);
+  let sharedItems = 0;
+  while (sharedItems < previous.length && previous[sharedItems] === current[sharedItems]) sharedItems++;
+  const shared = { sharedItems, priorItems: previous.length };
+  if (prior.affinity.routeSha256 !== next.affinity.routeSha256 || prior.serializer.version !== next.serializer.version) {
+    return { ...shared, classification: "not_eligible", divergence: "route" } as const;
   }
-  if (priorPrefix.sha256 === nextPrefix.sha256) {
-    return "exact_append_eligible";
+  for (const part of ["instructions", "tools"] as const) {
+    if (sectionSha256(prior, part) !== sectionSha256(next, part)) return { ...shared, classification: "not_eligible", divergence: part } as const;
   }
-  return "partial_prefix_eligible";
+  if (prior.affinity.controlsSha256 !== next.affinity.controlsSha256) {
+    return { ...shared, classification: "not_eligible", divergence: "controls" } as const;
+  }
+  if (!previous.length) return unknown;
+  if (sharedItems === previous.length) return { ...shared, classification: "exact_append_eligible" } as const;
+  return { ...shared, classification: sharedItems > 0 ? "partial_prefix_eligible" : "not_eligible", divergence: "history" } as const;
+}
+
+export function classifyPrefixAffinity(prior: RequestFingerprintV1 | undefined, next: RequestFingerprintV1 | undefined): PrefixAffinityClassification {
+  return compareRequestPrefixes(prior, next).classification;
 }

@@ -1,4 +1,4 @@
-import type { ChatMessage, ToolCall } from "../types.js";
+import { isInternalChatMessage, type ChatMessage, type ToolCall } from "../types.js";
 import { projectToolHistory } from "./tool-history.js";
 import { preprocessJson } from "./parser/xml-protocol.js";
 import { salvageTruncatedWrite } from "./parser/salvage.js";
@@ -108,11 +108,8 @@ export function buildTurnHistory(
   answer: string,
 ): ChatMessage[] {
   const convo = messages.slice(messages[0]?.role === "system" ? 1 : 0);
-  const last = convo[convo.length - 1];
-  if (
-    answer &&
-    !(last && last.role === "assistant" && last.content === answer)
-  ) {
+  const last = convo.at(-1);
+  if (answer && !(last?.role === "assistant" && last.content === answer)) {
     convo.push({ role: "assistant", content: answer });
   }
   return projectToolHistory(convo).messages;
@@ -156,7 +153,7 @@ const BUILD_TASK_RE =
   /\b(?:build|create|scaffold|generate|make|set\s*up|setup|bootstrap|init(?:ialize)?|implement|add|write|develop|code|refactor|migrate|convert|wire\s*up|integrate)\b[\s\S]{0,80}\b(?:app|application|project|site|website|web\s*app|server|api|service|component|page|module|feature|cli|script|library|package|frontend|backend|fullstack|game|bot|dashboard|form|endpoint|database|schema|test|tests|suite|auth|authentication|authorization|login|signup|middleware|route|routes|routing|handler|controller|model|view)\b/i;
 
 const BUILD_STACK_RE =
-  /\b(?:react|next(?:\.?js)?|vue|svelte|angular|vite|webpack|express|fastify|nest(?:js)?|django|flask|fastapi|rails|laravel|spring|node(?:\.?js)?|typescript|tailwind|redux|prisma|mongoose|graphql|docker|kubernetes)\b/i;
+  /\b(?:react|next\.?js|vue|svelte|angular|vite|webpack|express|fastify|nest(?:js)?|django|flask|fastapi|rails|laravel|spring|node(?:\.?js)?|typescript|tailwind|redux|prisma|mongoose|graphql|docker|kubernetes)\b/i;
 
 const PENTEST_TASK_RE =
   /\b(?:pentest|pen[\s-]?test|penetration|security\s*(?:test|audit|scan|assess(?:ment)?)|csrf|xss|sqli|sql[\s-]?inject|rce|lfi|rfi|ssrf|idor|xxe|brute[\s-]?force|enumerat\w*|exploit\w*|vulnerabilit\w*|recon\w*|bug[\s-]?bounty|ctf|capture[\s-]?the[\s-]?flag|red[\s-]?team|offensive|nmap|nikto|nuclei|ffuf|gobuster|sqlmap|hydra|metasploit)\b/i;
@@ -169,7 +166,7 @@ export function looksLikePentestTask(
   if (history && history.length > 0) {
     const recent = history.slice(-6);
     for (const msg of recent) {
-      if (msg.role === "user" && PENTEST_TASK_RE.test(msg.content)) return true;
+      if (msg.role === "user" && !isInternalChatMessage(msg) && PENTEST_TASK_RE.test(msg.content)) return true;
     }
   }
   return false;
@@ -189,12 +186,25 @@ const INFORMATIONAL_SIGNAL_RE =
 const INTERROGATIVE_LEAD_RE =
   /^(?:what|which|why|how|when|who|where|is|are|do|does|did|can|could|should|would|will)\b/i;
 
+const DIRECT_BUILD_QUESTION_RE = /^(?:can|could|would|will)\s+you\b/i;
+const REFERENCED_BUILD_RE = /\b(?:what (?:you|we) built|the (?:existing|previous) (?:build|implementation)|(?:verify|test|fix)\s+(?:it|that|the changes))\b/i;
+
+function isDirectBuildRequest(text: string): boolean {
+  if (!BUILD_TASK_RE.test(text)) return false;
+  return !INTERROGATIVE_LEAD_RE.test(text) || DIRECT_BUILD_QUESTION_RE.test(text);
+}
+
 function messageImpliesBuild(text: string): boolean {
-  if (!text) return false;
   if (INFORMATIONAL_SIGNAL_RE.test(text)) return false;
-  if (BUILD_TASK_RE.test(text)) return true;
+  if (isDirectBuildRequest(text)) return true;
   if (text.endsWith("?") || INTERROGATIVE_LEAD_RE.test(text)) return false;
   return BUILD_STACK_RE.test(text);
+}
+
+function referencesEarlierBuild(text: string, history: ChatMessage[] | undefined): boolean {
+  if (!REFERENCED_BUILD_RE.test(text)) return false;
+  const previous = history?.slice(-6).reverse().find(message => message.role === "user" && !isInternalChatMessage(message));
+  return previous ? messageImpliesBuild(previous.content.replace(/\s+/g, " ").trim()) : false;
 }
 
 export function looksLikeBuildTask(
@@ -202,44 +212,17 @@ export function looksLikeBuildTask(
   history?: ChatMessage[] | undefined,
 ): boolean {
   const text = prompt.replace(/\s+/g, " ").trim();
-  if (
-    CONTINUATION_RE.test(text) ||
-    INCOMPLETE_RE.test(text) ||
-    PLAN_EXECUTION_RE.test(text)
-  ) {
-    return true;
-  }
-  if (messageImpliesBuild(text)) {
-    return true;
-  }
-  if (history && history.length > 0) {
-    const recent = history.slice(-6);
-    for (const msg of recent) {
-      if (msg.role !== "user") continue;
-      if (messageImpliesBuild(msg.content.replace(/\s+/g, " ").trim())) {
-        return true;
-      }
-    }
-  }
-  return false;
+  if (SOCIAL_OR_IDLE_PROMPT_RE.test(text) || looksLikeInformationalQuery(text)) return false;
+  if (CONTINUATION_RE.test(text) || INCOMPLETE_RE.test(text) || PLAN_EXECUTION_RE.test(text)) return true;
+  return messageImpliesBuild(text) || referencesEarlierBuild(text, history);
 }
 
 export function looksLikeInformationalQuery(prompt: string): boolean {
   const text = prompt.replace(/\s+/g, " ").trim();
-  if (!text) return false;
-  if (
-    BUILD_TASK_RE.test(text) ||
-    CONTINUATION_RE.test(text) ||
-    INCOMPLETE_RE.test(text) ||
-    PLAN_EXECUTION_RE.test(text)
-  ) {
-    return false;
-  }
-  return (
-    text.endsWith("?") ||
-    INTERROGATIVE_LEAD_RE.test(text) ||
-    INFORMATIONAL_SIGNAL_RE.test(text)
-  );
+  if (!text || isDirectBuildRequest(text) || CONTINUATION_RE.test(text)) return false;
+  if (INTERROGATIVE_LEAD_RE.test(text)) return true;
+  if (INCOMPLETE_RE.test(text) || PLAN_EXECUTION_RE.test(text)) return false;
+  return text.endsWith("?") || INFORMATIONAL_SIGNAL_RE.test(text);
 }
 
 const ACTION_NARRATION_RE =

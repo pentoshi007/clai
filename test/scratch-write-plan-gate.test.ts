@@ -37,9 +37,7 @@ function streamReply(text: string) {
 }
 
 function declaredFinalReply(text: string) {
-  return streamReply(
-    `${text}\n\`\`\`tool\n{"name":"turn.end","args":{"reason":"answered"}}\n\`\`\``,
-  );
+  return streamReply(text);
 }
 
 describe("scratch-only writes bypass the plan gate", () => {

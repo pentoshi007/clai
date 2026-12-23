@@ -34,6 +34,7 @@ export interface TurnRunOptions {
   readonly onSuccessfulRequest?:
     | ((snapshot: SuccessfulRequestSnapshot) => void)
     | undefined;
+  readonly onRequestSnapshotInvalidated?: (() => void) | undefined;
   readonly onStarted?: (() => void) | undefined;
   readonly onSubmitted?: (() => void) | undefined;
   readonly onGeneration?: ((metrics: GenerationProgress | undefined) => void) | undefined;
@@ -246,6 +247,7 @@ export class TurnController implements Disposable {
         onEvent: (event) => coalescer.push(event),
         onMessages: options.onMessages,
         onSuccessfulRequest: options.onSuccessfulRequest,
+        onRequestSnapshotInvalidated: options.onRequestSnapshotInvalidated,
         signal: ac.signal,
         confirm: options.confirm,
         requestSecret: options.requestSecret,

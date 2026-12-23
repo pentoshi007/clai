@@ -65,13 +65,19 @@ describe("compaction replay selection", () => {
   it("uses the model context window when no explicit limit is supplied", () => {
     expect(select(snapshot, undefined)).toBe(snapshot);
   });
+
+  it("rejects a snapshot from another route even when the history is identical", () => {
+    expect(select({ ...snapshot, provider: "openai" }, 1_000_000)).toBeUndefined();
+    expect(select({ ...snapshot, model: "other-model" }, 1_000_000)).toBeUndefined();
+  });
 });
 
 it.each(["Session memory from compacted earlier turns:\n\nPrevious work.", "PROJECT INSTRUCTIONS\nUse consistent names."])(
   "matches persisted history after the normal request's leading system prompt: %s", content => {
     const history = [{ role: "system" as const, content }, ...snapshot.messages.slice(1)];
     const captured = { ...snapshot, messages: [snapshot.messages[0]!, ...history] };
-    expect(select(captured, 1_000_000, history)).toBe(captured);
+    expect(select(captured, 1_000_000, [snapshot.messages[0]!, ...history])).toBe(captured);
+    expect(select(captured, 1_000_000, history)).toBeUndefined();
     expect(select(snapshot, 1_000_000, history)).toBeUndefined();
   },
 );

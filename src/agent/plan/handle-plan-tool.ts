@@ -46,7 +46,6 @@ export async function handlePlanTool(
     loopGuard: LoopGuard;
     step: number;
     autoApprove?: boolean;
-    turnEnd?: boolean;
     taskWork?: TaskUpdateWork;
     qualityGate?: boolean;
     taskKind?: string;
@@ -64,7 +63,7 @@ export async function handlePlanTool(
   }
 
   if (call.name === "task.update") {
-    return handleTaskUpdate(call, session.sessionId, Boolean(ctx.turnEnd), ctx.taskWork);
+    return handleTaskUpdate(call, session.sessionId, ctx.taskWork);
   }
 
   if (call.name === "plan.update" || call.name === "task.add") {

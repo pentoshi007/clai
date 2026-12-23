@@ -63,13 +63,15 @@ export interface CompactionServicesInput {
     | ((estimatedTokens: number) => number | undefined)
     | undefined;
   readonly thinking?: (() => ReasoningPreference | undefined) | undefined;
+  readonly outputReserve: (toolsAttached: boolean) => number;
   readonly clearRequestSnapshot: () => void;
   readonly clearProviderMeasurement: () => void;
   readonly instructionsBlock: () => string | undefined;
   readonly skillsBlock: () => string | undefined;
   readonly planApproved: () => boolean;
   readonly resetReadOnlyGuard: () => void;
-  readonly refreshSessionState: (plan?: SessionPlan | undefined) => void;
+  readonly restoreRequestContext: (target: ChatMessage[]) => void;
+  readonly refreshSessionState: (plan: SessionPlan | undefined, target: ChatMessage[]) => void;
   readonly setLastCompactionMsgCount: (count: number) => void;
   readonly writeDelta: (id: string, text: string, replace?: boolean) => void;
   readonly onUsage: (completion: CompletionResult) => void;
@@ -117,7 +119,8 @@ function automaticSummarizer(input: CompactionServicesInput) {
     toolsForSourceMessages: input.selectTools,
     requestSettings: () => {
       const snapshot = input.requestSnapshot();
-      if (snapshot) return snapshot;
+      if (snapshot?.provider === input.provider() && snapshot.model === input.model() &&
+        snapshot.messages[0]?.content === input.messages[0]?.content) return snapshot;
       const tools = input.selectTools();
       return {
         provider: input.provider(),
@@ -171,7 +174,7 @@ export const createCompactionServices = (
     buildDurableEnvelope,
     attempts: {
       isSuppressed: (key) => input.attempts.isSuppressed(key),
-      recordFailure: (key) => input.attempts.recordFailure(key),
+      recordFailure: (key, deterministic) => input.attempts.recordFailure(key, deterministic),
       recordSuccess: (key) => input.attempts.recordSuccess(key),
       isExhausted: (key) => input.attempts.isExhausted(key),
     },
@@ -181,13 +184,19 @@ export const createCompactionServices = (
     clearSuccessfulRequestSnapshot: input.clearRequestSnapshot,
     clearProviderMeasurement: input.clearProviderMeasurement,
     measureRequestTokens: input.measureRequestTokens,
+    signal: input.signal,
+    thinking: input.thinking,
+    outputReserve: input.outputReserve,
     summarize,
     loadPlan: input.loadPlan,
     instructionsBlock: input.instructionsBlock,
     skillsBlock: input.skillsBlock,
     planApproved: input.planApproved,
     resetReadOnlyGuard: input.resetReadOnlyGuard,
-    refreshSessionState: plan => refreshCompactedSession(input.messages, () => input.refreshSessionState(plan)),
+    refreshSessionState: (plan, target) => refreshCompactedSession(target, () => {
+      input.restoreRequestContext(target);
+      input.refreshSessionState(plan, target);
+    }),
     setLastCompactionMsgCount: input.setLastCompactionMsgCount,
     writeStarted: input.writeStarted,
     writeFailed: input.writeFailed,

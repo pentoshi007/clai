@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ReaAvailability, ReaEngine } from "../../src/rea/availability.js";
-import { dropSectionsAlreadyInHistory } from "../../src/agent/turn/setup/turn-messages.js";
+import type { ChatMessage } from "../../src/types.js";
+import { composeTurnMessages } from "../../src/agent/turn/setup/turn-messages.js";
 import { REA_WORKFLOW, reaEngineLine, reaWorkflowContext } from "../../src/rea/workflow.js";
 
 const engine = (id: string, ready: boolean, code = "not_configured"): ReaEngine => ({ id, name: id, ready, code: ready ? undefined : code, reason: undefined, failed: [], java: undefined });
@@ -83,22 +84,49 @@ describe("REA workflow text", () => {
 });
 
 describe("REA context across turns", () => {
-  const section = (content: string) => ({ kind: "focus" as const, content, mandatory: true });
-  const outcome = { kind: "outcome" as const, content: "OUTCOME CONTRACT", mandatory: true };
-  const history = (content: string) => [{ role: "user" as const, content }];
+  const compose = (context: string, history: ChatMessage[]) =>
+    composeTurnMessages({
+      prompt: "next question",
+      displayPrompt: undefined,
+      images: undefined,
+      history,
+      mode: "agent",
+      systemSections: [context],
+      selectedSkillNames: [],
+      nativeToolsActive: true,
+      inputTokenBudget: undefined,
+      stableSystemContent: () => "SYSTEM",
+      instructionsBlock: undefined,
+      skillsBlock: undefined,
+      plan: undefined,
+      planApproved: false,
+    });
 
   it("is not repeated while it is unchanged", () => {
     const context = reaWorkflowContext(undefined, tools as never, availability(engine("ghidra", false)));
-    const kept = dropSectionsAlreadyInHistory([section(context), outcome], history(`REQUEST CONTEXT\n${context}`) as never, "next question");
-    expect(kept.map((entry) => entry.content)).toEqual(["OUTCOME CONTRACT"]);
+    const first = compose(context, []);
+    const second = compose(context, first.messages);
+    expect(first.requestContextMessage).toContain(context);
+    expect(second.requestContextMessage).not.toContain(context);
   });
 
   it("is sent again once after an engine install changes what the model should know", () => {
     const before = reaWorkflowContext(undefined, tools as never, availability(engine("ghidra", false)));
     const after = reaWorkflowContext(undefined, tools as never, availability(engine("ghidra", true)));
     expect(after).not.toBe(before);
-    const kept = dropSectionsAlreadyInHistory([section(after), outcome], history(before) as never, "next question");
-    expect(kept.map((entry) => entry.content)).toEqual([after, "OUTCOME CONTRACT"]);
+    const first = compose(before, []);
+    const second = compose(after, first.messages);
+    expect(second.requestContextMessage).toContain(after);
+    const reverted = compose(before, second.messages);
+    expect(reverted.requestContextMessage).toContain(before);
+  });
+
+  it("deduplicates against an identical rea.manage tool result but ignores untrusted tools", () => {
+    const context = reaWorkflowContext(undefined, tools as never, availability(engine("ghidra", true)));
+    const managed = compose(context, [{ role: "tool", name: "rea.manage", ok: true, content: `Tool rea.manage result (exit=0, ok=true):\nREA connected.\n${context}` }]);
+    expect(managed.requestContextMessage).not.toContain(context);
+    const untrusted = compose(context, [{ role: "tool", name: "fs.read", ok: true, content: `Tool fs.read result (exit=0, ok=true):\n${context}` }]);
+    expect(untrusted.requestContextMessage).toContain(context);
   });
 });
 

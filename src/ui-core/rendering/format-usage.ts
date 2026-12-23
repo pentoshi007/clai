@@ -89,15 +89,12 @@ function metrics(entry: SessionUsageRoute | SessionUsageTotals): readonly string
   const total = completionKnown
     ? entry.promptTokens + entry.completionTokens
     : entry.totalTokens;
-  const cached = entry.cachedPromptTokens !== undefined && entry.cacheBasePromptTokens !== undefined
-    ? Math.min(entry.cachedPromptTokens, entry.cacheBasePromptTokens)
-    : entry.cachedPromptTokens;
   return [
     count(entry.requests),
     count(entry.promptTokens),
     completionKnown ? count(entry.completionTokens) : MISSING,
     completionKnown ? count(total) : optionalCount(entry.totalTokens > 0 ? total : undefined),
-    optionalCount(cached),
+    optionalCount(entry.cachedPromptTokens),
     percent(usageCacheHitRate(entry)),
     billed(entry.charges),
   ];
@@ -119,6 +116,11 @@ function telemetry(route: SessionUsageRoute): string | undefined {
     route.cacheBasePromptTokens !== route.promptTokens
   ) {
     parts.push(`cache measured input ${count(route.cacheBasePromptTokens)}`);
+  }
+  const unpaired = (route.cachedPromptTokens ?? 0) - (route.pairedCachedPromptTokens ?? 0);
+  if (unpaired > 0) parts.push(`cache reads without paired input ${count(unpaired)}`);
+  if (route.pairedCacheRequests > 0 && route.pairedCacheRequests < route.requests) {
+    parts.push(`cache coverage ${count(route.pairedCacheRequests)}/${count(route.requests)} requests`);
   }
   if (route.cacheCreationTokens !== undefined) {
     parts.push(`cache write ${count(route.cacheCreationTokens)}`);

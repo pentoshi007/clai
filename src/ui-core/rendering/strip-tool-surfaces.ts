@@ -1,5 +1,6 @@
 import { extractBalancedJson } from "../../agent/parser/xml-protocol.js";
 import { assistantMarkupText } from "../../agent/parser/assistant-markup.js";
+import { stripBareLeakedToolBlocks, stripUnmatchedToolClosers } from "../../agent/parser/leaked-tool-surface.js";
 import {
   DSML_COMPLETE_CONTAINER_SRC,
   DSML_COMPLETE_INVOKE_SRC,
@@ -86,6 +87,8 @@ export function stripToolCallSurfaces(text: string): string {
   s = s.replace(STRAY_TOOL_OPEN_SEP, "");
   s = s.replace(COMPLETE_TOOL_FUNCTION, "\n");
   s = s.replace(TRAILING_TOOL_FUNCTION, "");
+  s = stripBareLeakedToolBlocks(s);
+  s = stripUnmatchedToolClosers(s);
   s = s.replace(TRAILING_PARTIAL_TAG, "");
   s = s.replace(PARTIAL_TURN_END, "");
   s = s.replace(DSML_PARTIAL_TAIL_RE, "");

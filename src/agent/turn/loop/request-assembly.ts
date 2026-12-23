@@ -77,7 +77,11 @@ const overLimitMessage = (
 ): string =>
   `request (~${requestTokens.toLocaleString()} tokens) exceeds the model's safe context window (~${safeTokens.toLocaleString()} tokens) — run /compact, trim large outputs, or raise the session context limit`;
 
-function stepBudget(ports: RequestAssemblyPorts, state: RequestAssemblyState, toolsAttached: boolean) {
+export function stepBudget(
+  ports: Pick<RequestAssemblyPorts, "provider" | "model" | "contextLimitTokens" | "nativeToolsActive" | "thinking">,
+  state: Pick<RequestAssemblyState, "truncatedBudgetRounds" | "continuationBudgetFloor">,
+  toolsAttached: boolean,
+) {
   const routeOutputLimit = routeOutputTokenLimit(ports.provider, ports.model);
   const mandatoryThinking = ports.provider === "subq" && routeReasoningIsMandatory(ports.provider, ports.model);
   const stepBudgetInput = {
@@ -132,12 +136,12 @@ export const assembleRequest = async (
 ): Promise<AssembledRequest> => {
   const tools = ports.selectTools();
   const toolsAttached = Boolean(tools?.length);
-  const contextBreakdown = buildContextBreakdown(ports.messages, toolsAttached ? tools : undefined);
-  const estimatedInputTokens = ports.estimateRequestTokens(ports.messages);
   showFreeTierAdvisories(ports, state);
   const { routeOutputLimit, minimumStepMaxTokens, availableOutputTokens } = stepBudget(ports, state, toolsAttached);
   repairToolProtocol(ports.messages);
   assertValidToolProtocol(ports.messages);
+  const contextBreakdown = buildContextBreakdown(ports.messages, toolsAttached ? tools : undefined);
+  const estimatedInputTokens = ports.estimateRequestTokens(ports.messages);
 
   const finalAccounting = accountAssembledRequest({
     provider: ports.provider,

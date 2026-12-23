@@ -197,7 +197,7 @@ function isCompactionRetryableError(error: unknown, signal?: AbortSignal): boole
   return true;
 }
 
-export { CompactionOverLimitError, buildCompactionReplayMessages, comparableMessage, missingHistoryTail } from "./summary-request.js";
+export { CompactionOverLimitError, buildCompactionReplayMessages } from "./summary-request.js";
 export function isCompactionOverLimitError(
   error: unknown,
 ): error is CompactionOverLimitError {

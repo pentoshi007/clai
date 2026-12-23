@@ -76,7 +76,24 @@ describe("workspace orientation (stack-agnostic)", () => {
     expect(snap.exists).toBe(true);
     expect(snap.isProject).toBe(true);
     expect(snap.markers).toContain("package.json");
-    expect(snap.entries).toEqual(expect.arrayContaining(["package.json", "README.md"]));
+    expect(snap.entries).toEqual(["package.json", "README.md"]);
+  });
+
+  it("orders markers ahead of files and collapses transient bun-build artifacts", () => {
+    const dir = tmpProject(true);
+    writeFileSync(join(dir, "README.md"), "hi");
+    writeFileSync(join(dir, ".env.local"), "A=1");
+    for (let i = 0; i < 40; i += 1) {
+      writeFileSync(join(dir, `.18ec2bb3737efe${i.toString(16).padStart(2, "0")}-00000000.bun-build`), "");
+    }
+    const snap = snapshotDir(dir, 5);
+    expect(snap.entryCount).toBe(43);
+    expect(snap.entries).toEqual(["package.json", "README.md", ".env.local"]);
+    expect(snap.collapsedGenerated).toEqual([{ label: "*.bun-build", count: 40 }]);
+    const orientation = buildWorkspaceOrientation({ cwd: dir });
+    expect(orientation).toContain("package.json, README.md, .env.local, (+40 *.bun-build temp)");
+    expect(orientation).not.toContain(".18ec2bb3737efe00-00000000.bun-build");
+    expect(orientation).not.toContain("(+0 more)");
   });
 
   it("buildWorkspaceOrientation includes cwd and existing subfolder", () => {

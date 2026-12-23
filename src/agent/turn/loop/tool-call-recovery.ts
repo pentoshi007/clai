@@ -57,7 +57,7 @@ function bareArgsNudge(ports: ToolCallRecoveryPorts): string {
   const protocol = ports.toolsAttached ? "the platform tool interface" : "a fenced ```tool block with name and args";
   return "The last reply contained arguments without a complete named call. NOTHING ran. " +
     `If a tool was intended, reissue one complete named call via ${protocol}. ` +
-    "Otherwise give the intended reply with turn.end in the same response. Do not repeat prose already shown.";
+    "Otherwise give the intended reply. Do not repeat prose already shown.";
 }
 
 const sentinelNudge = (ports: ToolCallRecoveryPorts, dsml: boolean): string =>

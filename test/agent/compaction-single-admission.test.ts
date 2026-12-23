@@ -519,7 +519,7 @@ describe("single-admission chunking strategies", () => {
         });
         return USABLE_SUMMARY;
       },
-      { budgetTokens: 0, keepRecent: 2, singleAdmission: true, singlePassInputBudgetTokens: 0 },
+      { budgetTokens: 0, keepRecent: 2, singleAdmission: true },
     );
 
     expect(calls).toHaveLength(1);
@@ -536,6 +536,14 @@ describe("single-admission chunking strategies", () => {
     );
     expect(remainingUserTurns.length).toBeGreaterThan(2);
     expect(result.afterTokens).toBeLessThan(result.beforeTokens);
+  });
+
+  it("does not dispatch when a known summary budget is exhausted", async () => {
+    const summarize = vi.fn(async () => USABLE_SUMMARY);
+    await expect(compactMessagesWithSummary(largeHistory(), summarize, {
+      budgetTokens: 0, singleAdmission: true, singlePassInputBudgetTokens: 0,
+    })).rejects.toThrow(/no room for the fixed summary input/);
+    expect(summarize).not.toHaveBeenCalled();
   });
 
   it("hard-bounds a forced prefix slice to a positive input budget", async () => {

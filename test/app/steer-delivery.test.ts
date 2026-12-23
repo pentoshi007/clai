@@ -96,8 +96,7 @@ describe("mid-turn steering through the session queue", () => {
         durableDuringTurn = pending(id);
         return buildWireResponse("ollama_chat", "stream", "answer", MODEL);
       }
-      const end = { function: { name: "turn_end", arguments: { reason: "answered" } } };
-      const message = { role: "assistant", content: ANSWER_TEXT, tool_calls: [end] };
+      const message = { role: "assistant", content: ANSWER_TEXT };
       return textStreamResponse([JSON.stringify({ model: MODEL, message, done: true }) + "\n"]);
     }, (messages) => { persisted = messages; });
 

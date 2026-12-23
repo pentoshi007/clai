@@ -48,6 +48,7 @@ export interface RunTurnHandlers {
   readonly onSuccessfulRequest?:
     | ((snapshot: SuccessfulRequestSnapshot) => void)
     | undefined;
+  readonly onRequestSnapshotInvalidated?: (() => void) | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly confirm?: ConfirmationPort | undefined;
   readonly requestSecret?: SecretPort["request"] | undefined;

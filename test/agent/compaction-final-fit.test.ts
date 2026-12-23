@@ -231,9 +231,9 @@ describe("compaction final fit gate", () => {
           provider: "nvidia",
           model: "test-model",
           usage: {
-            promptTokens: 180_000,
+            promptTokens: 25_000,
             completionTokens: 12,
-            totalTokens: 180_012,
+            totalTokens: 25_012,
             exact: true,
           },
         });

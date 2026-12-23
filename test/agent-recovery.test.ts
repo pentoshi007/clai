@@ -38,9 +38,7 @@ function snapshot(request: CompletionRequest): CompletionRequest {
 }
 
 function declaredFinalReply(text: string) {
-  return reply(
-    `${text}\n\`\`\`tool\n{"name":"turn.end","args":{"reason":"answered"}}\n\`\`\``,
-  );
+  return reply(text);
 }
 
 function session(sessionId: string) {

@@ -210,6 +210,8 @@ export interface ChatMessage {
   responsesReplay?: ResponsesReplay | undefined;
   internal?: boolean | undefined;
   subagentReceipt?: SubagentResultReceipt | undefined;
+  toolResultEvidence?: { readonly key: string; readonly reference?: true | undefined } | undefined;
+  contextRevisions?: Readonly<Record<string, string | null>> | undefined;
   compaction?: {
     readonly recentUserPrompts: readonly CompactedUserPrompt[];
     readonly userInstructions?: readonly CompactedUserInstruction[] | undefined;
@@ -310,6 +312,7 @@ export interface RequestFingerprintPrefix {
   readonly byteLength: number;
   readonly sha256: string;
   readonly historyItems?: number | undefined;
+  readonly itemSha256?: string | undefined;
 }
 
 export interface RequestFingerprintV1 {
@@ -324,6 +327,7 @@ export interface RequestFingerprintV1 {
   };
   readonly sections: readonly RequestFingerprintSection[];
   readonly prefixes: readonly RequestFingerprintPrefix[];
+  readonly affinity?: { readonly routeSha256: string; readonly controlsSha256: string } | undefined;
 }
 
 export interface GenerationAttemptInput {
@@ -352,6 +356,7 @@ export interface SuccessfulRequestSnapshot {
   readonly provider: ProviderId;
   readonly model: string;
   readonly messages: readonly ChatMessage[];
+  readonly lineage?: { readonly version: 1; readonly affinity: string } | undefined;
   readonly temperature?: number | undefined;
   readonly thinking?: ReasoningPreference | undefined;
   readonly forceReasoningReplay?: boolean | undefined;

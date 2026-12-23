@@ -1,4 +1,4 @@
-import type { ChatMessage, ProviderId, ToolDefinition } from "../../types.js";
+import type { ChatMessage, ProviderId, ReasoningPreference, ToolDefinition } from "../../types.js";
 import { accountAssembledRequest } from "../request-accounting.js";
 
 export interface CompactionFinalFitInput {
@@ -7,6 +7,8 @@ export interface CompactionFinalFitInput {
   readonly messages: readonly ChatMessage[];
   readonly contextLimitTokens: number | undefined;
   readonly selectTools: () => readonly ToolDefinition[] | undefined;
+  readonly outputReserve?: ((toolsAttached: boolean) => number) | undefined;
+  readonly thinking?: ReasoningPreference | undefined;
 }
 
 export const measureCompactionFinalFit = (
@@ -18,7 +20,9 @@ export const measureCompactionFinalFit = (
     model: input.model,
     messages: input.messages,
     stream: true,
-    ...(tools?.length ? { tools } : {}),
+    reasoning: input.thinking,
+    reservedOutputTokens: input.outputReserve?.(Boolean(tools?.length)),
+    ...(tools?.length ? { tools, toolChoice: "auto", parallelToolCalls: true } : {}),
     ...(input.contextLimitTokens !== undefined
       ? { contextLimitTokens: input.contextLimitTokens }
       : {}),

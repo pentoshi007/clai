@@ -25,7 +25,6 @@ const body = "CORE_START\n" + "spacing\n".repeat(1200) + "CORE_MIDDLE\n" + "sizi
 const tables = "TABLES_START\n" + "row definition and spacing\n".repeat(1400) + "TABLES_END";
 const fonts = "FONTS_START\n" + "font selection and weights\n".repeat(1400) + "FONTS_END";
 const load = { name: "skill.load", args: { name: skill } };
-const finish = { name: "turn.end", args: { reason: "answered", answer: "The document layout is ready." } };
 let root: string;
 let dir: string;
 let work: ToolCall;
@@ -95,7 +94,8 @@ async function runLayout(rounds: ToolCall[][], history: ChatMessage[] = [], prov
   stream.mockImplementation(async (request: CompletionRequest) => {
     const round = requests.length;
     requests.push({ ...request, messages: structuredClone(request.messages) });
-    const toolCalls = (rounds[round] ?? [finish]).map((call, i) => ({ ...call, id: `round-${round}-${i}` }));
+    if (!rounds[round]) return { provider, model, text: "The document layout is ready.", finishReason: "stop" };
+    const toolCalls = rounds[round]!.map((call, i) => ({ ...call, id: `round-${round}-${i}` }));
     return { provider, model, text: "", finishReason: "tool_calls", toolCalls };
   });
   await runAgentTurn("Read and format the supplied document.", {
@@ -103,7 +103,7 @@ async function runLayout(rounds: ToolCall[][], history: ChatMessage[] = [], prov
     contextLimitTokens: 128_000, maxSteps: 10, toolCalling: "native", onToolStart: call => started.push(call),
   });
   expect(requests).toHaveLength(rounds.length + 1);
-  return { requests, started: started.filter(call => call.name !== "turn.end") };
+  return { requests, started };
 }
 
 it.each([

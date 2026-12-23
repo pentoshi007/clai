@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { appendAssistantWithTools, appendToolResult } from "../src/agent/tool-history.js";
 import { withSessionAffinity } from "../src/llm/session-affinity.js";
 import { subqProvider } from "../src/llm/subq.js";
-import { TURN_END_CHECK_MESSAGE } from "../src/agent/turn/turn-completion.js";
 import { getToolDefinitions } from "../src/tools/definitions/selection.js";
 import type { ChatMessage, CompletionRequest, CompletionResult } from "../src/types.js";
 
@@ -167,34 +166,6 @@ describe("SubQ Responses", () => {
       ],
     });
     expect(wire.bodies[2]).toMatchObject({ previous_response_id: "resp_final", input: [{ role: "user", content: "Are you sure?" }] });
-  });
-
-  it("continues an undeclared reply with only a reminder, then sends only the declaration receipt and next user input", async () => {
-    const definitions = getToolDefinitions({ names: ["turn.end", "fs.read"] });
-    const call = { type: "function_call", id: "fc_end", call_id: "call_end", name: "turn_end", arguments: '{"reason":"answered"}', status: "completed" };
-    const wire = mockResponses(
-      Response.json(response("resp_prose", [message("Progress.")])),
-      Response.json(response("resp_end", [message("Verified."), call])),
-      Response.json(response("resp_next", [message("Okay."), { ...call, call_id: "next_end" }])),
-    );
-    const messages: ChatMessage[] = [{ role: "system", content: "Stable instructions." }, { role: "user", content: "Check the document." }];
-    const next = { role: "user", content: "And the appendix?" } as const;
-    await withSessionAffinity("subq-turn-end-cache", async () => {
-      const prose = await subqProvider.complete({ messages, tools: definitions }, auth);
-      messages.push({ role: "assistant", content: prose.text }, { role: "user", internal: true, content: TURN_END_CHECK_MESSAGE });
-      const end = await subqProvider.complete({ messages, tools: definitions }, auth);
-      expect(end).toMatchObject({ text: "Verified.", toolCalls: [{ id: "call_end", name: "turn.end", args: { reason: "answered" } }] });
-      appendAssistantWithTools(messages, end.text, end.toolCalls!);
-      appendToolResult(messages, "call_end", "Turn end declared: answered.", "turn.end", true);
-      messages.push(next);
-      await subqProvider.complete({ messages, tools: definitions }, auth);
-    });
-    expect(wire.bodies).toHaveLength(3);
-    expect(new Set(wire.bodies.map(({ instructions, tools }) => JSON.stringify([instructions, tools]))).size).toBe(1);
-    expect(wire.bodies[1]).toMatchObject({ previous_response_id: "resp_prose", input: [{ type: "message", role: "user", content: TURN_END_CHECK_MESSAGE }] });
-    expect(wire.bodies[2]).toMatchObject({ previous_response_id: "resp_end", input: [
-      { type: "function_call_output", call_id: "call_end", output: "Turn end declared: answered." }, { type: "message", ...next },
-    ] });
   });
 
   it("keeps durable instructions, tools and replay input stable when request context changes", async () => {

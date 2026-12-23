@@ -51,6 +51,8 @@ const summarize = async (
   const map = stage?.phase === "map";
   const compactionId = map ? undefined : ports.state.activeId;
   const execute = ports.execute ?? executeCompactionSummary;
+  const source = summarySource(ports, stage?.sourceMessages);
+  const sameShape = Boolean(ports.state.replaySnapshot) || stage?.sourceMessages?.length === ports.history.length;
   return execute({
     provider: ports.provider,
     model: ports.model,
@@ -58,9 +60,9 @@ const summarize = async (
     prompt: summaryPrompt,
     maxTokens: map ? COMPACTION_MAP_MAX_COMPLETION_TOKENS : COMPACTION_MAX_COMPLETION_TOKENS,
     signal: ports.signal,
-    ...summarySource(ports, stage?.sourceMessages),
+    ...source,
     contextLimitTokens: ports.currentContextLimitTokens(),
-    measureRequestTokens: ports.measureRequestTokens,
+    ...(sameShape ? { measureRequestTokens: ports.measureRequestTokens } : {}),
     operation: ports.state.activeLedger,
     qualityRetry: true,
     retryOnServerError: false,

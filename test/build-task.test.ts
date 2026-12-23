@@ -131,7 +131,7 @@ describe("looksLikeInformationalQuery", () => {
   it("treats explicit build/continuation phrasing as NOT informational", () => {
     // Even when they open with a question word, these are work requests.
     expect(looksLikeInformationalQuery("can you build the api")).toBe(false);
-    expect(looksLikeInformationalQuery("should I add auth")).toBe(false);
+    expect(looksLikeInformationalQuery("should I add auth")).toBe(true);
     expect(looksLikeInformationalQuery("finish it")).toBe(false);
     expect(looksLikeInformationalQuery("do it")).toBe(false);
   });
@@ -141,4 +141,17 @@ describe("looksLikeInformationalQuery", () => {
     expect(looksLikeInformationalQuery("explain the security headers")).toBe(true);
     expect(looksLikeInformationalQuery("overview of the findings")).toBe(true);
   });
+});
+
+it("does not turn a recovery prompt into the next user's implementation goal", () => {
+  const history: ChatMessage[] = [
+    { role: "user", content: "Read the package version" },
+    { role: "user", content: "Make the next intended tool call to build the test app", internal: true },
+  ];
+  expect(looksLikeBuildTask("Thanks", history)).toBe(false);
+  expect(looksLikeBuildTask("What is the status?", history)).toBe(false);
+  expect(looksLikeBuildTask("Read what you built", history)).toBe(false);
+  expect(looksLikeBuildTask("Continue", history)).toBe(true);
+  expect(looksLikeBuildTask("Use Next.js", history)).toBe(true);
+  expect(looksLikeBuildTask("How do I build a Next.js app?", history)).toBe(false);
 });

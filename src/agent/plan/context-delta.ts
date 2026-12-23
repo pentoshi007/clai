@@ -36,6 +36,9 @@ const taskStructure = (task: PlanTask): unknown[] => [
 const planStructureKey = (plan: SessionPlan, approved: boolean, tasks = plan.tasks): string => {
   const checklist = approved && isAgentTaskList(plan);
   return JSON.stringify([
+    plan.sessionId,
+    plan.createdAt,
+    plan.kind,
     checklist ? "tasks" : [plan.goal, plan.status],
     plan.detail,
     approved,

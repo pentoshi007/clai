@@ -48,27 +48,6 @@ vi.mock("../../src/agent/confirm-port.js", async () => {
 
 await import("../../src/agent/runner.js");
 
-const turnEnd = (
-  id: string,
-  reason: string,
-): NonNullable<CompletionResult["toolCalls"]>[number] => ({
-  id,
-  name: "turn.end",
-  args: { reason },
-});
-
-const isTurnEndCheck = (message: CompletionRequest["messages"][number]): boolean =>
-  message.role === "user" && message.content.startsWith("TURN END CHECK:");
-
-const turnEndCheckIndex = (request: CompletionRequest): number =>
-  request.messages.findLastIndex(isTurnEndCheck);
-
-const turnEndCheckCount = (request: CompletionRequest): number =>
-  request.messages.filter(isTurnEndCheck).length;
-
-const turnEndFence = (reason: string): string =>
-  `\`\`\`tool\n${JSON.stringify({ name: "turn.end", args: { reason } })}\n\`\`\``;
-
 describe("native tool loop integration", () => {
   let cwd: string;
   let prevCwd: string;
@@ -94,7 +73,7 @@ describe("native tool loop integration", () => {
       const index = sent.length;
       sent.push(structuredClone(request.messages));
       schemas.push(JSON.stringify(request.tools));
-      if (index === 2) return { ...route, text: "Both choices recorded.", toolCalls: [turnEnd("finish", "answered")] };
+      if (index === 2) return { ...route, text: "Both choices recorded.", finishReason: "stop" };
       const label = `Supply value ${index}`;
       return { ...route, text: "", toolCalls: [{ id: `ask-${index}`, name: "user.ask", args: { questions: [{
         question: `Choose source ${index}`, options: [{ label, requiresInput: true }, { label: "Default" }],
@@ -133,7 +112,7 @@ describe("native tool loop integration", () => {
         ],
       };
       onToken("Tasks ready.");
-      return { text: "Tasks ready.", provider, model, toolCalls: [turnEnd("end", "stop_requested")], finishReason: "tool_calls" };
+      return { text: "Tasks ready.", provider, model, finishReason: "stop" };
     });
     const { runAgentLoop } = await import("../../src/agent/runner.js");
     await runAgentLoop("Track tasks to fix the editor regression. Stop after opening the first task.", {
@@ -168,7 +147,7 @@ describe("native tool loop integration", () => {
       expect(results.map(message => [message.toolCallId, message.ok])).toEqual([["create", false], ["later", false]]);
       expect(results[1]?.content).toContain("not executed");
       onToken("Stopped.");
-      return { text: "Stopped.", provider, model, toolCalls: [turnEnd("end", "stop_requested")], finishReason: "tool_calls" };
+      return { text: "Stopped.", provider, model, finishReason: "stop" };
     });
     const { runAgentLoop } = await import("../../src/agent/runner.js");
     await runAgentLoop("Create tasks before saving a file. Stop on error.", {
@@ -201,7 +180,7 @@ describe("native tool loop integration", () => {
       expect(context).toContain("[t3] (pending) Verify keyboard shortcuts");
       const text = "Updated the plan. No implementation was started.";
       onToken(text);
-      return { text, provider, model, toolCalls: [turnEnd("call_end", "stop_requested")], finishReason: "tool_calls" };
+      return { text, provider, model, finishReason: "stop" };
     });
 
     const updates: SessionPlan[] = [];
@@ -251,7 +230,6 @@ describe("native tool loop integration", () => {
           text: "done",
           provider: "openai",
           model: "gpt-test",
-          toolCalls: [turnEnd("call_end", "completed")],
           finishReason: "tool_calls",
         };
       },
@@ -378,7 +356,6 @@ describe("native tool loop integration", () => {
           text: "inspection complete",
           provider: "bynara",
           model: "grok-4.5-free",
-          toolCalls: [turnEnd("call_end", "completed")],
           finishReason: "tool_calls",
         };
       },
@@ -410,7 +387,7 @@ describe("native tool loop integration", () => {
         .filter((event) => event.type === "tool-result")
         .map((event) => event.id),
     );
-    expect(toolCallIds.size).toBe(3);
+    expect(toolCallIds.size).toBe(2);
     expect([...toolCallIds].every((id) => id && toolResultIds.has(id))).toBe(true);
   });
 
@@ -437,7 +414,7 @@ describe("native tool loop integration", () => {
       return {
         text: round < 3 ? "" : "Updated retryLimit; preserved backoff and CRLF.",
         provider: "openai", model: "gpt-4o-mini",
-        toolCalls: round < 3 ? finalizeOpenAiToolCalls(state) : [turnEnd("suffix-end", "completed")],
+        ...(round < 3 ? { toolCalls: finalizeOpenAiToolCalls(state) } : {}),
         finishReason: "tool_calls",
       };
     });
@@ -450,9 +427,9 @@ describe("native tool loop integration", () => {
       .toBe("export const retryLimit = 3;\r\nexport const backoffMs = 50;\r\n");
     expect(streamMock).toHaveBeenCalledTimes(3);
     expect(events.filter((event) => event.type === "tool-call").map((event) => event.name))
-      .toEqual(["shell.exec", "fs.read", "fs.edit", "turn.end"]);
+      .toEqual(["shell.exec", "fs.read", "fs.edit"]);
     expect(events.filter((event) => event.type === "tool-result"))
-      .toHaveLength(4);
+      .toHaveLength(3);
     expect(events.some((event) => event.type === "tool-result" && event.ok === false)).toBe(false);
     const requests = streamMock.mock.calls.map(([request]) => request as CompletionRequest);
     for (const request of requests.slice(1)) {
@@ -512,7 +489,7 @@ describe("native tool loop integration", () => {
           ),
         ).toBe(true);
         return {
-          text: `listed successfully\n\n${turnEndFence("completed")}`,
+          text: "listed successfully",
           provider: "bynara",
           model: "grok-4.5-free",
           finishReason: "stop",
@@ -533,7 +510,7 @@ describe("native tool loop integration", () => {
     expect(streamMock).toHaveBeenCalledTimes(3);
     expect(
       events.filter((event) => event.type === "tool-call").map((event) => event.name),
-    ).toEqual(["fs.read", "turn.end"]);
+    ).toEqual(["fs.read"]);
     const pending = events.find((event) => event.type === "tool-call-pending");
     expect(pending?.name).toBe("fs.read");
     expect(events.filter((event) => event.type === "tool-blocked")).toEqual([
@@ -585,7 +562,7 @@ describe("native tool loop integration", () => {
         }
 
         return {
-          text: `listing complete\n\n${turnEndFence("completed")}`,
+          text: "listing complete",
           provider: "bynara",
           model: "grok-4.5-free",
           finishReason: "stop",
@@ -776,7 +753,6 @@ describe("native tool loop integration", () => {
           text: "done",
           provider: "openai",
           model: "gpt-test",
-          toolCalls: [turnEnd("call_end", "completed")],
           finishReason: "tool_calls",
         };
       },
@@ -792,412 +768,6 @@ describe("native tool loop integration", () => {
     ).resolves.toContain("done");
     await expect(readFile(appPath, "utf8")).resolves.toBe('console.log("ok");\n');
     expect(streamMock).toHaveBeenCalledTimes(4);
-  });
-
-  it("checks once before ending on action narration, then accepts the model's reply", async () => {
-    let turn = 0;
-    streamMock.mockImplementation(
-      async (request: CompletionRequest, onToken: (token: string) => void) => {
-        turn += 1;
-        if (turn === 1) {
-          return {
-            text: "",
-            provider: "meta",
-            model: "muse-spark-1.2",
-            toolCalls: [
-              { id: "call_list_first", name: "fs.read", args: { path: cwd } },
-            ],
-            finishReason: "tool_calls",
-          };
-        }
-        const text = "Let's check the remaining files.";
-        onToken(text);
-        if (turn === 2) {
-          return {
-            text,
-            provider: "meta",
-            model: "muse-spark-1.2",
-            finishReason: "stop",
-          };
-        }
-        return {
-          text: "",
-          provider: "meta",
-          model: "muse-spark-1.2",
-          toolCalls: [turnEnd("call_end", "completed")],
-          finishReason: "tool_calls",
-        };
-      },
-    );
-
-    const events: Array<{ type: string; text?: string }> = [];
-    const { runAgentLoop } = await import("../../src/agent/runner.js");
-    const answer = await runAgentLoop("find all files in this directory", {
-      provider: "meta",
-      model: "muse-spark-1.2",
-      maxSteps: 5,
-      onEvent: (event) => events.push(event),
-    });
-
-    expect(streamMock).toHaveBeenCalledTimes(3);
-    const checkRequest = streamMock.mock.calls[2]![0] as CompletionRequest;
-    const checkIndex = turnEndCheckIndex(checkRequest);
-    expect(checkIndex).toBeGreaterThan(0);
-    expect(checkRequest.messages[checkIndex]).toMatchObject({ role: "user", internal: true });
-    expect(checkRequest.messages[checkIndex - 1]).toMatchObject({
-      role: "assistant",
-      content: "Let's check the remaining files.",
-    });
-    expect(turnEndCheckCount(checkRequest)).toBe(1);
-    expect(answer).toBe("Let's check the remaining files.");
-    expect(
-      events.filter(
-        (event) =>
-          event.type === "assistant-message" &&
-          event.text === "Let's check the remaining files.",
-      ),
-    ).toHaveLength(1);
-  });
-
-  it.each([
-    {
-      provider: "meta", model: "muse-spark-1.2", prompt: "find all files in this directory",
-      narration: "Let me check the remaining files.", finalText: "All files listed.",
-    },
-    {
-      provider: "subq", model: "subq-savant-1.4", prompt: "list the files in this directory",
-      narration: "I'll check the folder now.", finalText: "Directory listing verified.",
-    },
-    {
-      provider: "free", model: "free-1/subq-savant-1.4-free", prompt: "when is ccrum clerk exam",
-      narration: "The official site is a client-rendered app, so the date isn't in the HTML. Let me search for the current notification.",
-      finalText: "The fixture notice does not list an exam date.",
-    },
-  ] as const)("resumes $model after the turn end check and finishes on declaration", async ({ provider, model, prompt, narration, finalText }) => {
-    let turn = 0;
-    streamMock.mockImplementation(
-      async (_request: CompletionRequest, onToken: (token: string) => void) => {
-        turn += 1;
-        if (turn === 1 || turn === 3) {
-          return {
-            text: "", provider, model,
-            toolCalls: [{ id: `call_read_${turn}`, name: "fs.read", args: { path: cwd } }],
-            finishReason: "tool_calls",
-          };
-        }
-        if (turn === 2) {
-          onToken(narration);
-          return { text: narration, provider, model, finishReason: "stop" };
-        }
-        onToken(finalText);
-        return {
-          text: finalText, provider, model,
-          toolCalls: [turnEnd("call_end", "completed")],
-          finishReason: "tool_calls",
-        };
-      },
-    );
-
-    const { runAgentLoop } = await import("../../src/agent/runner.js");
-    const answer = await runAgentLoop(prompt, { provider, model, maxSteps: 6 });
-
-    expect(answer).toBe(finalText);
-    expect(streamMock).toHaveBeenCalledTimes(4);
-    const [initial, , checked, final] = streamMock.mock.calls.map(([request]) => request as CompletionRequest);
-    const checkIndex = turnEndCheckIndex(checked!);
-    expect(checkIndex).toBeGreaterThan(0);
-    expect(checked!.messages[checkIndex]).toMatchObject({ role: "user", internal: true });
-    expect(checked!.messages[checkIndex - 1]).toMatchObject({ role: "assistant", content: narration });
-    expect(final!.messages.some((message) => message.role === "tool" && message.toolCallId === "call_read_3")).toBe(true);
-    expect(turnEndCheckCount(final!)).toBe(1);
-    expect(initial!.tools?.map(({ name }) => name)).toContain("turn.end");
-    expect(checked!.tools).toEqual(initial!.tools);
-    expect(final!.tools).toEqual(initial!.tools);
-  });
-
-  it("ends immediately without a turn end check when a question to the user declares needs_user_input", async () => {
-    let turn = 0;
-    streamMock.mockImplementation(
-      async (request: CompletionRequest, onToken: (token: string) => void) => {
-        turn += 1;
-        if (turn === 1) {
-          return {
-            text: "",
-            provider: "meta",
-            model: "muse-spark-1.2",
-            toolCalls: [
-              { id: "call_list_first", name: "fs.read", args: { path: cwd } },
-            ],
-            finishReason: "tool_calls",
-          };
-        }
-        const text = "I'll check the remaining files next — should I include hidden files?";
-        onToken(text);
-        return {
-          text,
-          provider: "meta",
-          model: "muse-spark-1.2",
-          toolCalls: [turnEnd("call_end", "needs_user_input")],
-          finishReason: "tool_calls",
-        };
-      },
-    );
-
-    const { runAgentLoop } = await import("../../src/agent/runner.js");
-    const answer = await runAgentLoop("find all files in this directory", {
-      provider: "meta",
-      model: "muse-spark-1.2",
-      maxSteps: 5,
-    });
-
-    expect(streamMock).toHaveBeenCalledTimes(2);
-    expect(answer).toContain("should I include hidden files?");
-    for (const [request] of streamMock.mock.calls as Array<[CompletionRequest]>) {
-      expect(turnEndCheckCount(request)).toBe(0);
-    }
-  });
-
-  it.each([
-    ["meta", "muse-spark-1.2"],
-    ["free", "subq-savant-1.4-free"],
-    ["subq", "subq-savant-1.4"],
-    ["openai", "gpt-5"],
-  ] as const)("ends a %s / %s answer that declares answered in one request", async (provider, model) => {
-    streamMock.mockImplementation(
-      async (request: CompletionRequest, onToken: (token: string) => void) => {
-        expect(request.tools?.some(({ name }) => name === "turn.end")).toBe(true);
-        onToken("Alpha is the first letter.");
-        return {
-          text: "Alpha is the first letter.",
-          provider,
-          model,
-          toolCalls: [turnEnd("call_end", "answered")],
-          finishReason: "tool_calls",
-        };
-      },
-    );
-
-    const { runAgentLoop } = await import("../../src/agent/runner.js");
-    const answer = await runAgentLoop("what is alpha?", { provider, model, maxSteps: 3 });
-
-    expect(streamMock).toHaveBeenCalledTimes(1);
-    expect(answer).toBe("Alpha is the first letter.");
-  });
-
-  it.each(["native", "text"] as const)("checks an undeclared %s answer just once if the model repeats it", async (toolCalling) => {
-    const requests: CompletionRequest[] = [];
-    const provider = "gemini";
-    const model = "gemini-test";
-    const original = "Gamma is the third letter.";
-    streamMock.mockImplementation(async (request: CompletionRequest, onToken: (text: string) => void) => {
-      requests.push({ ...request, messages: [...request.messages] });
-      onToken(original);
-      return { text: original, provider, model, finishReason: "stop" };
-    });
-    const { runAgentLoop } = await import("../../src/agent/runner.js");
-    expect(await runAgentLoop("what is gamma?", { provider, model, maxSteps: 3, toolCalling })).toBe(original);
-    expect(requests).toHaveLength(2);
-    expect(turnEndCheckCount(requests[0]!)).toBe(0);
-    expect(turnEndCheckCount(requests[1]!)).toBe(1);
-  });
-
-  it("ends a text-protocol answer written after its turn.end block with exactly one request", async () => {
-    const events: Array<{ type: string; text?: string }> = [];
-    streamMock.mockImplementation(
-      async (request: CompletionRequest, onToken: (token: string) => void) => {
-        expect(request.tools).toBeUndefined();
-        const text = `${turnEndFence("answered")}\n\nBeta is the second letter.`;
-        onToken(text);
-        return {
-          text,
-          provider: "meta",
-          model: "muse-spark-1.2",
-          finishReason: "stop",
-        };
-      },
-    );
-
-    const { runAgentLoop } = await import("../../src/agent/runner.js");
-    const answer = await runAgentLoop("what is beta?", {
-      provider: "meta",
-      model: "muse-spark-1.2",
-      maxSteps: 3,
-      toolCalling: "text",
-      onEvent: (event) => events.push(event),
-    });
-
-    expect(streamMock).toHaveBeenCalledTimes(1);
-    expect(answer).toBe("Beta is the second letter.");
-    expect(
-      events.some(
-        (event) => event.type === "assistant-message" && event.text?.includes("Beta is the second letter."),
-      ),
-    ).toBe(true);
-  });
-
-  it("does not end the turn when turn.end is mixed with a real tool call", async () => {
-    let turn = 0;
-    streamMock.mockImplementation(
-      async (request: CompletionRequest, onToken: (token: string) => void) => {
-        turn += 1;
-        if (turn === 1) {
-          const text = "Listing the directory.";
-          onToken(text);
-          return {
-            text,
-            provider: "meta",
-            model: "muse-spark-1.2",
-            toolCalls: [
-              { id: "call_list", name: "fs.read", args: { path: cwd } },
-              turnEnd("call_early_end", "completed"),
-            ],
-            finishReason: "tool_calls",
-          };
-        }
-        const text = "Directory listed.";
-        onToken(text);
-        return {
-          text,
-          provider: "meta",
-          model: "muse-spark-1.2",
-          toolCalls: [turnEnd("call_final_end", "completed")],
-          finishReason: "tool_calls",
-        };
-      },
-    );
-
-    const { runAgentLoop } = await import("../../src/agent/runner.js");
-    const answer = await runAgentLoop("list this directory", {
-      provider: "meta",
-      model: "muse-spark-1.2",
-      maxSteps: 5,
-    });
-
-    expect(streamMock).toHaveBeenCalledTimes(2);
-    expect(answer).toBe("Directory listed.");
-    const secondRequest = streamMock.mock.calls[1]![0] as CompletionRequest;
-    expect(
-      secondRequest.messages.some(
-        (message) => message.role === "tool" && message.toolCallId === "call_list",
-      ),
-    ).toBe(true);
-  });
-
-  it("treats turn.end with an invalid reason as a failed call that does not end the turn", async () => {
-    let turn = 0;
-    streamMock.mockImplementation(
-      async (request: CompletionRequest, onToken: (token: string) => void) => {
-        turn += 1;
-        if (turn === 1) {
-          const text = "All done.";
-          onToken(text);
-          return {
-            text,
-            provider: "meta",
-            model: "muse-spark-1.2",
-            toolCalls: [turnEnd("call_bad_end", "finished_early")],
-            finishReason: "tool_calls",
-          };
-        }
-        const text = "All done, for real.";
-        onToken(text);
-        return {
-          text,
-          provider: "meta",
-          model: "muse-spark-1.2",
-          toolCalls: [turnEnd("call_good_end", "completed")],
-          finishReason: "tool_calls",
-        };
-      },
-    );
-
-    const events: Array<{ type: string; id?: string; ok?: boolean }> = [];
-    const { runAgentLoop } = await import("../../src/agent/runner.js");
-    const answer = await runAgentLoop("say you are done", {
-      provider: "meta",
-      model: "muse-spark-1.2",
-      maxSteps: 5,
-      onEvent: (event) => events.push(event),
-    });
-
-    expect(streamMock).toHaveBeenCalledTimes(2);
-    const secondRequest = streamMock.mock.calls[1]![0] as CompletionRequest;
-    const failedResult = secondRequest.messages.find(
-      (message) => message.role === "tool" && message.toolCallId === "call_bad_end",
-    );
-    expect(failedResult).toBeDefined();
-    expect(failedResult!.content).toMatch(/reason/i);
-    expect(answer).toBe("All done, for real.");
-  });
-
-  it("checks only the undeclared answer in consecutive turns", async () => {
-    const checks: number[] = [];
-    streamMock.mockImplementation(
-      async (request: CompletionRequest, onToken: (token: string) => void) => {
-        const turn = checks.push(turnEndCheckCount(request));
-        if (turn === 3) return { text: "", provider: "meta", model: "muse-spark-1.2", toolCalls: [turnEnd("confirm", "answered")] };
-        const text = `reply ${turn}`;
-        onToken(text);
-        return {
-          text,
-          provider: "meta",
-          model: "muse-spark-1.2",
-          ...(turn === 1
-            ? { toolCalls: [turnEnd("call_end", "answered")], finishReason: "tool_calls" }
-            : { finishReason: "stop" }),
-        };
-      },
-    );
-
-    const { runAgentLoop } = await import("../../src/agent/runner.js");
-    const options = {
-      provider: "meta" as const,
-      model: "muse-spark-1.2",
-      maxSteps: 3,
-    };
-    const first = await runAgentLoop("first question", options);
-    expect(first).toBe("reply 1");
-    expect(streamMock).toHaveBeenCalledTimes(1);
-
-    const second = await runAgentLoop("second question", options);
-    expect(streamMock).toHaveBeenCalledTimes(3);
-    expect(checks).toEqual([0, 0, 1]);
-    expect(second).toBe("reply 2");
-  });
-
-  it("keeps a Meta unfinished-work reminder an append-only extension of the request", async () => {
-    const sent: Array<{ readonly tools: string; readonly messages: CompletionRequest["messages"] }> = [];
-    streamMock.mockImplementation(
-      async (request: CompletionRequest, onToken: (token: string) => void) => {
-        sent.push({ tools: JSON.stringify(request.tools), messages: structuredClone(request.messages) });
-        const first = sent.length === 1;
-        const text = first ? "I'll read the directory now." : "I need the directory path.";
-        onToken(text);
-        return {
-          text,
-          provider: "meta",
-          model: "muse-spark-1.2",
-          ...(first
-            ? { finishReason: "stop" }
-            : { toolCalls: [turnEnd("call_end", "needs_user_input")], finishReason: "tool_calls" }),
-        };
-      },
-    );
-
-    const { runAgentLoop } = await import("../../src/agent/runner.js");
-    const answer = await runAgentLoop("List the files in the directory.", {
-      provider: "meta",
-      model: "muse-spark-1.2",
-      maxSteps: 3,
-    });
-
-    expect(answer).toBe("I need the directory path.");
-    expect(sent).toHaveLength(2);
-    const [answered, check] = sent as [typeof sent[number], typeof sent[number]];
-    expect(check.tools).toBe(answered.tools);
-    expect(check.messages.slice(0, answered.messages.length)).toEqual(answered.messages);
-    expect(check.messages.length).toBeGreaterThan(answered.messages.length);
-    expect(isTurnEndCheck(check.messages.at(-1)!)).toBe(true);
   });
 
   it("does not append internal outcome diagnostics to a continue response", async () => {
@@ -1233,8 +803,7 @@ describe("native tool loop integration", () => {
           text: "answered",
           provider: "openai",
           model: "gpt-test",
-          toolCalls: [turnEnd("call_end", "answered")],
-          finishReason: "tool_calls",
+          finishReason: "stop",
         };
       },
     );
@@ -1325,7 +894,6 @@ describe("native tool loop integration", () => {
           text: "The rendered pixel is transparent.",
           provider: "openai",
           model: "gpt-4o-mini",
-          toolCalls: [turnEnd("call_end", "completed")],
           finishReason: "tool_calls",
         };
       },
@@ -1403,19 +971,6 @@ describe("native tool loop integration", () => {
     expect(streamMock).toHaveBeenCalledTimes(1);
   });
 
-  it("asks once for a missing final answer when SubQ returns only the reason", async () => {
-    const route = { provider: "subq", model: "subq-savant-1.4" } as const;
-    streamMock.mockResolvedValueOnce({ ...route, text: '<turn_end reason="completed" />', finishReason: "stop" });
-    streamMock.mockImplementation(async (request: CompletionRequest) => {
-      expect(request.messages.at(-1)?.content).toContain("Write your final message");
-      return { ...route, text: "The guide is ready.", finishReason: "stop" };
-    });
-    const { runAgentLoop } = await import("../../src/agent/runner.js");
-    const answer = await runAgentLoop("Summarize the guide.", { ...route, maxSteps: 3 });
-    expect(answer).toBe("The guide is ready.");
-    expect(streamMock).toHaveBeenCalledTimes(2);
-  });
-
   it("retries malformed SubQ markup and honors the native call once without leaking raw text", async () => {
     const route = { provider: "subq", model: "subq-savant-1.4" } as const;
     const sent: CompletionRequest["messages"][] = [];
@@ -1434,7 +989,7 @@ describe("native tool loop integration", () => {
           { id: "read", name: "fs.read", args: { path: join(cwd, "guide.txt") } },
         ] };
       }
-      return { ...route, text: "The guide says local example.</|SQML| calls>", toolCalls: [turnEnd("end", "completed")] };
+      return { ...route, text: "The guide says local example.</|SQML| calls>", finishReason: "stop" };
     });
     const { runAgentLoop } = await import("../../src/agent/runner.js");
     const answer = await runAgentLoop("Read guide.txt", {
@@ -1479,7 +1034,6 @@ describe("native tool loop integration", () => {
           text: "done",
           provider: "tokenrouter",
           model: "deepseek/deepseek-v4-flash-0731",
-          toolCalls: [turnEnd("call_end", "completed")],
           finishReason: "tool_calls",
         };
       },
@@ -1625,7 +1179,6 @@ describe("native tool loop integration", () => {
           text: "fixed and verified",
           provider: "openai",
           model: "gpt-test",
-          toolCalls: [turnEnd("call_end", "completed")],
           finishReason: "tool_calls",
         };
       },
@@ -1692,7 +1245,6 @@ describe("native tool loop integration", () => {
           text: "observed every change",
           provider: "openai",
           model: "gpt-test",
-          toolCalls: [turnEnd("call_end", "completed")],
           finishReason: "tool_calls",
         };
       },
@@ -1789,7 +1341,6 @@ describe("native tool loop integration", () => {
           text: "used the existing listing",
           provider: "openai",
           model: "gpt-test",
-          toolCalls: [turnEnd("call_end", "completed")],
           finishReason: "tool_calls",
         };
       },

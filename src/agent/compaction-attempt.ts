@@ -31,9 +31,17 @@ function stableValue(value: unknown): string {
     .join(",")}}`;
 }
 
+function compactionProgressMessage(message: ChatMessage): ChatMessage {
+  if (message.role !== "system" || !message.contextRevisions?.environment) return message;
+  const content = message.content.replace(/^Current time: [^\n]+ \(ISO hour: [^\n]+\)$/m, "Current time: [clock]");
+  if (content === message.content) return message;
+  const { environment: _clockDigest, ...contextRevisions } = message.contextRevisions;
+  return { ...message, content, contextRevisions };
+}
+
 export function compactionAttemptKey(input: CompactionAttemptKeyInput): string {
   const transcript = createHash("sha256");
-  transcript.update(stableValue(input.messages));
+  for (const message of input.messages) transcript.update(stableValue(compactionProgressMessage(message))).update("\n");
   return createHash("sha256")
     .update(
       [
@@ -66,18 +74,16 @@ export class CompactionAttemptLedger {
     const record = this.failures.get(key);
     if (record === undefined) return false;
     if (record.exhausted) return true;
-    if (this.now() - record.failedAt < this.cooldownMs) return true;
-    this.failures.delete(key);
-    return false;
+    return this.now() - record.failedAt < this.cooldownMs;
   }
 
-  recordFailure(key: string): void {
+  recordFailure(key: string, deterministic = false): void {
     const prior = this.failures.get(key);
     const count = (prior?.count ?? 0) + 1;
     this.failures.set(key, {
       failedAt: this.now(),
       count,
-      exhausted: count >= this.maxAttempts,
+      exhausted: deterministic || prior?.exhausted === true || count >= this.maxAttempts,
     });
   }
 

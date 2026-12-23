@@ -114,7 +114,6 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
       nativeTools: native,
       stableEnvironment: true,
       imageView: modelSupportsVision(provider, model),
-      turnEnd: true,
       subagents: input.subagents,
       ...(native ? { slimNative: reliability.slimNativePrompt } : {}),
     });

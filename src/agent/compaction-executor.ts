@@ -3,7 +3,7 @@ import { accountAssembledRequest, type RequestAccounting } from "./request-accou
 import { COMPACTION_INPUT_SAFETY_TOKENS, compactionOutputCeiling } from "./compaction-summary.js";
 import { isCompactionMemoryMessage } from "./compaction/memory-sections.js";
 import { isDurableInjectedBlock } from "./durable-blocks.js";
-import { buildCompactionReplayMessages, comparableMessage } from "./compaction/summary-execution.js";
+import { buildCompactionReplayMessages } from "./compaction/summary-execution.js";
 import { projectToolHistory } from "./tool-history.js";
 export { CompactionOverLimitError, executeCompactionSummary, isCompactionOverLimitError } from "./compaction/summary-execution.js";
 export { buildCompactionReplayMessages };
@@ -28,12 +28,15 @@ function canReplay(messages: readonly ChatMessage[]): boolean {
   return !messages.some(message => message.content.includes("[context-note]")) && !projectToolHistory(messages).changed;
 }
 
-function alignsWithSnapshot(snapshot: readonly ChatMessage[], head: ChatMessage): boolean {
-  const key = comparableMessage(head);
-  if (head.role !== "system") return snapshot.some(message => comparableMessage(message) === key);
-  if (comparableMessage(snapshot[0]!) === key) return true;
-  if (!isCompactionMemoryMessage(head) && !isDurableInjectedBlock(head)) return false;
-  return snapshot[0]?.role === "system" && !!snapshot[1] && comparableMessage(snapshot[1]) === key;
+export function capturedStableSystem(snapshot: SuccessfulRequestSnapshot | undefined): string | undefined {
+  const head = snapshot?.messages[0];
+  if (head?.role !== "system" || isDurableInjectedBlock(head) || isCompactionMemoryMessage(head)) return undefined;
+  return head.content;
+}
+
+export function missingStableSystem(history: readonly ChatMessage[], system: string | undefined): ChatMessage[] {
+  if (system === undefined || (history[0]?.role === "system" && history[0].content === system)) return [];
+  return [{ role: "system", content: system }];
 }
 
 function replayAccounting(input: ReplayInput, messages: readonly ChatMessage[], forSummary: boolean): RequestAccounting {
@@ -57,11 +60,9 @@ function replayAccounting(input: ReplayInput, messages: readonly ChatMessage[], 
 
 export function planCompactionReplay(input: ReplayInput): CompactionReplayPlan | undefined {
   const { baseRequest, history, prompt } = input;
-  const head = history[0];
-  if (!head || !baseRequest.messages.length) return undefined;
-  if (!canReplay(baseRequest.messages) || !canReplay(history)) return undefined;
-  if (!alignsWithSnapshot(baseRequest.messages, head)) return undefined;
+  if (!canReplay(history)) return undefined;
   const messages = buildCompactionReplayMessages(baseRequest, history, prompt);
+  if (!messages) return undefined;
   return {
     messages,
     accounting: replayAccounting(input, messages, true),

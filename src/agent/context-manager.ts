@@ -10,6 +10,7 @@ import {
   projectToolHistory,
 } from "./tool-history.js";
 import { isResponderResultLedgerMessage } from "./responder-context.js";
+import { restoreToolResultReferences } from "./reliability-policy.js";
 import { AGENT_INSTRUCTIONS_PREFIX, latestKeyedBlock, upsertAgentInstructionsMessage } from "./injected-blocks.js";
 import { latestUserMessage } from "./context/latest-user-message.js";
 import { compactionHistoryStart, retainedContinuation, trimContinuation } from "./context/compaction-continuation.js";
@@ -106,6 +107,7 @@ export function compactMessages(messages: ChatMessage[], options: CompactOptions
   const ledger = [...messages].reverse().find(isResponderResultLedgerMessage);
   const tail = trimContinuation(retained, active, new Set(), { tool: 6_000, assistant: 8_000, user: 8_000 });
   const compacted = [...messages.slice(0, start), memo, ...(ledger ? [ledger] : []), ...tail];
+  restoreToolResultReferences(messages, compacted);
   upsertAgentInstructionsMessage(compacted, latestKeyedBlock(messages, AGENT_INSTRUCTIONS_PREFIX));
   return compacted;
 }

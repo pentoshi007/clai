@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { chatCompletionsBodyFromPlan } from "../../src/llm/http.js";
 import { compileRequestPlan } from "../../src/llm/request-plan.js";
+import { withSessionAffinity } from "../../src/llm/session-affinity.js";
 import {
   classifyPrefixAffinity,
   fingerprintFinalRequest,
@@ -67,10 +68,10 @@ function fingerprintFor(input: {
     ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
     ...(input.maxTokens !== undefined ? { maxTokens: input.maxTokens } : {}),
   });
-  return fingerprintFinalRequest(
+  return withSessionAffinity("prefix-affinity-fixture", () => fingerprintFinalRequest(
     { provider: PROVIDER, model: MODEL },
     chatCompletionsBodyFromPlan(plan),
-  );
+  ));
 }
 
 function turnFingerprint() {
@@ -164,7 +165,7 @@ describe("turn to compaction prefix affinity", () => {
     );
   });
 
-  it("measures the message prefix and tool schemas, not the settings section", () => {
+  it("does not label changed generation controls as an exact append", () => {
     const base = snapshot();
     const settingsOnlyDivergence = fingerprintFor({
       messages: [...base.messages, ...HISTORY_TAIL, { role: "user", content: COMPACTION_PROMPT }],
@@ -176,6 +177,6 @@ describe("turn to compaction prefix affinity", () => {
     });
     expect(
       classifyPrefixAffinity(turnFingerprint(), settingsOnlyDivergence),
-    ).toBe("exact_append_eligible");
+    ).toBe("not_eligible");
   });
 });

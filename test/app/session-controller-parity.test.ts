@@ -506,7 +506,7 @@ describe("SessionController parity helpers (V2-080)", () => {
     session.loadHistory(
       [
         { role: "user", content: "history prompt one" },
-        { role: "assistant", content: "history answer one" },
+        { role: "assistant", content: "history answer one\n" + "Archived result. ".repeat(200) },
         { role: "user", content: "follow-up after resume" },
         { role: "assistant", content: "follow-up answer" },
       ],
@@ -591,7 +591,7 @@ describe("SessionController parity helpers (V2-080)", () => {
     });
     session.loadHistory([
       { role: "user", content: "inspect the project" },
-      { role: "assistant", content: "project inspected" },
+      { role: "assistant", content: "project inspected\n" + "Archived project evidence. ".repeat(10_000) },
       { role: "user", content: "continue" },
       { role: "assistant", content: "changes made" },
     ]);
@@ -662,7 +662,7 @@ describe("SessionController parity helpers (V2-080)", () => {
         { role: "user", content: "keep the original context safe" },
         { role: "assistant", content: "continuing" },
       ],
-      { sessionId: "sess-thinking-retry" },
+      { sessionId: "sess-thinking-retry", provider: "nvidia", model: "test-model" },
     );
     const original = session.messages.map((message) => ({ ...message }));
     primeCompactionSnapshot(session);
@@ -707,7 +707,7 @@ describe("SessionController parity helpers (V2-080)", () => {
         { role: "user", content: "preserve the context" },
         { role: "assistant", content: "continuing" },
       ],
-      { sessionId: "sess-length-retry" },
+      { sessionId: "sess-length-retry", provider: "nvidia", model: "test-model" },
     );
     const original = session.messages.map((message) => ({ ...message }));
     primeCompactionSnapshot(session);
@@ -805,7 +805,7 @@ describe("SessionController parity helpers (V2-080)", () => {
     session.loadHistory(
       [
         { role: hasUser ? "user" : "assistant", content: "build the app " + "x".repeat(400) },
-        { role: "assistant", content: "starting the build " + "x".repeat(400) },
+        { role: "assistant", content: "starting the build " + "x".repeat(2_000) },
         { role: "assistant", content: "recent assistant one" },
         { role: "assistant", content: "recent assistant two" },
       ],
@@ -852,7 +852,7 @@ describe("SessionController parity helpers (V2-080)", () => {
             "Session memory from compacted earlier turns:\n\nstale resumed memory",
         },
         { role: "user", content: "research the app" },
-        { role: "assistant", content: "research result" },
+        { role: "assistant", content: "research result\n" + "Archived research. ".repeat(300) },
         { role: "user", content: "use glassmorphism" },
         { role: "assistant", content: "plan revised" },
       ],

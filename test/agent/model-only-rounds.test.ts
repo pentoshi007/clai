@@ -6,7 +6,6 @@ import {
   type ModelOnlyRoundInput,
   type ModelOnlyRoundPorts,
 } from "../../src/agent/turn/loop/model-only-rounds.js";
-import { TURN_END_CHECK_MESSAGE } from "../../src/agent/turn/turn-completion.js";
 import { awaitsResponderWake } from "../../src/agent/turn/responder-dependency.js";
 import type { BackgroundJob } from "../../src/tools/jobs.js";
 
@@ -25,9 +24,8 @@ const plan: SessionPlan = {
 };
 
 const makePorts = (
-  overrides: Partial<Pick<ModelOnlyRoundPorts, "toolsAttached" | "canDeclareTurnEnd">> & {
+  overrides: Partial<Pick<ModelOnlyRoundPorts, "toolsAttached">> & {
     readonly unread?: readonly string[];
-    readonly awaitingResponderWake?: boolean;
   } = {},
 ) => {
   const messages: ChatMessage[] = [];
@@ -37,12 +35,10 @@ const makePorts = (
     provider: "meta",
     model: "muse-spark-1.2",
     toolsAttached: overrides.toolsAttached ?? true,
-    canDeclareTurnEnd: overrides.canDeclareTurnEnd ?? true,
     notify: () => undefined,
     commitAssistantRetry: (text) => committed.push(text),
     recoveryUserMessage: (content) => ({ role: "user", content, internal: true }),
     unreadResponderIds: () => overrides.unread ?? [],
-    awaitingResponderWake: () => overrides.awaitingResponderWake ?? false,
   };
   return { ports, messages, committed };
 };
@@ -51,88 +47,33 @@ const input = (
   overrides: Partial<ModelOnlyRoundInput> = {},
 ): ModelOnlyRoundInput => ({
   assistantVisible: "TCP retransmits unacknowledged segments after a timeout.",
-  turnEndDeclared: false,
-  turnEndChecked: false,
   consecutiveModelOnlyRounds: 1,
   plan: undefined,
   ...overrides,
 });
 
-describe("model-only turn end check", () => {
+describe("model-only rounds", () => {
   it.each([
     "I'll read the remaining files.",
     "Please approve the sign-in. I will wait.",
     "TCP retransmits unacknowledged segments after a timeout.",
     "Hello!",
     "I can continue if you'd like.",
-    "I'll start with a short example. ".repeat(100),
-  ])("checks once with the same internal message regardless of reply or plan %#", (assistantVisible) => {
+  ])("proceeds directly without a turn-end check %#", (assistantVisible) => {
     for (const currentPlan of [plan, undefined]) {
       const { ports, messages, committed } = makePorts();
-      const decision = handleModelOnlyRound(ports, input({ assistantVisible, plan: currentPlan }));
-      expect(decision.kind).toBe("turn-end-check");
-      expect(committed).toEqual([assistantVisible]);
-      expect(messages).toEqual([{ role: "user", content: TURN_END_CHECK_MESSAGE, internal: true }]);
+      expect(handleModelOnlyRound(ports, input({ assistantVisible, plan: currentPlan }))).toEqual({ kind: "proceed" });
+      expect(messages).toHaveLength(0);
+      expect(committed).toHaveLength(0);
     }
   });
 
-  it("lets the model decide in the check instead of forcing more work", () => {
-    expect(TURN_END_CHECK_MESSAGE).toContain("latest user message");
-    expect(TURN_END_CHECK_MESSAGE).toContain("only turn.end");
-    expect(TURN_END_CHECK_MESSAGE).toMatch(/input or confirmation/);
-    expect(TURN_END_CHECK_MESSAGE).toMatch(/told you to stop/);
-    expect(TURN_END_CHECK_MESSAGE).toMatch(/accidental/);
-    expect(TURN_END_CHECK_MESSAGE).not.toMatch(/signs of unfinished work|if you can proceed/i);
-  });
-
-  it("finishes a declared turn without another request", () => {
-    const { ports, messages, committed } = makePorts();
-    expect(handleModelOnlyRound(ports, input({ turnEndDeclared: true, plan })).kind).toBe("proceed");
-    expect(messages).toHaveLength(0);
-    expect(committed).toHaveLength(0);
-  });
-
-  it("accepts the reply that follows a check without asking again or switching protocols", () => {
-    const { ports, messages } = makePorts();
-    const decision = handleModelOnlyRound(ports, input({ turnEndChecked: true, consecutiveModelOnlyRounds: 2, plan }));
-    expect(decision.kind).toBe("proceed");
-    expect(messages).toHaveLength(0);
-  });
-
-  it("does not check when turn.end cannot be offered to the model", () => {
-    const { ports, messages } = makePorts({ toolsAttached: false, canDeclareTurnEnd: false });
-    expect(handleModelOnlyRound(ports, input()).kind).toBe("proceed");
-    expect(messages).toHaveLength(0);
-  });
-  it("keeps unread Responder results ahead of a declaration", () => {
-    const { ports, messages } = makePorts({ unread: ["job-1"] });
-    const decision = handleModelOnlyRound(ports, input({ turnEndDeclared: true }));
+  it("keeps unread Responder results ahead of stopping", () => {
+    const { ports, messages, committed } = makePorts({ unread: ["job-1"] });
+    const decision = handleModelOnlyRound(ports, input());
     expect(decision.kind).toBe("continue-round");
+    expect(committed).toEqual([input().assistantVisible]);
     expect(messages.at(-1)?.content).toContain("job-1");
-    expect(messages.at(-1)?.content).not.toContain("TURN END CHECK");
-  });
-
-  it("yields without a check while a running Responder job will wake the agent", () => {
-    const { ports, messages, committed } = makePorts({ awaitingResponderWake: true });
-    const decision = handleModelOnlyRound(
-      ports,
-      input({ assistantVisible: "Delegated the suite to Responder; I'll analyze it when it lands." }),
-    );
-    expect(decision.kind).toBe("proceed");
-    expect(messages).toHaveLength(0);
-    expect(committed).toHaveLength(0);
-  });
-
-  it("still asks for unread Responder results while other Responder jobs run", () => {
-    const { ports, messages } = makePorts({ unread: ["job-1"], awaitingResponderWake: true });
-    expect(handleModelOnlyRound(ports, input()).kind).toBe("continue-round");
-    expect(messages.at(-1)?.content).toContain("job-1");
-  });
-
-  it("checks again once no Responder job can wake the agent", () => {
-    const { ports, messages } = makePorts({ awaitingResponderWake: false });
-    expect(handleModelOnlyRound(ports, input()).kind).toBe("turn-end-check");
-    expect(messages.at(-1)?.content).toBe(TURN_END_CHECK_MESSAGE);
   });
 });
 

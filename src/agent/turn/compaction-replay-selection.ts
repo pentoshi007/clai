@@ -1,7 +1,6 @@
 import type { ChatMessage, ProviderId, SuccessfulRequestSnapshot } from "../../types.js";
 import { effectiveContextWindowTokens } from "../../llm/context-windows.js";
 import { planCompactionReplay } from "../compaction-executor.js";
-import { projectToolHistory } from "../tool-history.js";
 import {
   buildDirectCompactionPrompt,
   COMPACTION_MAX_COMPLETION_TOKENS,
@@ -19,8 +18,7 @@ export interface CompactionReplaySelectionInput {
 export const selectCompactionReplaySnapshot = (
   input: CompactionReplaySelectionInput,
 ): SuccessfulRequestSnapshot | undefined => {
-  if (!input.snapshot) return undefined;
-  if (projectToolHistory(input.snapshot.messages).changed) return undefined;
+  if (input.snapshot?.provider !== input.provider || input.snapshot.model !== input.model) return undefined;
   const replayPlan = planCompactionReplay({
     baseRequest: input.snapshot,
     history: input.history,

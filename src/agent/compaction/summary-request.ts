@@ -1,4 +1,5 @@
 import { clonePlain } from "../../llm/plain-clone.js";
+import { sessionAffinityIdentity } from "../../llm/session-affinity.js";
 import { effortReasoningBudgetTokens } from "../../llm/reasoning-controls.js";
 import type { ChatMessage, CompletionRequest, SuccessfulRequestSnapshot } from "../../types.js";
 import {
@@ -33,56 +34,29 @@ export function cloneTextOnlyMessage(message: ChatMessage): ChatMessage {
   return clonePlain(textOnly);
 }
 
-export function comparableMessage(message: ChatMessage): string {
-  const {
-    images: _images,
-    reasoningBlock: _reasoningBlock,
-    reasoningArtifacts: _reasoningArtifacts,
-    responsesReplay: _responsesReplay,
-    compaction: _compaction,
-    ...rest
-  } = message;
-  return JSON.stringify(rest);
-}
-
-export function missingHistoryTail(
-  requestMessages: readonly ChatMessage[],
-  history: readonly ChatMessage[],
-  textOnly = true,
-): ChatMessage[] {
-  let requestIndex = 0;
-  let matchedHistory = 0;
-  while (matchedHistory < history.length) {
-    const expected = comparableMessage(history[matchedHistory]!);
-    let found = -1;
-    for (let index = requestIndex; index < requestMessages.length; index += 1) {
-      if (comparableMessage(requestMessages[index]!) === expected) {
-        found = index;
-        break;
-      }
-    }
-    if (found < 0) break;
-    requestIndex = found + 1;
-    matchedHistory += 1;
-  }
-  return history.slice(matchedHistory).map(textOnly ? cloneTextOnlyMessage : clonePlain);
-}
-
 export function buildCompactionReplayMessages(
   baseRequest: SuccessfulRequestSnapshot,
   history: readonly ChatMessage[],
   userPrompt: string,
-): ChatMessage[] {
-  return [
-    ...baseRequest.messages.map(clonePlain),
-    ...missingHistoryTail(baseRequest.messages, history, false),
-    { role: "user", content: userPrompt },
-  ];
+): ChatMessage[] | undefined {
+  const { messages, lineage } = baseRequest;
+  if (lineage && lineage.affinity !== sessionAffinityIdentity()) return undefined;
+  if (!messages.length || history.length < messages.length) return undefined;
+  const matches = messages.every((message, index) => {
+    const current = history[index]!;
+    return message === current || (message.content === current.content && JSON.stringify(message) === JSON.stringify(current));
+  });
+  if (!matches) return undefined;
+  return [...history.map(clonePlain), { role: "user", content: userPrompt }];
 }
 
 function summaryMessages(execution: CompactionSummaryExecution, prompt: string, retry: boolean): ChatMessage[] {
   const { baseRequest, sourceMessages, requestSettings, history } = execution;
-  if (baseRequest) return buildCompactionReplayMessages(baseRequest, history ?? [], prompt);
+  if (baseRequest) {
+    const replay = buildCompactionReplayMessages(baseRequest, history ?? baseRequest.messages, prompt);
+    if (!replay) throw new Error("compaction failed: captured request no longer matches current history");
+    return replay;
+  }
   const system = execution.systemContent + (retry ? RETRY_SYSTEM_SUFFIX : "");
   const clone = requestSettings ? clonePlain : cloneTextOnlyMessage;
   const prefix = sourceMessages?.length ? sourceMessages.map(clone) : [{ role: "system" as const, content: system }];
@@ -141,15 +115,15 @@ function outputCapacity(execution: CompactionSummaryExecution, request: Completi
     safetyMarginTokens: COMPACTION_INPUT_SAFETY_TOKENS,
   });
   const { requestTokens, limit } = accounting;
-  if (accounting.overLimit) {
+  const measured = execution.measureRequestTokens?.(requestTokens) ?? requestTokens;
+  const inputTokens = Math.max(requestTokens, measured);
+  if (inputTokens > (limit.effectiveSafeTokens ?? Infinity)) {
     throw new CompactionOverLimitError(
-      `compaction failed: summary request exceeds the context limit: needs about ${requestTokens.toLocaleString()} input tokens but only ${limit.effectiveSafeTokens?.toLocaleString()} fit after reserving summary output — original context retained`,
-      requestTokens,
+      `compaction failed: summary request exceeds the context limit: needs about ${inputTokens.toLocaleString()} input tokens but only ${limit.effectiveSafeTokens?.toLocaleString()} fit after reserving summary output — original context retained`,
+      inputTokens,
       limit.effectiveSafeTokens,
     );
   }
-  const measured = execution.measureRequestTokens?.(requestTokens) ?? requestTokens;
-  const inputTokens = Math.max(requestTokens, measured);
   const spare = Math.max(0, (limit.effectiveSafeTokens ?? Infinity) - inputTokens);
   return { inputTokens, ceiling: Math.min(modelLimit, reserve + spare) };
 }

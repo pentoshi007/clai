@@ -145,7 +145,8 @@ function scrubMessages(messages: ChatMessage[]): ChatMessage[] {
 
 function scrubMessage(source: ChatMessage): ChatMessage {
   const message = restoreResponsesReplay(source);
-  const { images, ...rest } = message;
+  const { images, contextRevisions, ...rest } = message;
+  const content = redactSecretsCached(message.content);
   const persistedImages = images?.flatMap((image): ChatImage[] =>
     image.path
       ? [{ mediaType: image.mediaType, dataBase64: "", path: image.path }]
@@ -153,7 +154,8 @@ function scrubMessage(source: ChatMessage): ChatMessage {
   );
   return canonicalizeChatMessageReasoningArtifacts({
     ...rest,
-    content: redactSecretsCached(message.content),
+    content,
+    ...(contextRevisions && content === message.content ? { contextRevisions } : {}),
     ...(message.toolCalls ? { toolCalls: message.toolCalls.map((call) => ({
       ...call,
       args: scrubArguments(call.args),

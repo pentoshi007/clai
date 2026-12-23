@@ -1,4 +1,3 @@
-import { isTurnEndReason, type TurnEndReason } from "../../tools/turn-end.js";
 import { hasSqmlCall, SQML_MARKER_RE, stripSqml } from "./sqml.js";
 import { extractBalancedJson } from "./xml-protocol.js";
 import { detachedArgumentStart, detachedHeredocStart } from "./detached-arguments.js";
@@ -18,7 +17,6 @@ function decodeAttribute(value: string): string {
 interface TurnEndMarkup {
   readonly prose: string;
   readonly answer: string;
-  readonly reason?: TurnEndReason;
 }
 
 export function readTurnEndMarkup(text: string): TurnEndMarkup | undefined {
@@ -46,12 +44,10 @@ export function readTurnEndMarkup(text: string): TurnEndMarkup | undefined {
   const closing = source.slice(cursor).trimStart();
   if (!closing.startsWith("/>")) return incomplete;
   const trailing = closing.slice(2).trim();
-  const reason = attributes.get("reason");
   const answer = attributes.get("answer")?.trim() ?? "";
   return {
     prose: [prose, trailing].filter(Boolean).join("\n"),
     answer,
-    ...(isTurnEndReason(reason) ? { reason } : {}),
   };
 }
 

@@ -1,111 +1,56 @@
 import { describe, expect, it } from "vitest";
 
-import type { ChatMessage } from "../../src/types.js";
-import {
-  buildCompactionReplayMessages,
-  comparableMessage,
-  missingHistoryTail,
-} from "../../src/agent/compaction/summary-execution.js";
+import type { ChatMessage, SuccessfulRequestSnapshot } from "../../src/types.js";
+import { buildCompactionReplayMessages } from "../../src/agent/compaction/summary-execution.js";
+import { sessionAffinityIdentity, withSessionAffinity } from "../../src/llm/session-affinity.js";
 
-function assistantWithArtifacts(content: string): ChatMessage {
-  return {
-    role: "assistant",
-    content,
-    reasoningBlock: { text: "thinking trace" },
-    reasoningArtifacts: [
-      {
-        version: 1,
-        kind: "encrypted",
-        raw: "opaque-bytes",
-        provenance: {
-          provider: "free",
-          model: "free-1/muse-spark-1.3-contributor-free",
-          dialect: "openai-compatible",
-        },
-        replay: { scope: "tool-turn", persistence: "tool-turn" },
-        position: { sequence: 0, placement: "assistant" },
-        accounting: { byteLength: 12, estimatedTokens: 4 },
-      },
-    ],
-  };
-}
+const first: ChatMessage = { role: "user", content: "hello" };
+const answer: ChatMessage = { role: "assistant", content: "hello" };
+const last: ChatMessage = { role: "user", content: "next" };
+const snapshot: SuccessfulRequestSnapshot = { provider: "openai", model: "offline", messages: [first, answer, first] };
+const image = { mediaType: "image/png", dataBase64: "AAAA", path: "shot.png" };
 
 describe("compaction replay tail alignment", () => {
-  it("aligns history messages that differ only by replay metadata", () => {
-    const snapshot: ChatMessage[] = [
-      { role: "system", content: "system prompt" },
-      { role: "user", content: "hello" },
-      { role: "assistant", content: "hi there" },
-    ];
-    const history: ChatMessage[] = [
-      { role: "system", content: "system prompt" },
-      { role: "user", content: "hello" },
-      assistantWithArtifacts("hi there"),
-      { role: "user", content: "follow-up" },
-    ];
-    expect(missingHistoryTail(snapshot, history)).toEqual([
-      { role: "user", content: "follow-up" },
+  it("appends the unsent suffix once even when input messages repeat", () => {
+    const history = [...snapshot.messages, first, last];
+    expect(buildCompactionReplayMessages(snapshot, history, "summarize")).toEqual([
+      ...history, { role: "user", content: "summarize" },
     ]);
   });
 
-  it("still detects genuine content divergence as the tail start", () => {
-    const snapshot: ChatMessage[] = [
-      { role: "user", content: "hello" },
-      { role: "assistant", content: "original answer" },
-    ];
-    const history: ChatMessage[] = [
-      { role: "user", content: "hello" },
-      assistantWithArtifacts("edited answer"),
-      { role: "user", content: "next" },
-    ];
-    expect(missingHistoryTail(snapshot, history)).toEqual([
-      assistantWithArtifacts("edited answer"),
-      { role: "user", content: "next" },
-    ]);
+  it.each([
+    { history: [first, { ...answer, content: "edited" }, first, last] },
+    { history: [first, first, last] },
+    { history: [first, { ...answer, reasoningBlock: { text: "changed" } }, first, last] },
+    { history: [last, first, answer, first] },
+    { history: [first, answer] },
+  ])("rejects edited, removed or inserted input", ({ history }) => {
+    expect(buildCompactionReplayMessages(snapshot, history, "summarize")).toBeUndefined();
   });
 
-  it("builds replay messages without duplicating the aligned prefix", () => {
-    const snapshot: ChatMessage[] = [
-      { role: "user", content: "hello" },
-      { role: "assistant", content: "hi there" },
-    ];
-    const history: ChatMessage[] = [
-      { role: "user", content: "hello" },
-      assistantWithArtifacts("hi there"),
-      { role: "user", content: "follow-up" },
-    ];
-    const replayed = buildCompactionReplayMessages(
-      {
-        provider: "free",
-        model: "free-1/muse-spark-1.3-contributor-free",
-        messages: snapshot,
-      },
-      history,
-      "summarize",
-    );
-    expect(replayed.map((message) => message.content)).toEqual([
-      "hello",
-      "hi there",
-      "follow-up",
-      "summarize",
-    ]);
+  it("rejects missing, path-only and changed media", () => {
+    const withImage = { ...snapshot, messages: [{ ...first, images: [image] }, answer] };
+    for (const images of [undefined, [{ ...image, dataBase64: "" }], [{ ...image, dataBase64: "BBBB" }]]) {
+      expect(buildCompactionReplayMessages(withImage, [{ ...first, images }, answer, last], "summarize")).toBeUndefined();
+    }
   });
 
-  it("compares messages independent of images and replay metadata", () => {
-    const base: ChatMessage = { role: "assistant", content: "same" };
-    expect(comparableMessage(assistantWithArtifacts("same"))).toBe(
-      comparableMessage(base),
-    );
+  it("does not use another session's snapshot even when the input matches", () => {
+    const captured = withSessionAffinity("session-a", (): SuccessfulRequestSnapshot => ({
+      ...snapshot,
+      lineage: { version: 1, affinity: sessionAffinityIdentity()! },
+    }));
+    const replay = () => buildCompactionReplayMessages(captured, captured.messages, "summarize");
+    expect(withSessionAffinity("session-a", replay)).toHaveLength(4);
+    expect(withSessionAffinity("session-b", replay)).toBeUndefined();
   });
 });
 
-it("preserves the exact image payloads and isolates replay edits in both prefix and tail", () => {
-  const images = [{ mediaType: "image/png", dataBase64: Buffer.alloc(128_000, 7).toString("base64"), path: "shot.png" }];
-  const first: ChatMessage = { role: "user", content: "first", images };
-  const last: ChatMessage = { role: "user", content: "日本語\nlast\n", images };
-  const history = [first, last];
+it("preserves exact image payloads and isolates replay edits in both prefix and tail", () => {
+  const images = [{ ...image, dataBase64: Buffer.alloc(128_000, 7).toString("base64") }];
+  const history = [{ ...first, images }, { ...last, content: "日本語\nlast\n", images }];
   const before = JSON.stringify(history);
-  const replay = buildCompactionReplayMessages({ provider: "openai", model: "offline", messages: [first] }, history, "summarize");
+  const replay = buildCompactionReplayMessages({ ...snapshot, messages: history.slice(0, 1) }, history, "summarize")!;
   expect(JSON.stringify(replay.slice(0, -1))).toBe(before);
   for (const message of replay.slice(0, -1)) message.images![0]!.dataBase64 = "";
   expect(JSON.stringify(history)).toBe(before);

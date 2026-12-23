@@ -25,8 +25,7 @@ vi.mock("../../src/commands/providers.js", async (importActual) => {
   return { ...actual, ensureProviderConfigured: async () => {} };
 });
 
-const RECOVERED_REPLY =
-  'recovered answer\n```tool\n{"name":"turn.end","args":{"reason":"answered"}}\n```';
+const RECOVERED_REPLY = "recovered answer";
 
 function makeSession(id: string) {
   return {
