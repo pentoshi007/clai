@@ -2,7 +2,7 @@
 
 Use when the boundary is enforced (or broken) in the browser: rendered content, DOM code, cross-origin requests, and embedded contexts. Parent method: [web and API](web-api.md). Browser claims are proven in a real browser, never from response text alone.
 
-Use the available browser tooling to drive the page. When the proof needs a human step — an authenticated session, click, MFA prompt or browser approval — ask the operator for that exact action and keep testing other in-scope surfaces while waiting.
+Use the available browser tooling to drive the page; try every automated option first (see Capability limits and human assistance). When the proof needs a human step — an authenticated session, click, MFA prompt or browser approval — ask the operator for that exact action and keep testing other in-scope surfaces while waiting.
 
 ## XSS: execution is the finding
 
@@ -54,8 +54,16 @@ Where the app builds absolute URLs from `Host`/forwarded headers, the browser-vi
 - CORS headers without a browser-read body are not data theft.
 - CSRF without a demonstrated state change in a victim-equivalent session is unproven.
 
+## Capability limits and human assistance
+
+You may be a terminal agent without a GUI or human eyes. That is a capability gap, never evidence that XSS is absent.
+
+- **Try everything you can do yourself first:** browser automation or a headless browser (Playwright/Chromium, agent-browser, chrome tools when available), DOM/source-to-sink analysis of shipped bundles, callback beacons for blind/stored XSS, screenshots, console and network capture, response differentials, and alternate oracles (state read-back, second viewer, export/PDF renderers).
+- **If execution proof truly needs a human** (real logged-in browser, clicking a link, seeing a dialog/pop-up, observing a console or network result you cannot capture), ask for that exact step with the exact URL/payload and what to observe, record the surface as blocked/needs-human verification with the missing capability, and keep testing other unblocked surfaces meanwhile.
+- **Never convert "I could not run or observe it" into "not vulnerable".** A surface that could not be tested because of tooling limits is untested, not refuted; state the tested envelope and the exact missing capability.
+
 ## When blocked
 
-Read the exact shipped code path (bundle, source map) instead of guessing payloads; research the sanitizer/framework version's known differentials and current bypass writeups (PortSwigger, HackTricks, disclosed reports, practitioner threads on X/Twitter and blogs); change context (different sink, different role's view, different rendering surface such as email/PDF/export) and try multiple variations before recording blocked. Sanitizer and WAF shaping at the edge: [edge and WAF](edge-waf.md).
+Read the exact shipped code path (bundle, source map) instead of guessing payloads; research the sanitizer/framework version's known differentials and current bypass writeups (PortSwigger, HackTricks, disclosed reports, practitioner threads on X/Twitter and blogs); change context (different sink, different role's view, different rendering surface such as email/PDF/export) and try multiple variations before recording blocked. If no browser automation is available, do not record a negative — record blocked/needs-human verification with the exact payload and observation step. Sanitizer and WAF shaping at the edge: [edge and WAF](edge-waf.md).
 
 **Field kit.** A real browser (plus automation to prove navigation/execution claims), DOM inspection tooling in the proxy suite, a controlled origin to host PoCs, and a callback listener with per-sink tags for blind cases.
