@@ -1,5 +1,22 @@
 # Changelog
 
+## v5.18.2 — 2026-12-23
+
+### OpenTUI
+
+- Fix freezes when streaming, reopening or scrolling past an oversized reply. OpenTUI now shows a short preview instead of rendering thousands of lines at once, so Jump to latest remains responsive even in existing sessions.
+- Click the preview to open the full reply in the pager. Transcript search still finds text in the middle of the reply, and saved history stays intact.
+
+### Sessions and agent responses
+
+- Queue prompts submitted during compaction instead of interrupting it. Avoid mistaking quoted examples or task descriptions for replayed conversations, and restore the transcript when plan compaction fails.
+- Reduce repeated tool output and other redundant context in model requests. Finish turns with the final response instead of an extra `turn.end` call, and filter stray reasoning and tool markup from replies.
+
+### Tests and CI
+
+- Run the Node 22 and 24 test suites in four parallel shards each, batch cross-platform test runs, and cancel superseded runs on the same branch.
+- Add native OpenTUI regression coverage for streaming, restoring, searching and navigating a session with a 31,000-line reply.
+
 ## v5.18.1 — 2026-12-23
 
 ### Agent skills
