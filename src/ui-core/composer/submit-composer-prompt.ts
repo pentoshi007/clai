@@ -7,8 +7,11 @@ export async function submitComposerPrompt(services: AppServices, text: string):
   const options = suggestion && { displayPrompt: suggestion.displayPrompt };
   const { session } = services;
   const state = session.getState();
-  if (state.running) {
-    session.enqueue(prompt, { ...options, delivery: state.followUpMode });
+  if (state.running || state.compacting) {
+    session.enqueue(prompt, {
+      ...options,
+      delivery: state.compacting ? "queue" : state.followUpMode,
+    });
     return;
   }
   await session.submit(prompt, options);

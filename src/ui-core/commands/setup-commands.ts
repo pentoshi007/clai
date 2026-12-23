@@ -10,6 +10,7 @@ export const SETUP_PROMPT = [
 export async function handleSetup(services: AppServices, invocation: CommandInvocation): Promise<void> {
   const extra = invocation.args.trim();
   const prompt = extra ? `${SETUP_PROMPT}\n\nAdditional instructions: ${extra}` : SETUP_PROMPT;
-  if (services.session.getState().running) services.session.enqueue(prompt);
+  const state = services.session.getState();
+  if (state.running || state.compacting) services.session.enqueue(prompt);
   else await services.session.submit(prompt);
 }

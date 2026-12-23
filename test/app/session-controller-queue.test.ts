@@ -3,6 +3,11 @@ import type { AgentPort, RunTurnHandlers, RunTurnRequest } from "../../src/app/p
 import type { PersistencePort } from "../../src/app/ports/persistence-port.js";
 import { SessionController } from "../../src/app/controllers/session-controller.js";
 import { createTurnOutcome, type TurnOutcome } from "../../src/agent/turn-outcome.js";
+import { submitComposerPrompt } from "../../src/ui-core/composer/submit-composer-prompt.js";
+import type { AppServices } from "../../src/ui-core/bootstrap/composition-root.js";
+import * as router from "../../src/llm/router.js";
+import { handleSetup } from "../../src/ui-core/commands/setup-commands.js";
+import { handleRea } from "../../src/ui-core/commands/rea-commands.js";
 
 const succeeded = (answer = ""): TurnOutcome =>
   createTurnOutcome({ status: "succeeded", answer, steps: 1, remainingCriteria: [] });
@@ -237,5 +242,295 @@ describe("SessionController queued-draft management (INPUT-007)", () => {
     await session.cancelAll();
     expect((await running).status).toBe("aborted");
     expect(session.queued()).toEqual(["queued-a", "queued-b"]);
+  });
+});
+
+function compactionServices(session: SessionController): AppServices {
+  return { session } as unknown as AppServices;
+}
+
+function seedCompactableHistory(session: SessionController): void {
+  session.restoreMessages([
+    { role: "user", content: "first prompt" },
+    { role: "assistant", content: "first reply ".repeat(400) },
+    { role: "user", content: "second prompt" },
+    { role: "assistant", content: "second reply" },
+  ]);
+}
+
+function deferredSummary() {
+  let resolve!: (value: { text: string; provider: string; model: string; finishReason: string }) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<{ text: string; provider: string; model: string; finishReason: string }>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("SessionController compaction queueing", () => {
+  it("queues composer prompts during manual compaction and drains them after compaction commits", async () => {
+    const seen: string[] = [];
+    const notices: string[] = [];
+    const agent: AgentPort = {
+      async runTurn(request) {
+        seen.push(request.prompt);
+        return succeeded();
+      },
+    };
+    const session = new SessionController({
+      agent,
+      persistence: fakePersistence(),
+      emit: (event) => {
+        if (event.type === "notice") notices.push(event.payload.text);
+      },
+      sessionId: "sess-compact-queue",
+    });
+    seedCompactableHistory(session);
+    const summary = deferredSummary();
+    const streamSpy = vi.spyOn(router, "streamWithProvider").mockImplementationOnce(() => summary.promise);
+    try {
+      const compacting = session.compact();
+      await vi.waitFor(() => expect(streamSpy).toHaveBeenCalledTimes(1));
+      expect(session.getState().compacting).toBe(true);
+
+      await expect(session.submit("direct")).rejects.toThrow(/compaction is in progress/i);
+      await submitComposerPrompt(compactionServices(session), "after-compact");
+      await handleSetup(compactionServices(session), { name: "setup", args: "extra", raw: "/setup extra", source: "composer" });
+      await handleRea(compactionServices(session), { name: "rea", args: "inspect app", raw: "/rea inspect app", source: "composer" });
+
+      expect(seen).toEqual([]);
+      expect(session.queued()).toHaveLength(3);
+      expect(session.queued()[0]).toBe("after-compact");
+      expect(await session.drain()).toEqual([]);
+      await session.continueQueue();
+      expect(seen).toEqual([]);
+
+      summary.resolve({
+        text: "## Active goal\nContinue work.\n## Work done\nPrior work summarized.\n## Current state and next steps\nHandle next prompt.",
+        provider: "nvidia",
+        model: "test-model",
+        finishReason: "stop",
+      });
+      const result = await compacting;
+      expect(result.summarized).toBe(true);
+      await vi.waitFor(() => {
+        expect(seen).toHaveLength(3);
+        expect(seen[0]).toBe("after-compact");
+        expect(session.queued()).toEqual([]);
+      });
+      expect(notices.some((text) => text.includes("Session context changed"))).toBe(false);
+    } finally {
+      streamSpy.mockRestore();
+      session.dispose();
+    }
+  });
+
+  it("prioritizes sendQueuedNow during manual compaction without starting early or aborting compaction", async () => {
+    const seen: string[] = [];
+    const notices: string[] = [];
+    const session = new SessionController({
+      agent: {
+        async runTurn(request) {
+          seen.push(request.prompt);
+          return succeeded();
+        },
+      },
+      persistence: fakePersistence(),
+      emit: (event) => {
+        if (event.type === "notice") notices.push(event.payload.text);
+      },
+      sessionId: "sess-compact-send-now",
+    });
+    seedCompactableHistory(session);
+    const summary = deferredSummary();
+    const streamSpy = vi.spyOn(router, "streamWithProvider").mockImplementationOnce(() => summary.promise);
+    try {
+      const compacting = session.compact();
+      await vi.waitFor(() => expect(streamSpy).toHaveBeenCalledTimes(1));
+      session.enqueue("queued-a");
+      session.enqueue("queued-b");
+      session.sendQueuedNow(1);
+
+      expect(seen).toEqual([]);
+      expect(session.getState().compacting).toBe(true);
+      expect(notices.some((text) => text.includes("compaction in progress"))).toBe(true);
+
+      summary.resolve({
+        text: "## Work done\nSummarized.\n## Current state and next steps\nProceed.",
+        provider: "nvidia",
+        model: "test-model",
+        finishReason: "stop",
+      });
+      expect((await compacting).summarized).toBe(true);
+      await vi.waitFor(() => {
+        expect(seen).toEqual(["queued-b", "queued-a"]);
+        expect(session.queued()).toEqual([]);
+      });
+    } finally {
+      streamSpy.mockRestore();
+      session.dispose();
+    }
+  });
+
+  it("keeps queued prompts paused when manual compaction fails or is cancelled", async () => {
+    for (const outcome of ["failed", "aborted"] as const) {
+      const seen: string[] = [];
+      const notices: string[] = [];
+      const session = new SessionController({
+        agent: {
+          async runTurn(request) {
+            seen.push(request.prompt);
+            return succeeded();
+          },
+        },
+        persistence: fakePersistence(),
+        emit: (event) => {
+          if (event.type === "notice") notices.push(event.payload.text);
+        },
+        sessionId: `sess-compact-${outcome}`,
+      });
+      seedCompactableHistory(session);
+      const summary = deferredSummary();
+      const streamSpy = vi.spyOn(router, "streamWithProvider").mockImplementationOnce((request) => {
+        request.signal?.addEventListener("abort", () => {
+          const error = new Error("Aborted");
+          error.name = "AbortError";
+          summary.reject(error);
+        }, { once: true });
+        return summary.promise;
+      });
+      try {
+        const compacting = session.compact();
+        await vi.waitFor(() => expect(streamSpy).toHaveBeenCalledTimes(1));
+        await submitComposerPrompt(compactionServices(session), "after-compact");
+        if (outcome === "aborted") session.abort();
+        else summary.reject(new Error("upstream failed"));
+        await expect(compacting).rejects.toThrow();
+        expect(seen).toEqual([]);
+        expect(session.queued()).toEqual(["after-compact"]);
+        const expected = outcome === "aborted" ? "compaction was cancelled" : "compaction failed";
+        expect(notices.some((text) => text.includes(expected))).toBe(true);
+      } finally {
+        streamSpy.mockRestore();
+        session.dispose();
+      }
+    }
+  });
+
+  it("runs a prompt queued during manual compaction even when the prior turn was aborted", async () => {
+    const seen: string[] = [];
+    const session = new SessionController({
+      agent: {
+        async runTurn(request, handlers) {
+          seen.push(request.prompt);
+          if (request.prompt === "aborted-turn") {
+            await new Promise<void>((_resolve, reject) => {
+              handlers.signal?.addEventListener("abort", () => {
+                const error = new Error("aborted");
+                error.name = "AbortError";
+                reject(error);
+              }, { once: true });
+            });
+          }
+          return succeeded();
+        },
+      },
+      persistence: fakePersistence(),
+      emit: () => {},
+      sessionId: "sess-compact-after-abort",
+    });
+    const aborted = session.submit("aborted-turn");
+    await vi.waitFor(() => expect(seen).toEqual(["aborted-turn"]));
+    session.abort();
+    expect((await aborted).status).toBe("aborted");
+    seedCompactableHistory(session);
+    const summary = deferredSummary();
+    const streamSpy = vi.spyOn(router, "streamWithProvider").mockImplementationOnce(() => summary.promise);
+    try {
+      const compacting = session.compact();
+      await vi.waitFor(() => expect(streamSpy).toHaveBeenCalledTimes(1));
+      await submitComposerPrompt(compactionServices(session), "fresh-after-compact");
+      summary.resolve({
+        text: "## Work done\nSummarized.\n## Current state and next steps\nContinue.",
+        provider: "nvidia",
+        model: "test-model",
+        finishReason: "stop",
+      });
+      await compacting;
+      await vi.waitFor(() => {
+        expect(seen).toEqual(["aborted-turn", "fresh-after-compact"]);
+        expect(session.queued()).toEqual([]);
+      });
+    } finally {
+      streamSpy.mockRestore();
+      session.dispose();
+    }
+  });
+
+  it("keeps old paused prompts paused after compaction when another prompt is queued during compaction", async () => {
+    const seen: string[] = [];
+    const notices: string[] = [];
+    const session = new SessionController({
+      agent: {
+        async runTurn(request, handlers) {
+          seen.push(request.prompt);
+          if (request.prompt === "aborted-turn") {
+            await new Promise<void>((_resolve, reject) => {
+              handlers.signal?.addEventListener("abort", () => {
+                const error = new Error("aborted");
+                error.name = "AbortError";
+                reject(error);
+              }, { once: true });
+            });
+          }
+          return succeeded();
+        },
+      },
+      persistence: fakePersistence(),
+      emit: (event) => {
+        if (event.type === "notice") notices.push(event.payload.text);
+      },
+      sessionId: "sess-compact-old-paused",
+    });
+    const aborted = session.submit("aborted-turn");
+    await vi.waitFor(() => expect(seen).toEqual(["aborted-turn"]));
+    session.enqueue("old-paused");
+    session.abort();
+    expect((await aborted).status).toBe("aborted");
+    seedCompactableHistory(session);
+    const summary = deferredSummary();
+    const streamSpy = vi.spyOn(router, "streamWithProvider").mockImplementationOnce(() => summary.promise);
+    try {
+      const compacting = session.compact();
+      await vi.waitFor(() => expect(streamSpy).toHaveBeenCalledTimes(1));
+      await submitComposerPrompt(compactionServices(session), "new-during-compact");
+      summary.resolve({
+        text: "## Work done\nSummarized.\n## Current state and next steps\nContinue.",
+        provider: "nvidia",
+        model: "test-model",
+        finishReason: "stop",
+      });
+      await compacting;
+      expect(seen).toEqual(["aborted-turn"]);
+      expect(session.queued()).toEqual(["old-paused", "new-during-compact"]);
+      expect(notices.some((text) => text.includes("queued prompts paused"))).toBe(true);
+    } finally {
+      streamSpy.mockRestore();
+      session.dispose();
+    }
+  });
+
+  it("queues with delivery queue instead of steer while auto-compaction is active during a turn", async () => {
+    const enqueue = vi.fn();
+    const services = {
+      session: {
+        getState: () => ({ running: true, compacting: true, followUpMode: "steer" }),
+        enqueue,
+        submit: vi.fn(),
+      },
+    } as unknown as AppServices;
+    await submitComposerPrompt(services, "wait for compaction");
+    expect(enqueue).toHaveBeenCalledWith("wait for compaction", { delivery: "queue" });
   });
 });

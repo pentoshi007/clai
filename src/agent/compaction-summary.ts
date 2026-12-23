@@ -188,25 +188,92 @@ export function isCompactionCompletionTruncated(
   return typeof used === "number" && used >= Math.max(1, maxTokens - 32);
 }
 
-export function looksLikeTranscriptReplay(summary: string): boolean {
-  const hardMarkers = [
-    /^[ \t]*(?:TOOL:[ \t]*)?Tool [^\n]+ result \(\s*exit\s*=\s*-?\d+\s*,\s*ok\s*=\s*(?:true|false)\s*\):/im,
-    /<tool_calls?(?::[^>]+)?>|<arg_key>|<arg_value>|<\/tool_call/i,
-    /[\ue000\ue001]/,
-    /<\|tool_(?:calls_section|call|call_argument)_(?:begin|end)\|>/i,
-    /<[|｜]+tool[_▁](?:calls?[_▁](?:begin|end)|sep)[|｜]+>/i,
-    DSML_ANY_RE,
-    SQML_MARKER_RE,
-    /<[|｜]+(?:open|close|sep)[|｜]+>/i,
-    /^[ \t]*(?:Wrote [^\n]+ )?bytes\s*=\s*\d+\s+lines\s*=\s*\d+\b/im,
-  ];
-  if (hardMarkers.some((re) => re.test(summary))) return true;
+const RAW_REPLAY_MARKERS = [/[\ue000\ue001]/];
 
-  const softMarkers = [
-    /^\s*TOOL:\s*Tool\b/im,
-    /\[tools:\s/i,
-    /\bLet me continue\b/i,
-    /\bTask t\d+:/,
-  ];
-  return softMarkers.filter((re) => re.test(summary)).length >= 2;
+const HARD_REPLAY_MARKERS = [
+  /^[ \t]*(?:TOOL:[ \t]*)?Tool [^\n]+ result \(\s*exit\s*=\s*-?\d+\s*,\s*ok\s*=\s*(?:true|false)\s*\):/im,
+  /<tool_calls?(?::[^>]+)?>|<arg_key>|<arg_value>|<\/tool_call/i,
+  /<\|tool_(?:calls_section|call|call_argument)_(?:begin|end)\|>/i,
+  /<[|｜]+tool[_▁](?:calls?[_▁](?:begin|end)|sep)[|｜]+>/i,
+  DSML_ANY_RE,
+  SQML_MARKER_RE,
+  /<[|｜]+(?:open|close|sep)[|｜]+>/i,
+  /^[ \t]*(?:Wrote [^\n]+ )?bytes\s*=\s*\d+\s+lines\s*=\s*\d+\b/im,
+];
+
+const TRANSCRIPT_LINE_MARKERS = [
+  /^[ \t]*TOOL:[ \t]*Tool\b/im,
+  /^[ \t]*\[tools:[ \t]/im,
+];
+
+const SOFT_REPLAY_MARKERS = [
+  /^\s*TOOL:\s*Tool\b/im,
+  /\[tools:\s/i,
+  /\bLet me continue\b/i,
+  /\bTask t\d+:/,
+];
+
+function backtickRunLength(line: string, start: number): number {
+  let end = start;
+  while (line[end] === "`") end += 1;
+  return end - start;
+}
+
+function findClosingBackticks(line: string, start: number, width: number): number {
+  let index = start;
+  while (index < line.length) {
+    if (line[index] !== "`") {
+      index += 1;
+      continue;
+    }
+    const run = backtickRunLength(line, index);
+    if (run === width) return index + run;
+    index += run;
+  }
+  return -1;
+}
+
+function stripInlineCode(line: string): string {
+  if (!line.includes("`")) return line;
+  let result = "";
+  let index = 0;
+  while (index < line.length) {
+    if (line[index] !== "`") {
+      result += line[index];
+      index += 1;
+      continue;
+    }
+    const run = backtickRunLength(line, index);
+    const close = findClosingBackticks(line, index + run, run);
+    result += close < 0 ? line.slice(index, index + run) : " ";
+    index = close < 0 ? index + run : close;
+  }
+  return result;
+}
+
+function splitMarkdownCode(summary: string): { outsideFences: string[]; structured: boolean } {
+  const outsideFences: string[] = [];
+  let fence: string | undefined;
+  let headings = 0;
+  let bodyLines = 0;
+  for (const line of summary.split("\n")) {
+    const previousFence = fence;
+    fence = nextMarkdownFence(line, fence);
+    if (previousFence || fence) continue;
+    outsideFences.push(line);
+    const trimmed = line.trim();
+    if (/^##\s+\S/.test(trimmed)) headings += 1;
+    else if (trimmed && !MARKDOWN_HEADING.test(trimmed)) bodyLines += 1;
+  }
+  return { outsideFences, structured: headings >= 2 && bodyLines >= 2 };
+}
+
+export function looksLikeTranscriptReplay(summary: string): boolean {
+  if (RAW_REPLAY_MARKERS.some((re) => re.test(summary))) return true;
+  const { outsideFences, structured } = splitMarkdownCode(summary);
+  const sourceLines = structured ? outsideFences : summary.split("\n");
+  const inspected = sourceLines.map(stripInlineCode).join("\n");
+  if (HARD_REPLAY_MARKERS.some((re) => re.test(inspected))) return true;
+  const markers = structured ? TRANSCRIPT_LINE_MARKERS : SOFT_REPLAY_MARKERS;
+  return markers.filter((re) => re.test(inspected)).length >= 2;
 }

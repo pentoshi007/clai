@@ -148,6 +148,7 @@ export async function handleRea(services: AppServices, invocation: CommandInvoca
   const action = ACTIONS[args.toLowerCase()];
   if (action) { void runAction(services, args.toLowerCase(), action); return; }
   const prompt = `${REA_TOKEN} ${args}`;
-  if (services.session.getState().running) services.session.enqueue(prompt);
+  const state = services.session.getState();
+  if (state.running || state.compacting) services.session.enqueue(prompt);
   else await services.session.submit(prompt);
 }

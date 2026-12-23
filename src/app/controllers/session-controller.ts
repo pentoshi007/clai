@@ -33,7 +33,7 @@ import {
   type ContextProjection,
   type ContextUsageTarget,
 } from "./session-context-usage.js";
-import { createSessionPolicy, type SessionPolicy } from "../../agent/session-policy.js";
+import { createSessionPolicy, isAbortError, type SessionPolicy } from "../../agent/session-policy.js";
 import { SubagentManager } from "../../agent/subagents/manager.js";
 import { claimDiscardedAttemptUsage, knownAttemptUsage, type OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import { getActiveProjectRoot } from "../../agent/project-root.js";
@@ -98,6 +98,7 @@ import {
 import { otherFollowUpMode, type FollowUpMode } from "../follow-up-mode.js";
 import {
   SessionPromptQueue,
+  type CompactionOutcome,
   type QueuedPromptOptions,
   type TurnDisplayOptions,
 } from "./session-prompt-queue.js";
@@ -334,6 +335,7 @@ export class SessionController implements Disposable {
     const { persistence } = this.deps;
     return new SessionPromptQueue({
       isRunning: () => this.turn.running,
+      isCompacting: () => this.compactingFlag,
       abort: (reason) => this.abort(reason),
       notifyState: () => this.notifyState(),
       notice: (text) => this.notice("info", text),
@@ -1074,6 +1076,70 @@ export class SessionController implements Disposable {
     };
   }
 
+  private finishCompaction(generation: number, outcome: CompactionOutcome): void {
+    if (generation === this.lifecycleGeneration) {
+      this.compactingFlag = false;
+      this.compactAbort = undefined;
+    }
+    this.notifyState();
+    if (generation === this.lifecycleGeneration && !this.closing) {
+      this.prompts.settleCompaction(outcome);
+    }
+    this.responder?.scheduleWake();
+    this.subagentDelivery.scheduleWake();
+    this.goal.scheduleWake();
+  }
+
+  private async runCompaction(
+    source: ReturnType<SessionController["compactionSource"]>,
+    sessionTranscript: string | undefined,
+    keepRecent: number,
+    options: { purpose?: "default" | "plan-implement" | undefined; persist?: boolean | undefined },
+    abortController: AbortController,
+    generation: number,
+    version: number,
+    compactionId: string,
+  ): Promise<SessionCompactResult> {
+    const durableEnvelope = await this.compactionEnvelope(source.history);
+    const history = source.history.some(message => message.images?.length)
+      ? await materializeHistoryImages(source.history, imageBudgetFor(source.provider, source.model), abortController.signal)
+      : source.history;
+    const continuationPrefix = options.purpose === "plan-implement"
+      ? this.deps.agent.requestPrefix?.({
+          provider: source.provider, model: source.model, mode: "agent",
+          contextLimitTokens: source.contextLimitTokens, thinking: source.requestSettings.thinking,
+        }, this.policy)
+      : undefined;
+    return withSessionAffinity(this.sessionIdValue, () =>
+      runSessionCompaction({
+        ...source,
+        history,
+        sessionTranscript,
+        keepRecent,
+        signal: abortController.signal,
+        purpose: options.purpose,
+        continuationPrefix,
+        durableEnvelope,
+        persist: options.persist !== false,
+        compactionId,
+        sequencer: this.sequencer,
+        emit: this.deps.emit,
+        isCurrent: () => generation === this.lifecycleGeneration && version === this.contentVersion &&
+          source.contextLimitTokens === customContextLimit(source.provider, source.model),
+        commit: (result, reported) => {
+          this.history = pathBackedMessages(result.messages);
+          if (result.summarized) {
+            this.contentVersion += 1;
+            this.lastMainRequestSnapshot = undefined;
+            this.noteContextCompacted(reported.afterTokens, reported.scope, compactionId);
+          }
+          this.notifyState();
+        },
+        persistNow: () => this.persistNow(),
+      }),
+    );
+  }
+
   async compact(
     sessionTranscript?: string,
     keepRecent = 2,
@@ -1096,51 +1162,16 @@ export class SessionController implements Disposable {
     if (signal?.aborted) abortController.abort();
     else signal?.addEventListener("abort", () => abortController.abort(), { once: true });
     this.notifyState();
+    let outcome: CompactionOutcome = "failed";
     try {
-      const durableEnvelope = await this.compactionEnvelope(source.history);
-      const history = source.history.some(message => message.images?.length)
-        ? await materializeHistoryImages(source.history, imageBudgetFor(source.provider, source.model), abortController.signal)
-        : source.history;
-      return await withSessionAffinity(this.sessionIdValue, () =>
-        runSessionCompaction({
-          ...source,
-          history,
-          sessionTranscript,
-          keepRecent,
-          signal: abortController.signal,
-          purpose: options.purpose,
-          continuationPrefix: options.purpose === "plan-implement" ? this.deps.agent.requestPrefix?.({
-            provider: source.provider, model: source.model, mode: "agent",
-            contextLimitTokens: source.contextLimitTokens, thinking: source.requestSettings.thinking,
-          }, this.policy) : undefined,
-          durableEnvelope,
-          persist: options.persist !== false,
-          compactionId,
-          sequencer: this.sequencer,
-          emit: this.deps.emit,
-          isCurrent: () => generation === this.lifecycleGeneration && version === this.contentVersion &&
-            source.contextLimitTokens === customContextLimit(source.provider, source.model),
-          commit: (result, reported) => {
-            this.history = pathBackedMessages(result.messages);
-            if (result.summarized) {
-              this.contentVersion += 1;
-              this.lastMainRequestSnapshot = undefined;
-              this.noteContextCompacted(reported.afterTokens, reported.scope, compactionId);
-            }
-            this.notifyState();
-          },
-          persistNow: () => this.persistNow(),
-        }),
-      );
+      const result = await this.runCompaction(source, sessionTranscript, keepRecent, options, abortController, generation, version, compactionId);
+      outcome = "completed";
+      return result;
+    } catch (error) {
+      outcome = isAbortError(error, abortController.signal) ? "aborted" : "failed";
+      throw error;
     } finally {
-      if (generation === this.lifecycleGeneration) {
-        this.compactingFlag = false;
-        this.compactAbort = undefined;
-      }
-      this.notifyState();
-      this.responder?.scheduleWake();
-      this.subagentDelivery.scheduleWake();
-      this.goal.scheduleWake();
+      this.finishCompaction(generation, outcome);
     }
   }
 

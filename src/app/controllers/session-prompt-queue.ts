@@ -19,8 +19,11 @@ export interface QueuedPromptOptions extends TurnDisplayOptions {
 type SteerScope = Set<() => void>;
 type SteerInboxHandle = SteerInbox & { dispose(): void };
 
+export type CompactionOutcome = "completed" | "failed" | "aborted";
+
 interface SessionPromptQueueDeps {
   readonly isRunning: () => boolean;
+  readonly isCompacting?: (() => boolean) | undefined;
   readonly abort: (reason?: string) => void;
   readonly notifyState: () => void;
   readonly notice: (text: string) => void;
@@ -59,6 +62,7 @@ function pausedQueueNotice(decision: ContinuationDecision): string {
 export class SessionPromptQueue {
   private readonly items: PromptEntry[] = [];
   private readonly reserved = new Set<PromptEntry>();
+  private readonly queuedDuringCompaction = new Set<number>();
   private steering: SteerScope | undefined;
   private priorityId: number | undefined;
   private nextId = 0;
@@ -68,6 +72,18 @@ export class SessionPromptQueue {
   private generation = 0;
 
   constructor(private readonly deps: SessionPromptQueueDeps) {}
+
+  private isCompacting(): boolean {
+    return this.deps.isCompacting?.() === true;
+  }
+
+  private isBusy(): boolean {
+    return this.deps.isRunning() || this.isCompacting();
+  }
+
+  private isSettlingBlocked(): boolean {
+    return Boolean(this.activeDrain || this.inFlight || this.isBusy());
+  }
 
   rebind(): void {
     this.detach();
@@ -83,6 +99,7 @@ export class SessionPromptQueue {
     this.steering?.clear();
     this.steering = undefined;
     this.reserved.clear();
+    this.queuedDuringCompaction.clear();
     this.generation += 1;
     this.items.length = 0;
     this.inFlight = undefined;
@@ -128,6 +145,7 @@ export class SessionPromptQueue {
     const entry = this.editedEntry(prompt, options, steer) ?? this.createEntry(prompt, options, true, steer);
     if (!entry) return;
     this.items.push(entry);
+    if (this.isCompacting() && !this.deps.isRunning()) this.queuedDuringCompaction.add(entry.id);
     this.changed();
     steer?.forEach((notify) => notify());
   }
@@ -236,6 +254,12 @@ export class SessionPromptQueue {
       this.deps.abort("steer");
       return;
     }
+    if (this.isCompacting()) {
+      this.priorityId = entry.id;
+      this.changed();
+      this.deps.notice("compaction in progress — prompt queued to run as soon as it finishes");
+      return;
+    }
     void this.submitEntry(entry).catch((error) => this.deps.notice(error instanceof Error ? error.message : "could not submit queued prompt"));
   }
 
@@ -254,10 +278,36 @@ export class SessionPromptQueue {
   }
 
   settle(result: TurnResult): void {
-    if (this.activeDrain || this.inFlight || this.deps.isRunning()) return;
+    if (this.isSettlingBlocked()) return;
     if (this.priorityId !== undefined || queueContinuationDecision(result).proceed) {
       void this.drain();
     }
+  }
+
+  private pauseAfterCompaction(outcome: Exclude<CompactionOutcome, "completed">, hadPrompts: boolean): void {
+    const hadPriority = this.priorityId !== undefined;
+    if (outcome === "aborted") this.preservePendingPriority();
+    if (!hadPrompts && !hadPriority) return;
+    const reason = outcome === "aborted" ? "compaction was cancelled" : "compaction failed";
+    this.deps.notice(pausedQueueNotice({ proceed: false, reason }));
+  }
+
+  settleCompaction(outcome: CompactionOutcome): void {
+    if (this.isSettlingBlocked()) return;
+    const hadCompactionPrompts = this.items.some((entry) => this.queuedDuringCompaction.has(entry.id));
+    const allFromCompaction = this.items.every((entry) => this.queuedDuringCompaction.has(entry.id));
+    this.queuedDuringCompaction.clear();
+    if (this.items.length === 0) return;
+    if (outcome !== "completed") {
+      this.pauseAfterCompaction(outcome, hadCompactionPrompts);
+      return;
+    }
+    const gate = this.continuationGate();
+    if (allFromCompaction || this.priorityId !== undefined || gate.proceed) {
+      void this.drain(allFromCompaction);
+      return;
+    }
+    if (hadCompactionPrompts) this.deps.notice(pausedQueueNotice(gate));
   }
 
   preservePendingPriority(): void {
@@ -283,14 +333,17 @@ export class SessionPromptQueue {
     if (this.deps.isRunning()) {
       throw new Error("a turn is already running; enqueue() while busy");
     }
+    if (this.isCompacting()) {
+      throw new Error("compaction is in progress; enqueue() while busy");
+    }
     const edited = this.editedEntry(prompt, options, undefined);
     return edited ? this.submitEntry(edited) : this.deps.runTurn(prompt, options);
   }
 
-  async drain(): Promise<TurnResult[]> {
+  async drain(bypassGate = false): Promise<TurnResult[]> {
     if (this.activeDrain) return this.activeDrain;
-    if (this.deps.isRunning()) return [];
-    const drain = this.drainPending();
+    if (this.isBusy()) return [];
+    const drain = this.drainPending(bypassGate);
     this.activeDrain = drain;
     try {
       return await drain;
@@ -299,22 +352,28 @@ export class SessionPromptQueue {
     }
   }
 
-  private async drainPending(): Promise<TurnResult[]> {
+  private nextDrainEntry(bypassGate: boolean): PromptEntry | undefined {
+    const priority = this.takePriorityEntry();
+    if (priority) return priority;
+    if (this.items.length === 0) return undefined;
+    if (!bypassGate) {
+      const gate = this.continuationGate();
+      if (!gate.proceed) {
+        this.deps.notice(pausedQueueNotice(gate));
+        return undefined;
+      }
+    }
+    return this.items[0];
+  }
+
+  private async drainPending(bypassGate = false): Promise<TurnResult[]> {
     const results: TurnResult[] = [];
     const generation = this.generation;
-    while (generation === this.generation && !this.deps.isRunning()) {
-      const priority = this.takePriorityEntry();
-      let entry = priority;
-      if (!entry) {
-        if (this.items.length === 0) break;
-        const gate = this.continuationGate();
-        if (!gate.proceed) {
-          this.deps.notice(pausedQueueNotice(gate));
-          break;
-        }
-        entry = this.items[0];
-        if (!entry) break;
-      }
+    let allowBypass = bypassGate;
+    while (generation === this.generation && !this.isBusy()) {
+      const entry = this.nextDrainEntry(allowBypass);
+      allowBypass = false;
+      if (!entry) break;
 
       const result = await this.submitEntry(entry);
       results.push(result);

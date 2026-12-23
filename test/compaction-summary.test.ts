@@ -200,6 +200,58 @@ describe("looksLikeTranscriptReplay", () => {
     ].join("\n");
     expect(looksLikeTranscriptReplay(good)).toBe(false);
   });
+
+  it("allows structured summaries quoting protocol tokens, receipts, and plan task labels", () => {
+    const quotingInlineCode = [
+      "## Active goal",
+      "Fix tool markup stripping and verify compaction.",
+      "## Context gathered",
+      "- Fixed `<tool_call>`, `<arg_key>`, `<arg_value>`, `</tool_call>`, `<|tool_calls_section_begin|>`, `<|DSML|invoke name=\"fs.read\">`, `<|SQML| name=\"fs.read\">`, and `<|open|>` handling.",
+      "- Checked `` `<tool_call>` `` and `Wrote foo.ts bytes=12 lines=1` and `TOOL: Tool fs.read result (exit=0, ok=true):`.",
+      "## Work done",
+      "- Task t1: Completed audit [tools: fs.read, fs.edit].",
+      "- Assistant stopped after saying \"Let me continue\" prior to compaction.",
+      "## Current state and next steps",
+      "1. Run the compaction test suite.",
+    ].join("\n");
+    expect(looksLikeTranscriptReplay(quotingInlineCode)).toBe(false);
+
+    const quotingFence = [
+      "## Context gathered",
+      "Observed failure line before the fix:",
+      "```",
+      "TOOL: Tool fs.read result (exit=0, ok=true):",
+      "Wrote package.json bytes=610 lines=26",
+      "```",
+      "## Current state and next steps",
+      "Re-run manual compaction and verify it commits.",
+    ].join("\n");
+    expect(looksLikeTranscriptReplay(quotingFence)).toBe(false);
+  });
+
+  it("still rejects real replays wrapped in fences, headings, or unmatched backticks", () => {
+    expect(
+      looksLikeTranscriptReplay("```\nTOOL: Tool fs.read result (exit=0, ok=true):\n{}\n```"),
+    ).toBe(true);
+    expect(
+      looksLikeTranscriptReplay("## Work done\n## Notes\n```\nTOOL: Tool fs.read result (exit=0, ok=true):\n{}\n```"),
+    ).toBe(true);
+    expect(
+      looksLikeTranscriptReplay(
+        "## Active goal\nFix parser.\n## Work done\nUnmatched `tick <tool_call>fs.read<arg_key>path<arg_value>x</arg_value>\n## Current state and next steps\nContinue.",
+      ),
+    ).toBe(true);
+    expect(
+      looksLikeTranscriptReplay(
+        "## Active goal\nFix parser.\n## Work done\n- `\ue000` leaked.\n## Current state and next steps\nContinue.",
+      ),
+    ).toBe(true);
+    expect(
+      looksLikeTranscriptReplay(
+        "## Active goal\nFix parser.\n## Work done\nTOOL: Tool fs.read\n[tools: fs.read]\n## Current state and next steps\nContinue.",
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("LLM compaction integration shape", () => {

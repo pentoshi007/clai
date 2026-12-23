@@ -95,8 +95,9 @@ export function attachCommandHandlers(services: AppServices): void {
   c.setHandler("plan", (i) => handlePlan(services, i));
   c.setHandler("view-plan", () => handlePlanPager(services));
   c.setHandler("implement", () => {
-    if (services.session.getState().running) {
-      services.session.notice("warn", "a turn is already running");
+    const state = services.session.getState();
+    if (state.running || state.compacting) {
+      services.session.notice("warn", state.compacting ? "compaction is in progress" : "a turn is already running");
       return;
     }
     void implementPlan(services);

@@ -130,7 +130,8 @@ export async function implementPlan(services: AppServices): Promise<void> {
   );
 
   const prompt = buildImplementPrompt(plan);
-  if (services.session.getState().running) {
+  const state = services.session.getState();
+  if (state.running || state.compacting) {
     services.session.enqueue(prompt, { displayPrompt: null });
   } else {
     await services.session.submit(prompt, { displayPrompt: null });
