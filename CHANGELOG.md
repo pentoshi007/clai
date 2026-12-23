@@ -1,5 +1,18 @@
 # Changelog
 
+## v5.18.1 — 2026-12-23
+
+### Agent skills
+
+- Require a resource-first pass before working any surface: search `references/` for the surface's class and technology keywords and read every matching reference that applies (for example, all XSS-covering references for an XSS test), not just the obvious guide.
+- Define high-value targets as any class generally considered critical/high or high-impact for the target's domain and program (SQLi, XSS, SSTI, RCE, SSRF, auth bypass and similar are examples, not a fixed list), and require trying very hard with every applicable attack type and multiple variations through WAF/403 blocks.
+- Separate priority from effort: every class gets maximum effort; severity sets descending priority only (critical/high first, then medium, then low), with low-severity triage guidance.
+- Treat confirmed findings as checkpoints: deepen impact, chain escalations, sweep siblings, then continue to the next untested surface.
+- Record what the program expects and pays for (accepted classes, impact examples, severity/payout taxonomy, known issues, invalid classes) before testing; in-scope is not automatically payable.
+- Handle capability limits without false negatives: try automated alternatives first (headless browser, DOM/source analysis, callbacks, screenshots, console/network capture, alternate oracles), ask for an exact human step only as a last resort, and record blocked/needs-human verification instead of a negative.
+- Add research-when-stuck sources including practitioner threads, expand injection/browser/server-side/edge/WAF/operations/bug-bounty/evidence/recon references, and merge duplicate core-skill instructions without losing rules.
+- Remove size-coupled skill test constraints and regenerate the embedded skill catalog and content.
+
 ## v5.18.0 — 2026-12-23
 
 ### Google Antigravity provider
