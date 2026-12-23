@@ -336,6 +336,25 @@ describe("antigravity usage", () => {
     expect(refreshed.breakdowns).toHaveLength(2);
   });
 
+  it("uses the stored auth method on account and quota RPCs", async () => {
+    const calls: Array<{
+      url: string;
+      method: string;
+      headers: Record<string, string>;
+      body: unknown;
+    }> = [];
+    const token = "ya29.antigravity-business-usage-0001";
+    await appendProviderKey("antigravity", token, { authMethod: "business" });
+    vi.stubGlobal("fetch", usageFetch({ calls }));
+    await fetchAntigravityUsage(auth(token));
+    const rpcCalls = calls.filter((call) => call.url !== OAUTH_USERINFO_URL);
+    expect(rpcCalls).toHaveLength(3);
+    for (const call of rpcCalls) {
+      expect(call.headers["X-Aicode-Account-Track"]).toBe("business");
+      expect(call.headers["User-Agent"]).toContain("auth_method=business)");
+    }
+  });
+
   it("omits the project when the account has none", async () => {
     const calls: Array<{
       url: string;

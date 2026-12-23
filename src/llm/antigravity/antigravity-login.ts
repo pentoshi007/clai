@@ -1,4 +1,8 @@
-import { createServer } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import {
   ANTIGRAVITY_OAUTH_MANUAL_REDIRECT_URI,
@@ -15,13 +19,11 @@ import {
 export const ANTIGRAVITY_OAUTH_TIMEOUT_MS = 5 * 60 * 1000;
 export const ANTIGRAVITY_CALLBACK_PATH = "/auth/callback";
 
-const SUCCESS_HTML =
-  '<!doctype html><html><body style="font-family:sans-serif;text-align:center;padding:40px;background:#111;color:#eee">' +
-  '<h1 style="color:#30d158">✓ Signed in to Antigravity</h1><p>You can close this tab and return to clai.</p>' +
-  "<script>setTimeout(()=>window.close(),2500)</script></body></html>";
-const FAILURE_HTML =
-  '<!doctype html><html><body style="font-family:sans-serif;text-align:center;padding:40px;background:#111;color:#eee">' +
-  '<h1 style="color:#ff453a">Antigravity sign-in failed</h1><p>Return to clai for details.</p></body></html>';
+const SUCCESS_TEXT =
+  "Sign-in complete. You can close this tab and return to your terminal.";
+const FAILURE_TEXT = "Sign-in was not completed. You can close this tab.";
+const INVALID_STATE_TEXT = "Invalid or missing state parameter.";
+const MISSING_CODE_TEXT = "Missing authorization code.";
 
 export interface AntigravityManualLogin {
   readonly url: string;
@@ -35,6 +37,16 @@ export interface AntigravityBrowserLoginOptions {
   readonly onAuthorizationUrl?: ((url: string) => void) | undefined;
   readonly timeoutMs?: number | undefined;
   readonly signal?: AbortSignal | undefined;
+}
+
+interface CallbackContext {
+  readonly state: string;
+  readonly codeVerifier: string;
+  readonly redirectUri: () => string;
+  readonly signal?: AbortSignal | undefined;
+  readonly finish: (settle: () => void, force?: boolean) => void;
+  readonly resolve: (tokens: AntigravityOAuthTokens) => void;
+  readonly reject: (error: unknown) => void;
 }
 
 export function canOpenAntigravityBrowser(
@@ -94,6 +106,84 @@ export function startAntigravityManualLogin(): AntigravityManualLogin {
   };
 }
 
+function respondCallback(
+  res: ServerResponse,
+  status: number,
+  text: string,
+): void {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Connection", "close");
+  res.end(text);
+}
+
+function failCallback(
+  res: ServerResponse,
+  context: CallbackContext,
+  status: number,
+  text: string,
+  message: string,
+): void {
+  respondCallback(res, status, text);
+  context.finish(() => context.reject(new AntigravityAuthError(message)));
+}
+
+function handleAntigravityCallback(
+  req: IncomingMessage,
+  res: ServerResponse,
+  context: CallbackContext,
+): void {
+  const requestUrl = new URL(req.url ?? "/", "http://localhost");
+  if (requestUrl.pathname !== ANTIGRAVITY_CALLBACK_PATH) {
+    res.statusCode = 404;
+    res.end();
+    return;
+  }
+  const error = requestUrl.searchParams.get("error");
+  if (error) {
+    const reason = requestUrl.searchParams.get("error_description") || error;
+    failCallback(res, context, 200, FAILURE_TEXT, `Antigravity sign-in failed: ${reason}`);
+    return;
+  }
+  if (requestUrl.searchParams.get("state") !== context.state) {
+    failCallback(
+      res,
+      context,
+      400,
+      INVALID_STATE_TEXT,
+      "Antigravity sign-in callback state did not match.",
+    );
+    return;
+  }
+  const code = requestUrl.searchParams.get("code");
+  if (!code) {
+    failCallback(
+      res,
+      context,
+      400,
+      MISSING_CODE_TEXT,
+      "Antigravity sign-in callback contained no authorization code.",
+    );
+    return;
+  }
+  respondCallback(res, 200, SUCCESS_TEXT);
+  exchangeAntigravityLoginCode({
+    input: code,
+    codeVerifier: context.codeVerifier,
+    redirectUri: context.redirectUri(),
+    ...(context.signal ? { signal: context.signal } : {}),
+  })
+    .then((tokens) => context.finish(() => context.resolve(tokens)))
+    .catch((exchangeError: unknown) =>
+      context.finish(() =>
+        context.reject(
+          exchangeError instanceof Error ? exchangeError : new Error(String(exchangeError)),
+        ),
+      ),
+    );
+}
+
 export function startAntigravityBrowserLogin(
   options: AntigravityBrowserLoginOptions = {},
 ): Promise<AntigravityOAuthTokens> {
@@ -105,98 +195,46 @@ export function startAntigravityBrowserLogin(
     let redirectUri = "";
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
-    const cleanup = (): void => {
+    const cleanup = (force: boolean): void => {
       if (timer) clearTimeout(timer);
-      server.closeAllConnections?.();
+      if (force) server.closeAllConnections?.();
       server.close(() => undefined);
       options.signal?.removeEventListener("abort", onAbort);
     };
-    const finish = (settle: () => void): void => {
+    const finish = (settle: () => void, force = false): void => {
       if (settled) return;
       settled = true;
-      cleanup();
+      cleanup(force);
       settle();
     };
     const onAbort = (): void =>
-      finish(() => reject(new AntigravityAuthError("Antigravity sign-in was cancelled.")));
+      finish(() => reject(new AntigravityAuthError("Antigravity sign-in was cancelled.")), true);
     if (options.signal?.aborted) {
       onAbort();
       return;
     }
     options.signal?.addEventListener("abort", onAbort, { once: true });
-    server.on("request", (req, res) => {
-      const requestUrl = new URL(req.url ?? "/", "http://localhost");
-      if (requestUrl.pathname !== ANTIGRAVITY_CALLBACK_PATH) {
-        res.statusCode = 404;
-        res.end();
-        return;
-      }
-      const respond = (status: number, html: string): void => {
-        res.statusCode = status;
-        res.setHeader("Content-Type", "text/html; charset=utf-8");
-        res.end(html);
-      };
-      const error = requestUrl.searchParams.get("error");
-      if (error) {
-        const reason = requestUrl.searchParams.get("error_description") || error;
-        respond(400, FAILURE_HTML);
-        finish(() => reject(new AntigravityAuthError(`Antigravity sign-in failed: ${reason}`)));
-        return;
-      }
-      if (requestUrl.searchParams.get("state") !== state) {
-        respond(400, FAILURE_HTML);
-        finish(() =>
-          reject(new AntigravityAuthError("Antigravity sign-in callback state did not match.")),
-        );
-        return;
-      }
-      const code = requestUrl.searchParams.get("code");
-      if (!code) {
-        respond(400, FAILURE_HTML);
-        finish(() =>
-          reject(
-            new AntigravityAuthError(
-              "Antigravity sign-in callback contained no authorization code.",
-            ),
-          ),
-        );
-        return;
-      }
-      exchangeAntigravityLoginCode({
-        input: code,
+    server.on("request", (req, res) =>
+      handleAntigravityCallback(req, res, {
+        state,
         codeVerifier: pkce.verifier,
-        redirectUri,
-        ...(options.signal ? { signal: options.signal } : {}),
-      })
-        .then((tokens) => {
-          respond(200, SUCCESS_HTML);
-          finish(() => resolve(tokens));
-        })
-        .catch((exchangeError: unknown) => {
-          respond(500, FAILURE_HTML);
-          finish(() =>
-            reject(
-              exchangeError instanceof Error
-                ? exchangeError
-                : new Error(String(exchangeError)),
-            ),
-          );
-        });
-    });
-    server.on("error", (error) => finish(() => reject(error)));
+        redirectUri: () => redirectUri,
+        signal: options.signal,
+        finish,
+        resolve,
+        reject,
+      }),
+    );
+    server.on("error", (error) => finish(() => reject(error), true));
     server.listen(0, "localhost", () => {
       const port = (server.address() as AddressInfo).port;
       redirectUri = `http://localhost:${port}${ANTIGRAVITY_CALLBACK_PATH}`;
-      const url = buildAntigravityLoginUrl({
-        redirectUri,
-        state,
-        codeChallenge: pkce.challenge,
-      });
+      const url = buildAntigravityLoginUrl({ redirectUri, state, codeChallenge: pkce.challenge });
       timer = setTimeout(
-        () => finish(() => reject(new AntigravityAuthError("Antigravity sign-in timed out."))),
+        () => finish(() => reject(new AntigravityAuthError("Antigravity sign-in timed out.")), true),
         timeoutMs,
       );
-      if (typeof timer.unref === "function") timer.unref();
+      timer.unref?.();
       options.onAuthorizationUrl?.(url);
       void options.openBrowser?.(url).catch(() => undefined);
     });

@@ -139,9 +139,10 @@ async function openModelPicker(services: AppServices, provider: ProviderId, curr
     return;
   }
 
-  const activeModel = provider === "antigravity" ? antigravityBaseModelId(currentModel) : currentModel;
+  let activeModel = provider === "antigravity" ? antigravityBaseModelId(currentModel) : currentModel;
   if (action === "activate" && source === "live" && !models.includes(activeModel)) {
     currentModel = models[0]!;
+    activeModel = currentModel;
     applyModel(services, provider, currentModel);
   }
   services.overlay.openPicker(

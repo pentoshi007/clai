@@ -197,21 +197,23 @@ export function resetAntigravityUsageCache(): void {
   identityCache.clear();
 }
 
-function identityCacheKey(accessToken: string): string {
-  return createHash("sha256").update(accessToken).digest("hex");
+function identityCacheKey(accessToken: string, authMethod: string): string {
+  return createHash("sha256").update(`${authMethod}:${accessToken}`).digest("hex");
 }
 
 async function fetchAntigravityUsageIdentity(
   accessToken: string,
+  authMethod: string,
 ): Promise<AntigravityUsageIdentity> {
   const profile = await fetchAntigravityUserInfo(accessToken).catch(
     () => undefined,
   );
-  const account = await loadAntigravityAccount(accessToken);
+  const account = await loadAntigravityAccount(accessToken, authMethod);
   const userInfo = await antigravityRpcJson<unknown>(
     accessToken,
     "fetchUserInfo",
     account.project ? { project: account.project } : {},
+    { authMethod },
   ).catch(() => undefined);
   const email = profile?.email ?? account.accountEmail;
   const plan = account.paidTierName ?? account.tierName;
@@ -236,11 +238,12 @@ async function fetchAntigravityUsageIdentity(
 
 function loadAntigravityUsageIdentity(
   accessToken: string,
+  authMethod: string,
 ): Promise<AntigravityUsageIdentity> {
-  const key = identityCacheKey(accessToken);
+  const key = identityCacheKey(accessToken, authMethod);
   const cached = identityCache.get(key);
   if (cached) return cached;
-  const task = fetchAntigravityUsageIdentity(accessToken);
+  const task = fetchAntigravityUsageIdentity(accessToken, authMethod);
   identityCache.set(key, task);
   while (identityCache.size > MAX_IDENTITY_CACHE) {
     identityCache.delete(identityCache.keys().next().value!);
@@ -256,13 +259,17 @@ export async function fetchAntigravityUsage(
   selectAccount?: (id: string) => void,
 ): Promise<ProviderBalance> {
   return withAntigravityCredential(auth, async (credential) => {
-    const identity = await loadAntigravityUsageIdentity(credential.accessToken);
+    const identity = await loadAntigravityUsageIdentity(
+      credential.accessToken,
+      credential.authMethod,
+    );
     const accountKey = identity.accountId ?? identity.email ?? identity.account.project;
     if (accountKey) selectAccount?.(accountKey);
     const payload = await antigravityRpcJson<unknown>(
       credential.accessToken,
       "retrieveUserQuotaSummary",
       identity.account.project ? { project: identity.account.project } : {},
+      { authMethod: credential.authMethod },
     );
     return antigravityBalanceFromQuota(payload, identity);
   });

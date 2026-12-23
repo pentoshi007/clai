@@ -50,7 +50,7 @@ function authOptions(): PickerOption[] {
     {
       value: "import",
       label: "Import existing Antigravity CLI (agy) sign-in",
-      description: "reuse ~/.gemini/antigravity-cli/antigravity-oauth-token",
+      description: "reuse the agy sign-in from the OS keychain or token file",
     },
     ...(canOpenAntigravityBrowser() ? [browser, manual] : [manual, browser]),
   ];
@@ -62,6 +62,7 @@ function cliTokenToOAuthTokens(token: AntigravityCliToken): AntigravityOAuthToke
     ...(token.refreshToken ? { refreshToken: token.refreshToken } : {}),
     ...(token.expiresAt !== undefined ? { expiresAt: token.expiresAt } : {}),
     ...(token.email ? { email: token.email } : {}),
+    ...(token.authMethod ? { authMethod: token.authMethod } : {}),
   };
 }
 

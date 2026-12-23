@@ -8,6 +8,7 @@ import {
   importFreshAntigravityCliCredential,
   storeAntigravityCredential,
 } from "../llm/antigravity/antigravity-auth.js";
+import { AntigravityEligibilityError } from "../llm/antigravity/antigravity-eligibility.js";
 import {
   ANTIGRAVITY_DEFAULT_AUTH_METHOD,
   AntigravityAuthError,
@@ -36,7 +37,7 @@ function toCliToken(tokens: AntigravityOAuthTokens): AntigravityCliToken {
     ...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}),
     ...(tokens.expiresAt !== undefined ? { expiresAt: tokens.expiresAt } : {}),
     ...(tokens.email ? { email: tokens.email } : {}),
-    authMethod: ANTIGRAVITY_DEFAULT_AUTH_METHOD,
+    authMethod: tokens.authMethod ?? ANTIGRAVITY_DEFAULT_AUTH_METHOD,
   };
 }
 
@@ -67,11 +68,11 @@ async function pickAntigravityAuthMethod(
 
 async function manualAntigravityLogin(): Promise<AntigravityCliToken | undefined> {
   const pending = startAntigravityManualLogin();
-  console.log("To authenticate Antigravity:");
-  console.log(`  1. Open this link in your browser:\n       ${pending.url}`);
-  console.log("  2. After approving access, paste the code (or the full callback URL) below.");
-  console.log("");
-  const input = await askLine("Authorization code:");
+  console.log("Open this URL in a browser to sign in with Google:\n");
+  console.log(`  ${pending.url}\n`);
+  const input = await askLine(
+    "Paste the authorization code (or full callback URL) and press Enter:",
+  );
   if (!input?.trim()) {
     console.log("cancelled");
     return undefined;
@@ -87,9 +88,10 @@ async function manualAntigravityLogin(): Promise<AntigravityCliToken | undefined
 async function browserAntigravityLogin(): Promise<AntigravityCliToken> {
   const tokens = await startAntigravityBrowserLogin({
     onAuthorizationUrl: (url) => {
-      console.log("To authenticate Antigravity:");
-      console.log(`  Open this link in your browser:\n       ${url}\n`);
-      console.log("Waiting for browser authorization…");
+      console.log("Opening your browser to sign in with Google...");
+      console.log("If the browser doesn't open automatically, visit:\n");
+      console.log(`  ${url}\n`);
+      console.log("Waiting for sign-in to complete...");
     },
     openBrowser: (url) =>
       openSystemBrowser(url).catch((error) => {
@@ -138,9 +140,12 @@ export async function authAntigravity(
     throw new AntigravityAuthError("Antigravity authentication failed or was cancelled.");
   }
   try {
-    await pingProvider("antigravity", credential.accessToken);
+    await pingProvider("antigravity", credential.accessToken, credential.authMethod);
   } catch (error) {
     process.exitCode = 4;
+    if (error instanceof AntigravityEligibilityError) {
+      throw new AntigravityAuthError(error.message);
+    }
     throw new AntigravityAuthError(
       `${ANTIGRAVITY_DISPLAY_NAME} sign-in could not be verified: ${error instanceof Error ? error.message : String(error)}`,
     );

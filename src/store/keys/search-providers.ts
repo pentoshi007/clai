@@ -16,6 +16,7 @@ export interface ProviderKeySlot {
   readonly disabled?: boolean | undefined;
   readonly refreshToken?: string | undefined;
   readonly expiresAt?: number | undefined;
+  readonly authMethod?: string | undefined;
 }
 
 export interface ProviderKeysResult {
@@ -33,6 +34,7 @@ interface ProviderKeysEnvelopeV1 {
     disabled?: boolean;
     refreshToken?: string;
     expiresAt?: number;
+    authMethod?: string;
   }>;
   activeIndex: number;
 }
@@ -87,6 +89,9 @@ export function parseProviderKeysPayload(
               ? { refreshToken: k.refreshToken }
               : {}),
             ...(typeof k.expiresAt === "number" ? { expiresAt: k.expiresAt } : {}),
+            ...(typeof k.authMethod === "string" && k.authMethod.trim()
+              ? { authMethod: k.authMethod.trim() }
+              : {}),
           }))
           .filter((k) => k.value.trim().length > 0)
           .slice(0, MAX_PROVIDER_KEYS);
@@ -116,6 +121,7 @@ export function serializeProviderKeysPayload(
       ...(k.disabled === true ? { disabled: true } : {}),
       ...(k.refreshToken ? { refreshToken: k.refreshToken } : {}),
       ...(k.expiresAt !== undefined ? { expiresAt: k.expiresAt } : {}),
+      ...(k.authMethod ? { authMethod: k.authMethod } : {}),
     }))
     .filter((k) => k.value.length > 0)
     .slice(0, MAX_PROVIDER_KEYS);

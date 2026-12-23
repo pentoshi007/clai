@@ -422,17 +422,19 @@ export async function streamWithProvider(
 export async function pingProvider(
   providerId: ProviderId,
   secretOverride?: string,
+  authMethod?: string,
 ): Promise<void> {
   const provider = getProvider(providerId);
   const resolved = await providerAuth(providerId);
   const auth: ProviderAuth =
     providerId === "ollama"
       ? { baseUrl: secretOverride ?? resolved.baseUrl }
-      : providerUsesEndpoints(providerId)
-        ? {
-            apiKey: secretOverride ?? resolved.apiKey,
-            ...(resolved.baseUrl ? { baseUrl: resolved.baseUrl } : {}),
-          }
-        : { apiKey: secretOverride ?? resolved.apiKey };
+      : {
+          apiKey: secretOverride ?? resolved.apiKey,
+          ...(providerUsesEndpoints(providerId) && resolved.baseUrl
+            ? { baseUrl: resolved.baseUrl }
+            : {}),
+          ...(authMethod ? { authMethod } : {}),
+        };
   await provider.ping(auth);
 }

@@ -2,6 +2,7 @@ import { appendProviderKey, getProviderKeys, replaceProviderKey } from "../../st
 import { ProviderError } from "../http.js";
 import type { ProviderAuth } from "../provider.js";
 import { ANTIGRAVITY_DISPLAY_NAME } from "../provider-identity.js";
+import { AntigravityEligibilityError } from "./antigravity-eligibility.js";
 import {
   ANTIGRAVITY_DEFAULT_AUTH_METHOD,
   AntigravityAuthError,
@@ -17,10 +18,13 @@ const ANTIGRAVITY_REFRESH_GRACE_MS = 30 * 1000;
 export function antigravityCredentialMetadata(credential: {
   readonly refreshToken?: string | undefined;
   readonly expiresAt?: number | undefined;
-}): { refreshToken?: string; expiresAt?: number } {
+  readonly authMethod?: string | undefined;
+}): { refreshToken?: string; expiresAt?: number; authMethod?: string } {
+  const authMethod = credential.authMethod?.trim();
   return {
     ...(credential.refreshToken ? { refreshToken: credential.refreshToken } : {}),
     ...(credential.expiresAt !== undefined ? { expiresAt: credential.expiresAt } : {}),
+    ...(authMethod ? { authMethod } : {}),
   };
 }
 
@@ -28,6 +32,7 @@ export async function storeAntigravityCredential(credential: {
   readonly accessToken: string;
   readonly refreshToken?: string | undefined;
   readonly expiresAt?: number | undefined;
+  readonly authMethod?: string | undefined;
 }): Promise<"keychain" | "fallback"> {
   const metadata = antigravityCredentialMetadata(credential);
   if (credential.refreshToken) {
@@ -54,16 +59,22 @@ interface RefreshedAntigravityCredential {
   readonly accessToken: string;
   readonly refreshToken: string;
   readonly expiresAt: number;
+  readonly authMethod: string;
 }
 
 const slotMetadataCache = new Map<
   string,
-  { readonly refreshToken?: string | undefined; readonly expiresAt?: number | undefined }
+  {
+    readonly refreshToken?: string | undefined;
+    readonly expiresAt?: number | undefined;
+    readonly authMethod?: string | undefined;
+  }
 >();
 
 async function lookupAntigravitySlotMetadata(accessToken: string): Promise<{
   refreshToken?: string | undefined;
   expiresAt?: number | undefined;
+  authMethod?: string | undefined;
 }> {
   const cached = slotMetadataCache.get(accessToken);
   if (cached) return cached;
@@ -74,8 +85,13 @@ async function lookupAntigravitySlotMetadata(accessToken: string): Promise<{
   const metadata = {
     ...(slot?.refreshToken ? { refreshToken: slot.refreshToken } : {}),
     ...(slot?.expiresAt !== undefined ? { expiresAt: slot.expiresAt } : {}),
+    ...(slot?.authMethod ? { authMethod: slot.authMethod } : {}),
   };
-  if (metadata.refreshToken !== undefined || metadata.expiresAt !== undefined) {
+  const hasMetadata =
+    metadata.refreshToken !== undefined ||
+    metadata.expiresAt !== undefined ||
+    metadata.authMethod !== undefined;
+  if (hasMetadata) {
     slotMetadataCache.set(accessToken, metadata);
     while (slotMetadataCache.size > 32) {
       slotMetadataCache.delete(slotMetadataCache.keys().next().value!);
@@ -93,22 +109,21 @@ export async function resolveAntigravityCredential(
       `${ANTIGRAVITY_DISPLAY_NAME} authentication required. Run \`clai auth antigravity\` to sign in.`,
     );
   }
-  let refreshToken = auth.refreshToken;
-  let expiresAt = auth.expiresAt;
-  if (refreshToken === undefined || expiresAt === undefined) {
-    const slot = await lookupAntigravitySlotMetadata(accessToken);
-    refreshToken = refreshToken ?? slot.refreshToken;
-    expiresAt = expiresAt ?? slot.expiresAt;
-  }
+  const slot = await lookupAntigravitySlotMetadata(accessToken);
+  const refreshToken = auth.refreshToken ?? slot.refreshToken;
+  const expiresAt = auth.expiresAt ?? slot.expiresAt;
+  const authMethod =
+    auth.authMethod?.trim() || slot.authMethod || ANTIGRAVITY_DEFAULT_AUTH_METHOD;
   return {
     accessToken,
     ...(refreshToken ? { refreshToken } : {}),
     ...(expiresAt !== undefined ? { expiresAt } : {}),
-    authMethod: ANTIGRAVITY_DEFAULT_AUTH_METHOD,
+    authMethod,
   };
 }
 
 export function isAntigravityAuthFailure(error: unknown): boolean {
+  if (error instanceof AntigravityEligibilityError) return false;
   if (error instanceof ProviderError) {
     return (
       error.status === 401 ||
@@ -132,6 +147,7 @@ async function persistAntigravityCredential(
     const replaced = await replaceProviderKey("antigravity", oldToken, fresh.accessToken, {
       refreshToken: fresh.refreshToken,
       expiresAt: fresh.expiresAt,
+      ...(fresh.authMethod ? { authMethod: fresh.authMethod } : {}),
     });
     if (replaced) return;
     const multi = await getProviderKeys("antigravity");
@@ -152,6 +168,7 @@ async function refreshAndPersistAntigravityCredential(
   oldToken: string,
   refreshToken: string,
   auth: ProviderAuth,
+  authMethod: string,
 ): Promise<RefreshedAntigravityCredential> {
   const pending = refreshesInFlight.get(refreshToken);
   if (pending) {
@@ -167,6 +184,7 @@ async function refreshAndPersistAntigravityCredential(
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken ?? refreshToken,
       expiresAt: tokens.expiresAt ?? Date.now() + 3_600_000,
+      authMethod: authMethod.trim() || ANTIGRAVITY_DEFAULT_AUTH_METHOD,
     };
     await persistAntigravityCredential(oldToken, fresh);
     return fresh;
@@ -213,6 +231,7 @@ export async function withAntigravityCredential<T>(
         credential.accessToken,
         credential.refreshToken!,
         auth,
+        credential.authMethod,
       );
       credential = applyRefreshedCredential(credential, fresh);
       onStatus?.("ℹ Antigravity token refreshed");
@@ -247,6 +266,7 @@ export async function withAntigravityCredential<T>(
       credential.accessToken,
       credential.refreshToken,
       auth,
+      credential.authMethod,
     );
     credential = applyRefreshedCredential(credential, fresh);
     onStatus?.("ℹ Antigravity token refreshed — retrying request");
@@ -269,17 +289,19 @@ export async function refreshAntigravityAccount(slotId: string): Promise<Antigra
     apiKey: slot.value,
     refreshToken: slot.refreshToken,
     ...(slot.expiresAt !== undefined ? { expiresAt: slot.expiresAt } : {}),
+    ...(slot.authMethod ? { authMethod: slot.authMethod } : {}),
   };
   const fresh = await refreshAndPersistAntigravityCredential(
     slot.value,
     slot.refreshToken,
     auth,
+    slot.authMethod ?? ANTIGRAVITY_DEFAULT_AUTH_METHOD,
   );
   return {
     accessToken: fresh.accessToken,
     refreshToken: fresh.refreshToken,
     expiresAt: fresh.expiresAt,
-    authMethod: ANTIGRAVITY_DEFAULT_AUTH_METHOD,
+    authMethod: fresh.authMethod,
   };
 }
 

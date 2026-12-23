@@ -59,6 +59,7 @@ export interface ProviderAuth {
   baseUrl?: string | undefined;
   refreshToken?: string | undefined;
   expiresAt?: number | undefined;
+  authMethod?: string | undefined;
 }
 
 export function getEnvVar(provider: ProviderId): string | undefined {

@@ -379,6 +379,7 @@ describe("antigravity transport", () => {
       "User-Agent": antigravityUserAgent("consumer"),
       "Content-Type": "application/json",
       Authorization: "Bearer token-123",
+      "X-Aicode-Account-Track": "consumer",
     });
   });
 
@@ -409,6 +410,7 @@ describe("antigravity transport", () => {
       "User-Agent": antigravityUserAgent("consumer"),
       "Content-Type": "application/json",
       Authorization: "Bearer tok_abc",
+      "X-Aicode-Account-Track": "consumer",
       "Content-Encoding": "gzip",
     });
     expect(headers["x-session-affinity"]).toBeUndefined();

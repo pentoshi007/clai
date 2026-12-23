@@ -209,6 +209,15 @@ function withoutHostDescriptor(value: string): string {
   return value.split(HOST_DESCRIPTOR).join("<host>");
 }
 
+const ANTIGRAVITY_RUNTIME =
+  /(antigravity\/cli\/[^ ]+ \(aidev_client; os_type=)[^;]+(; arch=)[^;]+(;)/;
+
+function normalizeHeaderValue(value: string): string {
+  return withoutHostDescriptor(value)
+    .replace(/^codex_cli_rs\/\d+\.\d+\.\d+/, "codex_cli_rs/<installed-version>")
+    .replace(ANTIGRAVITY_RUNTIME, "$1<os>$2<arch>$3");
+}
+
 export function redactHeaders(
   headers: Record<string, string>,
 ): Record<string, string> {
@@ -219,7 +228,7 @@ export function redactHeaders(
       ? "<redacted>"
       : VOLATILE_HEADERS.has(lower)
         ? "<generated>"
-        : withoutHostDescriptor(value).replace(/^codex_cli_rs\/\d+\.\d+\.\d+/, "codex_cli_rs/<installed-version>");
+        : normalizeHeaderValue(value);
   }
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b)));
 }

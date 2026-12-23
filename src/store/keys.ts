@@ -17,6 +17,7 @@ export type { ProviderKeySlot, ProviderKeysResult } from "./keys/search-provider
 export interface ProviderKeyMetadata {
   readonly refreshToken?: string | undefined;
   readonly expiresAt?: number | undefined;
+  readonly authMethod?: string | undefined;
 }
 export { secretAccount } from "./keys/secret-store.js";
 export { getSecret, setSecret, unsetSecret };
@@ -169,6 +170,7 @@ export async function setProviderKeys(
       createdAt: prior?.createdAt ?? now,
       ...(prior?.refreshToken ? { refreshToken: prior.refreshToken } : {}),
       ...(prior?.expiresAt !== undefined ? { expiresAt: prior.expiresAt } : {}),
+      ...(prior?.authMethod ? { authMethod: prior.authMethod } : {}),
       ...(disabledSet.has(value) ? { disabled: true } : {}),
     };
   });
@@ -209,6 +211,7 @@ export async function appendProviderKey(
     createdAt: Date.now(),
     ...(metadata?.refreshToken ? { refreshToken: metadata.refreshToken } : {}),
     ...(metadata?.expiresAt !== undefined ? { expiresAt: metadata.expiresAt } : {}),
+    ...(metadata?.authMethod ? { authMethod: metadata.authMethod } : {}),
   });
   const payload = serializeProviderKeysPayload(
     base,
@@ -236,6 +239,7 @@ export async function replaceProviderKey(
           value: nextValue,
           ...(metadata?.refreshToken ? { refreshToken: metadata.refreshToken } : {}),
           ...(metadata?.expiresAt !== undefined ? { expiresAt: metadata.expiresAt } : {}),
+          ...(metadata?.authMethod ? { authMethod: metadata.authMethod } : {}),
         }
       : key,
   );

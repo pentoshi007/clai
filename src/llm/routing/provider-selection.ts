@@ -219,12 +219,13 @@ export async function providerAuth(
 export function authForSlot(
   providerId: ProviderId,
   value: string | undefined,
-  slot?: Pick<ProviderKeySlot, "refreshToken" | "expiresAt">,
+  slot?: Pick<ProviderKeySlot, "refreshToken" | "expiresAt" | "authMethod">,
 ): ProviderAuth {
   const credential = {
     apiKey: value,
     ...(slot?.refreshToken ? { refreshToken: slot.refreshToken } : {}),
     ...(slot?.expiresAt !== undefined ? { expiresAt: slot.expiresAt } : {}),
+    ...(slot?.authMethod ? { authMethod: slot.authMethod } : {}),
   };
   if (providerId === "ollama") {
     return { baseUrl: value };

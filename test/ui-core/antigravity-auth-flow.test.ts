@@ -247,7 +247,7 @@ describe("Antigravity shared UI sign-in", () => {
     app.overlay.selectPicker("import");
     await waitOverlay(app, "keys-editor");
     expect(h.import).toHaveBeenCalledOnce();
-    expect(h.store).toHaveBeenCalledWith(T);
+    expect(h.store).toHaveBeenCalledWith({ ...T, authMethod: "consumer" });
     expect(h.keys).toHaveLength(1);
     expect(h.keys[0]).toMatchObject({
       value: T.accessToken,

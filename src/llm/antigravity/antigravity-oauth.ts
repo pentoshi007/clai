@@ -3,6 +3,10 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ANTIGRAVITY_DISPLAY_NAME } from "../provider-identity.js";
+import {
+  decodeAntigravityKeyringSecret,
+  readAntigravityKeyringSecret,
+} from "./antigravity-keyring.js";
 import { antigravityFetch } from "./antigravity-transport.js";
 
 export const ANTIGRAVITY_API_BASE_URL = "https://daily-cloudcode-pa.googleapis.com";
@@ -15,6 +19,10 @@ export const ANTIGRAVITY_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
 export const ANTIGRAVITY_OAUTH_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo";
 export const ANTIGRAVITY_OAUTH_MANUAL_REDIRECT_URI = "https://antigravity.google/oauth-callback";
 export const ANTIGRAVITY_OAUTH_LOGIN_SCOPE = "https://www.googleapis.com/auth/flexible-api";
+export const ANTIGRAVITY_OAUTH_TOKEN_SCOPE =
+  "openid https://www.googleapis.com/auth/userinfo.email";
+export const ANTIGRAVITY_OAUTH_REFRESH_SCOPE =
+  "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs https://www.googleapis.com/auth/aicode";
 export const ANTIGRAVITY_LOGIN_CLIENT_ID = "884354919052-36trc1jjb3tguiac32ov6cod268c5blh.apps.googleusercontent.com";
 export const ANTIGRAVITY_LOGIN_CLIENT_SECRET = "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";
 export const ANTIGRAVITY_REFRESH_CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
@@ -52,6 +60,7 @@ export interface AntigravityOAuthTokens {
   readonly idToken?: string | undefined;
   readonly email?: string | undefined;
   readonly scope?: string | undefined;
+  readonly authMethod?: string | undefined;
 }
 
 export type AntigravityOAuthClient = "login" | "refresh";
@@ -81,8 +90,8 @@ function refreshClientOrder(
   preferred: AntigravityOAuthClient | undefined,
 ): readonly AntigravityOAuthClient[] {
   const cached = preferred ?? refreshClientByToken.get(refreshToken);
-  if (cached === "login") return ["login", "refresh"];
-  return ["refresh", "login"];
+  if (cached === "refresh") return ["refresh", "login"];
+  return ["login", "refresh"];
 }
 
 function rememberRefreshClient(refreshToken: string, client: AntigravityOAuthClient): void {
@@ -135,10 +144,12 @@ export function antigravityApiHeaders(
   accessToken: string,
   authMethod: string = ANTIGRAVITY_DEFAULT_AUTH_METHOD,
 ): Record<string, string> {
+  const method = authMethod.trim() || ANTIGRAVITY_DEFAULT_AUTH_METHOD;
   return {
-    "User-Agent": antigravityUserAgent(authMethod),
+    "User-Agent": antigravityUserAgent(method),
     "Content-Type": "application/json",
     Authorization: `Bearer ${accessToken}`,
+    "X-Aicode-Account-Track": method,
   };
 }
 
@@ -195,26 +206,20 @@ export function antigravityEmailFromIdToken(idToken: string | undefined): string
   }
 }
 
-export async function readAntigravityCliToken(
-  path: string = antigravityTokenFilePath(),
-): Promise<AntigravityCliToken> {
-  let raw: string;
-  try {
-    raw = await readFile(path, "utf8");
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      throw new AntigravityAuthError(
-        `No agy CLI sign-in found at ${path}. Run \`agy login\` first.`,
-      );
-    }
-    throw error;
-  }
+function isMissingFileError(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
+function parseAntigravityCliToken(
+  raw: string,
+  source: string,
+): AntigravityCliToken {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     throw new AntigravityAuthError(
-      `agy CLI sign-in at ${path} is not valid JSON. Run \`agy login\` again.`,
+      `agy CLI sign-in at ${source} is not valid JSON. Run \`agy login\` again.`,
     );
   }
   const root = asRecord(parsed);
@@ -222,7 +227,7 @@ export async function readAntigravityCliToken(
   const accessToken = token ? pickString(token, "access_token") : undefined;
   if (!accessToken) {
     throw new AntigravityAuthError(
-      `agy CLI sign-in at ${path} has no access token. Run \`agy login\` again.`,
+      `agy CLI sign-in at ${source} has no access token. Run \`agy login\` again.`,
     );
   }
   const refreshToken = token ? pickString(token, "refresh_token") : undefined;
@@ -240,6 +245,58 @@ export async function readAntigravityCliToken(
     ...(email ? { email } : {}),
     authMethod,
   };
+}
+
+export function antigravityUnifiedTokenFilePath(): string {
+  return join(antigravityDataDir(), "antigravity-oauth-token-unified");
+}
+
+async function readAntigravityTokenFileIfExists(
+  path: string,
+): Promise<AntigravityCliToken | undefined> {
+  let raw: string;
+  try {
+    raw = await readFile(path, "utf8");
+  } catch (error) {
+    if (isMissingFileError(error)) return undefined;
+    throw error;
+  }
+  return parseAntigravityCliToken(raw, path);
+}
+
+export async function readAntigravityCliToken(
+  path?: string,
+): Promise<AntigravityCliToken> {
+  if (path !== undefined) {
+    const token = await readAntigravityTokenFileIfExists(path);
+    if (token) return token;
+    throw new AntigravityAuthError(
+      `No agy CLI sign-in found at ${path}. Run \`agy login\` first.`,
+    );
+  }
+  const keyringSecret = await readAntigravityKeyringSecret();
+  let keyringError: unknown;
+  if (keyringSecret) {
+    try {
+      return parseAntigravityCliToken(
+        decodeAntigravityKeyringSecret(keyringSecret),
+        "the OS keychain",
+      );
+    } catch (error) {
+      keyringError = error;
+    }
+  }
+  for (const candidate of [
+    antigravityTokenFilePath(),
+    antigravityUnifiedTokenFilePath(),
+  ]) {
+    const token = await readAntigravityTokenFileIfExists(candidate);
+    if (token) return token;
+  }
+  if (keyringError) throw keyringError;
+  throw new AntigravityAuthError(
+    `No agy CLI sign-in found at ${antigravityTokenFilePath()} or in the OS keychain. Run \`agy login\` first.`,
+  );
 }
 
 export function createAntigravityPkce(): { verifier: string; challenge: string } {
@@ -385,6 +442,7 @@ export function exchangeAntigravityAuthorizationCode(options: {
       ["code_verifier", options.codeVerifier],
       ["grant_type", "authorization_code"],
       ["redirect_uri", options.redirectUri],
+      ["scope", ANTIGRAVITY_OAUTH_TOKEN_SCOPE],
     ],
     options,
   );
@@ -404,6 +462,7 @@ export async function refreshAntigravityToken(
           ["client_secret", OAUTH_CLIENTS[client].secret],
           ["grant_type", "refresh_token"],
           ["refresh_token", refreshToken],
+          ["scope", ANTIGRAVITY_OAUTH_REFRESH_SCOPE],
         ],
         options,
       );

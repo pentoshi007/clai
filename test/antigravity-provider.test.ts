@@ -76,12 +76,16 @@ describe("antigravity provider complete", () => {
     expect(parseBody(calls[0]!.init)).toEqual({ metadata: { ideType: "ANTIGRAVITY" } });
     const loadHeaders = calls[0]!.init.headers as Record<string, string>;
     expect(loadHeaders["Content-Encoding"]).toBeUndefined();
+    expect(loadHeaders["X-Aicode-Account-Track"]).toBe("consumer");
+    const modelsHeaders = calls[1]!.init.headers as Record<string, string>;
+    expect(modelsHeaders["X-Aicode-Account-Track"]).toBe("consumer");
     expect(calls[2]!.init.headers).toEqual({
       "User-Agent": expect.stringMatching(
         /^antigravity\/cli\/1\.6\.2 \(aidev_client; os_type=.+; arch=.+; cl=1050352594; auth_method=consumer\)$/,
       ),
       "Content-Type": "application/json",
       Authorization: "Bearer ya29.antigravity-test-token-000001",
+      "X-Aicode-Account-Track": "consumer",
     });
     const body = parseBody(calls[2]!.init) as Record<string, unknown>;
     expect(body.project).toBe("proj-live");
@@ -108,6 +112,37 @@ describe("antigravity provider complete", () => {
         exact: true,
       },
     });
+  });
+
+  it("sends the stored auth method on every RPC", async () => {
+    const token = "ya29.antigravity-business-token-0001";
+    await appendProviderKey("antigravity", token, { authMethod: "business" });
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        calls.push({ url, init });
+        if (url.endsWith("/v1internal:loadCodeAssist")) return jsonResponse(loadedAccount);
+        if (url.endsWith("/v1internal:fetchAvailableModels")) return jsonResponse({ models: {} });
+        return jsonResponse({
+          response: {
+            candidates: [
+              {
+                content: { role: "model", parts: [{ text: "ok" }] },
+                finishReason: "STOP",
+              },
+            ],
+          },
+        });
+      }),
+    );
+    await antigravityProvider.complete(request(), auth(token));
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      const headers = call.init.headers as Record<string, string>;
+      expect(headers["X-Aicode-Account-Track"]).toBe("business");
+      expect(headers["User-Agent"]).toMatch(/auth_method=business\)$/);
+    }
   });
 
   it("parses thoughts and tool calls from a wrapped response", async () => {

@@ -1656,17 +1656,25 @@ AUTH
     clai auth antigravity --import
   Or store an access token directly:
     clai set antigravity <access-token>       env: ANTIGRAVITY_API_KEY
-  agy stores its login in ~/.gemini/antigravity-cli/antigravity-oauth-token
-  (access token, refresh token, expiry, email). clai reuses that file for
-  --import and keeps its own copy of the credential in its multi-key store.
+  agy stores its login in the OS keyring (macOS Keychain service gemini,
+  account antigravity-unified; legacy agy accounts are also checked) or in
+  ~/.gemini/antigravity-cli/antigravity-oauth-token (or
+  antigravity-oauth-token-unified), with the access token, refresh token,
+  expiry, and email. clai reads the keyring first, then those files, for
+  --import, and keeps its own copy of the credential in its multi-key store.
   Tokens refresh automatically before expiry and after a 401/403. Refresh
-  tokens from agy use agy's refresh client; refresh tokens from
-  clai auth antigravity use the login client, and clai falls back to the
-  other client on unauthorized_client. The rotated access token is saved in
-  place. Generation needs an Antigravity project from loadCodeAssist; if the
-  account has none, set ANTIGRAVITY_PROJECT (or GOOGLE_CLOUD_PROJECT) to a
+  uses the login client (as agy does for unified tokens) and falls back to
+  the legacy refresh client on unauthorized_client. The rotated access token
+  is saved in place. Every API request sends agy's X-Aicode-Account-Track header (the
+  token auth_method, normally consumer), so loadCodeAssist returns the
+  account's project and model catalog exactly as agy does. If the account
+  has no project, set ANTIGRAVITY_PROJECT (or GOOGLE_CLOUD_PROJECT) to a
   Google Cloud project with the Cloud AI Companion API enabled, or sign in
   with an account that has Antigravity access (--import reuses agy's).
+  When loadCodeAssist marks the free tier ineligible (for example
+  VALIDATION_REQUIRED), clai fails sign-in and requests with agy's
+  reasonMessage and Verify account: link from validationUrl instead of the
+  generic no-project error.
 
 ENDPOINTS
   API    https://daily-cloudcode-pa.googleapis.com
@@ -1708,6 +1716,7 @@ MODELS
 
 GOOD TO KNOW
   - Requests are gzip-compressed at 1,024 bytes or more, like agy.
+  - Every request carries X-Aicode-Account-Track, matching agy's headers.
   - Native Gemini function declarations and function responses are used;
     thought signatures are replayed on tool-call turns.
   - Classed as free-cloud, so /freeonly keeps it in the fallback chain.

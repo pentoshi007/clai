@@ -25,6 +25,7 @@ import {
   getProviderKeys,
   getProviderSecret,
   listProviderStatuses,
+  type ProviderKeyMetadata,
   unsetProviderSecret,
 } from "../store/keys.js";
 import {
@@ -243,7 +244,7 @@ export async function setProviderKey(
   }
 
   let secret = providerUsesEndpoints(provider) ? keyArg : (urls[0] ?? keyArg);
-  let credentialMetadata: ReturnType<typeof clineCredentialMetadata> | undefined;
+  let credentialMetadata: ProviderKeyMetadata | undefined;
   if (options.fromEnv) {
     secret = process.env[options.fromEnv];
     if (!secret)
@@ -330,7 +331,7 @@ export async function setProviderKey(
 
   if (!options.skipPing && !modalEndpointMissing) {
     try {
-      await pingProvider(provider, secret);
+      await pingProvider(provider, secret, credentialMetadata?.authMethod);
     } catch (error) {
       process.exitCode = 4;
       console.warn(

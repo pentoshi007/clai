@@ -33,7 +33,14 @@ import {
   isAntigravityAuthFailure,
   withAntigravityCredential,
 } from "./antigravity-auth.js";
-import { antigravityEmailFromUpgradeUri } from "./antigravity-oauth.js";
+import {
+  AntigravityEligibilityError,
+  antigravityEligibilityMessage,
+} from "./antigravity-eligibility.js";
+import {
+  ANTIGRAVITY_DEFAULT_AUTH_METHOD,
+  antigravityEmailFromUpgradeUri,
+} from "./antigravity-oauth.js";
 import {
   antigravityBaseModelId,
   antigravityDefaultModel,
@@ -91,14 +98,15 @@ export interface AntigravityAccount {
   readonly availableCredits?: readonly AntigravityAvailableCredit[] | undefined;
   readonly isWorkspaceUser?: boolean | undefined;
   readonly gcpManaged?: boolean | undefined;
+  readonly eligibilityMessage?: string | undefined;
 }
 
 const modelCache = modelListCache<string[]>("antigravity");
 const accountCache = new Map<string, Promise<AntigravityAccount>>();
 const MAX_ACCOUNT_CACHE = 32;
 
-function accountKey(accessToken: string): string {
-  return createHash("sha256").update(accessToken).digest("hex");
+function accountKey(accessToken: string, authMethod: string): string {
+  return createHash("sha256").update(`${authMethod}:${accessToken}`).digest("hex");
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -143,6 +151,9 @@ function availableCredits(
 function accountFromPayload(payload: unknown): AntigravityAccount {
   const record = asRecord(payload) ?? {};
   const project = stringValue(record.cloudaicompanionProject);
+  const eligibilityMessage = project
+    ? undefined
+    : antigravityEligibilityMessage(payload);
   const currentTier = asRecord(record.currentTier);
   const paidTier = asRecord(record.paidTier);
   const g1Tier = asRecord(record.g1Tier);
@@ -169,6 +180,7 @@ function accountFromPayload(payload: unknown): AntigravityAccount {
     ...(credits ? { availableCredits: credits } : {}),
     ...(record.isWorkspaceUser === true ? { isWorkspaceUser: true } : {}),
     ...(record.gcpManaged === true ? { gcpManaged: true } : {}),
+    ...(eligibilityMessage ? { eligibilityMessage } : {}),
   };
 }
 
@@ -176,8 +188,12 @@ export function resetAntigravityAccountCache(): void {
   accountCache.clear();
 }
 
-function cacheAccount(accessToken: string, account: AntigravityAccount): void {
-  const key = accountKey(accessToken);
+function cacheAccount(
+  accessToken: string,
+  account: AntigravityAccount,
+  authMethod: string,
+): void {
+  const key = accountKey(accessToken, authMethod);
   accountCache.set(key, Promise.resolve(account));
   while (accountCache.size > MAX_ACCOUNT_CACHE) {
     accountCache.delete(accountCache.keys().next().value!);
@@ -186,8 +202,9 @@ function cacheAccount(accessToken: string, account: AntigravityAccount): void {
 
 export function loadAntigravityAccount(
   accessToken: string,
+  authMethod: string = ANTIGRAVITY_DEFAULT_AUTH_METHOD,
 ): Promise<AntigravityAccount> {
-  const key = accountKey(accessToken);
+  const key = accountKey(accessToken, authMethod);
   const cached = accountCache.get(key);
   if (cached) return cached;
   const task = (async () => {
@@ -195,9 +212,10 @@ export function loadAntigravityAccount(
       accessToken,
       "loadCodeAssist",
       { metadata: { ideType: "ANTIGRAVITY" } },
+      { authMethod },
     );
     const account = accountFromPayload(payload);
-    cacheAccount(accessToken, account);
+    cacheAccount(accessToken, account, authMethod);
     return account;
   })();
   accountCache.set(key, task);
@@ -215,40 +233,72 @@ function envAntigravityProject(): string | undefined {
   );
 }
 
-export async function resolveAntigravityProject(
+async function loadAntigravityAccountOrUndefined(
   accessToken: string,
-): Promise<string | undefined> {
+  authMethod: string,
+): Promise<AntigravityAccount | undefined> {
   try {
-    const account = await loadAntigravityAccount(accessToken);
-    return account.project ?? envAntigravityProject();
+    return await loadAntigravityAccount(accessToken, authMethod);
   } catch (error) {
     if (isAntigravityAuthFailure(error)) throw error;
-    return envAntigravityProject();
+    return undefined;
   }
 }
 
-async function requireAntigravityProject(accessToken: string): Promise<string> {
-  const project = await resolveAntigravityProject(accessToken);
+function antigravityEligibilityError(
+  account: AntigravityAccount | undefined,
+): AntigravityEligibilityError | undefined {
+  return account?.eligibilityMessage
+    ? new AntigravityEligibilityError(account.eligibilityMessage)
+    : undefined;
+}
+
+export async function resolveAntigravityProject(
+  accessToken: string,
+  authMethod: string = ANTIGRAVITY_DEFAULT_AUTH_METHOD,
+): Promise<string | undefined> {
+  const account = await loadAntigravityAccountOrUndefined(accessToken, authMethod);
+  return account?.project ?? envAntigravityProject();
+}
+
+async function requireAntigravityProject(
+  accessToken: string,
+  authMethod: string = ANTIGRAVITY_DEFAULT_AUTH_METHOD,
+): Promise<string> {
+  const account = await loadAntigravityAccountOrUndefined(accessToken, authMethod);
+  const project = account?.project ?? envAntigravityProject();
   if (project) return project;
+  const eligibilityError = antigravityEligibilityError(account);
+  if (eligibilityError) throw eligibilityError;
   throw new ProviderError(
     "Your Google account has no Antigravity project. Sign in with a Google account that has Antigravity access (or import the Antigravity CLI login with `clai auth antigravity --import`), or set ANTIGRAVITY_PROJECT to a Google Cloud project with the Cloud AI Companion API enabled.",
     403,
   );
 }
 
-async function fetchAntigravityModelsPayload(accessToken: string): Promise<unknown> {
-  const project = await resolveAntigravityProject(accessToken);
+async function fetchAntigravityModelsPayload(
+  accessToken: string,
+  authMethod: string = ANTIGRAVITY_DEFAULT_AUTH_METHOD,
+): Promise<unknown> {
+  const account = await loadAntigravityAccountOrUndefined(accessToken, authMethod);
+  const project = account?.project ?? envAntigravityProject();
+  const eligibilityError = project ? undefined : antigravityEligibilityError(account);
+  if (eligibilityError) throw eligibilityError;
   return antigravityRpcJson<unknown>(
     accessToken,
     "fetchAvailableModels",
     project ? { project } : {},
+    { authMethod },
   );
 }
 
-async function loadAntigravityCatalog(accessToken: string): Promise<AntigravityModelCatalog> {
+async function loadAntigravityCatalog(
+  accessToken: string,
+  authMethod: string = ANTIGRAVITY_DEFAULT_AUTH_METHOD,
+): Promise<AntigravityModelCatalog> {
   const cached = modelCache.fresh();
   if (cached) return { listed: cached, metadata: [], catalogEntries: [] };
-  const payload = await fetchAntigravityModelsPayload(accessToken);
+  const payload = await fetchAntigravityModelsPayload(accessToken, authMethod);
   const catalog = parseAntigravityModelCatalog(payload);
   ingestModelCatalogEntries("antigravity", catalog.catalogEntries);
   modelCache.store(catalog.listed);
@@ -258,8 +308,9 @@ async function loadAntigravityCatalog(accessToken: string): Promise<AntigravityM
 async function resolveAntigravityModel(
   accessToken: string,
   requested: string | undefined,
+  authMethod: string = ANTIGRAVITY_DEFAULT_AUTH_METHOD,
 ): Promise<string> {
-  const catalog = await loadAntigravityCatalog(accessToken).catch(() => undefined);
+  const catalog = await loadAntigravityCatalog(accessToken, authMethod).catch(() => undefined);
   const model = requested?.trim() || antigravityDefaultModel();
   if (!catalog) return model;
   if (
@@ -315,7 +366,10 @@ export const antigravityProvider: LlmProvider = {
   validateKey: (key: string) => key.trim().length >= 20,
   async listModels(auth: ProviderAuth): Promise<string[]> {
     return withAntigravityCredential(auth, async (credential) => {
-      const catalog = await loadAntigravityCatalog(credential.accessToken);
+      const catalog = await loadAntigravityCatalog(
+        credential.accessToken,
+        credential.authMethod,
+      );
       return catalog.listed;
     });
   },
@@ -325,11 +379,15 @@ export const antigravityProvider: LlmProvider = {
         credential.accessToken,
         "loadCodeAssist",
         { metadata: { ideType: "ANTIGRAVITY" } },
+        { authMethod: credential.authMethod },
       );
       if (!asRecord(payload)) {
         throw new ProviderError("Antigravity did not return account details.", 502);
       }
-      cacheAccount(credential.accessToken, accountFromPayload(payload));
+      const account = accountFromPayload(payload);
+      cacheAccount(credential.accessToken, account, credential.authMethod);
+      const eligibilityError = antigravityEligibilityError(account);
+      if (eligibilityError) throw eligibilityError;
     });
   },
   async complete(
@@ -340,8 +398,15 @@ export const antigravityProvider: LlmProvider = {
     return withAntigravityCredential(
       auth,
       async (credential) => {
-        const model = await resolveAntigravityModel(credential.accessToken, request.model);
-        const project = await requireAntigravityProject(credential.accessToken);
+        const model = await resolveAntigravityModel(
+          credential.accessToken,
+          request.model,
+          credential.authMethod,
+        );
+        const project = await requireAntigravityProject(
+          credential.accessToken,
+          credential.authMethod,
+        );
         const body = antigravityRequestBody(request, {
           stream: false,
           project,
@@ -377,8 +442,15 @@ export const antigravityProvider: LlmProvider = {
       return await withAntigravityCredential(
         auth,
         async (credential) => {
-          const model = await resolveAntigravityModel(credential.accessToken, request.model);
-          const project = await requireAntigravityProject(credential.accessToken);
+          const model = await resolveAntigravityModel(
+            credential.accessToken,
+            request.model,
+            credential.authMethod,
+          );
+          const project = await requireAntigravityProject(
+            credential.accessToken,
+            credential.authMethod,
+          );
           const body = antigravityRequestBody(request, {
             stream: true,
             project,

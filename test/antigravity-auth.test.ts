@@ -10,10 +10,12 @@ import {
   ANTIGRAVITY_REFRESH_CLIENT_ID,
   ANTIGRAVITY_REFRESH_CLIENT_SECRET,
   ANTIGRAVITY_OAUTH_MANUAL_REDIRECT_URI,
+  ANTIGRAVITY_OAUTH_REFRESH_SCOPE,
   antigravityCodeFromInput,
   antigravityEmailFromIdToken,
   antigravityEmailFromUpgradeUri,
   antigravityTokenFilePath,
+  antigravityUnifiedTokenFilePath,
   exchangeAntigravityAuthorizationCode,
   fetchAntigravityUserInfo,
   parseAntigravityExpiry,
@@ -36,7 +38,19 @@ import { authAntigravity } from "../src/commands/antigravity.js";
 import { appendProviderKey, getProviderKeys, unsetProviderSecret } from "../src/store/keys.js";
 import { ProviderError } from "../src/llm/http.js";
 
+const keyring = vi.hoisted(() => ({
+  readSecret: vi.fn(async (): Promise<string | undefined> => undefined),
+}));
+
+vi.mock("../src/llm/antigravity/antigravity-keyring.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/llm/antigravity/antigravity-keyring.js")>()),
+  readAntigravityKeyringSecret: keyring.readSecret,
+}));
+
 const REAL_FETCH = globalThis.fetch;
+const REFRESH_SCOPE_PARAM = new URLSearchParams({
+  scope: ANTIGRAVITY_OAUTH_REFRESH_SCOPE,
+}).toString();
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -70,7 +84,10 @@ function writeHomeAgyToken(token: Record<string, unknown>, root: Record<string, 
 afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  keyring.readSecret.mockReset();
+  keyring.readSecret.mockResolvedValue(undefined);
   rmSync(antigravityTokenFilePath(), { force: true });
+  rmSync(antigravityUnifiedTokenFilePath(), { force: true });
   await unsetProviderSecret("antigravity");
 });
 
@@ -181,8 +198,73 @@ describe("antigravity agy token file", () => {
   });
 });
 
+describe("antigravity agy keyring", () => {
+  it("imports the unified token from the OS keyring before the token file", async () => {
+    writeHomeAgyToken({
+      access_token: "ya29.file-token",
+      refresh_token: "refresh-file",
+      expiry: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    });
+    const stored = {
+      token: {
+        access_token: "ya29.keyring-token",
+        refresh_token: "refresh-keyring",
+        expiry: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+      },
+      auth_method: "consumer",
+      unified: true,
+      id_token_email: "keyring@example.com",
+    };
+    keyring.readSecret.mockResolvedValueOnce(
+      `go-keyring-base64:${Buffer.from(JSON.stringify(stored)).toString("base64")}`,
+    );
+    const token = await importFreshAntigravityCliCredential();
+    expect(token).toMatchObject({
+      accessToken: "ya29.keyring-token",
+      refreshToken: "refresh-keyring",
+      email: "keyring@example.com",
+    });
+  });
+
+  it("falls back to the agy token file when the keyring is unavailable", async () => {
+    writeHomeAgyToken({
+      access_token: "ya29.file-token",
+      refresh_token: "refresh-file",
+      expiry: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    });
+    const token = await importFreshAntigravityCliCredential();
+    expect(token).toMatchObject({
+      accessToken: "ya29.file-token",
+      refreshToken: "refresh-file",
+    });
+  });
+
+  it("reads the unified agy token file when the primary file is absent", async () => {
+    const path = antigravityUnifiedTokenFilePath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(
+      path,
+      JSON.stringify({
+        token: {
+          access_token: "ya29.unified-file",
+          refresh_token: "refresh-unified",
+          expiry: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        },
+        auth_method: "consumer",
+        unified: true,
+      }),
+      "utf8",
+    );
+    const token = await importFreshAntigravityCliCredential();
+    expect(token).toMatchObject({
+      accessToken: "ya29.unified-file",
+      refreshToken: "refresh-unified",
+    });
+  });
+});
+
 describe("antigravity OAuth wire", () => {
-  it("refreshes with the agy refresh client and sorted form body", async () => {
+  it("refreshes with the agy login client and sorted form body", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({
         access_token: "ya29.refreshed",
@@ -211,7 +293,7 @@ describe("antigravity OAuth wire", () => {
       "User-Agent": "Go-http-client/1.1",
     });
     expect(init.body).toBe(
-      `client_id=${ANTIGRAVITY_REFRESH_CLIENT_ID}&client_secret=${ANTIGRAVITY_REFRESH_CLIENT_SECRET}&grant_type=refresh_token&refresh_token=refresh-token-1`,
+      `client_id=${ANTIGRAVITY_LOGIN_CLIENT_ID}&client_secret=${ANTIGRAVITY_LOGIN_CLIENT_SECRET}&grant_type=refresh_token&refresh_token=refresh-token-1&${REFRESH_SCOPE_PARAM}`,
     );
   });
 
@@ -226,11 +308,11 @@ describe("antigravity OAuth wire", () => {
     expect(tokens.accessToken).toBe("ya29.exchanged");
     const init = fetchMock.mock.calls[0]![1] as RequestInit;
     expect(init.body).toBe(
-      `client_id=${ANTIGRAVITY_LOGIN_CLIENT_ID}&client_secret=${ANTIGRAVITY_LOGIN_CLIENT_SECRET}&code=code-1&code_verifier=verifier-1&grant_type=authorization_code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback`,
+      `client_id=${ANTIGRAVITY_LOGIN_CLIENT_ID}&client_secret=${ANTIGRAVITY_LOGIN_CLIENT_SECRET}&code=code-1&code_verifier=verifier-1&grant_type=authorization_code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&scope=openid+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email`,
     );
   });
 
-  it("falls back to the login client when the refresh client rejects the token", async () => {
+  it("falls back to the legacy refresh client when the login client rejects the token", async () => {
     resetAntigravityRefreshClientCache();
     let calls = 0;
     const fetchMock = vi.fn(async () => {
@@ -238,26 +320,26 @@ describe("antigravity OAuth wire", () => {
       if (calls === 1) {
         return jsonResponse({ error: "unauthorized_client", error_description: "Unauthorized" }, 401);
       }
-      return jsonResponse({ access_token: "ya29.login-refreshed", expires_in: 3599 });
+      return jsonResponse({ access_token: "ya29.legacy-refreshed", expires_in: 3599 });
     });
-    const tokens = await refreshAntigravityToken("login-refresh-token", {
+    const tokens = await refreshAntigravityToken("legacy-refresh-token", {
       fetcher: fetchMock as unknown as typeof fetch,
     });
-    expect(tokens.accessToken).toBe("ya29.login-refreshed");
+    expect(tokens.accessToken).toBe("ya29.legacy-refreshed");
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect((fetchMock.mock.calls[0]![1] as RequestInit).body).toBe(
-      `client_id=${ANTIGRAVITY_REFRESH_CLIENT_ID}&client_secret=${ANTIGRAVITY_REFRESH_CLIENT_SECRET}&grant_type=refresh_token&refresh_token=login-refresh-token`,
+      `client_id=${ANTIGRAVITY_LOGIN_CLIENT_ID}&client_secret=${ANTIGRAVITY_LOGIN_CLIENT_SECRET}&grant_type=refresh_token&refresh_token=legacy-refresh-token&${REFRESH_SCOPE_PARAM}`,
     );
     expect((fetchMock.mock.calls[1]![1] as RequestInit).body).toBe(
-      `client_id=${ANTIGRAVITY_LOGIN_CLIENT_ID}&client_secret=${ANTIGRAVITY_LOGIN_CLIENT_SECRET}&grant_type=refresh_token&refresh_token=login-refresh-token`,
+      `client_id=${ANTIGRAVITY_REFRESH_CLIENT_ID}&client_secret=${ANTIGRAVITY_REFRESH_CLIENT_SECRET}&grant_type=refresh_token&refresh_token=legacy-refresh-token&${REFRESH_SCOPE_PARAM}`,
     );
     fetchMock.mockClear();
-    await refreshAntigravityToken("login-refresh-token", {
+    await refreshAntigravityToken("legacy-refresh-token", {
       fetcher: fetchMock as unknown as typeof fetch,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect((fetchMock.mock.calls[0]![1] as RequestInit).body).toContain(
-      `client_id=${ANTIGRAVITY_LOGIN_CLIENT_ID}`,
+      `client_id=${ANTIGRAVITY_REFRESH_CLIENT_ID}`,
     );
     resetAntigravityRefreshClientCache();
   });
@@ -351,6 +433,10 @@ describe("antigravity interactive login", () => {
         const callback = `${redirectUri}?code=browser-code&state=${encodeURIComponent(state)}`;
         const response = await REAL_FETCH(callback);
         expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+        expect(await response.text()).toBe(
+          "Sign-in complete. You can close this tab and return to your terminal.",
+        );
       },
     });
 
@@ -367,6 +453,49 @@ describe("antigravity interactive login", () => {
     expect(body.get("code_verifier")).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(body.get("redirect_uri")).toMatch(/^http:\/\/localhost:\d+\/auth\/callback$/);
     expect(body.get("client_id")).toBe(ANTIGRAVITY_LOGIN_CLIENT_ID);
+  });
+
+  it("answers browser callbacks with agy's plain-text pages", async () => {
+    const cases = [
+      {
+        query: () => "code=x&state=wrong",
+        status: 400,
+        body: "Invalid or missing state parameter.",
+        error: /state did not match/,
+      },
+      {
+        query: (state: string) => `state=${encodeURIComponent(state)}`,
+        status: 400,
+        body: "Missing authorization code.",
+        error: /no authorization code/,
+      },
+      {
+        query: (state: string) =>
+          `error=access_denied&state=${encodeURIComponent(state)}`,
+        status: 200,
+        body: "Sign-in was not completed. You can close this tab.",
+        error: /access_denied/,
+      },
+    ];
+    for (const testCase of cases) {
+      const login = startAntigravityBrowserLogin({
+        timeoutMs: 5000,
+        openBrowser: async (url) => {
+          const parsed = new URL(url);
+          const redirectUri = parsed.searchParams.get("redirect_uri")!;
+          const state = parsed.searchParams.get("state")!;
+          const response = await REAL_FETCH(
+            `${redirectUri}?${testCase.query(state)}`,
+          );
+          expect(response.status).toBe(testCase.status);
+          expect(response.headers.get("content-type")).toBe(
+            "text/plain; charset=utf-8",
+          );
+          expect(await response.text()).toBe(testCase.body);
+        },
+      });
+      await expect(login).rejects.toThrow(testCase.error);
+    }
   });
 
   it("builds a manual login URL for the antigravity.google callback", () => {
@@ -509,7 +638,60 @@ describe("antigravity credential refresh", () => {
       refreshToken: "r",
       expiresAt: 123,
     });
+    expect(
+      antigravityCredentialMetadata({
+        refreshToken: "r",
+        expiresAt: 123,
+        authMethod: " business ",
+      }),
+    ).toEqual({
+      refreshToken: "r",
+      expiresAt: 123,
+      authMethod: "business",
+    });
     expect(antigravityCredentialMetadata({})).toEqual({});
+  });
+
+  it("preserves a non-default auth method from the stored slot through refresh", async () => {
+    const oldToken = "ya29.business-token-000000001";
+    const freshToken = "ya29.business-fresh-00000001";
+    await appendProviderKey("antigravity", oldToken, {
+      refreshToken: "refresh-business",
+      expiresAt: Date.now() + 60_000,
+      authMethod: "business",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({ access_token: freshToken, expires_in: 3599, token_type: "Bearer" }),
+      ),
+    );
+    let seenMethod: string | undefined;
+    await withAntigravityCredential({ apiKey: oldToken }, async (credential) => {
+      seenMethod = credential.authMethod;
+      return credential.accessToken;
+    });
+    expect(seenMethod).toBe("business");
+    const stored = await getProviderKeys("antigravity");
+    expect(stored.keys[0]).toMatchObject({
+      value: freshToken,
+      refreshToken: "refresh-business",
+      authMethod: "business",
+    });
+  });
+
+  it("prefers an explicit auth method over slot metadata", async () => {
+    const token = "ya29.explicit-method-000000001";
+    await appendProviderKey("antigravity", token, { authMethod: "business" });
+    let seenMethod: string | undefined;
+    await withAntigravityCredential(
+      { apiKey: token, authMethod: "consumer" },
+      async (credential) => {
+        seenMethod = credential.authMethod;
+        return credential.accessToken;
+      },
+    );
+    expect(seenMethod).toBe("consumer");
   });
 });
 
