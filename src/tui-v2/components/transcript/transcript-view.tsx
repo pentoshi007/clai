@@ -45,6 +45,7 @@ import {
 import { compileSearchQuery, stepMatchIndex } from "../../../ui-core/state/text-search.js";
 import { shouldHideQuietMetaToolInChat } from "../../../app/adapters/quiet-meta-tools.js";
 import { TranscriptRow } from "./transcript-row.js";
+import { responseSearchExcerpt } from "./response-preview.js";
 import { SearchBar } from "./search-bar.js";
 import {
   occurrenceCell,
@@ -1170,6 +1171,8 @@ function TranscriptViewImpl(props: TranscriptViewProps): ReactNode {
             onOpenUserPrompt={openUserPrompt}
             contentWidth={paneWidth}
             searchActiveMatch={item.id === activeMatchItemId}
+            searchExcerpt={item.id === activeMatchItemId && item.kind === "assistant"
+              ? responseSearchExcerpt(item.text, matches, matchIndex) : undefined}
             thinkingFocused={state.focusedThinkingId === item.id}
           />
         ))}

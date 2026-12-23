@@ -33,6 +33,7 @@ export function TranscriptRowImpl(props: {
   expandFileDiffsGlobal: boolean;
   contentWidth?: number | undefined;
   searchActiveMatch?: boolean | undefined;
+  searchExcerpt?: string | undefined;
   thinkingFocused?: boolean | undefined;
 }): ReactNode {
   countRender("TranscriptRow");
@@ -73,6 +74,7 @@ export function TranscriptRowImpl(props: {
           theme={theme}
           colorMode={services.capabilities.colorMode}
           contentWidth={contentWidth}
+          searchExcerpt={props.searchExcerpt}
         />
       );
       break;
