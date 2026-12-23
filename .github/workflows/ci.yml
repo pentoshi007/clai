@@ -123,7 +123,9 @@ jobs:
   process-platforms:
     # ubuntu is intentionally omitted: the `node` job already runs the full
     # suite (incl. privilege-boundary + jobs-durable) on ubuntu. This matrix
-    # exists only for cross-OS coverage that ubuntu cannot provide.
+    # exists only for cross-OS coverage that ubuntu cannot provide. The macOS
+    # leg also carries the classic POSIX suite so CI needs only one macOS
+    # runner allocation.
     name: Process and privilege (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -137,6 +139,7 @@ jobs:
       - name: Set CI directories
         shell: bash
         run: |
+          echo "CLAI_CONFIG_DIR=${RUNNER_TEMP}/clai/config" >> "$GITHUB_ENV"
           echo "CLAI_DATA_DIR=${RUNNER_TEMP}/clai/data" >> "$GITHUB_ENV"
           echo "CLAI_ARTIFACT_DIR=${RUNNER_TEMP}/clai/artifacts" >> "$GITHUB_ENV"
           echo "CLAI_LOG_DIR=${RUNNER_TEMP}/clai/logs" >> "$GITHUB_ENV"
@@ -199,6 +202,12 @@ jobs:
           npm run build
           node dist/index.js --version
           node scripts/mcp-builtins-smoke.mjs
+      - name: Classic POSIX UI contracts
+        if: runner.os == 'macOS'
+        run: npx vitest run test/classic test/ui-core test/noninteractive --reporter=dot
+      - name: Classic pty smoke
+        if: runner.os == 'macOS'
+        run: npm run test:classic:pty -- --timeout 20
       - name: Standalone executable smoke
         shell: bash
         run: |
@@ -209,31 +218,3 @@ jobs:
           bun run scripts/build.ts --target "$target"
           "$asset" --version
           "$asset" --help > /dev/null
-
-
-  classic-posix:
-    # ubuntu is intentionally omitted: the `node` job already runs the full
-    # suite (test/classic, test/ui-core and test/noninteractive included) and
-    # the classic pty smoke on ubuntu. This job exists only for macOS POSIX
-    # coverage that ubuntu cannot provide.
-    name: Classic POSIX (macos-latest)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Set CI directories
-        shell: bash
-        run: |
-          echo "CLAI_CONFIG_DIR=${RUNNER_TEMP}/clai/config" >> "$GITHUB_ENV"
-          echo "CLAI_DATA_DIR=${RUNNER_TEMP}/clai/data" >> "$GITHUB_ENV"
-          echo "CLAI_ARTIFACT_DIR=${RUNNER_TEMP}/clai/artifacts" >> "$GITHUB_ENV"
-          echo "CLAI_LOG_DIR=${RUNNER_TEMP}/clai/logs" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: npx vitest run test/classic test/ui-core test/noninteractive --reporter=dot
-      - run: npm run test:classic:pty -- --timeout 20
