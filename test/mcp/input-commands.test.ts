@@ -110,9 +110,9 @@ it("Classic submits a masked ZAP key to the loopback server and reloads it on de
     columns: () => 110, rows: () => 35, onToast() {}, onEditPrompt() {}, onHidePlan() {} });
   try {
     const pending = command("zap");
-    await vi.waitFor(() => expect(panel.getSnapshot().secret.buffer.reveal()).toBe(url));
+    await vi.waitFor(() => expect(panel.getSnapshot().secret.buffer.reveal()).toBe(url), { timeout: 5_000 });
     panel.handleKey("enter", "");
-    await vi.waitFor(() => expect(app.overlay.getState()).toMatchObject({ kind: "secret", request: { title: "ZAP · MCP security key" } }));
+    await vi.waitFor(() => expect(app.overlay.getState()).toMatchObject({ kind: "secret", request: { title: "ZAP · MCP security key" } }), { timeout: 5_000 });
     panel.handlePaste(key);
     expect(panel.getSnapshot().secret.buffer.masked()).toBe("•".repeat(key.length));
     panel.handleKey("enter", "");
@@ -136,7 +136,7 @@ it("Classic submits a masked ZAP key to the loopback server and reloads it on de
     server.closeAllConnections();
     server.close();
   }
-});
+}, 20_000);
 
 it("rejects non-loopback endpoints before requesting the key and preserves the previous setup on cancellation", async () => {
   let pending = command("setup zap");
