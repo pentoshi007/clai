@@ -154,7 +154,7 @@ export const slashCommands: SlashCommand[] = [
     command: "/mcp",
     usage:
       "[server|setup [server]|clear <server>|add [guided|json|catalog-name]|login <server>|all|off|list|status|tools [server]|locations|refresh|reconnect <server>|stop <server>|start <server>]",
-    description: "manage MCP servers and private inputs (project: .clai/mcp.json, tools off by default)",
+    description: "manage MCP servers (.clai/mcp.json, off by default)",
   },
   {
     command: "/compact",
