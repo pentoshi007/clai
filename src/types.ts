@@ -211,12 +211,14 @@ export interface ChatMessage {
   responsesReplay?: ResponsesReplay | undefined;
   internal?: boolean | undefined;
   subagentReceipt?: SubagentResultReceipt | undefined;
+  mcpTools?: readonly string[] | undefined;
   toolResultEvidence?: { readonly key: string; readonly reference?: true | undefined } | undefined;
   contextRevisions?: Readonly<Record<string, string | null>> | undefined;
   compaction?: {
     readonly recentUserPrompts: readonly CompactedUserPrompt[];
     readonly userInstructions?: readonly CompactedUserInstruction[] | undefined;
     readonly skills?: readonly CompactedSkill[] | undefined;
+    readonly mcpTools?: readonly string[] | undefined;
   } | undefined;
 }
 
@@ -370,6 +372,7 @@ export interface CompletionRequest {
   provider?: ProviderId | undefined;
   model?: string | undefined;
   purpose?: CompletionRequestPurpose | undefined;
+  replayPrefixLength?: number | undefined;
   attemptUsage?: GenerationAttemptUsageSink | undefined;
   attemptReason?: GenerationAttemptReason | undefined;
   allowModelFallback?: boolean | undefined;
@@ -475,6 +478,7 @@ export interface BackgroundJobReceipt {
 }
 
 export interface ToolResult {
+  mcpTools?: readonly string[] | undefined;
   ok: boolean;
   output: string;
   warning?: string | undefined;

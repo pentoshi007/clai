@@ -37,6 +37,7 @@
     "CHANGELOG.md",
     "PROVIDERS.md",
     "MCP.md",
+    "docs/mcp-utilization.md",
     "REA.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
@@ -60,6 +61,7 @@
     "postinstall": "node bin/postinstall.mjs",
     "install:opentui-platforms": "node scripts/install-opentui-platforms.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "bench:mcp": "tsx scripts/mcp-benchmark.ts",
     "pretest": "node scripts/sync-version.mjs",
     "test": "vitest run",
     "pretest:deterministic": "node scripts/sync-version.mjs",
@@ -81,6 +83,7 @@
   "dependencies": {
     "@opentui/core": "0.4.5",
     "@opentui/react": "0.4.5",
+    "acorn": "^8.19.2",
     "chalk": "5.6.2",
     "cheerio": "1.2.0",
     "commander": "14.0.3",

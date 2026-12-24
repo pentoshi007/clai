@@ -11,8 +11,14 @@ const sourceRoot = join(root, "resources", "skills");
 const outputRoot = join(root, "src", "skills");
 const check = process.argv.includes("--check");
 
+async function skillEntries(dir: string) {
+  return (await readdir(dir, { withFileTypes: true }))
+    .filter(entry => entry.name !== ".DS_Store" || !entry.isFile())
+    .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+}
+
 async function collectFiles(dir: string, prefix = ""): Promise<Record<string, string>> {
-  const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const entries = await skillEntries(dir);
   const files: Record<string, string> = {};
   for (const entry of entries) {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(entry.name)) {
@@ -65,7 +71,7 @@ async function emit(name: string, content: string): Promise<void> {
   if (current !== content) throw new Error(`${name} is missing or stale; run npm run embed-skills`);
 }
 
-const entries = (await readdir(sourceRoot, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+const entries = await skillEntries(sourceRoot);
 const catalog: BundledSkillDefinition[] = [];
 const payloads: string[] = [];
 for (const entry of entries) {

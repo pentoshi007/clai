@@ -95,6 +95,7 @@ export function buildSummaryRequest(execution: CompactionSummaryExecution): Comp
     provider: settings?.provider ?? execution.provider,
     model: settings?.model ?? execution.model,
     purpose: "compaction",
+    ...(baseRequest ? { replayPrefixLength: baseRequest.messages.length } : {}),
     messages: summaryMessages(execution, prompt, false),
     ...summaryControls(execution),
     ...(signal ? { signal } : {}),

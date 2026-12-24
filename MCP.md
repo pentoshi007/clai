@@ -268,17 +268,70 @@ Within the same source category, the nearest project directory wins. Duplicate n
 
 ## Context use and caching
 
-Native provider requests use a fixed MCP control interface. Selecting a server or updating its catalog keeps that interface stable; the current selection and catalog are supplied through conversation context. Each turn retains the tool contracts it started with. Enabling a server during a turn also retains its newly discovered tools for that turn, so background draft updates cannot make a valid parallel batch lose its targets. Server notifications update the catalog for subsequent turns; existing retained contracts are preserved.
+clai retrieves every page of the server's tool list locally. That does not mean every schema is sent to the model. Small catalogs include compact descriptions and schemas. Larger ones list names by server, with simple signatures when they fit. A common prefix can be factored out. If even the names exceed the budget, the index is explicitly marked partial and includes examples and keywords where space permits. `mcp.tools` can still search the entire connected catalog.
 
-MCP discovery, selection changes, reconnects, and authentication results are appended after the existing conversation. They do not replace the leading system instructions, native tool definitions, or previously submitted messages. This preserves the reusable request prefix within the same provider, model, and session. Actual cache hits depend on the provider's support and cache lifetime; compaction or a model change can establish a different prefix.
+The portable interface keeps the control definitions stable. Changes to selection, catalog and hints are appended after earlier messages. The current turn retains the contracts it started with and adopts newly enabled tools. A draft change cannot invalidate a parallel batch already using that selection. A changed schema or safety contract requires a new turn.
 
-Small catalogs include compact descriptions and schemas. When the catalog exceeds its inline budget, clai defers schemas to `mcp.tools`, which searches names and descriptions and returns bounded pages. Discovery returns the original schemas and full descriptions, including field instructions, examples, and tool prerequisites. Exact tool names are prioritized over incidental description matches. The agent can narrow a query to one server, follow a cursor, and call any selected tool through `mcp.call`. A cursor is invalidated when its catalog or query changes, so paging cannot silently skip tools.
+### Pinning and prerequisites
 
-Discovery labels each tool as active, inactive with its exact enable action, or changed during the current turn. In ask mode, mutating tools are marked unavailable; selecting servers and signing in require agent mode or the user's `/mcp` commands. The agent is instructed to inspect full details before using unfamiliar tools, reuse unchanged schemas and identifiers returned by earlier calls, follow documented dependencies, and send required fields as correctly typed JSON values. A changed schema or safety contract requires a new turn; discovering a tool does not silently select its server.
+Add discovery options alongside a server's transport configuration in `.clai/mcp.json`. Use **server-local** names:
 
-Schema constraints, references, alternatives, and definitions are retained. Long descriptions are shortened for model context. When **Save command outputs** is enabled in `/settings`, large tool results and oversized catalog pages also use output artifacts, allowing the agent to read further detail while keeping saved output available to the transcript and UI. Automatic saving is off by default; without it, bounded tool context and in-session transcript output remain available without creating an output file. Structured results, images, and resource links are preserved through the MCP result path.
+```json
+{
+  "servers": {
+    "docs": {
+      "command": "docs-server",
+      "alwaysLoad": ["read_record"],
+      "prerequisites": { "read_record": ["resolve_record"] }
+    }
+  }
+}
+```
 
-MCP servers must be trusted before their tools are used. Their descriptions and results are treated as external data, and mutation confirmations apply to the actual target tool. An in-flight call is rejected if its schema or safety annotations change underneath the retained catalog.
+- `alwaysLoad` accepts `true` for the server or an array of tools. Pinned schemas get priority in the selected server's catalog without adding changing functions to the stable request header. This does not start a server, select it, expand its `tools` allowlist or waive confirmation. Pin a small set. Complete name coverage takes priority if the directory barely fits; large sets can be partial.
+- A prerequisite is included for discovery, **not executed automatically**. clai also recognizes explicit descriptions such as `Use resolve_record first` when that tool exists on the same server. A configured list overrides inference, including `[]` to disable it. Expansion is deduplicated, cycle-safe, limited to four dependency levels and subject to page and context budgets.
+
+### Looking up tools
+
+Exact names take priority. Other searches use a cached, field-normalized BM25 index over tool names, titles, server names, argument names and descriptions. Strong prompt matches, prerequisites and prior successful uses are considered for inline hints. Frequency and recency affect the order. The remaining context and serialized schema size limit the number of hints. Oversized definitions point back to `mcp.tools`.
+
+A known active tool can be called immediately using `mcp.call`. For missing details, `mcp.tools` searches before paging and returns full descriptions, examples and constraints:
+
+- `{"query":"refund status"}` ranks the connected catalog. An optional `server` scopes the lookup.
+- `{"names":["mcp.docs.resolve_record","mcp.docs.read_record"]}` requests multiple exact schemas. Use 1–50 names instead of combining `names` with `query`.
+- `{"server":"docs","namesOnly":true}` returns names and availability without schemas. For another page, repeat the same filters with the returned `cursor`. A single oversized definition can span pages. Restart without a cursor if selection, filters or definitions change.
+
+Discovery does not select servers. It labels inactive tools with an activation action and marks mutating tools unavailable in ask mode. Before dispatch, clai checks common mistakes such as missing required fields, unsupported keys in closed schemas, wrong argument types and simple bounds. A **Not sent** response includes correction guidance; the server still validates complex schemas and references.
+
+### Native search and compaction
+
+| Route | How search results are loaded |
+| --- | --- |
+| [OpenAI Responses, GPT-5.4 and later](https://developers.openai.com/api/docs/guides/tools-tool-search) | Client-executed `tool_search`. clai returns matching functions in a `tool_search_output` paired by call ID, not in the static header. |
+| [Anthropic Messages, Claude 4.5 and later](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool) | Client-side `mcp.search` returns `tool_reference` blocks. Matching definitions travel in the request with `defer_loading: true`. The deferred list can grow on the wire; Anthropic excludes these definitions from its initial prompt prefix. |
+| Other routes, text mode, or native search disabled | `mcp.tools` and `mcp.call`. These also remain available on native routes. |
+
+Set `CLAI_MCP_NATIVE_SEARCH=0` before starting clai to disable native discovery. A compatible request retry can drop native search if a provider rejects that feature. Search only exposes eligible active definitions. Native calls still use normal MCP authorization and argument checks.
+
+The **summary request** replays the last successful request when its history, route and session still match and the request fits. It keeps the system instructions, tool definitions, tool choice, reasoning settings and previous messages. Only newer messages and the summary prompt are appended. For Anthropic, this also preserves the original cache breakpoints: searches completed since that request stay in the appended tool results instead of changing the deferred definitions in the header. If a full replay cannot fit, clai can use a shorter source. Route changes and compatibility retries can change the prefix. Cache hits depend on the provider, cache lifetime and minimum prefix size.
+
+The **continuation** uses a condensed timeline. Automatic, manual, plan-to-implementation and mechanical compaction retain the latest MCP catalog and up to eight names from successful calls, loaded schemas and Code Mode. clai resolves these against the current selection and schemas within the new context budget. A tool whose native search result is no longer in history can still be called through `mcp.call` using the restored schema. The hint list stores no argument values. Compaction does not select a server or replay an operation.
+
+### Optional Code Mode
+
+Start clai with `CLAI_MCP_CODE_MODE=1` to expose `mcp.execute` in agent mode. It interprets a restricted JavaScript subset, not arbitrary host code. Example `code` value:
+
+```js
+const match = await call("mcp.docs.resolve_record", {title: "Delivery"});
+const record = await call("mcp.docs.read_record", {id: match.id});
+return {title: record.title, links: pluck(record.links, "url")};
+```
+
+Use 1–8 sequential reads on one active server, followed by a single return. JSON literals, previously bound results, property/index reads, array length and `pluck` are supported. No loops, imports, general JavaScript execution, host tools, REA, cross-server data transfer or mutating calls. The program uses the normal confirmation path; targets are checked before execution and again at dispatch. Errors and cancellation stop the chain. The program deadline is 90 seconds. Limits in characters: 8,000 source, 32,000 per argument object, 256,000 per intermediate response, 20,000 returned. Only the projected result goes back on success. Ask explicitly for a single MCP program when chaining matters; models may still choose separate calls.
+
+Long descriptions are shortened for inline context. With **Save command outputs** enabled in `/settings`, large results can use output artifacts. Normal MCP calls preserve structured results, images and resource links. Use the normal call path for media. Only use trusted servers: descriptions and results remain external data, and read-only labels come from the server.
+
+See [MCP utilization measurements](docs/mcp-utilization.md) for reproducible offline scores and paired live runs, including provider cache counters, latency and argument failures.
 
 ## Troubleshooting
 

@@ -1,3 +1,4 @@
+import { applyAnthropicSearch, supportsMcpSearch } from "./mcp-search.js";
 import { createHash } from "node:crypto";
 import type {
   CompletionRequest,
@@ -33,7 +34,7 @@ import {
 } from "./token-usage.js";
 import { generationFetch, observeStreamUsage } from "./operation-usage.js";
 import { fetchAnthropicModelEntries } from "./wire/anthropic-model-catalog.js";
-import { firstSystemPrompt } from "./system-messages.js";
+import { firstSystemPrompt, markSystemTurn } from "./system-messages.js";
 import { resolveSampling } from "./sampling.js";
 import {
   emitStreamReasoningArtifacts,
@@ -45,7 +46,7 @@ import {
   createReasoningArtifactProvenance,
   createSignedThinkingArtifacts,
 } from "./reasoning-artifacts.js";
-import { compileRequestPlan } from "./request-plan.js";
+import { compileRequestPlan, type RequestPlanV1 } from "./request-plan.js";
 import type { AnthropicThinkingBlock } from "./adapters/anthropic-tools.js";
 import { modelListCache } from "./model-list-cache.js";
 
@@ -135,6 +136,26 @@ export function anthropicSystemBlocks(
   ];
 }
 
+function anthropicConversation(plan: RequestPlanV1, request: CompletionRequest) {
+  const { provider, model } = plan.route;
+  const timeline = imageCapableMessages(provider, model, [...plan.timeline.messages]);
+  const boundary = request.replayPrefixLength ?? timeline.length;
+  const replay = { target: plan.replay.target, observe: request.onReasoningArtifactReplayDecision };
+  const prefix = boundary === timeline.length ? timeline : timeline.slice(0, boundary);
+  const messages = toAnthropicToolMessages(prefix, { ...replay, cacheConversation: true, cacheTtl: "1h" });
+  const cachedMessages = messages.length;
+  if (boundary < timeline.length) {
+    const suffix = timeline.slice(boundary).map(message => message.role === "system"
+      ? { role: "user" as const, content: markSystemTurn(message.content) }
+      : message);
+    messages.push(...toAnthropicToolMessages(suffix, replay));
+  }
+  const deferred = supportsMcpSearch(provider, model)
+    ? applyAnthropicSearch(messages, plan.tools.definitions, cachedMessages)
+    : undefined;
+  return { messages, deferred };
+}
+
 export function buildAnthropicBody(
   request: CompletionRequest,
   stream: boolean,
@@ -154,20 +175,8 @@ export function buildAnthropicBody(
     temperature: request.temperature,
     maxTokens: request.maxTokens,
   });
-  const system = anthropicSystemBlocks(
-    firstSystemPrompt(request.messages),
-    "1h",
-  );
-  const reasoningArtifactReplay = {
-    target: plan.replay.target,
-    observe: request.onReasoningArtifactReplayDecision,
-    cacheConversation: true,
-    cacheTtl: "1h" as const,
-  };
-  const messages = toAnthropicToolMessages(
-    imageCapableMessages(provider, model, [...plan.timeline.messages]),
-    reasoningArtifactReplay,
-  );
+  const system = anthropicSystemBlocks(firstSystemPrompt(request.messages), "1h");
+  const { messages, deferred } = anthropicConversation(plan, request);
   const thinking = anthropicThinkingField(plan.controls.reasoning, model);
   return JSON.stringify({
     model,
@@ -187,9 +196,8 @@ export function buildAnthropicBody(
     ...(stream ? { stream: true } : {}),
     ...(thinking ? { thinking } : {}),
     ...anthropicToolBodyFields({
-      tools: plan.tools.definitions.length
-        ? [...plan.tools.definitions]
-        : undefined,
+      tools: [...plan.tools.definitions],
+      deferred,
       toolChoice: plan.tools.choice,
     }),
   });

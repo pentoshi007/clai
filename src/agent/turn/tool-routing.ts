@@ -1,3 +1,5 @@
+import { supportsMcpSearch } from "../../llm/mcp-search.js";
+import { mcpSearchDefinition } from "../../tools/definitions/mcp-search.js";
 import type { Mode, ProviderId, ToolDefinition } from "../../types.js";
 import type { ToolCallingMode } from "../../llm/tool-protocol.js";
 import { modelSupportsVision, resolveToolDialect } from "../../llm/capabilities.js";
@@ -14,6 +16,7 @@ import {
 import { getReliabilityPolicy } from "../reliability-policy.js";
 import { withCallScheduling } from "./loop/call-scheduling.js";
 import { SUBAGENT_TOOL_NAMES } from "../../tools/definitions/subagents.js";
+import { mcpCodeEnabled } from "../../tools/definitions/mcp-code.js";
 
 export interface ToolRoutingInput {
   readonly mode: Mode;
@@ -65,14 +68,18 @@ export const shouldUseCompactSystemPrompt = (
   effectiveLimit: number,
 ): boolean => inputTokenBudget !== undefined || effectiveLimit <= 65_536;
 
+function toolNames(input: ToolRoutingInput, provider: ProviderId, model: string): string[] {
+  const names = [...availableToolNames(), ...RUNNER_META_TOOL_NAMES];
+  if (input.mcpPresent) {
+    names.push(...mcpAgentToolNames(input.mode === "ask"));
+    if (input.mode === "agent" && mcpCodeEnabled()) names.push("mcp.execute");
+  }
+  return names.filter(name => nameAllowed(name, provider, model, input.subagents));
+}
+
 export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
   const compactPromptModes = input.compactPromptModes ?? new Map<string, boolean>();
-  const routeToolNames = (provider: ProviderId, model: string): string[] =>
-    [
-      ...availableToolNames(),
-      ...RUNNER_META_TOOL_NAMES,
-      ...(input.mcpPresent ? mcpAgentToolNames(input.mode === "ask") : []),
-    ].filter((name) => nameAllowed(name, provider, model, input.subagents));
+  const routeToolNames = (provider: ProviderId, model: string) => toolNames(input, provider, model);
 
   const resolveNativeTools = (
     provider: ProviderId,
@@ -89,9 +96,10 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
     model: string,
   ): ToolDefinition[] | undefined => {
     if (!native) return undefined;
-    const base = getToolDefinitions();
     const allow = new Set(routeToolNames(provider, model));
-    return base.filter(definition => allow.has(definition.name)).map(withCallScheduling);
+    const tools = getToolDefinitions().filter(definition => allow.has(definition.name)).map(withCallScheduling);
+    if (input.mcpPresent && supportsMcpSearch(provider, model)) tools.push(mcpSearchDefinition);
+    return tools;
   };
 
   const compactPromptFor = (provider: ProviderId, model: string): boolean => {

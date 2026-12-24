@@ -142,7 +142,8 @@ function logicalRemotePath(pathname: string): string {
 }
 
 function logicalServerIdentity(config: McpServerConfig, toolSelection: McpToolSelection): string {
-  let identity: unknown = config;
+  const { discoveryPolicy: _policy, ...connection } = config;
+  let identity: unknown = connection;
   if (config.transport !== "stdio") {
     const url = new URL(config.url);
     identity = {

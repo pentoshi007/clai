@@ -4,6 +4,7 @@ import type {
   McpServerDefinition,
   McpServerStatus,
   McpSnapshot,
+  McpToolDescriptor,
   McpToolMetadata,
 } from "./types.js";
 
@@ -16,6 +17,36 @@ export function redactSecrets(text: string, secretValues: readonly string[]): st
     out = out.split(secret).join(SECRET_MASK);
   }
   return out;
+}
+
+const DOCUMENTATION_FIELDS = new Set(["title", "description", "examples", "example", "default", "$comment"]);
+
+const SCHEMA_MAPS = new Set(["properties", "patternProperties", "definitions", "$defs", "dependentSchemas"]);
+
+function redactSchemaDocs(schema: Readonly<Record<string, unknown>>, secrets: readonly string[]) {
+  const visit = (value: unknown, prose: boolean, map: boolean): unknown => {
+    if (typeof value === "string" && prose) return redactSecrets(value, secrets);
+    if (Array.isArray(value)) return value.map(item => visit(item, prose, false));
+    if (typeof value !== "object" || value === null) return value;
+    return fields(value, prose, map);
+  };
+  const fields = (object: object, prose: boolean, map: boolean): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(object).map(([key, value]) => [
+      key, visit(value, prose || (!map && DOCUMENTATION_FIELDS.has(key)), !map && SCHEMA_MAPS.has(key)),
+    ]));
+  return fields(schema, false, false);
+}
+
+export function redactToolDocumentation(tool: McpToolDescriptor, secrets: readonly string[]): McpToolDescriptor {
+  if (!secrets.length) return tool;
+  const title = tool.annotations?.title;
+  return {
+    ...tool,
+    ...(tool.description ? { description: redactSecrets(tool.description, secrets) } : {}),
+    ...(tool.title ? { title: redactSecrets(tool.title, secrets) } : {}),
+    ...(title ? { annotations: { ...tool.annotations, title: redactSecrets(title, secrets) } } : {}),
+    ...(tool.inputSchema ? { inputSchema: redactSchemaDocs(tool.inputSchema, secrets) } : {}),
+  };
 }
 
 export interface DisplayServerConfig {

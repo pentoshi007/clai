@@ -8,7 +8,13 @@ export const MCP_CLIENT_NAME = "clai" as const;
 
 export type McpTransportKind = "stdio" | "http" | "sse";
 
+export interface McpDiscoveryPolicy {
+  readonly alwaysLoad: boolean | readonly string[];
+  readonly prerequisites: Readonly<Record<string, readonly string[]>>;
+}
+
 export interface McpConnectionConfig {
+  readonly discoveryPolicy?: McpDiscoveryPolicy | undefined;
   readonly timeoutMs?: number | undefined;
   readonly connectTimeoutMs?: number | undefined;
 }
@@ -213,6 +219,8 @@ export interface McpToolDescriptor {
 }
 
 export interface McpToolMetadata {
+  readonly pinned?: boolean;
+  readonly prerequisites?: readonly string[];
   readonly canonicalName: string;
   readonly wireName: string;
   readonly serverName: string;
@@ -267,6 +275,7 @@ export interface McpServerStatus {
   readonly toolCount: number;
   readonly signature: string;
   readonly detail?: string | undefined;
+  readonly instructions?: string | undefined;
   readonly serverInfo?: McpServerInfo | undefined;
   readonly protocolVersion?: string | undefined;
 }

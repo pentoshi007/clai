@@ -5,6 +5,12 @@ import { formatToolContext, saveToolOutput } from "../tool-output-formatting.js"
 import { canManageRea, manageRea } from "../../rea/runtime.js";
 import { reaConnection } from "../../rea/connection.js";
 import { REA_SERVER } from "../../rea/workflow.js";
+import { mcpCodeEnabled } from "../../tools/definitions/mcp-code.js";
+
+function codeRestriction(mode: { askMode?: boolean; planMode?: boolean }) {
+  if (!mcpCodeEnabled()) return "MCP Code Mode is disabled. Use mcp.call.";
+  if (mode.askMode || mode.planMode) return "MCP Code Mode requires agent mode.";
+}
 
 export interface McpAgentToolPorts {
   readonly askMode: boolean;
@@ -35,7 +41,11 @@ export const mcpAgentToolTarget = (
 };
 
 function catalogQuery(args: ToolCall["args"]) {
+  const names: unknown = args.names;
+  if (names !== undefined && (!Array.isArray(names) || !names.every((name): name is string => typeof name === "string"))) return;
   return {
+    ...(names ? { names } : {}),
+    ...(typeof args.namesOnly === "boolean" ? { namesOnly: args.namesOnly } : {}),
     ...(typeof args.query === "string" ? { query: args.query } : {}),
     ...(typeof args.cursor === "string" ? { cursor: args.cursor } : {}),
     ...(typeof args.limit === "number" ? { limit: args.limit } : {}),
@@ -49,20 +59,29 @@ export const runMcpAgentTool = async (
 ): Promise<ToolResult> => {
   const { name, args } = call;
   const { signal, ...mode } = options;
-  if (name === "rea.manage") {
-    const action = typeof args.action === "string" ? args.action : "status";
-    return manageRea(mcp, action, signal ? { signal } : {});
+  if (name === "mcp.execute") {
+    const reason = codeRestriction(mode);
+    if (reason) return { ok: false, output: reason, exitCode: 1 };
+    const { executeMcpCode } = await import("../../mcp/code-mode.js");
+    return executeMcpCode(mcp, args.code, signal);
   }
   if (name === "mcp.list") return mcp.agentList(mode);
+  if (name === "mcp.search") return mcp.agentSearch(args.query, mode);
   if (name === "mcp.enable") return mcp.agentEnable(mcpAgentToolTarget(args), signal);
   if (name === "mcp.tools") {
     const server = typeof args.server === "string" ? args.server : undefined;
-    return mcp.agentTools(server, { ...catalogQuery(args), ...mode });
+    const filters = catalogQuery(args);
+    if (!filters) return { ok: false, output: "mcp.tools names must be an array of exact tool names.", exitCode: 1 };
+    return mcp.agentTools(server, { ...filters, ...mode });
   }
   return configureServer(mcp, call, signal);
 };
 
 function configureServer(mcp: McpRuntime, { name, args }: ToolCall, signal?: AbortSignal): Promise<ToolResult> {
+  if (name === "rea.manage") {
+    const action = typeof args.action === "string" ? args.action : "status";
+    return manageRea(mcp, action, signal ? { signal } : {});
+  }
   if (name === "mcp.add") {
     return mcp.agentAdd({
       ...(typeof args.name === "string" ? { name: args.name } : {}),
@@ -83,7 +102,7 @@ export const mcpAgentOutput = (call: ToolCall, result: ToolResult): string => {
 };
 
 export const isReadOnlyMcpAgentTool = (call: ToolCall): boolean =>
-  call.name === "mcp.list" || call.name === "mcp.tools" ||
+  call.name === "mcp.list" || call.name === "mcp.tools" || call.name === "mcp.search" ||
   (call.name === "rea.manage" && (call.args.action === "status" || call.args.action === "guide" || call.args.action === undefined));
 
 async function selectsManagedRea(runtime: McpRuntime, target: ReturnType<typeof mcpAgentToolTarget>): Promise<boolean> {
@@ -144,21 +163,16 @@ const execute = async (
   call: ToolCall,
   toolEventId: string,
 ): Promise<SingleToolResult> => {
-  const readOnly = isReadOnlyMcpAgentTool(call);
-  if (!readOnly && ports.askMode) {
-    return failCall(
-      ports,
-      toolEventId,
-      call,
-      `${call.name} is not available in ask mode because it changes MCP session state. Switch to agent mode.`,
-    );
-  }
-  if (!readOnly && ports.planMode) {
-    const reason = await planningRestriction(runtime, call);
+  if (!isReadOnlyMcpAgentTool(call)) {
+    const restriction = call.name === "mcp.execute" && codeRestriction(ports);
+    if (restriction) return failCall(ports, toolEventId, call, restriction);
+    if (ports.askMode) {
+      const reason = `${call.name} is not available in ask mode because it changes MCP session state. Switch to agent mode.`;
+      return failCall(ports, toolEventId, call, reason);
+    }
+    const reason = ports.planMode && await planningRestriction(runtime, call);
     if (reason) return failCall(ports, toolEventId, call, reason);
-  }
-  if (!readOnly && !(await ports.confirm(call))) {
-    return failCall(ports, toolEventId, call, "Cancelled.", true);
+    if (!(await ports.confirm(call))) return failCall(ports, toolEventId, call, "Cancelled.", true);
   }
   ports.showCall(toolEventId, call);
   const result = await runMcpAgentTool(runtime, call, {

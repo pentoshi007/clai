@@ -1,3 +1,4 @@
+import { searchCall } from "./mcp-search.js";
 import type { CompletionResult, NativeToolCall } from "../types.js";
 import { fromWireName, parseToolArguments } from "./tool-protocol.js";
 import { asRecord } from "./catalog-facts.js";
@@ -106,6 +107,10 @@ function appendAssistantMessageText(obj: Record<string, unknown>, current: strin
   return current + obj.content.map(responsePartText).join("");
 }
 
+function hasEncryptedContent(item: Record<string, unknown>): boolean {
+  return typeof item.encrypted_content === "string" && item.encrypted_content.length > 0;
+}
+
 export function parseResponsesOutput(data: {
   output?: unknown;
   usage?: unknown;
@@ -120,21 +125,19 @@ export function parseResponsesOutput(data: {
   const toolCallSequences: Array<{ sequence: number; toolCallIndex: number }> =
     [];
   for (const [sequence, item] of output.entries()) {
-    if (!item || typeof item !== "object") continue;
-    const obj = item as Record<string, unknown>;
-    if (obj.type === "message" && obj.role === "assistant") {
-      text = appendAssistantMessageText(obj, text);
-    } else if (obj.type === "reasoning") {
-      const s = extractReasoningSummary(obj, reasoningContent);
-      if (s) reasoningSummary += s;
-      if (typeof obj.encrypted_content === "string" && obj.encrypted_content) {
-        reasoningItems.push({ ...obj });
-        reasoningItemSequences.push(sequence);
-      }
-    } else if (obj.type === "function_call") {
+    const raw = asRecord(item);
+    if (!raw) continue;
+    const obj = searchCall(raw) ?? raw;
+    if (obj.type === "message" && obj.role === "assistant") text = appendAssistantMessageText(obj, text);
+    if (obj.type === "function_call") {
       toolCallSequences.push({ sequence, toolCallIndex: toolCalls.length });
       toolCalls.push(parseResponsesFunctionCall(obj, toolCalls.length));
     }
+    if (obj.type !== "reasoning") continue;
+    reasoningSummary += extractReasoningSummary(obj, reasoningContent);
+    if (!hasEncryptedContent(obj)) continue;
+    reasoningItems.push({ ...obj });
+    reasoningItemSequences.push(sequence);
   }
   const reasoningItemPositions = reasoningItemSequences.map((sequence) => {
     const followingTool = toolCallSequences.find(
@@ -282,6 +285,9 @@ export function hasUnfinishedOutput(output: unknown, status?: unknown): boolean 
   if (!Array.isArray(output)) return false;
   return output.some((item: unknown) => {
     const entry = asRecord(item);
+    if (entry?.type === "tool_search_call" && entry.execution === "client") {
+      return !searchCall(entry) || entry.status !== "completed";
+    }
     if (entry?.type !== "function_call" && entry?.type !== "message") return false;
     if (entry.status !== undefined && entry.status !== "completed") return true;
     return entry.type === "function_call" && !validFunctionCall(entry);

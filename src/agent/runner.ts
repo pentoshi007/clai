@@ -11,7 +11,7 @@ import type {
   ReasoningPreference,
   SuccessfulRequestSnapshot,
   ToolCall,
-  ToolDefinition,
+  CompletionResult,
   ToolResult,
 } from "../types.js";
 import {
@@ -22,23 +22,11 @@ import { contextAttemptFromOperationUsage } from "../llm/context-snapshot.js";
 import { fetchInlineBudget } from "./tool-output-formatting.js";
 import { claimDiscardedAttemptUsage } from "../llm/operation-usage.js";
 import { createStreamRecoveryState } from "./stream-recovery.js";
-import type {
-  SingleToolResult,
-  TurnEventPort,
-  TurnOutputState,
-} from "./turn/contracts.js";
+import type { TurnEventPort, TurnOutputState } from "./turn/contracts.js";
 import { createTurnFinisher } from "./turn/finalizer.js";
 import { createTurnEvidenceFlags } from "./turn/evidence-flags.js";
 import { createWireOccurrenceLedger } from "./turn/loop/wire-occurrences.js";
-import {
-  createPromptMutex,
-  readSalvagedWriteReceipt,
-  salvagedWriteCall,
-  type SalvagedWriteReceipt,
-} from "./turn/tool-call-preparation.js";
-import {
-  type PlanMutator,
-} from "./turn/plan-persistence.js";
+import { createPromptMutex, readSalvagedWriteReceipt, salvagedWriteCall } from "./turn/tool-call-preparation.js";
 import { createTurnEventEmitter } from "./turn/event-emitter.js";
 import {
   createProbeStateKey,
@@ -64,6 +52,7 @@ import { classifyTurnPrompt } from "./turn/setup/prompt-classification.js";
 import { setUpResponderWake } from "./turn/setup/responder-wake.js";
 import { composeTurnMessages } from "./turn/setup/turn-messages.js";
 import { buildMcpAgentToolPorts } from "./turn/setup/mcp-agent-ports.js";
+import { createMcpTurnContext } from "./turn/setup/mcp-context.js";
 import { openTurnBudget } from "./turn/setup/turn-budget.js";
 import { buildSessionStateRefresher } from "./turn/setup/session-state.js";
 import { rehydrateEvidenceFlagsFromPlan } from "./turn/setup/evidence-rehydration.js";
@@ -79,14 +68,8 @@ import {
   loadTurnInstructions,
   orientTurnWorkspace,
 } from "./turn/workspace-setup.js";
-import {
-  createMcpAgentCallFailure,
-  createMcpAgentToolExecutor,
-} from "./turn/mcp-agent-tools.js";
-import {
-  createResponderInboxRefresher,
-} from "./turn/responder-inbox.js";
-import { type CompactionExecutionState } from "./turn/compaction-summarizer.js";
+import { createMcpAgentToolExecutor } from "./turn/mcp-agent-tools.js";
+import { createResponderInboxRefresher } from "./turn/responder-inbox.js";
 import { type ToolCallingMode } from "../llm/tool-protocol.js";
 import { sanitizeDisplayText as sanitizeAssistantText } from "../ui-core/rendering/sanitize-display.js";
 import {
@@ -100,25 +83,6 @@ import {
   beginSessionWorkspace,
   getActiveSessionWorkspace,
 } from "../store/session-workspace.js";
-import { scopeTargetForToolCall } from "../safety/classifier.js";
-
-function safeScopeTargetForToolCall(call: ToolCall): string | undefined {
-  try {
-    return scopeTargetForToolCall(call);
-  } catch {
-    return undefined;
-  }
-}
-
-function safeEngagementActionsForToolCall(
-  call: ToolCall,
-): ReturnType<typeof engagementActionsForToolCall> {
-  try {
-    return engagementActionsForToolCall(call);
-  } catch {
-    return [];
-  }
-}
 import { auditLog } from "../store/logs.js";
 import { loadProjectContext } from "../store/project.js";
 import { withSessionAffinity } from "../llm/session-affinity.js";
@@ -141,33 +105,19 @@ import {
   type SessionPlan,
 } from "../store/plan.js";
 import type { AgentEvent } from "./events.js";
-import {
-  type SalvagedWrite,
-  buildTurnHistory,
-  looksLikePentestTask,
-} from "./tool-call-parser.js";
+import { type SalvagedWrite, buildTurnHistory } from "./tool-call-parser.js";
 import {
   createSessionPolicy,
-  isPreApprovalAllowedTool,
   isPlanApprovedByStatus,
-  planHasOpenWork,
   isAbortError,
   shouldEnableImageOcr,
   type SessionPolicy,
 } from "./session-policy.js";
 import { codingSessionFromContext } from "./progress-pause-policy.js";
-import {
-  type LooseWorkReceipt,
-  userAskedForFeatureApp,
-} from "./task-evidence.js";
-import {
-  type PreviousTurnSignal,
-} from "./continue-orient.js";
+import { userAskedForFeatureApp } from "./task-evidence.js";
+import type { PreviousTurnSignal } from "./continue-orient.js";
 import { detectPackageManager } from "./workspace-orient.js";
-import {
-  EngagementPolicyEngine,
-  engagementActionsForToolCall,
-} from "../safety/engagement-policy.js";
+import { EngagementPolicyEngine } from "../safety/engagement-policy.js";
 import { getActiveProjectRoot } from "./project-root.js";
 import {
   stdioConfirmPort,
@@ -261,649 +211,392 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function turnOutput(options: AgentRunOptions) {
+  const emit: TurnEventPort["emit"] = event => options.onEvent?.(event);
+  const outputState: TurnOutputState = { visibleCommitted: false };
+  const writers = createTurnEventEmitter({ emit }, outputState);
+  const responderClaims = new ResponderClaimLedger({
+    getPendingNotifications: () => jobManager.getPendingNotifications(),
+    releaseClaim: id => jobManager.releaseResponderNotificationClaim(id),
+    settleClaim: id => {
+      if (jobManager.markAnalyzed(id)) jobManager.acknowledge(id);
+    },
+  });
+  const state = { messages: new Array<ChatMessage>(), diagnostics: true };
+  const liveMessages = () => state.messages;
+  const finishTurn = createTurnFinisher({
+    settleResponderClaims: () => responderClaims.settleDelivered(),
+    releaseResponderClaims: () => responderClaims.release(),
+    liveMessages,
+    diagnostics: () => state.diagnostics,
+    writeAssistantMessage: writers.writeAssistantMessage,
+    emitEmptyAssistantMessage: () => emit({ type: "assistant-message", text: "" }),
+    emitTurnEnd: ({ outcome, finalAnswer, steps }) => emit({ type: "turn-end", outcome, finalAnswer, steps }),
+    onMessages: options.onMessages,
+    onOutcome: options.onOutcome,
+  });
+  return { state, emit, outputState, writers, responderClaims, finishTurn, liveMessages };
+}
+
+type TurnOutput = ReturnType<typeof turnOutput>;
+
+async function prepareMcp(prompt: string, options: AgentRunOptions) {
+  const { mcp, signal } = options;
+  const mentioned = hasMcpMentionSyntax(prompt);
+  if (mcp && (mcp.getState().selection.mode !== "off" || mentioned)) await mcp.ensureReady();
+  if (mentioned) mcp?.commitMentionSelection(prompt);
+  const reaContext = mcp && hasReaMention(prompt)
+    ? await reaMentionContext(mcp, signal ? { signal } : {})
+    : undefined;
+  return { reaContext, lease: mcp?.beginTurn() };
+}
+
+function turnRouting(
+  options: AgentRunOptions, mode: Mode, session: SessionPolicy, loop: TurnLoopDeps["loop"], toolCalling: ToolCallingMode | undefined,
+) {
+  const currentContextLimitTokens = () => options.getContextLimitTokens
+    ? options.getContextLimitTokens(loop.provider, loop.model)
+    : options.contextLimitTokens;
+  const inputTokenBudget = providerInputTokenBudget(loop.provider, loop.model);
+  const effectiveLimit = effectiveContextWindowTokens(loop.provider, loop.model, currentContextLimitTokens());
+  const useCompactSystemPrompt = shouldUseCompactSystemPrompt(inputTokenBudget, effectiveLimit);
+  const routing = createToolRouting({
+    mode, mcpPresent: Boolean(options.mcp), subagents: session.subagents?.enabled ?? false,
+    toolCalling, useCompactSystemPrompt: () => useCompactSystemPrompt,
+    compactPromptModes: session.compactPromptModes ??= new Map(),
+  });
+  const { resolveNativeTools } = routing;
+  let route = resolveNativeTools(loop.provider, loop.model);
+  const setDialect: TurnLoopDeps["setDialect"] = (dialect, native) => { route = { dialect, native }; };
+  const selectToolDefs = (native: boolean, compact: boolean) =>
+    routing.selectToolDefs(native, compact, loop.provider, loop.model);
+  const composeCurrentSystemPrompt = (native: boolean) =>
+    routing.buildStableSystemContent(native, loop.provider, loop.model);
+  const measureRequestTokens = (tokens: number) => loop.providerMeasurement
+    ? projectMeasuredTokens(loop.providerMeasurement, tokens) : undefined;
+  return {
+    inputTokenBudget, effectiveLimit,
+    executionRulesInSystem: routing.stableSystemIncludesExecutionRules(loop.provider, loop.model),
+    dialect: () => route.dialect, nativeToolsActive: () => route.native, setDialect,
+    selectToolDefs, composeCurrentSystemPrompt, resolveNativeTools, useCompactSystemPrompt,
+    currentContextLimitTokens, measureRequestTokens,
+  };
+}
+
+async function configureSession(options: AgentRunOptions, config: ReturnType<typeof getConfig>) {
+  const mode = options.mode ?? "agent";
+  const provider = options.provider ?? config.defaultProvider;
+  const loop = createTurnLoopState({
+    provider, model: options.model ?? getProviderModel(provider), previousSuccessfulRequest: options.previousSuccessfulRequest,
+  });
+  const session = options.session ?? createSessionPolicy();
+  await ensureProviderConfigured(loop.provider);
+  const route = turnRouting(options, mode, session, loop, options.toolCalling ?? config.toolCalling);
+  return { mode, loop, session, route, thinking: options.thinking ?? config.thinking, maxSteps: options.maxSteps ?? 70 };
+}
+
+async function prepareTurn(prompt: string, options: AgentRunOptions, output: TurnOutput, config: ReturnType<typeof getConfig>) {
+  const projectContext = await loadProjectContext();
+  const root = getActiveProjectRoot();
+  const skillIndex = await getSkillIndex({ cwd: safeCwd(), ...(root ? { projectRoot: root } : {}) });
+  const classification = classifyTurnPrompt(prompt, options.history);
+  output.state.diagnostics = !classification.suppressDiagnostics;
+  const configured = await configureSession(options, config);
+  const { session, mode } = configured;
+  if (!getActiveSessionWorkspace()) beginSessionWorkspace();
+  const activePlan = await loadPlan(session.sessionId);
+  const toolState = createToolExecutionState(activePlan, createGovernorState());
+  if (activePlan && isPlanApprovedByStatus(activePlan.status)) session.planApproved.value = true;
+  output.state.diagnostics &&= session.planApproved.value;
+  const workspace = orientTurnWorkspace({ prompt, plan: activePlan, cwd: safeCwd() });
+  const skillsAvailable = skillIndex.skills.length > 0;
+  const instructions = await loadTurnInstructions({
+    prompt, scanInput: workspace.instructionScanInput,
+    scaffoldInstructionFiles: !classification.idleOrSocialPrompt && !classification.informationalQuery,
+    skillNames: skillsAvailable ? skillIndex.names : new Set<string>(),
+    notify: output.writers.writeNotice,
+  });
+  const { sessionId } = session;
+  return {
+    ...configured, prompt, options, output, classification, config, workspace,
+    projectContext, skillIndex, skillsAvailable, activePlan, toolState, instructions,
+    isPlanMode: mode === "plan", loopGuard: new LoopGuard(), workLedger: new WorkLedger(),
+    runningJobs: () => jobManager.getRunningJobs(sessionId),
+    recentJobs: () => jobManager.getRecentJobs(12, sessionId),
+    pendingNotifications: () => jobManager.getPendingNotifications(sessionId),
+  };
+}
+
+type Turn = Awaited<ReturnType<typeof prepareTurn>>;
+
+async function composeConversation(turn: Turn, reaContext: string | undefined) {
+  const { prompt, mode, options, activePlan, session, instructions, route, loop } = turn;
+  const nativeToolsActive = route.nativeToolsActive();
+  const mcp = createMcpTurnContext(options.mcp, mode, nativeToolsActive, prompt, route.effectiveLimit);
+  const { sections, pentestSession } = await buildSystemSections({
+    ...turn.classification, prompt, mode, plan: activePlan, isPlanMode: turn.isPlanMode,
+    history: options.history, previousTurn: options.previousTurn, sessionId: session.sessionId,
+    projectContext: turn.projectContext, destinationHint: turn.workspace.destinationHint, workIntent: turn.workspace.workIntent,
+    executionRulesInSystem: route.executionRulesInSystem, inputTokenBudget: route.inputTokenBudget,
+    skillsAvailable: turn.skillsAvailable, skillIndex: turn.skillIndex, selectedSkillNames: instructions.selectedSkillNames,
+    getMcpContext: mcp.getMcpContext, getProjectRoot: getActiveProjectRoot,
+    getRunningJobs: turn.runningJobs, getRecentJobs: turn.recentJobs,
+  });
+  const orchestrating = session.subagents?.enabled ?? false;
+  const strategy = orchestrating ? resolveSubagentStrategy({ provider: loop.provider, model: loop.model }, turn.config) : undefined;
+  sections.push(orchestrationContext(orchestrating, strategy));
+  if (reaContext) sections.push(reaContext);
+  const planContextTracker = getReliabilityPolicy().planDeltas
+    ? (session.planContextTracker ??= createPlanContextTracker()) : undefined;
+  let block = instructions.block;
+  const { messages, restoreRequestContext } = composeTurnMessages({
+    prompt, displayPrompt: options.displayPrompt, images: options.images, history: options.history,
+    mode, systemSections: sections, selectedSkillNames: instructions.selectedSkillNames, nativeToolsActive,
+    inputTokenBudget: route.inputTokenBudget, stableSystemContent: route.composeCurrentSystemPrompt,
+    instructionsBlock: block, skillsBlock: instructions.skillsBlock, plan: activePlan,
+    planApproved: session.planApproved.value, planContextTracker,
+  });
+  turn.output.state.messages = messages;
+  const refreshInjectedBlocks = (target: ChatMessage[]): void => {
+    mcp.refresh(target);
+    upsertAgentInstructionsMessage(target, block);
+    upsertActiveSkillsMessage(target, instructions.skillsBlock);
+  };
+  return {
+    messages, restoreRequestContext, refreshInjectedBlocks, pentestSession, planContextTracker,
+    instructionsBlock: () => block,
+    refreshAgentInstructions: async () => { block = await instructions.refresh(); },
+  };
+}
+
+type Conversation = Awaited<ReturnType<typeof composeConversation>>;
+
+function turnResponders(turn: Turn, messages: ChatMessage[]) {
+  const { session, output, pendingNotifications, runningJobs } = turn;
+  const wake = setUpResponderWake({
+    prompt: turn.prompt, displayPrompt: turn.options.displayPrompt, pendingNotifications: pendingNotifications(),
+  });
+  if (wake.claimedNotificationId) output.responderClaims.add(wake.claimedNotificationId, "wake");
+  const getResponderLeaseId = () => jobManager.getResponderLeaseId(session.sessionId);
+  const refreshResponderInbox = createResponderInboxRefresher({
+    messages, wake: wake.wake, claims: output.responderClaims, getRunningJobs: runningJobs,
+    getPendingNotifications: pendingNotifications, getResponderLeaseId,
+    claimNextNotification: leaseId => jobManager.claimNextResponderNotification(session.sessionId, leaseId),
+  });
+  return {
+    refreshResponderInbox, awaitingResponderWake: () => awaitsResponderWake(runningJobs(), getResponderLeaseId() !== undefined),
+    responderWakeTurn: wake.wakeTurn, responderWakeNotificationId: wake.notificationId,
+    responderWakeJobId: wake.jobId, responderWakeResultRevision: wake.resultRevision, matchesWakeRevision: wake.matchesRevision,
+  };
+}
+
+async function turnProgress(turn: Turn, conversation: Conversation) {
+  const { activePlan, session, prompt, options, classification, loopGuard } = turn;
+  const { buildLikeTurn, pentestLikeTurn, informationalQuery, idleOrSocialPrompt } = classification;
+  const evidenceFlags = createTurnEvidenceFlags();
+  rehydrateEvidenceFlagsFromPlan(evidenceFlags, activePlan);
+  const featureAppAsk = userAskedForFeatureApp(prompt);
+  const refreshSessionState = buildSessionStateRefresher({
+    messages: conversation.messages, prompt, refreshInjectedBlocks: conversation.refreshInjectedBlocks,
+    suppressed: idleOrSocialPrompt || informationalQuery, requiresState: buildLikeTurn || pentestLikeTurn,
+    featureAppAsk, pentestSession: conversation.pentestSession, evidenceFlags,
+    activePlan: () => activePlan, planContextTracker: conversation.planContextTracker,
+    planApproved: () => session.planApproved.value, runningJobs: turn.runningJobs, projectRoot: getActiveProjectRoot,
+  });
+  refreshSessionState(activePlan);
+  turn.loop.codingSession = codingSessionFromContext({ buildLike: buildLikeTurn, planKind: activePlan?.kind });
+  const { outcomeState, maxIterations } = await openTurnBudget({
+    prompt, sessionId: session.sessionId, plan: activePlan, history: options.history, maxSteps: turn.maxSteps,
+    buildLike: buildLikeTurn, pentestLike: pentestLikeTurn,
+    restoreCompletedOperations: operations => loopGuard.restoreCompletedOperations(operations ?? []),
+  });
+  return { evidenceFlags, featureAppAsk, refreshSessionState, outcomeState, maxIterations };
+}
+
+type Progress = Awaited<ReturnType<typeof turnProgress>>;
+
+function compactionEvents({ emit, writers }: TurnOutput) {
+  return {
+    writeDelta: writers.writeCompactionDelta, writeStarted: writers.writeCompactionStarted,
+    writeFailed: writers.writeCompactionFailed, writeCompleted: writers.writeCompactionCompleted,
+    notify: writers.writeNotice,
+    onUsage: (completion: CompletionResult) => {
+      for (const discarded of claimDiscardedAttemptUsage(completion.operationUsage)) {
+        emit({ type: "token-usage", ...discarded, auxiliary: true });
+      }
+      if (!completion.usage) return;
+      const attempt = contextAttemptFromOperationUsage(completion.operationUsage);
+      emit({
+        type: "token-usage", usage: completion.usage, provider: completion.provider, model: completion.model,
+        ...(completion.api ? { api: completion.api } : {}), ...(attempt.kind === "generation" ? { attempt } : {}),
+      });
+    },
+  };
+}
+
+function turnCompaction(turn: Turn, conversation: Conversation, progress: Progress) {
+  const { loop, options, session, route, thinking } = turn;
+  const { messages } = conversation;
+  const { selectToolDefs, nativeToolsActive, useCompactSystemPrompt, currentContextLimitTokens } = route;
+  const readPlan = () => loadPlan(session.sessionId);
+  const services = createCompactionServices({
+    ...compactionEvents(turn.output),
+    messages, provider: () => loop.provider, model: () => loop.model, dialect: route.dialect,
+    signal: options.signal, keepRecent: 2, sessionId: session.sessionId,
+    outcome: progress.outcomeState, ledger: turn.workLedger, attempts: new CompactionAttemptLedger(),
+    executionState: {}, contextLimitTokens: currentContextLimitTokens,
+    selectTools: () => selectToolDefs(nativeToolsActive(), useCompactSystemPrompt),
+    selectToolsForResolvedDialect: () => {
+      const { native } = route.resolveNativeTools(loop.provider, loop.model);
+      return selectToolDefs(native, useCompactSystemPrompt);
+    },
+    loadPlan: readPlan, loadPlanStrict: readPlan, projectRoot: getActiveProjectRoot, detectPackageManager,
+    pendingNotifications: turn.pendingNotifications, runningJobs: turn.runningJobs, recentJobs: turn.recentJobs,
+    subagents: () => session.subagents?.list() ?? [], requestSnapshot: () => loop.lastSuccessfulRequestSnapshot,
+    measureRequestTokens: route.measureRequestTokens, thinking: () => thinking,
+    outputReserve: toolsAttached => stepBudget({
+      provider: loop.provider, model: loop.model, contextLimitTokens: currentContextLimitTokens(),
+      nativeToolsActive: nativeToolsActive(), thinking,
+    }, loop, toolsAttached).minimumStepMaxTokens,
+    clearRequestSnapshot: () => {
+      loop.lastSuccessfulRequestSnapshot = undefined;
+      options.onRequestSnapshotInvalidated?.();
+    },
+    clearProviderMeasurement: () => { loop.providerMeasurement = undefined; },
+    instructionsBlock: conversation.instructionsBlock, skillsBlock: () => turn.instructions.skillsBlock,
+    planApproved: () => session.planApproved.value, resetReadOnlyGuard: () => turn.loopGuard.resetReadOnly(),
+    restoreRequestContext: conversation.restoreRequestContext,
+    refreshSessionState: (plan, target) => progress.refreshSessionState(plan ?? null, target),
+    setLastCompactionMsgCount: () => undefined,
+    audit: (event, payload) => { void auditLog(event, payload); },
+  });
+  loop.providerMeasurement = providerContextMeasurement(
+    options.providerReportedContextTokens, services.estimateNextRequestTokens(messages.slice(0, 1 + (options.history?.length ?? 0))),
+  );
+  return services;
+}
+
+function turnToolPorts(turn: Turn) {
+  const { output, session, options, loopGuard } = turn;
+  const { writeToolCall, writeToolOutput, emitToolResult } = output.writers;
+  const alreadyPrintedIds = new Set<string>();
+  const display = {
+    writeToolCall, writeToolOutput, emitToolResult,
+    isPrinted: (id: string) => alreadyPrintedIds.has(id),
+    markPrinted: (id: string) => alreadyPrintedIds.add(id),
+  };
+  const wireOccurrences = createWireOccurrenceLedger({
+    ...display, emitToolStart: id => output.emit({ type: "tool-start", id }),
+    signature: call => loopGuard.canonicalize(call.name, call.args), changeEpoch: () => loopGuard.changeEpoch,
+  });
+  const promptMutex = session.promptMutex ??= createPromptMutex();
+  const confirmPort = options.confirm ?? stdioConfirmPort;
+  const ports = buildMcpAgentToolPorts({
+    ...display, session, loopGuard, confirmPort, promptMutex, step: () => turn.loop.step,
+    askMode: turn.mode === "ask", planMode: turn.isPlanMode, signal: options.signal, autoConfirm: Boolean(options.autoConfirm),
+  });
+  return { alreadyPrintedIds, wireOccurrences, promptMutex, confirmPort, executeMcpAgentCall: createMcpAgentToolExecutor(ports) };
+}
+
+function toolExecution(
+  turn: Turn, conversation: Conversation, progress: Progress,
+  responders: ReturnType<typeof turnResponders>, compaction: ReturnType<typeof turnCompaction>,
+) {
+  const { loop, session, options, output, prompt, route } = turn;
+  const { messages } = conversation;
+  const ports = turnToolPorts(turn);
+  const state = createTurnStateMachine();
+  const probeStateKey = createProbeStateKey({
+    getJob: id => jobManager.getJob(id), recentJobs: () => jobManager.getRecentJobs(100, session.sessionId),
+  });
+  const deps = {
+    ...output.writers, ...ports, ...responders,
+    ...setUpTaskGate({ mutatePlan: mutator => mutatePlan(session.sessionId, mutator) }),
+    session, emit: output.emit, options, messages, prompt, isPlanMode: turn.isPlanMode, maxSteps: turn.maxSteps,
+    provider: () => loop.provider, model: () => loop.model, step: () => loop.step,
+    pentestSession: conversation.pentestSession, narrowNmapOperation: turn.classification.narrowNmapOperation,
+    imageOcrEnabled: shouldEnableImageOcr(prompt, Boolean(options.images?.length), options.visionProven !== false),
+    destinationHint: turn.workspace.destinationHint, workIntent: turn.workspace.workIntent, scratchDir: scratchDirFor(safeCwd()),
+    loopGuard: turn.loopGuard, mcpRuntime: options.mcp, workLedger: turn.workLedger,
+    engagementPolicy: session.engagementPolicy ??= new EngagementPolicyEngine(),
+    responderClaims: output.responderClaims, outcomeState: progress.outcomeState,
+    codingSession: () => loop.codingSession, toolState: turn.toolState, probeStateKey,
+    sessionLooseWork: [], deferredPostToolMessages: [], deferredResponderLedgerNotifications: [],
+    turnState: () => state.snapshot(), moveTurn: state.move,
+    fetchInlineBytes: () => {
+      const window = effectiveContextWindowTokens(loop.provider, loop.model, route.currentContextLimitTokens());
+      const estimated = compaction.estimateNextRequestTokens(messages);
+      return fetchInlineBudget(window, route.measureRequestTokens(estimated) ?? estimated, messages);
+    },
+  } satisfies SingleToolDeps;
+  let eventId = 0;
+  const nextToolEventId = () => `tool-${++eventId}`;
+  const executeSingleTool: TurnLoopDeps["executeSingleTool"] = (call, id, signal) => runSingleTool(deps, call, id, signal);
+  const applySalvagedWrite = async (salvaged: SalvagedWrite) => {
+    const signal = options.signal ?? new AbortController().signal;
+    const executed = await executeSingleTool(salvagedWriteCall(salvaged), nextToolEventId(), signal);
+    return readSalvagedWriteReceipt(salvaged, executed);
+  };
+  return { ...deps, nextToolEventId, executeSingleTool, applySalvagedWrite };
+}
+
+async function loopDependencies(turn: Turn, mcp: Awaited<ReturnType<typeof prepareMcp>>): Promise<TurnLoopDeps> {
+  const { output, options, loop, classification } = turn;
+  const conversation = await composeConversation(turn, mcp.reaContext);
+  const responders = turnResponders(turn, conversation.messages);
+  const history = createTurnHistoryWriter({
+    messages: conversation.messages, sanitizeAssistantText,
+    visibleCommitted: () => output.outputState.visibleCommitted, writeAssistantMessage: output.writers.writeAssistantMessage,
+  });
+  const progress = await turnProgress(turn, conversation);
+  const compaction = turnCompaction(turn, conversation, progress);
+  return {
+    ...toolExecution(turn, conversation, progress, responders, compaction),
+    ...turn.route, ...classification, ...history,
+    evidenceFlags: progress.evidenceFlags, featureAppAsk: progress.featureAppAsk,
+    refreshSessionState: progress.refreshSessionState, maxIterations: progress.maxIterations,
+    loop, steering: options.steering, counters: createTurnCounters(), outputState: output.outputState,
+    activePlan: turn.activePlan, buildLike: classification.buildLikeTurn, pentestLike: classification.pentestLikeTurn,
+    thinking: turn.thinking, mcpLease: mcp.lease, recoveryState: createStreamRecoveryState(), toolResultHashes: new Map(),
+    estimateNextRequestTokens: compaction.estimateNextRequestTokens, maybeAutoCompact: compaction.maybeAutoCompact,
+    refreshAgentInstructions: conversation.refreshAgentInstructions, finishTurn: output.finishTurn, liveMessages: output.liveMessages,
+  };
+}
+
 export async function runAgentTurn(
   prompt: string,
   options: AgentRunOptions = {},
 ): Promise<import("./turn-outcome.js").TurnOutcome> {
-  const agentMode: Mode =
-    options.mode === "plan" ||
-    options.mode === "agent" ||
-    options.mode === "ask"
-      ? options.mode
-      : "agent";
-  const isPlanMode = agentMode === "plan";
-  const eventPort: TurnEventPort = {
-    emit: (event) => options.onEvent?.(event),
-  };
-  const emit = eventPort.emit;
-  const outputState: TurnOutputState = { visibleCommitted: false };
-  const turnWriters = createTurnEventEmitter(eventPort, outputState);
-  const {
-    writeStatus,
-    writeNotice,
-    writeAssistantMessage,
-    writeThinkingBlock,
-    writeToolOutput,
-    writeToolCall,
-    writePlanUpdate,
-    writeToolBlocked,
-    writeAbort,
-    emitToolResult,
-    writeCompactionStarted,
-    writeCompactionDelta,
-    writeCompactionCompleted,
-    writeCompactionFailed,
-  } = turnWriters;
-  let liveMessages: ChatMessage[] = [];
-  let suppressOutcomeDiagnostics = false;
-  const responderClaims = new ResponderClaimLedger({
-    getPendingNotifications: () => jobManager.getPendingNotifications(),
-    releaseClaim: (notificationId) =>
-      jobManager.releaseResponderNotificationClaim(notificationId),
-    settleClaim: (notificationId) => {
-      if (jobManager.markAnalyzed(notificationId)) {
-        jobManager.acknowledge(notificationId);
-      }
-    },
-  });
-  const finishTurn = createTurnFinisher({
-    settleResponderClaims: () => responderClaims.settleDelivered(),
-    releaseResponderClaims: () => responderClaims.release(),
-    liveMessages: () => liveMessages,
-    diagnostics: () => !suppressOutcomeDiagnostics,
-    writeAssistantMessage,
-    emitEmptyAssistantMessage: () =>
-      emit({ type: "assistant-message", text: "" }),
-    emitTurnEnd: ({ outcome, finalAnswer, steps: endSteps }) =>
-      emit({ type: "turn-end", outcome, finalAnswer, steps: endSteps }),
-    onMessages: options.onMessages,
-    onOutcome: options.onOutcome,
-  });
-
-  let mcpLease: McpTurnLease | undefined;
-
+  const output = turnOutput(options);
+  let lease: McpTurnLease | undefined;
   try {
-    emit({
-      type: "turn-start",
-      prompt,
-      ...(options.displayPrompt !== undefined
-        ? { displayPrompt: options.displayPrompt }
-        : {}),
+    output.emit({
+      type: "turn-start", prompt,
+      ...(options.displayPrompt !== undefined ? { displayPrompt: options.displayPrompt } : {}),
     });
     const config = getConfig();
-    const thinking = options.thinking ?? config.thinking;
-    const mcpRuntime = options.mcp;
-    const mcpMentioned = hasMcpMentionSyntax(prompt);
-    if (
-      mcpRuntime &&
-      (mcpRuntime.getState().selection.mode !== "off" || mcpMentioned)
-    ) {
-      await mcpRuntime.ensureReady();
-    }
-    if (mcpRuntime && mcpMentioned) mcpRuntime.commitMentionSelection(prompt);
-    const reaContext = mcpRuntime && hasReaMention(prompt)
-      ? await reaMentionContext(mcpRuntime, options.signal ? { signal: options.signal } : {})
-      : undefined;
-    mcpLease = mcpRuntime?.beginTurn();
-    const maxSteps = options.maxSteps ?? 70;
-    const confirmPort = options.confirm ?? stdioConfirmPort;
-    const projectContext = await loadProjectContext();
-    const skillIndex = await getSkillIndex({
-      cwd: safeCwd(),
-      ...(getActiveProjectRoot()
-        ? { projectRoot: getActiveProjectRoot()! }
-        : {}),
-    });
-    const skillsAvailable = skillIndex.skills.length > 0;
-    const hasAttachedImages = Boolean(options.images?.length);
-    const imageOcrEnabled = shouldEnableImageOcr(
-      prompt,
-      hasAttachedImages,
-      options.visionProven !== false,
-    );
-    const initialProvider = options.provider ?? config.defaultProvider;
-    const initialModel = options.model ?? getProviderModel(initialProvider);
-    const loop = createTurnLoopState({
-      provider: initialProvider,
-      model: initialModel,
-      previousSuccessfulRequest: options.previousSuccessfulRequest,
-    });
-    const session: SessionPolicy = options.session ?? createSessionPolicy();
-    const classification = classifyTurnPrompt(prompt, options.history);
-    const toolRouting = createToolRouting({
-      mode: agentMode,
-      mcpPresent: Boolean(mcpRuntime),
-      subagents: session.subagents?.enabled ?? false,
-      toolCalling: options.toolCalling ?? config.toolCalling,
-      useCompactSystemPrompt: () => useCompactSystemPrompt,
-      compactPromptModes: session.compactPromptModes ??= new Map(),
-    });
-    const routeToolNames = toolRouting.routeToolNames;
-    const resolveNativeTools = toolRouting.resolveNativeTools;
-    const toolNames = routeToolNames(initialProvider, initialModel);
-    const {
-      buildLikeTurn,
-      pentestLikeTurn,
-      narrowNmapOperation,
-      informationalQuery,
-      idleOrSocialPrompt,
-    } = classification;
-    suppressOutcomeDiagnostics = classification.suppressDiagnostics;
-    await ensureProviderConfigured(loop.provider);
-    const currentContextLimitTokens = (): number | undefined =>
-      options.getContextLimitTokens
-        ? options.getContextLimitTokens(loop.provider, loop.model)
-        : options.contextLimitTokens;
-    const inputTokenBudget = providerInputTokenBudget(
-      loop.provider,
-      loop.model,
-    );
-    const effectiveLimit = effectiveContextWindowTokens(
-      loop.provider,
-      loop.model,
-      currentContextLimitTokens(),
-    );
-    const useCompactSystemPrompt = shouldUseCompactSystemPrompt(inputTokenBudget, effectiveLimit);
-    const selectToolDefs = (
-      native: boolean,
-      compact: boolean,
-      routeProvider: ProviderId = loop.provider,
-      routeModel: string = loop.model,
-    ): ToolDefinition[] | undefined =>
-      toolRouting.selectToolDefs(native, compact, routeProvider, routeModel);
-    const buildStableSystemContent = (native: boolean): string =>
-      toolRouting.buildStableSystemContent(native, loop.provider, loop.model);
-    let { dialect: toolDialect, native: nativeToolsActive } =
-      resolveNativeTools(loop.provider, loop.model);
-    if (!getActiveSessionWorkspace()) {
-      beginSessionWorkspace();
-    }
-
-    const counters = createTurnCounters();
-    const activePlan = await loadPlan(session.sessionId);
-    const toolState = createToolExecutionState(
-      activePlan,
-      createGovernorState(),
-    );
-    if (activePlan && isPlanApprovedByStatus(activePlan.status)) {
-      session.planApproved.value = true;
-    }
-    suppressOutcomeDiagnostics ||= !session.planApproved.value;
-
-    const { destinationHint, workIntent, instructionScanInput } =
-      orientTurnWorkspace({
-        prompt,
-        plan: activePlan,
-        cwd: safeCwd(),
-      });
-    const turnInstructions = await loadTurnInstructions({
-      prompt,
-      scanInput: instructionScanInput,
-      scaffoldInstructionFiles: !idleOrSocialPrompt && !informationalQuery,
-      skillNames: skillsAvailable ? skillIndex.names : new Set<string>(),
-      notify: writeNotice,
-    });
-    let agentInstructionsBlock = turnInstructions.block;
-    const activeSkillsBlock = turnInstructions.skillsBlock;
-    const selectedSkillNames = turnInstructions.selectedSkillNames;
-    const refreshAgentInstructions = async (): Promise<void> => {
-      agentInstructionsBlock = await turnInstructions.refresh();
-    };
-
-    const pentestPromptTurn = pentestLikeTurn || activePlan?.kind === "pentest";
-    const { sections: systemSections, pentestSession } =
-      await buildSystemSections({
-        prompt,
-        mode: agentMode,
-        plan: activePlan,
-        history: options.history,
-        previousTurn: options.previousTurn,
-        sessionId: session.sessionId,
-        projectContext,
-        destinationHint,
-        workIntent,
-        isPlanMode,
-        executionRulesInSystem: toolRouting.stableSystemIncludesExecutionRules(
-          loop.provider,
-          loop.model,
-        ),
-        buildLikeTurn,
-        informationalQuery,
-        idleOrSocialPrompt,
-        narrowNmapOperation,
-        pentestLikeTurn,
-        skillsAvailable,
-        skillIndex,
-        selectedSkillNames,
-        inputTokenBudget,
-        getMcpContext: () =>
-          mcpRuntime?.promptContext({
-            nativeTools: nativeToolsActive,
-            ...(agentMode === "ask" ? { askMode: true } : {}),
-            ...(isPlanMode ? { planMode: true } : {}),
-          }),
-        getProjectRoot: getActiveProjectRoot,
-        getRunningJobs: () => jobManager.getRunningJobs(session.sessionId),
-        getRecentJobs: () => jobManager.getRecentJobs(12, session.sessionId),
-      });
-    const orchestrating = session.subagents?.enabled ?? false;
-    systemSections.push(orchestrationContext(
-      orchestrating,
-      orchestrating ? resolveSubagentStrategy({ provider: initialProvider, model: initialModel }, config) : undefined,
-    ));
-    if (reaContext) systemSections.push(reaContext);
-    const composeCurrentSystemPrompt = (native: boolean): string =>
-      buildStableSystemContent(native);
-    const planContextTracker = getReliabilityPolicy().planDeltas
-      ? (session.planContextTracker ??= createPlanContextTracker()) : undefined;
-    const composed = composeTurnMessages({
-      prompt,
-      displayPrompt: options.displayPrompt,
-      images: options.images,
-      history: options.history,
-      mode: agentMode,
-      systemSections,
-      selectedSkillNames,
-      nativeToolsActive,
-      inputTokenBudget,
-      stableSystemContent: buildStableSystemContent,
-      instructionsBlock: agentInstructionsBlock,
-      skillsBlock: activeSkillsBlock,
-      plan: activePlan,
-      planApproved: session.planApproved.value,
-      planContextTracker,
-    });
-    const messages = composed.messages;
-    liveMessages = messages;
-    const refreshInjectedBlocks = (target: ChatMessage[]): void => {
-      upsertAgentInstructionsMessage(target, agentInstructionsBlock);
-      upsertActiveSkillsMessage(target, activeSkillsBlock);
-    };
-    const responderWakeSetup = setUpResponderWake({
-      prompt,
-      displayPrompt: options.displayPrompt,
-      pendingNotifications: jobManager.getPendingNotifications(
-        session.sessionId,
-      ),
-    });
-    const responderWake = responderWakeSetup.wake;
-    const responderWakeTurn = responderWakeSetup.wakeTurn;
-    const responderWakeNotificationId = responderWakeSetup.notificationId;
-    const responderWakeJobId = responderWakeSetup.jobId;
-    const responderWakeResultRevision = responderWakeSetup.resultRevision;
-    const matchesWakeRevision = responderWakeSetup.matchesRevision;
-    if (responderWakeSetup.claimedNotificationId) {
-      responderClaims.add(responderWakeSetup.claimedNotificationId, "wake");
-    }
-    const refreshResponderInbox = createResponderInboxRefresher({
-      messages,
-      wake: responderWake,
-      claims: responderClaims,
-      getRunningJobs: () => jobManager.getRunningJobs(session.sessionId),
-      getPendingNotifications: () =>
-        jobManager.getPendingNotifications(session.sessionId),
-      getResponderLeaseId: () =>
-        jobManager.getResponderLeaseId(session.sessionId),
-      claimNextNotification: (leaseId) =>
-        jobManager.claimNextResponderNotification(session.sessionId, leaseId),
-    });
-    let refreshSessionState: ReturnType<typeof buildSessionStateRefresher> = () => undefined;
-    const {
-      recoveryUserMessage,
-      upsertActionCycleRecovery,
-      recoveryProse,
-      pushAssistantHistory,
-    } = createTurnHistoryWriter({
-      messages,
-      sanitizeAssistantText,
-      visibleCommitted: () => outputState.visibleCommitted,
-      writeAssistantMessage,
-    });
-
-    const loopGuard = new LoopGuard();
-    const engagementPolicy = (session.engagementPolicy ??= new EngagementPolicyEngine());
-    const probeStateKey = createProbeStateKey({
-      getJob: (id) => jobManager.getJob(id),
-      recentJobs: () => jobManager.getRecentJobs(100, session.sessionId),
-    });
-
-
-    const recoveryState = createStreamRecoveryState();
-
-    const evidenceFlags = createTurnEvidenceFlags();
-    const featureAppAsk = userAskedForFeatureApp(prompt);
-    const sessionLooseWork: LooseWorkReceipt[] = [];
-
-    rehydrateEvidenceFlagsFromPlan(evidenceFlags, activePlan);
-
-    const mutateSessionPlan: PlanMutator = (mutator) =>
-      mutatePlan(session.sessionId, mutator);
-    const taskGate = setUpTaskGate({
-      mutatePlan: mutateSessionPlan,
-    });
-    const persistProjectRootOnPlan = taskGate.persistProjectRootOnPlan;
-    const persistTaskEvidence = taskGate.persistTaskEvidence;
-
-    refreshSessionState = buildSessionStateRefresher({
-      messages,
-      prompt,
-      refreshInjectedBlocks,
-      suppressed: idleOrSocialPrompt || informationalQuery,
-      requiresState: buildLikeTurn || pentestLikeTurn,
-      featureAppAsk,
-      pentestSession,
-      evidenceFlags,
-      activePlan: () => activePlan,
-      planContextTracker,
-      planApproved: () => session.planApproved.value,
-      runningJobs: () => jobManager.getRunningJobs(session.sessionId),
-      projectRoot: getActiveProjectRoot,
-    });
-    refreshSessionState(activePlan);
-
-    const deferredPostToolMessages: ChatMessage[] = [];
-    const deferredResponderLedgerNotifications: ResponderNotification[] = [];
-
-    const hasHistory = (options.history?.length ?? 0) > 0;
-    const buildLike = buildLikeTurn;
-    const pentestLike = looksLikePentestTask(prompt, options.history);
-    loop.codingSession = codingSessionFromContext({
-      buildLike,
-      planKind: activePlan?.kind,
-    });
-    const budget = await openTurnBudget({
-      prompt,
-      sessionId: session.sessionId,
-      plan: activePlan,
-      history: options.history,
-      maxSteps,
-      buildLike,
-      pentestLike,
-      restoreCompletedOperations: (operations) =>
-        loopGuard.restoreCompletedOperations(operations ?? []),
-    });
-    const outcomeState = budget.outcomeState;
-    const analysis = budget.analysis;
-    const maxIterations = budget.maxIterations;
-    const workLedger = new WorkLedger();
-    const turnStateMachine = createTurnStateMachine();
-    const moveTurn = turnStateMachine.move;
-
-    let nextToolEventId = 0;
-    const alreadyPrintedIds = new Set<string>();
-    const wireOccurrences = createWireOccurrenceLedger({
-      isPrinted: (eventId) => alreadyPrintedIds.has(eventId),
-      writeToolCall,
-      markPrinted: (eventId) => alreadyPrintedIds.add(eventId),
-      emitToolStart: (eventId) => emit({ type: "tool-start", id: eventId }),
-      writeToolOutput: (eventId, chunk) => writeToolOutput(eventId, chunk),
-      emitToolResult,
-      signature: (call) => loopGuard.canonicalize(call.name, call.args),
-      changeEpoch: () => loopGuard.changeEpoch,
-    });
-
-    const promptMutex = (session.promptMutex ??= createPromptMutex());
-
-    const mcpAgentToolPorts = buildMcpAgentToolPorts({
-      askMode: agentMode === "ask",
-      planMode: isPlanMode,
-      signal: options.signal,
-      autoConfirm: Boolean(options.autoConfirm),
-      session,
-      confirmPort,
-      promptMutex,
-      loopGuard,
-      step: () => loop.step,
-      isPrinted: (eventId) => alreadyPrintedIds.has(eventId),
-      markPrinted: (eventId) => alreadyPrintedIds.add(eventId),
-      writeToolCall,
-      writeToolOutput,
-      emitToolResult,
-    });
-    const failMcpAgentCall = createMcpAgentCallFailure(mcpAgentToolPorts);
-    const executeMcpAgentCall = createMcpAgentToolExecutor(mcpAgentToolPorts);
-
-    async function applySalvagedWrite(
-      salvaged: SalvagedWrite,
-    ): Promise<SalvagedWriteReceipt> {
-      const executed = await executeSingleTool(
-        salvagedWriteCall(salvaged),
-        `tool-${++nextToolEventId}`,
-        options.signal || new AbortController().signal,
-      );
-      return readSalvagedWriteReceipt(salvaged, executed);
-    }
-
-    const singleToolDeps: SingleToolDeps = {
-      ...turnWriters,
-      fetchInlineBytes: () => {
-        const window = effectiveContextWindowTokens(loop.provider, loop.model, currentContextLimitTokens());
-        const estimated = estimateNextRequestTokens(messages);
-        return fetchInlineBudget(window, measureRequestTokens(estimated) ?? estimated, messages);
-      },
-      session,
-      emit,
-      options,
-      messages,
-      prompt,
-      provider: () => loop.provider,
-      model: () => loop.model,
-      step: () => loop.step,
-      isPlanMode,
-      maxSteps,
-      pentestSession,
-      imageOcrEnabled,
-      narrowNmapOperation,
-      destinationHint,
-      workIntent,
-      scratchDir: scratchDirFor(safeCwd()),
-      loopGuard,
-      mcpRuntime,
-      workLedger,
-      confirmPort,
-      promptMutex,
-      engagementPolicy,
-      responderClaims,
-      outcomeState,
-      codingSession: () => loop.codingSession,
-      toolState,
-      alreadyPrintedIds,
-      sessionLooseWork,
-      deferredPostToolMessages,
-      deferredResponderLedgerNotifications,
-      turnState: () => turnStateMachine.snapshot(),
-      probeStateKey,
-      moveTurn,
-      persistTaskEvidence,
-      persistProjectRootOnPlan,
-      matchesWakeRevision,
-      executeMcpAgentCall,
-      responderWakeTurn,
-      responderWakeNotificationId,
-      responderWakeJobId,
-      responderWakeResultRevision,
-    };
-    const executeSingleTool = (
-      call: ToolCall,
-      toolEventId: string,
-      parentSignal: AbortSignal,
-    ): Promise<SingleToolResult> =>
-      runSingleTool(singleToolDeps, call, toolEventId, parentSignal);
-
-    const AUTO_COMPACT_KEEP_RECENT = 2;
-    let lastCompactionMsgCount = 0;
-    const compactionAttempts = new CompactionAttemptLedger();
-    const compactionExecutionState: CompactionExecutionState = {};
-    const toolResultHashes = new Map<string, boolean>();
-
-    const measureRequestTokens = (estimatedTokens: number): number | undefined =>
-      loop.providerMeasurement
-        ? projectMeasuredTokens(loop.providerMeasurement, estimatedTokens)
-        : undefined;
-    const { estimateNextRequestTokens, maybeAutoCompact } =
-      createCompactionServices({
-        messages,
-        provider: () => loop.provider,
-        model: () => loop.model,
-        dialect: () => toolDialect,
-        signal: options.signal,
-        keepRecent: AUTO_COMPACT_KEEP_RECENT,
-        sessionId: session.sessionId,
-        outcome: outcomeState,
-        ledger: workLedger,
-        attempts: compactionAttempts,
-        executionState: compactionExecutionState,
-        contextLimitTokens: currentContextLimitTokens,
-        selectTools: () =>
-          selectToolDefs(nativeToolsActive, useCompactSystemPrompt),
-        selectToolsForResolvedDialect: () => {
-          const { native } = resolveNativeTools(loop.provider, loop.model);
-          return selectToolDefs(native, useCompactSystemPrompt);
-        },
-        loadPlan: () => loadPlan(session.sessionId),
-        loadPlanStrict: () => loadPlan(session.sessionId),
-        projectRoot: getActiveProjectRoot,
-        detectPackageManager,
-        pendingNotifications: () =>
-          jobManager.getPendingNotifications(session.sessionId),
-        runningJobs: () => jobManager.getRunningJobs(session.sessionId),
-        recentJobs: () => jobManager.getRecentJobs(12, session.sessionId),
-        subagents: () => session.subagents?.list() ?? [],
-        requestSnapshot: () => loop.lastSuccessfulRequestSnapshot,
-        measureRequestTokens,
-        thinking: () => thinking,
-        outputReserve: toolsAttached => stepBudget({
-          provider: loop.provider, model: loop.model, contextLimitTokens: currentContextLimitTokens(), nativeToolsActive, thinking,
-        }, loop, toolsAttached).minimumStepMaxTokens,
-        clearRequestSnapshot: () => {
-          loop.lastSuccessfulRequestSnapshot = undefined;
-          options.onRequestSnapshotInvalidated?.();
-        },
-        clearProviderMeasurement: () => {
-          loop.providerMeasurement = undefined;
-        },
-        instructionsBlock: () => agentInstructionsBlock,
-        skillsBlock: () => activeSkillsBlock,
-        planApproved: () => session.planApproved.value,
-        resetReadOnlyGuard: () => loopGuard.resetReadOnly(),
-        restoreRequestContext: composed.restoreRequestContext,
-        refreshSessionState: (plan, target) => refreshSessionState(plan ?? null, target),
-        setLastCompactionMsgCount: (count) => {
-          lastCompactionMsgCount = count;
-        },
-        writeDelta: writeCompactionDelta,
-        onUsage: (completion) => {
-          for (const discarded of claimDiscardedAttemptUsage(completion.operationUsage)) {
-            emit({ type: "token-usage", ...discarded, auxiliary: true });
-          }
-          if (!completion.usage) return;
-          const attempt = contextAttemptFromOperationUsage(
-            completion.operationUsage,
-          );
-          emit({
-            type: "token-usage",
-            usage: completion.usage,
-            provider: completion.provider,
-            model: completion.model,
-            ...(completion.api ? { api: completion.api } : {}),
-            ...(attempt.kind === "generation" ? { attempt } : {}),
-            auxiliary: true,
-          });
-        },
-        writeStarted: writeCompactionStarted,
-        writeFailed: writeCompactionFailed,
-        writeCompleted: writeCompactionCompleted,
-        notify: writeNotice,
-        audit: (event, payload) => {
-          void auditLog(event, payload);
-        },
-      });
-    loop.providerMeasurement = providerContextMeasurement(
-      options.providerReportedContextTokens,
-      estimateNextRequestTokens(messages.slice(0, 1 + (options.history?.length ?? 0))),
-    );
-
-    const loopDeps: TurnLoopDeps = {
-      ...singleToolDeps,
-      options,
-      steering: options.steering,
-      ...turnWriters,
-      loop,
-      counters,
-      evidenceFlags,
-      outputState,
-      maxIterations,
-      activePlan,
-      buildLike,
-      buildLikeTurn,
-      pentestLike,
-      pentestLikeTurn,
-      featureAppAsk,
-      informationalQuery,
-      idleOrSocialPrompt,
-      useCompactSystemPrompt,
-      thinking,
-      mcpLease,
-      wireOccurrences,
-      recoveryState,
-      toolResultHashes,
-      dialect: () => toolDialect,
-      setDialect: (dialect, native) => {
-        toolDialect = dialect;
-        nativeToolsActive = native;
-      },
-      nativeToolsActive: () => nativeToolsActive,
-      composeCurrentSystemPrompt,
-      currentContextLimitTokens,
-      estimateNextRequestTokens,
-      measureRequestTokens,
-      selectToolDefs,
-      maybeAutoCompact,
-      resolveNativeTools,
-      refreshResponderInbox,
-      awaitingResponderWake: () =>
-        awaitsResponderWake(
-          jobManager.getRunningJobs(session.sessionId),
-          jobManager.getResponderLeaseId(session.sessionId) !== undefined,
-        ),
-      refreshAgentInstructions,
-      refreshSessionState,
-      recoveryUserMessage,
-      applySalvagedWrite,
-      finishTurn,
-      executeSingleTool,
-      nextToolEventId: () => `tool-${++nextToolEventId}`,
-      pushAssistantHistory,
-      liveMessages: () => liveMessages,
-      upsertActionCycleRecovery,
-    };
-
-    return await withSessionAffinity(session.sessionId, () =>
-      runTurnRounds(loopDeps, {
-        delay: (ms) => delay(ms, options.signal),
-      }),
+    const mcp = await prepareMcp(prompt, options);
+    lease = mcp.lease;
+    const turn = await prepareTurn(prompt, options, output, config);
+    const deps = await loopDependencies(turn, mcp);
+    return await withSessionAffinity(turn.session.sessionId, () =>
+      runTurnRounds(deps, { delay: ms => delay(ms, options.signal) }),
     );
   } catch (error) {
-    const isAbort = isAbortError(error, options.signal);
-    if (isAbort) {
-      writeAbort();
-      return finishTurn("", 0, "aborted");
+    if (isAbortError(error, options.signal)) {
+      output.writers.writeAbort();
+      return output.finishTurn("", 0, "aborted");
     }
-    responderClaims.release();
-    const msg = `Error: ${error instanceof Error ? error.message : String(error)}`;
-    if (options.onMessages) {
-      try {
-        options.onMessages(buildTurnHistory(liveMessages, msg));
-      } catch {
-      }
+    output.responderClaims.release();
+    const message = error instanceof Error ? error.message : String(error);
+    try {
+      options.onMessages?.(buildTurnHistory(output.liveMessages(), `Error: ${message}`));
+    } catch {
     }
-    emit({
-      type: "turn-error",
-      message: error instanceof Error ? error.message : String(error),
-    });
+    output.emit({ type: "turn-error", message });
     throw error;
   } finally {
-    mcpLease?.release();
+    lease?.release();
   }
 }
 

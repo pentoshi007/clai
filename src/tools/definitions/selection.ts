@@ -1,15 +1,17 @@
 import type { ToolDefinition } from "../../types.js";
 import { TOOL_DEFINITIONS } from "./aggregate.js";
-import { NON_REGISTRY_TOOL_NAMES } from "../definitions.js";
+import { mcpCodeDefinition, mcpCodeEnabled } from "./mcp-code.js";
+import { mcpSearchDefinition } from "./mcp-search.js";
 
-export const byName = new Map(TOOL_DEFINITIONS.map((d) => [d.name, d]));
+export const knownDefinitions = [...TOOL_DEFINITIONS, mcpCodeDefinition, mcpSearchDefinition];
+export const byName = new Map(knownDefinitions.map(d => [d.name, d]));
 
 export function getToolDefinitions(filter?: {
   askMode?: boolean;
   names?: string[];
   compact?: boolean;
 }): ToolDefinition[] {
-  let defs = TOOL_DEFINITIONS;
+  let defs = mcpCodeEnabled() ? [...TOOL_DEFINITIONS, mcpCodeDefinition] : TOOL_DEFINITIONS;
   if (filter?.askMode) {
     defs = defs.filter((d) => d.askMode);
   }
@@ -22,29 +24,4 @@ export function getToolDefinitions(filter?: {
 
 export function getCompactToolDefinitions(): ToolDefinition[] {
   return getToolDefinitions({ compact: true });
-}
-
-export function assertDefinitionRegistryConsistency(
-  registryKeys: string[],
-): void {
-  const reg = new Set(registryKeys);
-  const defNames = new Set(TOOL_DEFINITIONS.map((d) => d.name));
-  const wires = new Set<string>();
-
-  for (const d of TOOL_DEFINITIONS) {
-    if (wires.has(d.wireName)) {
-      throw new Error(`Duplicate wire name: ${d.wireName}`);
-    }
-    wires.add(d.wireName);
-    if (!NON_REGISTRY_TOOL_NAMES.has(d.name) && !reg.has(d.name)) {
-      throw new Error(
-        `Definition "${d.name}" has no toolRegistry handler (and is not a meta tool)`,
-      );
-    }
-  }
-  for (const key of registryKeys) {
-    if (!defNames.has(key)) {
-      throw new Error(`toolRegistry key "${key}" has no ToolDefinition`);
-    }
-  }
 }

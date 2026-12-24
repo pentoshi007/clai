@@ -1,3 +1,4 @@
+import { compactToolSchema } from "./schema-compact.js";
 import type { McpToolMetadata } from "./types.js";
 
 export interface McpFailureContext {
@@ -17,12 +18,16 @@ export function isArgumentRejection(output: string): boolean {
 }
 
 export function argumentHint(tool: McpToolMetadata): string {
-  const names = Object.keys(tool.inputSchema.properties);
-  if (names.length === 0) return `${tool.canonicalName} takes no arguments.`;
-  const required = new Set(tool.inputSchema.required ?? []);
-  const listed = names
-    .slice(0, MAX_LISTED_ARGUMENTS)
-    .map((name) => (required.has(name) ? `${name} (required)` : name));
+  const { inputSchema, canonicalName } = tool;
+  const required = new Set(inputSchema.required ?? []);
+  const names = [...new Set([...required, ...Object.keys(inputSchema.properties)])];
+  const schema = JSON.stringify(compactToolSchema(inputSchema));
+  const details = schema.length <= 1_200 ? `args=${schema}` : `Read mcp.tools query=${JSON.stringify(canonicalName)} for exact types.`;
+  if (!names.length) {
+    const simple = Object.keys(inputSchema).every(key => ["type", "properties", "required"].includes(key));
+    return simple ? `${canonicalName} takes no arguments.` : `Check ${canonicalName}: ${details}`;
+  }
+  const listed = names.slice(0, MAX_LISTED_ARGUMENTS).map(name => required.has(name) ? `${name} (required)` : name);
   const rest = names.length > MAX_LISTED_ARGUMENTS ? `, … ${names.length - MAX_LISTED_ARGUMENTS} more` : "";
-  return `Accepted arguments for ${tool.canonicalName}: ${listed.join(", ")}${rest}. Pass only these names; read exact types with mcp.tools.`;
+  return `Accepted arguments for ${canonicalName}: ${listed.join(", ")}${rest}. ${details}`;
 }

@@ -15,6 +15,22 @@ function generate(cwd: string, check = true): void {
   execFileSync(process.execPath, ["--import", tsxLoader, "scripts/embed-skills.ts", ...(check ? ["--check"] : [])], { cwd, stdio: "pipe" });
 }
 
+async function copySkillSources(fixture: string): Promise<string> {
+  await mkdir(join(fixture, "scripts"), { recursive: true });
+  await mkdir(join(fixture, "src", "skills"), { recursive: true });
+  await writeFile(join(fixture, "package.json"), '{"type":"module"}\n');
+  await cp(join(root, "scripts", "embed-skills.ts"), join(fixture, "scripts", "embed-skills.ts"));
+  for (const file of ["discover.ts", "frontmatter.ts", "types.ts", "bundled-catalog.generated.ts", "bundled-content.generated.ts"]) {
+    await cp(join(root, "src", "skills", file), join(fixture, "src", "skills", file));
+  }
+  await cp(join(root, "resources"), join(fixture, "resources"), { recursive: true });
+  const skills = join(fixture, "resources", "skills");
+  const path = join(skills, "clai-superman-skill", "SKILL.md");
+  await writeFile(join(skills, ".DS_Store"), "\u0000");
+  await writeFile(join(dirname(path), ".DS_Store"), "\u0000");
+  return path;
+}
+
 describe("shipped security skill sources", () => {
   it("keeps metadata, content digest and every embedded file identical to the Markdown sources", async () => {
     expect(() => generate(root)).not.toThrow();
@@ -45,16 +61,8 @@ describe("shipped security skill sources", () => {
   it("fails on source/generated drift and rejects invalid bundles without mutating the checkout", async () => {
     const fixture = await mkdtemp(join(tmpdir(), "clai-skill-drift-"));
     try {
-      await mkdir(join(fixture, "scripts"), { recursive: true });
-      await mkdir(join(fixture, "src", "skills"), { recursive: true });
-      await writeFile(join(fixture, "package.json"), '{"type":"module"}\n');
-      await cp(join(root, "scripts", "embed-skills.ts"), join(fixture, "scripts", "embed-skills.ts"));
-      for (const file of ["discover.ts", "frontmatter.ts", "types.ts", "bundled-catalog.generated.ts", "bundled-content.generated.ts"]) {
-        await cp(join(root, "src", "skills", file), join(fixture, "src", "skills", file));
-      }
-      await cp(join(root, "resources"), join(fixture, "resources"), { recursive: true });
+      const path = await copySkillSources(fixture);
       expect(() => generate(fixture)).not.toThrow();
-      const path = join(fixture, "resources", "skills", "clai-superman-skill", "SKILL.md");
       const original = await readFile(path, "utf8");
       const changed = `${original}\nDrift marker.\n`;
       await writeFile(path, changed);
@@ -71,10 +79,8 @@ describe("shipped security skill sources", () => {
   }, 15_000);
 
   it("ships the library and drift checks through npm, standalone builds and CI", async () => {
-    const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as {
-      files: string[];
-      scripts: Record<string, string>;
-    };
+    const json = await readFile(join(root, "package.json"), "utf8");
+    const manifest: { files: string[]; scripts: Record<string, string> } = JSON.parse(json);
     expect(manifest.files).toContain("resources/skills");
     expect(manifest.files).toContain("guides/security-skill.md");
     expect(manifest.files).toContain("test/fixtures/security-skill-scenarios.json");

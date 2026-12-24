@@ -10,6 +10,7 @@ import {
   trimContinuation,
 } from "./compaction-continuation.js";
 import { latestUserMessage } from "./latest-user-message.js";
+import { compactedMcpTools, restoreMcpCatalog } from "./compaction-mcp.js";
 import {
   hasCompletedConversationTurn,
   recentUserPrompts,
@@ -297,6 +298,7 @@ function memoryMessage(source: Source, text: string, history: ReturnType<typeof 
       recentUserPrompts: prompts.filter(prompt => !prompt.message || !retained.has(prompt.message))
         .map(({ content, truncated }) => ({ content, ...(truncated ? { truncated } : {}) })),
       userInstructions: reconciled.instructions,
+      ...compactedMcpTools(source.messages),
       ...(skills.length ? { skills } : {}),
     },
   };
@@ -330,6 +332,7 @@ function continuation(source: Source, summary: Summary): ChatMessage[] {
   let compacted: ChatMessage[] = [];
   for (const tier of TAIL_SOFT_TIERS) {
     compacted = [...head, ...trimContinuation(tail, protectedMessages, middle, tier)];
+    restoreMcpCatalog(messages, compacted);
     upsertAgentInstructionsMessage(compacted, instructions);
     if (estimateMessagesTokens(compacted) <= POST_COMPACT_SOFT_UPPER_BAND_TOKENS) break;
   }

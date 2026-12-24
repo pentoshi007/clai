@@ -61,7 +61,7 @@ type AnthropicContentBlock =
   | {
       type: "tool_result";
       tool_use_id: string;
-      content: string;
+      content: string | { type: "tool_reference"; tool_name: string }[];
       is_error?: boolean;
     };
 
@@ -329,10 +329,12 @@ export function toAnthropicToolMessages(
 export function anthropicToolBodyFields(options: {
   tools?: ToolDefinition[] | undefined;
   toolChoice?: ToolChoice | undefined;
+  deferred?: ReadonlyMap<string, ToolDefinition> | undefined;
 }): Record<string, unknown> {
   if (!options.tools?.length) return {};
+  const deferred = toAnthropicTools(Array.from(options.deferred?.values() ?? []));
   return {
-    tools: toAnthropicTools(options.tools),
+    tools: [...toAnthropicTools(options.tools), ...deferred.map(tool => ({ ...tool, defer_loading: true }))],
     tool_choice: mapToolChoiceToAnthropic(options.toolChoice),
   };
 }

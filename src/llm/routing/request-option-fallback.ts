@@ -76,39 +76,32 @@ export function outputTokenAdaptedRequest(
   return { ...request, maxTokens: rejection.maxTokens };
 }
 
-function adaptedRequest(
-  request: CompletionRequest,
-  error: unknown,
-): CompletionRequest | undefined {
+function portableToolRequest(request: CompletionRequest): CompletionRequest | undefined {
+  if (!request.tools?.some(tool => tool.name === "mcp.search")) return;
+  return { ...request, tools: request.tools.filter(tool => tool.name !== "mcp.search") };
+}
+
+function autoToolChoice(request: CompletionRequest, text: string): CompletionRequest | undefined {
+  if (request.toolChoice === undefined || request.toolChoice === "auto" || !/tool_choice/.test(text)) return;
+  if (!/only\s+["'`]?auto["'`]?\s+(?:is\s+)?supported|(?:supports?|supported)\s+only\s+["'`]?auto/.test(text)) return;
+  return request.toolChoice === "none"
+    ? { ...request, tools: undefined, toolChoice: undefined, parallelToolCalls: undefined }
+    : { ...request, toolChoice: "auto" };
+}
+
+function adaptedRequest(request: CompletionRequest, error: unknown): CompletionRequest | undefined {
   const text = errorText(error);
   if (!text) return;
-  const outputAdapted = outputTokenAdaptedRequest(request, error);
-  if (outputAdapted) return outputAdapted;
-  if (
-    request.toolChoice !== undefined &&
-    request.toolChoice !== "auto" &&
-    /tool_choice/.test(text) &&
-    /only\s+["'`]?auto["'`]?\s+(?:is\s+)?supported|(?:supports?|supported)\s+only\s+["'`]?auto/.test(text)
-  ) {
-    return request.toolChoice === "none"
-      ? {
-          ...request,
-          tools: undefined,
-          toolChoice: undefined,
-          parallelToolCalls: undefined,
-        }
-      : { ...request, toolChoice: "auto" };
-  }
-  if (
-    !/not support|unsupported|unknown|unrecognized|not allowed|not permitted|does not accept/.test(text)
-  ) return;
+  const adapted = outputTokenAdaptedRequest(request, error) ?? autoToolChoice(request, text);
+  if (adapted) return adapted;
+  if (/\b(?:tool_search(?:_output|_call)?|defer_loading|tool_reference)\b/.test(text)) return portableToolRequest(request);
+  if (!/not support|unsupported|unknown|unrecognized|not allowed|not permitted|does not accept/.test(text)) return;
   if (request.parallelToolCalls !== undefined && /parallel_tool_calls/.test(text)) {
     return { ...request, parallelToolCalls: undefined };
   }
   if (request.temperature !== undefined && /\btemperature\b/.test(text)) {
     return { ...request, temperature: undefined };
   }
-  return;
 }
 
 export async function withRequestOptionFallback<T>(

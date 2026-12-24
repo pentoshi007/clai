@@ -1,3 +1,4 @@
+import { applyResponsesSearch, supportsMcpSearch } from "./mcp-search.js";
 import { createHash } from "node:crypto";
 
 import type {
@@ -344,10 +345,44 @@ function applyResponsesTools(
   }
 }
 
-export function buildResponsesBody(
-  config: ResponsesDialectConfig,
-  options: BuildResponsesBodyOptions,
-): string {
+function responsesReasoning(config: ResponsesDialectConfig, plan: RequestPlanV1, model: string) {
+  const exact = mainEffortProbe(config.providerId, model);
+  if (exact !== undefined) return { effort: exact };
+  if (plan.controls.controlSuppression) return;
+  const { reasoning } = plan.controls;
+  const payload = config.reasoningPayload(reasoning, model);
+  if (!reasoning || config.providerId === "meta" || config.providerId === "sarvam") return payload;
+  if (!hasMainEffortKnowledge(config.providerId, model)) return payload;
+  return { ...payload, effort: reasoning.enabled ? reasoning.effort : "none" };
+}
+
+function responsesTimeline(config: ResponsesDialectConfig, options: BuildResponsesBodyOptions, plan: RequestPlanV1) {
+  const supportsTools = (config.providerId !== "sarvam" && config.providerId !== "grok") ||
+    (modelCatalogFacts(config.providerId, options.model)?.tools !== false && !isTextOnlyModel(config.providerId, options.model));
+  const input = toResponsesInput(
+    [...plan.timeline.messages], plan.images.visionAccepted,
+    { target: plan.replay.target, observe: options.reasoningArtifactReplayObserver }, config, supportsTools,
+  );
+  const tools = toResponsesTools(supportsTools ? [...plan.tools.definitions] : undefined, config.toolStrict);
+  if (config.providerId === "openai" && supportsMcpSearch(config.providerId, options.model)) applyResponsesSearch(input, tools);
+  return { input, tools };
+}
+
+function responsesInstructions(config: ResponsesDialectConfig, plan: RequestPlanV1) {
+  if (config.instructionsField !== "instructions" && config.instructionsField !== "leading-instructions") return;
+  const messages = config.instructionsField === "leading-instructions" ? plan.timeline.messages.slice(0, 1) : plan.timeline.messages;
+  return messages.filter(m => m.role === "system").map(m => m.content).filter(Boolean).join("\n\n");
+}
+
+function applyOutputControls(body: Record<string, unknown>, config: ResponsesDialectConfig, plan: RequestPlanV1) {
+  if (config.maxTokensField) delete body.max_output_tokens;
+  if (config.maxTokensField !== "omit") body[config.maxTokensField ?? "max_output_tokens"] = responsesMaxOutputTokens(plan);
+  if (config.omitSampling) return;
+  body.temperature = plan.controls.temperature;
+  if (plan.controls.topP !== undefined) body.top_p = plan.controls.topP;
+}
+
+export function buildResponsesBody(config: ResponsesDialectConfig, options: BuildResponsesBodyOptions): string {
   const plan = compileRequestPlan({
     provider: config.providerId,
     model: options.model,
@@ -361,45 +396,10 @@ export function buildResponsesBody(
     temperature: options.temperature,
     maxTokens: options.maxTokens,
   });
-  let reasoning = plan.controls.controlSuppression
-    ? undefined
-    : config.reasoningPayload(plan.controls.reasoning, options.model);
-  const exactEffort = mainEffortProbe(config.providerId, options.model);
-  if (exactEffort !== undefined) reasoning = { effort: exactEffort };
-  else if (config.providerId !== "meta" && config.providerId !== "sarvam" && hasMainEffortKnowledge(config.providerId, options.model) && plan.controls.reasoning && !plan.controls.controlSuppression) {
-    reasoning = { ...reasoning, effort: plan.controls.reasoning.enabled ? plan.controls.reasoning.effort : "none" };
-  }
-  const supportsTools = (config.providerId !== "sarvam" && config.providerId !== "grok") ||
-    (modelCatalogFacts(config.providerId, options.model)?.tools !== false &&
-      !isTextOnlyModel(config.providerId, options.model));
-  const input = toResponsesInput(
-    [...plan.timeline.messages],
-    plan.images.visionAccepted,
-    {
-      target: plan.replay.target,
-      observe: options.reasoningArtifactReplayObserver,
-    },
-    config,
-    supportsTools,
-  );
-  const tools = toResponsesTools(
-    supportsTools && plan.tools.definitions.length ? [...plan.tools.definitions] : undefined,
-    config.toolStrict,
-  );
+  const { input, tools } = responsesTimeline(config, options, plan);
   const body: Record<string, unknown> = { model: options.model, input };
-  if (config.instructionsField === "instructions" || config.instructionsField === "leading-instructions") {
-    const instructionMessages = config.instructionsField === "leading-instructions"
-      ? plan.timeline.messages.slice(0, 1)
-      : plan.timeline.messages;
-    const instructions = instructionMessages
-      .filter((m) => m.role === "system")
-      .map((m) => m.content)
-      .filter(Boolean)
-      .join("\n\n");
-    if (instructions) {
-      body.instructions = instructions;
-    }
-  }
+  const instructions = responsesInstructions(config, plan);
+  if (instructions) body.instructions = instructions;
   const context = {
     model: options.model,
     messages: options.messages,
@@ -408,17 +408,8 @@ export function buildResponsesBody(
     parallelToolCalls: options.parallelToolCalls,
   };
   Object.assign(body, config.bodyExtras(context));
-  body.max_output_tokens = responsesMaxOutputTokens(plan);
-  if (config.maxTokensField === "omit") {
-    delete body.max_output_tokens;
-  } else if (config.maxTokensField) {
-    body[config.maxTokensField] = body.max_output_tokens;
-    delete body.max_output_tokens;
-  }
-  if (!config.omitSampling) {
-    body.temperature = plan.controls.temperature;
-    if (plan.controls.topP !== undefined) body.top_p = plan.controls.topP;
-  }
+  applyOutputControls(body, config, plan);
+  const reasoning = responsesReasoning(config, plan, options.model);
   if (reasoning) body.reasoning = reasoning;
   if (options.stream) body.stream = true;
   applyResponsesTools(body, tools, options.parallelToolCalls, config.omitParallelToolCalls);

@@ -68,6 +68,7 @@ function hasCompleteResult(result: ToolResult, content: string): boolean {
 
 function recordedResult(ports: ToolResultRecorderPorts, record: ToolResultRecord) {
   const { call, result, contextOutput } = record;
+  if (call.name === "mcp.search" && result.ok) return { content: result.output, evidence: undefined, reminded: false };
   const header = `Tool ${call.name} result (exit=${result.exitCode ?? 0}, ok=${result.ok}):\n`;
   const reminder = maybeAppendPlanModeReminder(header + contextOutput, {
     isPlanMode: record.isPlanMode, planApproved: record.planApproved, hasDraftPlan: record.hasDraftPlan,
@@ -96,6 +97,7 @@ export const createToolResultRecorder = (ports: ToolResultRecorderPorts) => ({
       ports.messages.push({ role: "tool", content });
     }
     const message = ports.messages[ports.messages.length - 1]!;
+    if (result.mcpTools?.length) message.mcpTools = result.mcpTools;
     if (evidence) message.toolResultEvidence = evidence;
     if (result.subagentReceipt && content.includes(result.output)) message.subagentReceipt = result.subagentReceipt;
     const deferred = deferredImageMessage(call, result);

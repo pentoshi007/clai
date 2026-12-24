@@ -11,20 +11,14 @@ import type {
 
 function coerceSchema(schema: unknown): JsonSchemaObject {
   if (typeof schema === "object" && schema !== null && !Array.isArray(schema)) {
-    const record = schema as Record<string, unknown>;
+    const record = { ...schema } as Record<string, unknown>;
     const properties =
       typeof record.properties === "object" && record.properties !== null
         ? (record.properties as Record<string, unknown>)
         : {};
-    const required = Array.isArray(record.required)
-      ? record.required.filter((entry): entry is string => typeof entry === "string")
-      : undefined;
-    return {
-      ...record,
-      type: "object",
-      properties,
-      ...(required !== undefined ? { required } : {}),
-    };
+    if (Array.isArray(record.required)) record.required = record.required.filter(entry => typeof entry === "string");
+    else delete record.required;
+    return { ...record, type: "object", properties };
   }
   return { type: "object", properties: {} };
 }

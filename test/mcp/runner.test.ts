@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expectWirePrefix, wirePrefix } from "../agent/wire-prefix.js";
 import type { AgentEvent } from "../../src/agent/events.js";
 import { runAgentTurn } from "../../src/agent/runner.js";
 import type { ChatMessage, CompletionRequest, CompletionResult } from "../../src/types.js";
@@ -9,6 +11,7 @@ import type { ToolCallingMode } from "../../src/llm/tool-protocol.js";
 import { McpManager, type McpTransportFactory } from "../../src/mcp/manager.js";
 import { McpRuntime } from "../../src/mcp/runtime.js";
 import { MCP_AGENT_TOOL_NAMES } from "../../src/tools/definitions.js";
+import { createMcpAgentToolExecutor, runMcpAgentTool } from "../../src/agent/turn/mcp-agent-tools.js";
 import type { McpTransport } from "../../src/mcp/transport.js";
 import type {
   JsonRpcNotification,
@@ -510,4 +513,177 @@ it.each(["native", "text"] as const)("allows a silent hour-long MCP call through
     vi.useRealTimers();
     request.mockRestore();
   }
+});
+
+it.each(["native", "text"] as const)("routes %s MCP discovery and correction through a paginated stdio server", async toolCalling => {
+  await runtime.closeAll();
+  const fixture = fileURLToPath(new URL("./fixtures/mock-stdio-server.mjs", import.meta.url));
+  const config = { servers: { docs: { command: process.execPath, args: [fixture] } } };
+  writeFileSync(join(workspace, ".clai", "mcp.json"), JSON.stringify(config));
+  const discovery = { workspaceFolder: workspace, homeDir: home, env: { XDG_CONFIG_HOME: join(home, ".config") } };
+  const manager = new McpManager({ discovery });
+  runtime = new McpRuntime({ manager });
+  const dispatched = vi.spyOn(manager, "callTool");
+  const requests: CompletionRequest[] = [];
+  const name = "mcp.docs.echo";
+  const calls = [
+    { name: "mcp.enable", args: { server: "docs" } },
+    { name: "mcp.tools", args: { names: [name, "mcp.docs.write_file"] } },
+    { name: "mcp.call", args: { name, arguments: {} } },
+    { name: "mcp.call", args: { name, arguments: { text: "stdio round trip" } } },
+  ];
+  streamMock.mockImplementation(async (request: CompletionRequest, onToken: (text: string) => void): Promise<CompletionResult> => {
+    const call = calls[requests.length];
+    requests.push({ ...request, messages: structuredClone(request.messages), tools: structuredClone(request.tools) });
+    const base = { provider: "openai", model: "gpt-4o-mini" } as const;
+    if (call && toolCalling === "native") {
+      return { ...base, finishReason: "tool_calls", text: "", toolCalls: [{ id: `step-${requests.length}`, ...call }] };
+    }
+    const text = call ? `<tool_call>${JSON.stringify(call)}</tool_call>` : "The echo matched.";
+    onToken(text);
+    return { ...base, text, finishReason: "stop" };
+  });
+  await runAgentTurn("Check the docs echo tool.", {
+    mcp: runtime, provider: "openai", model: "gpt-4o-mini", maxSteps: 6, autoConfirm: true, toolCalling,
+  });
+  expect(requests).toHaveLength(5);
+  const receipts = (index: number) => requests[index]!.messages.filter(m => m.role === "tool").at(-1)?.content;
+  expect(requests[1]!.messages.some(message => message.content.includes("mcp.docs.write_file args="))).toBe(true);
+  expect(receipts(2)).toContain("MCP tools 1–2 of 2");
+  expect(receipts(3)).toContain("Not sent: missing text");
+  expect(receipts(4)).toContain("echo: stdio round trip");
+  expect(dispatched).toHaveBeenCalledTimes(1);
+  for (let i = 1; i < requests.length; i++) {
+    for (const route of ["chat", "responses", "anthropic", "gemini"] as const) {
+      expectWirePrefix(requests[i - 1]!, requests[i]!, route);
+    }
+  }
+});
+
+const lookup = 'const a = await call("mcp.docs.lookup", {id:"one"});';
+const chain = `${lookup} const b = await call("mcp.docs.lookup", {id:a}); return b;`;
+const execute = (code: string) => ({ name: "mcp.execute", args: { code } });
+
+function codeModeCases() {
+  beforeEach(() => { vi.stubEnv("CLAI_MCP_CODE_MODE", "1"); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("runs two dependent reads in one model round without an intermediate receipt", async () => {
+    streamMock.mockReturnValueOnce({
+      text: "", provider: "openai", model: "gpt-4o-mini", finishReason: "tool_calls",
+      toolCalls: [{ id: "program", ...execute(chain) }],
+    }).mockReturnValue({ text: "Record found.", provider: "openai", model: "gpt-4o-mini", finishReason: "stop" });
+    await runAgentTurn("Look up the linked documentation record", {
+      provider: "openai", model: "gpt-4o-mini", mcp: runtime, toolCalling: "native", maxSteps: 3, autoConfirm: true,
+    });
+    expect(streamMock).toHaveBeenCalledTimes(2);
+    expect(remoteCalls.map(call => call.args.id)).toEqual(["one", "record:one"]);
+    const next: CompletionRequest = streamMock.mock.calls[1]![0];
+    expect(next.tools?.some(tool => tool.name === "mcp.execute")).toBe(true);
+    const receipts = next.messages.filter(message => message.role === "tool");
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]?.content).toContain("record:record:one");
+    expect(receipts[0]?.mcpTools).toEqual(["mcp.docs.lookup", "mcp.docs.lookup"]);
+  });
+
+  it("rejects denied, non-agent, disabled and deselected programs", async () => {
+    const confirm = vi.fn(async () => false);
+    const runCall = createMcpAgentToolExecutor({
+      confirm, askMode: false, showCall: vi.fn(), writeOutput: vi.fn(), emitResult: vi.fn(), recordAttempt: vi.fn(),
+    });
+    expect((await runCall(runtime, execute(chain), "deny")).ok).toBe(false);
+    expect(confirm).toHaveBeenCalledOnce();
+    for (const mode of [{ askMode: true }, { planMode: true }]) {
+      expect((await runMcpAgentTool(runtime, execute(chain), mode)).ok).toBe(false);
+    }
+    runtime.selectOff();
+    expect((await runMcpAgentTool(runtime, execute(chain))).ok).toBe(false);
+    vi.stubEnv("CLAI_MCP_CODE_MODE", "0");
+    expect((await runMcpAgentTool(runtime, execute(chain))).output).toContain("disabled");
+    expect(remoteCalls).toEqual([]);
+  });
+}
+
+describe("MCP Code Mode", codeModeCases);
+
+describe("MCP program boundaries", () => {
+  beforeEach(() => { vi.stubEnv("CLAI_MCP_CODE_MODE", "1"); });
+  afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+  it.each([
+    'return process.env;', 'return a.__proto__;', 'return a["constructor"];', 'return a[other];',
+    'return import("node:fs");', 'while(true){} return a;', 'return (() => a)();',
+    'const b = call("shell.exec",{}); return b;', 'const b = call("lookup",{}); return b;',
+    'const b = call("mcp.docs.lookup",{id:missing}); return b;', 'return a;'.repeat(9),
+  ])("rejects invalid code before dispatch: %s", async suffix => {
+    expect((await runMcpAgentTool(runtime, execute(lookup + suffix))).ok).toBe(false);
+    expect(remoteCalls).toEqual([]);
+  });
+
+  it("projects fields and bounds outputs, including mixed structured responses", async () => {
+    const send = vi.spyOn(runtime, "callTool").mockResolvedValueOnce({ ok: true, output: 'found\n{"rows":[{"id":23,"extra":"omit"}]}' });
+    const selected = await runMcpAgentTool(runtime, execute(`${lookup} return {n:a.rows.length, ids:pluck(a.rows,"id")};`));
+    expect(selected.output).toBe('{"n":1,"ids":[23]}');
+    send.mockResolvedValueOnce({ ok: true, output: "x".repeat(20_001) });
+    expect((await runMcpAgentTool(runtime, execute(`${lookup} return a;`))).ok).toBe(false);
+  });
+
+  it("stops on cancellation, invalid arguments and untrusted tools", async () => {
+    expect((await runMcpAgentTool(runtime, execute(chain), { signal: AbortSignal.abort() })).exitCode).toBe(130);
+    expect((await runMcpAgentTool(runtime, execute(chain.replace('{id:"one"}', '{}')))).ok).toBe(false);
+    readOnly = false;
+    await runtime.refresh({ force: true });
+    expect((await runMcpAgentTool(runtime, execute(chain))).ok).toBe(false);
+    expect(remoteCalls).toEqual([]);
+  });
+});
+
+it("loads an active definition via native search and routes a direct call through the MCP runtime", async () => {
+  const requests: CompletionRequest[] = [];
+  streamMock.mockImplementation((request: CompletionRequest) => {
+    requests.push(structuredClone({ messages: request.messages, tools: request.tools }));
+    const base = { provider: "openai", model: "gpt-5.4", finishReason: "tool_calls", text: "" };
+    if (requests.length === 1) return { ...base, toolCalls: [{ id: "s1", name: "mcp.search", args: { query: "lookup" } }] };
+    if (requests.length === 2) return { ...base, toolCalls: [{ id: "s2", name: "mcp_docs_lookup", args: { id: "42" } }] };
+    return { ...base, text: "The record is 42.", finishReason: "stop" };
+  });
+  await runAgentTurn("Read record 42", { mcp: runtime, provider: "openai", model: "gpt-5.4", maxSteps: 4, toolCalling: "native" });
+  expect(requests[0]?.tools?.some(tool => tool.name === "mcp.search")).toBe(true);
+  const receipt = requests[1]?.messages.find(message => message.role === "tool");
+  expect(receipt?.mcpTools).toEqual(["mcp.docs.lookup"]);
+  const wire = wirePrefix({ ...requests[1]!, provider: "openai", model: "gpt-5.4" }, "responses");
+  expect(wire.timeline.find(part => part.includes("tool_search_output"))).toContain('"name":"mcp_docs_lookup"');
+  expect(remoteCalls).toEqual([{ name: "lookup", args: { id: "42" } }]);
+  expect(requests[2]?.tools).toEqual(requests[0]?.tools);
+  runtime.selectOff();
+  expect(runtime.agentSearch("lookup", {}).output).toBe("[]");
+  readOnly = false;
+  await runtime.refresh({ force: true });
+  await runtime.selectServer("docs");
+  expect(runtime.agentSearch("lookup", { askMode: true }).output).toBe("[]");
+  expect(runtime.agentSearch("lookup", {}).output).toContain("mcp_docs_lookup");
+});
+
+it("goes from enable directly to call with a current catalog and no prefix rewrite", async () => {
+  runtime.selectOff();
+  const sent: ChatMessage[][] = [];
+  const steps = [
+    { id: "enable", name: "mcp.enable", args: { server: "docs" } },
+    { id: "read", name: "mcp.call", args: { name: "mcp.docs.lookup", arguments: { id: "one" } } },
+  ];
+  streamMock.mockImplementation((request: CompletionRequest): CompletionResult => {
+    const call = steps[sent.length];
+    sent.push(structuredClone(request.messages));
+    const route = { provider: "openai", model: "gpt-4o-mini" } as const;
+    if (call) return { ...route, text: "", toolCalls: [call], finishReason: "tool_calls" };
+    return { ...route, text: "Finished checking documentation.", finishReason: "stop" };
+  });
+  await run([], "native");
+  const catalogs = (messages: ChatMessage[]) => messages.filter(m => m.content.startsWith("MCP TOOL CONTEXT"));
+  expect(catalogs(sent[0]!).at(-1)?.content).toContain("Selection: off");
+  expect(catalogs(sent[1]!).at(-1)?.content).toContain('"required":["id"]');
+  expect(catalogs(sent[2]!)).toEqual(catalogs(sent[1]!));
+  expect(sent[1]!.slice(0, sent[0]!.length)).toEqual(sent[0]);
+  expect(remoteCalls).toEqual([{ name: "lookup", args: { id: "one" } }]);
+  expect(sent).toHaveLength(3);
 });

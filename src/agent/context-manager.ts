@@ -13,6 +13,7 @@ import { isResponderResultLedgerMessage } from "./responder-context.js";
 import { restoreToolResultReferences } from "./reliability-policy.js";
 import { AGENT_INSTRUCTIONS_PREFIX, latestKeyedBlock, upsertAgentInstructionsMessage } from "./injected-blocks.js";
 import { latestUserMessage } from "./context/latest-user-message.js";
+import { compactedMcpTools, restoreMcpCatalog } from "./context/compaction-mcp.js";
 import { compactionHistoryStart, retainedContinuation, trimContinuation } from "./context/compaction-continuation.js";
 import { hasCompletedConversationTurn, recentUserPrompts, renderRecentUserPrompts, withoutRecentUserPrompts } from "./context/compaction-recent-history.js";
 import { carriedUserInstructions, renderUserInstructions, withoutUserInstructionSection } from "./context/compaction-user-instructions.js";
@@ -84,6 +85,7 @@ function mechanicalMemory(messages: ChatMessage[], middle: ChatMessage[], retain
       recentUserPrompts: prompts.filter(prompt => !prompt.message || !retained.has(prompt.message))
         .map(({ content, truncated }) => ({ content, ...(truncated ? { truncated } : {}) })),
       userInstructions,
+      ...compactedMcpTools(messages),
       ...(skills.length ? { skills } : {}),
     },
   };
@@ -108,6 +110,7 @@ export function compactMessages(messages: ChatMessage[], options: CompactOptions
   const tail = trimContinuation(retained, active, new Set(), { tool: 6_000, assistant: 8_000, user: 8_000 });
   const compacted = [...messages.slice(0, start), memo, ...(ledger ? [ledger] : []), ...tail];
   restoreToolResultReferences(messages, compacted);
+  restoreMcpCatalog(messages, compacted);
   upsertAgentInstructionsMessage(compacted, latestKeyedBlock(messages, AGENT_INSTRUCTIONS_PREFIX));
   return compacted;
 }

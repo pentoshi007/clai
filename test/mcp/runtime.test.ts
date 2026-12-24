@@ -488,3 +488,19 @@ describe("McpRuntime calls and guidance", () => {
     await runtime.closeAll();
   });
 });
+
+it("returns a correction without dispatching invalid calls, then sends the corrected arguments only once", async () => {
+  const runtime = makeRuntime();
+  await runtime.refresh();
+  runtime.selectServer("alpha");
+  const invalid = await runtime.callTool("mcp.alpha.lookup", { page: "unused", limit: "many", filter: [] });
+  expect(invalid.ok).toBe(false);
+  expect(invalid.output).toContain("Not sent: missing id; unknown page; limit expects number; filter expects object");
+  expect(invalid.output).toContain('"required":["id"]');
+  expect(invalid.output).not.toContain("unused");
+  expect(callArgs).toEqual([]);
+  const corrected = await runtime.callTool("mcp.alpha.lookup", { id: "one", limit: "4" });
+  expect(corrected.ok).toBe(true);
+  expect(callArgs).toEqual([{ id: "one", limit: 4 }]);
+  await runtime.closeAll();
+});

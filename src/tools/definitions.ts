@@ -1,11 +1,9 @@
 import type { ToolDefinition } from "../types.js";
 import { toSnakeWireName, toWireName } from "../llm/tool-protocol.js";
-import { byName } from "./definitions/selection.js";
-import { TOOL_DEFINITIONS } from "./definitions/aggregate.js";
+import { byName, knownDefinitions } from "./definitions/selection.js";
 import { USER_ASK_TOOL_NAME } from "./user-ask.js";
-export { TOOL_DEFINITIONS };
+export { TOOL_DEFINITIONS } from "./definitions/aggregate.js";
 export {
-  assertDefinitionRegistryConsistency,
   getCompactToolDefinitions,
   getToolDefinitions,
 } from "./definitions/selection.js";
@@ -35,6 +33,8 @@ export const MCP_CONTROL_TOOL_NAMES = new Set([
   "mcp.connect",
   "mcp.login",
   "mcp.add",
+  "mcp.execute",
+  "mcp.search",
 ]);
 
 export const MCP_AGENT_TOOL_NAMES = new Set([
@@ -56,8 +56,27 @@ export const NON_REGISTRY_TOOL_NAMES = new Set([
   "loop.reset",
 ]);
 
+export function assertDefinitionRegistryConsistency(registryKeys: string[]): void {
+  const reg = new Set(registryKeys);
+  const wires = new Set<string>();
+  for (const d of knownDefinitions) {
+    if (wires.has(d.wireName)) {
+      throw new Error(`Duplicate wire name: ${d.wireName}`);
+    }
+    wires.add(d.wireName);
+    if (!NON_REGISTRY_TOOL_NAMES.has(d.name) && !reg.has(d.name)) {
+      throw new Error(`Definition "${d.name}" has no toolRegistry handler (and is not a meta tool)`);
+    }
+  }
+  for (const key of registryKeys) {
+    if (!byName.has(key)) {
+      throw new Error(`toolRegistry key "${key}" has no ToolDefinition`);
+    }
+  }
+}
+
 const byWire = new Map<string, ToolDefinition>();
-for (const d of TOOL_DEFINITIONS) {
+for (const d of knownDefinitions) {
   byWire.set(d.wireName, d);
   const snake = toSnakeWireName(d.name);
   if (snake !== d.wireName) byWire.set(snake, d);

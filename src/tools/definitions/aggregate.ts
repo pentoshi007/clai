@@ -392,13 +392,13 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   ),
   def(
     "mcp.list",
-    "List configured MCP servers, their live connection status, and the current per-session selection. Read-only. Use this to discover what MCP capability is available before enabling or calling a server.",
+    "List configured MCP servers, connection status and session selection. Read-only. Skip when the relevant server is already known.",
     emptyObject,
     { readOnly: true, askMode: true },
   ),
   def(
     "mcp.tools",
-    "Search connected MCP tools by query and optional server. Returns dotted names, complete compact argument schemas, and read-only status in bounded pages. Follow the returned cursor with the same query and server. Read-only.",
+    "Search the entire connected MCP catalog, not just the first page. Get full schemas for several exact names at once, rank capabilities by query, or browse names only. Reuse known schemas; follow cursors with the same filters. Read-only.",
     {
       type: "object",
       properties: {
@@ -406,9 +406,11 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
           type: "string",
           description: "Optional MCP server name to filter the tool list.",
         },
-        query: { type: "string", description: "Words to match in tool names and descriptions." },
-        cursor: { type: "string", description: "Next cursor from the previous page with the same server and query." },
-        limit: { type: "integer", minimum: 1, maximum: 50, description: "Maximum tools in this page; default 12." },
+        query: { type: "string", description: "An exact name or capability keywords. Omit when using names." },
+        names: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 50, description: "Batch exact names, preferably dotted, including prerequisites." },
+        namesOnly: { type: "boolean", description: "List names and availability without schemas; fits many more tools per page." },
+        cursor: { type: "string", description: "Next cursor from the previous page with the same filters." },
+        limit: { type: "integer", minimum: 1, maximum: 50, description: "Page size; default 12 schemas, all requested names or as many names as fit." },
       },
       additionalProperties: false,
     },

@@ -1,4 +1,5 @@
 import { substituteVariables, type McpSubstitutionContext } from "./substitution.js";
+import { discoveryPolicy } from "./discovery-policy.js";
 import type {
   McpAuthConfig,
   McpServerConfig,
@@ -267,6 +268,7 @@ export function validateServerEntry(
   const substitutor = new Substitutor(context);
   const transport = resolveTransport(entry, errors);
   const timeouts = connectionTimeouts(entry, errors);
+  const policy = discoveryPolicy(entry, errors);
   if (!transport) return { ok: false, errors };
   const config = transport === "stdio"
     ? stdioConfig(entry, substitutor, errors)
@@ -276,7 +278,7 @@ export function validateServerEntry(
   return {
     ok: true,
     server: {
-      config: { ...config, ...timeouts },
+      config: { ...config, ...timeouts, ...(policy ? { discoveryPolicy: policy } : {}) },
       disabled,
       toolSelection,
       secretValues: [...substitutor.secretValues],

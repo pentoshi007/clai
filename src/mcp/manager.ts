@@ -12,8 +12,9 @@ import {
   isBurpDastReportingTool,
   isBurpDastServer,
 } from "./burp-dast.js";
-import { redactSecrets } from "./format.js";
+import { redactSecrets, redactToolDocumentation } from "./format.js";
 import { toToolMetadata } from "./results.js";
+import { applyDiscoveryPolicy } from "./discovery-policy.js";
 import { allocateWireNames, canonicalToolName, toolIdentity } from "./names.js";
 import {
   awaitMcpOperation,
@@ -83,6 +84,7 @@ interface ConnectionState {
   tools: McpToolMetadata[];
   detail: string | undefined;
   serverInfo: McpServerInfo | undefined;
+  instructions?: string | undefined;
   protocolVersion: string | undefined;
 }
 
@@ -506,6 +508,7 @@ export class McpManager {
       );
       state.client = client;
       state.serverInfo = managed ? undefined : init.serverInfo;
+      state.instructions = managed ? undefined : redactSecrets(init.instructions ?? "", this.mergedSecrets(definition));
       state.protocolVersion = init.protocolVersion;
       try {
         this.applyCatalog(state, await client.listTools({ timeoutMs, signal }));
@@ -568,24 +571,18 @@ export class McpManager {
       if (burpDast && !isBurpDastReportingTool(tool, secrets)) continue;
       if (!unique.has(tool.name)) unique.set(tool.name, tool);
     }
-    const selected = [...unique.values()].sort((left, right) =>
-      left.name.localeCompare(right.name),
-    ).map((tool) => tool.description
-      ? { ...tool, description: redactSecrets(tool.description, secrets) }
-      : tool);
+    const selected = [...unique.values()].sort((left, right) => left.name.localeCompare(right.name))
+      .map(tool => redactToolDocumentation(tool, secrets));
     const allocated = allocateWireNames(
       selected.map((tool) => ({
         serverName: definition.name,
         toolName: tool.name,
       })),
     );
-    return selected.map((tool) =>
-      toToolMetadata(
-        definition.name,
-        tool,
-        allocated.get(toolIdentity(definition.name, tool.name))!,
-      ),
-    );
+    const tools = selected.map(tool => toToolMetadata(
+      definition.name, tool, allocated.get(toolIdentity(definition.name, tool.name))!,
+    ));
+    return applyDiscoveryPolicy(tools, definition.config.discoveryPolicy);
   }
 
   private reconcileToolNames(): void {
@@ -722,6 +719,7 @@ export class McpManager {
       ...base,
       ...(state.detail !== undefined ? { detail: state.detail } : {}),
       ...(state.serverInfo !== undefined ? { serverInfo: state.serverInfo } : {}),
+      ...(state.instructions ? { instructions: state.instructions } : {}),
       ...(state.protocolVersion !== undefined ? { protocolVersion: state.protocolVersion } : {}),
     };
   }

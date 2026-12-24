@@ -3,7 +3,7 @@ import { redactSecrets } from "../../llm/provider.js";
 import { stripThinking } from "../../ui/thinking.js";
 import { isCompactionMemoryMessage } from "../compaction/memory-sections.js";
 import { isDurableInjectedBlock } from "../durable-blocks.js";
-import { MCP_CONTEXT_PREFIX } from "../injected-blocks.js";
+import { MCP_CONTEXT_PREFIX, MCP_SCHEMAS_PREFIX } from "../injected-blocks.js";
 import { estimateMessageTokens, estimateMessagesTokens } from "../request-accounting.js";
 import { isResponderResultLedgerMessage } from "../responder-context.js";
 import { completedToolGroups, removeCanonicalTextToolFences } from "../tool-history-projection.js";
@@ -19,7 +19,8 @@ type ToolGroup = ReturnType<typeof completedToolGroups>[number];
 export function staleCompactionBlock(message: ChatMessage): boolean {
   if (message.role !== "system") return false;
   return isDurableInjectedBlock(message) || isResponderResultLedgerMessage(message) ||
-    message.content.startsWith(MCP_CONTEXT_PREFIX) || message.content.startsWith(LEGACY_TURN_BOUNDARY_PREFIX);
+    message.content.startsWith(MCP_CONTEXT_PREFIX) || message.content.startsWith(MCP_SCHEMAS_PREFIX) ||
+    message.content.startsWith(LEGACY_TURN_BOUNDARY_PREFIX);
 }
 
 export function compactionHistoryStart(messages: readonly ChatMessage[]): number {
