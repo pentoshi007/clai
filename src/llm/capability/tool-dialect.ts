@@ -53,6 +53,7 @@ const providerToolDialect: Record<ProviderId, ToolDialect> = {
   silkcompute: "openai",
   subq: "openai",
   antigravity: "gemini",
+  "opencode-go": "openai",
 };
 
 const nativeToolsDenylist: RegExp[] = [
@@ -118,6 +119,15 @@ export function resolveToolDialect(
 
   if (provider === "aws-mantle") {
     return isAwsMantleAnthropicModel(model) ? "anthropic" : "openai";
+  }
+
+  if (provider === "opencode-go") {
+    const wire = facts?.wireApi ?? "chat-completions";
+    return wire === "anthropic-messages"
+      ? "anthropic"
+      : wire === "gemini-generate-content"
+        ? "gemini"
+        : "openai";
   }
 
   if (provider === "ollama") {

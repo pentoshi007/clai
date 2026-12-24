@@ -1416,6 +1416,9 @@ export class SessionController implements Disposable {
     const provider = this.provider ?? config.defaultProvider;
     const model = this.model ?? getProviderModel(provider);
     this.refreshProviderCatalog(provider);
+    if (provider === "opencode-go") {
+      await prefetchProviderCatalog(provider).catch(() => undefined);
+    }
     this.setContextSnapshot(this.resolveContextSnapshot());
     const providerReportedContextTokens = this.providerReportedContextTokens();
     const input: TurnRequestInput = {

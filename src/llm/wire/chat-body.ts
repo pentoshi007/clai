@@ -402,7 +402,7 @@ function emitChatCompletionsBody(options: ChatCompletionsBodyOptions): string {
     );
   }
   const acceptsTools =
-    !((options.providerId === "mistral" || options.providerId === "river" || options.providerId === "hinoki" || options.providerId === "sarvam") &&
+    !((options.providerId === "mistral" || options.providerId === "river" || options.providerId === "hinoki" || options.providerId === "sarvam" || options.providerId === "opencode-go") &&
       modelCatalogFacts(options.providerId, options.model)?.tools === false) &&
     !(options.providerId === "openrouter" &&
       options.control?.profile.capabilities.acceptedParameters !== undefined &&

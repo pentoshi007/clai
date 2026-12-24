@@ -250,10 +250,18 @@ export const anthropicProvider: LlmProvider = {
   },
 };
 
+export interface AnthropicExecutionOptions {
+  readonly bodyBuilder?:
+    | ((request: CompletionRequest, stream: boolean, endpoint: string) => string)
+    | undefined;
+  readonly forwardSessionAffinity?: boolean | undefined;
+}
+
 export async function executeAnthropicComplete(
   request: CompletionRequest,
   auth: ProviderAuth,
   customHeaders?: Record<string, string>,
+  options?: AnthropicExecutionOptions,
 ): Promise<CompletionResult> {
   const model = request.model ?? defaultModels.anthropic;
   const endpoint = auth.baseUrl ?? baseUrl;
@@ -263,12 +271,16 @@ export async function executeAnthropicComplete(
     ...(auth.apiKey ? { "x-api-key": auth.apiKey } : {}),
     "anthropic-version": anthropicVersion,
   };
-  const response = await generationFetch(`${endpoint}/messages`, {
-    method: "POST",
-    signal: request.signal ?? null,
-    headers,
-    body: buildAnthropicBody(request, false, endpoint),
-  });
+  const response = await generationFetch(
+    `${endpoint}/messages`,
+    {
+      method: "POST",
+      signal: request.signal ?? null,
+      headers,
+      body: (options?.bodyBuilder ?? buildAnthropicBody)(request, false, endpoint),
+    },
+    options?.forwardSessionAffinity ?? true,
+  );
   const data = await readJson<{
     content?: Array<{
       type: string;
@@ -324,6 +336,7 @@ export async function executeAnthropicStream(
   auth: ProviderAuth,
   onToken: (token: string) => void,
   customHeaders?: Record<string, string>,
+  options?: AnthropicExecutionOptions,
 ): Promise<CompletionResult> {
   const model = request.model ?? defaultModels.anthropic;
   const endpoint = auth.baseUrl ?? baseUrl;
@@ -333,12 +346,16 @@ export async function executeAnthropicStream(
     ...(auth.apiKey ? { "x-api-key": auth.apiKey } : {}),
     "anthropic-version": anthropicVersion,
   };
-  const response = await generationFetch(`${endpoint}/messages`, {
-    method: "POST",
-    signal: request.signal ?? null,
-    headers,
-    body: buildAnthropicBody(request, true, endpoint),
-  });
+  const response = await generationFetch(
+    `${endpoint}/messages`,
+    {
+      method: "POST",
+      signal: request.signal ?? null,
+      headers,
+      body: (options?.bodyBuilder ?? buildAnthropicBody)(request, true, endpoint),
+    },
+    options?.forwardSessionAffinity ?? true,
+  );
     if (!response.ok) {
       await readJson<unknown>(response);
     }

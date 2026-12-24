@@ -200,6 +200,8 @@ function invalidFormatHint(provider: ProviderId): string {
     return "GLM keys are alphanumeric or id.secret (from https://open.bigmodel.cn or https://z.ai)";
   if (provider === "minimax")
     return "MiniMax keys are alphanumeric (from https://intl.minimaxi.com or https://api.minimax.chat)";
+  if (provider === "opencode-go")
+    return "OpenCode Go keys start with oc_sk_ (create one at https://opencode.ai/auth)";
   if (provider === "antigravity")
     return "Antigravity uses Google sign-in — run `clai auth antigravity` (or --import to reuse an agy login)";
   if (provider === "freebuff")
@@ -506,7 +508,7 @@ export async function ensureProviderConfigured(
   }
   const secret = await getProviderSecret(provider);
   if (secret.value || envValue(provider) || provider === "ollama" || provider === "free") {
-    if (provider === "grok" || provider === "subq" || provider === "antigravity") await prefetchProviderCatalog(provider);
+    if (provider === "grok" || provider === "subq" || provider === "antigravity" || provider === "opencode-go") await prefetchProviderCatalog(provider);
     return;
   }
   if (!process.stdin.isTTY) return;

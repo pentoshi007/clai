@@ -78,12 +78,12 @@ export async function resolveModelsForProvider(
 }
 
 function modelPickerDetails(provider: ProviderId, model: string): string | undefined {
-  if (provider !== "subq" && provider !== "grok" && provider !== "antigravity") return undefined;
+  if (provider !== "subq" && provider !== "grok" && provider !== "antigravity" && provider !== "opencode-go") return undefined;
   const metadata = provider === "antigravity" ? antigravityModelMetadata(model) : undefined;
   const context = providerAdvertisedContextWindow(provider, model) ?? metadata?.maxTokens;
   const output = modelMaxOutputTokens(provider, model, metadata?.maxOutputTokens);
   const details = [context && `${formatTokenCount(context)} context`, output && `${formatTokenCount(output)} output`];
-  if (provider === "grok" || provider === "antigravity") {
+  if (provider === "grok" || provider === "antigravity" || provider === "opencode-go") {
     const efforts = displayReasoningEfforts(provider, model);
     details.push(efforts?.length ? `effort ${efforts.map((level) => level === "none" ? "off" : level).join(", ")}` : undefined);
   }
@@ -148,7 +148,7 @@ async function openModelPicker(services: AppServices, provider: ProviderId, curr
   services.overlay.openPicker(
     {
       title: `Models · ${label}${source === "live" ? " · live" : ""}`,
-      ...(provider === "grok" || provider === "subq" || provider === "antigravity" ? { twoLine: true } : {}),
+      ...(provider === "grok" || provider === "subq" || provider === "antigravity" || provider === "opencode-go" ? { twoLine: true } : {}),
       options: models.map((value) => ({
         value,
         label: value,
@@ -422,6 +422,7 @@ const PROVIDER_BASE_URLS: Record<string, string> = {
   silkcompute: "https://api.silkcompute.com/v1",
   subq: SUBQ_BASE_URL,
   antigravity: "https://daily-cloudcode-pa.googleapis.com",
+  "opencode-go": "https://opencode.ai/inference/go",
 };
 
 function providerBaseUrl(provider: ProviderId): string | undefined {

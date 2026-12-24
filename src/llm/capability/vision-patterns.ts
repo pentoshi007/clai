@@ -60,6 +60,7 @@ export const universalVisionPatterns: RegExp[] = [
 ];
 
 export const visionPatterns: Record<ProviderId, RegExp[]> = {
+  "opencode-go": [],
   hinoki: [/^hinoki-offensive$/i],
   constellation: [],
   grok: [],

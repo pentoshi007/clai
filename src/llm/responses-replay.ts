@@ -5,7 +5,7 @@ import { createReasoningArtifactProvenance, reasoningArtifactItems, reasoningArt
 import type { ResponsesDialectConfig } from "./responses-config.js";
 
 export function preservesResponsesOutput(provider: string): boolean {
-  return provider === "codex" || provider === "grok";
+  return provider === "codex" || provider === "grok" || provider === "opencode-go";
 }
 
 const REDACTED_CONTENT = /••••|\[REDACTED\]/i;

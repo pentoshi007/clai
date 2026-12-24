@@ -134,18 +134,19 @@ function reasoningOptions(provider: ProviderId, model: string, values: readonly 
   }));
 }
 
-type RefreshingEffortProvider = "grok" | "subq" | "antigravity";
+type RefreshingEffortProvider = "grok" | "subq" | "antigravity" | "opencode-go";
 
 const REFRESHING_EFFORT_LABELS: Readonly<Record<RefreshingEffortProvider, string>> = {
   grok: "Grok",
   subq: "SubQ",
   antigravity: "Antigravity",
+  "opencode-go": "OpenCode Go",
 };
 
 export function handleReasoning(services: AppServices, invocation: CommandInvocation): void | Promise<void> {
   const state = services.session.getState();
   const provider = state.provider ?? getConfig().defaultProvider;
-  if (provider === "grok" || provider === "subq" || provider === "antigravity") {
+  if (provider === "grok" || provider === "subq" || provider === "antigravity" || provider === "opencode-go") {
     const model = state.model ?? getProviderModel(provider);
     if (provider === "grok" || !modelCatalogFacts(provider, model)) return refreshEffortPicker(services, invocation, provider, model);
     return showReasoningPicker(services, invocation, provider, model);
@@ -166,6 +167,7 @@ function effortWarning(provider: ProviderId, values: readonly string[], value: s
   if (values.includes(value)) return undefined;
   if (provider === "subq") return values.length ? `Supported SubQ efforts: ${values.join(", ")}` : "This SubQ model has no adjustable effort controls.";
   if (provider === "antigravity") return values.length ? `Supported Antigravity efforts: ${values.join(", ")}` : "This Antigravity model has no adjustable effort controls.";
+  if (provider === "opencode-go") return values.length ? `Supported OpenCode Go efforts: ${values.join(", ")}` : "This OpenCode Go model has no adjustable effort controls.";
   if (provider !== "grok") return undefined;
   if (value === "ultra" && values.some((level) => level !== "off")) return undefined;
   return values.length ? `Supported Grok efforts: ${values.join(", ")}` : "This Grok model has no advertised effort controls.";
@@ -186,7 +188,7 @@ function showReasoningPicker(services: AppServices, invocation: CommandInvocatio
   }
   const options = reasoningOptions(provider, model, values, services.session.getState().thinking);
   if (options.length === 0) {
-    const detail = provider === "grok" || provider === "subq" || provider === "antigravity" ? "has no advertised effort controls" : "uses reasoning without adjustable effort controls";
+    const detail = provider === "grok" || provider === "subq" || provider === "antigravity" || provider === "opencode-go" ? "has no advertised effort controls" : "uses reasoning without adjustable effort controls";
     services.session.notice("info", `${provider}/${model} ${detail}`);
     return;
   }
@@ -200,7 +202,9 @@ function showReasoningPicker(services: AppServices, invocation: CommandInvocatio
 }
 
 function pickerReasoningCatalog(provider: ProviderId, model: string) {
-  if (provider === "cline" || provider === "meta" || provider === "sarvam") return modelCatalogFacts(provider, model)?.reasoning;
+  if (provider === "cline" || provider === "meta" || provider === "sarvam" || provider === "opencode-go") {
+    return modelCatalogFacts(provider, model)?.reasoning;
+  }
   return undefined;
 }
 
@@ -221,6 +225,22 @@ function adjustableEffortOptions(provider: ProviderId, accepted: readonly string
 }
 
 export function reasoningOptionValues(provider: ProviderId, model: string): readonly string[] {
+  if (provider === "opencode-go") {
+    const facts = modelCatalogFacts(provider, model);
+    const published = facts?.reasoning;
+    if (!published) return [];
+    if (published.supported === false) return ["off"];
+    const accepted = (displayReasoningEfforts(provider, model) ?? []).filter((effort) => effort !== "none");
+    if (accepted.length > 0) {
+      const mandatory = familyReasoningIsMandatory(provider, model, published) || routeReasoningIsMandatory(provider, model);
+      return mandatory ? accepted : ["off", ...accepted];
+    }
+    if (facts?.wireApi === "anthropic-messages" || facts?.wireApi === "gemini-generate-content") {
+      if (published.budget) return ["off", "high", "max"];
+      if (published.toggle === true) return ["off", "on"];
+    }
+    return [];
+  }
   const accepted = displayReasoningEfforts(provider, model) ?? [];
   if (provider === "subq") return accepted;
   if (provider === "grok") return accepted.map((effort) => effort === "none" ? "off" : effort).filter((effort) => effort in REASONING_DESCRIPTIONS);
@@ -249,7 +269,7 @@ function familyReasoningIsMandatory(
 
 function reasoningPickerTitle(provider: ProviderId, model: string): string {
   const evidence = modelReasoningEvidence(provider, model);
-  const published = provider === "cline" || provider === "meta" || provider === "sarvam"
+  const published = provider === "cline" || provider === "meta" || provider === "sarvam" || provider === "opencode-go"
     ? modelCatalogFacts(provider, model)?.reasoning
     : undefined;
   const status =

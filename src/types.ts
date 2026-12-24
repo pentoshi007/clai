@@ -46,6 +46,7 @@ export const providerIds = [
   "silkcompute",
   "subq",
   "antigravity",
+  "opencode-go",
 ] as const;
 
 export type ProviderId = (typeof providerIds)[number];

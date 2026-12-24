@@ -185,7 +185,11 @@ export function mergeLayers(
         ),
       },
       acceptedEfforts:
-        firstList(layers, (l) => l.reasoning?.acceptedEfforts, route.provider === "cline") ?? [],
+        firstList(
+          layers,
+          (l) => l.reasoning?.acceptedEfforts,
+          route.provider === "cline" || route.provider === "opencode-go",
+        ) ?? [],
       disable,
       ...(disableForm !== undefined
         ? { disableForm }

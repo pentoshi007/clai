@@ -11,6 +11,11 @@ export const providerAliases: Record<string, ProviderId> = {
   zen: "free",
   opencode: "free",
   "opencode-zen": "free",
+  "opencode-go": "opencode-go",
+  opencodego: "opencode-go",
+  "opencode go": "opencode-go",
+  ocgo: "opencode-go",
+  go: "opencode-go",
   gemini: "gemini",
   google: "gemini",
   openrouter: "openrouter",
@@ -231,6 +236,7 @@ export const defaultModels: Record<ProviderId, string> = {
   respan: "gpt-5.5",
   silkcompute: "deepseek-v4.1-flash-1017-uncensored",
   subq: "subq-savant-1.4",
+  "opencode-go": "glm-5.3",
   get antigravity() {
     return antigravityDefaultModel();
   },
@@ -324,4 +330,5 @@ export const envVars: Record<ProviderId, string | undefined> = {
   silkcompute: "SILK_API_KEY",
   subq: "SUBQ_API_KEY",
   antigravity: "ANTIGRAVITY_API_KEY",
+  "opencode-go": "OPENCODE_API_KEY",
 };

@@ -400,4 +400,13 @@ export const CONFORMANCE_ROUTES: readonly ConformanceRoute[] = [
     auth: { apiKey: "ghu_conformance0000000000000000000000" },
     urlContains: "/chat/completions",
   },
+  {
+    id: "opencode-go",
+    provider: "opencode-go",
+    family: "chat_completions",
+    model: "glm-5.3",
+    auth: { apiKey: "oc_sk_conformance_key_0000" },
+    urlContains: "/chat/completions",
+    note: "catalog-driven provider; falls back to chat-completions without catalog facts",
+  },
 ];

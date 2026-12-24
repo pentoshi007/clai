@@ -36,6 +36,7 @@ const OPEN_WEIGHT_REASONING_PATTERNS: RegExp[] = [
 ];
 
 export const REASONING_PATTERNS: Record<ProviderId, RegExp[]> = {
+  "opencode-go": [],
   hinoki: [/^hinoki-offensive$/i],
   constellation: [],
   grok: [],

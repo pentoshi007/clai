@@ -1,4 +1,5 @@
 import { createHash, type Hash } from "node:crypto";
+import { opencodeGoWireApi } from "./opencode-go-catalog.js";
 import { sessionAffinityIdentity } from "./session-affinity.js";
 
 import type {
@@ -210,6 +211,8 @@ function serializerId(
     case "subq":
     case "grok":
       return "responses";
+    case "opencode-go":
+      return opencodeGoWireApi(input.model);
     case "ollama":
       return "ollama-chat";
     case "aws-mantle":

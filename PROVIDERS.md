@@ -118,6 +118,7 @@ An environment credential is also used directly when no stored credentials take 
 | Xiaomi MiMo | `mimo` | `MIMO_API_KEY` |
 | NVIDIA NIM | `nvidia` | `NVIDIA_API_KEY` |
 | OpenAI | `openai` | `OPENAI_API_KEY` |
+| OpenCode Go | `opencode-go` (`go`) | `OPENCODE_API_KEY` or `OPENCODE_GO_API_KEY` |
 | OpenRouter | `openrouter` | `OPENROUTER_API_KEY` |
 | Qwen Cloud / DashScope | `qwen-cloud` | `DASHSCOPE_API_KEY` |
 | AgentRouter | `agentrouter` | `AGENTROUTER_API_KEY` |
@@ -241,6 +242,16 @@ SubQ supports streaming, function tools, and images and documents via its [Files
 
 SubQ [retains Responses turns and files until deleted](https://docs.subq.ai/using-the-api/data-retention/) unless your organization has zero data retention. clai does not automatically delete those provider-side records. [Responses usage](https://docs.subq.ai/endpoints/responses-api/#usage-fields) includes replayed history in input tokens. clai reports the cached token count returned by the service. Continuation reduces the bytes clai resends but does not guarantee a cache hit.
 
+### OpenCode Go
+
+Create a key in the [OpenCode Console](https://opencode.ai/auth) from a workspace with a Go, Go Plus, or Go Teams plan. Set `OPENCODE_API_KEY` (or `OPENCODE_GO_API_KEY`) or run `clai set opencode-go <key>`, then `clai use opencode-go`. Aliases include `opencode-go`, `opencodego`, `opencode go`, `ocgo`, and `go`. The default endpoint root is `https://opencode.ai/inference/go`; `OPENCODE_GO_BASE_URL` or `clai set opencode-go --url <url>` overrides it.
+
+`/model` lists the chat models returned by `GET https://opencode.ai/inference/go/v1/models` for the key's workspace. Each model's catalog entry selects its wire API and endpoint — Chat Completions, Responses, Anthropic Messages, or Gemini GenerateContent — along with context/output limits, vision, sampling support, and reasoning efforts. New models added to the Go catalog appear in `/model` and `/effort` without code changes. Decision and embedding models are omitted from the chat picker.
+
+Requests carry a stable `x-opencode-session` derived from the clai session so Go can route each conversation consistently and reuse its prompt cache. Auxiliary and subagent sessions get separate IDs. Chat Completions models send `reasoning_effort`; Responses models send `store: false`, encrypted reasoning replay, a developer system message, and a session `prompt_cache_key`; Anthropic Messages models use adaptive thinking with `output_config.effort`, toggle thinking, or budget tokens according to the catalog; Gemini models use `thinkingConfig` with bearer auth. Anthropic requests also cache the tool prefix and cap explicit cache breakpoints at four.
+
+Images, native tools, parallel calls, subagents, cancellation, multiple keys, and usage accounting use the shared provider lifecycle. `clai set opencode-go --url` and `OPENCODE_GO_BASE_URL` support a proxy or alternate Go root.
+
 ### Local and configurable endpoints
 
 Ollama uses `OLLAMA_HOST` or an explicitly saved URL:
@@ -257,7 +268,7 @@ Modal needs the URL of your deployed endpoint in addition to its credentials:
 clai set modal --url https://your-deployment.example.com --from-env MODAL_CREDENTIAL
 ```
 
-Here, `MODAL_CREDENTIAL` contains `token-id:token-secret`. Alternatively, supply both native Modal environment variables and configure the endpoint URL separately. `MODAL_BASE_URL` is also supported. Lightning, TokenRouter, Token Harbor, Refuseless, Unrestricted, Unaligned, Respan, and Silk Compute support configured endpoints and the corresponding `LIGHTNING_BASE_URL`, `TOKENROUTER_BASE_URL`, `TOKENHARBOR_BASE_URL`, `REFUSELESS_BASE_URL`, `UNRESTRICTED_BASE_URL`, `UNALIGNED_BASE_URL`, `RESPAN_GATEWAY_BASE_URL`, and `SILK_BASE_URL` variables.
+Here, `MODAL_CREDENTIAL` contains `token-id:token-secret`. Alternatively, supply both native Modal environment variables and configure the endpoint URL separately. `MODAL_BASE_URL` is also supported. Lightning, TokenRouter, Token Harbor, Refuseless, Unrestricted, Unaligned, Respan, Silk Compute, and OpenCode Go support configured endpoints and the corresponding `LIGHTNING_BASE_URL`, `TOKENROUTER_BASE_URL`, `TOKENHARBOR_BASE_URL`, `REFUSELESS_BASE_URL`, `UNRESTRICTED_BASE_URL`, `UNALIGNED_BASE_URL`, `RESPAN_GATEWAY_BASE_URL`, `SILK_BASE_URL`, and `OPENCODE_GO_BASE_URL` variables.
 
 ### Catalog-driven gateways
 

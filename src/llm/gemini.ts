@@ -2,6 +2,7 @@ import type {
   ChatMessage,
   CompletionRequest,
   CompletionResult,
+  ProviderId,
   ReasoningEffort,
   ReasoningPreference,
   TokenUsage,
@@ -54,14 +55,16 @@ import {
 const GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 
 function geminiReasoningArtifacts(
+  provider: ProviderId,
   model: string,
   parts: readonly GeminiReasoningPart[],
+  endpoint: string,
 ) {
   const provenance = createReasoningArtifactProvenance({
-    provider: "gemini",
+    provider,
     model,
     dialect: "gemini-generate-content",
-    endpoint: GEMINI_API_BASE_URL,
+    endpoint,
   });
   const artifacts = parts.map((part) => {
     const boundToTool = part.toolCallIndex !== undefined;
@@ -96,6 +99,7 @@ function geminiContents(
   model: string,
   observe: CompletionRequest["onReasoningArtifactReplayDecision"],
   target: RequestPlanV1["replay"]["target"],
+  provider: ProviderId,
 ): Array<{ role: "user" | "model"; parts: GeminiPart[] }> {
   return toGeminiToolContents(
     messages,
@@ -103,7 +107,7 @@ function geminiContents(
       target,
       observe,
     },
-    geminiModelThinkingSpec(model).requiresToolCallSignatures
+    geminiModelThinkingSpec(model, provider).requiresToolCallSignatures
       ? { unsignedToolCallSignature: GEMINI_UNSIGNED_TOOL_CALL_SIGNATURE }
       : undefined,
   ) as Array<{
@@ -130,19 +134,21 @@ const GEMINI_THINKING_BUDGETS: Partial<Record<ReasoningEffort, number>> = {
 function geminiAcceptedEfforts(
   model: string,
   spec: GeminiThinkingSpec,
+  provider: ProviderId,
 ): readonly string[] {
-  const known = displayReasoningEfforts("gemini", model);
+  const known = displayReasoningEfforts(provider, model);
   return known?.length ? known : spec.efforts;
 }
 
 function geminiThinkingConfig(
   reasoning: ReasoningPreference | undefined,
   model: string,
+  provider: ProviderId,
 ): Record<string, unknown> | undefined {
   if (!reasoning) return undefined;
-  const spec = geminiModelThinkingSpec(model);
+  const spec = geminiModelThinkingSpec(model, provider);
   if (spec.control === "none") return undefined;
-  const efforts = geminiAcceptedEfforts(model, spec);
+  const efforts = geminiAcceptedEfforts(model, spec, provider);
   const enabled = reasoning.enabled && reasoning.effort !== "none";
   if (spec.control === "level") {
     const thinkingLevel = nearestAcceptedEffort(
@@ -164,10 +170,13 @@ function geminiThinkingConfig(
   };
 }
 
-function geminiModelThinkingSpec(model: string): GeminiThinkingSpec {
+function geminiModelThinkingSpec(
+  model: string,
+  provider: ProviderId = "gemini",
+): GeminiThinkingSpec {
   return geminiThinkingSpec(
     model,
-    modelCatalogFacts("gemini", model)?.reasoning?.supported,
+    modelCatalogFacts(provider, model)?.reasoning?.supported,
   );
 }
 
@@ -195,11 +204,12 @@ const GEMINI_BLOCKING_FINISH_REASONS = new Set([
 
 export function assertGeminiFinishReasonAllowed(
   finishReason: string | undefined,
+  displayName = "Gemini",
 ): void {
   if (!finishReason) return;
   if (!GEMINI_BLOCKING_FINISH_REASONS.has(finishReason.toUpperCase())) return;
   throw new ProviderError(
-    `Gemini blocked the response (finishReason=${finishReason}). Try another provider with /provider, or rephrase the request.`,
+    `${displayName} blocked the response (finishReason=${finishReason}). Try another provider with /provider, or rephrase the request.`,
   );
 }
 
@@ -215,14 +225,32 @@ export function clampGeminiThinkingBudget(
   return { ...thinkingConfig, thinkingBudget: allowed };
 }
 
-export function geminiBody(request: CompletionRequest, stream = false): string {
-  const model = request.model ?? defaultModels.gemini;
+export interface GeminiBodyOptions {
+  readonly provider?: ProviderId | undefined;
+  readonly endpoint?: string | undefined;
+  readonly thinkingConfig?:
+    | ((
+        reasoning: ReasoningPreference | undefined,
+        model: string,
+        maxOutputTokens: number,
+      ) => Record<string, unknown> | undefined)
+    | undefined;
+}
+
+export function geminiBody(
+  request: CompletionRequest,
+  stream = false,
+  options: GeminiBodyOptions = {},
+): string {
+  const provider = options.provider ?? "gemini";
+  const endpoint = options.endpoint ?? GEMINI_API_BASE_URL;
+  const model = request.model ?? defaultModels[provider];
   const plan = compileRequestPlan({
-    provider: "gemini",
+    provider,
     model,
     messages: request.messages,
     stream,
-    endpoint: GEMINI_API_BASE_URL,
+    endpoint,
     reasoning: request.thinking,
     tools: request.tools,
     toolChoice: request.toolChoice,
@@ -232,15 +260,18 @@ export function geminiBody(request: CompletionRequest, stream = false): string {
   const defaultMaxTokens = plan.controls.reasoning?.enabled ? 8_192 : 4_096;
   const maxOutputTokens = plan.controls.requestedMaxTokens ?? defaultMaxTokens;
   const thinkingConfig = clampGeminiThinkingBudget(
-    geminiThinkingConfig(plan.controls.reasoning, model),
+    options.thinkingConfig
+      ? options.thinkingConfig(plan.controls.reasoning, model, maxOutputTokens)
+      : geminiThinkingConfig(plan.controls.reasoning, model, provider),
     maxOutputTokens,
   );
   const body: Record<string, unknown> = {
     contents: geminiContents(
-      imageCapableMessages("gemini", model, [...plan.timeline.messages]),
+      imageCapableMessages(provider, model, [...plan.timeline.messages]),
       model,
       request.onReasoningArtifactReplayDecision,
       plan.replay.target,
+      provider,
     ),
     generationConfig: {
       temperature: plan.controls.temperature,
@@ -323,218 +354,284 @@ export const geminiProvider: LlmProvider = {
     );
     await readJson<unknown>(response);
   },
-  async complete(
+  complete(
     request: CompletionRequest,
     auth: ProviderAuth,
   ): Promise<CompletionResult> {
-    if (!auth.apiKey) throw new Error("Gemini API key is required");
-    const model = request.model ?? defaultModels.gemini;
-    const response = await generationFetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(auth.apiKey)}`,
-      {
-        method: "POST",
-        signal: request.signal ?? null,
-        headers: { "content-type": "application/json" },
-        body: geminiBody(request),
-      },
-    );
-    const data = await readJson<{
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{
-            text?: string;
-            thought?: boolean;
-            thoughtSignature?: string;
-            functionCall?: {
-              name?: string;
-              args?: Record<string, unknown>;
-              id?: string;
-            };
-          }>;
-        };
-        finishReason?: string;
-      }>;
-      usageMetadata?: unknown;
-    }>(response);
-    const parts = data.candidates?.[0]?.content?.parts ?? [];
-    const parsed = parseGeminiFunctionCalls(parts);
-    const reasoningArtifacts = geminiReasoningArtifacts(
-      model,
-      parsed.reasoningParts,
-    );
-    if (!parsed.text && parsed.toolCalls.length === 0) {
-      assertGeminiFinishReasonAllowed(data.candidates?.[0]?.finishReason);
-      throw new ProviderError("Gemini completed without a visible answer.");
-    }
-    const usage = withReasoningObservation(
-      parseGeminiUsage(data.usageMetadata),
-      parsed.reasoningParts.length > 0,
-    );
-    return {
-      text: parsed.text,
-      provider: "gemini",
-      model,
-      api: "gemini-generate-content",
-      ...(parsed.toolCalls.length ? { toolCalls: parsed.toolCalls } : {}),
-      ...(reasoningArtifacts ? { reasoningArtifacts } : {}),
-      ...(data.candidates?.[0]?.finishReason
-        ? { finishReason: data.candidates[0].finishReason }
-        : parsed.toolCalls.length
-          ? { finishReason: "tool_calls" }
-          : {}),
-      ...(usage ? { usage } : {}),
-    };
+    return executeGeminiComplete(request, auth);
   },
-  async stream(
+  stream(
     request: CompletionRequest,
     auth: ProviderAuth,
     onToken: (token: string) => void,
   ): Promise<CompletionResult> {
-    if (!auth.apiKey) throw new Error("Gemini API key is required");
-    const model = request.model ?? defaultModels.gemini;
-    const response = await generationFetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(auth.apiKey)}`,
-      {
-        method: "POST",
-        signal: request.signal ?? null,
-        headers: { "content-type": "application/json" },
-        body: geminiBody(request, true),
-      },
-    );
-    if (!response.ok) {
-      await readJson<unknown>(response);
-    }
-    if (!response.body) {
-      throw new Error("Gemini returned no stream body");
-    }
-    let full = "";
-    let visible = "";
-    let reasoningChars = 0;
-    const collectedParts: Array<{
-      text?: string;
-      thought?: boolean;
-      thoughtSignature?: string;
-      functionCall?: {
-        name?: string;
-        args?: Record<string, unknown>;
-        id?: string;
-      };
-    }> = [];
-    let finishReason: string | undefined;
-    let streamUsage: TokenUsage | undefined;
-
-    const sseFrames = createSseFrameAssembler();
-    for await (const line of readStreamLines(response, {
-      signal: request.signal,
-      ...streamIdleBudgets(Boolean(request.thinking?.enabled)),
-      outputProgress: () => full.length + reasoningChars + collectedParts.length,
-    })) {
-      const payload = sseFrames.pushLine(line);
-      if (payload === undefined) continue;
-      if (payload === "[DONE]") break;
-      try {
-        const parsed = JSON.parse(payload) as {
-          usageMetadata?: unknown;
-          candidates?: Array<{
-            finishReason?: string;
-            content?: {
-              parts?: Array<{
-                text?: string;
-                thought?: boolean;
-                thoughtSignature?: string;
-                functionCall?: {
-                  name?: string;
-                  args?: Record<string, unknown>;
-                  id?: string;
-                };
-              }>;
-            };
-          }>;
-        };
-        const u = parseGeminiUsage(parsed.usageMetadata);
-        if (u) streamUsage = u;
-        const candidate = parsed.candidates?.[0];
-        if (candidate?.finishReason) finishReason = candidate.finishReason;
-        const parts = candidate?.content?.parts ?? [];
-        for (const part of parts) {
-          collectedParts.push(part);
-          if (part.functionCall) {
-            if (request.onToolCallDelta && part.functionCall.name) {
-              const idx =
-                collectedParts.filter((p) => p.functionCall).length - 1;
-              const wire = part.functionCall.name;
-              request.onToolCallDelta({
-                index: idx,
-                ...(part.functionCall.id
-                  ? { id: part.functionCall.id }
-                  : {}),
-                name: fromWireName(wire) ?? wire,
-                argumentsBytes: JSON.stringify(part.functionCall.args ?? {})
-                  .length,
-              });
-            }
-            continue;
-          }
-          if (!part.text) continue;
-          if (part.thought) {
-            reasoningChars += part.text.length;
-            emitStreamReasoningDelta(request.onStreamEvent, part.text);
-          } else {
-            visible += part.text;
-            full += part.text;
-            onToken(part.text);
-          }
-        }
-        if (u) observeStreamUsage(u);
-      } catch (frameError) {
-        if (!(frameError instanceof SyntaxError)) throw frameError;
-      }
-    }
-    let geminiToolArgumentBytes = 0;
-    for (const part of collectedParts) {
-      if (part.functionCall) {
-        geminiToolArgumentBytes += JSON.stringify(
-          part.functionCall.args ?? {},
-        ).length;
-      }
-    }
-    requireTerminalProof({
-      provider: "Gemini",
-      policy: GEMINI_STREAM_TERMINAL,
-      signal: finishReason ? "finish-reason" : undefined,
-      answerBytes: visible.length,
-      reasoningBytes: reasoningChars,
-      toolArgumentBytes: geminiToolArgumentBytes,
-    });
-    const toolParsed = parseGeminiFunctionCalls(collectedParts);
-    const reasoningArtifacts = geminiReasoningArtifacts(
-      model,
-      toolParsed.reasoningParts,
-    );
-    emitStreamReasoningArtifacts(request.onStreamEvent, reasoningArtifacts);
-    if (!visible.trim() && toolParsed.toolCalls.length === 0) {
-      assertGeminiFinishReasonAllowed(finishReason);
-      throw new ProviderError("Gemini completed without a visible answer.");
-    }
-    const usage = withReasoningObservation(
-      streamUsage,
-      toolParsed.reasoningParts.length > 0,
-    );
-    return {
-      text: full,
-      provider: "gemini",
-      model,
-      api: "gemini-generate-content",
-      ...(toolParsed.toolCalls.length
-        ? { toolCalls: toolParsed.toolCalls }
-        : {}),
-      ...(reasoningArtifacts ? { reasoningArtifacts } : {}),
-      ...(finishReason
-        ? { finishReason }
-        : toolParsed.toolCalls.length
-          ? { finishReason: "tool_calls" }
-          : {}),
-      ...(usage ? { usage } : {}),
-    };
+    return executeGeminiStream(request, auth, onToken);
   },
 };
+
+export interface GeminiExecutionOptions {
+  readonly provider?: ProviderId | undefined;
+  readonly baseUrl?: string | undefined;
+  readonly headers?: Readonly<Record<string, string>> | undefined;
+  readonly apiKeyQuery?: boolean | undefined;
+  readonly displayName?: string | undefined;
+  readonly forwardSessionAffinity?: boolean | undefined;
+  readonly thinkingConfig?: GeminiBodyOptions["thinkingConfig"];
+}
+
+function geminiRequestUrl(
+  baseUrl: string,
+  model: string,
+  stream: boolean,
+  apiKey: string | undefined,
+  apiKeyQuery: boolean,
+): string {
+  const method = stream ? "streamGenerateContent?alt=sse" : "generateContent";
+  const url = `${baseUrl.replace(/\/+$/, "")}/models/${encodeURIComponent(model)}:${method}`;
+  if (!apiKeyQuery || !apiKey) return url;
+  return `${url}${stream ? "&" : "?"}key=${encodeURIComponent(apiKey)}`;
+}
+
+function geminiExecutionConfig(
+  request: CompletionRequest,
+  options: GeminiExecutionOptions,
+) {
+  const provider = options.provider ?? "gemini";
+  return {
+    provider,
+    model: request.model ?? defaultModels[provider],
+    baseUrl: options.baseUrl ?? GEMINI_API_BASE_URL,
+    headers: options.headers ?? { "content-type": "application/json" },
+  };
+}
+
+export async function executeGeminiComplete(
+  request: CompletionRequest,
+  auth: ProviderAuth,
+  options: GeminiExecutionOptions = {},
+): Promise<CompletionResult> {
+  if (!auth.apiKey && options.apiKeyQuery !== false) {
+    throw new Error("Gemini API key is required");
+  }
+  const { provider, model, baseUrl, headers } = geminiExecutionConfig(request, options);
+  const response = await generationFetch(
+    geminiRequestUrl(baseUrl, model, false, auth.apiKey, options.apiKeyQuery !== false),
+    {
+      method: "POST",
+      signal: request.signal ?? null,
+      headers: { ...headers },
+      body: geminiBody(request, false, {
+        provider,
+        endpoint: baseUrl,
+        ...(options.thinkingConfig ? { thinkingConfig: options.thinkingConfig } : {}),
+      }),
+    },
+    options.forwardSessionAffinity ?? true,
+  );
+  const data = await readJson<{
+    candidates?: Array<{
+      content?: {
+        parts?: Array<{
+          text?: string;
+          thought?: boolean;
+          thoughtSignature?: string;
+          functionCall?: {
+            name?: string;
+            args?: Record<string, unknown>;
+            id?: string;
+          };
+        }>;
+      };
+      finishReason?: string;
+    }>;
+    usageMetadata?: unknown;
+  }>(response);
+  const parts = data.candidates?.[0]?.content?.parts ?? [];
+  const parsed = parseGeminiFunctionCalls(parts);
+  const reasoningArtifacts = geminiReasoningArtifacts(
+    provider,
+    model,
+    parsed.reasoningParts,
+    baseUrl,
+  );
+  if (!parsed.text && parsed.toolCalls.length === 0) {
+    assertGeminiFinishReasonAllowed(
+      data.candidates?.[0]?.finishReason,
+      options.displayName,
+    );
+    throw new ProviderError(`${options.displayName ?? "Gemini"} completed without a visible answer.`);
+  }
+  const usage = withReasoningObservation(
+    parseGeminiUsage(data.usageMetadata),
+    parsed.reasoningParts.length > 0,
+  );
+  return {
+    text: parsed.text,
+    provider,
+    model,
+    api: "gemini-generate-content",
+    ...(parsed.toolCalls.length ? { toolCalls: parsed.toolCalls } : {}),
+    ...(reasoningArtifacts ? { reasoningArtifacts } : {}),
+    ...(data.candidates?.[0]?.finishReason
+      ? { finishReason: data.candidates[0].finishReason }
+      : parsed.toolCalls.length
+        ? { finishReason: "tool_calls" }
+        : {}),
+    ...(usage ? { usage } : {}),
+  };
+}
+
+export async function executeGeminiStream(
+  request: CompletionRequest,
+  auth: ProviderAuth,
+  onToken: (token: string) => void,
+  options: GeminiExecutionOptions = {},
+): Promise<CompletionResult> {
+  if (!auth.apiKey && options.apiKeyQuery !== false) {
+    throw new Error("Gemini API key is required");
+  }
+  const { provider, model, baseUrl, headers } = geminiExecutionConfig(request, options);
+  const response = await generationFetch(
+    geminiRequestUrl(baseUrl, model, true, auth.apiKey, options.apiKeyQuery !== false),
+    {
+      method: "POST",
+      signal: request.signal ?? null,
+      headers: { ...headers },
+      body: geminiBody(request, true, {
+        provider,
+        endpoint: baseUrl,
+        ...(options.thinkingConfig ? { thinkingConfig: options.thinkingConfig } : {}),
+      }),
+    },
+    options.forwardSessionAffinity ?? true,
+  );
+  if (!response.ok) {
+    await readJson<unknown>(response);
+  }
+  if (!response.body) {
+    throw new Error(`${options.displayName ?? "Gemini"} returned no stream body`);
+  }
+  let full = "";
+  let visible = "";
+  let reasoningChars = 0;
+  const collectedParts: Array<{
+    text?: string;
+    thought?: boolean;
+    thoughtSignature?: string;
+    functionCall?: {
+      name?: string;
+      args?: Record<string, unknown>;
+      id?: string;
+    };
+  }> = [];
+  let finishReason: string | undefined;
+  let streamUsage: TokenUsage | undefined;
+
+  const sseFrames = createSseFrameAssembler();
+  for await (const line of readStreamLines(response, {
+    signal: request.signal,
+    ...streamIdleBudgets(Boolean(request.thinking?.enabled)),
+    outputProgress: () => full.length + reasoningChars + collectedParts.length,
+  })) {
+    const payload = sseFrames.pushLine(line);
+    if (payload === undefined) continue;
+    if (payload === "[DONE]") break;
+    try {
+      const parsed = JSON.parse(payload) as {
+        usageMetadata?: unknown;
+        candidates?: Array<{
+          finishReason?: string;
+          content?: {
+            parts?: Array<{
+              text?: string;
+              thought?: boolean;
+              thoughtSignature?: string;
+              functionCall?: {
+                name?: string;
+                args?: Record<string, unknown>;
+                id?: string;
+              };
+            }>;
+          };
+        }>;
+      };
+      const u = parseGeminiUsage(parsed.usageMetadata);
+      if (u) streamUsage = u;
+      const candidate = parsed.candidates?.[0];
+      if (candidate?.finishReason) finishReason = candidate.finishReason;
+      const parts = candidate?.content?.parts ?? [];
+      for (const part of parts) {
+        collectedParts.push(part);
+        if (part.functionCall) {
+          if (request.onToolCallDelta && part.functionCall.name) {
+            const idx = collectedParts.filter((p) => p.functionCall).length - 1;
+            const wire = part.functionCall.name;
+            request.onToolCallDelta({
+              index: idx,
+              ...(part.functionCall.id ? { id: part.functionCall.id } : {}),
+              name: fromWireName(wire) ?? wire,
+              argumentsBytes: JSON.stringify(part.functionCall.args ?? {}).length,
+            });
+          }
+          continue;
+        }
+        if (!part.text) continue;
+        if (part.thought) {
+          reasoningChars += part.text.length;
+          emitStreamReasoningDelta(request.onStreamEvent, part.text);
+        } else {
+          visible += part.text;
+          full += part.text;
+          onToken(part.text);
+        }
+      }
+      if (u) observeStreamUsage(u);
+    } catch (frameError) {
+      if (!(frameError instanceof SyntaxError)) throw frameError;
+    }
+  }
+  let geminiToolArgumentBytes = 0;
+  for (const part of collectedParts) {
+    if (part.functionCall) {
+      geminiToolArgumentBytes += JSON.stringify(part.functionCall.args ?? {}).length;
+    }
+  }
+  requireTerminalProof({
+    provider: options.displayName ?? "Gemini",
+    policy: GEMINI_STREAM_TERMINAL,
+    signal: finishReason ? "finish-reason" : undefined,
+    answerBytes: visible.length,
+    reasoningBytes: reasoningChars,
+    toolArgumentBytes: geminiToolArgumentBytes,
+  });
+  const toolParsed = parseGeminiFunctionCalls(collectedParts);
+  const reasoningArtifacts = geminiReasoningArtifacts(
+    provider,
+    model,
+    toolParsed.reasoningParts,
+    baseUrl,
+  );
+  emitStreamReasoningArtifacts(request.onStreamEvent, reasoningArtifacts);
+  if (!visible.trim() && toolParsed.toolCalls.length === 0) {
+    assertGeminiFinishReasonAllowed(finishReason, options.displayName);
+    throw new ProviderError(`${options.displayName ?? "Gemini"} completed without a visible answer.`);
+  }
+  const usage = withReasoningObservation(
+    streamUsage,
+    toolParsed.reasoningParts.length > 0,
+  );
+  return {
+    text: full,
+    provider,
+    model,
+    api: "gemini-generate-content",
+    ...(toolParsed.toolCalls.length ? { toolCalls: toolParsed.toolCalls } : {}),
+    ...(reasoningArtifacts ? { reasoningArtifacts } : {}),
+    ...(finishReason
+      ? { finishReason }
+      : toolParsed.toolCalls.length
+        ? { finishReason: "tool_calls" }
+        : {}),
+    ...(usage ? { usage } : {}),
+  };
+}

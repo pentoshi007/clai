@@ -47,6 +47,10 @@ export function envValue(provider: ProviderId): string | undefined {
     const key = process.env.GLM_API_KEY?.trim() || process.env.ZHIPU_API_KEY?.trim() || process.env.ZAI_API_KEY?.trim();
     return key && key.length > 0 ? key : undefined;
   }
+  if (provider === 'opencode-go') {
+    const key = process.env.OPENCODE_API_KEY?.trim() || process.env.OPENCODE_GO_API_KEY?.trim();
+    return key && key.length > 0 ? key : undefined;
+  }
   const envVar = getEnvVar(provider);
   if (!envVar) {
     return undefined;

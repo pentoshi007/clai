@@ -1,4 +1,11 @@
+import type { RequestFingerprintSerializerId } from "../types.js";
+
 export type CatalogSupportedEfforts = readonly string[] | "any";
+
+export interface CatalogReasoningBudget {
+  readonly min?: number | undefined;
+  readonly max?: number | undefined;
+}
 
 export interface CatalogReasoningFacts {
   readonly mandatory?: boolean | undefined;
@@ -7,6 +14,13 @@ export interface CatalogReasoningFacts {
   readonly defaultEffort?: string | undefined;
   readonly supportsMaxTokens?: boolean | undefined;
   readonly supported?: boolean | undefined;
+  readonly toggle?: boolean | undefined;
+  readonly budget?: CatalogReasoningBudget | undefined;
+}
+
+export interface CatalogCacheFacts {
+  readonly implicit?: boolean | undefined;
+  readonly explicit?: boolean | undefined;
 }
 
 export interface CatalogFacts {
@@ -22,7 +36,19 @@ export interface CatalogFacts {
   readonly vision?: boolean | undefined;
   readonly tools?: boolean | undefined;
   readonly toolChoices?: readonly string[] | undefined;
+  readonly cache?: CatalogCacheFacts | undefined;
+  readonly wireApi?: RequestFingerprintSerializerId | undefined;
+  readonly apiSdk?: string | undefined;
+  readonly apiBaseUrl?: string | undefined;
+  readonly apis?: readonly string[] | undefined;
 }
+
+const API_WIRE: Readonly<Record<string, RequestFingerprintSerializerId>> = {
+  "chat-completions": "chat-completions",
+  responses: "responses",
+  messages: "anthropic-messages",
+  "generate-content": "gemini-generate-content",
+};
 
 const REASONING_FEATURE_RE =
   /^(?:reasoning|reasoning_effort|include_reasoning|thinking|reasoning_content)$/i;
@@ -177,6 +203,107 @@ function parseSupportedEfforts(
   return catalogEffortList(stringList(raw));
 }
 
+function parseModelsDevReasoning(
+  caps: Record<string, unknown> | undefined,
+): CatalogReasoningFacts | undefined {
+  const reasoning = asRecord(caps?.reasoning);
+  if (!reasoning) return undefined;
+  const facts: {
+    supported?: boolean;
+    supportedEfforts?: CatalogSupportedEfforts;
+    defaultEffort?: string;
+    defaultEnabled?: boolean;
+    toggle?: boolean;
+    budget?: CatalogReasoningBudget;
+  } = {};
+  facts.supported = typeof reasoning.supported === "boolean" ? reasoning.supported : true;
+  const efforts = stringList(reasoning.effort);
+  if (efforts) facts.supportedEfforts = catalogEffortList(efforts) ?? [];
+  else if (Array.isArray(reasoning.effort) && reasoning.effort.length === 0) facts.supportedEfforts = [];
+  const def = asRecord(reasoning.default);
+  if (typeof def?.value === "string" && def.value.trim()) {
+    facts.defaultEffort = def.value.trim();
+    if (def.value.trim().toLowerCase() !== "none") facts.defaultEnabled = true;
+  }
+  if (typeof reasoning.toggle === "boolean") facts.toggle = reasoning.toggle;
+  const budget = asRecord(reasoning.budget);
+  if (budget) {
+    const min = positiveInteger(budget.min);
+    const max = positiveInteger(budget.max);
+    facts.budget = {
+      ...(min !== undefined ? { min } : {}),
+      ...(max !== undefined ? { max } : {}),
+    };
+  }
+  return Object.keys(facts).length > 0 ? facts : undefined;
+}
+
+function parseTools(
+  entry: Record<string, unknown>,
+): { tools?: boolean; toolChoices?: readonly string[] } {
+  const caps = asRecord(entry.capabilities);
+  const capsTools = asRecord(caps?.tools);
+  const result: { tools?: boolean; toolChoices?: readonly string[] } = {};
+  if (typeof entry.tools === "boolean") result.tools = entry.tools;
+  if (typeof entry.supports_tools === "boolean") result.tools = entry.supports_tools;
+  if (typeof caps?.tools === "boolean") result.tools = caps.tools;
+  if (capsTools) {
+    if (typeof capsTools.supported === "boolean") result.tools = capsTools.supported;
+    const choices = stringList(capsTools.choice);
+    if (choices) result.toolChoices = choices;
+  }
+  return result;
+}
+
+function parseCache(
+  entry: Record<string, unknown>,
+): CatalogCacheFacts | undefined {
+  const caps = asRecord(entry.capabilities);
+  if (!caps || !("cache" in caps)) return undefined;
+  const cache = caps.cache;
+  if (cache === false) return { implicit: false, explicit: false };
+  const record = asRecord(cache);
+  if (!record) return undefined;
+  return {
+    implicit: record.implicit === true || asRecord(record.implicit) !== undefined,
+    explicit: record.explicit === true || asRecord(record.explicit) !== undefined,
+  };
+}
+
+function parseApi(entry: Record<string, unknown>): {
+  wireApi?: RequestFingerprintSerializerId;
+  apiSdk?: string;
+  apiBaseUrl?: string;
+  apis?: readonly string[];
+} {
+  const api = asRecord(entry.api);
+  if (!api) return {};
+  const apis = Object.keys(api);
+  const recommended = typeof entry.recommended_api === "string" ? entry.recommended_api : undefined;
+  const chosen =
+    (recommended && API_WIRE[recommended] ? recommended : undefined) ??
+    apis.find((name) => API_WIRE[name] !== undefined);
+  if (!chosen) return { apis };
+  const wireApi = API_WIRE[chosen];
+  if (!wireApi) return { apis };
+  const chosenEntry = asRecord(api[chosen]);
+  const sdk = asRecord(chosenEntry?.sdk);
+  const apiSdk =
+    typeof sdk?.opencodeai === "string" && sdk.opencodeai.trim()
+      ? sdk.opencodeai.trim()
+      : undefined;
+  const apiBaseUrl =
+    typeof chosenEntry?.base_url === "string" && chosenEntry.base_url.trim()
+      ? chosenEntry.base_url.trim()
+      : undefined;
+  return {
+    wireApi,
+    ...(apiSdk ? { apiSdk } : {}),
+    ...(apiBaseUrl ? { apiBaseUrl } : {}),
+    apis,
+  };
+}
+
 function parseReasoning(
   entry: Record<string, unknown>,
 ): CatalogReasoningFacts | undefined {
@@ -187,6 +314,8 @@ function parseReasoning(
     defaultEffort?: string;
     supportsMaxTokens?: boolean;
     supported?: boolean;
+    toggle?: boolean;
+    budget?: CatalogReasoningBudget;
   } = {};
 
   const nested = asRecord(entry.reasoning);
@@ -232,6 +361,21 @@ function parseReasoning(
   const caps = asRecord(entry.capabilities);
   const supports = asRecord(caps?.supports);
   if (typeof caps?.reasoning === "boolean") facts.supported = caps.reasoning;
+  const modelsDev = parseModelsDevReasoning(caps);
+  if (modelsDev) {
+    if (modelsDev.supported !== undefined) facts.supported = modelsDev.supported;
+    if (modelsDev.supportedEfforts !== undefined && facts.supportedEfforts === undefined) {
+      facts.supportedEfforts = modelsDev.supportedEfforts;
+    }
+    if (modelsDev.defaultEffort !== undefined && facts.defaultEffort === undefined) {
+      facts.defaultEffort = modelsDev.defaultEffort;
+    }
+    if (modelsDev.defaultEnabled !== undefined && facts.defaultEnabled === undefined) {
+      facts.defaultEnabled = modelsDev.defaultEnabled;
+    }
+    if (modelsDev.toggle !== undefined) facts.toggle = modelsDev.toggle;
+    if (modelsDev.budget !== undefined) facts.budget = modelsDev.budget;
+  }
   if (supports) {
     if (supports.adaptive_thinking === true || supports.max_thinking_budget !== undefined) {
       facts.supported = true;
@@ -268,15 +412,22 @@ function parseDefaultSampling(
   entry: Record<string, unknown>,
 ): Readonly<Record<string, number | null>> | undefined {
   const declared = asRecord(entry.default_parameters);
-  if (!declared) return undefined;
+  const caps = asRecord(entry.capabilities);
   const sampling: Record<string, number | null> = {};
-  for (const field of SAMPLING_FIELDS) {
-    if (!(field in declared)) continue;
-    const value = declared[field];
-    if (value === null) sampling[field] = null;
-    else if (typeof value === "number" && Number.isFinite(value)) {
-      sampling[field] = value;
+  if (declared) {
+    for (const field of SAMPLING_FIELDS) {
+      if (!(field in declared)) continue;
+      const value = declared[field];
+      if (value === null) sampling[field] = null;
+      else if (typeof value === "number" && Number.isFinite(value)) {
+        sampling[field] = value;
+      }
     }
+  }
+  if (caps) {
+    if (caps.temperature === false) sampling.temperature = null;
+    if (caps.top_p === false) sampling.top_p = null;
+    if (caps.top_k === false) sampling.top_k = null;
   }
   return Object.keys(sampling).length > 0 ? sampling : undefined;
 }
@@ -367,14 +518,26 @@ export function parseCatalogFacts(entry: unknown): CatalogFacts | undefined {
   const defaultSampling = parseDefaultSampling(record);
   const modalities = parseModalities(record);
   const vision = parseVision(record);
+  const tools = parseTools(record);
+  const cache = parseCache(record);
+  const api = parseApi(record);
+  const canonicalModel =
+    typeof record.canonical_id === "string" && record.canonical_id.trim()
+      ? record.canonical_id.trim()
+      : undefined;
   return {
     id,
+    ...(canonicalModel !== undefined ? { canonicalModel } : {}),
     ...(reasoning !== undefined ? { reasoning } : {}),
     ...(acceptedParameters !== undefined ? { acceptedParameters } : {}),
     ...parseLimits(record),
     ...(defaultSampling !== undefined ? { defaultSampling } : {}),
     ...(modalities !== undefined ? { modalities } : {}),
     ...(vision !== undefined ? { vision } : {}),
+    ...(tools.tools !== undefined ? { tools: tools.tools } : {}),
+    ...(tools.toolChoices !== undefined ? { toolChoices: tools.toolChoices } : {}),
+    ...(cache !== undefined ? { cache } : {}),
+    ...api,
   };
 }
 

@@ -59,6 +59,7 @@ import { silkcomputeProvider } from "../silkcompute.js";
 import { subqProvider } from "../subq.js";
 import { unalignedProvider } from "../unaligned.js";
 import { unrestrictedProvider } from "../unrestricted.js";
+import { opencodeGoProvider } from "../opencode-go.js";
 
 export const providers: Record<ProviderId, LlmProvider> = {
   free: freeProvider,
@@ -108,6 +109,7 @@ export const providers: Record<ProviderId, LlmProvider> = {
   silkcompute: silkcomputeProvider,
   subq: subqProvider,
   antigravity: antigravityProvider,
+  "opencode-go": opencodeGoProvider,
 };
 
 const fallbackOrder: ProviderId[] = [
@@ -157,6 +159,7 @@ const fallbackOrder: ProviderId[] = [
   "silkcompute",
   "subq",
   "antigravity",
+  "opencode-go",
 ];
 
 function allFallbackIds(): ProviderId[] {

@@ -12,6 +12,7 @@ const CATALOG_VISION_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>([
   "unaligned",
   "subq",
   "antigravity",
+  "opencode-go",
 ]);
 
 const CATALOG_MANDATORY_REASONING_PROVIDERS: ReadonlySet<ProviderId> =
@@ -25,6 +26,7 @@ const CATALOG_REASONING_SUPPORT_PROVIDERS: ReadonlySet<string> = new Set<Provide
   "unaligned",
   "subq",
   "antigravity",
+  "opencode-go",
 ]);
 
 const CATALOG_EFFORT_LAYER_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>([

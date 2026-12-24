@@ -1721,4 +1721,30 @@ GOOD TO KNOW
     thought signatures are replayed on tool-call turns.
   - Classed as free-cloud, so /freeonly keeps it in the fallback chain.
   - Aliases: antigravity, agy, antigravity-cli, google-antigravity.`,
+  "opencode-go": `OpenCode Go — subscription access to OpenCode's curated coding models
+
+  API          https://opencode.ai/inference/go
+               OpenAI Chat/Responses: /openai/v1 · Anthropic Messages: /anthropic/v1
+               Gemini GenerateContent: /google/v1beta
+  Credential   OPENCODE_API_KEY (or OPENCODE_GO_API_KEY) or clai set opencode-go <key>
+  Get a key    https://opencode.ai/auth (workspace with a Go, Go Plus, or Go Teams plan)
+  Activate     clai use opencode-go
+  Default      glm-5.3
+  Models       Live catalog from GET https://opencode.ai/inference/go/v1/models
+
+  Each model's catalog entry selects its wire API (Chat Completions, Responses,
+  Anthropic Messages, or Gemini GenerateContent), endpoint, context/output
+  limits, vision support, sampling support, and reasoning efforts. New models
+  added to the Go catalog appear in /model and /effort without code changes.
+  Requests carry a stable x-opencode-session derived from the clai session so
+  Go can route each conversation consistently and reuse its prompt cache.
+  Anthropic models use adaptive thinking with output_config.effort, toggle
+  models use adaptive thinking, and budget models use thinking budget tokens.
+  Responses models send store=false with encrypted reasoning replay and a
+  session prompt_cache_key. Chat models send reasoning_effort.
+  Images, native tools, parallel calls, subagents, cancellation, and multiple
+  keys use the shared provider lifecycle. Optional base URL override:
+  OPENCODE_GO_BASE_URL or clai set opencode-go --url <url>.
+
+Docs: https://opencode.ai/docs/console/go/`,
 };

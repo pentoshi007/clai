@@ -92,6 +92,7 @@ interface AnthropicReasoningReplayOptions {
   readonly observe?: ReasoningArtifactReplayObserver | undefined;
   readonly cacheConversation?: boolean | undefined;
   readonly cacheTtl?: "1h" | undefined;
+  readonly maxBreakpoints?: number | undefined;
 }
 
 const CACHE_LOOKBACK_BLOCKS = 20;
@@ -306,9 +307,10 @@ export function toAnthropicToolMessages(
 
   let lastBreakpoint = Infinity;
   let breakpoints = 0;
+  const maxBreakpoints = replay?.maxBreakpoints ?? MAX_CONVERSATION_BREAKPOINTS;
   for (
     let index = cacheCandidates.length - 1;
-    index >= 0 && breakpoints < MAX_CONVERSATION_BREAKPOINTS;
+    index >= 0 && breakpoints < maxBreakpoints;
     index -= 1
   ) {
     const candidate = cacheCandidates[index]!;

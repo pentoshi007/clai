@@ -396,7 +396,7 @@ export type ReasoningEvidence =
   "rejected" | "observed" | "catalog" | "pattern" | "family" | "endpoint" | "unknown";
 
 function familyForProvider(provider: ProviderId, model: string) {
-  if (provider === "mistral" || provider === "river" || provider === "sarvam" || provider === "constellation" || provider === "hinoki") return undefined;
+  if (provider === "mistral" || provider === "river" || provider === "sarvam" || provider === "constellation" || provider === "hinoki" || provider === "opencode-go") return undefined;
   const family = modelFamilyFor(model);
   const providerExcluded =
     family?.id === "mimo-v2" && provider !== "mimo";
@@ -688,7 +688,7 @@ export function registerModelCatalog(
   );
   for (const model of models) {
     if (!model.id) continue;
-    if (provider === "meta" || provider === "cline" || provider === "constellation" || provider === "hinoki" || catalogDrivesEffortLayer(provider)) {
+    if (provider === "meta" || provider === "cline" || provider === "constellation" || provider === "hinoki" || provider === "opencode-go" || catalogDrivesEffortLayer(provider)) {
       catalogReasoningEfforts.delete(reasoningKey(provider, model.id));
       catalogReasoningSupport.delete(reasoningKey(provider, model.id));
     }

@@ -23,6 +23,7 @@ export const endpointProviders: readonly ProviderId[] = [
   "respan",
   "silkcompute",
   "subq",
+  "opencode-go",
 ];
 
 export function providerUsesEndpoints(provider: ProviderId): boolean {
@@ -78,6 +79,7 @@ export const providerCategory: Record<ProviderId, ProviderCategory> = {
   silkcompute: "paid-cloud",
   subq: "paid-cloud",
   antigravity: "free-cloud",
+  "opencode-go": "paid-cloud",
 };
 
 export function resolveProviderCategory(provider: ProviderId): ProviderCategory {

@@ -5,6 +5,7 @@ import type {
   ToolDefinition,
 } from "../../../types.js";
 import { routeReasoningIsMandatory, type resolveToolDialect } from "../../../llm/capabilities.js";
+import { opencodeGoReasoningAlwaysOn } from "../../../llm/opencode-go-profile.js";
 import { routeOutputTokenLimit } from "../../../llm/provider-profiles.js";
 import {
   buildContextBreakdown,
@@ -83,7 +84,9 @@ export function stepBudget(
   toolsAttached: boolean,
 ) {
   const routeOutputLimit = routeOutputTokenLimit(ports.provider, ports.model);
-  const mandatoryThinking = ports.provider === "subq" && routeReasoningIsMandatory(ports.provider, ports.model);
+  const mandatoryThinking =
+    (ports.provider === "subq" && routeReasoningIsMandatory(ports.provider, ports.model)) ||
+    (ports.provider === "opencode-go" && opencodeGoReasoningAlwaysOn(ports.model));
   const stepBudgetInput = {
     nativeToolsActive: ports.nativeToolsActive,
     toolsAttached,
