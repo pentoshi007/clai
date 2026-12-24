@@ -136,12 +136,8 @@ jobs:
           retention-days: 7
 
   process-platforms:
-    name: Process and privilege (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    name: Process and privilege (windows-latest)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
         with:
@@ -161,123 +157,20 @@ jobs:
         with:
           bun-version: 1.3.14
       - run: npm ci
-      - name: Cross-OS host-env contracts
-        shell: bash
-        run: |
-          set -euo pipefail
-          files=(
-            test/privilege-boundary.test.ts
-            test/process-tree.test.ts
-            test/session-workspace-cleanup.test.ts
-            test/os/runtime-error.test.ts
-            test/dev-launcher-failure.test.ts
-            test/install-download.test.ts
-            test/update-install.test.ts
-            test/update-detection-regressions.test.ts
-            test/update-provenance.test.ts
-            test/update-execution.test.ts
-            test/update-metadata.test.ts
-            test/update-permissions.test.ts
-            test/update-windows-stage.test.ts
-            test/update-windows-worker.test.ts
-            test/store/session-prompts.test.ts
-            test/app/session-prompts.test.ts
-            test/ui-core/composer/saved-prompt-history.test.ts
-            test/session-runtime/terminal-options.test.ts
-            test/session-runtime/view-manager.test.ts
-            test/ui-core/capabilities.test.ts
-            test/ui-core/minimise-command.test.ts
-            test/os/windows-console.test.ts
-            test/session-runtime/startup.test.ts
-            test/session-runtime/startup-identity.test.ts
-            test/session-runtime/startup.integration.test.ts
-            test/session-runtime/metadata-write.test.ts
-            test/session-runtime/store.test.ts
-            test/session-runtime/cli-pipe.integration.test.ts
-            test/session-runtime/launch.test.ts
-            test/os/process-identity.test.ts
-            test/interactive-session/pipe-process.test.ts
-            test/rtk-install.test.ts
-            test/rtk-maintenance-windows.test.ts
-            test/rtk-windows-binary-fallback.test.ts
-            test/rtk-windows-portable.test.ts
-            test/rtk-archive.test.ts
-            test/rtk-binary-selection.test.ts
-            test/rtk-command.test.ts
-            test/mcp
-          )
-          if [[ "$RUNNER_OS" != "Windows" ]]; then
-            files+=(test/jobs-durable.test.ts test/jobs-resource-hygiene.test.ts)
-          else
-            files+=(test/classic/app/prompts.test.ts)
-          fi
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            files+=(test/classic test/ui-core test/noninteractive)
-          fi
-          npx vitest run "${files[@]}" --reporter=dot
-      - name: Cross-OS canonical-env contracts
-        shell: bash
-        run: |
-          set -euo pipefail
-          files=(
-            test/tool-output-saving.test.ts
-            test/tui-v2/settings.test.ts
-            test/tui-v2/context-limit-chip.test.ts
-            test/ui-core/rendering/reasoning-markdown.test.ts
-            test/tui-v2/thinking-markdown.test.ts
-            test/ui-core/effort-picker.test.ts
-            test/store/history-session-thinking.test.ts
-            test/ui-core/session-model-picker.test.ts
-            test/app/session-context-limit-trigger.test.ts
-            test/llm/zen-context-limits.test.ts
-            test/llm/free-model-limits.test.ts
-            test/llm/zen-profile.test.ts
-            test/llm/zen-tools.test.ts
-            test/llm/free-savant-responses.test.ts
-            test/ui-core/question-flow.test.ts
-            test/tui-v2/question-modal.test.ts
-            test/agent/user-ask.test.ts
-            test/credentials.test.ts
-            test/tui-v2/follow-up-mode.test.ts
-            test/conformance/composer-steering.test.ts
-            test/agent/steer-request-boundary.test.ts
-            test/tui-v2/compacted-card-native.test.ts
-            test/rea
-            test/agent/stable-catalog-cache-continuity.test.ts
-          )
-          if [[ "$RUNNER_OS" != "macOS" ]]; then
-            files+=(
-              test/classic/app/settings.test.ts
-              test/classic/composer/chip-colors.test.ts
-              test/classic/panels/picker.test.ts
-              test/classic/chrome/status-density.test.ts
-              test/classic/app/context-limit-chip.test.ts
-              test/classic/app/context-limit-shortcut.test.ts
-              test/classic/app/pager-context-limit.test.ts
-              test/classic/blocks/thinking-lines.test.ts
-              test/classic/panels/question.test.ts
-              test/classic/app/follow-up-mode.test.ts
-              test/classic/blocks/subagent-call-cards.test.ts
-              test/classic/blocks/compacted-cards.test.ts
-            )
-          fi
-          node scripts/run-tests.mjs "${files[@]}" --reporter=dot
-          node scripts/run-tests.mjs test/tui-v2/presentation-native.test.ts --testNamePattern="composer-chip-colors|tool-output-preview|status-navigation|footer-layout" --reporter=dot
+      - name: Windows host-env contracts
+        run: node scripts/platform-checks.mjs windows-host
+      - name: Windows canonical-env contracts
+        run: node scripts/platform-checks.mjs windows-canonical
       - name: Built entrypoint smoke
         run: |
           npm run build
           node dist/index.js --version
           node scripts/mcp-builtins-smoke.mjs
-      - name: Classic pty smoke
-        if: runner.os == 'macOS'
-        run: npm run test:classic:pty -- --timeout 20
       - name: Standalone executable smoke
         shell: bash
         run: |
           set -euo pipefail
-          target="$(node -p "'bun-' + (process.platform === 'win32' ? 'windows' : process.platform) + '-' + process.arch")"
-          asset="release/clai-$target"
-          if [[ "$RUNNER_OS" == "Windows" ]]; then asset="$asset.exe"; fi
+          target="bun-windows-$(node -p 'process.arch')"
           bun run scripts/build.ts --target "$target"
-          "$asset" --version
-          "$asset" --help > /dev/null
+          "release/clai-$target.exe" --version
+          "release/clai-$target.exe" --help > /dev/null

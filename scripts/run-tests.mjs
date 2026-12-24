@@ -21,8 +21,10 @@
  * canonicalization cannot conceal accidental locale/timezone coupling.
  */
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isLocalMac, runMacChecks } from "./platform-checks.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -107,8 +109,18 @@ export function describeEnv(options) {
     .join(" ");
 }
 
-/** @returns {never | void} */
-function main() {
+export async function isFullSuite(args) {
+  if (args.some(arg => ["-h", "--help", "-v", "--version"].includes(arg))) return false;
+  const { parseCLI } = await import("vitest/node");
+  const { filter, options } = parseCLI(["vitest", "run", ...args]);
+  const selectors = [
+    "testNamePattern", "shard", "changed", "related", "exclude", "project", "dir", "tagsFilter",
+    "watch", "standalone", "mergeReports", "clearCache", "listTags", "root", "config",
+  ];
+  return !filter.length && !options.typecheck?.only && !selectors.some(key => options[key]);
+}
+
+async function main() {
   const { host, printEnv, forwarded } = parseArgs(process.argv.slice(2));
   const env = buildTestEnv(process.env, { host });
 
@@ -125,23 +137,14 @@ function main() {
     { cwd: ROOT, env, stdio: "inherit" },
   );
 
-  child.on("error", (error) => {
-    process.stderr.write(`clai tests: failed to start vitest: ${String(error)}\n`);
-    process.exit(1);
-  });
-
-  child.on("exit", (code, signal) => {
-    if (signal) {
-      // Reproduce the conventional 128+signal status so CI reports the abort
-      // faithfully instead of masking it as a generic failure.
-      process.exit(128 + (typeof signal === "number" ? signal : 0) || 1);
-    }
-    process.exit(code ?? 1);
-  });
+  const [code, signal] = await once(child, "exit");
+  if (code !== 0) {
+    process.exitCode = signal ? 128 : (code ?? 1);
+    return;
+  }
+  if (isLocalMac(process.platform, process.env) && await isFullSuite(forwarded)) {
+    runMacChecks(host ? "host" : "canonical");
+  }
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined &&
-  fileURLToPath(import.meta.url) === process.argv[1];
-
-if (invokedDirectly) main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

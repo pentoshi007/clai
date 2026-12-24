@@ -18,8 +18,9 @@
 - Use native tool search on supported OpenAI Responses (GPT-5.4+) and Anthropic Messages (Claude 4.5+) routes. `mcp.tools` and `mcp.call` remain available everywhere. Set `CLAI_MCP_NATIVE_SEARCH=0` to disable native search.
 - Set `CLAI_MCP_CODE_MODE=1` in agent mode to chain up to eight read-only calls on one active server with `mcp.execute` and return only the selected data. The restricted interpreter keeps normal confirmation checks and disallows writes, cross-server calls and arbitrary JavaScript.
 
-### Builds and documentation
+### Builds, testing and documentation
 
+- Run macOS checks locally after a full `npm test` or `npm run test:deterministic`, or separately with `npm run test:macos`. GitHub Actions no longer waits for a Mac runner. Both Apple Silicon and Intel downloads remain available.
 - Ignore macOS `.DS_Store` files when bundling skills so opening a skill folder in Finder no longer breaks the build. Pin Acorn to the locked version (`8.19.2`).
 - Document setup and examples in `MCP.md`. Add `npm run bench:mcp` and publish tool selection, token use, cache and latency measurements in `docs/mcp-utilization.md`.
 
