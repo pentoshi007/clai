@@ -56,6 +56,23 @@ Surfaces are not only URLs. Enumerate:
 - **Channels:** UI, REST, GraphQL, gRPC, WebSocket, webhook, email ingestion, file import, background jobs, CLI, SDK. The same operation through a different channel often has different enforcement.
 - **Environments:** production, staging, dev, old versions, regional deployments, feature-flag variants. Test what is in scope; record the rest as gaps.
 
+## Functional sibling hosts and surface shape
+
+Many programs list `www.X` while signup, login, account management, or the application API lives on `app.X`, `id.X`, `auth.X`, `account.X`, `login.X`, or `api.X`. A first-party sibling directly used by the listed application is part of the same target surface — following that flow is normal user behavior. Record each sibling with role and flow evidence (exact listed-target URL and redirect/link/form evidence) and include its hostname in the canonical scope host list. Passive DNS discovery or a suggestive hostname is not enough; third-party identity providers, captcha, analytics, CDN, support SaaS, and payment processors remain external. A program rule explicitly excluding the sibling wins; generic scope wording that names `www.X` does not exclude a directly linked first-party `account.X`, `auth.X`, or `api.X`.
+
+Classify the target's surface shape during recon — it changes how hard the unauthenticated lane is worth pushing later: `crypto-web3` and `mobile-first` (lean in; most no-account criticals come from these shapes), `saas-b2b` and `consumer-b2c` (work the list but expect thin; value sits behind login), `infrastructure` and `mixed` (judge from the endpoint catalog, not the label).
+
+## Operation ledger, threat model and API contracts
+
+Recon produces candidate surfaces, not findings. Record them so later phases can route and dedupe them:
+
+- **Operation candidates:** one record per discovered operation with method, URL, source (browser, mitm, JS, source map, route manifest, API contract, mobile handoff), operation name, auth hint, object refs, sinks, stateful flag, priority, and the bug classes it could support. Candidates are hypotheses for testing, not proof an endpoint or vulnerability exists.
+- **Threat model:** record observed versus inferred trust boundaries, attacker starting state, and identities; amend with evidence when a later phase proves an inference wrong. It is a hypothesis and coordination record, not scope authority.
+- **API contract import:** supplied or observed OpenAPI/Swagger/Postman contracts are auditable discovery sources. Import only in-scope hosts; never infer a base URL from an out-of-scope server declaration; imported operations remain hypotheses for normal testing.
+- **Auth surface:** registration URL and method, login URL and method, verification method, captcha provider, anti-bot vendor, roles/tiers, recommended account count, auth sibling host — the access phase consumes these directly.
+- **Host priority tiers:** rank operational hosts by auth/account/API/admin/billing role and observed surface; a Tier 1 host with untested shapes is the highest-value follow-up to hand forward.
+- **Limitations:** record what was not covered and why; use UNKNOWN for unresolved fields rather than guessing.
+
 ## Fast triage: the first minutes on a new target
 
 Before the full pipeline, run a fast pass and score the target honestly; triage classifies and ranks candidates, it does not send vulnerability probes. Kill signals for depth (record and move on, do not burn hours): only static/marketing surface, no auth/API/user data, uniform edge blocks, empty template scans. Go signals: authenticated surface, APIs with object IDs, uploads, payments/identity flows, multiple roles/tenants, legacy or mobile companions. Classify the URL haul immediately by likely class (parameter names and path shapes suggest IDOR/injection/SSRF/redirect candidates) so hunting starts ranked, not alphabetical. Beware keyword-matching traps: a path containing `admin` or `internal` may be a soft-404 echo — the nonexistent-path control decides, not the name.
