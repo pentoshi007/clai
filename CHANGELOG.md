@@ -1,5 +1,28 @@
 # Changelog
 
+## v5.19.1 — 2026-12-24
+
+### MCP tool discovery
+
+- Keep large catalogs searchable even when the prompt can show only some tool names. `mcp.tools` searches all connected tools before paging, prioritizes exact names and ranks other matches with BM25. Use `namesOnly` to browse or `names` to fetch up to 50 schemas at once.
+- Show relevant schemas based on the current request and recent successful calls. Use `alwaysLoad` in `.clai/mcp.json` to prioritize tools and `prerequisites` to surface related tools without running them or changing permissions.
+- Catch common argument mistakes before sending a call. A **Not sent** response explains which fields to correct.
+
+### Context and tool reuse
+
+- Restore the latest MCP catalog and up to eight recently used or loaded tool names after compaction. clai checks them against the current selection and schemas without storing argument values in the hint list or replaying calls.
+- Preserve the previous request prefix and Anthropic cache breakpoints when summarizing a matching conversation that fits. Newly completed searches stay in the appended results so they don't invalidate the prefix. Cache hits still depend on the provider.
+
+### Native search and optional Code Mode
+
+- Use native tool search on supported OpenAI Responses (GPT-5.4+) and Anthropic Messages (Claude 4.5+) routes. `mcp.tools` and `mcp.call` remain available everywhere. Set `CLAI_MCP_NATIVE_SEARCH=0` to disable native search.
+- Set `CLAI_MCP_CODE_MODE=1` in agent mode to chain up to eight read-only calls on one active server with `mcp.execute` and return only the selected data. The restricted interpreter keeps normal confirmation checks and disallows writes, cross-server calls and arbitrary JavaScript.
+
+### Builds and documentation
+
+- Ignore macOS `.DS_Store` files when bundling skills so opening a skill folder in Finder no longer breaks the build. Pin Acorn to the locked version (`8.19.2`).
+- Document setup and examples in `MCP.md`. Add `npm run bench:mcp` and publish tool selection, token use, cache and latency measurements in `docs/mcp-utilization.md`.
+
 ## v5.19.0 — 2026-12-24
 
 ### OpenCode Go provider
