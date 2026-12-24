@@ -1,5 +1,30 @@
 # Changelog
 
+## v5.19.0 — 2026-12-24
+
+### OpenCode Go provider
+
+- Add OpenCode Go (`opencode-go`, aliases `opencodego`, `opencode go`, `ocgo`, `go`) as a catalog-driven provider: models, wire API (Chat Completions, Responses, Anthropic Messages, Gemini GenerateContent), endpoint, context and output limits, vision, tools, sampling support and reasoning efforts come from `GET https://opencode.ai/inference/go/v1/models` for the key's workspace. Set `OPENCODE_API_KEY` or `OPENCODE_GO_API_KEY`, or run `clai set opencode-go <key>` and `clai use opencode-go`.
+- Keep conversations on one route with a stable `x-opencode-session` header per clai session (separate IDs for auxiliary and subagent sessions) and use `OPENCODE_GO_BASE_URL` or `clai set opencode-go --url` for proxies.
+- Send `reasoning_effort` for Chat Completions models; `store: false`, encrypted reasoning replay, developer system messages and a session `prompt_cache_key` for Responses; adaptive thinking, `output_config.effort`, toggle or budget thinking and up to four cache breakpoints for Anthropic Messages; `thinkingConfig` with bearer auth for Gemini models.
+- Keep catalog facts scoped to the key that fetched them, only follow advertised endpoints under the Go route, and honor catalog limits for disabled tools, tool choices, sampling fields, reasoning effort and thinking budgets.
+
+### MCP servers and credentials
+
+- Add encrypted per-server input storage and masked prompts in both Classic and OpenTUI, so API keys, bearer or named-header auth, stdio environment values and declared `inputs` can be entered, rotated or cleared without writing secrets into `.clai/mcp.json`.
+- Extend `/mcp add` with guided, JSON and catalog installs; prompt for missing values on discovered servers; separate literal credentials and password defaults from pasted JSON into private inputs; keep OAuth and Burp flows unchanged.
+- Add guided setup for built-in ZAP, Caido, Chrome and Firefox, and explain ZAP connection failures in prompts and toasts: missing key, Secure Only/HTTP mismatch, wrong port, refused connections, timeouts and untrusted certificates with `NODE_EXTRA_CA_CERTS` guidance.
+- Document built-in, catalog and custom server setup, credential storage and ZAP troubleshooting in `MCP.md`, and keep `/mcp` help concise while listing the new setup and clear commands.
+
+### Agent skills
+
+- Add `bug-bounty-pipeline`, `submission-gate`, `access-provisioning` and `coverage-accounting` references to `clai-superman-skill`, and expand triage, duplicate-checking, evidence-reporting, sweep-methodology, bug-bounty, operations, recon-surface and web-api guidance. Rebuild bundled skill content.
+
+### Tests and CI
+
+- Add OpenCode Go catalog, wire, replay and request-snapshot coverage; normalize the `clai/<version>` User-Agent in snapshots so they stay stable across releases.
+- Add MCP input, setup, ZAP error-guidance and native OpenTUI masked-entry tests, and keep native turn fixtures from fetching live free-model catalogs during tests.
+
 ## v5.18.2 — 2026-12-23
 
 ### OpenTUI
