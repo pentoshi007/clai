@@ -6,6 +6,7 @@ import { composerActionPort } from "../../src/ui-core/composer/composer-action-p
 import { ServicesProvider } from "../../src/ui-core/react/providers.js";
 import { App } from "../../src/tui-v2/app/App.js";
 import { heldComposerTurn } from "../fixtures/held-composer-turn.js";
+import "./offline-free-catalog.js";
 
 const services = createCompositionRoot({ noHistory: true, mode: "agent", agent: heldComposerTurn });
 const { session } = services;

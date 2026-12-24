@@ -15,6 +15,7 @@ import { StatusLine } from "../../src/tui-v2/components/status/status-line.js";
 import { CONTEXT_EDIT_ICON } from "../../src/ui-core/rendering/context-limit.js";
 import { ComposerInputBox } from "../../src/tui-v2/components/composer/composer-input-box.js";
 import { publishTranscriptScrollMetrics } from "../../src/tui-v2/components/transcript/transcript-scroll-port.js";
+import "./offline-free-catalog.js";
 
 const tokenCount = String.raw`\d+(?:\.\d+)?[kM]?`;
 const contextPattern = new RegExp(`${CONTEXT_EDIT_ICON} ${tokenCount}(?:/${tokenCount})?\\s*$`);

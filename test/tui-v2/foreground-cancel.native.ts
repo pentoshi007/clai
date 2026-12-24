@@ -11,6 +11,7 @@ import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js"
 import { createCurrentJobsPort } from "../../src/app/adapters/current-jobs-adapter.js";
 import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
 import { JobManager } from "../../src/tools/jobs.js";
+import "./offline-free-catalog.js";
 
 const dir = await mkdtemp(join(tmpdir(), "clai-native-cancel-"));
 const trigger = join(dir, "finish-responder");

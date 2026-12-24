@@ -11,6 +11,7 @@ import { composerActionPort } from "../../src/ui-core/composer/composer-action-p
 import { CONTEXT_EDIT_ICON } from "../../src/ui-core/rendering/context-limit.js";
 import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
 import type { RunTurnHandlers } from "../../src/app/ports/agent-port.js";
+import "./offline-free-catalog.js";
 
 let finish: (() => void) | undefined;
 let activeHandlers: RunTurnHandlers | undefined;

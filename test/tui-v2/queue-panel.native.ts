@@ -5,6 +5,7 @@ import { QueuePanel } from "../../src/tui-v2/components/queue/queue-panel.js";
 import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-root.js";
 import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
 import { themeFor } from "../../src/ui-core/rendering/theme.js";
+import "./offline-free-catalog.js";
 
 for (const width of [40, 80, 120]) {
   let finish: (() => void) | undefined;

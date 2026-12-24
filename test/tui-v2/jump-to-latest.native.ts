@@ -9,6 +9,7 @@ import { transcriptScrollPort } from "../../src/tui-v2/components/transcript/tra
 import { EventSequencer, createCountingIdFactory } from "../../src/app/events/sequencer.js";
 import { asMessageId, asSessionId, asTurnId } from "../../src/app/events/app-event.js";
 import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
+import "./offline-free-catalog.js";
 
 for (const width of [40, 52, 68, 80, 120]) {
   let finish: (() => void) | undefined;
