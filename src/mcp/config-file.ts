@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { safeCwd } from "../os/cwd.js";
 import { parseJsonc } from "./discovery.js";
+import { buildInputMap, readInputs } from "./substitution.js";
 import { validateServerEntry } from "./validation.js";
 import { withMcpStorageLock } from "./storage-lock.js";
 
@@ -59,9 +60,10 @@ function candidateEntries(root: JsonObject): Array<readonly [string, unknown]> {
     asObject(root.servers),
     nested ? asObject(nested.servers) : undefined,
     nested ? asObject(nested.mcpServers) : undefined,
-    nested && Object.values(nested).some(looksLikeServer) ? nested : undefined,
   ];
-  const entries: Array<readonly [string, unknown]> = [];
+  const entries: Array<readonly [string, unknown]> = nested
+    ? Object.entries(nested).filter(([, value]) => looksLikeServer(value))
+    : [];
   for (const map of maps) {
     if (!map) continue;
     entries.push(...Object.entries(map));
@@ -70,61 +72,52 @@ function candidateEntries(root: JsonObject): Array<readonly [string, unknown]> {
   return Object.entries(root).filter(([, value]) => looksLikeServer(value));
 }
 
-export function parseMcpServerSnippet(
-  text: string,
-  options: {
-    readonly workspaceFolder?: string | undefined;
-    readonly env?: Readonly<Record<string, string | undefined>> | undefined;
-  } = {},
-): McpSnippetParseResult {
+type McpWriteOptions = {
+  readonly workspaceFolder?: string | undefined;
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+  readonly values?: Readonly<Record<string, string>> | undefined;
+};
+
+function singleEntry(root: JsonObject): McpSnippetParseResult {
+  if (typeof root.name === "string") {
+    const { name, ...entry } = root;
+    if (Array.isArray(entry.inputs)) entry.inputs = readInputs(entry);
+    return { ok: true, snippet: { name: name.trim(), entry } };
+  }
+  const candidates = candidateEntries(root);
+  if (candidates.length > 1) return { ok: false, error: "add one MCP server at a time" };
+  const candidate = candidates[0];
+  if (!candidate) return { ok: false, error: 'include one named MCP server, for example {"name":"docs","command":"docs-server"}' };
+  const name = candidate[0].trim();
+  const entry = asObject(candidate[1]);
+  if (!name || !entry) return { ok: false, error: "the MCP server name and definition are required" };
+  const inputs = [...readInputs(root.mcp), ...readInputs(root), ...readInputs(entry)];
+  return { ok: true, snippet: { name, entry: inputs.length ? { ...entry, inputs } : entry } };
+}
+
+export function decodeMcpServerSnippet(text: string): McpSnippetParseResult {
   let parsed: unknown;
   try {
     parsed = parseJsonc(text);
-  } catch (error) {
-    return {
-      ok: false,
-      error: `invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
-    };
+  } catch {
+    return { ok: false, error: "invalid JSON: check quotes, commas and brackets" };
   }
   const root = asObject(parsed);
   if (!root) return { ok: false, error: "MCP server JSON must be an object" };
+  return singleEntry(root);
+}
 
-  let name: string | undefined;
-  let entry: JsonObject | undefined;
-  if (typeof root.name === "string") {
-    name = root.name.trim();
-    const { name: _name, ...rest } = root;
-    entry = rest;
-  } else {
-    const candidates = candidateEntries(root);
-    if (candidates.length !== 1) {
-      return {
-        ok: false,
-        error:
-          candidates.length === 0
-            ? 'include one named MCP server, for example {"name":"docs","command":"docs-server"}'
-            : "add one MCP server at a time",
-      };
-    }
-    name = candidates[0]![0].trim();
-    entry = asObject(candidates[0]![1]);
-  }
-
-  if (!name || !entry) {
-    return {
-      ok: false,
-      error: "the MCP server name and definition are required",
-    };
-  }
+export function parseMcpServerSnippet(text: string, options: McpWriteOptions = {}): McpSnippetParseResult {
+  const result = decodeMcpServerSnippet(text);
+  if (!result.ok) return result;
+  const { name, entry } = result.snippet;
   const validation = validateServerEntry(name, entry, {
     workspaceFolder: resolve(options.workspaceFolder ?? safeCwd()),
     env: options.env ?? process.env,
-    inputs: new Map(),
+    inputs: buildInputMap(readInputs(entry)),
+    values: options.values,
   });
-  if (!validation.ok) {
-    return { ok: false, error: validation.errors.join("; ") };
-  }
-  return { ok: true, snippet: { name, entry } };
+  return validation.ok ? result : { ok: false, error: validation.errors.join("; ") };
 }
 
 function claimServers(root: JsonObject): Map<string, JsonObject> {
@@ -211,54 +204,28 @@ export function displayMcpConfigPath(path: string, workspaceFolder = safeCwd()):
   return shown && !shown.startsWith("..") ? shown : path;
 }
 
-async function writeMcpServerTo(
-  path: string,
-  text: string,
-  options: {
-    readonly workspaceFolder?: string | undefined;
-    readonly env?: Readonly<Record<string, string | undefined>> | undefined;
-  },
-): Promise<McpConfigWriteResult> {
-  const workspaceFolder = resolve(options.workspaceFolder ?? safeCwd());
-  const displayPath = displayMcpConfigPath(path, workspaceFolder);
-  const parsed = parseMcpServerSnippet(text, {
-    workspaceFolder,
-    ...(options.env ? { env: options.env } : {}),
+async function existingConfig(path: string): Promise<JsonObject> {
+  const current = await readFile(path, "utf8").catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "{}";
+    throw new Error("could not read existing MCP config: check file permissions");
   });
-  if (!parsed.ok) return { ok: false, error: parsed.error, path, displayPath };
-
-  let root: JsonObject = {};
+  if (Buffer.byteLength(current, "utf8") > MAX_CONFIG_BYTES) throw new Error("existing MCP config is larger than 1 MiB");
+  let parsed: unknown;
   try {
-    const current = await readFile(path, "utf8");
-    if (Buffer.byteLength(current, "utf8") > MAX_CONFIG_BYTES) {
-      return {
-        ok: false,
-        error: "existing MCP config is larger than 1 MiB",
-        path,
-        displayPath,
-      };
-    }
-    const existing = asObject(parseJsonc(current));
-    if (!existing) {
-      return {
-        ok: false,
-        error: "existing MCP config must contain a JSON object",
-        path,
-        displayPath,
-      };
-    }
-    root = existing;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      return {
-        ok: false,
-        error: `could not read existing MCP config: ${error instanceof Error ? error.message : String(error)}`,
-        path,
-        displayPath,
-      };
-    }
+    parsed = parseJsonc(current);
+  } catch {
+    throw new Error("could not read existing MCP config: invalid JSON");
   }
+  const root = asObject(parsed);
+  if (!root) throw new Error("existing MCP config must contain a JSON object");
+  return root;
+}
 
+async function writeMcpServerTo(path: string, text: string, options: McpWriteOptions): Promise<McpConfigWriteResult> {
+  const displayPath = displayMcpConfigPath(path, options.workspaceFolder);
+  const parsed = parseMcpServerSnippet(text, options);
+  if (!parsed.ok) return { ok: false, error: parsed.error, path, displayPath };
+  const root = await existingConfig(path);
   const servers = claimServers(root);
   const replaced = servers.has(parsed.snippet.name);
   servers.set(parsed.snippet.name, parsed.snippet.entry);
@@ -308,36 +275,16 @@ async function withConfigLock(
   }
 }
 
-export async function writeProjectMcpServer(
-  text: string,
-  options: {
-    readonly workspaceFolder?: string | undefined;
-    readonly env?: Readonly<Record<string, string | undefined>> | undefined;
-  } = {},
-): Promise<McpConfigWriteResult> {
+export async function writeProjectMcpServer(text: string, options: McpWriteOptions = {}): Promise<McpConfigWriteResult> {
   const workspaceFolder = resolve(options.workspaceFolder ?? safeCwd());
   const path = projectMcpConfigPath(workspaceFolder);
-  return withConfigLock(path, workspaceFolder, () =>
-    writeMcpServerTo(path, text, {
-      workspaceFolder,
-      ...(options.env ? { env: options.env } : {}),
-    }),
-  );
+  return withConfigLock(path, workspaceFolder, () => writeMcpServerTo(path, text, { ...options, workspaceFolder }));
 }
 
 export async function writeUserMcpServer(
   text: string,
-  options: {
-    readonly workspaceFolder?: string | undefined;
-    readonly homeDir?: string | undefined;
-    readonly env?: Readonly<Record<string, string | undefined>> | undefined;
-  } = {},
+  options: McpWriteOptions & { readonly homeDir?: string | undefined } = {},
 ): Promise<McpConfigWriteResult> {
   const path = userMcpConfigPath(options.homeDir);
-  return withConfigLock(path, options.workspaceFolder, () =>
-    writeMcpServerTo(path, text, {
-      ...(options.workspaceFolder ? { workspaceFolder: options.workspaceFolder } : {}),
-      ...(options.env ? { env: options.env } : {}),
-    }),
-  );
+  return withConfigLock(path, options.workspaceFolder, () => writeMcpServerTo(path, text, options));
 }

@@ -161,119 +161,122 @@ function resolveTransport(
   return undefined;
 }
 
+function stdioArguments(entry: Record<string, unknown>, substitutor: Substitutor, errors: string[]): string[] {
+  if (!Array.isArray(entry.command)) return validateArgs(entry.args, substitutor, errors);
+  const args = validateArgs(entry.command.slice(1), substitutor, errors);
+  return [...args, ...validateArgs(entry.args, substitutor, errors)];
+}
+
+function stdioConfig(entry: Record<string, unknown>, substitutor: Substitutor, errors: string[]): McpServerConfig {
+  const rawCommand = Array.isArray(entry.command) ? entry.command[0] : entry.command;
+  if (typeof rawCommand !== "string" || !rawCommand.trim()) errors.push("stdio server requires a non-empty command");
+  if (typeof entry.url === "string") errors.push("stdio server must not define url");
+  const command = typeof rawCommand === "string" ? substitutor.apply(rawCommand) : "";
+  if (!command.trim()) errors.push("stdio command resolved to empty");
+  const args = stdioArguments(entry, substitutor, errors);
+  const env = validateStringMap(entry.env ?? entry.environment, "env", substitutor, errors, true);
+  const cwd = typeof entry.cwd === "string" ? substitutor.apply(entry.cwd) : undefined;
+  return { transport: "stdio", command, args, env, ...(cwd !== undefined ? { cwd } : {}) };
+}
+
 function httpConfig(
   transport: "http" | "sse",
-  url: string,
+  entry: Record<string, unknown>,
+  substitutor: Substitutor,
+  errors: string[],
+): McpServerConfig {
+  const rawUrl = entry.url;
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) errors.push(`${transport} server requires a url`);
+  if (typeof entry.command === "string" || Array.isArray(entry.command)) errors.push(`${transport} server must not define command`);
+  const url = typeof rawUrl === "string" ? substitutor.apply(rawUrl) : "";
+  if (!isHttpUrl(url)) errors.push("url must be an http(s) URL");
+  const headers = validateStringMap(entry.headers, "headers", substitutor, errors, true);
+  const auth = parseAuthBlock(entry.auth ?? compatibleOauth(entry.oauth), substitutor, errors);
+  const configured = validateHttpCredentials(headers, auth, errors);
+  return { transport, url, headers, ...(configured ? { auth: configured } : {}) };
+}
+
+function validateHeaders(
+  headers: Record<string, string>,
+  authHeaders: Readonly<Record<string, string>>,
+  errors: string[],
+): Set<string> {
+  const names = new Set<string>();
+  for (const [key, value] of [...Object.entries(headers), ...Object.entries(authHeaders)]) {
+    const name = key.toLowerCase();
+    if (names.has(name)) errors.push(`duplicate HTTP header: ${name}`);
+    if (!validMcpHeader(key, value)) errors.push("invalid HTTP header name or value");
+    names.add(name);
+  }
+  return names;
+}
+
+function validateHttpCredentials(
   headers: Record<string, string>,
   auth: McpAuthConfig | undefined,
-): McpServerConfig {
-  return { transport, url, headers, ...(auth ? { auth } : {}) };
+  errors: string[],
+): McpAuthConfig | undefined {
+  const names = validateHeaders(headers, auth?.kind === "header" ? auth.headers : {}, errors);
+  if (!auth) {
+    const fixed = [...names].some((name) => /^(authorization|x-api-key|api-key|x-auth-token)$/.test(name));
+    return fixed ? { kind: "none" } : undefined;
+  }
+  if (auth.kind === "bearer" && !/^[\x21-\x7e]+$/.test(auth.token)) errors.push("enter a raw bearer token without spaces");
+  if (names.has("authorization") && (auth.kind === "oauth" || auth.kind === "bearer")) {
+    errors.push("choose either an Authorization header or OAuth/bearer auth");
+  }
+  return auth;
 }
+
+export function validMcpHeader(name: string, value: string): boolean {
+  return /^[!#$%&'*+.^_`|~0-9a-z-]+$/i.test(name) && !/[^\t\x20-\x7e\x80-\xff]/.test(value);
+}
+
+function timeout(value: unknown, label: string, errors: string[]): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647) return value;
+  errors.push(`${label} must be an integer between 1 and 2147483647 milliseconds`);
+  return undefined;
+}
+
+function connectionTimeouts(entry: Record<string, unknown>, errors: string[]) {
+  const timeoutMs = timeout(entry.timeoutMs ?? entry.timeout, "timeoutMs", errors);
+  const connectTimeoutMs = timeout(entry.connectTimeoutMs, "connectTimeoutMs", errors);
+  return { ...(timeoutMs ? { timeoutMs } : {}), ...(connectTimeoutMs ? { connectTimeoutMs } : {}) };
+}
+
+function missingInputs(name: string, missing: Set<string>): string {
+  const shown = [...missing].sort().slice(0, 3);
+  const rest = missing.size - shown.length;
+  return `unresolved configuration variable(s): ${shown.join(", ")}${rest > 0 ? ` +${rest} more` : ""} — use /mcp setup ${name} or export matching environment variables`;
+}
+
 export function validateServerEntry(
   name: string,
   rawEntry: unknown,
   context: McpSubstitutionContext,
 ): ServerValidation {
-  const errors: string[] = [];
-  validateName(name, errors);
   if (typeof rawEntry !== "object" || rawEntry === null || Array.isArray(rawEntry)) {
     return { ok: false, errors: ["server definition must be an object"] };
   }
+  const errors: string[] = [];
+  validateName(name, errors);
   const entry = rawEntry as Record<string, unknown>;
   const disabled = entry.disabled === true || entry.enabled === false;
   const toolSelection = parseToolSelection(entry.tools, errors);
   const substitutor = new Substitutor(context);
   const transport = resolveTransport(entry, errors);
-  const timeoutMs = entry.timeoutMs ?? entry.timeout;
-  const connectTimeoutMs = entry.connectTimeoutMs;
-  for (const [name, value] of [
-    ["timeoutMs", timeoutMs],
-    ["connectTimeoutMs", connectTimeoutMs],
-  ]) {
-    if (
-      value !== undefined &&
-      (typeof value !== "number" ||
-        !Number.isSafeInteger(value) ||
-        value <= 0 ||
-        value > 2_147_483_647)
-    )
-      errors.push(`${name} must be an integer between 1 and 2147483647 milliseconds`);
-  }
-
-  let config: McpServerConfig | undefined;
-  if (transport === "stdio") {
-    const commandArray = Array.isArray(entry.command) ? entry.command : undefined;
-    const rawCommand = commandArray ? commandArray[0] : entry.command;
-    if (typeof rawCommand !== "string" || rawCommand.trim().length === 0) {
-      errors.push("stdio server requires a non-empty command");
-    }
-    if (typeof entry.url === "string") errors.push("stdio server must not define url");
-    const command = typeof rawCommand === "string" ? substitutor.apply(rawCommand) : "";
-    if (commandArray && entry.args !== undefined && !Array.isArray(entry.args))
-      errors.push("args must be an array of strings");
-    const args = validateArgs(
-      commandArray
-        ? [...commandArray.slice(1), ...(Array.isArray(entry.args) ? entry.args : [])]
-        : entry.args,
-      substitutor,
-      errors,
-    );
-    const env = validateStringMap(entry.env ?? entry.environment, "env", substitutor, errors, true);
-    const cwd = typeof entry.cwd === "string" ? substitutor.apply(entry.cwd) : undefined;
-    if (command.trim().length === 0) errors.push("stdio command resolved to empty");
-    if (errors.length === 0) {
-      config = {
-        transport: "stdio",
-        command,
-        args,
-        env,
-        ...(cwd !== undefined ? { cwd } : {}),
-      };
-    }
-  } else if (transport === "http" || transport === "sse") {
-    const rawUrl = entry.url;
-    if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {
-      errors.push(`${transport} server requires a url`);
-    }
-    if (typeof entry.command === "string" || Array.isArray(entry.command)) {
-      errors.push(`${transport} server must not define command`);
-    }
-    const url = typeof rawUrl === "string" ? substitutor.apply(rawUrl) : "";
-    if (url.length > 0 && !isHttpUrl(url)) {
-      errors.push(`url must be an http(s) URL, got "${url}"`);
-    }
-    const headers = validateStringMap(entry.headers, "headers", substitutor, errors, true);
-    const authEntry = entry.auth ?? compatibleOauth(entry.oauth);
-    const auth = parseAuthBlock(authEntry, substitutor, errors);
-    if (errors.length === 0) {
-      config = httpConfig(transport, url, headers, auth);
-    }
-  }
-
-  if (substitutor.missing.size > 0) {
-    const missing = [...substitutor.missing].sort();
-    const shown = missing.slice(0, 3);
-    const rest = missing.length - shown.length;
-    errors.push(
-      `unresolved configuration variable(s): ${shown.join(", ")}${rest > 0 ? ` +${rest} more` : ""} — export matching environment variables or add input defaults in the source config`,
-    );
-  }
-
-  if (errors.length > 0 || !config) {
-    return {
-      ok: false,
-      errors: errors.length > 0 ? errors : ["invalid server definition"],
-    };
-  }
-  config = {
-    ...config,
-    ...(typeof timeoutMs === "number" ? { timeoutMs } : {}),
-    ...(typeof connectTimeoutMs === "number" ? { connectTimeoutMs } : {}),
-  };
+  const timeouts = connectionTimeouts(entry, errors);
+  if (!transport) return { ok: false, errors };
+  const config = transport === "stdio"
+    ? stdioConfig(entry, substitutor, errors)
+    : httpConfig(transport, entry, substitutor, errors);
+  if (substitutor.missing.size) errors.push(missingInputs(name, substitutor.missing));
+  if (errors.length) return { ok: false, errors };
   return {
     ok: true,
     server: {
-      config,
+      config: { ...config, ...timeouts },
       disabled,
       toolSelection,
       secretValues: [...substitutor.secretValues],

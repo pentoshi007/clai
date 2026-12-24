@@ -2,11 +2,12 @@ import { readdir } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { getUserHome } from "../../os/user-identity.js";
 import { computeConfigSignature } from "../discovery.js";
+import type { McpInputVault } from "../input-vault.js";
 import type { McpDiscoveryResult, McpServerDefinition, McpStdioConfig } from "../types.js";
 import { StreamableHttpTransport } from "../transport-http.js";
 import { browserPath, browserServer } from "./browser.js";
 import { nativeBinary } from "./native.js";
-import { zapDefinition } from "./zap.js";
+import { DEFAULT_ZAP_URL, zapDefinition } from "./zap.js";
 
 const builtins = [
   {
@@ -45,11 +46,12 @@ function stdioDefinition(server: typeof builtins[number], env: Environment): Mcp
   };
 }
 
-export function builtinDefinitions(discovery: McpDiscoveryResult, env: Environment): McpServerDefinition[] {
+export function builtinDefinitions(discovery: McpDiscoveryResult, env: Environment, vault?: McpInputVault): McpServerDefinition[] {
   const claimed = new Set([...discovery.servers, ...discovery.invalid, ...discovery.shadowed].map(({ name }) => name.toLowerCase()));
   const selection = env.CLAI_MCP_BUILTINS?.trim().toLowerCase();
   const allowed = selection && selection !== "all" ? selection.split(",").map((name) => name.trim()) : undefined;
-  const defaults = [...builtins.map((entry) => stdioDefinition(entry, env)), zapDefinition(env)];
+  const settings = (name: string) => ({ ...env, ...vault?.get(`builtin:${name}`) });
+  const defaults = [...builtins.map((entry) => stdioDefinition(entry, settings(entry.name))), zapDefinition(settings("zap"))];
   return defaults.filter(({ name }) => !claimed.has(name) && (!allowed || allowed.includes(name)));
 }
 
@@ -77,6 +79,9 @@ export function localOrigin(key: string, value: string): string {
   const loopback = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?\/?$/i;
   const url = loopback.test(value) && URL.canParse(value) ? new URL(value) : undefined;
   if (!url || url.port === "0") {
+    if (key === "ZAP_MCP_URL") {
+      throw new Error(`ZAP: run /mcp setup zap with a loopback URL like ${DEFAULT_ZAP_URL}. Omit /mcp, credentials and query strings.`);
+    }
     throw new Error(`${key} must be a loopback HTTP(S) origin without credentials, query, fragment or path.`);
   }
   return url.origin;
@@ -86,24 +91,39 @@ export function zapTransport(definition: McpServerDefinition): StreamableHttpTra
   const { config } = definition;
   if (config.transport !== "http" || definition.name !== "zap") throw new Error("Unsupported built-in transport.");
   const url = localOrigin("ZAP_MCP_URL", config.url);
-  const key = config.headers.Authorization;
-  if (!key || !/^[\x20-\x7e]+$/.test(key)) {
-    throw new Error("Set ZAP_MCP_KEY to the security key from ZAP → Options → MCP Integration before launching clai.");
-  }
+  const key = zapKey(config.headers.Authorization);
   return new StreamableHttpTransport({ ...config, url, headers: { Authorization: key } });
+}
+
+export function zapKey(value: string | undefined): string {
+  const key = value?.trim();
+  if (!key || !/^[\x20-\x7e]+$/.test(key)) {
+    throw new Error("Run /mcp setup zap or set ZAP_MCP_KEY to the security key from ZAP → Options → MCP Integration.");
+  }
+  return key;
+}
+
+export async function hasCaidoLogin(): Promise<boolean> {
+  const home = join(getUserHome(), ".caido-mcp");
+  const saved = await readdir(join(home, "tokens")).catch(() => []);
+  const legacy: string[] = await readdir(home).catch(() => []);
+  return saved.length > 0 || legacy.includes("token.json");
+}
+
+export function caidoToken(value: string): string {
+  const token = value.trim();
+  if (token.startsWith("caido_") || !/^[\x21-\x7e]+$/.test(token)) {
+    throw new Error("Use a local CAIDO_ACCESS_TOKEN in /mcp setup caido, not a Caido Cloud token or a Bearer header.");
+  }
+  return token;
 }
 
 async function caidoServer(config: McpStdioConfig, env: Environment, signal: AbortSignal): Promise<McpStdioConfig> {
   const url = localOrigin("CAIDO_URL", config.env.CAIDO_URL!);
   const token = config.env.CAIDO_ACCESS_TOKEN;
-  if (token?.startsWith("caido_")) throw new Error("Caido Cloud tokens cannot sign in to a local instance. Use a local CAIDO_ACCESS_TOKEN instead.");
-  if (!token) {
-    const home = join(getUserHome(), ".caido-mcp");
-    const saved = await readdir(join(home, "tokens")).catch(() => []);
-    const legacy: string[] = await readdir(home).catch(() => []);
-    if (!saved.length && !legacy.includes("token.json")) {
-      throw new Error("Start Caido and set CAIDO_ACCESS_TOKEN in the environment before launching clai, or use an existing local Caido MCP login.");
-    }
+  if (token) caidoToken(token);
+  if (!token && !await hasCaidoLogin()) {
+    throw new Error("Start Caido, then run /mcp setup caido, set CAIDO_ACCESS_TOKEN or use an existing local Caido MCP login.");
   }
   const command = await nativeBinary("caido", signal);
   const auth = token ? { CAIDO_ACCESS_TOKEN: token } : {};

@@ -106,6 +106,7 @@ export interface McpInputDefinition {
   readonly description?: string | undefined;
   readonly default?: string | undefined;
   readonly password?: boolean | undefined;
+  readonly options?: readonly string[] | undefined;
 }
 
 export interface McpServerDefinition {

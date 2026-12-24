@@ -334,6 +334,10 @@ export class McpRuntime {
       : undefined;
   }
 
+  get inputs(): McpManager["inputs"] {
+    return this.manager.inputs;
+  }
+
   start(): Promise<McpRuntimeState> {
     return this.refresh();
   }

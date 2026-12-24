@@ -3,6 +3,7 @@ import {
   McpTransportError,
   awaitMcpOperation,
   dispatchServerMessage,
+  isAbortError,
   withTimeout,
   type McpTransport,
   type McpTransportHandlers,
@@ -23,20 +24,24 @@ const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const SESSION_HEADER = "mcp-session-id";
 const PROTOCOL_HEADER = "mcp-protocol-version";
 
+function fetchErrorDetails(error: unknown) {
+  if (!error || typeof error !== "object") return {};
+  return {
+    code: "code" in error && typeof error.code === "string" ? error.code : undefined,
+    message: "message" in error && typeof error.message === "string" ? error.message : undefined,
+    cause: "cause" in error ? error.cause : undefined,
+  };
+}
+
 function mapFetchError(error: unknown, signal?: AbortSignal): McpTransportError {
   if (error instanceof McpTransportError) return error;
   const reason = signal?.reason;
   if (reason instanceof McpTransportError) return reason;
-  const err = error as {
-    name?: string;
-    message?: string;
-    cause?: { message?: string };
-  };
-  if (err?.name === "AbortError") {
-    return new McpTransportError("cancelled", "MCP HTTP request aborted.");
-  }
-  const detail = err?.cause?.message ?? err?.message ?? "unknown error";
-  return new McpTransportError("network", `MCP HTTP request failed: ${detail}`);
+  if (isAbortError(error)) return new McpTransportError("cancelled", "MCP HTTP request aborted.");
+  const failure = fetchErrorDetails(error);
+  const cause = fetchErrorDetails(failure.cause);
+  const detail = cause.message ?? failure.message ?? "unknown error";
+  return new McpTransportError("network", `MCP HTTP request failed: ${detail}`, undefined, cause.code ?? failure.code);
 }
 
 function redirectError(response: Response): McpTransportError | undefined {

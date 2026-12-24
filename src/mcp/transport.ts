@@ -19,11 +19,13 @@ export type McpTransportFailureKind =
 export class McpTransportError extends Error {
   readonly kind: McpTransportFailureKind;
   readonly status?: number | undefined;
-  constructor(kind: McpTransportFailureKind, message: string, status?: number) {
+  readonly networkCode?: string | undefined;
+  constructor(kind: McpTransportFailureKind, message: string, status?: number, networkCode?: string) {
     super(message);
     this.name = "McpTransportError";
     this.kind = kind;
     this.status = status;
+    this.networkCode = networkCode;
   }
 }
 

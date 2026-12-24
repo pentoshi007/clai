@@ -4,7 +4,12 @@ MCP connects clai to tools supplied by local programs and remote services. Both 
 
 ## Quick setup
 
-Open `/mcp` and choose a server from the catalog, or choose **add MCP server** and paste one named JSON server definition. Catalog entries prompt for required keys or start sign-in when needed. Custom definitions are merged into the project's `.clai/mcp.json`, preserving existing servers. Catalog entries with keys entered during setup are saved in user configuration rather than the project file.
+Open `/mcp` in Classic or OpenTUI. For [ZAP](#zap), run `/mcp setup zap` directly. Enter secrets only in masked fields, never in chat, slash command arguments, URLs or the JSON editor.
+
+- **Configure credentials and inputs** changes an existing connection. Pick a server to supply missing values or replace a key. Press Esc to cancel before saving.
+- **Add MCP server · guided** asks for the transport, name and connection details. For HTTP or SSE, use **Bearer token** for a raw token, **Custom headers** for named keys or a full `Authorization` value, **OAuth** for interactive sign-in, or **No authentication**. For local programs, put the executable on the first line and each argument on its own line. Enter header or variable names separated by commas, then enter each value separately.
+- **Add MCP server** accepts one JSON or JSONC definition. Use `${input:key}` for a value you want clai to request. Custom definitions go in the project's `.clai/mcp.json`.
+- **Add a catalog entry** to use a preset. clai reuses configured environment variables, prompts for missing required fields and lets you skip optional ones. If you enter values, the preset with references goes in your user configuration instead of the project file.
 
 Activate a configured server in a prompt:
 
@@ -17,6 +22,9 @@ Submitting an `@mcp:<server>` mention retains that selection for follow-up promp
 | Command | Purpose |
 | --- | --- |
 | `/mcp` | Open the server picker, including setup and sign-in actions. |
+| `/mcp setup [server]` | Choose a server or configure its credentials, variables or built-in settings directly. |
+| `/mcp clear <server>` | Forget this configuration's saved inputs and stop the connection. Does not remove the server, change environment variables or revoke OAuth grants. |
+| `/mcp add guided` | Add an HTTP, SSE or stdio server without writing JSON. |
 | `/mcp add` | Paste one server's JSON configuration. |
 | `/mcp add <catalog-name>` | Set up a server from the built-in catalog. |
 | `/mcp list` | Inspect discovered servers, their sources, and connection details. |
@@ -37,11 +45,13 @@ Chrome, Firefox, Caido and ZAP appear as **available** in `/mcp` on new installa
 | `/mcp chrome` | A current local Chrome installation, or Chromium on Linux. Set `CLAI_CHROME_PATH` for a nonstandard executable. |
 | `/mcp firefox` | Local Firefox 153 or newer. Set `CLAI_FIREFOX_PATH` for a nonstandard executable. |
 | `/mcp caido` | A running local Caido instance and a local access token or existing Caido MCP login. |
-| `/mcp zap` | A running local ZAP instance with the MCP Integration add-on, a trusted certificate and a security key. |
+| `/mcp zap` | A running local ZAP instance with MCP Integration and its Security Key. For HTTPS, [trust ZAP's root CA](#zap) first. |
 
 Choosing a server starts the connection and inserts a mention in the composer. Submit the prompt to select it. In agent mode you can also type a mention directly, for example `@mcp:firefox Show the open tabs`. In ask or plan mode, start it with `/mcp <name>` first. `/mcp all` selects live servers only. Listing, opening the picker and refreshing do not install dormant defaults. `/mcp off` hides tools; `/mcp stop <name>` closes a connection. Use `/mcp status` for errors and `/mcp start <name>` to retry. Restart clai after changing environment variables.
 
 ### Browser setup and first use
+
+Install the browser itself, then run `/mcp chrome` or `/mcp firefox`. Neither needs an API key. If auto-detection fails, run `/mcp setup chrome` or `/mcp setup firefox` and enter the executable's absolute path. On macOS, typical paths are `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` and `/Applications/Firefox.app/Contents/MacOS/firefox`. Check the connection with `/mcp tools chrome` or `/mcp tools firefox`. Use `/mcp clear <name>` to go back to auto-detection or an environment override.
 
 The [Chrome DevTools server](https://github.com/ChromeDevTools/chrome-devtools-mcp) and [Mozilla Firefox server](https://github.com/mozilla/firefox-mcp) use isolated, headless profiles, not your regular signed-in tabs. Browser path overrides must be absolute paths to executable files, not directories or macOS `.app` bundles. If Firefox reports that its process unexpectedly closed, verify that a current Firefox can start with a new temporary profile and that the temporary directory is writable.
 
@@ -49,14 +59,47 @@ On macOS, Windows and Linux (x64 and ARM64), initial setup may require network a
 
 ### ZAP
 
-1. Install the [MCP Integration add-on](https://www.zaproxy.org/docs/desktop/addons/mcp-integration/) in ZAP. Open **Options → MCP Integration**. Keep **Secure Only** and the security key enabled. Generate a key if necessary.
-2. Set `ZAP_MCP_KEY` (or `ZAP_MCP_SECURITY_KEY`) in the environment that starts clai. Supply the raw key, **not** a `Bearer` prefix. The [default endpoint](https://www.zaproxy.org/blog/2026-04-02-zap-mcp-server/#configuration) is `https://localhost:8282` at the root, not `/mcp`. For another local port, set `ZAP_MCP_URL` to the corresponding origin.
-3. Trust your own ZAP root CA before launching clai. For a Node.js installation, `NODE_EXTRA_CA_CERTS` can point to its exported PEM file. TLS verification stays enabled; clai does not retry over plaintext. HTTP 401 means you should check the key, not start OAuth.
-4. Run `/mcp zap`, then `/mcp tools zap`. clai exposes the add-on's full tool set: spider, AJAX spider and active scan start/stop/status, contexts, history, reports, passive scan status, and the resource tools (`zap_list_resources` / `zap_read_resource`, covering `zap://alerts`, `zap://contexts`, `zap://history`, `zap://sites` and more). Tools that change state or send traffic follow clai's normal confirmation policy in agent mode; ask mode remains limited to tools the server marks read-only.
+**Use ZAP's server settings, not Import MCP Server.** [Import](https://www.zaproxy.org/docs/desktop/addons/mcp-integration/) makes ZAP a client of another server. The secret in that dialog does not configure ZAP's own listener.
+
+1. Install **MCP Integration** from the ZAP Marketplace. Open [Options → MCP Integration](https://www.zaproxy.org/docs/desktop/addons/mcp-integration/mcp-options/) and check **Enable MCP Server**. Note the port (default `8282`) and whether **Secure Only** is checked.
+2. Check **Require security key in Authorization header**. Copy the **Security Key** from this screen, click **OK** and leave ZAP running. If the key appeared in a screenshot or chat, click **Generate** first and use the new key.
+3. Choose the URL below. Replace `8282` with your MCP port. Do not use ZAP's proxy port (usually `8080`) or append `/mcp`.
+
+| Secure Only | URL to enter in `/mcp setup zap` |
+| --- | --- |
+| Checked (recommended) | `https://localhost:8282` requires clai to trust your ZAP root CA. |
+| Unchecked | HTTPS still works with a trusted CA. For local HTTP, replace the **entire** URL with `http://127.0.0.1:8282`. HTTP sends the key unencrypted. Use it only on loopback. |
+
+For HTTPS, open [Options → Network → Server Certificates](https://www.zaproxy.org/docs/desktop/addons/network/options/servercertificates/) in ZAP. Save your own public root CA certificate in PEM format, without the private key. Exit clai and start it from your terminal with the actual certificate path. For example, with Node.js on macOS or Linux:
+
+```sh
+NODE_EXTRA_CA_CERTS="/absolute/path/to/zap-root-ca.pem" clai
+```
+
+Run `/mcp setup zap`, enter the URL and paste the Security Key into the masked field. clai sends it directly as `Authorization`. Do not add `Bearer` or use the regular ZAP API key. Run `/mcp tools zap` to verify that tools appear. On later launches, `/mcp zap` reuses your saved settings.
+
+#### ZAP connection errors
+
+If the toast disappears, run `/mcp status`. Use `/mcp setup zap` to change the URL or key. Use `/mcp reconnect zap` to retry unchanged settings after fixing ZAP.
+
+| Symptom | What to do |
+| --- | --- |
+| Untrusted TLS certificate (`SELF_SIGNED_CERT_IN_CHAIN`) | The TLS handshake failed before ZAP could check your key. Restart clai with the CA file as shown above. If **Secure Only** is already off, you can instead run `/mcp setup zap` and enter `http://127.0.0.1:8282`. Unchecking the box alone does not change clai's saved HTTPS URL. |
+| Certificate expired or hostname mismatch | Check your clock, the certificate validity in **Server Certificates**, and the hostname in `/mcp setup zap`. Use a loopback name covered by the certificate. If the root CA changed, export it again and restart clai. |
+| HTTP 401 in clai | ZAP answered but rejected the key. Copy the current **Security Key** from **Options → MCP Integration** and paste it into `/mcp setup zap` without a prefix. A separate request sent without a key is expected to return 401. |
+| HTTP 403 | Over HTTP, check **Secure Only**. If checked, use `https://localhost:8282` and trust the CA. If already using HTTPS, verify the MCP port and key. |
+| Connection refused, timeout or HTTP 404/405 | Check that ZAP is running, **Enable MCP Server** is checked and you clicked **OK**. Compare the port with the one in `/mcp setup zap`. Use the server root, not `/mcp`. |
+| HTTP 5xx | Check ZAP's **Output** tab for add-on errors. Once the server is ready, run `/mcp reconnect zap`. |
+
+clai never switches to HTTP automatically. Keep TLS verification enabled. For an environment-only setup, set `ZAP_MCP_KEY` (alias `ZAP_MCP_SECURITY_KEY`) and optionally `ZAP_MCP_URL` before starting clai. Saved setup values take precedence until you run `/mcp clear zap`.
 
 ### Caido
 
-Start Caido and set `CAIDO_ACCESS_TOKEN` (legacy `CAIDO_PAT`) to a **local instance** token, not a Caido Cloud token. An existing local [Caido MCP server](https://github.com/c0tton-fluff/caido-mcp-server) login is also supported. The default is `http://127.0.0.1:8080`; change `CAIDO_URL` if the local instance listens on another port. The built-in runs the pinned server with its full default tool set (86 tools across history, replay, WebSocket, race, scopes, findings, automate, intercept, tamper, workflows, environments, admin and OOB toolsets; `--compact` only trims output schemas from the catalog). It does **not** pass `--read-only` or restrict toolsets. Mutating tools follow clai's normal confirmation policy in agent mode; ask mode remains limited to tools the server marks read-only. Upstream credential redaction stays on (`CAIDO_ALLOW_SENSITIVE_HEADERS=false`), so sensitive header values are masked in results. For upstream opt-ins such as `--code-mode`, `--plugins` or `--enforce-scope`, define your own `caido` server in MCP config, which takes precedence over the built-in. A successful server handshake does not itself confirm that Caido accepted the token.
+1. Start your local Caido instance and sign in. Note its URL, normally `http://127.0.0.1:8080`.
+2. Run `/mcp setup caido`, enter that origin and supply a **local instance** access token, not a `caido_` Cloud PAT. If you already signed in with the [Caido MCP server](https://github.com/c0tton-fluff/caido-mcp-server), choose **Saved Caido MCP login**. Use the same hostname and port as the saved login; `localhost` and `127.0.0.1` can have different logins.
+3. Check `/mcp tools caido`. This verifies the MCP handshake, not the token's validity. If Caido rejects an expired token, repeat setup or refresh your saved login.
+
+You can also set `CAIDO_ACCESS_TOKEN` (legacy `CAIDO_PAT`) and `CAIDO_URL` before launching clai. The built-in uses the full default tool set with compact schemas and keeps sensitive-header redaction enabled. Mutating tools follow the normal confirmation policy. A custom `caido` configuration takes precedence over the built-in.
 
 Both integrations accept only loopback origins (`localhost`, `127.0.0.1` or `[::1]`) without embedded credentials, paths, queries or fragments. Keep keys out of prompts and project files. Tool results and browser results can be sent to your selected model provider.
 
@@ -69,7 +112,43 @@ In Classic or OpenTUI, run `/mcp add burp-dast` or select **set up Burp Suite DA
 
 Use an API user with permission to view the sites, scans, and issues you want to review. To begin, submit `@mcp:burp-dast Summarize existing findings for triage`, or use `/mcp tools burp-dast` to see the available reports. clai exposes only supported reporting tools that declare themselves read-only; scan launches and other mutations are not available. If no supported tools are advertised, `/mcp status` explains why the integration is not ready. Use `/mcp reconnect burp-dast` after a server restart.
 
+## Catalog setup
+
+Run `/mcp add <name>` and then `/mcp tools <name>`. For `npx` presets install Node.js with npm. For `fetch` install `uv` so that `uvx` is on your path.
+
+| Name | Setup |
+| --- | --- |
+| `github`, `notion` | Complete OAuth sign-in. GitHub can also take your OAuth App client ID (`GITHUB_OAUTH_CLIENT_ID`). |
+| `context7` | Use the default or enter an optional `CONTEXT7_API_KEY`. clai sends the [Bearer header](https://github.com/upstash/context7) for you. |
+| `brave-search`, `mongodb` | `npx` plus `BRAVE_API_KEY` or the `MDB_MCP_CONNECTION_STRING` connection URI, respectively. |
+| `slack` | `npx`, a bot token (`SLACK_BOT_TOKEN`) and a workspace ID (`SLACK_TEAM_ID`). |
+| `memory`, `filesystem` | `npx`. Memory accepts an optional `MEMORY_FILE_PATH`; Filesystem starts with the current workspace. |
+| `sequential-thinking`, `puppeteer`, `fetch` | No input credentials. The first two use `npx`; Fetch uses `uvx`. |
+
 ## Transports and credentials
+
+### Private inputs
+
+If an existing server is missing credentials, run `/mcp setup <name>`. For a URL-only server, choose **Bearer token**, **Raw Authorization** (the complete value), or **Custom headers**. For a local program, supply environment variable names and their values. For a server that already uses variables, setup prompts for those inputs. Check the destination and source before entering anything.
+
+For example, paste this in `/mcp add` and answer the two prompts. You can also use `promptString` with `password: false` for a visible non-secret field. Undeclared `${input:…}` values are masked by default.
+
+```json
+{
+  "inputs": [
+    { "id": "region", "type": "pickString", "options": ["us", "eu"] },
+    { "id": "key", "type": "promptString", "description": "Service API key", "password": true }
+  ],
+  "servers": {
+    "service": {
+      "url": "https://service.example.com/mcp",
+      "auth": { "kind": "header", "headers": { "X-Region": "${input:region}", "X-API-Key": "${input:key}" } }
+    }
+  }
+}
+```
+
+clai stores setup answers encrypted in `mcp-inputs/` under its user data directory (normally `~/.clai`). Protect that directory: the local encryption key lives there too. The vault is separate from OAuth and `/creds`. Built-in settings override startup variables until cleared. Custom answers are bound to the server name, source file and configuration; changing a definition or its referenced environment can require setup again. Discovery and agent calls never prompt for input. Use placeholders rather than literal secrets, especially in arguments, URLs and defaults. A program's arguments can be visible to other processes even after substitution.
 
 ### Local programs
 
@@ -126,7 +205,7 @@ Top-level `headers` are also accepted. Use `auth.kind: "none"` to disable OAuth 
 
 ### OAuth sign-in
 
-A remote server without an explicit auth block uses OAuth discovery when authentication is required. Connection startup and tool calls can reuse or refresh stored credentials, but do not launch a fresh interactive sign-in. Choose the sign-in row in `/mcp`, run `/mcp login <server>`, or complete a catalog server's setup to authorize access.
+A remote server without explicit auth or a recognized credential header uses OAuth discovery when authentication is required. Connection startup and tool calls can reuse or refresh stored credentials, but do not launch a fresh interactive sign-in. Choose the sign-in row in `/mcp`, run `/mcp login <server>`, or complete a catalog server's setup to authorize access.
 
 On a desktop, clai can open the authorization page and receive its local callback automatically. The sign-in dialog also shows the URL and accepts a complete callback URL, so browser launching is optional.
 
@@ -177,7 +256,7 @@ clai reads JSON and JSONC configuration. It accepts `servers`, `mcpServers`, a b
 | `oauth: false` | Disable OAuth discovery. |
 | `oauth: {"clientId": "…", "scope": "read"}` | Compatible OAuth configuration; native `auth` takes precedence. |
 
-`tools` can restrict a server to an array of tool names. `${env:NAME}` and `${workspaceFolder}` are resolved before connecting; missing variables appear as configuration errors in `/mcp list`.
+`tools` can restrict a server to an array of tool names. `${env:NAME}`, `${env.NAME}`, `${input:id}` and `${workspaceFolder}` are resolved before connecting. If a variable is missing, check `/mcp status` and run `/mcp setup <server>`. An answer to a missing environment reference applies only to that server; it does not change your shell.
 
 Configuration is discovered in this precedence order:
 
@@ -209,7 +288,8 @@ MCP servers must be trusted before their tools are used. Their descriptions and 
 | Executable cannot start | Install its runtime, check `PATH` and `cwd`, then use `/mcp reconnect <server>`. |
 | First connection is slow | Increase `connectTimeoutMs` if package installation or startup needs more than the default 30 seconds. |
 | A tool exceeds its deadline | Tool calls have no default deadline. Remove or increase an explicitly configured `timeoutMs`, and check for server-side limits. Timed-out requests are cancelled, not automatically replayed. |
-| Server returns 401 | Use `/mcp login <server>` for OAuth, or correct its API key/header configuration. |
+| ZAP certificate, port or key error | Match the toast in `/mcp status` to [ZAP connection errors](#zap-connection-errors). |
+| Server returns 401 | Use `/mcp login <server>` for OAuth or `/mcp setup <server>` to replace a key. |
 | `mcp.call` rejects a target locally | Follow the specific target or argument error. Use the exact name and JSON object from `mcp.tools`; enabling a server again does not repair malformed arguments or an unknown tool name. |
 | OAuth registration is unavailable | Configure the service's registered `clientId`, or use a supported token/key authentication method. |
 | Browser callback cannot reach the SSH host | Paste the complete final callback URL into the sign-in dialog. |

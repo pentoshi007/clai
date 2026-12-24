@@ -6,7 +6,7 @@ export interface KnownMcpServerSecret {
   readonly hint?: string | undefined;
   readonly optional?: boolean | undefined;
   readonly password?: boolean | undefined;
-  readonly target?: "env" | "auth.clientId" | undefined;
+  readonly target?: "env" | "auth.clientId" | "bearer" | undefined;
 }
 
 export interface KnownMcpServer {
@@ -73,6 +73,7 @@ export const KNOWN_MCP_SERVERS: readonly KnownMcpServer[] = [
     secrets: [
       {
         env: "CONTEXT7_API_KEY",
+        target: "bearer",
         label: "Context7 API key (optional — raises rate limits)",
         hint: "https://context7.com/dashboard",
         optional: true,
@@ -233,11 +234,23 @@ export function knownMcpServer(query: string): KnownMcpServer | undefined {
   return partial.length === 1 ? partial[0] : undefined;
 }
 
-function withEnvValue(
-  envRef: string,
-  secrets: ReadonlyMap<string, string>,
-): string {
-  return secrets.get(envRef) ?? ENV_REF(envRef);
+function assignInput(entry: JsonObject, field: KnownMcpServerSecret, value: string): void {
+  if (field.target === "bearer") {
+    entry.auth = { kind: "bearer", token: value };
+    return;
+  }
+  if (field.target === "auth.clientId") {
+    entry.auth = { kind: "oauth", ...entry.auth as JsonObject, clientId: value };
+    return;
+  }
+  entry.env = { ...entry.env as JsonObject, [field.env]: value };
+}
+
+function catalogEntry(server: KnownMcpServer, workspaceFolder: string): JsonObject {
+  const entry = structuredClone(server.entry);
+  if (!server.defaultArgs) return entry;
+  const args = Array.isArray(entry.args) ? entry.args : [];
+  return { ...entry, args: [...args, ...server.defaultArgs({ workspaceFolder })] };
 }
 
 export function planKnownMcpInstall(
@@ -249,65 +262,18 @@ export function planKnownMcpInstall(
   } = {},
 ): KnownMcpInstallPlan {
   const env = options.env ?? process.env;
-  const provided = new Map(Object.entries(options.secrets ?? {}));
-  const missing: KnownMcpServerSecret[] = [];
-  const adopted: string[] = [];
-  const literals = new Map<string, string>();
-
+  const entry = catalogEntry(server, options.workspaceFolder ?? process.cwd());
+  const missingSecrets: KnownMcpServerSecret[] = [];
+  const adoptedEnvRefs: string[] = [];
   for (const secret of server.secrets) {
-    const live = env[secret.env];
-    if (live !== undefined && live.length > 0) {
-      adopted.push(secret.env);
+    const provided = options.secrets?.[secret.env];
+    if (env[secret.env]) {
+      adoptedEnvRefs.push(secret.env);
+      assignInput(entry, secret, ENV_REF(secret.env));
       continue;
     }
-    const given = provided.get(secret.env);
-    if (given !== undefined && given.length > 0) {
-      literals.set(secret.env, given);
-      continue;
-    }
-    if (!secret.optional) missing.push(secret);
+    if (provided) assignInput(entry, secret, provided);
+    else if (!secret.optional) missingSecrets.push(secret);
   }
-
-  const entry = JSON.parse(JSON.stringify(server.entry)) as JsonObject;
-  if (entry.env && typeof entry.env === "object") {
-    const envBlock = { ...(entry.env as JsonObject) };
-    for (const [key, value] of Object.entries(envBlock)) {
-      if (typeof value === "string") envBlock[key] = withEnvValue(key, literals);
-    }
-    entry.env = envBlock;
-  }
-  for (const secret of server.secrets) {
-    if (secret.target === "auth.clientId") {
-      const literal = literals.get(secret.env) ?? (adopted.includes(secret.env) ? ENV_REF(secret.env) : undefined);
-      if (literal) {
-        const auth = { ...((entry.auth as JsonObject | undefined) ?? { kind: "oauth" }) };
-        auth.clientId = literal;
-        entry.auth = auth;
-      }
-      continue;
-    }
-    const literal = literals.get(secret.env);
-    const adoptedRef = adopted.includes(secret.env);
-    if (!literal && !adoptedRef) continue;
-    const envBlock = { ...((entry.env as JsonObject | undefined) ?? {}) };
-    if (!(secret.env in envBlock)) {
-      envBlock[secret.env] = literal ?? ENV_REF(secret.env);
-      entry.env = envBlock;
-    }
-  }
-  if (server.defaultArgs) {
-    const extra = server.defaultArgs({
-      workspaceFolder: options.workspaceFolder ?? process.cwd(),
-    });
-    if (extra.length > 0) {
-      const current = Array.isArray(entry.args) ? (entry.args as unknown[]) : [];
-      entry.args = [...current, ...extra];
-    }
-  }
-  return {
-    server,
-    entry,
-    missingSecrets: missing,
-    adoptedEnvRefs: adopted,
-  };
+  return { server, entry, missingSecrets, adoptedEnvRefs };
 }

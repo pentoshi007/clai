@@ -1,6 +1,8 @@
 import { discoverMcpServers } from "./discovery.js";
+import { McpServerInputs } from "./server-inputs.js";
 import { SETUP_TIMEOUT } from "./builtins/cache.js";
 import { builtinDefinitions, builtinLaunch, zapTransport } from "./builtins/servers.js";
+import { zapConnectionIssue } from "./builtins/zap.js";
 import { pathToFileURL } from "node:url";
 import { safeCwd } from "../os/cwd.js";
 import { McpClient, type McpClientOptions } from "./client.js";
@@ -122,7 +124,11 @@ export class McpManager {
     warnings: [],
   };
 
-  constructor(private readonly options: McpManagerOptions = {}) {}
+  readonly inputs: McpServerInputs;
+
+  constructor(private readonly options: McpManagerOptions = {}) {
+    this.inputs = new McpServerInputs(options.discovery);
+  }
 
   subscribe(listener: (snapshot: McpSnapshot) => void): () => void {
     this.listeners.add(listener);
@@ -270,16 +276,17 @@ export class McpManager {
   }
 
   private discover(): McpDiscoveryResult {
-    const discovered = discoverMcpServers(this.options.discovery ?? {});
+    const discovered = discoverMcpServers(this.options.discovery, this.inputs);
     const claimed = new Set([...discovered.servers, ...discovered.invalid].map((server) => server.name));
     const sessions = [...this.sessionServers.values()].filter((server) => !claimed.has(server.name));
     const configured = { ...discovered, servers: [...discovered.servers, ...sessions] };
-    const defaults = builtinDefinitions(configured, this.options.discovery?.env ?? process.env);
+    const defaults = builtinDefinitions(configured, this.inputs.env, this.inputs.vault);
     return { ...configured, servers: [...configured.servers, ...defaults] };
   }
 
   private async refreshConnections(options: { force?: boolean }): Promise<McpSnapshot> {
     if (this.closed) return this.snapshot();
+    await this.inputs.reload();
     this.discovery = this.discover();
     const next = new Map(this.discovery.servers.map((definition) => [definition.name, definition]));
     for (const [name, state] of this.connections) {
@@ -522,9 +529,9 @@ export class McpManager {
 
   private connectionError(definition: McpServerDefinition, error: unknown): string {
     if (!(error instanceof McpTransportError)) return describeError(error, this.mergedSecrets(definition));
-    if (definition.source.kind === "clai-builtin" && definition.name === "zap") {
-      if (error.status) return `ZAP returned HTTP ${error.status}. Check ZAP_MCP_KEY, the configured port and Secure Only mode.`;
-      if (error.kind === "network") return "Cannot reach ZAP. Check the local MCP add-on, ZAP_MCP_URL and trust of its TLS certificate.";
+    if (definition.source.kind === "clai-builtin" && definition.name === "zap" && definition.config.transport === "http") {
+      const issue = zapConnectionIssue(definition.config.url, error);
+      if (issue) return issue;
     }
     if (isBurpDastServer(definition.name) && error.status) {
       if (error.status === 401 || error.status === 403) {

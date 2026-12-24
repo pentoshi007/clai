@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { safeCwd } from "../os/cwd.js";
-import { buildInputMap, type McpSubstitutionContext } from "./substitution.js";
+import { buildInputMap, readInputs, type McpSubstitutionContext } from "./substitution.js";
+import type { McpServerInputs } from "./server-inputs.js";
 import { validateServerEntry } from "./validation.js";
 import {
   MCP_SOURCE_PRECEDENCE,
@@ -353,31 +354,8 @@ function supportsBareMap(kind: McpConfigSourceKind): boolean {
   );
 }
 
-function readInputs(root: Record<string, unknown>): McpInputDefinition[] {
-  const nested = asObject(root.mcp);
-  const rawInputs = Array.isArray(root.inputs)
-    ? root.inputs
-    : nested && Array.isArray(nested.inputs)
-      ? nested.inputs
-      : [];
-  const inputs: McpInputDefinition[] = [];
-  for (const raw of rawInputs) {
-    const record = asObject(raw);
-    if (!record || typeof record.id !== "string") continue;
-    const input: {
-      id: string;
-      type?: string;
-      description?: string;
-      default?: string;
-      password?: boolean;
-    } = { id: record.id };
-    if (typeof record.type === "string") input.type = record.type;
-    if (typeof record.description === "string") input.description = record.description;
-    if (typeof record.default === "string") input.default = record.default;
-    if (typeof record.password === "boolean") input.password = record.password;
-    inputs.push(input);
-  }
-  return inputs;
+function bareServers(map: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(map).filter(([name, value]) => !RESERVED_MAP_KEYS.has(name) && looksLikeServer(value)));
 }
 
 function extractBlocks(
@@ -386,7 +364,7 @@ function extractBlocks(
   workspaceFolder: string,
 ): { servers: Record<string, unknown>; inputs: McpInputDefinition[] } {
   const root = asObject(json) ?? {};
-  const inputs = readInputs(root);
+  const inputs = [...readInputs(root.mcp), ...readInputs(root)];
   const servers: Record<string, unknown> = {};
   const claim = (map: Record<string, unknown> | undefined): void => {
     if (!map) return;
@@ -413,97 +391,78 @@ function extractBlocks(
   if (nested) {
     claim(asObject(nested.servers));
     claim(asObject(nested.mcpServers));
-    claim(Object.fromEntries(Object.entries(nested).filter(([, entry]) => looksLikeServer(entry))));
+    claim(bareServers(nested));
   }
 
-  if (Object.keys(servers).length === 0 && supportsBareMap(kind)) {
-    for (const [name, value] of Object.entries(root)) {
-      if (RESERVED_MAP_KEYS.has(name)) continue;
-      if (looksLikeServer(value)) servers[name] = value;
-    }
-  }
+  if (Object.keys(servers).length === 0 && supportsBareMap(kind)) claim(bareServers(root));
 
   return { servers, inputs };
 }
 
-export function discoverMcpServers(options: McpDiscoveryOptions = {}): McpDiscoveryResult {
-  const workspaceFolder = resolve(options.workspaceFolder ?? safeCwd());
-  const env = options.env ?? process.env;
-  const homeDir = options.homeDir ?? env.CLAI_MCP_HOME ?? homedir();
-  const platform = options.platform ?? process.platform;
+function readSource(source: McpConfigSource, workspace: string, warnings: string[]) {
+  try {
+    return extractBlocks(parseJsonc(readFileSync(source.path, "utf8")), source.kind, workspace);
+  } catch {
+    warnings.push(`Failed to parse ${source.path}: check file permissions and JSON syntax`);
+    return undefined;
+  }
+}
 
+function discoveryContext(options: McpDiscoveryOptions) {
+  const env = options.env ?? process.env;
+  return {
+    env,
+    workspaceFolder: resolve(options.workspaceFolder ?? safeCwd()),
+    homeDir: resolve(options.homeDir ?? env.CLAI_MCP_HOME ?? homedir()),
+    platform: options.platform ?? process.platform,
+  };
+}
+
+export function discoverMcpServers(options: McpDiscoveryOptions = {}, settings?: McpServerInputs): McpDiscoveryResult {
+  const discovery = discoveryContext(options);
+  const { workspaceFolder, env } = discovery;
   const servers: McpServerDefinition[] = [];
   const shadowed: McpShadowedServer[] = [];
   const invalid: McpInvalidServer[] = [];
   const readSources: McpConfigSource[] = [];
   const warnings: string[] = [];
-
   const claimedBy = new Map<string, McpConfigSource>();
   const claimedIdentity = new Map<string, { source: McpConfigSource; name: string }>();
   const seenPaths = new Set<string>();
 
-  for (const source of buildSources({ workspaceFolder, homeDir, platform, env })) {
-    if (seenPaths.has(source.path)) continue;
-    if (!existsSync(source.path)) continue;
-    seenPaths.add(source.path);
-    readSources.push(source);
-
-    let json: unknown;
-    try {
-      json = parseJsonc(readFileSync(source.path, "utf8"));
-    } catch (error) {
-      warnings.push(`Failed to parse ${source.path}: ${(error as Error).message}`);
-      continue;
+  function claim(source: McpConfigSource, name: string, entry: unknown, context: McpSubstitutionContext): void {
+    const winner = claimedBy.get(name);
+    if (winner) {
+      shadowed.push({ name, source, shadowedBy: winner, shadowedByName: name });
+      return;
     }
-
-    const { servers: rawServers, inputs } = extractBlocks(json, source.kind, workspaceFolder);
-    const context: McpSubstitutionContext = {
-      env,
-      inputs: buildInputMap(inputs),
-      workspaceFolder,
-    };
-
-    for (const [name, rawEntry] of Object.entries(rawServers)) {
-      const winner = claimedBy.get(name);
-      if (winner) {
-        shadowed.push({ name, source, shadowedBy: winner, shadowedByName: name });
-        continue;
-      }
-      const validation = validateServerEntry(name, rawEntry, context);
-      if (!validation.ok) {
-        invalid.push({ name, source, errors: validation.errors });
-        continue;
-      }
-      claimedBy.set(name, source);
-      const identity = logicalServerIdentity(
-        validation.server.config,
-        validation.server.toolSelection,
-      );
-      const identityWinner = claimedIdentity.get(identity);
-      if (identityWinner) {
-        shadowed.push({
-          name,
-          source,
-          shadowedBy: identityWinner.source,
-          shadowedByName: identityWinner.name,
-        });
-        continue;
-      }
-      claimedIdentity.set(identity, { source, name });
-      servers.push({
-        name,
-        config: validation.server.config,
-        disabled: validation.server.disabled,
-        toolSelection: validation.server.toolSelection,
-        source,
-        signature: computeConfigSignature(
-          validation.server.config,
-          validation.server.toolSelection,
-        ),
-        secretValues: validation.server.secretValues,
-      });
+    const validation = settings?.discover(name, source.path, entry, context) ?? validateServerEntry(name, entry, context);
+    if (!validation.ok) {
+      invalid.push({ name, source, errors: validation.errors });
+      return;
     }
+    claimedBy.set(name, source);
+    const { config, toolSelection } = validation.server;
+    const identity = logicalServerIdentity(config, toolSelection);
+    const existing = claimedIdentity.get(identity);
+    if (existing) {
+      shadowed.push({ name, source, shadowedBy: existing.source, shadowedByName: existing.name });
+      return;
+    }
+    claimedIdentity.set(identity, { source, name });
+    servers.push({ ...validation.server, name, source, signature: computeConfigSignature(config, toolSelection) });
   }
 
+  for (const source of buildSources(discovery)) {
+    if (seenPaths.has(source.path) || !existsSync(source.path)) continue;
+    seenPaths.add(source.path);
+    readSources.push(source);
+    const block = readSource(source, workspaceFolder, warnings);
+    if (!block) continue;
+    for (const [name, entry] of Object.entries(block.servers)) {
+      const inputs = buildInputMap([...block.inputs, ...readInputs(entry)]);
+      claim(source, name, entry, { env, workspaceFolder, inputs });
+    }
+  }
   return { servers, shadowed, invalid, sources: readSources, warnings };
 }
