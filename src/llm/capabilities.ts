@@ -217,9 +217,8 @@ export function effectiveThinkingEffort(
 
 function enabledThinkingEffort(provider: ProviderId, model: string, effort: ReasoningEffort): ReasoningEffort | undefined {
   const efforts = displayReasoningEfforts(provider, model);
-  const published = modelCatalogFacts(provider, model)?.reasoning?.supportedEfforts;
-  if (provider === "meta" && Array.isArray(published)) return clampEffortToRoute(effort, efforts);
-  const onlyEnabled = (provider === "mistral" || provider === "sarvam") && effort !== "none";
+  if (provider === "meta" && publishedDisplayEfforts(provider, model)) return clampEffortToRoute(effort, efforts);
+  const onlyEnabled = effort !== "none" && ["mistral", "sarvam", "opencode-go"].includes(provider);
   const accepted = onlyEnabled ? efforts?.filter((candidate) => candidate !== "none") : efforts;
   if (provider === "sarvam" && accepted?.length === 0) return undefined;
   return resolvedMainEffort(provider, model, effort) ?? clampEffortToRoute(effort, accepted);
@@ -478,7 +477,7 @@ function declaredThinkingSupport(provider: ProviderId, model: string): boolean {
 }
 
 function publishedDisplayEfforts(provider: ProviderId, model: string): readonly string[] | undefined {
-  if (provider !== "meta" && provider !== "subq" && provider !== "grok") return undefined;
+  if (!["meta", "subq", "grok", "opencode-go"].includes(provider)) return undefined;
   const published = modelCatalogFacts(provider, model)?.reasoning;
   if (published?.supported === false) return [];
   if (Array.isArray(published?.supportedEfforts)) return published.supportedEfforts;

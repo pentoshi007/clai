@@ -5,7 +5,6 @@ import { registerKnownSecret } from "../security/known-secrets.js";
 import { withModelCatalogFacts } from "./catalog-context.js";
 import {
   asRecord,
-  catalogEffortList,
   parseCatalogFacts,
   type CatalogFacts,
 } from "./catalog-facts.js";
@@ -36,12 +35,10 @@ export interface OpenCodeGoConnection {
 export interface OpenCodeGoCatalog {
   readonly models: readonly CatalogFacts[];
   readonly ids: readonly string[];
-  readonly wireByModel: ReadonlyMap<string, RequestFingerprintSerializerId>;
 }
 
 const cache = modelListCache<OpenCodeGoCatalog>("opencode-go");
 const pending = new Map<string, Promise<OpenCodeGoCatalog>>();
-let latestWireByModel: ReadonlyMap<string, RequestFingerprintSerializerId> = new Map();
 let fallbackSession: string | undefined;
 
 onModelListInvalidated("opencode-go", () => pending.clear());
@@ -61,7 +58,7 @@ export function opencodeGoConnection(auth: ProviderAuth): OpenCodeGoConnection {
     );
   }
   registerKnownSecret(apiKey);
-  const raw = (auth.baseUrl ?? process.env[OPENCODE_GO_BASE_URL_ENV] ?? "").trim();
+  const raw = process.env[OPENCODE_GO_BASE_URL_ENV]?.trim() || auth.baseUrl || "";
   const root = normalizeGoRoot(raw) || OPENCODE_GO_ROOT;
   return { root, apiKey };
 }
@@ -82,10 +79,12 @@ export function opencodeGoApiBase(
   wireApi: RequestFingerprintSerializerId,
   facts?: CatalogFacts | undefined,
 ): string {
-  if (connection.root === OPENCODE_GO_ROOT && facts?.apiBaseUrl) {
-    return facts.apiBaseUrl.replace(/\/+$/, "");
-  }
-  return deriveApiBase(connection.root, wireApi);
+  const advertised = facts?.apiBaseUrl;
+  const fallback = deriveApiBase(connection.root, wireApi);
+  if (connection.root !== OPENCODE_GO_ROOT || !advertised || !URL.canParse(advertised)) return fallback;
+  const url = new URL(advertised);
+  if (!url.href.startsWith(`${OPENCODE_GO_ROOT}/`) || url.search || url.hash) return fallback;
+  return url.href.replace(/\/+$/, "");
 }
 
 export function opencodeGoSessionId(seed?: string): string {
@@ -109,9 +108,11 @@ function catalogKey(connection: OpenCodeGoConnection): string {
 }
 
 function isChatEntry(entry: unknown, facts: CatalogFacts): boolean {
-  const type = asRecord(entry)?.type;
-  if (typeof type === "string") return type === "chat";
-  return facts.wireApi !== undefined && !NON_CHAT_MODEL_ID.test(facts.id);
+  const record = asRecord(entry);
+  if (typeof record?.type === "string") return record.type === "chat";
+  if (NON_CHAT_MODEL_ID.test(facts.id)) return false;
+  if (facts.apis?.length) return facts.wireApi !== undefined;
+  return typeof record?.id === "string" && Boolean(record.id.trim());
 }
 
 export function parseOpenCodeGoCatalog(payload: unknown): OpenCodeGoCatalog {
@@ -119,23 +120,13 @@ export function parseOpenCodeGoCatalog(payload: unknown): OpenCodeGoCatalog {
   if (!Array.isArray(data)) {
     throw new ProviderError("OpenCode Go returned an invalid model catalog.");
   }
-  const models: CatalogFacts[] = [];
-  const wireByModel = new Map<string, RequestFingerprintSerializerId>();
+  const models = new Map<string, CatalogFacts>();
   for (const entry of data) {
     const parsed = parseCatalogFacts(entry);
     if (!parsed || !isChatEntry(entry, parsed)) continue;
-    const facts: CatalogFacts = parsed.wireApi
-      ? parsed
-      : { ...parsed, wireApi: "chat-completions" };
-    if (!facts.wireApi) continue;
-    models.push(facts);
-    wireByModel.set(facts.id.trim().toLowerCase(), facts.wireApi);
+    models.set(parsed.id, { ...parsed, wireApi: parsed.wireApi ?? "chat-completions" });
   }
-  return {
-    models,
-    ids: models.map((facts) => facts.id).sort(),
-    wireByModel,
-  };
+  return { models: [...models.values()], ids: [...models.keys()].sort() };
 }
 
 async function fetchCatalog(connection: OpenCodeGoConnection): Promise<OpenCodeGoCatalog> {
@@ -179,21 +170,14 @@ function loadCatalog(connection: OpenCodeGoConnection, key: string): Promise<Ope
 }
 
 function publishCatalog(catalog: OpenCodeGoCatalog): void {
-  latestWireByModel = catalog.wireByModel;
   registerModelCatalog(
     "opencode-go",
-    catalog.models.map((facts) => {
-      const efforts = catalogEffortList(facts.reasoning?.supportedEfforts);
-      return {
-        id: facts.id,
-        facts,
-        ...(facts.vision === undefined ? {} : { vision: facts.vision }),
-        ...(facts.reasoning?.supported === undefined
-          ? {}
-          : { reasoning: facts.reasoning.supported }),
-        ...(efforts === undefined ? {} : { reasoningEfforts: efforts }),
-      };
-    }),
+    catalog.models.map((facts) => ({
+      id: facts.id,
+      facts,
+      vision: facts.vision,
+      reasoning: facts.reasoning?.supported,
+    })),
   );
 }
 
@@ -238,14 +222,11 @@ export async function withOpenCodeGoModelMetadata<T>(
 }
 
 export function opencodeGoWireApi(model: string): RequestFingerprintSerializerId {
-  const facts = modelCatalogFacts("opencode-go", model);
-  if (facts?.wireApi) return facts.wireApi;
-  return latestWireByModel.get(model.trim().toLowerCase()) ?? "chat-completions";
+  return modelCatalogFacts("opencode-go", model)?.wireApi ?? "chat-completions";
 }
 
 export function resetOpenCodeGoCatalogForTesting(): void {
   cache.clear();
   pending.clear();
-  latestWireByModel = new Map();
   fallbackSession = undefined;
 }

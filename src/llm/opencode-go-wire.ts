@@ -17,9 +17,8 @@ import {
   opencodeGoReasoningFacts,
   opencodeGoReasoningWanted,
 } from "./opencode-go-profile.js";
-import { compileRequestPlan } from "./request-plan.js";
+import { compileRequestPlan, type RequestPlanV1 } from "./request-plan.js";
 import type { ResponsesDialectConfig } from "./responses-config.js";
-import { resolveSampling } from "./sampling.js";
 import { currentSessionAffinity } from "./session-affinity.js";
 import { META_STREAM_TERMINAL } from "./stream-terminal.js";
 import { firstSystemPrompt } from "./system-messages.js";
@@ -132,6 +131,36 @@ export function opencodeGoAnthropicThinking(
   return {};
 }
 
+function cachedAnthropicTools({ definitions, choice }: RequestPlanV1["tools"]) {
+  const fields = anthropicToolBodyFields({ tools: [...definitions], toolChoice: choice });
+  const tools = fields.tools;
+  if (!Array.isArray(tools) || !tools.length) return fields;
+  const last = tools[tools.length - 1];
+  tools[tools.length - 1] = { ...last, cache_control: { type: "ephemeral" } };
+  return fields;
+}
+
+function anthropicOutput(plan: RequestPlanV1, model: string) {
+  const { thinking, outputConfig } = opencodeGoAnthropicThinking(plan.controls.reasoning, model);
+  const requested = anthropicMaxTokens(plan.controls.requestedMaxTokens, thinking);
+  const maxTokens = Math.min(requested, plan.policy.limits.outputTokens ?? requested);
+  if (typeof thinking?.budget_tokens === "number") {
+    const available = maxTokens - 1_024;
+    const min = opencodeGoReasoningFacts(model)?.budget?.min ?? 1_024;
+    if (available < min) return { max_tokens: maxTokens };
+    return {
+      max_tokens: maxTokens,
+      thinking: { ...thinking, budget_tokens: Math.min(thinking.budget_tokens, available) },
+    };
+  }
+  return {
+    max_tokens: maxTokens,
+    temperature: thinking ? undefined : plan.controls.temperature,
+    thinking,
+    output_config: outputConfig,
+  };
+}
+
 export function buildOpenCodeGoAnthropicBody(
   request: CompletionRequest,
   stream: boolean,
@@ -151,61 +180,23 @@ export function buildOpenCodeGoAnthropicBody(
     maxTokens: request.maxTokens,
   });
   const system = anthropicSystemBlocks(firstSystemPrompt(request.messages));
-  const toolFields = anthropicToolBodyFields({
-    tools: plan.tools.definitions.length ? [...plan.tools.definitions] : undefined,
-    toolChoice: plan.tools.choice,
-  });
-  const toolList = Array.isArray(toolFields.tools) ? toolFields.tools : undefined;
-  if (toolList && toolList.length > 0) {
-    toolFields.tools = toolList.map((tool, index) =>
-      index === toolList.length - 1 && tool && typeof tool === "object"
-        ? { ...(tool as Record<string, unknown>), cache_control: { type: "ephemeral" } }
-        : tool,
-    );
-  }
-  const systemHasBreakpoint =
-    Array.isArray(system) &&
-    system.some(
-      (block) =>
-        typeof block === "object" &&
-        block !== null &&
-        "cache_control" in block,
-    );
-  const maxConversationBreakpoints = Math.max(
-    0,
-    4 - (toolList?.length ? 1 : 0) - (systemHasBreakpoint ? 1 : 0),
-  );
+  const toolFields = cachedAnthropicTools(plan.tools);
+  const systemCached = Array.isArray(system) && system.some((block) => "cache_control" in block);
   const messages = toAnthropicToolMessages(
     imageCapableMessages("opencode-go", model, [...plan.timeline.messages]),
     {
       target: plan.replay.target,
       observe: request.onReasoningArtifactReplayDecision,
       cacheConversation: true,
-      maxBreakpoints: maxConversationBreakpoints,
+      maxBreakpoints: 4 - (toolFields.tools ? 1 : 0) - (systemCached ? 1 : 0),
     },
   );
-  const { thinking, outputConfig } = opencodeGoAnthropicThinking(
-    plan.controls.reasoning,
-    model,
-  );
-  const maxTokens = anthropicMaxTokens(plan.controls.requestedMaxTokens, thinking);
-  const temperature = thinking
-    ? undefined
-    : resolveSampling({
-        provider: "opencode-go",
-        model,
-        reasoningEnabled: Boolean(plan.controls.reasoning?.enabled),
-        requestedTemperature: plan.controls.temperature,
-      }).temperature;
   return JSON.stringify({
     model,
     system,
     messages,
-    max_tokens: maxTokens,
-    ...(temperature !== undefined ? { temperature } : {}),
+    ...anthropicOutput(plan, model),
     ...(stream ? { stream: true } : {}),
-    ...(thinking ? { thinking } : {}),
-    ...(outputConfig ? { output_config: outputConfig } : {}),
     ...toolFields,
   });
 }

@@ -270,37 +270,28 @@ function parseCache(
   };
 }
 
-function parseApi(entry: Record<string, unknown>): {
-  wireApi?: RequestFingerprintSerializerId;
-  apiSdk?: string;
-  apiBaseUrl?: string;
-  apis?: readonly string[];
-} {
+function apiString(value: unknown): string | undefined {
+  return typeof value === "string" ? value.trim() || undefined : undefined;
+}
+
+function parseApi(entry: Record<string, unknown>): Pick<
+  CatalogFacts, "apis" | "wireApi" | "apiSdk" | "apiBaseUrl" | "tools" | "toolChoices"
+> {
   const api = asRecord(entry.api);
   if (!api) return {};
   const apis = Object.keys(api);
-  const recommended = typeof entry.recommended_api === "string" ? entry.recommended_api : undefined;
-  const chosen =
-    (recommended && API_WIRE[recommended] ? recommended : undefined) ??
-    apis.find((name) => API_WIRE[name] !== undefined);
+  const supported = apis.filter((name) => Object.hasOwn(API_WIRE, name));
+  const chosen = supported.find((name) => name === entry.recommended_api) ?? supported[0];
   if (!chosen) return { apis };
-  const wireApi = API_WIRE[chosen];
-  if (!wireApi) return { apis };
-  const chosenEntry = asRecord(api[chosen]);
-  const sdk = asRecord(chosenEntry?.sdk);
-  const apiSdk =
-    typeof sdk?.opencodeai === "string" && sdk.opencodeai.trim()
-      ? sdk.opencodeai.trim()
-      : undefined;
-  const apiBaseUrl =
-    typeof chosenEntry?.base_url === "string" && chosenEntry.base_url.trim()
-      ? chosenEntry.base_url.trim()
-      : undefined;
+  const definition = asRecord(api[chosen]) ?? {};
+  const apiSdk = apiString(asRecord(definition.sdk)?.opencodeai);
+  const apiBaseUrl = apiString(definition.base_url);
   return {
-    wireApi,
+    apis,
+    wireApi: API_WIRE[chosen],
     ...(apiSdk ? { apiSdk } : {}),
     ...(apiBaseUrl ? { apiBaseUrl } : {}),
-    apis,
+    ...parseTools(definition),
   };
 }
 

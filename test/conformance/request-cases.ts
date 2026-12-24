@@ -214,6 +214,7 @@ const ANTIGRAVITY_RUNTIME =
 
 function normalizeHeaderValue(value: string): string {
   return withoutHostDescriptor(value)
+    .replace(/^clai\/\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/, "clai/<installed-version>")
     .replace(/^codex_cli_rs\/\d+\.\d+\.\d+/, "codex_cli_rs/<installed-version>")
     .replace(ANTIGRAVITY_RUNTIME, "$1<os>$2<arch>$3");
 }

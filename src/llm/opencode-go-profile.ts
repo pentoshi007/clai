@@ -309,12 +309,12 @@ export function opencodeGoReasoningWanted(
 
 export function opencodeGoBudgetTokens(
   reasoning: ReasoningPreference | undefined,
-  facts?: CatalogFacts,
-  model?: string,
+  facts: CatalogFacts | undefined,
+  model: string,
 ): number {
-  const budget = model ? opencodeGoReasoningFacts(model, facts)?.budget : facts?.reasoning?.budget;
+  const budget = opencodeGoReasoningFacts(model, facts)?.budget;
   const requested = effortReasoningBudgetTokens(reasoning?.effort ?? "high");
-  return Math.max(1, Math.min(requested, budget?.max ?? 32_000, 32_000));
+  return Math.min(Math.max(requested, budget?.min ?? 1), budget?.max ?? 32_000, 32_000);
 }
 
 export function opencodeGoReasoningAlwaysOn(model: string): boolean {

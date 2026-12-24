@@ -46,6 +46,7 @@ const endpointEnvVars: Partial<Record<ProviderId, string>> = {
   respan: "RESPAN_GATEWAY_BASE_URL",
   silkcompute: "SILK_BASE_URL",
   subq: "SUBQ_BASE_URL",
+  "opencode-go": "OPENCODE_GO_BASE_URL",
 };
 
 function providerEndpointEnvVar(provider: ProviderId): string | undefined {

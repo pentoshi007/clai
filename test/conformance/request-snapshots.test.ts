@@ -40,6 +40,7 @@ function redactBody(body: unknown): unknown {
 beforeEach(() => {
   resetReasoningKnowledge();
   vi.stubEnv("SARVAM_WIRE_API", "chat-completions");
+  vi.stubEnv("OPENCODE_GO_BASE_URL", undefined);
 });
 
 afterEach(() => {
