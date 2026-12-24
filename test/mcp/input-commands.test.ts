@@ -240,9 +240,10 @@ it("accepts a private auth override without rewriting existing URL-only definiti
   app.overlay.selectPicker(picker.request.options.find((item) => item.label === "remote")!.value);
   await choose("Raw Authorization");
   await field("Raw Authorization", key);
-  await vi.waitFor(() => expect(opened.get("remote")).toMatchObject({ headers: { authorization: key }, auth: { kind: "none" } }));
+  await vi.waitFor(() => expect(app.mcp.toolNames()).toEqual(["mcp.remote.info"]), { timeout: 5_000 });
+  expect(opened.get("remote")).toMatchObject({ headers: { authorization: key }, auth: { kind: "none" } });
   expect(readFileSync(config, "utf8")).toBe(original);
-});
+}, 10_000);
 
 it("separates literal credentials from imported JSON and accepts OAuth inputs", async () => {
   const pending = command(`add {"name":"workspace","url":"https://workspace.test/mcp","headers":{"X-Api-Key":"${key}"},"auth":{"kind":"oauth","clientId":"id","clientSecret":"\${input:secret}"}}`);

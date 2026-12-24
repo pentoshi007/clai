@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -153,9 +154,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await runtime.closeAll();
   process.chdir(previousCwd);
-  rmSync(root, { recursive: true, force: true });
+  await runtime.closeAll();
+  await rm(root, { recursive: true, force: true, maxRetries: 3 });
 });
 
 async function run(events: AgentEvent[], toolCalling: ToolCallingMode) {
