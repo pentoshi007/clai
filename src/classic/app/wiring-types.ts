@@ -21,6 +21,7 @@ import type { TranscriptPointerGeometry } from "../feed/transcript-selection.js"
 import type { PaintPacing } from "./paint-pacing.js";
 import type { WheelScroll } from "../../ui-core/motion/wheel-scroll.js";
 import type { ContextLimitHitRegion } from "../chrome/context-limit-editor.js";
+import type { ViewFullHitRegion } from "./view-full-buttons.js";
 import type { ComposerPointerView, ComposerPointerGeometry } from "../chrome/composer-pointer.js";
 
 export interface ResizeSource {
@@ -108,6 +109,7 @@ export interface WiringHost {
   pagerContextHitRegion: ContextLimitHitRegion | undefined;
   composerPointerView: ComposerPointerView | undefined;
   composerPointerGeometry: ComposerPointerGeometry | undefined;
+  viewFullHitRegions: readonly ViewFullHitRegion[];
   jumpToLatestHitRegion: { readonly left: number; readonly top: number; readonly width: number } | undefined;
   stickyPromptHitRegion: { readonly left: number; readonly top: number; readonly width: number; readonly blockKey: string } | undefined;
   branchRefreshTimer: ReturnType<typeof setInterval> | undefined;

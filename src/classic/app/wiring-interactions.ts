@@ -18,6 +18,7 @@ import { handleCodeCopyMouse } from "./wiring-code-copy.js";
 import { handleComposerMouse } from "./wiring-composer-pointer.js";
 import { handleJumpToLatestMouse } from "./wiring-jump-to-latest.js";
 import { handleStickyPromptMouse } from "./wiring-sticky-prompt.js";
+import { pressViewFullButton } from "./view-full-buttons.js";
 import type { AnimationDemand, WiringHost } from "./wiring-types.js";
 import { sessionSnapshot } from "./wiring-lifecycle.js";
 
@@ -195,6 +196,7 @@ export function handleMouse(host: WiringHost, event: MouseEvent): void {
     handleTranscriptMouse(host, event);
     return;
   }
+  if (pressViewFullButton(host.viewFullHitRegions, event)) return;
   if (handleJumpToLatestMouse(host, event) || handleStickyPromptMouse(host, event) || handleDisclosureMouse(host, event) || handleCodeCopyMouse(host, event) || handleComposerMouse(host, event)) return;
   if (!host.panels.isOpen() && contextLimitChipPressed(host.contextLimitHitRegion, event)) {
     host.startContextLimitEditing();

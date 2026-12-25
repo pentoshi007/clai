@@ -1,10 +1,11 @@
 import { displayMcpConfigPath, projectMcpConfigPath } from "../../mcp/config-file.js";
 import { serverChoices } from "../../mcp/format.js";
 import { KNOWN_MCP_SERVERS, type KnownMcpServer } from "../../mcp/known-servers.js";
-import { MCP_SOURCE_LABELS, type McpInvalidServer, type McpServerStatus, type McpTransportKind } from "../../mcp/types.js";
+import { MCP_SOURCE_LABELS, type McpConfigSource, type McpInvalidServer, type McpServerStatus, type McpTransportKind } from "../../mcp/types.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import type { PickerOption } from "../rendering/picker-filter.js";
 import { canSignIn, countLabel } from "./mcp-connect.js";
+import { isManagedSource } from "./mcp-reconfigure.js";
 
 export const ADD_VALUE = "__mcp_add__";
 export const GUIDED_VALUE = "__mcp_guided__";
@@ -13,6 +14,7 @@ export const BURP_DAST_VALUE = "__mcp_burp_dast__";
 export const KNOWN_PREFIX = "__mcp_known__:";
 export const LOGIN_PREFIX = "__mcp_login__:";
 export const FIX_PREFIX = "__mcp_fix__:";
+export const REPAIR_PREFIX = "__mcp_repair__:";
 export const ALL_VALUE = "__mcp_all__";
 export const OFF_VALUE = "__mcp_off__";
 
@@ -78,9 +80,19 @@ function invalidOption(services: AppServices, server: McpInvalidServer): PickerO
   const fields = services.mcp.inputs.find(server.name, server.source.path)?.fields ?? [];
   const missing = fields.filter((field) => !field.available).map((field) => field.description || field.id);
   const problem = missing.length ? `Needs ${missing.join(", ")}` : server.errors.join("; ");
+  const listed = missing.length ? [`Needs ${countLabel(missing.length, "value")}:`, ...missing.map((item) => `- ${item}`)] : server.errors;
   return {
     value: `${FIX_PREFIX}${server.name}`, label: `finish setup · ${server.name}`,
     description: `${problem} · ${MCP_SOURCE_LABELS[server.source.kind]}`,
+    fullText: [...listed, "", `Defined in ${server.source.path}`].join("\n"),
+    group: ATTENTION, icon: "✗", tone: "error",
+  };
+}
+
+function repairOption(source: McpConfigSource): PickerOption {
+  return {
+    value: `${REPAIR_PREFIX}${source.path}`, label: `fix ${displayMcpConfigPath(source.path)}`,
+    description: "clai cannot read this file, so its servers are missing and new ones cannot be saved to it",
     group: ATTENTION, icon: "✗", tone: "error",
   };
 }
@@ -134,6 +146,7 @@ export function mcpPickerTitle(services: AppServices): string {
 export function mcpPickerOptions(services: AppServices): PickerOption[] {
   const { snapshot } = services.mcp.getState();
   const servers = [
+    ...(snapshot.unreadable ?? []).filter((source) => isManagedSource(services, source)).map(repairOption),
     ...serverChoices(snapshot).map((status) => serverOption(services, status)),
     ...snapshot.invalid.map((server) => invalidOption(services, server)),
   ];

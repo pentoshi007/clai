@@ -18,7 +18,8 @@ import { GoalStrip } from "../chrome/GoalStrip.js";
 import { goalVisible } from "../chrome/goal-row.js";
 import { StatusBar } from "../chrome/StatusBar.js";
 import { ToastRow } from "../chrome/ToastRow.js";
-import { toastRowsWanted } from "../chrome/toast-rows.js";
+import { toastLayout, toastRowsWanted } from "../chrome/toast-rows.js";
+import { viewFullHitRegions } from "./view-full-buttons.js";
 import { COMPOSER_TEXT_LEFT, composerFrame, composerTextRowsWanted } from "../chrome/composer-frame.js";
 import { responderVisible } from "../chrome/responder-row.js";
 import { subagentsVisible } from "../chrome/subagents-row.js";
@@ -247,6 +248,17 @@ export function ClassicApp(
       : { left: pagerChipLeft, top: pagerChipTop, width: pagerChipWidth };
     return () => { wiring.pagerContextHitRegion = undefined; };
   }, [wiring, pagerChipLeft, pagerChipTop, pagerChipWidth]);
+  const toasts = toastLayout({
+    ink: feed.ink, columns: shellWidth, allocatedRows: expanded ? 0 : layout.toast, toasts: snapshot.toasts,
+    viewFull: services.overlay.canOpenPager() ? { chord: panel.kind === "none" } : undefined,
+  });
+  useEffect(() => {
+    wiring.viewFullHitRegions = viewFullHitRegions({
+      services, panels: wiring.panels, ink: feed.ink, panel, size: expandedSize,
+      toasts: { buttons: toasts.buttons, left: shellPadding, top: standaloneLabel === undefined ? 0 : 1 },
+    });
+    return () => { wiring.viewFullHitRegions = []; };
+  });
   useEffect(() => {
     wiring.composerPointerGeometry = expanded ? undefined : { left: COMPOSER_TEXT_LEFT, top: composerTop };
     return () => { wiring.composerPointerGeometry = undefined; };
@@ -273,7 +285,7 @@ export function ClassicApp(
       responder: <ResponderStrip ink={feed.ink} columns={shellWidth} state={session.responder} />,
       subagents: <SubagentsStrip ink={feed.ink} columns={shellWidth} state={session.subagents} />,
       goal: <GoalStrip ink={feed.ink} columns={shellWidth} goal={session.goal} now={snapshot.now} running={session.running} />,
-      toast: <ToastRow ink={feed.ink} columns={shellWidth} allocatedRows={layout.toast} toasts={snapshot.toasts} />,
+      toast: <ToastRow rows={toasts.rows} />,
       composer: <Box flexDirection="column" flexShrink={0} width={shellWidth}>
         <Box width={columns} marginLeft={-shellPadding}>
           <Composer ink={feed.ink} frame={frameWithBlink} state={composer.state} accentSpans={composer.mentionSpans} onLayout={wiring.observeComposer} />

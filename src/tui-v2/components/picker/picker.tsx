@@ -7,19 +7,21 @@ import { useTerminalDimensionsContext } from "../../hooks/terminal-dimensions.js
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import { chordFromKeyEvent } from "../../input/chord-from-opentui-key.js";
-import { activeIndex, filterPickerOptions } from "../../../ui-core/rendering/picker-filter.js";
+import { activeIndex, filterPickerOptions, optionIndex, pickerOptionText } from "../../../ui-core/rendering/picker-filter.js";
 import { pickerToneColor } from "../../../ui-core/rendering/picker-style.js";
 import { hasUltraEffect, splitCurrentMarker, ultraGlow } from "../../../ui-core/rendering/picker-accents.js";
 import { layoutPickerOptions, pickerCursorStep, pickerScrollTop, pickerSelectionAfterScroll, pickerWindow } from "../../../ui-core/rendering/picker-layout.js";
 import { centerChromeRow, fitOneLine } from "../../../ui-core/rendering/pager-chrome.js";
 import { overlaySize } from "../../../ui-core/layout/overlay-size.js";
-import type { PickerRequest } from "../../../ui-core/controllers/overlay-controller.js";
+import type { PickerPosition, PickerRequest } from "../../../ui-core/controllers/overlay-controller.js";
+import { VIEW_FULL_CHORD, VIEW_FULL_HINT } from "../../../ui-core/rendering/view-full.js";
 import { bgColor, optionRowBackground } from "../../rendering/terminal-color.js";
 
 export interface PickerProps {
   readonly services: AppServices;
   readonly theme: Theme;
   readonly request: PickerRequest;
+  readonly position?: PickerPosition | undefined;
 }
 
 const HIDDEN_SCROLLBARS = { visible: false, showArrows: false } as const;
@@ -37,7 +39,7 @@ function isPrintableFilterChar(key: {
 }
 
 export function Picker(props: PickerProps): ReactNode {
-  const { services, theme, request } = props;
+  const { services, theme, request, position } = props;
   const { width: termWidth, height: termHeight } = useTerminalDimensionsContext();
   const size = overlaySize(termWidth, termHeight);
   const border = size.width >= 5 && size.height >= 3;
@@ -46,9 +48,7 @@ export function Picker(props: PickerProps): ReactNode {
   const showTitle = innerH >= 4;
   const showFilter = innerH >= 3;
   const bodyHeight = innerH - Number(showTitle) - Number(showFilter) - Number(innerH >= 2);
-  const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(() => activeIndex(request.options));
-  const cursorRef = useRef(cursor);
+  const [query, setQuery] = useState(position?.query ?? "");
   const [viewportHeight, setViewportHeight] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const scrollRef = useRef<ScrollBoxRenderable>(null);
@@ -57,9 +57,11 @@ export function Picker(props: PickerProps): ReactNode {
   const filtered = useMemo(() => filterPickerOptions(request.options, query, {
     searchDescription: request.searchDescription ?? isHistory,
   }), [request.options, query, request.searchDescription, isHistory]);
+  const [cursor, setCursor] = useState(() => position ? optionIndex(filtered, position.value) : activeIndex(filtered));
+  const cursorRef = useRef(cursor);
   const items = useMemo(
-    () => layoutPickerOptions(filtered, innerW, twoLineLayout),
-    [filtered, innerW, twoLineLayout],
+    () => layoutPickerOptions(filtered, innerW, twoLineLayout, 0, request.descriptionLines),
+    [filtered, innerW, twoLineLayout, request.descriptionLines],
   );
   const selected = Math.min(cursor, Math.max(0, filtered.length - 1));
   const window = pickerWindow(items, scrollTop, bodyHeight);
@@ -72,6 +74,7 @@ export function Picker(props: PickerProps): ReactNode {
 
   useEffect(() => {
     const previous = previousFilter.current;
+    if (previous.options === filtered && previous.query === query) return;
     if (request.preserveSelection && previous.query === query) {
       const index = cursorRef.current;
       const value = previous.options[index]?.value;
@@ -102,6 +105,10 @@ export function Picker(props: PickerProps): ReactNode {
     if (!sb || viewportHeight <= 0) return;
     sb.scrollTo(pickerScrollTop(items, selected, viewportHeight, sb.scrollTop));
   }, [selected, items, viewportHeight]);
+
+  function viewFull(value: string): void {
+    services.overlay.viewPickerText({ query, value });
+  }
 
   useKeyboard((key) => {
     if (key.defaultPrevented || key.eventType === "release") return;
@@ -154,6 +161,12 @@ export function Picker(props: PickerProps): ReactNode {
       services.overlay.close();
       return;
     }
+    if (chord === VIEW_FULL_CHORD) {
+      key.preventDefault();
+      const option = filtered[index];
+      if (option) viewFull(option.value);
+      return;
+    }
     if (chord === "backspace" || key.name === "delete") {
       key.preventDefault();
       setQuery((value) => value.slice(0, -1));
@@ -181,6 +194,7 @@ export function Picker(props: PickerProps): ReactNode {
     `enter ${request.selectLabel ?? (isHistory ? "resume" : "select")}`,
     request.adjustment?.hint,
     request.rowAction?.hint,
+    request.descriptionLines !== undefined && pickerOptionText(filtered[selected]) ? VIEW_FULL_HINT : undefined,
     "esc close",
     "pg↑↓ scroll",
   ].filter(Boolean).join(" · ");
@@ -247,7 +261,7 @@ export function Picker(props: PickerProps): ReactNode {
           const icon = firstLine && option.icon && line.text.startsWith(option.icon) ? option.icon : undefined;
           const body = icon ? line.text.slice(icon.length) : line.text;
           const labelFg = option.active ? theme.strongForeground : theme.foreground;
-          const bodyFg = focused ? theme.white : line.description ? theme.muted : labelFg;
+          const bodyFg = focused ? theme.white : line.viewFull ? theme.accent : line.description ? theme.muted : labelFg;
           const inlineTail = !twoLineLayout && !line.description && option.description && body.endsWith(option.description)
             ? option.description
             : undefined;
@@ -279,7 +293,8 @@ export function Picker(props: PickerProps): ReactNode {
               onMouseDown={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                services.overlay.selectPicker(option.value);
+                if (line.viewFull) viewFull(option.value);
+                else services.overlay.selectPicker(option.value);
               }}
             >
               <text selectable={false} wrapMode="none" style={{ fg: bodyFg, bg, height: 1, flexShrink: 0 }}>

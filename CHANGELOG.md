@@ -8,6 +8,11 @@
 - Show Google's approval forms for sensitive actions, such as sending mail, directly in Classic and OpenTUI. The model cannot answer them.
 - Offer sign-in for OAuth servers that list tools before you authenticate, and keep a sign-in usable when you grant only some of the requested permissions.
 
+### MCP setup and long messages
+
+- Handle a damaged `mcp.json` inside clai. `/mcp` and server setup show the line and column of the mistake, then let you correct the file or start a new one with the old file kept as a backup. An empty file or one with a byte order mark now works.
+- Shorten long messages and MCP descriptions, with a **view full** button that opens the complete text in the pager. Click it or press `F2` in Classic and OpenTUI. Longer messages also stay on screen longer.
+
 ## v5.19.1 — 2026-12-24
 
 ### MCP tool discovery

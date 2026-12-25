@@ -1,5 +1,6 @@
 
 import type { ActionContext, ActionId } from "./action-id.js";
+import { VIEW_FULL_CHORD } from "../rendering/view-full.js";
 import { normalizeChord } from "./chord.js";
 
 export { normalizeChord } from "./chord.js";
@@ -35,6 +36,7 @@ export const defaultKeymap: readonly KeyBinding[] = [
   binding("ctrl+o", "transcript.toggle-output", "global"),
   binding("shift+tab", "app.cycle-mode", "global"),
   binding("f5", "app.redraw", "global"),
+  binding(VIEW_FULL_CHORD, "notice.view-full", "global"),
   binding("ctrl+d", "transcript.bottom", "global"),
   binding("tab", "focus.next-region", "global"),
   binding("ctrl+y", "queue.select-prev", "global"),

@@ -4,6 +4,7 @@ export type ToastLevel = "info" | "success" | "warn" | "error";
 export interface ToastItem {
   readonly id: string;
   readonly message: string;
+  readonly fullText?: string | undefined;
   readonly level: ToastLevel;
   readonly createdAt: number;
   readonly durationMs: number;
@@ -28,6 +29,22 @@ const MAX_VISIBLE_TOASTS = 3;
 export const MAX_TOAST_MESSAGE_CHARS = 400;
 const MAX_MESSAGE_CHARS = MAX_TOAST_MESSAGE_CHARS;
 
+const READING_MS_PER_CHAR = 45;
+const MAX_READING_MS = 20_000;
+const SHORTEST_MESSAGE_MS = 3000;
+
+export function toastReadingMs(message: string): number {
+  return Math.min(MAX_READING_MS, Math.max(DEFAULT_TOAST_DURATION_MS, message.length * READING_MS_PER_CHAR));
+}
+
+export function toastFullText(item: ToastItem): string {
+  return item.fullText ?? item.message;
+}
+
+export function toastTruncated(item: ToastItem): boolean {
+  return item.fullText !== undefined && item.fullText.replace(/\s+/g, " ") !== item.message;
+}
+
 export function toastTotalLifetimeMs(holdMs: number): number {
   return TOAST_ENTER_MS + Math.max(0, holdMs) + TOAST_EXIT_MS;
 }
@@ -36,11 +53,16 @@ export class ToastController {
   private items: ToastItem[] = [];
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly listeners = new Set<ToastListener>();
+  private latest: ToastItem | undefined;
   private seq = 0;
   private disposed = false;
 
   getToasts(): readonly ToastItem[] {
     return this.items;
+  }
+
+  find(id?: string): ToastItem | undefined {
+    return id === undefined ? this.latest : this.items.find((item) => item.id === id);
   }
 
   subscribe(listener: ToastListener): () => void {
@@ -63,13 +85,15 @@ export class ToastController {
       Number.isFinite(options.durationMs) &&
       options.durationMs > 0
         ? Math.floor(options.durationMs)
-        : DEFAULT_TOAST_DURATION_MS;
+        : toastReadingMs(text);
     const sticky = options.sticky === true;
     const body =
       text.length > MAX_MESSAGE_CHARS
         ? `${text.slice(0, MAX_MESSAGE_CHARS - 1)}…`
         : text;
     const level = options.level ?? "info";
+    const original = message.trim();
+    const full = original === body ? {} : { fullText: original };
 
     if (key) {
       const index = this.items.findIndex((existing) => existing.key === key);
@@ -79,6 +103,7 @@ export class ToastController {
         const item: ToastItem = {
           id: previous.id,
           message: body,
+          ...full,
           level,
           createdAt: isStickyRefresh ? previous.createdAt : Date.now(),
           durationMs,
@@ -89,6 +114,7 @@ export class ToastController {
         next.splice(index, 1);
         next.splice(isStickyRefresh ? index : next.length, 0, item);
         this.items = next;
+        this.remember(item);
         this.resetTimer(item);
         this.emit();
         return item.id;
@@ -100,6 +126,7 @@ export class ToastController {
     const item: ToastItem = {
       id,
       message: body,
+      ...full,
       level,
       createdAt: Date.now(),
       durationMs,
@@ -115,9 +142,14 @@ export class ToastController {
       }
     }
 
+    this.remember(item);
     this.resetTimer(item);
     this.emit();
     return id;
+  }
+
+  private remember(item: ToastItem): void {
+    if (!item.sticky && item.durationMs >= SHORTEST_MESSAGE_MS) this.latest = item;
   }
 
   private resetTimer(item: ToastItem): void {

@@ -60,7 +60,7 @@ import {
   ESC_CANCEL_WINDOW_MS,
   ESC_SAME_PRESS_MS,
 } from "../../ui-core/actions/cancel-timing.js";
-import { notify, notifyWarn } from "../../ui-core/notify.js";
+import { notify, notifyWarn, viewFullToast } from "../../ui-core/notify.js";
 import { maybeShowUpdateToast } from "../../ui-core/commands/startup-update.js";
 import { modeSwitchSummary, nextMode } from "../../ui-core/actions/mode-cycle.js";
 import {
@@ -308,6 +308,10 @@ export function App(): ReactNode {
         key.preventDefault();
         services.overlay.openJobs();
         notify(services, "Jobs panel", { key: "jobs", durationMs: 1200 });
+        break;
+      case "notice.view-full":
+        key.preventDefault();
+        viewFullToast(services);
         break;
       case "app.cycle-mode": {
         key.preventDefault();
@@ -574,6 +578,7 @@ export function App(): ReactNode {
     transcriptScrollPort.stopAutoScroll();
   }
 
+  const viewToast = useCallback((id: string): void => { viewFullToast(services, id); }, [services]);
   const toggleThinking = useCallback((): void => {
     services.transcript.toggleThinkingGlobal();
     const on = services.transcript.getState().expandThinkingGlobal;
@@ -811,6 +816,7 @@ export function App(): ReactNode {
         termWidth={terminalWidth}
         termHeight={height}
         compact={overlay.kind === "picker" || overlay.kind === "pager" || overlay.kind === "confirm"}
+        onViewFull={services.overlay.canOpenPager() ? viewToast : undefined}
       />
     </box>
     </TerminalDimensionsContext.Provider>

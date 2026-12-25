@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { safeCwd } from "../os/cwd.js";
+import { parseJsoncConfig } from "./jsonc.js";
 import { buildInputMap, readInputs, type McpSubstitutionContext } from "./substitution.js";
 import type { McpServerInputs } from "./server-inputs.js";
 import { validateServerEntry } from "./validation.js";
@@ -20,93 +21,7 @@ import {
   type McpToolSelection,
 } from "./types.js";
 
-function stripComments(text: string): string {
-  let out = "";
-  let inString = false;
-  let inLine = false;
-  let inBlock = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
-    const next = text[i + 1];
-    if (inLine) {
-      if (ch === "\n") {
-        inLine = false;
-        out += ch;
-      }
-      continue;
-    }
-    if (inBlock) {
-      if (ch === "*" && next === "/") {
-        inBlock = false;
-        i++;
-      }
-      continue;
-    }
-    if (inString) {
-      out += ch;
-      if (ch === "\\") {
-        if (next !== undefined) {
-          out += next;
-          i++;
-        }
-        continue;
-      }
-      if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-      continue;
-    }
-    if (ch === "/" && next === "/") {
-      inLine = true;
-      i++;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      inBlock = true;
-      i++;
-      continue;
-    }
-    out += ch;
-  }
-  return out;
-}
-
-function removeTrailingCommas(text: string): string {
-  let out = "";
-  let inString = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
-    if (inString) {
-      out += ch;
-      if (ch === "\\") {
-        out += text[i + 1] ?? "";
-        i++;
-        continue;
-      }
-      if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-      continue;
-    }
-    if (ch === ",") {
-      let j = i + 1;
-      while (j < text.length && /\s/.test(text[j]!)) j++;
-      if (text[j] === "}" || text[j] === "]") continue;
-    }
-    out += ch;
-  }
-  return out;
-}
-
-export function parseJsonc(text: string): unknown {
-  return JSON.parse(removeTrailingCommas(stripComments(text)));
-}
+export { parseJsonc } from "./jsonc.js";
 
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
@@ -400,11 +315,10 @@ function extractBlocks(
   return { servers, inputs };
 }
 
-function readSource(source: McpConfigSource, workspace: string, warnings: string[]) {
+function readSource(source: McpConfigSource, workspace: string) {
   try {
-    return extractBlocks(parseJsonc(readFileSync(source.path, "utf8")), source.kind, workspace);
+    return extractBlocks(parseJsoncConfig(readFileSync(source.path, "utf8")), source.kind, workspace);
   } catch {
-    warnings.push(`Failed to parse ${source.path}: check file permissions and JSON syntax`);
     return undefined;
   }
 }
@@ -426,7 +340,7 @@ export function discoverMcpServers(options: McpDiscoveryOptions = {}, settings?:
   const shadowed: McpShadowedServer[] = [];
   const invalid: McpInvalidServer[] = [];
   const readSources: McpConfigSource[] = [];
-  const warnings: string[] = [];
+  const unreadable: McpConfigSource[] = [];
   const claimedBy = new Map<string, McpConfigSource>();
   const claimedIdentity = new Map<string, { source: McpConfigSource; name: string }>();
   const seenPaths = new Set<string>();
@@ -458,12 +372,16 @@ export function discoverMcpServers(options: McpDiscoveryOptions = {}, settings?:
     if (seenPaths.has(source.path) || !existsSync(source.path)) continue;
     seenPaths.add(source.path);
     readSources.push(source);
-    const block = readSource(source, workspaceFolder, warnings);
-    if (!block) continue;
+    const block = readSource(source, workspaceFolder);
+    if (!block) {
+      unreadable.push(source);
+      continue;
+    }
     for (const [name, entry] of Object.entries(block.servers)) {
       const inputs = buildInputMap([...block.inputs, ...readInputs(entry)]);
       claim(source, name, entry, { env, workspaceFolder, inputs });
     }
   }
-  return { servers, shadowed, invalid, sources: readSources, warnings };
+  const warnings = unreadable.map(({ path }) => `Failed to parse ${path}: check file permissions and JSON syntax`);
+  return { servers, shadowed, invalid, sources: readSources, unreadable, warnings };
 }

@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { safeCwd } from "../os/cwd.js";
-import { parseJsonc } from "./discovery.js";
+import { describeJsoncError, parseJsonc, parseJsoncConfig } from "./jsonc.js";
 import { buildInputMap, readInputs } from "./substitution.js";
 import { validateServerEntry } from "./validation.js";
 import { withMcpStorageLock } from "./storage-lock.js";
@@ -11,6 +11,13 @@ import { withMcpStorageLock } from "./storage-lock.js";
 const MAX_CONFIG_BYTES = 1024 * 1024;
 
 type JsonObject = Record<string, unknown>;
+
+export class McpConfigError extends Error {
+  constructor(message: string, readonly text?: string) {
+    super(message);
+    this.name = "McpConfigError";
+  }
+}
 
 export interface McpServerSnippet {
   readonly name: string;
@@ -114,7 +121,7 @@ export function decodeMcpServerSnippet(text: string): McpSnippetParseResult {
   try {
     parsed = parseJsonc(text);
   } catch {
-    return { ok: false, error: "invalid JSON: check quotes, commas and brackets" };
+    return { ok: false, error: `invalid JSON: ${describeJsoncError(text) ?? "check quotes, commas and brackets"}` };
   }
   const root = asObject(parsed);
   if (!root) return { ok: false, error: "MCP server JSON must be an object" };
@@ -218,25 +225,61 @@ export function displayMcpConfigPath(path: string, workspaceFolder = safeCwd()):
   return shown && !shown.startsWith("..") ? shown : path;
 }
 
-async function existingConfig(path: string): Promise<JsonObject> {
-  const current = await readFile(path, "utf8").catch((error: unknown) => {
+async function readConfigText(path: string): Promise<string> {
+  const text = await readFile(path, "utf8").catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return "{}";
-    throw new Error("could not read existing MCP config: check file permissions");
+    throw new McpConfigError("could not read existing MCP config: check file permissions");
   });
-  if (Buffer.byteLength(current, "utf8") > MAX_CONFIG_BYTES) throw new Error("existing MCP config is larger than 1 MiB");
+  if (Buffer.byteLength(text, "utf8") > MAX_CONFIG_BYTES) throw new McpConfigError("existing MCP config is larger than 1 MiB");
+  return text;
+}
+
+function parseConfigText(text: string): JsonObject {
   let parsed: unknown;
   try {
-    parsed = parseJsonc(current);
+    parsed = parseJsoncConfig(text);
   } catch {
-    throw new Error("could not read existing MCP config: invalid JSON");
+    const mistake = describeJsoncError(text);
+    throw new McpConfigError(`could not read existing MCP config: invalid JSON${mistake ? ` at ${mistake}` : ""}`, text);
   }
   const root = asObject(parsed);
-  if (!root) throw new Error("existing MCP config must contain a JSON object");
+  if (!root) throw new McpConfigError("existing MCP config must contain a JSON object", text);
   return root;
 }
 
+async function existingConfig(path: string): Promise<JsonObject> {
+  return parseConfigText(await readConfigText(path));
+}
+
+export async function findMcpConfigProblem(path: string): Promise<McpConfigError | undefined> {
+  try {
+    await existingConfig(path);
+    return undefined;
+  } catch (error) {
+    if (error instanceof McpConfigError) return error;
+    throw error;
+  }
+}
+
+export async function repairMcpConfig(path: string, broken: string, text: string): Promise<void> {
+  parseConfigText(text);
+  await withMcpStorageLock(`config:${path}`, async () => {
+    if (await readConfigText(path) !== broken) throw new Error(`${displayMcpConfigPath(path)} changed while you were editing it. Try again.`);
+    await writeConfigText(path, text);
+  });
+}
+
+export async function setAsideMcpConfig(path: string): Promise<string> {
+  const backup = `${path}.invalid-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+  await withMcpStorageLock(`config:${path}`, () => rename(path, backup));
+  return backup;
+}
+
 async function replaceConfig(path: string, root: JsonObject, servers: Map<string, JsonObject>): Promise<void> {
-  const body = `${JSON.stringify(canonicalRoot(root, servers), null, 2)}\n`;
+  await writeConfigText(path, `${JSON.stringify(canonicalRoot(root, servers), null, 2)}\n`);
+}
+
+async function writeConfigText(path: string, body: string): Promise<void> {
   const directory = dirname(path);
   const temporary = join(directory, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
   try {

@@ -2,7 +2,7 @@ import type { ActionId } from "../../ui-core/actions/action-id.js";
 import type { OverlayContext } from "../../ui-core/controllers/focus-controller.js";
 import { modeSwitchSummary, nextMode } from "../../ui-core/actions/mode-cycle.js";
 import type { AppServices } from "../../ui-core/bootstrap/composition-root.js";
-import { notify } from "../../ui-core/notify.js";
+import { notify, viewFullToast } from "../../ui-core/notify.js";
 import { formatCommandHelpMarkdown } from "../../ui-core/rendering/format-help.js";
 import type { ComposerController } from "../chrome/composer-controller.js";
 import type { CancelLadder } from "../input/cancel-ladder.js";
@@ -59,6 +59,7 @@ export class ClassicActionHandlers {
       case "app.jobs":
       case "app.cycle-mode":
       case "app.redraw":
+      case "notice.view-full":
       case "focus.next-region":
       case "focus.composer":
       case "focus.transcript":
@@ -233,6 +234,9 @@ export class ClassicActionHandlers {
         return;
       case "app.redraw":
         services.requestRedraw();
+        return;
+      case "notice.view-full":
+        viewFullToast(services);
         return;
       default:
         return;

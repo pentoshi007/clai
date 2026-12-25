@@ -4,6 +4,7 @@ import { knownMcpServer } from "../../mcp/known-servers.js";
 import type { McpServerStatus } from "../../mcp/types.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import type { PickerOption } from "../rendering/picker-filter.js";
+import { SHORT_DESCRIPTION_LINES } from "../rendering/picker-layout.js";
 import {
   activateServer, canSignIn, completeSetup, configureServer, countLabel, reportMcpError, selectServer, serverStatus, signInServer,
 } from "./mcp-connect.js";
@@ -144,7 +145,7 @@ export function openServerMenu(services: AppServices, name: string): boolean {
   ];
   const state = status ? status.status : "needs attention";
   return services.overlay.openPicker({
-    title: `${server.name} · ${state}`, twoLine: true, searchDescription: true,
+    title: `${server.name} · ${state}`, twoLine: true, searchDescription: true, descriptionLines: SHORT_DESCRIPTION_LINES,
     options: actions.map(({ run: _run, keepOpen: _keepOpen, ...option }) => option),
   }, (value) => {
     const action = actions.find((candidate) => candidate.value === value);

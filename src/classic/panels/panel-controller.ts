@@ -307,6 +307,11 @@ export class PanelController {
 
     return false;
   }
+
+  viewPickerText(value: string): void {
+    this.apply([{ kind: "picker-view-full", value, query: this.snapshot.picker.query }]);
+  }
+
   handleWheel(direction: 1 | -1, steps = 3): boolean {
     const { overlay, pagerBody } = this.snapshot;
     if (overlay.kind === "pager" && overlay.source) {
@@ -360,7 +365,7 @@ export class PanelController {
           this.publish({ ...base, picker: { ...picker, cursor } });
           return;
         }
-        this.publish({ ...base, picker: pickerInitialState(state.request) });
+        this.publish({ ...base, picker: pickerInitialState(state.request, state.position) });
         return;
       }
       case "pager": {

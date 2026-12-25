@@ -7,13 +7,15 @@ import { looksLikePastedServer } from "../../mcp/pasted-server.js";
 import { mcpSelectionLabel } from "../../mcp/runtime.js";
 import type { McpServerStatus } from "../../mcp/types.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
+import { SHORT_DESCRIPTION_LINES } from "../rendering/picker-layout.js";
 import { setupBurpDast } from "./burp-dast-setup.js";
 import { addPastedServer, guidedMcpServer, installKnownServer } from "./mcp-add.js";
+import { repairMcpConfigFile } from "./mcp-config-repair.js";
 import {
   activateServer, completeSetup, configureServer, countLabel, reportMcpError, selectServer, signInServer, zapWarning,
 } from "./mcp-connect.js";
 import {
-  ADD_VALUE, ALL_VALUE, BURP_DAST_VALUE, FIX_PREFIX, GUIDED_VALUE, KNOWN_PREFIX, LOGIN_PREFIX, OFF_VALUE, SETUP_VALUE,
+  ADD_VALUE, ALL_VALUE, BURP_DAST_VALUE, FIX_PREFIX, GUIDED_VALUE, KNOWN_PREFIX, LOGIN_PREFIX, OFF_VALUE, REPAIR_PREFIX, SETUP_VALUE,
   mcpPickerOptions, mcpPickerTitle, pickerServerName,
 } from "./mcp-picker.js";
 import { openServerMenu } from "./mcp-server-menu.js";
@@ -98,6 +100,7 @@ async function pickMcp(services: AppServices, value: string): Promise<void> {
   if (value === OFF_VALUE) return offCommand(services);
   if (value.startsWith(KNOWN_PREFIX)) return addKnownServer(services, value.slice(KNOWN_PREFIX.length));
   if (value.startsWith(LOGIN_PREFIX)) return loginCommand(services, value.slice(LOGIN_PREFIX.length));
+  if (value.startsWith(REPAIR_PREFIX)) return repairMcpConfigFile(services, value.slice(REPAIR_PREFIX.length));
   if (value.startsWith(FIX_PREFIX)) return manageCommand(services, value.slice(FIX_PREFIX.length));
   const status = serverChoices(services.mcp.getState().snapshot).find((entry) => entry.name === value);
   if (!status) return;
@@ -107,7 +110,7 @@ async function pickMcp(services: AppServices, value: string): Promise<void> {
 
 function openPicker(services: AppServices): void {
   services.overlay.openPicker({
-    title: mcpPickerTitle(services), searchDescription: true, twoLine: true, options: mcpPickerOptions(services),
+    title: mcpPickerTitle(services), searchDescription: true, twoLine: true, descriptionLines: SHORT_DESCRIPTION_LINES, options: mcpPickerOptions(services),
     preserveSelection: true, rowAction: { chord: "ctrl+o", hint: "ctrl+O manage server" },
   }, (value) => {
     services.overlay.close();
@@ -121,8 +124,8 @@ function openPicker(services: AppServices): void {
 }
 
 function refreshOpenPicker(services: AppServices): void {
-  const state = services.overlay.getState();
-  if (state.kind !== "picker" || !state.request.options.some((option) => option.value === ADD_VALUE)) return;
+  const picker = services.overlay.activePicker();
+  if (!picker?.request.options.some((option) => option.value === ADD_VALUE)) return;
   services.overlay.replacePickerOptions(mcpPickerOptions(services), mcpPickerTitle(services));
 }
 
@@ -201,6 +204,7 @@ function openSetupPicker(services: AppServices): void {
   services.overlay.openPicker({
     title: "MCP setup · credentials and inputs",
     twoLine: true,
+    descriptionLines: SHORT_DESCRIPTION_LINES,
     options: servers.map((server, index) => ({
       value: String(index), label: server.name,
       description: server.source.kind === "clai-builtin" ? `Built-in · ${server.source.path}` : server.source.path,

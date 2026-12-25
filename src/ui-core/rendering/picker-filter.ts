@@ -5,6 +5,7 @@ export interface PickerOption {
   readonly value: string;
   readonly label: string;
   readonly description?: string | undefined;
+  readonly fullText?: string | undefined;
   readonly active?: boolean | undefined;
   readonly icon?: string | undefined;
   readonly tone?: PickerOptionTone | undefined;
@@ -76,4 +77,12 @@ export function filterPickerOptions(
 export function activeIndex(options: readonly PickerOption[]): number {
   const index = options.findIndex((option) => option.active);
   return Math.max(0, index);
+}
+
+export function optionIndex(options: readonly PickerOption[], value: string): number {
+  return Math.max(0, options.findIndex((option) => option.value === value));
+}
+
+export function pickerOptionText(option: PickerOption | undefined): string {
+  return (option?.fullText ?? option?.description ?? "").trim();
 }

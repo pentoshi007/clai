@@ -153,6 +153,7 @@ export interface McpDiscoveryResult {
   readonly shadowed: readonly McpShadowedServer[];
   readonly invalid: readonly McpInvalidServer[];
   readonly sources: readonly McpConfigSource[];
+  readonly unreadable?: readonly McpConfigSource[] | undefined;
   readonly warnings: readonly string[];
 }
 
@@ -300,6 +301,7 @@ export interface McpSnapshot {
   readonly toolsByWireName: ReadonlyMap<string, McpToolMetadata>;
   readonly shadowed: readonly McpShadowedServer[];
   readonly invalid: readonly McpInvalidServer[];
+  readonly unreadable?: readonly McpConfigSource[] | undefined;
 }
 
 export interface McpRequestOptions {

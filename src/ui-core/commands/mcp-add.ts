@@ -11,6 +11,7 @@ import type { McpInputTarget } from "../../mcp/server-inputs.js";
 import type { McpServerStatus } from "../../mcp/types.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import { linkActions } from "../mcp/link-actions.js";
+import { ensureUsableMcpConfig } from "./mcp-config-repair.js";
 import { chooseAuthentication, references, withAuthentication } from "./mcp-auth.js";
 import { chooseMcpOption, collectMcpFields, mcpFieldNames, publicMcpField } from "./mcp-inputs.js";
 import { refreshMcpServer } from "./mcp-setup.js";
@@ -53,6 +54,7 @@ export async function installMcpServer(
 ): Promise<McpServerStatus | undefined> {
   const { name, entry } = snippet;
   const inputs = services.mcp.inputs;
+  if (!await ensureUsableMcpConfig(services, path)) return;
   const target = inputs.prepare(name, path, entry);
   const initial = { ...(options.reuseSaved ? inputs.vault.get(target.id) : {}), ...supplied };
   const missing = target.fields.filter((field) => !field.available && !initial[field.key]);
@@ -165,6 +167,10 @@ function setupLink(services: AppServices, hint: string | undefined) {
 
 export async function installKnownServer(services: AppServices, server: KnownMcpServer) {
   const inputs = services.mcp.inputs;
+  const { workspaceFolder, homeDir } = inputs;
+  const needsSecrets = server.secrets.some((field) => !field.optional && !inputs.env[field.env]);
+  const expected = needsSecrets ? userMcpConfigPath(homeDir) : projectMcpConfigPath(workspaceFolder);
+  if (!await ensureUsableMcpConfig(services, expected)) return;
   const collected: Record<string, string> = {};
   const access = server.accessLevels ? await chooseAccessLevel(services, server) : undefined;
   if (server.accessLevels && !access) return;
@@ -184,7 +190,6 @@ export async function installKnownServer(services: AppServices, server: KnownMcp
     if (!value?.trim()) return;
     collected[field.env] = value.trim();
   }
-  const { workspaceFolder, homeDir } = inputs;
   const plan = planKnownMcpInstall(server, { env: { ...inputs.env, ...collected }, workspaceFolder, access });
   const values = Object.fromEntries(Object.entries(collected).map(([key, value]) => [`env:${key}`, value]));
   const path = Object.keys(values).length ? userMcpConfigPath(homeDir) : projectMcpConfigPath(workspaceFolder);

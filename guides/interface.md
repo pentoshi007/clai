@@ -50,6 +50,7 @@ In OpenTUI, the compact `esc: cancel` button stays the same width on hover. Clic
 | Return to the latest transcript content | `Ctrl+D` or click the contextual **Jump to latest** control |
 | Search the transcript or the open pager | `Ctrl+R` |
 | Repaint screen | `F5` or `/redraw` |
+| View a shortened message or menu item in full | `F2` or click **view full** |
 | Help / full shortcut reference | `Ctrl+G` / `/shortcuts` |
 
 A running turn starts in **steer** mode. Press `Enter` to send a follow-up at the next model request; any response stream or tool batch already in progress finishes first. To save a prompt for a separate turn, press `Tab` to switch to **queue**, then `Enter`. `Tab` switches back without changing your draft. When suggestions are open, `Tab` still completes the selected suggestion.
