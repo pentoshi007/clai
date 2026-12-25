@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Grok subscriptions
+
+- Add the `supergrok` provider for SuperGrok and X Premium accounts. Sign in with `clai auth supergrok` in a browser, over SSH, or from an existing Grok CLI login. The API-key `grok` provider is unchanged.
+- Support multiple accounts with automatic switching, live models, context limits and effort levels, image input, tools, and prompt caching. `/usage` shows the account, plan, limits, and reset times.
+
 ### Gmail
 
 - Add Gmail with `/mcp add gmail`. It uses Google's hosted MCP server and your own Google OAuth client, and works on desktops and over SSH. See [Gmail in MCP.md](MCP.md#gmail).

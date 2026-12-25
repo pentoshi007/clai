@@ -295,6 +295,14 @@ export const CONFORMANCE_ROUTES: readonly ConformanceRoute[] = [
     urlContains: "/responses",
   },
   {
+    id: "supergrok",
+    provider: "supergrok",
+    family: "meta_responses",
+    model: "grok-4.7",
+    auth: { apiKey: `supergrok:${Buffer.from(JSON.stringify({ accessToken: "conformance-access", accountId: "conformance" })).toString("base64url")}` },
+    urlContains: "/responses",
+  },
+  {
     id: "meta",
     provider: "meta",
     family: "meta_responses",

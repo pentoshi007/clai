@@ -4,6 +4,8 @@ import { listProviderModels } from "../../llm/model-discovery.js";
 import { isFallbackModelList } from "../../llm/model-list-cache.js";
 import { modelMaxOutputTokens, providerAdvertisedContextWindow } from "../../llm/context-windows.js";
 import { GROK_BASE_URL } from "../../llm/grok-catalog.js";
+import { isGrokProvider } from "../../llm/grok-family.js";
+import { SUPERGROK_BASE_URL } from "../../llm/supergrok/supergrok-transport.js";
 import { displayReasoningEfforts } from "../../llm/capabilities.js";
 import {
   antigravityBaseModelId,
@@ -47,7 +49,7 @@ async function discoverModelChoices(provider: ProviderId, refresh?: boolean): Pr
     if (isFallbackModelList(models)) {
       return { models: models.length ? models : getKnownModels(provider), source: "known", error: FALLBACK_LIST_ERROR };
     }
-    if (models.length || provider === "subq" || provider === "grok") return { models, source: "live" };
+    if (models.length || provider === "subq" || isGrokProvider(provider)) return { models, source: "live" };
     return { models: getKnownModels(provider), source: "known" };
   } catch (error) {
     const detail = redactSecrets(error instanceof Error ? error.message : String(error));
@@ -78,12 +80,12 @@ export async function resolveModelsForProvider(
 }
 
 function modelPickerDetails(provider: ProviderId, model: string): string | undefined {
-  if (provider !== "subq" && provider !== "grok" && provider !== "antigravity" && provider !== "opencode-go") return undefined;
+  if (provider !== "subq" && !isGrokProvider(provider) && provider !== "antigravity" && provider !== "opencode-go") return undefined;
   const metadata = provider === "antigravity" ? antigravityModelMetadata(model) : undefined;
   const context = providerAdvertisedContextWindow(provider, model) ?? metadata?.maxTokens;
   const output = modelMaxOutputTokens(provider, model, metadata?.maxOutputTokens);
   const details = [context && `${formatTokenCount(context)} context`, output && `${formatTokenCount(output)} output`];
-  if (provider === "grok" || provider === "antigravity" || provider === "opencode-go") {
+  if (isGrokProvider(provider) || provider === "antigravity" || provider === "opencode-go") {
     const efforts = displayReasoningEfforts(provider, model);
     details.push(efforts?.length ? `effort ${efforts.map((level) => level === "none" ? "off" : level).join(", ")}` : undefined);
   }
@@ -148,7 +150,7 @@ async function openModelPicker(services: AppServices, provider: ProviderId, curr
   services.overlay.openPicker(
     {
       title: `Models · ${label}${source === "live" ? " · live" : ""}`,
-      ...(provider === "grok" || provider === "subq" || provider === "antigravity" || provider === "opencode-go" ? { twoLine: true } : {}),
+      ...(isGrokProvider(provider) || provider === "subq" || provider === "antigravity" || provider === "opencode-go" ? { twoLine: true } : {}),
       options: models.map((value) => ({
         value,
         label: value,
@@ -383,6 +385,7 @@ const PROVIDER_BASE_URLS: Record<string, string> = {
   openai: "https://api.openai.com/v1",
   anthropic: "https://api.anthropic.com/v1",
   grok: GROK_BASE_URL,
+  supergrok: SUPERGROK_BASE_URL,
   river: "https://api.river.ai/v1",
   sarvam: "https://api.sarvam.ai/v2",
   mistral: "https://api.mistral.ai/v1",
@@ -515,6 +518,23 @@ async function signInQoder(services: AppServices): Promise<boolean> {
   }
 }
 
+async function signInSupergrok(services: AppServices): Promise<boolean> {
+  const { runSupergrokAuthForUI } = await import("./keys/supergrok.js");
+  const { storeSupergrokAccount } = await import("../../llm/supergrok/supergrok-accounts.js");
+  const credential = await runSupergrokAuthForUI(services);
+  if (!credential) {
+    services.session.notice("info", "cancelled · provider unchanged");
+    return false;
+  }
+  try {
+    await storeSupergrokAccount(credential, true);
+    return true;
+  } catch (error) {
+    services.session.notice("warn", `Could not save Grok sign-in: ${error instanceof Error ? error.message : String(error)} · provider unchanged`);
+    return false;
+  }
+}
+
 async function signInAntigravity(services: AppServices): Promise<boolean> {
   const { runAntigravityAuthForUI } = await import("./keys/antigravity.js");
   const { storeAntigravityCredential } = await import("../../llm/antigravity/antigravity-auth.js");
@@ -586,6 +606,7 @@ async function ensureProviderCredentials(services: AppServices, next: ProviderId
   if (next === "ollama" || next === "free" || envValue(next) || (await getProviderSecret(next)).value) return true;
   services.overlay.close();
   if (next === "qoder") return signInQoder(services);
+  if (next === "supergrok") return signInSupergrok(services);
   if (next === "antigravity") return signInAntigravity(services);
   const result = await signInProvider(services, next);
   if (result === undefined) return promptProviderKey(services, next);

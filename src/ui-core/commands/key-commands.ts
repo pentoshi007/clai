@@ -18,6 +18,7 @@ import type { KeysEditorAnswer } from "../controllers/overlay-controller.js";
 import {notice, openEndpointsEditor, openSearchKeysEditor, resolveEditorRowsDetailed} from "./keys/editors.js";
 import { pickAuthMethod } from "./keys/auth-picker.js";
 import { openQoderKeysFlow } from "./keys/qoder.js";
+import { openSupergrokKeysFlow } from "./keys/supergrok.js";
 import { openAntigravityKeysFlow } from "./keys/antigravity.js";
 import {
   maybeRefreshClineToken,
@@ -2026,6 +2027,11 @@ export async function openLlmKeysEditor(
     }
     updateConfig({ ollamaHost: host.trim() });
     notice(services, "info", `saved ollama host → ${host.trim()}`);
+    return;
+  }
+
+  if (id === "supergrok") {
+    await openSupergrokKeysFlow(services);
     return;
   }
 

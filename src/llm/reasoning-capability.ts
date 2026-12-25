@@ -40,6 +40,7 @@ export const REASONING_PATTERNS: Record<ProviderId, RegExp[]> = {
   hinoki: [/^hinoki-offensive$/i],
   constellation: [],
   grok: [],
+  supergrok: [],
   free: [/deepseek/i, /kimi/i, /minimax/i, /mimo/i, /nemotron/i],
   freebuff: [
     /deepseek/i,

@@ -62,7 +62,12 @@ interface BalancePoll {
 const listeners = new Set<Listener>();
 const states = new Map<ProviderId, BalanceSnapshot>();
 const polls = new Map<ProviderId, BalancePoll>();
+const ACCOUNT_SCOPED_BALANCES: ReadonlySet<ProviderId> = new Set<ProviderId>(["codex", "supergrok"]);
 let cacheLoaded = false;
+
+function isAccountScoped(provider: string): boolean {
+  return ACCOUNT_SCOPED_BALANCES.has(provider as ProviderId);
+}
 
 function loadCache(): void {
   if (cacheLoaded) return;
@@ -70,7 +75,7 @@ function loadCache(): void {
   try {
     const raw = JSON.parse(readFileSync(CACHE_PATH, "utf8")) as Record<string, ProviderBalance>;
     for (const [provider, balance] of Object.entries(raw)) {
-      if (provider !== "codex" && balance && Array.isArray(balance.breakdowns)) {
+      if (!isAccountScoped(provider) && balance && Array.isArray(balance.breakdowns)) {
         states.set(provider as ProviderId, { state: "ready", balance });
       }
     }
@@ -81,7 +86,7 @@ function persistCache(): void {
   try {
     const out: Record<string, ProviderBalance> = {};
     for (const [, snapshot] of states) {
-      if (snapshot.balance && snapshot.balance.provider !== "codex") out[snapshot.balance.provider] = snapshot.balance;
+      if (snapshot.balance && !isAccountScoped(snapshot.balance.provider)) out[snapshot.balance.provider] = snapshot.balance;
     }
     if (Object.keys(out).length === 0) return;
     mkdirSync(CACHE_DIR, { recursive: true });
@@ -120,7 +125,7 @@ function retainPoll(provider: ProviderId, poll: BalancePoll): () => void {
     if (poll.subscribers > 0) return;
     clearInterval(poll.timer);
     polls.delete(provider);
-    if (provider === "codex") states.delete(provider);
+    if (isAccountScoped(provider)) states.delete(provider);
   };
 }
 
@@ -177,7 +182,7 @@ export function ensureProviderBalancePolling(
     if (polls.get(provider) !== poll) return;
     if (balance) {
       setState(provider, { state: "ready", balance });
-      if (provider !== "codex") persistCache();
+      if (!isAccountScoped(provider)) persistCache();
     } else {
       const previous = states.get(provider)?.balance;
       setState(provider, { state: "error", ...(previous && previous.accountId === accountId ? { balance: previous } : {}) });
@@ -194,7 +199,7 @@ export function ensureProviderBalancePolling(
 export function stopProviderBalancePolling(): void {
   for (const poll of polls.values()) clearInterval(poll.timer);
   polls.clear();
-  states.delete("codex");
+  for (const provider of ACCOUNT_SCOPED_BALANCES) states.delete(provider);
 }
 
 export function resetProviderBalancesForTesting(): void {

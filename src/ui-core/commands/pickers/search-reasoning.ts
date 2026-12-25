@@ -2,6 +2,7 @@ import type { CommandInvocation } from "../../../app/commands/command.js";
 import { clearReasoningRejection, displayReasoningEfforts, effectiveThinkingEffort, modelCatalogFacts, modelReasoningEvidence, modelReasoningIsMandatory, modelSupportsThinking, routeReasoningIsMandatory } from "../../../llm/capabilities.js";
 import { getConfig, getExaSearchType, getProviderModel, setActiveSearchProvider, setExaSearchType } from "../../../store/config.js";
 import { saveSessionModel as saveSessionThinking } from "../../../store/session-model.js";
+import { isGrokProvider, type GrokProviderId } from "../../../llm/grok-family.js";
 import { listProviderModels } from "../../../llm/model-discovery.js";
 import { hasMainEffortKnowledge, resolvedMainEffort } from "../../../llm/main-effort-discovery.js";
 import { getSearchProviderKey, setSecret } from "../../../store/keys.js";
@@ -134,10 +135,11 @@ function reasoningOptions(provider: ProviderId, model: string, values: readonly 
   }));
 }
 
-type RefreshingEffortProvider = "grok" | "subq" | "antigravity" | "opencode-go";
+type RefreshingEffortProvider = GrokProviderId | "subq" | "antigravity" | "opencode-go";
 
 const REFRESHING_EFFORT_LABELS: Readonly<Record<RefreshingEffortProvider, string>> = {
   grok: "Grok",
+  supergrok: "Grok subscription",
   subq: "SubQ",
   antigravity: "Antigravity",
   "opencode-go": "OpenCode Go",
@@ -146,9 +148,9 @@ const REFRESHING_EFFORT_LABELS: Readonly<Record<RefreshingEffortProvider, string
 export function handleReasoning(services: AppServices, invocation: CommandInvocation): void | Promise<void> {
   const state = services.session.getState();
   const provider = state.provider ?? getConfig().defaultProvider;
-  if (provider === "grok" || provider === "subq" || provider === "antigravity" || provider === "opencode-go") {
+  if (isGrokProvider(provider) || provider === "subq" || provider === "antigravity" || provider === "opencode-go") {
     const model = state.model ?? getProviderModel(provider);
-    if (provider === "grok" || !modelCatalogFacts(provider, model)) return refreshEffortPicker(services, invocation, provider, model);
+    if (isGrokProvider(provider) || !modelCatalogFacts(provider, model)) return refreshEffortPicker(services, invocation, provider, model);
     return showReasoningPicker(services, invocation, provider, model);
   }
   showReasoningPicker(services, invocation, provider, state.model ?? "");
@@ -168,7 +170,7 @@ function effortWarning(provider: ProviderId, values: readonly string[], value: s
   if (provider === "subq") return values.length ? `Supported SubQ efforts: ${values.join(", ")}` : "This SubQ model has no adjustable effort controls.";
   if (provider === "antigravity") return values.length ? `Supported Antigravity efforts: ${values.join(", ")}` : "This Antigravity model has no adjustable effort controls.";
   if (provider === "opencode-go") return values.length ? `Supported OpenCode Go efforts: ${values.join(", ")}` : "This OpenCode Go model has no adjustable effort controls.";
-  if (provider !== "grok") return undefined;
+  if (!isGrokProvider(provider)) return undefined;
   if (value === "ultra" && values.some((level) => level !== "off")) return undefined;
   return values.length ? `Supported Grok efforts: ${values.join(", ")}` : "This Grok model has no advertised effort controls.";
 }
@@ -177,7 +179,7 @@ function showReasoningPicker(services: AppServices, invocation: CommandInvocatio
   const values = reasoningOptionValues(provider, model);
   if (invocation.args) {
     const arg = invocation.args.trim().toLowerCase();
-    const value = provider === "grok" && arg === "none" ? "off" : arg;
+    const value = isGrokProvider(provider) && arg === "none" ? "off" : arg;
     const warning = effortWarning(provider, values, value);
     if (warning) {
       services.session.notice("warn", warning);
@@ -188,7 +190,7 @@ function showReasoningPicker(services: AppServices, invocation: CommandInvocatio
   }
   const options = reasoningOptions(provider, model, values, services.session.getState().thinking);
   if (options.length === 0) {
-    const detail = provider === "grok" || provider === "subq" || provider === "antigravity" || provider === "opencode-go" ? "has no advertised effort controls" : "uses reasoning without adjustable effort controls";
+    const detail = isGrokProvider(provider) || provider === "subq" || provider === "antigravity" || provider === "opencode-go" ? "has no advertised effort controls" : "uses reasoning without adjustable effort controls";
     services.session.notice("info", `${provider}/${model} ${detail}`);
     return;
   }
@@ -243,7 +245,7 @@ export function reasoningOptionValues(provider: ProviderId, model: string): read
   }
   const accepted = displayReasoningEfforts(provider, model) ?? [];
   if (provider === "subq") return accepted;
-  if (provider === "grok") return accepted.map((effort) => effort === "none" ? "off" : effort).filter((effort) => effort in REASONING_DESCRIPTIONS);
+  if (isGrokProvider(provider)) return accepted.map((effort) => effort === "none" ? "off" : effort).filter((effort) => effort in REASONING_DESCRIPTIONS);
   const supportsThinking = modelSupportsThinking(provider, model);
   const evidence = modelReasoningEvidence(provider, model);
   if (provider === "antigravity" && !supportsThinking) return [];

@@ -22,10 +22,7 @@ import type { Mode } from "../../types.js";
 import type { ContextLimitSource } from "../../llm/context-snapshot.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import { usageCacheHitRate } from "../../app/controllers/session-usage-ledger.js";
-import { getProviderSecret } from "../../store/keys.js";
-import { fetchKiroUsageLimits } from "../../llm/kiro.js";
-import { fetchCodexUsage } from "../../llm/codex-usage.js";
-import { fetchAntigravityUsage } from "../../llm/antigravity/antigravity-usage.js";
+import { balanceFetcher, balanceTitle } from "./provider-balances.js";
 import type { KiroUsageLimits } from "../../llm/kiro-auth.js";
 import {
   ensureProviderBalancePolling,
@@ -400,37 +397,18 @@ export function formatKiroQuotaSection(
 
 export function handleUsage(services: AppServices): void {
   const provider = services.session.getState().provider;
-  let releaseBalance: (() => void) | undefined;
-  if (provider === "kiro" || provider === "codex" || provider === "antigravity") {
-    releaseBalance = ensureProviderBalancePolling(provider, async (selectAccount) => {
-      const secret = await getProviderSecret(provider);
-      if (!secret.value) return undefined;
-      if (provider === "codex") return fetchCodexUsage({ apiKey: secret.value }, selectAccount);
-      if (provider === "antigravity") return fetchAntigravityUsage({ apiKey: secret.value }, selectAccount);
-      return kiroBalanceFromLimits(await fetchKiroUsageLimits({ apiKey: secret.value }));
-    });
-  }
+  const fetchBalance = provider && balanceFetcher(provider);
+  const releaseBalance = provider && fetchBalance ? ensureProviderBalancePolling(provider, fetchBalance) : undefined;
   const renderUsageBody = (): string => {
     const state = services.session.getState();
     const body = formatSessionUsage(services.session.usageReport(), {
       sessionId: state.sessionId,
       ...(state.title ? { title: state.title } : {}),
     });
-    if (
-      state.provider !== "kiro" &&
-      state.provider !== "codex" &&
-      state.provider !== "antigravity"
-    ) {
-      return body;
-    }
+    const title = state.provider && balanceTitle(state.provider);
+    if (!state.provider || !title) return body;
     const snapshot = getProviderBalanceSnapshot(state.provider);
     if (snapshot.state === "idle") return body;
-    const title =
-      state.provider === "codex"
-        ? "ChatGPT subscription"
-        : state.provider === "antigravity"
-          ? "Google Antigravity"
-          : "Kiro AI";
     return `${body}\n${formatProviderBalanceSection(title, snapshot)}`;
   };
   const report = services.session.usageReport();

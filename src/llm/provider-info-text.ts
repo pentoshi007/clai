@@ -3,6 +3,7 @@ import {
   CHATGPT_SUBSCRIPTION_DISPLAY_NAME,
   GITHUB_COPILOT_DISPLAY_NAME,
   KIRO_DISPLAY_NAME,
+  SUPERGROK_DISPLAY_NAME,
 } from "./provider-identity.js";
 
 export const providerInfo: Record<string, string> = {
@@ -119,7 +120,41 @@ Docs: https://docs.sarvam.ai/api/token-factory`,
   Credential   XAI_API_KEY or clai set grok
   Endpoint     https://api.x.ai/v1 (override: XAI_BASE_URL)
   Models       Live xAI language model catalog; /model refresh to reload
-  Caching      Automatic prefix caching with session affinity`,
+  Caching      Automatic prefix caching with session affinity
+
+  To use a SuperGrok or X Premium subscription instead of an API key, use the
+  separate supergrok provider: clai auth supergrok`,
+  supergrok: `${SUPERGROK_DISPLAY_NAME} — sign in with your Grok or X account
+
+WHAT IT IS
+  Uses the Grok models included in a SuperGrok or X Premium subscription. It is
+  separate from the grok provider, which bills an xAI API key.
+
+  Base URL   https://cli-chat-proxy.grok.com/v1 (the Grok CLI backend)
+  Auth       xAI device sign-in — the browser opens automatically on a desktop;
+             over SSH, approve the printed link and code on any device
+  Endpoints  /responses · /models-v2 · /models · /billing · /user
+
+MODELS
+  /model, context limits, and /effort levels come from your account's live
+  catalog, so new models appear without a clai update. /model refresh reloads.
+  Vision, reasoning, native tools, and automatic prompt caching are supported.
+  xAI decides which plans and models have access.
+
+ACCOUNTS
+  /set supergrok adds, refreshes, reorders, disables, or removes accounts. clai
+  switches accounts on auth, quota, and rate-limit errors. Tokens refresh
+  automatically and are shared safely between running clai sessions.
+  /usage shows the active account, plan, limits, and reset times.
+
+SETUP
+  1. Sign in:          clai auth supergrok   (--browser or --headless to choose)
+  2. Or import:        clai auth supergrok --import   (reuses ~/.grok/auth.json)
+  3. Switch to it:     clai use supergrok
+  For CI, SUPERGROK_ACCESS_TOKEN accepts a short-lived access token.
+
+  Importing shares one rotating session with the Grok CLI, so the Grok CLI may
+  ask you to sign in again. A separate clai sign-in avoids this.`,
   mistral: `Mistral — native chat, multimodal input, tools, and reasoning
 
   API          https://api.mistral.ai/v1

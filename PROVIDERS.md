@@ -9,6 +9,7 @@ Use `/provider` to switch providers, `/model` to select a model, `/models` to br
 | Integration | Command | Supported setup |
 | --- | --- | --- |
 | ChatGPT (Codex) | `clai auth chatgpt` | Browser or headless sign-in; `--import` reuses an existing Codex CLI login. The stored provider ID is `codex`. |
+| Grok subscription | `clai auth supergrok` | SuperGrok or X Premium account. Browser sign-in, `--headless` for SSH, or `--import` for an existing Grok CLI login. |
 | GitHub Copilot | `clai auth copilot` | Browser/device sign-in or supported local credential import. |
 | Cline | `clai auth cline` | Account sign-in or supported local credential import. |
 | Kiro | `clai auth kiro` | Social login, AWS Builder ID, or IAM Identity Center; supported local sign-ins can be imported. |
@@ -39,6 +40,23 @@ clai use chatgpt
 `/usage` shows the active ChatGPT account email, subscription limits, reset times, remaining reset credits, and spending credits when available. A missing reset count appears as `not reported`. Viewing usage never spends a reset. These allowances are separate from session token totals. OpenAI API credentials use the separate `openai` integration.
 
 Session history preserves ChatGPT's encrypted reasoning bytes for subsequent turns and resumed sessions while continuing to redact visible content. Replay damaged by older history redaction is repaired from matching intact artifacts when available; unrecoverable damaged items are omitted while preserving messages and tool results. Transient server errors received inside a stream use the same bounded retries as HTTP server failures, with up to three retries before model output starts. Retries preserve the requested model, reasoning effort, and session identity.
+
+### Grok subscription
+
+```sh
+clai auth supergrok
+clai use supergrok
+```
+
+This uses the Grok models included with a SuperGrok or X Premium account. It is separate from [`grok`](#grok-xai), which bills an xAI API key. xAI decides which plans and models have access; a plan without access returns xAI's error.
+
+On a desktop, clai opens the xAI sign-in page. Over SSH or in a container, run `clai auth supergrok --headless`, open the printed link on any device, and approve the code. No port forwarding is needed. `--import` reuses a Grok CLI sign-in from `~/.grok/auth.json`, but both programs then share one rotating session, so the Grok CLI may ask you to sign in again.
+
+Run `clai auth supergrok` again to add another account, or use `/set supergrok` to add, refresh, reorder, disable, or remove accounts. clai switches accounts on auth, quota, and rate-limit errors. Tokens refresh automatically, including when several clai sessions are open.
+
+`/model`, context limits, and `/effort` levels come from the account's live catalog, so new models need no clai update. `/model refresh` reloads it. Requests support image input, reasoning, native tools, and session-aware prompt caching. `/usage` shows the active account's email, plan, limits, and reset times.
+
+`SUPERGROK_ACCESS_TOKEN` accepts an access token for short-lived automation; it cannot be refreshed.
 
 ### Cline
 
@@ -107,6 +125,7 @@ An environment credential is also used directly when no stored credentials take 
 | Keyless Free | `free` | None required; optional `FREE_API_KEY`. |
 | Anthropic | `anthropic` | `ANTHROPIC_API_KEY` |
 | Google Antigravity | `antigravity` (`agy`) | `ANTIGRAVITY_API_KEY` |
+| Grok subscription | `supergrok` (`grok-subscription`, `xai-oauth`) | `SUPERGROK_ACCESS_TOKEN` |
 | DeepSeek | `deepseek` | `DEEPSEEK_API_KEY` |
 | Google Gemini | `gemini` | `GEMINI_API_KEY` |
 | GLM / Zhipu | `glm` | `GLM_API_KEY`, `ZHIPU_API_KEY`, or `ZAI_API_KEY` |

@@ -79,6 +79,7 @@ export const providerCategory: Record<ProviderId, ProviderCategory> = {
   silkcompute: "paid-cloud",
   subq: "paid-cloud",
   antigravity: "free-cloud",
+  supergrok: "free-cloud",
   "opencode-go": "paid-cloud",
 };
 

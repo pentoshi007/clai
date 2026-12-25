@@ -8,6 +8,7 @@ import { WIRE_EFFORT_SCALE } from "./reasoning-controls.js";
 import { catalogEffortList, type CatalogFacts } from "./catalog-facts.js";
 import { modelFamilyFor } from "./model-families.js";
 import { geminiThinkingSpec } from "./gemini-thinking.js";
+import { isGrokProvider } from "./grok-family.js";
 import { documentedGrokFacts } from "./grok-models.js";
 import { GATEWAY_FAMILY_EXCLUDED_PROVIDERS } from "./provider-profile-layers.js";
 import {
@@ -199,7 +200,7 @@ export function effectiveThinkingEffort(
     if (!thinking?.enabled) return antigravityModelEffort(model);
     return enabledThinkingEffort(provider, model, thinking.effort);
   }
-  if (provider === "grok") {
+  if (isGrokProvider(provider)) {
     const efforts = displayReasoningEfforts(provider, model) ?? [];
     if (!thinking || !efforts.length) return undefined;
     if (!thinking.enabled) return efforts.includes("none") ? "none" : undefined;
@@ -477,7 +478,7 @@ function declaredThinkingSupport(provider: ProviderId, model: string): boolean {
 }
 
 function publishedDisplayEfforts(provider: ProviderId, model: string): readonly string[] | undefined {
-  if (!["meta", "subq", "grok", "opencode-go"].includes(provider)) return undefined;
+  if (!["meta", "subq", "grok", "supergrok", "opencode-go"].includes(provider)) return undefined;
   const published = modelCatalogFacts(provider, model)?.reasoning;
   if (published?.supported === false) return [];
   if (Array.isArray(published?.supportedEfforts)) return published.supportedEfforts;
