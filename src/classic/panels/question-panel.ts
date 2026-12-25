@@ -46,12 +46,16 @@ function layout(input: QuestionRowsInput, glyphs: Glyphs) {
   return { width, prompt, rows };
 }
 
-function blockRows(ink: InkTheme, row: QuestionRow, active: boolean, width: number): string[] {
+function blockRows(ink: InkTheme, row: QuestionRow, active: boolean): string[] {
   return row.lines.map((line, index) => {
     const marker = active && index === 0 ? `${ink.glyphs.promptMark} ` : "  ";
-    if (active) return ink.selectedRow(`${marker}${line.label}${line.description}`, width);
+    if (active) {
+      return sealStyle(
+        `${ink.style(marker, { fg: "accent", bold: true })}${ink.style(line.label, { fg: "accent", bold: true })}${ink.fg("muted", line.description)}`,
+      );
+    }
     return sealStyle(
-      `${ink.style(marker, { fg: "inputBorder" })}${ink.style(line.label, { fg: row.muted ? "muted" : "foreground" })}${ink.fg("muted", line.description)}`,
+      `${marker}${ink.style(line.label, { fg: row.muted ? "muted" : "foreground" })}${ink.fg("muted", line.description)}`,
     );
   });
 }
@@ -79,14 +83,14 @@ export function questionRowsWanted(input: QuestionRowsInput): number {
 export function questionView(input: QuestionViewInput): PanelFrameInput {
   const { ink, request, state } = input;
   const question = currentQuestion(request, state);
-  const { width, prompt, rows } = layout(input, ink.glyphs);
-  const body = [...prompt.map((line) => ink.style(line, { bold: true })),
-    ...rows.flatMap((row) => blockRows(ink, row, row.index === state.cursor, width))];
+  const { prompt, rows } = layout(input, ink.glyphs);
+  const body = [...prompt.map((line) => ink.style(line, { fg: "foreground", bold: true })),
+    ...rows.flatMap((row) => blockRows(ink, row, row.index === state.cursor))];
   return {
     ink, columns: input.columns, rows: input.rows,
     title: `? ${question.header ?? "Question"}`,
     counter: request.questions.length > 1 ? `${state.index + 1}/${request.questions.length}` : undefined,
-    borderColor: "accent", hints: questionHints(input), body: body.slice(0, panelBodyHeight(input.rows)),
+    borderColor: "accent", titlePlate: "accent", metaColor: "muted", hints: questionHints(input), body: body.slice(0, panelBodyHeight(input.rows)),
     source: question.question,
   };
 }

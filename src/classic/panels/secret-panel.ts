@@ -133,7 +133,7 @@ function secretField(input: SecretViewInput): SecretField {
   const caretStart = prefix.length + lead.length + before.length;
   return {
     text: sealStyle(
-      `${ink.fg("inputBorder", ink.glyphs.promptMark)} ${lead}${before}${ink.fg("inputBorder", caret)}${after}${tail}`,
+      `${ink.style(ink.glyphs.promptMark, { fg: "secretAccent", bold: true })} ${ink.fg("foreground", `${lead}${before}`)}${ink.style(caret, { fg: "secretAccent", bold: true })}${ink.fg("foreground", `${after}${tail}`)}`,
     ),
     decorations: [
       { start: 0, end: prefix.length },
@@ -147,7 +147,7 @@ function secretContent(input: SecretViewInput): Pick<PanelFrameInput, "body" | "
   const prompt = secretPrompt(input.request, input.columns).slice(0, available);
   const field = secretField(input);
   return {
-    body: [...prompt, field.text],
+    body: [...prompt.map((line) => input.ink.fg("foreground", line)), field.text],
     decorations: field.decorations.map((decoration) => ({ line: prompt.length, ...decoration })),
   };
 }
@@ -159,7 +159,9 @@ export function secretView(input: SecretViewInput): PanelFrameInput {
     columns: input.columns,
     rows: input.rows,
     title: `${ink.glyphs.lock} ${input.request.title}`,
-    borderColor: "magenta",
+    borderColor: "secretAccent",
+    titlePlate: "secretAccent",
+    hintColor: "cyan",
     hints: [
       `${ink.glyphs.enter} submit`,
       ...(input.request.review ? ["ctrl+O view operation"] : []),

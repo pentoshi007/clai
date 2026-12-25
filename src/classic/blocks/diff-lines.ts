@@ -27,7 +27,7 @@ function verb(item: ToolItem, change: FileChange | undefined): string {
 export function diffStatsSuffix(ctx: BlockContext, change: Pick<FileChange, "stats">): string {
   const added = ctx.ink.style(`+${change.stats.added}`, { fg: "success", bold: true });
   const removed = ctx.ink.style(`-${change.stats.removed}`, { fg: "diffDel", bold: true });
-  return `(${added} ${removed})`;
+  return `${ctx.ink.fg("muted", "(")}${added} ${removed}${ctx.ink.fg("muted", ")")}`;
 }
 
 export function diffTitleLine(ctx: BlockContext, item: ToolItem, change: FileChange | undefined): string {
@@ -77,9 +77,9 @@ function codeText(ctx: BlockContext, spans: readonly SyntaxSpan[]): string {
 }
 
 function diffRows(ctx: BlockContext, change: FileChange, expanded: boolean): string[] {
-  if (change.binary) return [clipRow(ctx, "    (binary file)")];
+  if (change.binary) return [clipRow(ctx, ctx.ink.fg("muted", "    (binary file)"))];
   const source = sourceLines(change, expanded);
-  if (source.length === 0) return [clipRow(ctx, "    (no line changes)")];
+  if (source.length === 0) return [clipRow(ctx, ctx.ink.fg("muted", "    (no line changes)"))];
   const width = String(Math.max(change.stats.oldLines, change.stats.newLines, 1)).length;
   const carry = emptyCarry();
   const rows: string[] = [];
@@ -129,7 +129,7 @@ export function buildDiffLines(ctx: BlockContext, item: ToolItem): string[] {
     if (changes.length > 1) {
       if (index > 0) lines.push("");
       const path = ctx.ink.fg("inputBorder", sanitizeDisplayText(relativeDisplayPath(change.path)));
-      lines.push(clipRow(ctx, `  ${ctx.glyphs.bodyBranch} ${path} ${diffStatsSuffix(ctx, change)}`));
+      lines.push(clipRow(ctx, `${ctx.ink.fg("toolOutput", `  ${ctx.glyphs.bodyBranch} `)}${path} ${diffStatsSuffix(ctx, change)}`));
     }
     if (showDiff || expanded) lines.push(...diffRows(ctx, change, expanded));
     const notice = expanded ? diffNotice(ctx, change) : undefined;

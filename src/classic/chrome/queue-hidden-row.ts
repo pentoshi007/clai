@@ -15,7 +15,7 @@ export function queueHiddenVisible(input: Pick<QueueHiddenViewInput, "queued" | 
 export function queueHiddenRow(input: QueueHiddenViewInput): string {
   const { ink } = input;
   const separator = ink.fg("muted", ` ${ink.glyphs.separator} `);
-  const count = ink.fg("activity", `${ink.glyphs.warning} ${input.queued} queued (hidden)`);
+  const count = ink.fg("mode", `${ink.glyphs.warning} ${input.queued} queued (hidden)`);
   const show = `${ink.fg("toolText", "ctrl+Z")}${ink.fg("hint", ":show")}`;
   return clipToWidth(`${count}${separator}${show}`, Math.max(1, Math.floor(input.columns)), ink.glyphs.ellipsis);
 }

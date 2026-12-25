@@ -11,14 +11,13 @@ export function buildCompactedLines(ctx: BlockContext, item: CompactedItem): str
   const expanded = isItemExpanded(ctx.state, item);
   const label = compactionTokenLabel(item);
   const elapsed = compactionElapsedLabel(item, ctx.now);
-  const token = item.error ? "activity" : "cyan";
   const mark = ctx.ink.unicode ? "•" : "*";
   const head = joinMeta(ctx, [item.error ? "Compaction failed" : "Compacted context", elapsed, label || undefined]);
   const lines = wrapWithPrefixes(head, { width: ctx.width, firstPrefix: `${mark} `, nextPrefix: "  " })
-    .map((row) => ctx.ink.fg(token, row));
+    .map((row) => ctx.ink.style(row, { fg: "activity", bold: true }));
   const summary = item.error ?? (item.streaming && !expanded ? liveCompactionHeadTail(item.summary) : item.summary);
   const source = logicalOutputLines(sanitizeDisplayText(summary));
-  lines.push(...outputBodyRows(ctx, source, expanded, { token: item.error ? "activity" : "muted" }));
+  lines.push(...outputBodyRows(ctx, source, expanded, { token: item.error ? "diffDel" : "muted" }));
   appendDisclosure(ctx, lines, expanded, { hidden: Math.max(0, source.length - OUTPUT_PREVIEW_LINES) });
   return lines;
 }

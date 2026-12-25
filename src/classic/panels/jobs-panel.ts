@@ -25,7 +25,7 @@ export function jobPresentation(ink: InkTheme, job: BackgroundJob): JobPresentat
   const glyphs = ink.glyphs;
   switch (job.status) {
     case "starting":
-      return { glyph: glyphs.toolQueued, token: "muted", label: "queued" };
+      return { glyph: glyphs.toolQueued, token: "activity", label: "queued" };
     case "running":
       return { glyph: glyphs.toolRunning, token: "activity", label: "running" };
     case "stopping":
@@ -37,9 +37,9 @@ export function jobPresentation(ink: InkTheme, job: BackgroundJob): JobPresentat
     case "failed":
       return { glyph: glyphs.toolFailed, token: "diffDel", label: "failed" };
     case "killed":
-      return { glyph: glyphs.toolBlocked, token: "muted", label: "stopped" };
+      return { glyph: glyphs.toolBlocked, token: "diffDel", label: "stopped" };
     default:
-      return { glyph: glyphs.toolBlocked, token: "muted", label: "lost" };
+      return { glyph: glyphs.toolBlocked, token: "activity", label: "lost" };
   }
 }
 
@@ -113,19 +113,39 @@ export function jobsView(input: JobsViewInput): PanelFrameInput {
       const elapsed = isLiveJobStatus(job.status) || job.endedAt
         ? formatJobElapsed(job, input.now)
         : "";
+      const active = index === state.cursor;
       const right = [presentation.label, elapsed]
         .filter((part) => part !== "")
         .join(` ${ink.glyphs.separator} `);
-      body.push(
-        listRow({
-          ink,
-          width,
-          columns: input.columns,
-          label: `${ink.fg(presentation.token, presentation.glyph)} ${jobTitle(job)}`,
-          description: right,
-          active: index === state.cursor,
-        }),
-      );
+      if (active) {
+        body.push(
+          ink.bold(
+            listRow({
+              ink,
+              width,
+              columns: input.columns,
+              label: `${presentation.glyph} ${jobTitle(job)}`,
+              description: right,
+              active: false,
+              labelToken: presentation.token,
+              descriptionToken: "muted",
+              marker: `${ink.glyphs.promptMark} `,
+              markerToken: presentation.token,
+            }),
+          ),
+        );
+      } else {
+        body.push(
+          listRow({
+            ink,
+            width,
+            columns: input.columns,
+            label: `${ink.fg(presentation.token, presentation.glyph)} ${jobTitle(job)}`,
+            description: right,
+            active: false,
+          }),
+        );
+      }
     });
   }
 
@@ -135,6 +155,8 @@ export function jobsView(input: JobsViewInput): PanelFrameInput {
     rows: input.rows,
     title: "Background jobs",
     borderColor: "border",
+    titleColor: "accent",
+    metaColor: "muted",
     counter: windowCounter(state.cursor, count),
     hints: [
       `${ink.glyphs.scrollUp}${ink.glyphs.scrollDown}`,

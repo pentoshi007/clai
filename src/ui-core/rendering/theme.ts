@@ -58,6 +58,8 @@ export interface Theme {
   readonly hint: string;
   readonly userBg: string;
   readonly modalBorder: string;
+  readonly secretAccent: string;
+  readonly secretActive: string;
   readonly diffAdd: string;
   readonly diffDel: string;
   readonly diffGutter: string;
@@ -122,6 +124,8 @@ const DARK_THEME: Theme = {
   hint: "#71717A",
   userBg: "#1C1C20",
   modalBorder: "#22D3EE",
+  secretAccent: "#e0b000",
+  secretActive: "#f5c542",
   diffAdd: "#5FD75F",
   diffDel: "#F87171",
   diffGutter: "#6B6B74",
@@ -186,6 +190,8 @@ const LIGHT_THEME: Theme = {
   hint: "#8A94A3",
   userBg: "#EDF1F6",
   modalBorder: "#0891B2",
+  secretAccent: "#e0b000",
+  secretActive: "#f5c542",
   diffAdd: "#15803d",
   diffDel: "#dc2626",
   diffGutter: "#94a3b8",

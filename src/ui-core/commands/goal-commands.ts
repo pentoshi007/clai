@@ -5,7 +5,7 @@ import { formatGoalStatus } from "../rendering/goal-format.js";
 
 const CLEAR_WORDS: ReadonlySet<string> = new Set(["clear", "stop", "off", "reset", "none", "cancel"]);
 
-function showGoalStatus(services: AppServices): void {
+export function showGoalStatus(services: AppServices): void {
   const report = services.session.goalReport();
   if (!report) {
     services.session.notice("info", "No goal set. Usage: /goal <condition>");

@@ -223,8 +223,10 @@ export function keysView(input: KeysViewInput): PanelFrameInput {
     }
     const row = state.rows[index]!;
     const sticky =
-      index === state.activeIndex ? ink.fg("activity", ink.glyphs.sticky) : ink.fg("muted", ink.glyphs.stickyOff);
-    const disabledTag = row.disabled ? `  ${ink.fg("muted", "· disabled")}` : "";
+      index === state.activeIndex ? ink.style(ink.glyphs.sticky, { fg: "secretActive", bold: true }) : ink.fg("muted", ink.glyphs.stickyOff);
+    const disabledTag = row.disabled ? `  ${ink.style(" disabled ", { fg: "white", bg: "failedBg", bold: true })}` : "";
+    const refreshBadge = input.request.refreshable ? `${ink.style(ink.unicode ? "↻" : "r", { fg: "background", bg: "secretAccent", bold: true })} ` : "";
+    const removeBadge = ink.style(ink.glyphs.remove, { fg: "white", bg: "failedBg", bold: true });
     body.push(
       listRow({
         ink,
@@ -232,7 +234,7 @@ export function keysView(input: KeysViewInput): PanelFrameInput {
         columns: input.columns,
         label: `${sticky} ${index + 1}  ${rowValue(row, reveal, editing, state.draft)}${disabledTag}`,
         active,
-        trailing: `${input.request.refreshable ? (ink.unicode ? "↻ " : "r ") : ""}${ink.fg("muted", ink.glyphs.remove)}`,
+        trailing: `${refreshBadge}${removeBadge}`,
       }),
     );
   }
@@ -242,6 +244,9 @@ export function keysView(input: KeysViewInput): PanelFrameInput {
     columns: input.columns,
     rows: input.rows,
     title: `${input.request.provider} ${ink.glyphs.separator} ${keysItemLabel(input.request)}s`,
+    borderColor: "secretAccent",
+    titlePlate: "secretAccent",
+    metaColor: "muted",
     counter: windowCounter(state.cursor, count),
     hints: [
       `${ink.glyphs.enter} ${input.request.addViaPicker ? "add" : "edit"}`,

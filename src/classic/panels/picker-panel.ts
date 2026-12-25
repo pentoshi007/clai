@@ -247,7 +247,7 @@ export function pickerView(input: PickerViewInput): PickerView {
   const body: string[] = [];
   const buttons: PickerButton[] = [];
   if (filterRows === 1) {
-    body.push(filterRow(ink, width, "filter", `${state.query} ${ink.glyphs.separator} ${count}/${request.options.length}`));
+    body.push(filterRow(ink, width, "filter", `${state.query} ${ink.glyphs.separator} ${count}/${request.options.length}`, state.query ? "aqua" : "magenta"));
   }
 
   if (count === 0) {
@@ -289,6 +289,9 @@ export function pickerView(input: PickerViewInput): PickerView {
       columns: input.columns,
       rows: input.rows,
       title: request.title,
+      borderColor: "modalBorder",
+      titleColor: "strongForeground",
+      metaColor: "muted",
       counter: windowCounter(state.cursor, count),
       hints: pickerHints(ink, request, filtered[cursor]),
       body: body.slice(0, Math.max(0, bodyHeight)),

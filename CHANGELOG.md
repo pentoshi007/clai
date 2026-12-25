@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Goals
+
+- Raise the `/goal` condition limit from 4,000 to 32,000 characters. Follow-up turns refer back to a long condition instead of resending it, and resend it in full if compaction removed it. Prompts for conditions up to 4,000 characters are unchanged.
+- Stop counting time and tokens while a goal is paused or waiting to be continued in a reopened session. The strip shows a reopened goal as idle, with how to continue.
+- Start a queued goal even when the turn before it ends blocked or partial.
+- Reuse the conversation's prompt cache when evaluating goals on models with small context windows at high reasoning effort.
+- Show the evaluator's reason under **Goal achieved** and **Goal failed** in OpenTUI, shorten long conditions in goal messages with a **view full** button, and open the goal status by clicking the strip in Classic.
+- Name sessions that start with `/goal` after the condition instead of the internal prompt.
+
 ### Grok subscriptions
 
 - Add the `supergrok` provider for SuperGrok and X Premium accounts. Sign in with `clai auth supergrok` in a browser, over SSH, or from an existing Grok CLI login. The API-key `grok` provider is unchanged.

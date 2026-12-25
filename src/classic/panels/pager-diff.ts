@@ -1,10 +1,4 @@
-import {
-  expandTabs,
-  parseModalDiffLine,
-  sliceSpans,
-  syntaxColor,
-  type ParsedDiffLine,
-} from "../../ui-core/rendering/file-diff-view.js";
+import { diffHeaderColor, diffHeaderSegments, expandTabs, parseModalDiffLine, sliceSpans, syntaxColor, type ParsedDiffLine } from "../../ui-core/rendering/file-diff-view.js";
 import { wrapPagerLine } from "../../ui-core/rendering/pager-chrome.js";
 import {
   emptyCarry,
@@ -37,7 +31,15 @@ function paintCode(
   chunk: string,
   spans: readonly SyntaxSpan[],
 ): string {
-  if (parsed.tone === "header") return ink.fg("muted", chunk);
+  if (parsed.tone === "header") {
+    return diffHeaderSegments(chunk)
+      .map((piece) => {
+        const hex = diffHeaderColor(piece.role, ink.theme);
+        const text = ink.hex(hex, piece.text);
+        return piece.role === "muted" ? text : ink.bold(text);
+      })
+      .join("");
+  }
   if (spans.length === 0) return ink.fg("foreground", chunk);
   let out = "";
   for (const span of spans) out += ink.hex(syntaxColor(span.kind, ink.theme), span.text);
@@ -53,7 +55,10 @@ function paintRow(
   width: number,
 ): string {
   const railTone: ThemeToken = parsed.tone === "add" ? "diffAdd" : parsed.tone === "del" ? "diffDel" : "diffGutter";
-  const rule = `${ink.fg(railTone, `${gutter} `)}${ink.fg(railTone, `${ink.glyphs.boxVertical} `)}`;
+  const gutterText = parsed.tone === "add" || parsed.tone === "del"
+    ? ink.fg(railTone, `${gutter} `)
+    : ink.style(`${gutter} `, { fg: railTone, dim: true });
+  const rule = `${gutterText}${ink.fg(railTone, `${ink.glyphs.boxVertical} `)}`;
   const line = `${rule}${paintCode(ink, parsed, chunk, spans)}`;
   const wash = ink.washColor ? washFor(parsed) : undefined;
   return wash ? ink.band(line, width, { bg: wash }) : sealStyle(line);

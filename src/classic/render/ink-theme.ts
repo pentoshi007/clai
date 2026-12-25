@@ -130,6 +130,20 @@ export function createInkTheme(input: InkThemeInput): InkTheme {
 }
 
 
+export function paintDefaultFg(
+  ink: InkTheme,
+  text: string,
+  token: ThemeToken = "foreground",
+): string {
+  if (ink.colorMode === "none" || text.trim().length === 0) return text;
+  const probe = ink.fg(token, "\u0000");
+  const open = probe.slice(0, probe.indexOf("\u0000"));
+  if (open === "") return text;
+  const reopened = reopenAfterResets(text, open);
+  const body = reopened.endsWith(open) ? reopened.slice(0, -open.length) : reopened;
+  return sealStyle(`${open}${body}`);
+}
+
 export function withColorMode<T>(mode: ColorMode, render: () => T): T {
   const level = CHALK_LEVEL[mode];
   const previous = chalk.level;

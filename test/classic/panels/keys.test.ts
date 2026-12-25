@@ -10,7 +10,7 @@ import {
   type KeysPanelState,
 } from "../../../src/classic/panels/keys-panel.js";
 import { panelFrameRows } from "../../../src/classic/panels/panel-frame.js";
-import { createHarness, ink, rowsOf } from "./harness.js";
+import { colorInk, createHarness, ink, rowsOf } from "./harness.js";
 
 const REQUEST: KeysEditorRequest = {
   provider: "nvidia",
@@ -115,10 +115,19 @@ describe("keys keys", () => {
     let state = keysInitialState(REQUEST);
     state = press(state, "d").state;
     expect(state.rows[0]!.disabled).toBe(true);
-    expect(render(state).rows[1]).toContain("· disabled");
+    expect(render(state).rows[1]).toContain(" disabled ");
+    const colored = keysView({ ink: colorInk, columns: 80, rows: 7, request: REQUEST, state });
+    expect(colored.borderColor).toBe("secretAccent");
+    expect(colored.titlePlate).toBe("secretAccent");
+    expect(colored.metaColor).toBe("muted");
+    const coloredRows = panelFrameRows(colored).rows;
+    const starOpen = colorInk.style("\u0000", { fg: "secretActive", bold: true }).split("\u0000")[0]!;
+    const disabledOpen = colorInk.style("\u0000", { fg: "white", bg: "failedBg", bold: true }).split("\u0000")[0]!;
+    expect(coloredRows[1]).toContain(`${starOpen}★`);
+    expect(coloredRows[1]).toContain(`${disabledOpen} disabled `);
     state = press(state, "d").state;
     expect(state.rows[0]!.disabled).toBe(false);
-    expect(render(state).rows[1]).not.toContain("· disabled");
+    expect(render(state).rows[1]).not.toContain(" disabled ");
   });
 
   it("removes a row and keeps the active index in range", () => {

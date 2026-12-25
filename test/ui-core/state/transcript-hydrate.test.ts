@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { goalKickoffPrompt } from "../../../src/agent/goal/goal-prompts.js";
 import type { TranscriptItem as ClassicItem } from "../../../src/app/ports/transcript-item.js";
 import {
   prepareSessionVisualInput,
@@ -71,6 +72,14 @@ describe("hydrateFromMessages", () => {
     expect(state.order).toHaveLength(2);
     const kinds = state.order.map((id) => state.byId.get(id)!.kind);
     expect(kinds).toEqual(["user", "assistant"]);
+  });
+
+  it("shows a goal kickoff as the command the user typed", () => {
+    const { state } = hydrateFromMessages([
+      { role: "user", content: goalKickoffPrompt("coverage > 80%") },
+      { role: "assistant", content: "working" },
+    ]);
+    expect(state.byId.get(state.order[0]!)).toMatchObject({ kind: "user", text: "/goal coverage > 80%" });
   });
 
   it("hides internal recovery user prompts from the chat UI", () => {

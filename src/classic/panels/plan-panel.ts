@@ -1,8 +1,10 @@
 import type { PlanTask, SessionPlan } from "../../store/plan.js";
 import {
+  activeTaskId,
   formatPlanPagerDocument,
   orderPlanTasksForDisplay,
   planDisplayGoal,
+  planStatusColor,
   progressBar,
   progressView,
   taskPaneGlyph,
@@ -13,6 +15,7 @@ import {
 import { clipToWidth, padToWidth, sealStyle } from "../render/ansi-text.js";
 import { adaptPresenterGlyphs } from "../render/glyphs.js";
 import type { InkTheme } from "../render/ink-theme.js";
+import { stripAnsi } from "../render/measure.js";
 import { listWindow } from "./list-window.js";
 import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-frame.js";
 import { handled, unhandled, type PanelKeyResult } from "./panel-effect.js";
@@ -90,13 +93,16 @@ export function planBodyRowsWanted(plan: SessionPlan, columns: number): number {
 
 function taskRows(input: PlanViewInput, width: number): readonly PlanRow[] {
   const { ink } = input;
+  const activeId = activeTaskId(input.plan);
   const rows: PlanRow[] = [];
   planTasks(input.plan).forEach((task, index) => {
     const glyph = adaptPresenterGlyphs(taskPaneGlyph(task), ink.unicode) || " ";
     const token = taskStateColor(task.state);
+    const titleToken = task.state === "pending" || task.state === "skipped" ? "foreground" : token;
+    const bold = task.state === "in_progress" || task.id === activeId;
     taskTitleLines(task, width).forEach((line, offset) => {
       const head = offset === 0 ? ink.fg(token, glyph) : " ";
-      rows.push({ text: `${head} ${line}`, taskIndex: index });
+      rows.push({ text: `${head} ${ink.style(line, { fg: titleToken, bold })}`, taskIndex: index });
     });
   });
   return rows;
@@ -129,7 +135,7 @@ export function planView(input: PlanViewInput): PanelFrameInput {
   const body: string[] = [
     sealStyle(
       clipToWidth(
-        `${bar}  ${ink.style(`${percent}%`, { fg: complete ? "success" : "foreground", bold: true })}`,
+        `${bar}  ${ink.style(`${percent}%`, { fg: planStatusColor(input.plan.status), bold: true })}`,
         width,
         ink.glyphs.ellipsis,
       ),
@@ -139,7 +145,7 @@ export function planView(input: PlanViewInput): PanelFrameInput {
   for (const row of rows.slice(window.top, window.top + window.height)) {
     const active = input.focused && row.taskIndex === state.cursor;
     const text = clipToWidth(row.text, width, ink.glyphs.ellipsis);
-    body.push(active ? ink.selectedRow(text, width) : sealStyle(padToWidth(text, width)));
+    body.push(active ? ink.selectedRow(stripAnsi(text), width) : sealStyle(padToWidth(text, width)));
   }
 
   return {
@@ -148,6 +154,8 @@ export function planView(input: PlanViewInput): PanelFrameInput {
     rows: input.rows,
     title: `Tasks · ${planDisplayGoal(input.plan, input.session)}`,
     borderColor: "border",
+    titleColor: "foreground",
+    metaColor: "muted",
     counter: `${progress.done}/${progress.total} done`,
     hints: [
       "ctrl+H hide",

@@ -18,8 +18,8 @@ export interface FindBarInput {
 
 function queryRow(input: FindBarInput, width: number): string {
   const { ink, find } = input;
-  const label = ink.style(`${ink.glyphs.promptMark} `, { fg: "inputBorder", bold: true });
-  const caret = find.editing ? ink.fg("inputBorder", ink.glyphs.caret) : "";
+  const label = ink.style(`${ink.glyphs.promptMark} `, { fg: "cyan", bold: true });
+  const caret = find.editing ? ink.fg("cyan", ink.glyphs.caret) : "";
   const budget = Math.max(1, width - layoutWidth(label) - layoutWidth(caret));
   const query = find.query.length === 0 && find.editing
     ? ink.fg("muted", clipToWidth("type to search the transcript", budget, ink.glyphs.ellipsis))
@@ -42,7 +42,9 @@ export function findBarView(input: FindBarInput): PanelFrameInput {
     title: "Find in transcript",
     counter: counter === "" ? undefined : counter,
     hints,
-    borderColor: input.matchCount === 0 && counter !== "" ? "muted" : "inputBorder",
+    borderColor: input.matchCount === 0 && counter !== "" ? "muted" : "cyan",
+    titlePlate: "cyan",
+    metaColor: input.matchCount > 0 ? "activity" : "muted",
     body: [queryRow(input, width)],
   };
 }

@@ -105,6 +105,7 @@ export interface RenderEditorInput {
   readonly placeholder: string | undefined;
   readonly accentSpans?: readonly EditorSpan[] | undefined;
   readonly selection?: TextRange | undefined;
+  readonly cursorToken?: ThemeToken | undefined;
 }
 
 export interface RenderedEditor {
@@ -113,13 +114,23 @@ export interface RenderedEditor {
   readonly clippedBelow: boolean;
 }
 
+function paintCaret(
+  ink: InkTheme,
+  text: string,
+  cursorToken: ThemeToken = "inputBorder",
+): string {
+  if (ink.colorMode === "none") return ink.inverse(text);
+  return ink.style(text, { fg: "background", bg: cursorToken });
+}
+
 export function renderCaretRow(
   ink: InkTheme,
   text: string,
   caretColumn: number,
   showCaret: boolean,
+  cursorToken?: ThemeToken,
 ): string {
-  if (!showCaret) return text;
+  if (!showCaret) return ink.fg("foreground", text);
   const bounds = boundaries(text);
   let column = 0;
   for (let index = 1; index < bounds.length; index += 1) {
@@ -129,12 +140,12 @@ export function renderCaretRow(
     const cost = layoutWidth(grapheme);
     if (column === caretColumn) {
       return sealStyle(
-        `${text.slice(0, from)}${ink.inverse(grapheme)}${text.slice(to)}`,
+        `${ink.fg("foreground", text.slice(0, from))}${paintCaret(ink, grapheme, cursorToken)}${ink.fg("foreground", text.slice(to))}`,
       );
     }
     column += cost;
   }
-  return sealStyle(`${text}${ink.inverse(" ")}`);
+  return sealStyle(`${ink.fg("foreground", text)}${paintCaret(ink, " ", cursorToken)}`);
 }
 
 function paintAccentText(
@@ -184,6 +195,7 @@ function paintCaretRow(
   caretColumn: number,
   showCaret: boolean,
   spans: readonly EditorSpan[],
+  cursorToken?: ThemeToken,
 ): string {
   if (!showCaret) return paintAccentRow(ink, row, spans);
   const text = row.text;
@@ -198,14 +210,14 @@ function paintCaretRow(
       const caret = highlighted ? paintAccentText(ink, text.slice(from, to), origin, spans) : text.slice(from, to);
       return sealStyle(
         paintAccentText(ink, text.slice(0, from), row.start, spans) +
-          ink.inverse(caret) +
+          paintCaret(ink, caret, cursorToken) +
           paintAccentText(ink, text.slice(to), row.start + to, spans),
       );
     }
     column += layoutWidth(text.slice(from, to));
   }
   return sealStyle(
-    paintAccentText(ink, text, row.start, spans) + ink.inverse(" "),
+    paintAccentText(ink, text, row.start, spans) + paintCaret(ink, " ", cursorToken),
   );
 }
 
@@ -231,7 +243,7 @@ export function renderEditor(input: RenderEditorInput): RenderedEditor {
       const bounds = boundaries(hint);
       const to = bounds.length > 1 ? bounds[1]! : hint.length;
       first = sealStyle(
-        `${ink.inverse(hint.slice(0, to))}${ink.fg("muted", hint.slice(to))}`,
+        `${paintCaret(ink, hint.slice(0, to), input.cursorToken)}${ink.fg("muted", hint.slice(to))}`,
       );
     } else {
       first = ink.fg("muted", hint);
@@ -247,7 +259,7 @@ export function renderEditor(input: RenderEditorInput): RenderedEditor {
   const rows = visible.map((row, index) => {
     const absolute = top + index;
     const painted = absolute === layout.caretRow && !input.selection
-      ? paintCaretRow(ink, row, layout.caretColumn, input.showCaret, accentSpans)
+      ? paintCaretRow(ink, row, layout.caretColumn, input.showCaret, accentSpans, input.cursorToken)
       : paintAccentRow(ink, row, accentSpans);
     return paintSelectedRow(ink, row, painted, input.selection);
   });

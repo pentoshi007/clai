@@ -1,3 +1,4 @@
+import { goalUserText } from "../../../agent/goal/goal-prompts.js";
 import { assistantMarkupText } from "../../../agent/parser/assistant-markup.js";
 import { formatToolArgs } from "../../../agent/tool-call-parser.js";
 import { shouldHideQuietMetaToolInChat } from "../../../app/adapters/quiet-meta-tools.js";
@@ -177,7 +178,7 @@ export function hydrateFromMessages(messages: readonly ChatMessage[]): HydrateRe
         turnId: undefined,
         timestamp: sequence,
         kind: "user",
-        text: message.content,
+        text: goalUserText(message.content),
       };
       byId.set(id, item);
       order.push(id);

@@ -43,16 +43,34 @@ describe("plan rows", () => {
   });
 
   it.each([
-    { state: "pending", color: "foreground", glyph: "◌" },
-    { state: "in_progress", color: "activity", glyph: "⟳" },
-    { state: "skipped", color: "muted", glyph: "–" },
-  ] as const)("shows a $state responder glyph with a safe title and no badge", ({ state, color, glyph }) => {
+    { state: "pending", color: "foreground", titleColor: "foreground", bold: false, glyph: "◌" },
+    { state: "in_progress", color: "activity", titleColor: "activity", bold: true, glyph: "⟳" },
+    { state: "skipped", color: "muted", titleColor: "foreground", bold: false, glyph: "–" },
+  ] as const)("shows a $state responder glyph with a safe title and no badge", ({ state, color, titleColor, bold, glyph }) => {
     const legacy = plan([task({ id: "c1", title: "Responder · npm test -- --reporter=verbose", state, responderOwned: true })]);
     const frame = planView({ ink: colorInk, columns: 80, rows: 9, state: PLAN_INITIAL_STATE, focused: false, plan: legacy });
     const body = panelFrameRows(frame).rows.join("\n");
-    expect(body).toContain(`${colorInk.fg(color, glyph)} ↳ Responder: Background job`);
+    const openFg = colorInk.fg("foreground", "\u0000").split("\u0000")[0]!;
+    expect(body).toContain(`${colorInk.fg(color, glyph)}${openFg} ${colorInk.style("↳ Responder: Background job", { fg: titleColor, bold })}`);
     expect(body).not.toMatch(/RESPONDER ·|npm test/);
     expect(planBodyRowsWanted(legacy, 80)).toBe(2);
+  });
+
+  it("colors task titles like OpenTUI v2 by task state", () => {
+    const sample = plan([
+      task({ id: "t1", title: "Done step", state: "done" }),
+      task({ id: "t2", title: "Active step", state: "in_progress" }),
+      task({ id: "t3", title: "Pending step", state: "pending" }),
+      task({ id: "t4", title: "Failed step", state: "failed" }),
+      task({ id: "t5", title: "Skipped step", state: "skipped" }),
+    ]);
+    const rows = panelFrameRows(planView({ ink: colorInk, columns: 80, rows: 9, state: PLAN_INITIAL_STATE, focused: false, plan: sample })).rows;
+    expect(rows[2]).toContain(colorInk.style("Done step", { fg: "success" }));
+    expect(rows[3]).toContain(colorInk.style("Active step", { fg: "activity", bold: true }));
+    expect(rows[4]).toContain(colorInk.style("Pending step", { fg: "foreground" }));
+    expect(rows[5]).toContain(colorInk.style("Failed step", { fg: "diffDel" }));
+    expect(rows[6]).toContain(colorInk.style("Skipped step", { fg: "foreground" }));
+    expect(rows[6]).toContain(colorInk.fg("muted", "–"));
   });
 
   it("shows completed and failed responder tasks without extra status text, rows, or failure glyph", () => {

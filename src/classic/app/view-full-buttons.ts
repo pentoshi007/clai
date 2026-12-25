@@ -1,4 +1,5 @@
 import type { AppServices } from "../../ui-core/bootstrap/composition-root.js";
+import { showGoalStatus } from "../../ui-core/commands/goal-commands.js";
 import type { OverlaySize } from "../../ui-core/layout/overlay-size.js";
 import { viewFullToast } from "../../ui-core/notify.js";
 import { contextLimitChipPressed, type ContextLimitHitRegion } from "../chrome/context-limit-editor.js";
@@ -20,6 +21,7 @@ export interface ViewFullButtonsInput {
   readonly panel: PanelSnapshot;
   readonly size: OverlaySize;
   readonly toasts: { readonly buttons: readonly ToastButton[]; readonly left: number; readonly top: number };
+  readonly goalStrip?: ContextLimitHitRegion | undefined;
 }
 
 function pickerRegions({ panels, ink, panel, size }: ViewFullButtonsInput): readonly ViewFullHitRegion[] {
@@ -35,12 +37,13 @@ function pickerRegions({ panels, ink, panel, size }: ViewFullButtonsInput): read
 }
 
 export function viewFullHitRegions(input: ViewFullButtonsInput): readonly ViewFullHitRegion[] {
-  const { services, toasts } = input;
+  const { services, toasts, goalStrip } = input;
   return [
     ...toasts.buttons.map(({ id, row, left, width }) => ({
       left: toasts.left + left, top: toasts.top + row, width, open: () => { viewFullToast(services, id); },
     })),
     ...pickerRegions(input),
+    ...(goalStrip ? [{ ...goalStrip, open: () => { showGoalStatus(services); } }] : []),
   ];
 }
 

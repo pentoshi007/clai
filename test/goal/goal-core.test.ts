@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { parseGoalVerdict } from "../../src/agent/goal/goal-verdict.js";
 import {
+  GOAL_REPEATED_CONDITION_CHARS,
+  goalCheckInPrompt,
+  goalConditionInContext,
   goalContinuationPrompt,
   goalEvaluationPrompt,
   goalKickoffPrompt,
+  goalRetryPrompt,
+  goalUserText,
   normalizeGoalObjective,
 } from "../../src/agent/goal/goal-prompts.js";
+import { buildGoalExcerptRequest, buildGoalReplayRequest } from "../../src/agent/goal/goal-evaluator.js";
 import { canRetryWithExcerpt, classifyGoalFailure } from "../../src/agent/goal/goal-failure.js";
 import { ProviderError } from "../../src/llm/http.js";
 
@@ -81,6 +87,87 @@ describe("goal prompts", () => {
     expect(prompt).toContain("do not call any tools");
     expect(prompt).toContain('{"verdict":"met"');
     expect(prompt).toContain('{"verdict":"impossible"');
+  });
+});
+
+describe("long goal conditions", () => {
+  const objective = `<ship> & "verify"\n${"detail ".repeat(1_000)}LAST_WORD`;
+
+  it("points later prompts at the condition while the conversation still holds it", () => {
+    const prompts = (inContext: boolean): string[] => [
+      goalContinuationPrompt(objective, { reason: "r" }, inContext),
+      goalRetryPrompt(objective, "network", inContext),
+      goalCheckInPrompt(objective, ["job"], false, inContext),
+    ];
+    for (const prompt of prompts(true)) {
+      expect(prompt).toContain("earlier in this conversation");
+      expect(prompt).toContain("&lt;ship&gt;");
+      expect(prompt).not.toContain("LAST_WORD");
+      expect(prompt.length).toBeLessThan(2_000);
+    }
+    for (const prompt of prompts(false)) expect(prompt).toContain("LAST_WORD");
+  });
+
+  it("always repeats a condition that is short enough to restate", () => {
+    const short = "x".repeat(GOAL_REPEATED_CONDITION_CHARS);
+    expect(goalContinuationPrompt(short, { reason: "r" }, true)).toBe(goalContinuationPrompt(short, { reason: "r" }));
+  });
+
+  it("finds the condition only in a user message that carries all of it", () => {
+    const kickoff = goalKickoffPrompt(objective);
+    expect(goalConditionInContext(objective, [{ role: "user", content: `late work\n\n${kickoff}` }])).toBe(true);
+    expect(goalConditionInContext(objective, [{ role: "assistant", content: kickoff }])).toBe(false);
+    expect(goalConditionInContext(objective, [{ role: "user", content: kickoff.replace("LAST_WORD", "") }])).toBe(false);
+  });
+
+  it("shows the kickoff as the command the user typed", () => {
+    expect(goalUserText(goalKickoffPrompt(objective))).toBe(`/goal ${objective}`);
+    expect(goalUserText(goalKickoffPrompt("keep &lt; literal"))).toBe("/goal keep &lt; literal");
+    expect(goalUserText("plain message")).toBe("plain message");
+  });
+
+  it("fits the evaluator excerpt to a small context window", () => {
+    const request = (contextLimitTokens?: number) => buildGoalExcerptRequest({
+      objective,
+      history: Array.from({ length: 40 }, (_, index) => ({ role: "user" as const, content: `${index} ${"y".repeat(3_000)}` })),
+      provider: "openai",
+      model: "gpt-5",
+      signal: new AbortController().signal,
+      ...(contextLimitTokens === undefined ? {} : { contextLimitTokens }),
+    }).messages.at(-1)!.content;
+    expect(request(1_000_000)).toBe(request());
+    const small = request(12_000);
+    expect(small.length).toBeLessThan((12_000 - 2_048) * 3);
+    expect(small).toContain("LAST_WORD");
+    expect(small).toContain("User: 39 ");
+  });
+});
+
+describe("goal evaluation replay", () => {
+  const messages = [
+    { role: "system" as const, content: "stable system" },
+    { role: "user" as const, content: goalKickoffPrompt("tests pass") },
+  ];
+  const replay = (contextLimitTokens: number) => buildGoalReplayRequest({
+    objective: "tests pass",
+    history: [...messages, { role: "assistant", content: "42 passed" }],
+    baseRequest: { provider: "ollama", model: "demo-model", messages, thinking: { enabled: true, effort: "high" } },
+    stableSystem: "stable system",
+    provider: "ollama",
+    model: "demo-model",
+    contextLimitTokens,
+    signal: new AbortController().signal,
+  });
+
+  it("reuses the conversation prefix on a small context window at high effort", () => {
+    const request = replay(32_768);
+    expect(request?.messages.slice(0, messages.length)).toEqual(messages);
+    expect(request?.thinking).toEqual({ enabled: true, effort: "high" });
+    expect(request!.maxTokens).toBe(16_384);
+  });
+
+  it("keeps the full reasoning allowance on larger windows", () => {
+    expect(replay(128_000)!.maxTokens).toBe(replay(1_000_000)!.maxTokens);
   });
 });
 

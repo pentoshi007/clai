@@ -87,6 +87,13 @@ describe("history autosave upsert", () => {
     expect(sessions[0]?.transcript?.map((item) => item.kind)).toEqual(["user", "assistant"]);
   });
 
+  it("names a session that starts with a goal after its condition", async () => {
+    const { upsertSession, listSessions } = await import("../src/store/history.js");
+    const { goalKickoffPrompt } = await import("../src/agent/goal/goal-prompts.js");
+    await upsertSession("goal-session", [{ role: "user", content: goalKickoffPrompt("all tests pass") }]);
+    expect((await listSessions(10))[0]?.name).toBe("/goal all tests pass");
+  });
+
   it("ignores malformed JSON lines in the JSONL history file gracefully", async () => {
     const { getSessionLogPath, getSession, listSessions, upsertSession } = await import("../src/store/history.js");
     const { appendFile, mkdir, readFile } = await import("node:fs/promises");

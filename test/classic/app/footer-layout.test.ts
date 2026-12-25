@@ -19,12 +19,12 @@ afterEach(() => {
   harness = undefined;
 });
 
-/** The status row is last, directly under the composer whose first row carries the mode badge. */
 function expectFooterLast(frame: readonly string[], rows: number): void {
   const plain = frame.map((row) => row.replace(/\x1b\[[0-9;]*m/g, ""));
   expect(plain[rows - 1]).toContain(`${CONTEXT_EDIT_ICON} `);
   expect(plain[rows - 2]).toMatch(/^━+$/);
-  expect(plain.some((row) => /^━+ agent  \S/.test(row))).toBe(true);
+  expect(plain.some((row) => /^━+ \S/.test(row))).toBe(true);
+  expect(plain.some((row) => /^━+ agent\b/.test(row))).toBe(false);
   expect(plain.some((row) => /^❯ /.test(row))).toBe(true);
 }
 

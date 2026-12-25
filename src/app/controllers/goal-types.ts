@@ -1,6 +1,6 @@
 export type GoalStatus = "active" | "paused";
 
-export type GoalPhase = "evaluating" | "waiting" | "retrying";
+export type GoalPhase = "evaluating" | "waiting" | "retrying" | "idle";
 
 export interface GoalView {
   readonly id: string;
@@ -8,6 +8,7 @@ export interface GoalView {
   readonly status: GoalStatus;
   readonly phase?: GoalPhase | undefined;
   readonly startedAt: number;
+  readonly elapsedMs?: number | undefined;
   readonly turns: number;
   readonly lastReason?: string | undefined;
   readonly pauseReason?: string | undefined;

@@ -35,8 +35,9 @@ describe("composer pointer grapheme geometry", () => {
     const state = { text, cursor };
     const layout = layoutEditor(state, 60);
     const ink = createInkTheme({ themeHint: "dark", colorMode: "truecolor", unicode: true });
-    expect(renderCaretRow(ink, text, layout.caretColumn, true)).toContain(ink.inverse("Z"));
-    expect(renderEditor({ state, layout, ink, height: 1, scrollTop: 0, showCaret: true, placeholder: undefined }).rows[0]).toContain(ink.inverse("Z"));
+    const caret = ink.style("Z", { fg: "background", bg: "inputBorder" });
+    expect(renderCaretRow(ink, text, layout.caretColumn, true)).toContain(caret);
+    expect(renderEditor({ state, layout, ink, height: 1, scrollTop: 0, showCaret: true, placeholder: undefined }).rows[0]).toContain(caret);
   });
 
   it("respects soft wraps, hard breaks, empty rows and visible vertical offsets", () => {

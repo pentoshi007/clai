@@ -9,7 +9,7 @@ import {
   secretView,
 } from "../../../src/classic/panels/secret-panel.js";
 import { plainText } from "../../../src/classic/render/ansi-text.js";
-import { createHarness, ink, rowsOf } from "./harness.js";
+import { colorInk, createHarness, ink, rowsOf } from "./harness.js";
 
 const REQUEST = { title: "sudo password", prompt: "sudo password required for: nmap -sV 10.0.0.1" };
 
@@ -50,11 +50,16 @@ describe("secret rows", () => {
     await pending;
   });
 
-  it("uses the magenta border and the lock title", () => {
+  it("uses the secret accent border and the lock title", () => {
     const { frame } = render();
-    expect(frame.borderColor).toBe("magenta");
+    expect(frame.borderColor).toBe("secretAccent");
+    expect(frame.titlePlate).toBe("secretAccent");
+    expect(frame.hintColor).toBe("cyan");
     expect(frame.title).toBe("🔒 sudo password");
     expect(frame.hints).toEqual(["⏎ submit", "esc cancel"]);
+    const colored = panelFrameRows(secretView({ ink: colorInk, columns: 80, rows: 5, request: REQUEST, state: secretInitialState("pw") })).rows;
+    expect(colored[1]).toContain(colorInk.fg("foreground", "sudo password required for: nmap -sV 10.0.0.1"));
+    expect(colored[2]).toContain(colorInk.fg("foreground", "••"));
   });
 
   it("renders the prompt and a bullet mask", () => {

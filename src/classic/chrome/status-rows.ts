@@ -35,7 +35,8 @@ const HINT_LABELS: Readonly<Record<IdleHintId, KeyHint>> = {
 
 /** `ctrl+T:thinking` with the key in a stronger shade than its action. */
 function paintKeyHint(ink: InkTheme, hint: KeyHint, active: boolean): string {
-  return `${ink.fg(active ? "inputBorder" : "toolText", hint.key)}${ink.fg(active ? "inputBorder" : "hint", `:${hint.action}`)}`;
+  const key = active ? ink.style(hint.key, { fg: "cyan", bold: true }) : ink.fg("toolText", hint.key);
+  return `${key}${ink.fg(active ? "cyan" : "hint", `:${hint.action}`)}`;
 }
 
 
@@ -169,9 +170,13 @@ function tasksSegment(input: StatusViewInput): string {
   return paintKeyHint(input.ink, { key: "ctrl+H", action }, input.planVisible);
 }
 
+function paintAccentHint(ink: InkTheme, text: string): string {
+  return ink.style(text, { fg: "cyan", bg: "chip", bold: true });
+}
+
 function idleCancelHint(input: StatusViewInput): string {
-  if (input.cancelArmed) return input.ink.fg("activity", armedCancelHint());
-  return (input.runningSubagents ?? 0) > 0 ? input.ink.fg("muted", stopSubagentsHint()) : "";
+  if (input.cancelArmed) return paintAccentHint(input.ink, armedCancelHint());
+  return (input.runningSubagents ?? 0) > 0 ? paintAccentHint(input.ink, stopSubagentsHint()) : "";
 }
 
 function idleSegments(input: StatusViewInput, density: StatusDensity): Segment[] {
@@ -197,7 +202,7 @@ function busySegments(input: StatusViewInput, density: StatusDensity, leftBudget
   const cancel = input.cancelArmed ? armedCancelHint() : busyCancelHint(density).short;
   return [
     { text: label === "" ? spinner : `${spinner} ${ink.fg("activity", label)}`, rank: RANK.live },
-    { text: showCancel ? ink.fg(input.cancelArmed ? "activity" : "muted", cancel) : "", rank: RANK.cancel },
+    { text: showCancel ? paintAccentHint(ink, cancel) : "", rank: RANK.cancel },
     { text: tasksSegment(input), rank: RANK.tasks },
   ];
 }

@@ -6,6 +6,7 @@ import type { GoalUpdate } from "../../src/app/controllers/goal-types.js";
 import type { GoalTimers } from "../../src/app/controllers/session-goal.js";
 import { SessionController } from "../../src/app/controllers/session-controller.js";
 import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
+import { MAX_GOAL_OBJECTIVE_CHARS } from "../../src/agent/goal/goal-prompts.js";
 import { ProviderError } from "../../src/llm/http.js";
 import type { CompletionRequest } from "../../src/types.js";
 
@@ -331,7 +332,7 @@ describe("/goal session loop", () => {
     const { session, updates } = build(useTool);
     session.setMode("plan");
     expect(session.setGoal("  ")).toEqual({ ok: false, error: "Usage: /goal <condition>" });
-    expect(session.setGoal("x".repeat(4001))).toMatchObject({ ok: false });
+    expect(session.setGoal("x".repeat(MAX_GOAL_OBJECTIVE_CHARS + 1))).toMatchObject({ ok: false });
     session.setGoal("first");
     expect(session.setGoal("second")).toMatchObject({ ok: true, replaced: "first" });
     expect(updates()).toEqual([expect.objectContaining({ kind: "replaced", objective: "first" })]);
@@ -351,6 +352,32 @@ describe("/goal session loop", () => {
     await settle(session);
     expect(complete).toHaveBeenCalledTimes(1);
     expect(store.has("restored")).toBe(false);
+  });
+
+  it("accepts a condition at the limit and keeps every character in the kickoff", async () => {
+    const objective = "x".repeat(MAX_GOAL_OBJECTIVE_CHARS);
+    const { session, turns } = build(useTool);
+    verdicts(verdict("met", "done"));
+    expect(session.setGoal(objective)).toMatchObject({ ok: true });
+    await settle(session);
+    expect(turns[0]!.prompt).toContain(`<goal_condition>\n${objective}\n</goal_condition>`);
+    expect(turns[0]!.displayPrompt).toBe(`/goal ${objective}`);
+  });
+
+  it("holds a restored goal idle without counting time until work continues", async () => {
+    const store = new Map<string, PersistedGoal>([
+      ["restored", { id: "g1", objective: "restored goal", status: "active", createdAt: 1, elapsedMs: 5_000, tokens: 70, turns: 2 }],
+    ]);
+    const { session, timers } = build(useTool, { sessionId: "other", store });
+    session.loadHistory([{ role: "user", content: "earlier" }, { role: "assistant", content: "ok" }], { sessionId: "restored" });
+    timers.now += 3_600_000;
+    expect(session.getState().goal).toMatchObject({ status: "active", phase: "idle", elapsedMs: 5_000 });
+    expect(session.goalReport()).toMatchObject({ durationMs: 5_000, tokens: 70, turns: 2 });
+    verdicts(verdict("met", "done"));
+    session.resumeGoal();
+    expect(session.getState().goal?.phase).not.toBe("idle");
+    await settle(session);
+    expect(session.goalReport()).toMatchObject({ status: "achieved", durationMs: 5_000, turns: 3 });
   });
 
   it("removes the goal on reset", async () => {
