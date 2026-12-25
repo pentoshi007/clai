@@ -171,7 +171,7 @@ describe("/mcp shared command", () => {
         .toMatchObject({ active: true });
       const docs = overlay.request.options.find((option) => option.value === "docs");
       expect(docs?.description).toContain("stdio");
-      expect(docs?.description).toContain("clai-project");
+      expect(docs?.description).toContain(".clai/mcp.json (project)");
       expect(docs?.description).toContain("1 tool");
       app.overlay.selectPicker("docs");
     }
@@ -489,7 +489,7 @@ it("/mcp offers the four defaults and starts a named built-in without editing pr
     await app.commands.dispatch({ name: "mcp", args: "" });
     const overlay = app.overlay.getState();
     if (overlay.kind !== "picker") throw new Error("Expected picker");
-    const available = overlay.request.options.filter(({ label }) => label.startsWith("available · "));
+    const available = overlay.request.options.filter(({ group }) => group === "Built in · start when needed");
     expect(available.map(({ value }) => value)).toEqual(["chrome", "firefox", "caido", "zap"]);
     expect(available.at(-1)?.description).toContain("ZAP_MCP_KEY");
     app.overlay.close();

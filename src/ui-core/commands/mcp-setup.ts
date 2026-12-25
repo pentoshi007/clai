@@ -9,7 +9,7 @@ import type { AppServices } from "../bootstrap/composition-root.js";
 import { setupBurpDast } from "./burp-dast-setup.js";
 import { chooseMcpOption, configureMcpFields, publicMcpField } from "./mcp-inputs.js";
 
-type SetupServer = McpServerStatus | McpInvalidServer;
+export type SetupServer = McpServerStatus | McpInvalidServer;
 
 export function setupServers(services: AppServices): SetupServer[] {
   const { snapshot } = services.mcp.getState();

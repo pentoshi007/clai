@@ -76,6 +76,7 @@ function OverlayHostImpl(props: OverlayHostProps): ReactNode {
         ) : null}
         {state.kind === "secret" ? (
           <SecretModal
+            key={state.id}
             services={services}
             theme={theme}
             request={state.request}
@@ -130,7 +131,7 @@ function OverlayHostImpl(props: OverlayHostProps): ReactNode {
       }}
     >
       {state.kind === "picker" ? (
-        <Picker services={services} theme={theme} request={state.request} />
+        <Picker key={state.id} services={services} theme={theme} request={state.request} />
       ) : null}
       {state.kind === "pager" ? (
         <Pager

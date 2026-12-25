@@ -9,6 +9,7 @@ import {
 import { createPkcePair } from "./pkce.js";
 import { registerOAuthClient } from "./registration.js";
 import { runLoopbackAuthorization, type LoopbackAuthorizationParams } from "./loopback.js";
+import { McpSignInError } from "./sign-in-error.js";
 import { pollDeviceTokens, requestDeviceAuthorization } from "./device.js";
 import { canonicalResourceUri } from "./security.js";
 import {
@@ -39,6 +40,21 @@ import type {
 
 const REFRESH_SKEW_MS = 60_000;
 const DEFAULT_CLIENT_NAME = "clai";
+
+function rejectedRegistration(error: unknown): never {
+  if (error instanceof McpTransportError && error.kind === "protocol") throw new McpSignInError("client", error.message);
+  throw error;
+}
+
+function scopeList(scope: string | undefined): string[] {
+  return scope?.split(/\s+/).filter(Boolean) ?? [];
+}
+
+function withRequestedScope(tokens: OAuthTokenSet, requested: string | undefined): OAuthTokenSet {
+  const granted = new Set(scopeList(tokens.scope));
+  const partial = scopeList(requested).some((scope) => !granted.has(scope));
+  return partial && requested ? { ...tokens, requestedScope: requested } : tokens;
+}
 
 export interface OAuthConsentInfo {
   readonly serverUrl: string;
@@ -135,6 +151,7 @@ class OAuthProvider implements McpAuthProvider {
   private authSignal: AbortSignal | undefined;
   private redirectUri: string | undefined;
   private rejectedAccessToken: string | undefined;
+  private refreshFailed = false;
   private metadataPromise: Promise<AuthorizationServerMetadata> | undefined;
   private readonly store: OAuthTokenStore;
 
@@ -174,12 +191,38 @@ class OAuthProvider implements McpAuthProvider {
     return oauthTokenKey(this.resource, issuer, this.config.clientId);
   }
 
-  private matchesConfiguration(tokens: OAuthTokenSet): boolean {
+  private matchesConfiguration(tokens: OAuthTokenSet, requireGrant = false): boolean {
     if (this.config.clientId && tokens.clientId !== this.config.clientId) return false;
-    const granted = new Set(tokens.scope?.split(/\s+/));
-    const required =
-      this.challenge?.scope?.split(/\s+/).filter(Boolean) ?? this.config.scopes ?? [];
-    return required.every((scope) => granted.has(scope));
+    return this.coversScopes(tokens, requireGrant);
+  }
+
+  private coversScopes(tokens: OAuthTokenSet, requireGrant: boolean): boolean {
+    const challenged = this.challenge?.scope;
+    const acceptDeclined = challenged === undefined && !requireGrant;
+    const covered = new Set([
+      ...scopeList(tokens.scope),
+      ...(acceptDeclined ? scopeList(tokens.requestedScope) : []),
+    ]);
+    const required = challenged === undefined ? (this.config.scopes ?? []) : scopeList(challenged);
+    return required.every((scope) => covered.has(scope));
+  }
+
+  async signOut(): Promise<void> {
+    const issuer = this.cached?.issuer ?? this.issuer ?? this.config.authorizationServer;
+    if (issuer) await this.store.remove(this.tokenKey(issuer));
+    this.cached = undefined;
+    this.warmed = true;
+    this.clientId = this.config.clientId;
+    this.clientSecret = this.config.clientSecret;
+    this.scope = this.config.scopes?.join(" ");
+    this.redirectUri = undefined;
+  }
+
+  needsSignIn(): boolean {
+    const tokens = this.cached;
+    if (!tokens || !this.matchesConfiguration(tokens)) return true;
+    if (this.isValid(tokens) && tokens.accessToken !== this.rejectedAccessToken) return false;
+    return !tokens.refreshToken || this.refreshFailed;
   }
 
   async headers(): Promise<Record<string, string>> {
@@ -193,7 +236,7 @@ class OAuthProvider implements McpAuthProvider {
       await this.warmMetadata(issuer).catch(() => undefined);
     }
     if (tokens.refreshToken && this.metadata) {
-      const refreshed = await this.tryRefresh(tokens).catch(() => undefined);
+      const refreshed = await this.refreshOrUndefined(tokens);
       if (refreshed && refreshed.accessToken !== this.rejectedAccessToken)
         return bearerHeader(refreshed.tokenType, refreshed.accessToken);
     }
@@ -320,11 +363,14 @@ class OAuthProvider implements McpAuthProvider {
       );
       if (!prm) {
         const issuer = this.config.authorizationServer ?? new URL(this.resource).origin;
-        const metadata = await discoverAuthorizationServerMetadata(issuer, this.metadataDeps());
+        const metadata = await discoverAuthorizationServerMetadata(issuer, this.metadataDeps()).catch((error: unknown) => {
+          if (error instanceof McpTransportError && error.kind === "protocol") throw new McpSignInError("credentials", error.message);
+          throw error;
+        });
         return { issuer, metadata, scopes: [] };
       }
     }
-    if (prm.resource) this.resource = canonicalResourceUri(prm.resource);
+    if (prm.resource && !this.config.resource) this.resource = canonicalResourceUri(prm.resource);
     const issuer = this.config.authorizationServer ?? prm.authorizationServers[0]!;
     const metadata = await discoverAuthorizationServerMetadata(issuer, this.metadataDeps());
     return { issuer, metadata, scopes: prm.scopesSupported };
@@ -355,7 +401,7 @@ class OAuthProvider implements McpAuthProvider {
     if (
       this.isValid(stored) &&
       stored.accessToken !== (options.rejectedToken ?? this.rejectedAccessToken) &&
-      this.matchesConfiguration(stored)
+      this.matchesConfiguration(stored, options.interactive === true)
     ) {
       this.cached = stored;
       return true;
@@ -384,8 +430,19 @@ class OAuthProvider implements McpAuthProvider {
     const tokens = this.cached;
     if (!tokens?.refreshToken || !this.clientId) return false;
     this.scope = scope ?? this.scope;
-    const refreshed = await this.tryRefresh(tokens).catch(() => undefined);
+    const refreshed = await this.refreshOrUndefined(tokens);
     return refreshed !== undefined && refreshed.accessToken !== this.rejectedAccessToken;
+  }
+
+  private async refreshOrUndefined(tokens: OAuthTokenSet): Promise<OAuthTokenSet | undefined> {
+    try {
+      const refreshed = await this.tryRefresh(tokens);
+      this.refreshFailed = refreshed === undefined;
+      return refreshed;
+    } catch {
+      this.refreshFailed = true;
+      return undefined;
+    }
   }
 
   private async tryRefresh(tokens: OAuthTokenSet): Promise<OAuthTokenSet | undefined> {
@@ -422,6 +479,7 @@ class OAuthProvider implements McpAuthProvider {
 
   private async refreshTokens(tokens: OAuthTokenSet): Promise<OAuthTokenSet | undefined> {
     if (!tokens.refreshToken || !this.clientId || !this.metadata || !this.issuer) return undefined;
+    const scope = tokens.requestedScope ? tokens.scope : this.scope;
     const response = await refreshAccessToken(
       {
         tokenEndpoint: this.metadata.tokenEndpoint,
@@ -429,12 +487,15 @@ class OAuthProvider implements McpAuthProvider {
         clientId: this.clientId,
         ...(this.clientSecret ? { clientSecret: this.clientSecret } : {}),
         resource: this.resource,
-        ...(this.scope ? { scope: this.scope } : {}),
+        ...(scope ? { scope } : {}),
         authMethod: this.tokenAuthMethod(),
       },
       this.tokenDeps(),
     );
-    const next = this.toTokenSet(response, tokens.refreshToken);
+    const next = withRequestedScope(
+      this.toTokenSet({ ...response, scope: response.scope ?? scope }, tokens.refreshToken),
+      tokens.requestedScope,
+    );
     await this.persist(this.issuer, next);
     return next;
   }
@@ -461,7 +522,7 @@ class OAuthProvider implements McpAuthProvider {
       };
     }
     if (!metadata.registrationEndpoint) {
-      throw new McpTransportError("protocol", this.missingClientMessage());
+      throw new McpSignInError("client", this.missingClientMessage());
     }
     const registration = await registerOAuthClient(
       {
@@ -471,7 +532,7 @@ class OAuthProvider implements McpAuthProvider {
         ...(scope ? { scope } : {}),
       },
       this.metadataDeps(),
-    );
+    ).catch(rejectedRegistration);
     this.clientId = registration.clientId;
     this.clientSecret = registration.clientSecret;
     return registration;
@@ -485,6 +546,9 @@ class OAuthProvider implements McpAuthProvider {
   ): (redirectUri: string, state: string) => string {
     return (redirectUri, state) => {
       const url = new URL(metadata.authorizationEndpoint);
+      for (const [name, value] of Object.entries(this.config.authorizationParams ?? {})) {
+        url.searchParams.set(name, value);
+      }
       url.searchParams.set("response_type", "code");
       url.searchParams.set("client_id", clientId);
       url.searchParams.set("redirect_uri", redirectUri);
@@ -579,12 +643,13 @@ class OAuthProvider implements McpAuthProvider {
       },
       this.tokenDeps(),
     );
-    const next = this.toTokenSet(response, undefined);
+    const next = withRequestedScope(this.toTokenSet(response, undefined), scope);
     await this.persist(this.issuer, next);
   }
 
   private canDeviceFlow(metadata: AuthorizationServerMetadata): boolean {
     return (
+      this.config.deviceFlow !== false &&
       typeof metadata.deviceAuthorizationEndpoint === "string" &&
       this.deps.onDeviceAuthorization !== undefined
     );
@@ -613,7 +678,7 @@ class OAuthProvider implements McpAuthProvider {
       };
     }
     if (!metadata.registrationEndpoint) {
-      throw new McpTransportError("protocol", this.missingClientMessage());
+      throw new McpSignInError("client", this.missingClientMessage());
     }
     const registration = await registerOAuthClient(
       {
@@ -624,7 +689,7 @@ class OAuthProvider implements McpAuthProvider {
         deviceFlow: true,
       },
       this.metadataDeps(),
-    );
+    ).catch(rejectedRegistration);
     this.clientId = registration.clientId;
     this.clientSecret = registration.clientSecret;
     return registration;
@@ -677,7 +742,7 @@ class OAuthProvider implements McpAuthProvider {
       },
       this.tokenDeps(),
     );
-    const next = this.toTokenSet(response, undefined);
+    const next = withRequestedScope(this.toTokenSet(response, undefined), scope);
     await this.persist(this.issuer, next);
   }
 
@@ -698,6 +763,7 @@ class OAuthProvider implements McpAuthProvider {
   }
 
   private async persist(issuer: string | undefined, tokens: OAuthTokenSet): Promise<void> {
+    this.refreshFailed = false;
     this.cached = issuer ? { ...tokens, issuer } : tokens;
     if (!issuer) return;
     await this.store.save(this.tokenKey(issuer), this.cached);
@@ -739,12 +805,9 @@ class OAuthProvider implements McpAuthProvider {
     this.cacheMetadata(issuer, metadata);
     if (await this.reuseStored(issuer, options)) return true;
     const scope = this.resolveScope(scopes, metadata, challenge);
-    const previousScopes = new Set(this.cached?.scope?.split(/\s+/));
-    const requiredScopes =
-      challenge?.scope?.split(/\s+/).filter(Boolean) ?? this.config.scopes ?? [];
     const expandedScope =
       challenge?.error === "insufficient_scope" ||
-      requiredScopes.some((scope) => !previousScopes.has(scope));
+      (this.cached !== undefined && !this.coversScopes(this.cached, options.interactive === true));
     this.scope = scope ?? this.scope;
     if (!expandedScope && (await this.refreshStored(scope))) return true;
     if (!this.clientId && !metadata.registrationEndpoint) {

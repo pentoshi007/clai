@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { layoutPickerOptions, pickerItemAtRow, pickerScrollTop, pickerSelectionAfterScroll, pickerWindow } from "../../../src/ui-core/rendering/picker-layout.js";
+import { filterPickerOptions } from "../../../src/ui-core/rendering/picker-filter.js";
 import { overlaySize } from "../../../src/ui-core/layout/overlay-size.js";
 import { renderColumns } from "../../../src/ui-core/rendering/text-width.js";
 
@@ -12,6 +13,25 @@ describe("expanded overlay geometry", () => {
     expect(size.height).toBeGreaterThan(0);
     expect(size.marginX).toBeLessThanOrEqual(1);
     expect(size.marginTop).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("picker sections", () => {
+  const options = [
+    { value: "a", label: "A", group: "First" },
+    { value: "b", label: "B", group: "First" },
+    { value: "c", label: "C", group: "Second" },
+  ];
+
+  it("adds one heading per section without shifting plain pickers", () => {
+    const items = layoutPickerOptions(options, 40, false);
+    expect(items.map((item) => item.lines.filter((line) => line.heading).map((line) => line.text))).toEqual([["First"], [], ["Second"]]);
+    expect(items.map((item) => item.leading ?? 0)).toEqual([1, 0, 2]);
+    expect(items.map((item) => item.top)).toEqual([0, 2, 3]);
+  });
+
+  it("drops headings while filtering", () => {
+    expect(layoutPickerOptions(filterPickerOptions(options, "b"), 40, false)[0]!.lines).toHaveLength(1);
   });
 });
 

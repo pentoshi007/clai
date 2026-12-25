@@ -25,6 +25,7 @@ import { isClientOwnedToolName } from "../tools/registry.js";
 import { McpTransportError } from "./transport.js";
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
 import type { OAuthConsentInfo } from "./auth/provider.js";
+import type { McpSignInNeed } from "./auth/sign-in-error.js";
 import type { McpNormalizedResult, McpRequestOptions, McpServerDefinition, McpSnapshot, McpToolMetadata } from "./types.js";
 
 export type McpRuntimeSelection =
@@ -43,6 +44,8 @@ export interface McpRuntimeState {
   readonly error?: string | undefined;
 }
 
+export type McpLoginResult = ToolResult & { readonly signInNeed?: McpSignInNeed | undefined };
+
 export interface McpRuntimeOptions {
   readonly manager?: McpManager | undefined;
   readonly managerOptions?: McpManagerOptions | undefined;
@@ -52,6 +55,7 @@ export interface McpRuntimeOptions {
   readonly onDeviceAuthorization?: McpManagerOptions["onDeviceAuthorization"];
   readonly onAuthorizationUrl?: McpManagerOptions["onAuthorizationUrl"];
   readonly readCallbackUrl?: McpManagerOptions["readCallbackUrl"];
+  readonly requestElicitation?: McpManagerOptions["requestElicitation"];
 }
 
 function resolveManagerOptions(options: McpRuntimeOptions): McpManagerOptions | undefined {
@@ -67,6 +71,7 @@ function resolveManagerOptions(options: McpRuntimeOptions): McpManagerOptions | 
       : {}),
     ...(options.onAuthorizationUrl ? { onAuthorizationUrl: options.onAuthorizationUrl } : {}),
     ...(options.readCallbackUrl ? { readCallbackUrl: options.readCallbackUrl } : {}),
+    ...(options.requestElicitation ? { requestElicitation: options.requestElicitation } : {}),
   };
   if (Object.keys(extra).length === 0) return base;
   return { ...(base ?? {}), ...extra };
@@ -993,7 +998,7 @@ export class McpRuntime {
       (candidate) => candidate.name === written.serverName,
     );
     const base = `${written.replaced ? "Updated" : "Added"} MCP server ${written.serverName} in ${written.displayPath}`;
-    if (status?.status === "ready") {
+    if (status?.status === "ready" && !this.manager.needsSignIn(written.serverName)) {
       return {
         ok: true,
         output: `${base} · live with ${status.toolCount} tools. Enable with mcp.enable ${written.serverName} to call them.`,
@@ -1011,7 +1016,7 @@ export class McpRuntime {
     return { ok: false, output: `${base} · status: ${detail}.`, exitCode: 1 };
   }
 
-  async agentLogin(serverName: string): Promise<ToolResult> {
+  async agentLogin(serverName: string): Promise<McpLoginResult> {
     if (!serverName || serverName.trim().length === 0) {
       return {
         ok: false,
@@ -1028,11 +1033,25 @@ export class McpRuntime {
       ok: result.ok,
       output: result.detail,
       exitCode: result.ok ? 0 : 1,
+      ...(result.need ? { signInNeed: result.need } : {}),
     };
   }
 
   canLogin(serverName: string): boolean {
     return this.manager.canLogin(serverName);
+  }
+
+  needsSignIn(serverName: string): boolean {
+    return this.manager.needsSignIn(serverName);
+  }
+
+  signedIn(serverName: string): boolean {
+    return this.manager.signedIn(serverName);
+  }
+
+  async signOut(serverName: string, options: { readonly reconnect: boolean } = { reconnect: true }): Promise<McpRuntimeState> {
+    await this.manager.signOut(serverName);
+    return options.reconnect ? this.reconnect(serverName) : this.state;
   }
 
   promptCatalog(options: McpPromptOptions): McpPromptCatalog {

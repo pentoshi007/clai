@@ -99,6 +99,45 @@ const loopback = async (
 };
 
 describe("OAuth provider recovery of persisted tokens", () => {
+  it("keeps a partial grant usable and refreshes only what the user granted", async () => {
+    const store = memoryStore();
+    const capture: Capture = { registered: false, tokenBodies: [] };
+    const route = makeRouter(capture);
+    let clock = 1_000_000;
+    let authorizations = 0;
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await route(input, init);
+      if (String(input) !== `${ISSUER}/token`) return response;
+      return jsonResponse({ ...(await response.json() as object), scope: "read" });
+    }) as typeof fetch;
+    const provider = createAuthProvider(
+      { kind: "oauth", clientId: "client", scopes: ["read", "write"], authorizationServer: ISSUER },
+      {
+        serverUrl: SERVER_URL,
+        tokenStore: store,
+        fetchImpl,
+        now: () => clock,
+        openBrowser: async () => undefined,
+        runLoopback: (params) => {
+          authorizations += 1;
+          return loopback(params);
+        },
+      },
+    );
+    expect(provider.needsSignIn?.()).toBe(true);
+    expect(await provider.onUnauthorized(undefined, { interactive: true })).toBe(true);
+    expect(await provider.headers()).toEqual({ authorization: "Bearer AT1" });
+    expect(provider.needsSignIn?.()).toBe(false);
+
+    clock += 3_600_000;
+    expect(await provider.headers()).toEqual({ authorization: "Bearer AT-REFRESHED" });
+    expect(capture.tokenBodies.at(-1)!.get("scope")).toBe("read");
+    expect(await provider.headers()).toEqual({ authorization: "Bearer AT-REFRESHED" });
+
+    expect(await provider.onUnauthorized(undefined, { interactive: true })).toBe(true);
+    expect(authorizations).toBe(2);
+  });
+
   it("requires consent for newly configured scopes instead of refreshing a narrower grant", async () => {
     const store = memoryStore();
     store.map.set(oauthTokenKey(SERVER_URL, ISSUER), {

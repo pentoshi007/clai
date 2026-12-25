@@ -32,6 +32,8 @@ import { InterruptibleController } from "../controllers/interruptible-controller
 import { OverlayController } from "../controllers/overlay-controller.js";
 import { McpRuntime, type McpRuntimeOptions } from "../../mcp/runtime.js";
 import { openSystemBrowser, systemBrowserAvailable } from "../../mcp/auth/loopback.js";
+import { createElicitationPrompt } from "../mcp/elicitation-form.js";
+import { linkActions } from "../mcp/link-actions.js";
 import { getSkillIndex } from "../../skills/registry.js";
 import { safeCwd } from "../../os/cwd.js";
 import { TranscriptStore } from "../state/transcript-store.js";
@@ -176,6 +178,10 @@ export function createCompositionRoot(
             "Over SSH, the final localhost page may fail to load. Copy its complete URL from the browser address bar and paste it here, including code and state. Esc cancels.",
           ].join("\n"),
           reveal: true,
+          actions: linkActions(info.url, {
+            clipboard: ports.clipboard,
+            notify: (message) => toast.show(message, { level: "info" }),
+          }),
         });
         const owner = target.getState();
         const onAbort = (): void => {
@@ -188,6 +194,7 @@ export function createCompositionRoot(
           info.signal.removeEventListener("abort", onAbort);
         }
       },
+      requestElicitation: createElicitationPrompt(interactiveOverlay),
       requestOAuthConsent: options.requestOAuthConsent ?? ((info) =>
         interactiveOverlay()?.openConfirm({
           kind: "mcp-oauth",

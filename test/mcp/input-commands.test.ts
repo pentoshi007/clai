@@ -246,9 +246,11 @@ it("accepts a private auth override without rewriting existing URL-only definiti
 }, 10_000);
 
 it("separates literal credentials from imported JSON and accepts OAuth inputs", async () => {
+  const login = vi.spyOn(app.mcp, "agentLogin").mockResolvedValue({ ok: false, output: "sign-in cancelled", exitCode: 1 });
   const pending = command(`add {"name":"workspace","url":"https://workspace.test/mcp","headers":{"X-Api-Key":"${key}"},"auth":{"kind":"oauth","clientId":"id","clientSecret":"\${input:secret}"}}`);
   await field("secret", "client-secret");
   await pending;
+  expect(login).toHaveBeenCalledExactlyOnceWith("workspace");
   expect(opened.get("workspace")).toMatchObject({ auth: { clientSecret: "client-secret" }, headers: { "X-Api-Key": key } });
   const text = readFileSync(config, "utf8");
   expect(text).not.toContain(key);

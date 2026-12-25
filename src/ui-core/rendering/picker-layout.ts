@@ -7,12 +7,22 @@ export interface PickerLine {
   readonly text: string;
   readonly description: boolean;
   readonly padding?: boolean;
+  readonly heading?: boolean;
 }
 
 export interface PickerItemLayout {
   readonly lines: readonly PickerLine[];
   readonly top: number;
   readonly height: number;
+  readonly leading?: number;
+}
+
+const BLANK_LINE: PickerLine = { text: "", description: false, padding: true };
+
+function groupHeading(option: PickerOption, previous: PickerOption | undefined): readonly PickerLine[] {
+  if (!option.group || option.group === previous?.group) return [];
+  const heading: PickerLine = { text: option.group, description: false, heading: true };
+  return previous ? [BLANK_LINE, heading] : [heading];
 }
 
 const lineCache = new WeakMap<PickerOption, {
@@ -50,11 +60,12 @@ export function layoutPickerOptions(
         : wrap(`${label}${option.description ? `  ${option.description}` : ""}`, false);
       lineCache.set(option, { width, twoLine, rowPadding, contentLines });
     }
-    const paddingLine = (): PickerLine => ({ text: "", description: false, padding: true });
-    const lines = index > 0 && rowPadding > 0
-      ? [...Array.from({ length: rowPadding }, paddingLine), ...contentLines]
+    const padded = index > 0 && rowPadding > 0
+      ? [...Array.from({ length: rowPadding }, () => BLANK_LINE), ...contentLines]
       : contentLines;
-    const item = { lines, top, height: lines.length };
+    const heading = groupHeading(option, options[index - 1]);
+    const lines = heading.length ? [...heading, ...contentLines] : padded;
+    const item = { lines, top, height: lines.length, ...(heading.length ? { leading: heading.length } : {}) };
     top += item.height;
     return item;
   });

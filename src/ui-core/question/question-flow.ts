@@ -36,6 +36,14 @@ export function customRowIndex(question: UserQuestion): number {
   return question.options.length;
 }
 
+export function questionRowCount(question: UserQuestion): number {
+  return question.options.length + (question.choicesOnly ? 0 : 1);
+}
+
+export function questionCancelHint(question: UserQuestion): string {
+  return question.choicesOnly ? "esc cancel" : "esc skip";
+}
+
 export function isQuestionAnswered(state: QuestionFlowState, index: number): boolean {
   return state.selected[index]!.length > 0 || state.custom[index] !== "";
 }
@@ -125,6 +133,7 @@ function editKey(request: QuestionRequest, state: QuestionFlowState, chord: stri
 
 export function questionFlowPaste(request: QuestionRequest, state: QuestionFlowState, text: string): QuestionFlowState {
   const question = currentQuestion(request, state);
+  if (question.choicesOnly && !state.editing && !question.options[state.cursor]?.requiresInput) return state;
   const clean = sanitizeDisplayText(text.replace(/\r\n?/g, "\n"));
   if (!clean) return state;
   const cursor = question.options[state.cursor]?.requiresInput ? state.cursor : customRowIndex(question);
@@ -138,7 +147,7 @@ function listAction(request: QuestionRequest, state: QuestionFlowState, chord: s
   const custom = customRowIndex(question);
   if (/^[1-9]$/.test(chord)) {
     const option = Number(chord) - 1;
-    return option <= custom ? questionFlowPick(request, state, option) : stay(state);
+    return option < questionRowCount(question) ? questionFlowPick(request, state, option) : stay(state);
   }
   if (chord === "space") return questionFlowPick(request, state, state.cursor);
   if (chord !== "enter") return undefined;
@@ -152,7 +161,7 @@ export function questionFlowKey(request: QuestionRequest, state: QuestionFlowSta
   if (state.editing) return editKey(request, state, chord, text);
   if (chord === "escape") return { kind: "cancel" };
   if (chord === "up" || chord === "down") {
-    const rows = currentQuestion(request, state).options.length + 1;
+    const rows = questionRowCount(currentQuestion(request, state));
     const cursor = (state.cursor + (chord === "up" ? -1 : 1) + rows) % rows;
     return stay({ ...state, cursor });
   }

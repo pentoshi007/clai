@@ -13,6 +13,7 @@ export type McpInputTarget = {
   name: string;
   path: string;
   id: string;
+  entry: unknown;
   destination: string;
   fields: readonly McpInputField[];
   validation: ServerValidation;
@@ -139,6 +140,6 @@ export class McpServerInputs {
     const saved = this.vault.get(id);
     const validate = (values: McpInputValues) => applyValues(validateServerEntry(name, entry, { ...base, values }), values);
     const validation = Object.keys(saved).length ? validate(saved) : initial;
-    return { name, path, id, destination: destination(entry, path), fields: [...fields.values()], validation, validate };
+    return { name, path, id, entry, destination: destination(entry, path), fields: [...fields.values()], validation, validate };
   }
 }

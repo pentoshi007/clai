@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Gmail
+
+- Add Gmail with `/mcp add gmail`. It uses Google's hosted MCP server and your own Google OAuth client, and works on desktops and over SSH. See [Gmail in MCP.md](MCP.md#gmail).
+- Show Google's approval forms for sensitive actions, such as sending mail, directly in Classic and OpenTUI. The model cannot answer them.
+- Offer sign-in for OAuth servers that list tools before you authenticate, and keep a sign-in usable when you grant only some of the requested permissions.
+
 ## v5.19.1 — 2026-12-24
 
 ### MCP tool discovery

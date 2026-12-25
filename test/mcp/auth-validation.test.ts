@@ -14,6 +14,20 @@ function httpConfig(server: unknown): McpHttpConfig {
 }
 
 describe("auth block validation", () => {
+  it("accepts extra authorization parameters but never the protocol's own", () => {
+    const auth = { kind: "oauth", authorizationParams: { access_type: "offline" }, deviceFlow: false };
+    expect(httpConfig({ url: "https://h/mcp", auth }).auth).toEqual(auth);
+    const reserved = { kind: "oauth", authorizationParams: { redirect_uri: "https://evil.example" } };
+    expect(() => httpConfig({ url: "https://h/mcp", auth: reserved })).toThrow("redirect_uri");
+    expect(() => httpConfig({ url: "https://h/mcp", auth: { kind: "oauth", deviceFlow: "no" } })).toThrow("deviceFlow");
+  });
+
+  it("pins supported protocol versions per transport", () => {
+    expect(httpConfig({ url: "https://h/mcp", protocolVersion: "2026-07-28" }).protocolVersion).toBe("2026-07-28");
+    expect(() => httpConfig({ url: "https://h/mcp", protocolVersion: "1999-01-01" })).toThrow("protocolVersion must be one of");
+    expect(() => httpConfig({ type: "sse", url: "https://h/sse", protocolVersion: "2026-07-28" })).toThrow("Streamable HTTP");
+  });
+
   it("keeps behavior identical when no auth block is present", () => {
     const validation = validateServerEntry("s", { url: "https://h/mcp" }, context());
     expect(validation.ok).toBe(true);

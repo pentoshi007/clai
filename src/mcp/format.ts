@@ -1,3 +1,4 @@
+import { MCP_SOURCE_LABELS } from "./types.js";
 import type {
   McpDiscoveryResult,
   McpServerConfig,
@@ -93,25 +94,29 @@ function riskLabel(tool: McpToolMetadata): string {
 }
 
 export function formatToolLine(tool: McpToolMetadata): string {
-  const summary = tool.description.split("\n")[0]?.trim() ?? "";
-  const trimmed = summary.length > 80 ? `${summary.slice(0, 77)}...` : summary;
-  return `  ${tool.canonicalName} [${riskLabel(tool)}]${trimmed ? ` - ${trimmed}` : ""}`;
+  const summary = tool.description.trim().split("\n")[0]?.trim() ?? "";
+  return `  ${tool.canonicalName} [${riskLabel(tool)}]${summary ? `\n      ${summary}` : ""}`;
 }
 
 export function formatStatusLine(status: McpServerStatus): string {
   const info = status.serverInfo ? ` (${status.serverInfo.name} ${status.serverInfo.version})` : "";
-  const detail = status.detail ? ` - ${status.detail}` : "";
-  return `${status.status}  ${status.name}${info} [${status.transport} · ${status.source.kind}] tools=${status.toolCount} · ${status.source.path}${detail}`;
+  return [
+    `${status.name} · ${status.status} · ${status.toolCount} tool${status.toolCount === 1 ? "" : "s"}${info}`,
+    `  ${status.transport} · ${MCP_SOURCE_LABELS[status.source.kind]}`,
+    `  ${status.source.path}`,
+    ...(status.detail ? status.detail.split("\n").map((line) => `  ${line}`) : []),
+  ].join("\n");
 }
 
 export function formatStatuses(statuses: readonly McpServerStatus[]): string {
   if (statuses.length === 0) return "No MCP servers configured.";
-  return statuses.map(formatStatusLine).join("\n");
+  return statuses.map(formatStatusLine).join("\n\n");
 }
 
 export function formatCatalog(snapshot: McpSnapshot): string {
   const lines: string[] = [];
   for (const status of serverChoices(snapshot)) {
+    if (lines.length) lines.push("");
     lines.push(formatStatusLine(status));
     const tools = snapshot.tools.filter((tool) => tool.serverName === status.name);
     for (const tool of tools) lines.push(formatToolLine(tool));

@@ -36,9 +36,16 @@ export interface PickerRequest {
   readonly adjustment?: { readonly hint: string } | undefined;
 }
 
+export interface SecretAction {
+  readonly chord: string;
+  readonly hint: string;
+  readonly run: () => void;
+}
+
 export interface SecretRequestView {
   readonly title: string;
   readonly prompt: string;
+  readonly actions?: readonly SecretAction[] | undefined;
   readonly review?: OperationReview | undefined;
   readonly reveal?: boolean | undefined;
   readonly initialValue?: string | undefined;
@@ -94,6 +101,7 @@ export type OverlayState =
   | { readonly kind: "none" }
   | {
       readonly kind: "picker";
+      readonly id: number;
       readonly request: PickerRequest;
       readonly onSelect: (value: string) => void;
       readonly onRowAction?: ((value: string) => void) | undefined;
@@ -107,7 +115,7 @@ export type OverlayState =
       readonly onViewFile?: (() => void) | undefined;
       readonly planResolve?: ((result: PlanConfirmResult) => void) | undefined;
     }
-  | { readonly kind: "secret"; readonly request: SecretRequestView; readonly resolve: (value: string | undefined) => void }
+  | { readonly kind: "secret"; readonly id: number; readonly request: SecretRequestView; readonly resolve: (value: string | undefined) => void }
   | {
       readonly kind: "question";
       readonly id: number;
@@ -147,7 +155,7 @@ const NONE: OverlayState = { kind: "none" };
 
 export class OverlayController {
   private state: OverlayState = NONE;
-  private questionId = 0;
+  private dialogId = 0;
   private suspended: OverlayState | undefined;
   private readonly listeners = new Set<OverlayListener>();
   private closeFocus: (() => void) | undefined;
@@ -176,6 +184,7 @@ export class OverlayController {
     return this.open(
       {
         kind: "picker",
+        id: ++this.dialogId,
         request,
         onSelect,
         ...(onRowAction ? { onRowAction } : {}),
@@ -293,14 +302,14 @@ export class OverlayController {
 
   openSecret(request: SecretRequestView): Promise<string | undefined> {
     return new Promise((resolve) => {
-      const opened = this.open({ kind: "secret", request, resolve }, "secret");
+      const opened = this.open({ kind: "secret", id: ++this.dialogId, request, resolve }, "secret");
       if (!opened) resolve(undefined);
     });
   }
 
   openQuestions(request: QuestionRequest): Promise<readonly QuestionAnswer[] | undefined> {
     return new Promise((resolve) => {
-      const opened = this.open({ kind: "question", id: ++this.questionId, request, resolve }, "modal");
+      const opened = this.open({ kind: "question", id: ++this.dialogId, request, resolve }, "modal");
       if (!opened) resolve(undefined);
     });
   }

@@ -1,5 +1,6 @@
 import { substituteVariables, type McpSubstitutionContext } from "./substitution.js";
 import { discoveryPolicy } from "./discovery-policy.js";
+import { MCP_CONFIGURABLE_PROTOCOL_VERSIONS, MCP_STATELESS_PROTOCOL_VERSION } from "./types.js";
 import type {
   McpAuthConfig,
   McpServerConfig,
@@ -24,6 +25,7 @@ const KNOWN_TYPES: Readonly<Record<string, McpTransportKind>> = {
   remote: "http",
   http: "http",
   "streamable-http": "http",
+  streamablehttp: "http",
   "http-stream": "http",
   sse: "sse",
 };
@@ -246,6 +248,19 @@ function connectionTimeouts(entry: Record<string, unknown>, errors: string[]) {
   return { ...(timeoutMs ? { timeoutMs } : {}), ...(connectTimeoutMs ? { connectTimeoutMs } : {}) };
 }
 
+function pinnedProtocol(value: unknown, transport: McpTransportKind, errors: string[]): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !MCP_CONFIGURABLE_PROTOCOL_VERSIONS.includes(value)) {
+    errors.push(`protocolVersion must be one of ${MCP_CONFIGURABLE_PROTOCOL_VERSIONS.join(", ")}`);
+    return undefined;
+  }
+  if (value === MCP_STATELESS_PROTOCOL_VERSION && transport !== "http") {
+    errors.push(`protocolVersion ${value} requires the Streamable HTTP transport`);
+    return undefined;
+  }
+  return value;
+}
+
 function missingInputs(name: string, missing: Set<string>): string {
   const shown = [...missing].sort().slice(0, 3);
   const rest = missing.size - shown.length;
@@ -270,6 +285,7 @@ export function validateServerEntry(
   const timeouts = connectionTimeouts(entry, errors);
   const policy = discoveryPolicy(entry, errors);
   if (!transport) return { ok: false, errors };
+  const protocolVersion = pinnedProtocol(entry.protocolVersion, transport, errors);
   const config = transport === "stdio"
     ? stdioConfig(entry, substitutor, errors)
     : httpConfig(transport, entry, substitutor, errors);
@@ -278,7 +294,12 @@ export function validateServerEntry(
   return {
     ok: true,
     server: {
-      config: { ...config, ...timeouts, ...(policy ? { discoveryPolicy: policy } : {}) },
+      config: {
+        ...config,
+        ...timeouts,
+        ...(policy ? { discoveryPolicy: policy } : {}),
+        ...(protocolVersion ? { protocolVersion } : {}),
+      },
       disabled,
       toolSelection,
       secretValues: [...substitutor.secretValues],
@@ -320,8 +341,34 @@ const AUTH_ALLOWED_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
     "authorizationServer",
     "callbackPort",
     "tokenEndpointAuthMethod",
+    "authorizationParams",
+    "deviceFlow",
   ]),
 };
+
+const RESERVED_AUTHORIZATION_PARAMS = new Set([
+  "response_type",
+  "client_id",
+  "redirect_uri",
+  "state",
+  "code_challenge",
+  "code_challenge_method",
+  "resource",
+  "scope",
+]);
+
+function parseAuthorizationParams(
+  value: unknown,
+  substitutor: Substitutor,
+  errors: string[],
+): Record<string, string> | undefined {
+  if (value === undefined) return undefined;
+  const params = validateStringMap(value, "auth.authorizationParams", substitutor, errors, false);
+  for (const name of Object.keys(params)) {
+    if (RESERVED_AUTHORIZATION_PARAMS.has(name)) errors.push(`auth.authorizationParams must not set "${name}"`);
+  }
+  return params;
+}
 
 function markedString(
   value: unknown,
@@ -403,6 +450,9 @@ function buildOauthAuth(
     errors.push(
       "auth.tokenEndpointAuthMethod must be none, client_secret_basic, or client_secret_post",
     );
+  const deviceFlow = entry.deviceFlow;
+  if (deviceFlow !== undefined && typeof deviceFlow !== "boolean") errors.push("auth.deviceFlow must be true or false");
+  const authorizationParams = parseAuthorizationParams(entry.authorizationParams, substitutor, errors);
   const scopes = parseScopes(entry.scopes, substitutor, errors);
   const clientId =
     entry.clientId !== undefined
@@ -428,6 +478,8 @@ function buildOauthAuth(
     ...(resource !== undefined ? { resource } : {}),
     ...(authorizationServer !== undefined ? { authorizationServer } : {}),
     ...(typeof callbackPort === "number" ? { callbackPort } : {}),
+    ...(authorizationParams !== undefined ? { authorizationParams } : {}),
+    ...(typeof deviceFlow === "boolean" ? { deviceFlow } : {}),
     ...(typeof authMethod === "string"
       ? {
           tokenEndpointAuthMethod: authMethod as

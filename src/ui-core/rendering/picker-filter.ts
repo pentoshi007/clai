@@ -9,6 +9,7 @@ export interface PickerOption {
   readonly icon?: string | undefined;
   readonly tone?: PickerOptionTone | undefined;
   readonly effect?: "ultra" | undefined;
+  readonly group?: string | undefined;
 }
 
 export interface PickerFilterOptions {
@@ -35,7 +36,8 @@ function bestFieldScore(
   searchDescription: boolean,
 ): number | undefined {
   const fields = [option.label, option.value];
-  if (searchDescription && option.description) fields.push(option.description);
+  const description = searchDescription ? option.description?.replace(/\s+/g, "") : undefined;
+  if (description?.toLowerCase().includes(needle)) fields.push(description);
 
   let best: number | undefined;
   const seen = new Set<string>();
@@ -68,7 +70,7 @@ export function filterPickerOptions(
     if (score !== undefined) scored.push({ option, score });
   }
   scored.sort((a, b) => a.score - b.score);
-  return scored.map((entry) => entry.option);
+  return scored.map(({ option }) => option.group ? { ...option, group: undefined } : option);
 }
 
 export function activeIndex(options: readonly PickerOption[]): number {
