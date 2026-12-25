@@ -227,6 +227,8 @@ export function formatShortcutsReference(
     "",
     "Chords are **terminal-dependent**. On macOS, **Cmd+Backspace** often arrives as **ctrl+U** (line delete in the composer — not chat scroll while typing).",
     "",
+    "In macOS Terminal.app, **Option+Backspace** deletes words only when **Use Option as Meta key** is on (Settings → Profiles → Keyboard); **ctrl+W** always works.",
+    "",
     "If a terminal clears or scrambles the screen behind the app (for example Cmd+K or Cmd+R in some macOS terminals, which the app cannot see), press **F5** or run `/redraw` to repaint it.",
     "",
     "Status chips under the input are clickable: `ctrl+T` · `ctrl+O` · `ctrl+U` · `ctrl+D` · `ctrl+X` · `ctrl+Q`.",

@@ -85,6 +85,7 @@ export function ComposerInputBox(props: {
 
   return (
     <box
+      id="composer-box"
       ref={boxRef}
       style={{
         height: boxHeight,

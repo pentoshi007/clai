@@ -23,7 +23,6 @@ import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-r
 import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
 import { App } from "../../src/tui-v2/app/App.js";
 import { ServicesProvider } from "../../src/ui-core/react/providers.js";
-import { MODE_BADGE_CAP } from "../../src/ui-core/composer/composer-gutter.js";
 import { check, makeResult, measure, type SpikeResult } from "./harness.js";
 
 const idleAgent: AgentPort = {
@@ -79,7 +78,7 @@ export async function runShellRenderSpike(): Promise<SpikeResult> {
     check(result, "wide frame has no Composer chrome title", !wide.includes("Composer"));
     check(result, "wide frame shows intro model card", wide.includes("model"));
     check(result, "wide frame shows intro welcome", wide.includes("Welcome to clai"));
-    check(result, "composer shows the mode badge", wide.includes(`${MODE_BADGE_CAP}AGENT`));
+    check(result, "wide frame shows the active mode", wide.includes("AGENT MODE"));
     const removedGuidance = ["build", "run", "verify"].join(" · ");
     check(result, "wide frame omits verbose agent guidance", !wide.includes(removedGuidance));
     await act(async () => {
@@ -90,8 +89,8 @@ export async function runShellRenderSpike(): Promise<SpikeResult> {
     const planMode = setup.captureCharFrame();
     check(
       result,
-      "composer mode updates live without a second guidance row",
-      planMode.includes(`${MODE_BADGE_CAP}PLAN`) && !planMode.includes(`${MODE_BADGE_CAP}AGENT`) && !planMode.includes("research · design · review"),
+      "mode updates live without a second guidance row",
+      planMode.includes("PLAN MODE") && !planMode.includes("AGENT MODE") && !planMode.includes("research · design · review"),
     );
     check(result, "wide frame shows provider on intro card", wide.includes("groq"));
     check(result, "wide frame no longer shows empty placeholder", !wide.includes("No messages yet"));
