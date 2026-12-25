@@ -1,3 +1,4 @@
+import { draftAfterDeletion } from "../../ui-core/input/draft-deletion.js";
 import { assertDistinctScopeRules, normalizeScopeRules } from "../../store/scope-targets.js";
 import type { ScopeEditorRequest } from "../../ui-core/controllers/overlay-controller.js";
 import type { InkTheme } from "../render/ink-theme.js";
@@ -79,8 +80,8 @@ function editKey({ state, chord, text }: ScopeKeyInput): PanelKeyResult<ScopePan
   }
   if (chord === "ctrl+s") return saveScope(finishDraft(state));
   if (chord === "escape") return handled({ ...state, editing: false, draft: "", error: undefined });
-  if (chord === "backspace") return handled({ ...state, draft: state.draft.slice(0, -1), error: undefined });
-  if (chord === "ctrl+u") return handled({ ...state, draft: "", error: undefined });
+  const shortened = draftAfterDeletion(state.draft, chord);
+  if (shortened !== undefined) return handled({ ...state, draft: shortened, error: undefined });
   if (isPrintable(chord, text)) return handled({ ...state, draft: state.draft + (text ?? ""), error: undefined });
   return handled(state);
 }

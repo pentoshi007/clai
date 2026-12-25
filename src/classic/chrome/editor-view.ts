@@ -1,6 +1,8 @@
 import { padToWidth, sealStyle } from "../render/ansi-text.js";
+import { paintStyledRanges, sampleMarks } from "../render/ansi-ranges.js";
 import type { InkTheme, ThemeToken } from "../render/ink-theme.js";
 import { layoutWidth } from "../render/measure.js";
+import type { TextRange } from "./composer-selection.js";
 import { boundaries, type EditorState } from "./editor-model.js";
 
 export interface VisualRow {
@@ -102,6 +104,7 @@ export interface RenderEditorInput {
   readonly showCaret: boolean;
   readonly placeholder: string | undefined;
   readonly accentSpans?: readonly EditorSpan[] | undefined;
+  readonly selection?: TextRange | undefined;
 }
 
 export interface RenderedEditor {
@@ -206,6 +209,15 @@ function paintCaretRow(
   );
 }
 
+function paintSelectedRow(ink: InkTheme, row: VisualRow, painted: string, selection: TextRange | undefined): string {
+  if (!selection || selection.end <= row.start || selection.start >= row.end) return painted;
+  const marks = sampleMarks(ink.inverse);
+  if (!marks) return painted;
+  const start = Math.max(selection.start, row.start) - row.start;
+  const end = Math.min(selection.end, row.end) - row.start;
+  return paintStyledRanges(painted, [{ start, end, marks }]);
+}
+
 export function renderEditor(input: RenderEditorInput): RenderedEditor {
   const { layout, ink } = input;
   const height = Math.max(1, input.height);
@@ -234,9 +246,10 @@ export function renderEditor(input: RenderEditorInput): RenderedEditor {
   const accentSpans = input.accentSpans ?? [];
   const rows = visible.map((row, index) => {
     const absolute = top + index;
-    return absolute === layout.caretRow
+    const painted = absolute === layout.caretRow && !input.selection
       ? paintCaretRow(ink, row, layout.caretColumn, input.showCaret, accentSpans)
       : paintAccentRow(ink, row, accentSpans);
+    return paintSelectedRow(ink, row, painted, input.selection);
   });
   while (rows.length < height) rows.push("");
 

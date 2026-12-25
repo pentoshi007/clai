@@ -1,6 +1,7 @@
 import { clipToWidth, padToWidth, sealStyle } from "../render/ansi-text.js";
 import type { InkTheme, ThemeToken } from "../render/ink-theme.js";
 import { layoutWidth } from "../render/measure.js";
+import type { LineRange } from "./panel-selection.js";
 
 export interface PanelFrameInput {
   readonly ink: InkTheme;
@@ -13,6 +14,9 @@ export interface PanelFrameInput {
   readonly status?: string | undefined;
   readonly borderColor?: ThemeToken | undefined;
   readonly body: readonly string[];
+  readonly scroll?: { readonly lines: readonly string[]; readonly offset: number } | undefined;
+  readonly source?: string | undefined;
+  readonly decorations?: readonly LineRange[] | undefined;
 }
 
 export interface PanelFrameRows {

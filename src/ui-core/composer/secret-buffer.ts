@@ -1,3 +1,4 @@
+import { deletionStart, type DeletionUnit } from "../input/draft-deletion.js";
 
 const MASK_CHAR = "•";
 
@@ -13,6 +14,16 @@ export class SecretBuffer {
     if (cursorOffset <= 0) return cursorOffset;
     this.value = this.value.slice(0, cursorOffset - 1) + this.value.slice(cursorOffset);
     return cursorOffset - 1;
+  }
+
+  deleteBefore(cursorOffset: number, unit: DeletionUnit): number {
+    if (unit === "line") {
+      this.clear();
+      return 0;
+    }
+    const start = deletionStart(this.value.slice(0, cursorOffset), unit);
+    this.value = this.value.slice(0, start) + this.value.slice(cursorOffset);
+    return start;
   }
 
   deleteForward(cursorOffset: number): number {

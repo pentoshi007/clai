@@ -64,6 +64,7 @@ export function disposeWiring(host: WiringHost): void {
   host.branchRefreshRequest += 1;
   host.find.dispose();
   for (const dispose of host.disposers.splice(0)) dispose();
+  host.panelSelection.dispose();
   host.panels.dispose();
   host.listeners.clear();
 }

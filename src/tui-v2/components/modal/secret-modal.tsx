@@ -16,6 +16,7 @@ import {
 } from "../../input/chord-from-opentui-key.js";
 import type { SecretRequestView } from "../../../ui-core/controllers/overlay-controller.js";
 import { SecretBuffer } from "../../../ui-core/composer/secret-buffer.js";
+import { deletionUnit } from "../../../ui-core/input/draft-deletion.js";
 
 export interface SecretDraft {
   readonly request: SecretRequestView;
@@ -113,9 +114,10 @@ export function SecretModal(props: SecretModalProps): ReactNode {
       submit();
       return;
     }
-    if (chord === "backspace") {
+    const unit = deletionUnit(chord);
+    if (unit) {
       key.preventDefault();
-      moveCursor(buffer.deleteBackward(cursorRef.current));
+      moveCursor(buffer.deleteBefore(cursorRef.current, unit));
       refreshMask();
       return;
     }

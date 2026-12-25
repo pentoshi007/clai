@@ -153,5 +153,6 @@ export function confirmView(input: ConfirmViewInput): PanelFrameInput {
     borderColor: "activity",
     hints: confirmHints(request),
     body: visible,
+    source: request.prompt,
   };
 }

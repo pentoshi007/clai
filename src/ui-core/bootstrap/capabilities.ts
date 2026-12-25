@@ -1,4 +1,5 @@
 import type { ColorMode } from "../../app/ports/terminal-port.js";
+import { shouldRequestKittyKeyboard, speaksKittyKeyboard } from "./kitty-keyboard.js";
 
 export type ThemeHint = "dark" | "light" | "unknown";
 
@@ -50,7 +51,6 @@ export const TERMINAL_IDENTITY_ENV_KEYS = [
   "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION",
   ...TRUECOLOR_ENV_MARKERS, "ConEmuANSI", "TERMINAL_EMULATOR", "VTE_VERSION",
 ];
-const KITTY_KEYBOARD_TERMS = ["kitty", "ghostty", "wezterm", "foot"];
 
 function truthy(value: string | undefined): boolean {
   if (value === undefined) return false;
@@ -148,13 +148,6 @@ function detectColorMode(
   return { colorMode: "16", noColor: false };
 }
 
-function detectKittyKeyboard(env: CapabilityEnv["env"]): boolean {
-  const term = (env.TERM ?? "").toLowerCase();
-  const termProgram = (env.TERM_PROGRAM ?? "").toLowerCase();
-  return KITTY_KEYBOARD_TERMS.some(
-    (t) => term.includes(t) || termProgram.includes(t),
-  );
-}
 
 function detectUnicode(env: CapabilityEnv["env"]): boolean {
   const locale = `${env.LC_ALL ?? ""}${env.LC_CTYPE ?? ""}${env.LANG ?? ""}`;
@@ -191,7 +184,7 @@ export function detectCapabilities(
   const { env } = input;
   const isTTY = input.stdoutIsTTY && input.stdinIsTTY;
   const { colorMode, noColor } = detectColorMode(env, isTTY, input.platform);
-  const kittyKeyboard = isTTY && detectKittyKeyboard(env);
+  const kittyKeyboard = isTTY && shouldRequestKittyKeyboard(env, input.platform);
 
   return {
     isTTY,
@@ -200,7 +193,7 @@ export function detectCapabilities(
     colorMode,
     noColor,
     kittyKeyboard,
-    canDistinguishShiftEnter: kittyKeyboard,
+    canDistinguishShiftEnter: kittyKeyboard || (isTTY && speaksKittyKeyboard(env)),
     mouse: isTTY,
     unicode: detectUnicode(env),
     osc52: isTTY,

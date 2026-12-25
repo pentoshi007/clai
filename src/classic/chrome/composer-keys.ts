@@ -40,6 +40,8 @@ const EDITS: Readonly<Record<string, EditorEdit>> = {
   backspace: (state) => deleteBackward(state),
   delete: (state) => deleteForward(state),
   "alt+backspace": (state) => deleteWordBackward(state),
+  "alt+shift+backspace": (state) => deleteWordBackward(state),
+  "ctrl+alt+backspace": (state) => deleteWordBackward(state),
   "meta+backspace": (state) => deleteWordBackward(state),
   "ctrl+w": (state) => deleteWordBackward(state),
   "alt+delete": (state) => deleteWordForward(state),
@@ -53,6 +55,7 @@ const EDITS: Readonly<Record<string, EditorEdit>> = {
   "ctrl+u": (state) => deleteLine(state),
   "meta+u": (state) => deleteLine(state),
   "ctrl+k": (state) => deleteToLineEnd(state),
+  "shift+backspace": (state) => deleteBackward(state),
   "shift+up": (state, width) => moveVisual(state, width, -1),
   "shift+down": (state, width) => moveVisual(state, width, 1),
 };

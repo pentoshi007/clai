@@ -1,10 +1,11 @@
 import { Box, Text } from "ink";
-import { memo, useEffect, useMemo, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { composerTopBorderParts } from "../../ui-core/composer/composer-gutter.js";
 import type { ComposerPointerView } from "./composer-pointer.js";
 import { padToWidth } from "../render/ansi-text.js";
 import type { InkTheme } from "../render/ink-theme.js";
 import type { ComposerFrame } from "./composer-frame.js";
+import { selectedRange, type ComposerSelection } from "./composer-selection.js";
 import type { EditorState } from "./editor-model.js";
 import {
   layoutEditor,
@@ -20,6 +21,7 @@ export interface ComposerProps {
   readonly scrollTop?: number | undefined;
   readonly onScrollTop?: ((top: number) => void) | undefined;
   readonly accentSpans?: readonly EditorSpan[] | undefined;
+  readonly selection?: ComposerSelection | undefined;
   readonly onLayout?: ((view: ComposerPointerView | undefined) => void) | undefined;
 }
 
@@ -46,10 +48,13 @@ function bottomBorder(ink: InkTheme, frame: ComposerFrame): string {
 export const Composer = memo(function Composer(props: ComposerProps): ReactNode {
   const { ink, frame, state } = props;
   const layout = useMemo(() => layoutEditor(state, frame.textWidth), [state, frame.textWidth]);
-  const top = scrollTop(layout, frame.textRows, props.scrollTop ?? 0);
+  const previousTop = useRef(0);
+  const top = scrollTop(layout, frame.textRows, props.scrollTop ?? previousTop.current);
   if (props.onScrollTop && top !== props.scrollTop) props.onScrollTop(top);
+  const selection = selectedRange(props.selection);
   const onLayout = props.onLayout;
   useEffect(() => {
+    previousTop.current = top;
     onLayout?.({ state, layout, scrollTop: top, height: frame.textRows });
     return () => onLayout?.(undefined);
   }, [onLayout, state, layout, top, frame.textRows]);
@@ -63,6 +68,7 @@ export const Composer = memo(function Composer(props: ComposerProps): ReactNode 
     showCaret: frame.showCaret,
     placeholder: state.text.length === 0 ? frame.placeholder : undefined,
     ...(props.accentSpans ? { accentSpans: props.accentSpans } : {}),
+    ...(selection ? { selection } : {}),
   });
 
   const glyphs = ink.glyphs;

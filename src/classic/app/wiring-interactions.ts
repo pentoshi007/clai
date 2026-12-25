@@ -1,5 +1,6 @@
 import { submitComposerPrompt } from "../../ui-core/composer/submit-composer-prompt.js";
 import { notify } from "../../ui-core/notify.js";
+import { draftAfterDeletion } from "../../ui-core/input/draft-deletion.js";
 import { contextLimitChipPressed, contextLimitInput } from "../chrome/context-limit-editor.js";
 import { planPagerContent } from "../../ui-core/rendering/plan-view.js";
 import { openToolOutputPager } from "../../ui-core/rendering/open-tool-output.js";
@@ -12,10 +13,11 @@ import {
 import { extractTranscriptSemanticDocument } from "../../ui-core/rendering/transcript-semantic.js";
 import type { FeedSnapshot } from "./use-feed.js";
 import type { MouseEvent } from "../input/key-event.js";
-import { handleTranscriptMouse } from "./wiring-selection.js";
+import { cancelTranscriptPointer, handleTranscriptMouse } from "./wiring-selection.js";
 import { handleDisclosureMouse } from "./wiring-disclosure.js";
 import { handleCodeCopyMouse } from "./wiring-code-copy.js";
-import { handleComposerMouse } from "./wiring-composer-pointer.js";
+import { cancelComposerPointer, handleComposerMouse } from "./wiring-composer-pointer.js";
+import { handlePanelSelectionMouse } from "./wiring-panel-selection.js";
 import { handleJumpToLatestMouse } from "./wiring-jump-to-latest.js";
 import { handleStickyPromptMouse } from "./wiring-sticky-prompt.js";
 import { pressViewFullButton } from "./view-full-buttons.js";
@@ -92,13 +94,9 @@ export function handleContextLimitKey(
     finishContextLimitEditing(host);
     return;
   }
-  if (chord === "ctrl+u") {
-    host.contextLimitDraftValue = "";
-    host.schedulePaint();
-    return;
-  }
-  if (chord === "backspace" || chord === "delete") {
-    host.contextLimitDraftValue = host.contextLimitDraftValue.slice(0, -1);
+  const shortened = draftAfterDeletion(host.contextLimitDraftValue, chord === "delete" ? "backspace" : chord);
+  if (shortened !== undefined) {
+    host.contextLimitDraftValue = shortened;
     host.schedulePaint();
     return;
   }
@@ -190,12 +188,28 @@ export function handlePanelKey(
   host.panels.handleKey(chord, text);
 }
 
+export function cancelPointerGestures(host: WiringHost): void {
+  cancelTranscriptPointer(host);
+  cancelComposerPointer(host);
+  host.panelSelection.finish();
+}
+
+export function editsDraft(host: WiringHost): boolean {
+  const context = host.services.focus.activeContext();
+  if (context === "composer") return host.contextLimitEditingValue || host.composer.text.length > 0;
+  if (context !== "pager") return !["transcript", "plan", "jobs"].includes(context);
+  const { pager } = host.panels.getSnapshot();
+  return pager.finding || pager.contextEditing === true;
+}
+
 export function handleMouse(host: WiringHost, event: MouseEvent): void {
   const transcriptOwnsGesture = host.selectionPointerCell && (event.drag || event.release);
   if (transcriptOwnsGesture) {
     handleTranscriptMouse(host, event);
     return;
   }
+  if (host.panelSelection.dragging && handlePanelSelectionMouse(host, event)) return;
+  if (host.composerPress && handleComposerMouse(host, event)) return;
   if (pressViewFullButton(host.viewFullHitRegions, event)) return;
   if (handleJumpToLatestMouse(host, event) || handleStickyPromptMouse(host, event) || handleDisclosureMouse(host, event) || handleCodeCopyMouse(host, event) || handleComposerMouse(host, event)) return;
   if (!host.panels.isOpen() && contextLimitChipPressed(host.contextLimitHitRegion, event)) {
@@ -206,6 +220,7 @@ export function handleMouse(host: WiringHost, event: MouseEvent): void {
     host.panels.handleKey("ctrl+l");
     return;
   }
+  if (handlePanelSelectionMouse(host, event)) return;
   handleTranscriptMouse(host, event);
 }
 
@@ -378,16 +393,6 @@ export function selectAllTranscript(host: WiringHost): void {
   }
 }
 
-async function copyActiveSelection(host: WiringHost): Promise<void> {
-  const result = await host.services.selection.copy();
-  if (result.status === "copied") {
-    notify(host.services, "Copied selection", { level: "success", key: "copy", durationMs: 1800 });
-  } else if (result.status === "empty") {
-    notify(host.services, "Nothing to copy", { key: "copy", durationMs: 1800 });
-  } else {
-    notify(host.services, "Copy failed", { level: "warn", key: "copy", durationMs: 1800 });
-  }
-}
 
 export async function copyTranscript(host: WiringHost): Promise<void> {
   if (!host.services.selection.hasSelection()) {

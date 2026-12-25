@@ -1,3 +1,4 @@
+import { draftAfterDeletion } from "../../ui-core/input/draft-deletion.js";
 import type { FocusController } from "../../ui-core/controllers/focus-controller.js";
 import { hasSearchQuery, stepMatchIndex } from "../../ui-core/state/text-search.js";
 import type { FeedBlock } from "./feed-blocks.js";
@@ -27,10 +28,6 @@ export interface TranscriptFindPort {
 }
 
 const CLOSED: TranscriptFindSnapshot = { open: false, editing: false, query: "", active: undefined };
-
-function deleteWordBackward(query: string): string {
-  return query.replace(/\s*\S+\s*$/u, "");
-}
 
 export class TranscriptFind {
   private snapshot: TranscriptFindSnapshot = CLOSED;
@@ -135,13 +132,11 @@ export class TranscriptFind {
     if (chord === "ctrl+c") return false;
     if (chord === "escape") return this.close();
     if (chord === "enter") return this.accept();
+    const shortened = draftAfterDeletion(this.snapshot.query, chord);
     if (chord === "up" || chord === "ctrl+r") this.step(-1);
     else if (chord === "down") this.step(1);
-    else if (chord === "backspace") this.setQuery(this.snapshot.query.slice(0, -1));
-    else if (chord === "ctrl+u") this.setQuery("");
-    else if (chord === "ctrl+w" || chord === "alt+backspace" || chord === "ctrl+backspace") {
-      this.setQuery(deleteWordBackward(this.snapshot.query));
-    } else if (isPrintable(chord, text)) this.setQuery(`${this.snapshot.query}${text ?? ""}`);
+    else if (shortened !== undefined) this.setQuery(shortened);
+    else if (isPrintable(chord, text)) this.setQuery(`${this.snapshot.query}${text ?? ""}`);
     return true;
   }
 

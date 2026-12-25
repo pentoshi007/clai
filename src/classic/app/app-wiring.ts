@@ -14,22 +14,22 @@ import { InputRouter } from "../input/input-router.js";
 import { InputPipeline } from "../input/input-pipeline.js";
 import { PasteBurstAssembler } from "../input/paste-burst.js";
 import { RawDecoder } from "../input/raw-decoder.js";
+import { windowsConsoleInput } from "../input/windows-console.js";
 import type { KeyEvent } from "../input/key-event.js";
-import type { SemanticAnchor, SemanticCell, SemanticDocument } from "../../ui-core/state/semantic-document.js";
+import type { SemanticCell, SemanticDocument } from "../../ui-core/state/semantic-document.js";
 import type { FeedBlock } from "../feed/feed-blocks.js";
 import {
-  anchorAtTranscriptPointer,
   classicTranscriptDocument,
   type TranscriptPointerGeometry,
 } from "../feed/transcript-selection.js";
 import { PanelController, type PanelSnapshot } from "../panels/panel-controller.js";
+import { PanelSelection } from "../panels/panel-selection.js";
 import { ClassicActionHandlers, panelContextFor } from "./action-handlers.js";
 import * as interactions from "./wiring-interactions.js";
 import * as feedScroll from "./wiring-feed-scroll.js";
 import { createTranscriptFind, routePaste } from "./wiring-find.js";
 import type { TranscriptFind } from "../feed/transcript-find.js";
 import * as lifecycle from "./wiring-lifecycle.js";
-import { cancelTranscriptPointer } from "./wiring-selection.js";
 import { INITIAL_PAINT_PACING, type PaintPacing } from "./paint-pacing.js";
 import { WheelScroll } from "../../ui-core/motion/wheel-scroll.js";
 import type {
@@ -52,6 +52,7 @@ export class ClassicAppWiring implements WiringHost {
   readonly composer: ComposerController;
   readonly panels: PanelController;
   readonly find: TranscriptFind;
+  readonly panelSelection = new PanelSelection({ scroll: (direction) => void this.panels.handleWheel(direction, feedScroll.WHEEL_SCROLL_ROWS) });
   readonly ladder: CancelLadder;
   readonly input: InputPipeline;
   readonly router: InputRouter;
@@ -96,6 +97,7 @@ export class ClassicAppWiring implements WiringHost {
   pagerContextHitRegion: WiringHost["pagerContextHitRegion"] = undefined;
   composerPointerView: WiringHost["composerPointerView"] = undefined;
   composerPointerGeometry: WiringHost["composerPointerGeometry"] = undefined;
+  composerPress: WiringHost["composerPress"] = undefined;
   viewFullHitRegions: WiringHost["viewFullHitRegions"] = [];
   jumpToLatestHitRegion: WiringHost["jumpToLatestHitRegion"] = undefined;
   stickyPromptHitRegion: WiringHost["stickyPromptHitRegion"] = undefined;
@@ -220,6 +222,7 @@ export class ClassicAppWiring implements WiringHost {
         bulkText: true,
         now: this.now,
         mouse: options.mouse,
+        windowsConsole: windowsConsoleInput(),
         onWarn: (message) => notify(this.services, message, { level: "warn" }),
       }),
       new PasteBurstAssembler({ enabled: () => this.services.focus.activeContext() !== "picker" }),
@@ -243,7 +246,7 @@ export class ClassicAppWiring implements WiringHost {
       onSearchKey: (key, chord) => this.find.handleKey(chord, key.text),
       onOverlayEscape: () => this.panels.handleEscape(),
       onMouse: (event) => this.handleMouse(event),
-      onKeyboardInput: () => cancelTranscriptPointer(this),
+      onKeyboardInput: () => interactions.cancelPointerGestures(this),
       onToast: (text) => notify(this.services, text),
       closeOverlay: () => {
         this.closePanel();
@@ -260,6 +263,7 @@ export class ClassicAppWiring implements WiringHost {
         return context === "composer" || context === "transcript";
       },
       hasSelection: () => this.services.selection.hasSelection(),
+      editsDraft: () => interactions.editsDraft(this),
       contextLimitEditing: () => this.contextLimitEditingValue,
       onContextLimitStart: () => this.startContextLimitEditing(),
       onContextLimitKey: (key, chord) => this.handleContextLimitKey(key, chord),

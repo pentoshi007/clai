@@ -31,8 +31,9 @@ import { skillNamesSnapshot } from "../../skills/registry.js";
 import { composerMentionSpans } from "./composer-mentions.js";
 import { ComposerPaste } from "./composer-paste.js";
 import { editorEditFor } from "./composer-keys.js";
+import { deletesSelection, selectedRange, withoutSelection, type ComposerSelection } from "./composer-selection.js";
 import type { EditorSpan } from "./editor-view.js";
-import { EMPTY_EDITOR, boundaries, caretPosition, insert, logicalLines, type EditorState } from "./editor-model.js";
+import { EMPTY_EDITOR, boundaries, caretPosition, insert, logicalLines, normalize, type EditorState } from "./editor-model.js";
 
 const NO_MENU: CompletionMenu = { kind: "none" };
 const EMPTY_SPANS: readonly EditorSpan[] = [];
@@ -49,6 +50,7 @@ export interface ComposerSnapshot {
   readonly active: number;
   readonly pastes: readonly PastePlaceholderEntry[];
   readonly acceptedSlash: string | undefined;
+  readonly selection?: ComposerSelection | undefined;
 }
 
 export interface ComposerControllerDeps {
@@ -84,7 +86,7 @@ export class ComposerController {
 
   constructor(private readonly deps: ComposerControllerDeps) {
     this.history = deps.promptHistory ?? new PromptHistory();
-    this.pasteInput = new ComposerPaste(deps, this.pastes, () => this.snapshot.state, (text) => this.insertText(text));
+    this.pasteInput = new ComposerPaste(deps, this.pastes, () => this.draftWithoutSelection(), (text) => this.insertText(text));
   }
 
   getSnapshot = (): ComposerSnapshot => this.snapshot;
@@ -109,7 +111,27 @@ export class ComposerController {
     const target = Number.isFinite(offset) ? Math.max(0, Math.min(Math.floor(offset), state.text.length)) : state.cursor;
     const cursor = boundaries(state.text).reduce((previous, boundary) => boundary <= target ? boundary : previous, 0);
     this.arrowBurst = { count: 0, lastAt: 0 };
-    if (cursor !== state.cursor) this.commit({ text: state.text, cursor }, { resetHistory: true });
+    if (cursor !== state.cursor || this.snapshot.selection) this.commit({ text: state.text, cursor }, { resetHistory: true });
+  }
+
+  select(anchor: number, focus: number): void {
+    const { text } = this.snapshot.state;
+    const selection = { anchor, focus };
+    if (!selectedRange(selection)) return this.setCursor(focus);
+    this.publish({ ...this.snapshot, state: normalize({ text, cursor: focus }), menu: NO_MENU, active: 0, selection });
+  }
+
+  clearSelection(): void {
+    if (this.snapshot.selection) this.publish({ ...this.snapshot, selection: undefined });
+  }
+
+  selectedText(): string {
+    const range = selectedRange(this.snapshot.selection);
+    return range ? this.expand(this.snapshot.state.text.slice(range.start, range.end)) : "";
+  }
+
+  private draftWithoutSelection(): EditorState {
+    return withoutSelection(this.snapshot.state, this.snapshot.selection);
   }
 
   expand(value: string): string {
@@ -126,12 +148,12 @@ export class ComposerController {
 
   insertText(text: string): void {
     if (text.length === 0) return;
-    this.commit(insert(this.snapshot.state, text), { resetHistory: true });
+    this.commit(insert(this.draftWithoutSelection(), text), { resetHistory: true });
   }
 
   insertToken(token: string): void {
     if (token.length === 0) return;
-    const { text, cursor } = this.snapshot.state;
+    const { text, cursor } = this.draftWithoutSelection();
     this.insertText(tokenInsertion(text.slice(0, cursor), token));
   }
 
@@ -176,7 +198,7 @@ export class ComposerController {
         return true;
       }
       case "editor.newline":
-        this.commit(insert(this.snapshot.state, "\n"), { resetHistory: true });
+        this.insertText("\n");
         return true;
       case "editor.clear":
         if (this.snapshot.state.text.length === 0) return false;
@@ -220,17 +242,21 @@ export class ComposerController {
       chord === "super+enter" ||
       chord === "ctrl+n"
     ) {
-      this.commit(insert(this.snapshot.state, "\n"), { resetHistory: true });
+      this.insertText("\n");
       return true;
     }
     if ((chord === "ctrl+u" || chord === "super+backspace" || chord === "meta+u") && this.snapshot.state.text.length === 0) {
       this.deps.onJumpTop();
       return true;
     }
+    if (this.snapshot.selection && deletesSelection(chord)) {
+      this.commit(this.draftWithoutSelection(), { resetHistory: true });
+      return true;
+    }
     const edit = editorEditFor(chord);
     if (!edit) return false;
     const next = edit(this.snapshot.state, this.textWidth);
-    if (next === this.snapshot.state) return true;
+    if (next === this.snapshot.state && !this.snapshot.selection) return true;
     this.commit(next, { resetHistory: true });
     return true;
   }

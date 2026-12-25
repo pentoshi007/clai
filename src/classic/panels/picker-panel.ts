@@ -1,3 +1,4 @@
+import { draftAfterDeletion } from "../../ui-core/input/draft-deletion.js";
 import type { PickerPosition, PickerRequest } from "../../ui-core/controllers/overlay-controller.js";
 import {
   activeIndex,
@@ -144,11 +145,9 @@ export function pickerKey(input: PickerKeyInput): PanelKeyResult<PickerPanelStat
       ? handled(state, { kind: "picker-view-full", value: option.value, query: state.query })
       : handled(state);
   }
-  if (chord === "backspace") {
-    return handled({ ...state, query: state.query.slice(0, -1), cursor: 0, top: 0, freeScroll: false });
-  }
-  if (chord === "ctrl+u") {
-    return handled({ ...state, query: "", cursor: 0, top: 0, freeScroll: false });
+  const shortened = draftAfterDeletion(state.query, chord);
+  if (shortened !== undefined) {
+    return handled({ ...state, query: shortened, cursor: 0, top: 0, freeScroll: false });
   }
   if (request.rowAction && chord === request.rowAction.chord) {
     const option = filtered[Math.min(state.cursor, Math.max(0, count - 1))];

@@ -62,6 +62,7 @@ export function PanelHost(props: PanelHostProps): ReactNode {
           state={snapshot.pager}
           live={snapshot.pagerLive}
           contextChip={pagerContextChip(overlay.source)}
+          source={snapshot.pagerBody}
         />
       );
     }

@@ -15,6 +15,7 @@ import { centerChromeRow, fitOneLine } from "../../../ui-core/rendering/pager-ch
 import { overlaySize } from "../../../ui-core/layout/overlay-size.js";
 import type { PickerPosition, PickerRequest } from "../../../ui-core/controllers/overlay-controller.js";
 import { VIEW_FULL_CHORD, VIEW_FULL_HINT } from "../../../ui-core/rendering/view-full.js";
+import { deletionUnit, draftAfterDeletion } from "../../../ui-core/input/draft-deletion.js";
 import { bgColor, optionRowBackground } from "../../rendering/terminal-color.js";
 
 export interface PickerProps {
@@ -167,14 +168,10 @@ export function Picker(props: PickerProps): ReactNode {
       if (option) viewFull(option.value);
       return;
     }
-    if (chord === "backspace" || key.name === "delete") {
+    const deletion = key.name === "delete" ? "backspace" : chord;
+    if (deletionUnit(deletion)) {
       key.preventDefault();
-      setQuery((value) => value.slice(0, -1));
-      return;
-    }
-    if (chord === "ctrl+u") {
-      key.preventDefault();
-      setQuery("");
+      setQuery((value) => draftAfterDeletion(value, deletion) ?? value);
       return;
     }
     if (request.rowAction && chord === request.rowAction.chord) {

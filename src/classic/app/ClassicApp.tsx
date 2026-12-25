@@ -29,6 +29,7 @@ import { innerShellWidth, horizontalPadding } from "../render/shell-width.js";
 import { LiveTail } from "../feed/LiveTail.js";
 import { CompletionPanel } from "../panels/CompletionPanel.js";
 import { PanelHost } from "../panels/panel-host.js";
+import { PanelSelectionContext } from "../panels/PanelFrame.js";
 import { pagerContextChipColumns } from "../panels/pager-context-limit.js";
 import { PlanPanel } from "../panels/PlanPanel.js";
 import { planBodyRowsWanted } from "../panels/plan-panel.js";
@@ -264,8 +265,16 @@ export function ClassicApp(
     return () => { wiring.composerPointerGeometry = undefined; };
   }, [wiring, expanded, composerTop]);
 
+  const panelLeft = expanded ? expandedSize.marginX : shellPadding;
+  const panelTop = expanded ? expandedSize.marginTop : stickyTop + layout.liveTail + layout.plan;
+  const panelSelectionTarget = useMemo(
+    () => ({ selection: wiring.panelSelection, left: panelLeft, top: panelTop }),
+    [wiring, panelLeft, panelTop],
+  );
   const panelSlot = panelContext ? (
-    <PanelHost controller={wiring.panels} ink={feed.ink} columns={expanded ? expandedSize.width : shellWidth} rows={expanded ? expandedSize.height : layout.overlay} jobs={snapshot.jobs} now={snapshot.now} />
+    <PanelSelectionContext.Provider value={panelSelectionTarget}>
+      <PanelHost controller={wiring.panels} ink={feed.ink} columns={expanded ? expandedSize.width : shellWidth} rows={expanded ? expandedSize.height : layout.overlay} jobs={snapshot.jobs} now={snapshot.now} />
+    </PanelSelectionContext.Provider>
   ) : completionOpen ? (
     <CompletionPanel ink={feed.ink} menu={composer.menu} active={composer.active} columns={shellWidth} rows={layout.overlay} />
   ) : findVisible ? (
@@ -288,7 +297,7 @@ export function ClassicApp(
       toast: <ToastRow rows={toasts.rows} />,
       composer: <Box flexDirection="column" flexShrink={0} width={shellWidth}>
         <Box width={columns} marginLeft={-shellPadding}>
-          <Composer ink={feed.ink} frame={frameWithBlink} state={composer.state} accentSpans={composer.mentionSpans} onLayout={wiring.observeComposer} />
+          <Composer ink={feed.ink} frame={frameWithBlink} state={composer.state} accentSpans={composer.mentionSpans} selection={composer.selection} onLayout={wiring.observeComposer} />
         </Box>
       </Box>,
       status: <Box width={columns} marginLeft={-shellPadding}><StatusBar {...statusInput} /></Box>,

@@ -62,7 +62,7 @@ export async function startClassic(
   const startedAt = Date.now();
   const capabilities = readCapabilitiesFromProcess();
   if (capabilities.isTTY) await writeTerminalAndWait("Loading session…\n");
-  const session = createTerminalSession();
+  const session = createTerminalSession({ kittyKeyboard: capabilities.kittyKeyboard });
   const servicesRef: { current: AppServices | undefined } = { current: undefined };
   const wiringRef: { current: ClassicAppWiring | undefined } = { current: undefined };
   const lifecycleRef: { current: RendererLifecycle | undefined } = { current: undefined };

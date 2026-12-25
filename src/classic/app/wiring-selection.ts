@@ -1,4 +1,4 @@
-import { notify } from "../../ui-core/notify.js";
+import { notifyCopyResult } from "./selection-copy.js";
 import type { MouseEvent } from "../input/key-event.js";
 import { cellAtTranscriptPointer, confineToTableCell } from "../feed/transcript-selection.js";
 import { WHEEL_SCROLL_ROWS } from "./wiring-feed-scroll.js";
@@ -57,15 +57,9 @@ function ensureAutoScroll(host: WiringHost): void {
   host.selectionAutoScrollTimer.unref?.();
 }
 
+
 async function copySelection(host: WiringHost): Promise<void> {
-  const result = await host.services.selection.copy();
-  if (result.status === "copied") {
-    notify(host.services, "Copied selection", { level: "success", key: "copy", durationMs: 1800 });
-  } else if (result.status === "empty") {
-    notify(host.services, "Nothing to copy", { key: "copy", durationMs: 1800 });
-  } else {
-    notify(host.services, "Copy failed", { level: "warn", key: "copy", durationMs: 1800 });
-  }
+  notifyCopyResult(host.services, (await host.services.selection.copy()).status);
 }
 
 function releaseTranscriptSelection(

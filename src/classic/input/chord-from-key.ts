@@ -23,7 +23,7 @@ export function chordFromKey(key: KeyEvent): string {
       ctrl: key.ctrl || isLinefeed,
       alt: key.alt,
       shift: key.shift || isBacktab || isUpper,
-      meta: key.meta,
+      meta: key.meta && !key.super,
       super: key.super,
     },
     name,

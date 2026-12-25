@@ -90,8 +90,34 @@ export const CSI_U_KEYS: Readonly<Record<number, string>> = {
   13: "enter",
   27: "escape",
   32: "space",
+  57414: "enter",
+  57417: "left",
+  57418: "right",
+  57419: "up",
+  57420: "down",
+  57421: "pageup",
+  57422: "pagedown",
+  57423: "home",
+  57424: "end",
+  57425: "insert",
+  57426: "delete",
   127: "backspace",
 };
+
+const KEYPAD_FIRST_CODE = 57399;
+const KEYPAD_CHARACTERS = "0123456789./*-+";
+const KEYPAD_EQUAL = 57415;
+const KEYPAD_SEPARATOR = 57416;
+
+export function keypadCharacterCode(code: number): number | undefined {
+  if (code === KEYPAD_EQUAL) return 0x3d;
+  if (code === KEYPAD_SEPARATOR) return 0x2c;
+  return KEYPAD_CHARACTERS.charCodeAt(code - KEYPAD_FIRST_CODE) || undefined;
+}
+
+export function isFunctionalKeyCode(code: number): boolean {
+  return code >= 57344 && code <= 63743;
+}
 
 export const CTRL_LETTER_EXCEPTIONS: Readonly<Record<number, string>> = {
   0x08: "h",
