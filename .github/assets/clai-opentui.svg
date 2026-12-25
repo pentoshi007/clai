@@ -17,7 +17,6 @@
 <rect x="32.8" y="550" width="907.2" height="18" fill="#163a16"/>
 <rect x="32.8" y="568" width="907.2" height="18" fill="#163a16"/>
 <rect x="32.8" y="586" width="907.2" height="18" fill="#163a16"/>
-<rect x="41.2" y="1018" width="50.4" height="18" fill="#0e7490"/>
 <path d="M37 64V59.2Q37 55 41.2 55H41.2" fill="none" stroke="#2eebff" stroke-width="1.2"/>
 <rect x="41.2" y="54.4" width="436.8" height="1.2" fill="#2eebff"/>
 <path d="M481.6 54.4h1.2V64.4h-1.2ZM477.6 54.4H482.8v1.2H477.6ZM481.6 54.4H486.8v1.2H481.6Z" fill="#2eebff"/>
@@ -153,23 +152,16 @@
 <path d="M20.2 820V824.8Q20.2 829 24.4 829H24.4" fill="none" stroke="#2eebff" stroke-width="1.2"/>
 <rect x="24.4" y="828.4" width="924" height="1.2" fill="#2eebff"/>
 <path d="M952.6 820V824.8Q952.6 829 948.4 829H948.4" fill="none" stroke="#2eebff" stroke-width="1.2"/>
-<path d="M19 1007.8h2.4V1018.4h-2.4ZM19 1007.8H24.8v2.4H19Z" fill="#2eebff"/>
-<rect x="24.4" y="1007.8" width="470.4" height="2.4" fill="#2eebff"/>
-<rect x="940" y="1007.8" width="8.4" height="2.4" fill="#2eebff"/>
-<path d="M951.4 1007.8h2.4V1018.4h-2.4ZM948 1007.8H953.8v2.4H948Z" fill="#2eebff"/>
-<rect x="19.6" y="694" width="1.2" height="126" fill="#2eebff"/>
-<rect x="37" y="1018" width="4.7" height="18.5" fill="#0e7490"/>
-<rect x="952" y="694" width="1.2" height="126" fill="#2eebff"/>
-<path d="M19 1035.6h2.4V1046.2h-2.4ZM19 1043.8H24.8v2.4H19Z" fill="#2eebff"/>
-<rect x="24.4" y="1043.8" width="924" height="2.4" fill="#2eebff"/>
-<path d="M951.4 1035.6h2.4V1046.2h-2.4ZM948 1043.8H953.8v2.4H948Z" fill="#2eebff"/>
-<g fill="none" stroke="#f5b351" stroke-width="1.3" stroke-linecap="round"><path d="M161.2 1059.6V1065.4"/><path d="M165.2 1061.1C165.2 1064 161.2 1063 161.2 1065.4"/><circle cx="161.2" cy="1058.1" r="1.5"/><circle cx="161.2" cy="1066.9" r="1.5"/><circle cx="165.2" cy="1059.6" r="1.5"/></g>
+<rect x="16" y="1007.8" width="478.8" height="2.4" fill="#2eebff"/>
+<rect x="940" y="1007.8" width="16.8" height="2.4" fill="#2eebff"/>
+<rect x="16" y="1043.8" width="940.8" height="2.4" fill="#2eebff"/>
+<g fill="none" stroke="#f5b351" stroke-width="1.3" stroke-linecap="round"><path d="M144.4 1059.6V1065.4"/><path d="M148.4 1061.1C148.4 1064 144.4 1063 144.4 1065.4"/><circle cx="144.4" cy="1058.1" r="1.5"/><circle cx="144.4" cy="1066.9" r="1.5"/><circle cx="148.4" cy="1059.6" r="1.5"/></g>
 <rect x="481.6" y="64" width="1.2" height="162" fill="#2eebff"/>
 <rect x="935.2" y="64" width="1.2" height="162" fill="#2eebff"/>
 <rect x="53.2" y="604" width="1.2" height="18" fill="#6b6b74"/>
+<rect x="19.6" y="694" width="1.2" height="126" fill="#2eebff"/>
+<rect x="952" y="694" width="1.2" height="126" fill="#2eebff"/>
 <rect x="36.4" y="730" width="1.2" height="18" fill="#7dd3fc"/>
-<rect x="19" y="1018" width="2.4" height="18" fill="#2eebff"/>
-<rect x="951.4" y="1018" width="2.4" height="18" fill="#2eebff"/>
 <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace" font-size="14">
 <text x="503.2 511.6 520 528.4 536.8 545.2 553.6" y="95" fill="#ffffff" font-weight="700">workdir</text>
 <text x="587.2 595.6 604 612.4 620.8 629.2 637.6 646 654.4 662.8 671.2 679.6 688 696.4" y="95" fill="#f4f4f5">~/projects/api</text>
@@ -182,7 +174,7 @@
 <text x="503.2 511.6 520 528.4 536.8 545.2" y="149" fill="#ffffff" font-weight="700">effort</text>
 <text x="587.2 595.6 604" y="149" fill="#ff55ff">max</text>
 <text x="503.2 511.6 520 528.4 536.8 545.2 553.6" y="167" fill="#ffffff" font-weight="700">version</text>
-<text x="587.2 595.6 604 612.4 620.8 629.2" y="167" fill="#f4f4f5">5.19.1</text>
+<text x="587.2 595.6 604 612.4 620.8 629.2" y="167" fill="#f4f4f5">5.20.0</text>
 <text x="503.2 511.6 520 528.4 536.8" y="203" fill="#ffffff" font-weight="700">AGENT</text>
 <text x="553.6 562 570.4 578.8" y="203" fill="#ffffff" font-weight="700">MODE</text>
 <text x="620.8 629.2 637.6 646 654.4" y="203" fill="#ffffff">PERMS</text>
@@ -204,7 +196,7 @@
 <text x="125.2 133.6 142 150.4 158.8 167.2 175.6" y="293" fill="#5fd75f" font-weight="700">Welcome</text>
 <text x="192.4 200.8" y="293" fill="#5fd75f" font-weight="700">to</text>
 <text x="217.6 226 234.4 242.8" y="293" fill="#5fd75f" font-weight="700">clai</text>
-<text x="259.6 268 276.4 284.8 293.2 301.6 310 318.4" y="293" fill="#5fd75f" font-weight="700">v5.19.1!</text>
+<text x="259.6 268 276.4 284.8 293.2 301.6 310 318.4" y="293" fill="#5fd75f" font-weight="700">v5.20.0!</text>
 <text x="343.6 352 360.4 368.8 377.2" y="293" fill="#67e8f9">/help</text>
 <text x="394 402.4 410.8 419.2 427.6 436 444.4 452.8" y="293" fill="#a1a1aa">commands</text>
 <text x="469.6" y="293" fill="#71717a">·</text>
@@ -363,27 +355,26 @@
 <text x="578.8 587.2 595.6 604 612.4 620.8 629.2 637.6 646 654.4 662.8 671.2 679.6 688 696.4 704.8 713.2 721.6 730 738.4 746.8 755.2 763.6 772 780.4 788.8 797.2 805.6" y="1013" fill="#a1a1aa">deepseekv4.1-flash-1017(max)</text>
 <text x="822.4" y="1013" fill="#a1a1aa">·</text>
 <text x="839.2 847.6 856 864.4 872.8 881.2 889.6 898 906.4 914.8 923.2" y="1013" fill="#a1a1aa">full-access</text>
-<text x="41.2 49.6 58 66.4 74.8" y="1031" fill="#ffffff" font-weight="700">AGENT</text>
-<text x="100" y="1031" fill="#2eebff" font-weight="700">❯</text>
-<text x="116.8 125.2 133.6" y="1031" fill="#a1a1aa">ask</text>
-<text x="150.4 158.8 167.2 175.6 184 192.4 200.8 209.2" y="1031" fill="#a1a1aa">anything</text>
-<text x="226" y="1031" fill="#a1a1aa">·</text>
-<text x="242.8" y="1031" fill="#a1a1aa">@</text>
-<text x="259.6 268 276.4 284.8" y="1031" fill="#a1a1aa">file</text>
-<text x="301.6 310" y="1031" fill="#a1a1aa">or</text>
-<text x="326.8 335.2 343.6 352 360.4 368.8" y="1031" fill="#a1a1aa">folder</text>
-<text x="385.6" y="1031" fill="#a1a1aa">·</text>
-<text x="402.4 410.8 419.2 427.6 436 444.4 452.8 461.2 469.6 478 486.4" y="1031" fill="#a1a1aa">Shift+Enter</text>
-<text x="503.2 511.6 520 528.4 536.8 545.2 553.6" y="1031" fill="#a1a1aa">newline</text>
-<text x="570.4" y="1031" fill="#a1a1aa">·</text>
-<text x="587.2 595.6" y="1031" fill="#a1a1aa">⇧⇥</text>
-<text x="612.4 620.8 629.2 637.6" y="1031" fill="#a1a1aa">mode</text>
-<text x="32.8 41.2 49.6 58 66.4 74.8 83.2 91.6 100 108.4 116.8 125.2 133.6 142" y="1067" fill="#a1a1aa">~/projects/api</text>
-<text x="175.6 184 192.4 200.8" y="1067" fill="#f5b351">main</text>
-<text x="822.4 830.8" y="1067" fill="#a1a1aa">--</text>
-<text x="847.6 856 864.4" y="1067" fill="#a1a1aa">tps</text>
-<text x="881.2" y="1067" fill="#a1a1aa">·</text>
-<text x="898" y="1067" fill="#2eebff">✎</text>
-<text x="914.8 923.2 931.6 940" y="1067" fill="#2eebff" font-weight="700">0/1M</text>
+<text x="16" y="1031" fill="#2eebff" font-weight="700">❯</text>
+<text x="32.8 41.2 49.6" y="1031" fill="#a1a1aa">ask</text>
+<text x="66.4 74.8 83.2 91.6 100 108.4 116.8 125.2" y="1031" fill="#a1a1aa">anything</text>
+<text x="142" y="1031" fill="#a1a1aa">·</text>
+<text x="158.8" y="1031" fill="#a1a1aa">@</text>
+<text x="175.6 184 192.4 200.8" y="1031" fill="#a1a1aa">file</text>
+<text x="217.6 226" y="1031" fill="#a1a1aa">or</text>
+<text x="242.8 251.2 259.6 268 276.4 284.8" y="1031" fill="#a1a1aa">folder</text>
+<text x="301.6" y="1031" fill="#a1a1aa">·</text>
+<text x="318.4 326.8 335.2 343.6 352 360.4 368.8 377.2 385.6 394 402.4" y="1031" fill="#a1a1aa">Shift+Enter</text>
+<text x="419.2 427.6 436 444.4 452.8 461.2 469.6" y="1031" fill="#a1a1aa">newline</text>
+<text x="486.4" y="1031" fill="#a1a1aa">·</text>
+<text x="503.2 511.6" y="1031" fill="#a1a1aa">⇧⇥</text>
+<text x="528.4 536.8 545.2 553.6" y="1031" fill="#a1a1aa">mode</text>
+<text x="16 24.4 32.8 41.2 49.6 58 66.4 74.8 83.2 91.6 100 108.4 116.8 125.2" y="1067" fill="#a1a1aa">~/projects/api</text>
+<text x="158.8 167.2 175.6 184" y="1067" fill="#f5b351">main</text>
+<text x="830.8 839.2" y="1067" fill="#a1a1aa">--</text>
+<text x="856 864.4 872.8" y="1067" fill="#a1a1aa">tps</text>
+<text x="889.6" y="1067" fill="#a1a1aa">·</text>
+<text x="906.4" y="1067" fill="#2eebff">✎</text>
+<text x="923.2 931.6 940 948.4" y="1067" fill="#2eebff" font-weight="700">0/1M</text>
 </g>
 </svg>

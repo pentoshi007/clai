@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## v5.20.0 — 2026-12-25
+
+### Shell handoff to Responder
+
+- Press `Ctrl+B` on the active `shell.exec` card in Classic or OpenTUI to hand the running command to Responder without restarting it. The foreground timeout no longer applies, and the agent can continue independent work or wait for the result.
+- Adopt the existing child process and its bounded stream history into the durable job lifecycle while keeping the original task and monitor linkage. If the job registry cannot be saved, the command stays in the foreground.
+- Show **ctrl+B to background** on the most recently started eligible shell card, even before its first output. Approvals, interactive terminals and commands that already run in the background do not offer it. With tmux's default prefix, press `Ctrl+B` twice.
+
+### Security workflow reminders
+
+- Add cache-safe security workflow reminders in agent mode. After every 120k tokens of context, when `clai-superman-skill` is loaded, clai appends a short reminder to finish recon to saturation and read the relevant `references/` before testing a new surface, and shows a toast.
+- Skip reminders in ask and plan modes, for idle or social prompts, and when the safe token budget cannot fit them. Count context from provider-measured usage when available, fire once when jumping across several intervals, reset after compaction, and strip old reminders from compacted continuation history so prompt caching stays intact.
 
 ### Text selection and word deletion
 
@@ -32,6 +43,29 @@
 
 - Handle a damaged `mcp.json` inside clai. `/mcp` and server setup show the line and column of the mistake, then let you correct the file or start a new one with the old file kept as a backup. An empty file or one with a byte order mark now works.
 - Shorten long messages and MCP descriptions, with a **view full** button that opens the complete text in the pager. Click it or press `F2` in Classic and OpenTUI. Longer messages also stay on screen longer.
+- Manage servers from the `/mcp` picker: servers are grouped by attention, connection state, built-in availability, add actions and catalog, and each server opens a menu to sign in, change keys or authentication, change permissions, browse tools, stop, sign out or remove it. Incomplete servers can be finished from their row, and a JSON definition pasted from another client is accepted with placeholder secrets asked separately.
+- Keep long sign-in links readable by wrapping the prompt and growing the sign-in panel. Setup questions that only list choices no longer add a typed answer row and show **esc cancel**. The picker puts built-in servers after add actions, offers sign-in only when a ready server needs it, and names the missing inputs on an incomplete server.
+- Keep the complete text of long session messages in attached views so **view full** opens the whole notice.
+
+### Interface
+
+- Widen the composer by removing the fixed mode badge gutter. The mode now appears in the composer's top border, and the border color follows the mode: cyan for agent, indigo for ask and amber for plan. The footer sits flush, and Classic matches OpenTUI's trailing gap.
+- Keep token throughput visible during tool calls and quiet periods: estimate streamed tool arguments without double counting snapshots, reconcile provider usage, retain the last sample, and show `-- tps` when no rate is available.
+- Align Classic colors and default foreground with OpenTUI v2 across transcript blocks, status rows, panels and pager regions.
+
+### Windows
+
+- Build Windows binaries as Classic-only: exclude OpenTUI entry points from Windows builds and reject leaked renderer dependencies during packaging.
+- Prefer native ARM64 installs and updates on Windows ARM64, including when the installer runs under x64 emulation. `clai doctor` warns when Windows ARM64 is emulating x64, and the Bun JIT workaround applies only to emulated background runtimes.
+- Replace Windows update status receipts atomically and retry on sharing violations so a reader holding the previous receipt does not break the update worker.
+
+### Stability
+
+- Serialize audit log rotation and appends across concurrent sessions with the storage lock, number archives without reusing deleted names, and keep detached log failures from terminating the renderer while still reporting awaited write errors.
+
+### Dependencies
+
+- Update `htmlparser2` to 12.0.0, `semver` to 7.8.6, `tar` to 7.5.24 and Vitest to 4.1.12 to pick up security fixes.
 
 ## v5.19.1 — 2026-12-24
 
