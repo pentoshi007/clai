@@ -80,16 +80,17 @@ function assertSpacing(view: Awaited<ReturnType<typeof mountStatus>>, queued = t
   const context = contextPattern.exec(row);
   assert.ok(context, row);
   assert.equal(context.index + context[0].trimEnd().length, composer.x + composer.width - 1, `context stays inside the composer border: ${row}`);
-  const beforeContext = row.slice(0, context.index);
-  const branchStart = beforeContext.indexOf("\ue0a0");
-  const beforeBranch = branchStart >= 0 ? beforeContext.slice(0, branchStart) : "";
+  const rate = "-- tps · ";
+  assert.equal(row.slice(context.index - rate.length, context.index), rate, row);
+  const beforeMetrics = row.slice(0, context.index - rate.length);
+  const branchStart = beforeMetrics.indexOf("\ue0a0");
+  const beforeBranch = beforeMetrics.slice(0, Math.max(0, branchStart));
   const hasSegments = /│|ctrl\+|queued|esc/.test(beforeBranch) || /^\s*\d+q/.test(beforeBranch);
   const locationLeads = branchStart >= 0 && !hasSegments;
   if (locationLeads) {
     assert.match(row.slice(composer.x, composer.x + 3), /^ {2}\S/, `an idle footer leads with the location under the badge: ${row}`);
-  } else if (branchStart >= 0 && beforeContext.slice(branchStart + 1).trim() !== "") {
-    const gap = beforeContext.match(/ +$/)?.[0].length ?? 0;
-    assert.equal(gap, 3, `location/branch and context have a three-column gap: ${row}`);
+  } else if (branchStart >= 0 && beforeMetrics.slice(branchStart + 1).trim() !== "") {
+    assert.match(beforeMetrics, /\S {3}$/, `location/branch and metrics have a three-column gap: ${row}`);
   }
   assert.equal(setup.renderer.root.findDescendantById("jump-to-latest"), undefined, `the status line never hosts the jump control: ${row}`);
   assert.doesNotMatch(row, /\[↓ (?:Latest|Jump to latest)\]/, row);

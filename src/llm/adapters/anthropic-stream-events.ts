@@ -1,3 +1,4 @@
+import { observeToolArguments } from "../generation-context.js";
 import type { NativeToolCall } from "../../types.js";
 import {
   fromWireName,
@@ -11,28 +12,27 @@ import type {
   AnthropicToolStreamState,
 } from "./anthropic-tools.js";
 
-export function handleAnthropicStreamEvent(
-  state: AnthropicToolStreamState,
-  event: {
+type StreamEvent = {
+  type?: string;
+  index?: number;
+  content_block?: {
     type?: string;
-    index?: number;
-    content_block?: {
-      type?: string;
-      id?: string;
-      name?: string;
-      text?: string;
-      thinking?: string;
-      signature?: string;
-    };
-    delta?: {
-      type?: string;
-      text?: string;
-      thinking?: string;
-      partial_json?: string;
-      signature?: string;
-    };
-  },
-): {
+    id?: string;
+    name?: string;
+    text?: string;
+    thinking?: string;
+    signature?: string;
+  };
+  delta?: {
+    type?: string;
+    text?: string;
+    thinking?: string;
+    partial_json?: string;
+    signature?: string;
+  };
+};
+
+type StreamUpdate = {
   textDelta?: string;
   thinkingDelta?: string;
   toolCallDelta?: {
@@ -42,112 +42,91 @@ export function handleAnthropicStreamEvent(
     argumentsBytes?: number;
     nameBecameKnown?: boolean;
   };
-} {
-  const result: {
-    textDelta?: string;
-    thinkingDelta?: string;
-    toolCallDelta?: {
-      index: number;
-      id?: string;
-      name?: string;
-      argumentsBytes?: number;
-      nameBecameKnown?: boolean;
-    };
-  } = {};
+};
 
-  if (event.type === "content_block_start" && event.content_block) {
-    const index = event.index ?? 0;
-    const cb = event.content_block;
-    if (cb.type === "tool_use") {
-      const block: AnthropicStreamBlock = {
-        kind: "tool_use",
-        json: "",
-        text: "",
-        signature: "",
-      };
-      if (cb.id !== undefined) block.id = cb.id;
-      if (cb.name !== undefined) block.name = cb.name;
-      state.blocks.set(index, block);
-      if (cb.name) {
-        result.toolCallDelta = {
-          index,
-          ...(cb.id !== undefined ? { id: cb.id } : {}),
-          name: fromWireName(cb.name) ?? cb.name,
-          argumentsBytes: 0,
-          nameBecameKnown: true,
-        };
-      }
-    } else if (cb.type === "text") {
-      state.blocks.set(index, {
-        kind: "text",
-        json: "",
-        text: cb.text ?? "",
-        signature: "",
-      });
-      if (cb.text) state.text += cb.text;
-    } else if (cb.type === "thinking") {
-      const thinking = cb.thinking ?? "";
-      const signature = cb.signature ?? "";
-      state.blocks.set(index, {
-        kind: "thinking",
-        json: "",
-        text: thinking,
-        signature,
-      });
-      state.thinking += thinking;
-      state.thinkingSignature += signature;
-    }
+function startBlock(
+  state: AnthropicToolStreamState,
+  index: number,
+  content: NonNullable<StreamEvent["content_block"]>,
+): StreamUpdate {
+  const kind = content.type;
+  if (kind === "text") {
+    const text = content.text ?? "";
+    state.blocks.set(index, { kind, json: "", text, signature: "" });
+    state.text += text;
+    return {};
   }
-
-  if (event.type === "content_block_delta" && event.delta) {
-    const index = event.index ?? 0;
-    let block = state.blocks.get(index);
-    if (!block) {
-      block = { kind: "text", json: "", text: "", signature: "" };
-      state.blocks.set(index, block);
-    }
-    if (event.delta.type === "text_delta" && event.delta.text) {
-      block.text += event.delta.text;
-      state.text += event.delta.text;
-      result.textDelta = event.delta.text;
-    }
-    if (event.delta.type === "thinking_delta" && event.delta.thinking) {
-      block.text += event.delta.thinking;
-      state.thinking += event.delta.thinking;
-      result.thinkingDelta = event.delta.thinking;
-    }
-    if (event.delta.type === "signature_delta" && event.delta.signature) {
-      block.signature += event.delta.signature;
-      state.thinkingSignature += event.delta.signature;
-    }
-    if (
-      event.delta.type === "input_json_delta" &&
-      typeof event.delta.partial_json === "string"
-    ) {
-      block.json += event.delta.partial_json;
-      if (block.json.length > MAX_TOOL_ARG_BYTES) {
-        throw new Error(
-          `Tool call arguments exceeded ${MAX_TOOL_ARG_BYTES} bytes — split the file or reduce content size.`,
-        );
-      }
-      if (
-        block.kind === "tool_use" &&
-        block.json.length > 0 &&
-        block.json.length % 4096 < event.delta.partial_json.length
-      ) {
-        result.toolCallDelta = {
-          index,
-          ...(block.id !== undefined ? { id: block.id } : {}),
-          ...(block.name
-            ? { name: fromWireName(block.name) ?? block.name }
-            : {}),
-          argumentsBytes: block.json.length,
-        };
-      }
-    }
+  if (kind === "thinking") {
+    const text = content.thinking ?? "";
+    const signature = content.signature ?? "";
+    state.blocks.set(index, { kind, json: "", text, signature });
+    state.thinking += text;
+    state.thinkingSignature += signature;
+    return {};
   }
+  if (kind !== "tool_use") return {};
+  const identity = content.id === undefined ? {} : { id: content.id };
+  const block: AnthropicStreamBlock = { kind, ...identity, json: "", text: "", signature: "" };
+  state.blocks.set(index, block);
+  if (!content.name) return {};
+  block.name = content.name;
+  const name = fromWireName(content.name) ?? content.name;
+  return { toolCallDelta: { index, ...identity, name, argumentsBytes: 0, nameBecameKnown: true } };
+}
 
-  return result;
+function appendToolInput(block: AnthropicStreamBlock, index: number, fragment: string): StreamUpdate {
+  block.json += fragment;
+  if (block.json.length > MAX_TOOL_ARG_BYTES) {
+    throw new Error(
+      `Tool call arguments exceeded ${MAX_TOOL_ARG_BYTES} bytes — split the file or reduce content size.`,
+    );
+  }
+  if (block.kind !== "tool_use") return {};
+  observeToolArguments(index, block.json);
+  if (block.json.length % 4096 >= fragment.length) return {};
+  return {
+    toolCallDelta: {
+      index,
+      ...(block.id !== undefined ? { id: block.id } : {}),
+      ...(block.name ? { name: fromWireName(block.name) ?? block.name } : {}),
+      argumentsBytes: block.json.length,
+    },
+  };
+}
+
+export function handleAnthropicStreamEvent(state: AnthropicToolStreamState, event: StreamEvent): StreamUpdate {
+  const index = event.index ?? 0;
+  if (event.type === "content_block_start" && event.content_block) return startBlock(state, index, event.content_block);
+  if (event.type !== "content_block_delta" || !event.delta) return {};
+  const block = state.blocks.get(index) ?? { kind: "text", json: "", text: "", signature: "" };
+  state.blocks.set(index, block);
+  return appendBlockDelta(state, index, block, event.delta);
+}
+
+function appendBlockDelta(
+  state: AnthropicToolStreamState,
+  index: number,
+  block: AnthropicStreamBlock,
+  delta: NonNullable<StreamEvent["delta"]>,
+): StreamUpdate {
+  if (delta.type === "text_delta" && delta.text) {
+    block.text += delta.text;
+    state.text += delta.text;
+    return { textDelta: delta.text };
+  }
+  if (delta.type === "thinking_delta" && delta.thinking) {
+    block.text += delta.thinking;
+    state.thinking += delta.thinking;
+    return { thinkingDelta: delta.thinking };
+  }
+  if (delta.type === "signature_delta" && delta.signature) {
+    block.signature += delta.signature;
+    state.thinkingSignature += delta.signature;
+  }
+  if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
+    return appendToolInput(block, index, delta.partial_json);
+  }
+  return {};
 }
 
 export function finalizeAnthropicToolStream(state: AnthropicToolStreamState): {

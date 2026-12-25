@@ -95,7 +95,7 @@ describe("session footer generation metrics", () => {
     const { turn, handlers } = await h.start();
     let updates = 0;
     h.session.subscribe(() => { updates += 1; });
-    expect(rate(h.session)).toBeUndefined();
+    expect(rate(h.session)).toBe("-- tps");
     handlers.onEvent?.({ type: "generation-completed", metrics: { outputTokens: 100, durationMs: 2_000 } });
     expect(rate(h.session)).toBe("50.0 tps");
     expect(updates).toBe(1);
@@ -168,13 +168,20 @@ describe("turn aggregates and exact usage", () => {
 });
 
 describe("live generation callbacks", () => {
-  it("clears the last speed on dispatch and keeps thinking out of the response average", async () => {
+  it("retains speed on dispatch and keeps tools and thinking out of the response average", async () => {
     const h = harness();
     const { turn, handlers } = await h.start();
     const metrics = { outputTokens: 80, durationMs: 2_000 };
     handlers.onEvent({ type: "generation-completed", metrics });
     handlers.onEvent({ type: "model-submitted" });
-    expect(rate(h.session)).toBeUndefined();
+    expect(rate(h.session)).toBe("40.0 tps");
+    handlers.onEvent({ type: "generation-progress", metrics: { phase: "tool", outputTokens: 90, durationMs: 1_000, estimated: true } });
+    expect(rate(h.session)).toBe("~90.0 tps");
+    const tool = { outputTokens: 110, durationMs: 2_000 };
+    handlers.onEvent({ type: "generation-completed", metrics: tool, progress: { ...tool, phase: "tool" } });
+    handlers.onEvent({ type: "status", text: "Running fs.edit" });
+    handlers.onEvent({ type: "model-submitted" });
+    expect(rate(h.session)).toBe("55.0 tps");
     handlers.onEvent({ type: "generation-progress", metrics: { ...metrics, phase: "reasoning" } });
     expect(rate(h.session)).toBe("40.0 tps");
     handlers.onEvent({ type: "generation-progress", metrics: { ...metrics, phase: "response" } });
@@ -189,7 +196,7 @@ describe("live generation callbacks", () => {
     h.finish();
     await turn;
     expect(rate(h.session)).toBe("28.0 tps");
-    expect(h.summary()?.generation).toEqual({ outputTokens: 1_140, durationMs: 9_000 });
+    expect(h.summary()?.generation).toEqual({ outputTokens: 1_250, durationMs: 11_000 });
   });
 
   it("does not republish identical readings or accept late callbacks from settled turns", async () => {

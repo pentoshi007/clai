@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from "node:async_hooks";
+import { attemptScopes, currentAttempt, unrecordedTransportStorage, type AttemptScope, type GenerationAttemptContext } from "./generation-context.js";
 
 import type {
   CompletionRequest,
@@ -15,7 +15,6 @@ import { sessionCacheAffinityKey } from "./cache-affinity.js";
 import { currentSessionAffinity } from "./session-affinity.js";
 import { acknowledgeGenerationSubmission } from "./generation-submission.js";
 import { recordInterruptedGeneration } from "./generation-metrics.js";
-import type { GenerationProgressTracker } from "./generation-progress.js";
 import type { ProviderStreamEvent } from "./stream-events.js";
 
 export type AttemptUsageValue =
@@ -216,21 +215,6 @@ function withSessionAffinityHeaders(
   return { ...init, headers };
 }
 
-interface GenerationAttemptContext {
-  readonly attemptUsage: GenerationAttemptUsageSink | undefined;
-  readonly signal: AbortSignal | undefined;
-  readonly input: GenerationAttemptInput;
-  active?: GenerationAttemptHandle | undefined;
-  admissions: number;
-  startedAt: number;
-  streamUsage?: TokenUsage | undefined;
-  progress?: GenerationProgressTracker | undefined;
-}
-
-type AttemptScope = { current: GenerationAttemptContext | undefined };
-const attemptScopes = new AsyncLocalStorage<AttemptScope>();
-const currentAttempt = (): GenerationAttemptContext | undefined => attemptScopes.getStore()?.current;
-
 export function observeStreamUsage(usage: TokenUsage | undefined): void {
   if (unrecordedTransportStorage.getStore()) return;
   const context = currentAttempt();
@@ -249,8 +233,6 @@ const failedAttemptUsage = (
   context: GenerationAttemptContext,
   error: unknown,
 ): TokenUsage | undefined => canonicalUsageFromError(error) ?? context.streamUsage;
-
-const unrecordedTransportStorage = new AsyncLocalStorage<{ maxOutputTokens?: number }>();
 
 export function withUnrecordedTransport<T>(run: () => T, maxOutputTokens?: number): T {
   return unrecordedTransportStorage.run({ ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}) }, run);

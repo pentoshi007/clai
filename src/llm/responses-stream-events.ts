@@ -1,3 +1,4 @@
+import { observeToolArguments } from "./generation-context.js";
 import type { CompletionResult, NativeToolCall } from "../types.js";
 import { ProviderError } from "./http.js";
 import { ChatShapedResponsesPayload } from "./responses-shape.js";
@@ -48,18 +49,18 @@ function handleFunctionArgsDelta(
   parsed: Record<string, unknown>,
 ): void {
   const delta = typeof parsed.delta === "string" ? parsed.delta : "";
+  const calls = ctx.state.toolCallState;
   const targetId = resolveFunctionArgsTarget(ctx, parsed);
   if (targetId) {
     applyFunctionArgsDelta(ctx, targetId, delta);
+    observeToolArguments([...calls.keys()].indexOf(targetId), calls.get(targetId)!.arguments);
     return;
   }
-  if (delta) {
-    const anyKey = [...ctx.state.toolCallState.keys()].pop();
-    if (anyKey) {
-      ctx.state.toolCallState.get(anyKey)!.arguments += delta;
-      ctx.watchdog.resetIdleTimer();
-    }
-  }
+  const last = [...calls.values()].pop();
+  if (!delta || !last) return;
+  last.arguments += delta;
+  observeToolArguments(calls.size - 1, last.arguments);
+  ctx.watchdog.resetIdleTimer();
 }
 
 function resolveFunctionArgsTarget(

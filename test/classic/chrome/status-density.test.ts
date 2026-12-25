@@ -103,7 +103,7 @@ describe("status rows", () => {
 
   it("places cwd and branch between the hints and the metrics like OpenTUI", () => {
     const row = plainText(statusRows(base(140, { hasDraft: true, cwd: "~/repo/clai", branch: "main", showLocation: true }))[0]!);
-    expect(row).toMatch(new RegExp(`ctrl\\+Q:clear +~/repo/clai \ue0a0 main {3}${CONTEXT_EDIT_ICON} 24\\.1k/128k$`));
+    expect(row).toMatch(new RegExp(`ctrl\\+Q:clear +~/repo/clai \ue0a0 main {3}-- tps · ${CONTEXT_EDIT_ICON} 24\\.1k/128k$`));
     const hidden = plainText(statusRows(base(100, { hasDraft: true, cwd: "~/repo/clai", branch: "main", showLocation: false }))[0]!);
     expect(hidden).not.toContain("~/repo/clai");
   });
@@ -407,6 +407,6 @@ describe("footer generation metrics", () => {
   });
 
   it("does not invent throughput before generation metrics arrive", () => {
-    expect(plainText(statusRows(base(120))[0]!)).not.toContain("tps");
+    expect(plainText(statusRows(base(120))[0]!)).toContain("-- tps");
   });
 });

@@ -2,150 +2,150 @@
 
 exports[`status rows > width=40 · armed-cancel fits and matches its golden 1`] = `
 [
-  "  ⠋ · esc again to cancel       ✎ 24.1k",
+  "  ⠋                    -- tps · ✎ 24.1k",
 ]
 `;
 
 exports[`status rows > width=40 · compacting fits and matches its golden 1`] = `
 [
-  "  ⠋                             ✎ 24.1k",
+  "  ⠋                    -- tps · ✎ 24.1k",
 ]
 `;
 
 exports[`status rows > width=40 · draft fits and matches its golden 1`] = `
 [
-  "                                ✎ 24.1k",
+  "                       -- tps · ✎ 24.1k",
 ]
 `;
 
 exports[`status rows > width=40 · idle fits and matches its golden 1`] = `
 [
-  "                                ✎ 24.1k",
+  "                       -- tps · ✎ 24.1k",
 ]
 `;
 
 exports[`status rows > width=40 · running fits and matches its golden 1`] = `
 [
-  "  ⠋                             ✎ 24.1k",
+  "  ⠋                    -- tps · ✎ 24.1k",
 ]
 `;
 
 exports[`status rows > width=48 · armed-cancel fits and matches its golden 1`] = `
 [
-  "  ⠋ responding · esc again to cancel    ✎ 24.1k",
+  "  ⠋ responding                 -- tps · ✎ 24.1k",
 ]
 `;
 
 exports[`status rows > width=48 · compacting fits and matches its golden 1`] = `
 [
-  "  ⠋ compacting                          ✎ 24.1k",
+  "  ⠋ compacting                 -- tps · ✎ 24.1k",
 ]
 `;
 
 exports[`status rows > width=48 · draft fits and matches its golden 1`] = `
 [
-  "  ctrl+X:cut · ctrl+Q:clear             ✎ 24.1k",
+  "  ctrl+X:cut · ctrl+Q:clear    -- tps · ✎ 24.1k",
 ]
 `;
 
 exports[`status rows > width=48 · idle fits and matches its golden 1`] = `
 [
-  "                                        ✎ 24.1k",
+  "                               -- tps · ✎ 24.1k",
 ]
 `;
 
 exports[`status rows > width=48 · running fits and matches its golden 1`] = `
 [
-  "  ⠋ shell.exec · esc: cancel            ✎ 24.1k",
+  "  ⠋ shell.exec · esc: cancel   -- tps · ✎ 24.1k",
 ]
 `;
 
 exports[`status rows > width=68 · armed-cancel fits and matches its golden 1`] = `
 [
-  "  ⠋ responding · esc again to cancel                   ✎ 24.1k/128k",
+  "  ⠋ responding · esc again to cancel          -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=68 · compacting fits and matches its golden 1`] = `
 [
-  "  ⠋ compacting                                         ✎ 24.1k/128k",
+  "  ⠋ compacting                                -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=68 · draft fits and matches its golden 1`] = `
 [
-  "  ctrl+X:cut · ctrl+Q:clear                            ✎ 24.1k/128k",
+  "  ctrl+X:cut · ctrl+Q:clear                   -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=68 · idle fits and matches its golden 1`] = `
 [
-  "                                                       ✎ 24.1k/128k",
+  "                                              -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=68 · running fits and matches its golden 1`] = `
 [
-  "  ⠋ shell.exec npm test · esc: cancel                  ✎ 24.1k/128k",
+  "  ⠋ shell.exec · esc: cancel                  -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=96 · armed-cancel fits and matches its golden 1`] = `
 [
-  "  ⠋ responding · esc again to cancel                                               ✎ 24.1k/128k",
+  "  ⠋ responding · esc again to cancel                                      -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=96 · compacting fits and matches its golden 1`] = `
 [
-  "  ⠋ compacting                                                                     ✎ 24.1k/128k",
+  "  ⠋ compacting                                                            -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=96 · draft fits and matches its golden 1`] = `
 [
-  "  ctrl+X:cut · ctrl+Q:clear                                                        ✎ 24.1k/128k",
+  "  ctrl+X:cut · ctrl+Q:clear                                               -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=96 · idle fits and matches its golden 1`] = `
 [
-  "                                                                                   ✎ 24.1k/128k",
+  "                                                                          -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=96 · running fits and matches its golden 1`] = `
 [
-  "  ⠋ shell.exec npm test · esc: cancel                                              ✎ 24.1k/128k",
+  "  ⠋ shell.exec npm test · esc: cancel                                     -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=120 · armed-cancel fits and matches its golden 1`] = `
 [
-  "  ⠋ responding · esc again to cancel                                                                       ✎ 24.1k/128k",
+  "  ⠋ responding · esc again to cancel                                                              -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=120 · compacting fits and matches its golden 1`] = `
 [
-  "  ⠋ compacting                                                                                             ✎ 24.1k/128k",
+  "  ⠋ compacting                                                                                    -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=120 · draft fits and matches its golden 1`] = `
 [
-  "  ctrl+X:cut · ctrl+Q:clear                                                                                ✎ 24.1k/128k",
+  "  ctrl+X:cut · ctrl+Q:clear                                                                       -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=120 · idle fits and matches its golden 1`] = `
 [
-  "                                                                                                           ✎ 24.1k/128k",
+  "                                                                                                  -- tps · ✎ 24.1k/128k",
 ]
 `;
 
 exports[`status rows > width=120 · running fits and matches its golden 1`] = `
 [
-  "  ⠋ shell.exec npm test · esc: cancel                                                                      ✎ 24.1k/128k",
+  "  ⠋ shell.exec npm test · esc: cancel                                                             -- tps · ✎ 24.1k/128k",
 ]
 `;

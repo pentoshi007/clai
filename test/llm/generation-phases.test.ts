@@ -74,10 +74,10 @@ describe("reasoning and response throughput", () => {
 });
 
 describe("stream boundaries and buffered answers", () => {
-  it("does not substitute provider totals for tool-only or unmeasurably short streams", () => {
+  it("uses measured output for tool-only calls but ignores unmeasurably short streams", () => {
     now = 4_000;
     progress.observe({ type: "tool_arguments_delta", index: 0, argumentsBytes: 100_000 });
-    expect(progress.finish(now, usage(20_000))).toBeUndefined();
+    expect(progress.finish(now, usage(20_000))).toEqual({ phase: "tool", durationMs: now, outputTokens: 20_000 });
     const burst = new GenerationProgressTracker(() => {}, now);
     expect(burst.finish(0.01, usage(400))).toBeUndefined();
   });

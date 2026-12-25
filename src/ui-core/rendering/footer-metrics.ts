@@ -4,9 +4,9 @@ import { contextChipForDensity, contextEditPrefix } from "./context-limit.js";
 import { statusDensityForWidth } from "./status-segments.js";
 import { renderColumns } from "./text-width.js";
 
-function rateLabel(generation: GenerationProgress | undefined): string | undefined {
+function rateLabel(generation: GenerationProgress | undefined): string {
   const speed = generationTokensPerSecond(generation);
-  if (speed === undefined) return undefined;
+  if (speed === undefined) return "-- tps";
   return `${generation?.estimated ? "~" : ""}${speed.toFixed(1)} tps`;
 }
 
@@ -27,7 +27,7 @@ export function footerMetrics(
   const available = Math.max(0, Math.floor(columns) - 9);
   const rate = rateLabel(generation);
   const labelled = context ? `${contextEditPrefix(unicode)}${context}` : undefined;
-  if (rate && renderColumns(rate) <= available) {
+  if (renderColumns(rate) <= available) {
     const fitsContext = labelled && renderColumns(`${rate} · ${labelled}`) <= available;
     return { rate, context: fitsContext ? context : undefined };
   }

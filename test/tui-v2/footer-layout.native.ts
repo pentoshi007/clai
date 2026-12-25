@@ -76,6 +76,12 @@ try {
   let pending: ReturnType<typeof services.session.submit> | undefined;
   await settle(() => { pending = services.session.submit("measure generation"); });
   assert.ok(finish);
+  await settle(() => activeHandlers?.onEvent({ type: "model-submitted" }));
+  assert.match(setup.captureCharFrame().split("\n")[39]!, /-- tps/);
+  await settle(() => activeHandlers?.onEvent({ type: "generation-progress", metrics: { phase: "tool", outputTokens: 60, durationMs: 2_000, estimated: true } }));
+  assert.match(setup.captureCharFrame().split("\n")[39]!, /~30\.0 tps/);
+  await settle(() => activeHandlers?.onEvent({ type: "model-submitted" }));
+  assert.match(setup.captureCharFrame().split("\n")[39]!, /~30\.0 tps/);
   await settle(() => activeHandlers?.onEvent({
     type: "generation-progress", metrics: { phase: "reasoning", outputTokens: 1_000, durationMs: 4_000, estimated: true },
   }));
