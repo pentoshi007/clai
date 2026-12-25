@@ -9,6 +9,7 @@ export interface PickerOption {
   readonly icon?: string | undefined;
   readonly tone?: PickerOptionTone | undefined;
   readonly effect?: "ultra" | undefined;
+  readonly group?: string | undefined;
 }
 
 export interface PickerFilterOptions {
@@ -68,7 +69,7 @@ export function filterPickerOptions(
     if (score !== undefined) scored.push({ option, score });
   }
   scored.sort((a, b) => a.score - b.score);
-  return scored.map((entry) => entry.option);
+  return scored.map(({ option }) => option.group ? { ...option, group: undefined } : option);
 }
 
 export function activeIndex(options: readonly PickerOption[]): number {

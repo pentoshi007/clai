@@ -34,6 +34,7 @@ import {
   type OAuthConsentInfo,
 } from "./auth/provider.js";
 import type { McpAuthProvider } from "./auth/types.js";
+import { McpSignInError, type McpSignInNeed } from "./auth/sign-in-error.js";
 import type { McpElicitationResult, McpServerElicitationRequest } from "./elicitation.js";
 import { MCP_STATELESS_PROTOCOL_VERSION } from "./types.js";
 import type {
@@ -58,6 +59,12 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 0;
 
 const STOPPED_DETAIL = "stopped for this session; its tools are removed from model requests";
+
+export interface McpLoginOutcome {
+  readonly ok: boolean;
+  readonly detail: string;
+  readonly need?: McpSignInNeed | undefined;
+}
 
 export type McpTransportFactory = (definition: McpServerDefinition) => McpTransport;
 
@@ -88,6 +95,7 @@ interface ConnectionState {
   status: McpServerStatusKind;
   tools: McpToolMetadata[];
   detail: string | undefined;
+  authRequired?: boolean;
   serverInfo: McpServerInfo | undefined;
   instructions?: string | undefined;
   protocolVersion: string | undefined;
@@ -230,8 +238,21 @@ export class McpManager {
 
   needsSignIn(serverName: string): boolean {
     const definition = this.findDefinition(serverName);
-    if (!definition || definition.config.transport === "stdio" || definition.config.auth?.kind !== "oauth") return false;
-    return this.authProviders.get(definition.name)?.needsSignIn?.() ?? false;
+    if (!definition || !this.canLogin(definition.name)) return false;
+    if (this.connections.get(definition.name)?.authRequired) return true;
+    const explicit = definition.config.transport !== "stdio" && definition.config.auth?.kind === "oauth";
+    return explicit && (this.authProviders.get(definition.name)?.needsSignIn?.() ?? false);
+  }
+
+  signedIn(serverName: string): boolean {
+    const name = this.resolveServerName(serverName);
+    if (!name || !this.canLogin(name)) return false;
+    return this.authProviders.get(name)?.needsSignIn?.() === false;
+  }
+
+  async signOut(serverName: string): Promise<void> {
+    const name = this.resolveServerName(serverName);
+    if (name) await this.authProviders.get(name)?.signOut?.();
   }
 
   resolveServerName(serverName: string): string | undefined {
@@ -514,6 +535,7 @@ export class McpManager {
     const timeoutMs = definition.config.connectTimeoutMs ?? this.connectTimeoutMs;
     const { signal, dispose } = withTimeout(parent, timeoutMs);
     const burpDast = isBurpDastServer(definition.name);
+    state.authRequired = false;
     try {
       const managed = burpDast || definition.source.kind === "clai-builtin";
       const roots = managed ? undefined : () => [
@@ -536,11 +558,13 @@ export class McpManager {
         this.applyCatalog(state, await client.listTools({ timeoutMs, signal }));
       } catch (error) {
         state.status = "degraded";
+        state.authRequired = isUnauthorized(error);
         state.tools = [];
         state.detail = this.connectionError(definition, error);
       }
     } catch (error) {
       state.status = "error";
+      state.authRequired = isUnauthorized(error);
       state.tools = [];
       state.detail = this.connectionError(definition, error);
       if (client) await client.close().catch(() => undefined);
@@ -740,6 +764,7 @@ export class McpManager {
     return {
       ...base,
       ...(state.detail !== undefined ? { detail: state.detail } : {}),
+      ...(state.authRequired ? { authRequired: true } : {}),
       ...(state.serverInfo !== undefined ? { serverInfo: state.serverInfo } : {}),
       ...(state.instructions ? { instructions: state.instructions } : {}),
       ...(state.protocolVersion !== undefined ? { protocolVersion: state.protocolVersion } : {}),
@@ -855,7 +880,7 @@ export class McpManager {
     return current.client;
   }
 
-  async login(serverName: string): Promise<{ ok: boolean; detail: string }> {
+  async login(serverName: string): Promise<McpLoginOutcome> {
     const definition = this.findDefinition(serverName);
     if (!definition) {
       return { ok: false, detail: `Unknown MCP server "${serverName}".` };
@@ -887,9 +912,14 @@ export class McpManager {
       return {
         ok: false,
         detail: describeError(error, this.mergedSecrets(definition)),
+        ...(error instanceof McpSignInError ? { need: error.need } : {}),
       };
     }
   }
+}
+
+function isUnauthorized(error: unknown): boolean {
+  return error instanceof McpSignInError || (error instanceof McpTransportError && error.status === 401);
 }
 
 function describeError(error: unknown, secretValues: readonly string[] = []): string {

@@ -230,9 +230,18 @@ export function Picker(props: PickerProps): ReactNode {
         {filtered.length === 0 ? <text content="no matches" style={{ fg: theme.muted, height: 1 }} /> : null}
         <box key="before" style={{ height: window.before, flexShrink: 0 }} />
         {window.rows.map(({ itemIndex: index, lineIndex, line }) => {
-          const focused = index === selected;
           const option = filtered[index]!;
-          const firstLine = lineIndex === 0;
+          if (line.heading || line.padding) {
+            return (
+              <box key={`${option.value}:${lineIndex}`} style={{ width: "100%", height: 1, flexShrink: 0 }}>
+                <text selectable={false} wrapMode="none" style={{ fg: theme.accent, height: 1, attributes: TextAttributes.BOLD }}>
+                  {line.text}
+                </text>
+              </box>
+            );
+          }
+          const focused = index === selected;
+          const firstLine = lineIndex === (items[index]?.leading ?? 0);
           const bg = optionRowBackground(theme, index, focused);
           const gutter = innerW >= 3 ? (focused && firstLine ? "❯ " : " ") : "";
           const icon = firstLine && option.icon && line.text.startsWith(option.icon) ? option.icon : undefined;
@@ -273,14 +282,12 @@ export function Picker(props: PickerProps): ReactNode {
                 services.overlay.selectPicker(option.value);
               }}
             >
-              {line.padding ? null : (
-                <text selectable={false} wrapMode="none" style={{ fg: bodyFg, bg, height: 1, flexShrink: 0 }}>
-                  {gutter ? <span style={{ fg: focused ? theme.white : theme.muted, bg }}>{gutter}</span> : null}
-                  {icon ? <span style={{ fg: ultra ? theme.aqua : focused ? theme.white : pickerToneColor(option.tone, theme), bg }}>{icon}</span> : null}
-                  {head}
-                  {inlineTail ? <span style={{ fg: inlineTailFg, bg }}>{inlineTail}</span> : null}
-                </text>
-              )}
+              <text selectable={false} wrapMode="none" style={{ fg: bodyFg, bg, height: 1, flexShrink: 0 }}>
+                {gutter ? <span style={{ fg: focused ? theme.white : theme.muted, bg }}>{gutter}</span> : null}
+                {icon ? <span style={{ fg: ultra ? theme.aqua : focused ? theme.white : pickerToneColor(option.tone, theme), bg }}>{icon}</span> : null}
+                {head}
+                {inlineTail ? <span style={{ fg: inlineTailFg, bg }}>{inlineTail}</span> : null}
+              </text>
             </box>
           );
         })}

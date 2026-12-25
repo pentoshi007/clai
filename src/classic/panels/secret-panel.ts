@@ -27,11 +27,14 @@ export interface SecretKeyInput {
   readonly state: SecretPanelState;
   readonly chord: string;
   readonly canReview?: boolean | undefined;
+  readonly actions?: SecretRequestView["actions"];
   readonly text?: string | undefined;
 }
 
 export function secretKey(input: SecretKeyInput): PanelKeyResult<SecretPanelState> {
   const { state, chord } = input;
+  const action = input.actions?.find((candidate) => candidate.chord === chord);
+  if (action) return handled(state, { kind: "secret-action", action });
   if (chord === "ctrl+o" && input.canReview) {
     return handled(state, { kind: "view-operation" });
   }
@@ -141,6 +144,7 @@ export function secretView(input: SecretViewInput): PanelFrameInput {
     hints: [
       `${ink.glyphs.enter} submit`,
       ...(input.request.review ? ["ctrl+O view operation"] : []),
+      ...(input.request.actions ?? []).map((action) => action.hint),
       "esc cancel",
     ],
     body: secretBody(input),

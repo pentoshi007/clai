@@ -95,6 +95,20 @@ function singleEntry(root: JsonObject): McpSnippetParseResult {
   return { ok: true, snippet: { name, entry: inputs.length ? { ...entry, inputs } : entry } };
 }
 
+const URL_ALIASES = ["serverUrl", "httpUrl"] as const;
+const OPAQUE_FIELDS = new Set(["env", "environment", "headers", "auth", "oauth", "inputs"]);
+
+function withUrlAliases(value: unknown): unknown {
+  const record = asObject(value);
+  if (!record) return value;
+  const entry = Object.fromEntries(Object.entries(record)
+    .map(([key, child]) => [key, OPAQUE_FIELDS.has(key) ? child : withUrlAliases(child)]));
+  const alias = URL_ALIASES.find((key) => typeof entry[key] === "string");
+  if (!alias || entry.url !== undefined) return entry;
+  const { [alias]: url, ...rest } = entry;
+  return { ...rest, url };
+}
+
 export function decodeMcpServerSnippet(text: string): McpSnippetParseResult {
   let parsed: unknown;
   try {
@@ -104,7 +118,7 @@ export function decodeMcpServerSnippet(text: string): McpSnippetParseResult {
   }
   const root = asObject(parsed);
   if (!root) return { ok: false, error: "MCP server JSON must be an object" };
-  return singleEntry(root);
+  return singleEntry(withUrlAliases(root) as JsonObject);
 }
 
 export function parseMcpServerSnippet(text: string, options: McpWriteOptions = {}): McpSnippetParseResult {
@@ -221,14 +235,7 @@ async function existingConfig(path: string): Promise<JsonObject> {
   return root;
 }
 
-async function writeMcpServerTo(path: string, text: string, options: McpWriteOptions): Promise<McpConfigWriteResult> {
-  const displayPath = displayMcpConfigPath(path, options.workspaceFolder);
-  const parsed = parseMcpServerSnippet(text, options);
-  if (!parsed.ok) return { ok: false, error: parsed.error, path, displayPath };
-  const root = await existingConfig(path);
-  const servers = claimServers(root);
-  const replaced = servers.has(parsed.snippet.name);
-  servers.set(parsed.snippet.name, parsed.snippet.entry);
+async function replaceConfig(path: string, root: JsonObject, servers: Map<string, JsonObject>): Promise<void> {
   const body = `${JSON.stringify(canonicalRoot(root, servers), null, 2)}\n`;
   const directory = dirname(path);
   const temporary = join(directory, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
@@ -240,6 +247,31 @@ async function writeMcpServerTo(path: string, text: string, options: McpWriteOpt
       mode: 0o600,
     });
     await rename(temporary, path);
+  } catch (error) {
+    await unlink(temporary).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function removeMcpServer(path: string, name: string): Promise<void> {
+  await withMcpStorageLock(`config:${path}`, async () => {
+    const root = await existingConfig(path);
+    const servers = claimServers(root);
+    if (!servers.delete(name)) throw new Error(`${name} is not in ${displayMcpConfigPath(path)}`);
+    await replaceConfig(path, root, servers);
+  });
+}
+
+async function writeMcpServerTo(path: string, text: string, options: McpWriteOptions): Promise<McpConfigWriteResult> {
+  const displayPath = displayMcpConfigPath(path, options.workspaceFolder);
+  const parsed = parseMcpServerSnippet(text, options);
+  if (!parsed.ok) return { ok: false, error: parsed.error, path, displayPath };
+  const root = await existingConfig(path);
+  const servers = claimServers(root);
+  const replaced = servers.has(parsed.snippet.name);
+  servers.set(parsed.snippet.name, parsed.snippet.entry);
+  try {
+    await replaceConfig(path, root, servers);
     return {
       ok: true,
       path,
@@ -248,7 +280,6 @@ async function writeMcpServerTo(path: string, text: string, options: McpWriteOpt
       replaced,
     };
   } catch (error) {
-    await unlink(temporary).catch(() => undefined);
     return {
       ok: false,
       error: `could not write MCP config: ${error instanceof Error ? error.message : String(error)}`,

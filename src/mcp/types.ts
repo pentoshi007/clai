@@ -285,6 +285,7 @@ export interface McpServerStatus {
   readonly toolCount: number;
   readonly signature: string;
   readonly detail?: string | undefined;
+  readonly authRequired?: boolean | undefined;
   readonly instructions?: string | undefined;
   readonly serverInfo?: McpServerInfo | undefined;
   readonly protocolVersion?: string | undefined;

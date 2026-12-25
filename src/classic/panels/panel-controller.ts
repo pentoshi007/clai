@@ -243,6 +243,7 @@ export class PanelController {
           chord,
           text,
           canReview: Boolean(snapshot.overlay.request.review),
+          actions: snapshot.overlay.request.actions,
         });
         this.publish({ ...snapshot, secret: result.state });
         this.apply(result.effects);

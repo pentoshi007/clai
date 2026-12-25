@@ -4,12 +4,15 @@ import { validMcpHeader } from "../../mcp/validation.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import { sanitizeDisplayText } from "../rendering/sanitize-display.js";
 
-export async function chooseMcpOption(services: AppServices, question: string, choices: readonly string[]) {
+export type McpChoice = string | { readonly label: string; readonly description: string };
+
+export async function chooseMcpOption(services: AppServices, question: string, choices: readonly McpChoice[]) {
+  const options = choices.map((choice) => typeof choice === "string" ? { label: choice } : choice);
   const result = await services.overlay.openQuestions({ questions: [{
-    header: "MCP", question, multiSelect: false, options: choices.map((label) => ({ label })),
+    header: "MCP", question, multiSelect: false, options,
   }] });
   const selected = result?.[0]?.selected[0];
-  return selected && choices.includes(selected) ? selected : undefined;
+  return options.some(({ label }) => label === selected) ? selected : undefined;
 }
 
 export async function publicMcpField(services: AppServices, title: string, prompt: string, initialValue?: string) {

@@ -16,6 +16,7 @@ export interface McpAuthProvider {
   ): Promise<boolean>;
   liveSecrets(): readonly string[];
   needsSignIn?(): boolean;
+  signOut?(): Promise<void>;
 }
 
 export interface McpAuthRequestOptions {

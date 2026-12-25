@@ -232,8 +232,17 @@ export function pickerView(input: PickerViewInput): PickerView {
       if (item.top + item.height <= top || item.top >= top + capacity) return;
       const active = index === cursor;
       const option = filtered[index];
-      item.lines.forEach((line, offset) => {
-        if (item.top + offset < top || item.top + offset >= top + capacity) return;
+      item.lines.forEach((line, lineIndex) => {
+        if (item.top + lineIndex < top || item.top + lineIndex >= top + capacity) return;
+        if (line.padding) {
+          body.push("");
+          return;
+        }
+        if (line.heading) {
+          body.push(ink.style(line.text.slice(0, width), { fg: "accent", bold: true }));
+          return;
+        }
+        const offset = lineIndex - (item.leading ?? 0);
         const marker = width >= 3 ? active && offset === 0 ? `${ink.glyphs.promptMark} ` : "  " : "";
         if (active) {
           body.push(ink.selectedRow(`${marker}${line.text}`, width));

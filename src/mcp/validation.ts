@@ -25,6 +25,7 @@ const KNOWN_TYPES: Readonly<Record<string, McpTransportKind>> = {
   remote: "http",
   http: "http",
   "streamable-http": "http",
+  streamablehttp: "http",
   "http-stream": "http",
   sse: "sse",
 };

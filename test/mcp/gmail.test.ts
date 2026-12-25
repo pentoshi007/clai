@@ -147,8 +147,18 @@ async function answerSecret(title: string, value: string, reveal: boolean): Prom
   app.overlay.answerSecret(value);
 }
 
-async function addGmail(): Promise<void> {
+async function chooseOption(label: string): Promise<void> {
+  await vi.waitFor(() => {
+    const state = app.overlay.getState();
+    if (state.kind !== "question") throw new Error(`Expected a choice, got ${state.kind}`);
+    expect(state.request.questions[0]!.options.map((option) => option.label)).toContain(label);
+  });
+  app.overlay.answerQuestions([{ selected: [label] }]);
+}
+
+async function addGmail(access = "Read, draft, send and organize"): Promise<void> {
   const added = app.commands.dispatch({ name: "mcp", args: "add gmail" });
+  await chooseOption(access);
   await answerSecret("GOOGLE_OAUTH_CLIENT_ID", clientId, true);
   await answerSecret("GOOGLE_OAUTH_CLIENT_SECRET", CLIENT_SECRET, false);
   await added;
@@ -224,6 +234,24 @@ it("recovers from an unauthenticated call and stores the sign-in under the confi
   app = build();
   await app.mcp.ensureReady();
   expect(app.mcp.needsSignIn("gmail")).toBe(false);
+});
+
+it("changes permissions and signs out from the server menu without asking for the client again", async () => {
+  await addGmail("Read only");
+  expect(authorizationUrl!.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/gmail.readonly");
+  authorizationUrl = undefined;
+
+  await app.commands.dispatch({ name: "mcp", args: "manage gmail" });
+  app.overlay.selectPicker("access");
+  await chooseOption("Read, draft, send and organize");
+  await vi.waitFor(() => expect(authorizationUrl?.searchParams.get("scope")).toContain("gmail.compose"));
+  await vi.waitFor(() => expect(app.mcp.signedIn("gmail")).toBe(true));
+  expect(authorizationUrl!.searchParams.get("client_id")).toBe(clientId);
+
+  await vi.waitFor(() => expect(app.overlay.isOpen()).toBe(false));
+  await app.commands.dispatch({ name: "mcp", args: "manage gmail" });
+  app.overlay.selectPicker("sign-out");
+  await vi.waitFor(() => expect(app.mcp.needsSignIn("gmail")).toBe(true));
 });
 
 it("sends mail only after the user answers Google's approval form", async () => {

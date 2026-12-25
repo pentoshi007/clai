@@ -9,6 +9,7 @@ import {
 import { createPkcePair } from "./pkce.js";
 import { registerOAuthClient } from "./registration.js";
 import { runLoopbackAuthorization, type LoopbackAuthorizationParams } from "./loopback.js";
+import { McpSignInError } from "./sign-in-error.js";
 import { pollDeviceTokens, requestDeviceAuthorization } from "./device.js";
 import { canonicalResourceUri } from "./security.js";
 import {
@@ -39,6 +40,11 @@ import type {
 
 const REFRESH_SKEW_MS = 60_000;
 const DEFAULT_CLIENT_NAME = "clai";
+
+function rejectedRegistration(error: unknown): never {
+  if (error instanceof McpTransportError && error.kind === "protocol") throw new McpSignInError("client", error.message);
+  throw error;
+}
 
 function scopeList(scope: string | undefined): string[] {
   return scope?.split(/\s+/).filter(Boolean) ?? [];
@@ -201,6 +207,17 @@ class OAuthProvider implements McpAuthProvider {
     return required.every((scope) => covered.has(scope));
   }
 
+  async signOut(): Promise<void> {
+    const issuer = this.cached?.issuer ?? this.issuer ?? this.config.authorizationServer;
+    if (issuer) await this.store.remove(this.tokenKey(issuer));
+    this.cached = undefined;
+    this.warmed = true;
+    this.clientId = this.config.clientId;
+    this.clientSecret = this.config.clientSecret;
+    this.scope = this.config.scopes?.join(" ");
+    this.redirectUri = undefined;
+  }
+
   needsSignIn(): boolean {
     const tokens = this.cached;
     if (!tokens || !this.matchesConfiguration(tokens)) return true;
@@ -346,7 +363,10 @@ class OAuthProvider implements McpAuthProvider {
       );
       if (!prm) {
         const issuer = this.config.authorizationServer ?? new URL(this.resource).origin;
-        const metadata = await discoverAuthorizationServerMetadata(issuer, this.metadataDeps());
+        const metadata = await discoverAuthorizationServerMetadata(issuer, this.metadataDeps()).catch((error: unknown) => {
+          if (error instanceof McpTransportError && error.kind === "protocol") throw new McpSignInError("credentials", error.message);
+          throw error;
+        });
         return { issuer, metadata, scopes: [] };
       }
     }
@@ -502,7 +522,7 @@ class OAuthProvider implements McpAuthProvider {
       };
     }
     if (!metadata.registrationEndpoint) {
-      throw new McpTransportError("protocol", this.missingClientMessage());
+      throw new McpSignInError("client", this.missingClientMessage());
     }
     const registration = await registerOAuthClient(
       {
@@ -512,7 +532,7 @@ class OAuthProvider implements McpAuthProvider {
         ...(scope ? { scope } : {}),
       },
       this.metadataDeps(),
-    );
+    ).catch(rejectedRegistration);
     this.clientId = registration.clientId;
     this.clientSecret = registration.clientSecret;
     return registration;
@@ -658,7 +678,7 @@ class OAuthProvider implements McpAuthProvider {
       };
     }
     if (!metadata.registrationEndpoint) {
-      throw new McpTransportError("protocol", this.missingClientMessage());
+      throw new McpSignInError("client", this.missingClientMessage());
     }
     const registration = await registerOAuthClient(
       {
@@ -669,7 +689,7 @@ class OAuthProvider implements McpAuthProvider {
         deviceFlow: true,
       },
       this.metadataDeps(),
-    );
+    ).catch(rejectedRegistration);
     this.clientId = registration.clientId;
     this.clientSecret = registration.clientSecret;
     return registration;

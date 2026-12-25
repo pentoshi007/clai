@@ -36,9 +36,16 @@ export interface PickerRequest {
   readonly adjustment?: { readonly hint: string } | undefined;
 }
 
+export interface SecretAction {
+  readonly chord: string;
+  readonly hint: string;
+  readonly run: () => void;
+}
+
 export interface SecretRequestView {
   readonly title: string;
   readonly prompt: string;
+  readonly actions?: readonly SecretAction[] | undefined;
   readonly review?: OperationReview | undefined;
   readonly reveal?: boolean | undefined;
   readonly initialValue?: string | undefined;

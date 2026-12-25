@@ -25,6 +25,7 @@ import { isClientOwnedToolName } from "../tools/registry.js";
 import { McpTransportError } from "./transport.js";
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
 import type { OAuthConsentInfo } from "./auth/provider.js";
+import type { McpSignInNeed } from "./auth/sign-in-error.js";
 import type { McpNormalizedResult, McpRequestOptions, McpServerDefinition, McpSnapshot, McpToolMetadata } from "./types.js";
 
 export type McpRuntimeSelection =
@@ -42,6 +43,8 @@ export interface McpRuntimeState {
   readonly catalogSignature: string;
   readonly error?: string | undefined;
 }
+
+export type McpLoginResult = ToolResult & { readonly signInNeed?: McpSignInNeed | undefined };
 
 export interface McpRuntimeOptions {
   readonly manager?: McpManager | undefined;
@@ -1013,7 +1016,7 @@ export class McpRuntime {
     return { ok: false, output: `${base} · status: ${detail}.`, exitCode: 1 };
   }
 
-  async agentLogin(serverName: string): Promise<ToolResult> {
+  async agentLogin(serverName: string): Promise<McpLoginResult> {
     if (!serverName || serverName.trim().length === 0) {
       return {
         ok: false,
@@ -1030,6 +1033,7 @@ export class McpRuntime {
       ok: result.ok,
       output: result.detail,
       exitCode: result.ok ? 0 : 1,
+      ...(result.need ? { signInNeed: result.need } : {}),
     };
   }
 
@@ -1039,6 +1043,15 @@ export class McpRuntime {
 
   needsSignIn(serverName: string): boolean {
     return this.manager.needsSignIn(serverName);
+  }
+
+  signedIn(serverName: string): boolean {
+    return this.manager.signedIn(serverName);
+  }
+
+  async signOut(serverName: string, options: { readonly reconnect: boolean } = { reconnect: true }): Promise<McpRuntimeState> {
+    await this.manager.signOut(serverName);
+    return options.reconnect ? this.reconnect(serverName) : this.state;
   }
 
   promptCatalog(options: McpPromptOptions): McpPromptCatalog {

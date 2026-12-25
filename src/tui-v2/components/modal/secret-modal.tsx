@@ -97,6 +97,12 @@ export function SecretModal(props: SecretModalProps): ReactNode {
       services.cancel.abortForeground();
       return;
     }
+    const action = request.actions?.find((candidate) => candidate.chord === chord);
+    if (action) {
+      key.preventDefault();
+      action.run();
+      return;
+    }
     if (chord === "ctrl+o" && request.review) {
       key.preventDefault();
       services.overlay.openOperationReview();
@@ -216,7 +222,13 @@ export function SecretModal(props: SecretModalProps): ReactNode {
       <box style={{ flexDirection: "row", width: "100%" }}>
         <text style={{ fg: theme.cyan, attributes: TextAttributes.BOLD }}>› </text>
         <text style={{ fg: theme.cyan }}>
-          {`enter submit${request.review ? "  ·  ctrl+O view operation" : ""}  ·  esc cancel  ·  ctrl+C cancel (again to quit)`}
+          {[
+            "enter submit",
+            ...(request.review ? ["ctrl+O view operation"] : []),
+            ...(request.actions ?? []).map((action) => action.hint),
+            "esc cancel",
+            "ctrl+C cancel (again to quit)",
+          ].join("  ·  ")}
         </text>
       </box>
     </box>

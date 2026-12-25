@@ -3,109 +3,62 @@ import { isBurpDastServer } from "../../mcp/burp-dast.js";
 import { displayMcpConfigPath, projectMcpConfigPath } from "../../mcp/config-file.js";
 import { formatCatalog, formatStatuses, formatToolLine, serverChoices } from "../../mcp/format.js";
 import { KNOWN_MCP_SERVERS, knownMcpServer } from "../../mcp/known-servers.js";
-import { addJsonServer, guidedMcpServer, installKnownServer } from "./mcp-add.js";
-import { clearMcpInputs, findSetupServer, needsBuiltinSetup, setupMcp, setupServers } from "./mcp-setup.js";
-import { formatMcpToken } from "../../mcp/mentions.js";
+import { looksLikePastedServer } from "../../mcp/pasted-server.js";
 import { mcpSelectionLabel } from "../../mcp/runtime.js";
-import { MCP_SOURCE_LABELS, type McpServerStatus } from "../../mcp/types.js";
-import type { PickerOption } from "../rendering/picker-filter.js";
+import type { McpServerStatus } from "../../mcp/types.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
-import { composerActionPort } from "../composer/composer-action-port.js";
 import { setupBurpDast } from "./burp-dast-setup.js";
+import { addPastedServer, guidedMcpServer, installKnownServer } from "./mcp-add.js";
+import {
+  activateServer, completeSetup, configureServer, countLabel, reportMcpError, selectServer, signInServer, zapWarning,
+} from "./mcp-connect.js";
+import {
+  ADD_VALUE, ALL_VALUE, BURP_DAST_VALUE, FIX_PREFIX, GUIDED_VALUE, KNOWN_PREFIX, LOGIN_PREFIX, OFF_VALUE, SETUP_VALUE,
+  mcpPickerOptions, mcpPickerTitle, pickerServerName,
+} from "./mcp-picker.js";
+import { openServerMenu } from "./mcp-server-menu.js";
+import { clearMcpInputs, findSetupServer, needsBuiltinSetup, setupServers } from "./mcp-setup.js";
+import { openToolBrowser } from "./mcp-tools-view.js";
 
-const ADD_VALUE = "__mcp_add__";
-const GUIDED_VALUE = "__mcp_guided__";
-const SETUP_VALUE = "__mcp_setup__";
-const BURP_DAST_VALUE = "__mcp_burp_dast__";
-const KNOWN_PREFIX = "__mcp_known__:";
-const LOGIN_PREFIX = "__mcp_login__:";
-const ALL_VALUE = "__mcp_all__";
-const OFF_VALUE = "__mcp_off__";
+type McpSubcommandHandler = (services: AppServices, tail: string) => void | Promise<void>;
 
 function selectionText(services: AppServices): string {
   return mcpSelectionLabel(services.mcp.getState().selection);
 }
 
-function statusDescription(status: McpServerStatus): string {
-  const source = MCP_SOURCE_LABELS[status.source.kind];
-  const detail = status.detail ? ` · ${status.detail}` : "";
-  if (status.status === "available") return `Built-in · ${status.source.path}${detail}`;
-  return `${status.status} · ${status.transport} · ${status.toolCount} tool${status.toolCount === 1 ? "" : "s"} · ${source} (${status.source.kind}) · ${status.source.path}${detail}`;
-}
-
-function resolveServer(
-  statuses: readonly McpServerStatus[],
-  query: string,
-): McpServerStatus | undefined {
+function resolveServer(statuses: readonly McpServerStatus[], query: string): McpServerStatus | undefined {
   const needle = query.trim().toLowerCase();
   const exact = statuses.find((status) => status.name.toLowerCase() === needle);
   if (exact) return exact;
-  const partial = statuses.filter((status) =>
-    status.name.toLowerCase().includes(needle),
-  );
+  const partial = statuses.filter((status) => status.name.toLowerCase().includes(needle));
   return partial.length === 1 ? partial[0] : undefined;
 }
 
-function resolveConfiguredServer(
-  services: AppServices,
-  query: string,
-): McpServerStatus | undefined {
-  const snapshot = services.mcp.getState().snapshot;
+function resolveConfiguredServer(services: AppServices, query: string): McpServerStatus | undefined {
+  const { snapshot } = services.mcp.getState();
   const direct = resolveServer(serverChoices(snapshot), query);
   if (direct) return direct;
   const needle = query.trim().toLowerCase();
-  const alias = snapshot.shadowed.find(
-    (entry) => entry.name.toLowerCase() === needle,
-  );
-  if (!alias) return undefined;
-  return snapshot.statuses.find((status) => status.name === alias.shadowedByName);
+  const alias = snapshot.shadowed.find((entry) => entry.name.toLowerCase() === needle);
+  return alias && snapshot.statuses.find((status) => status.name === alias.shadowedByName);
 }
 
-async function activateServer(services: AppServices, status: McpServerStatus): Promise<void> {
-  if (status.status === "ready") return selectServer(services, status);
-  if (status.source.kind === "clai-builtin" && (status.status === "error" || await needsBuiltinSetup(services, status))) {
-    return setupCommand(services, status.name);
+function requireServer(services: AppServices, query: string, command: string): McpServerStatus | undefined {
+  const status = resolveConfiguredServer(services, query);
+  if (!status) {
+    services.session.notice("warn", query ? `no unique MCP server matching "${query}"` : `usage: /mcp ${command} <server>`);
   }
-  if (status.status !== "available") return selectServer(services, status);
-  services.session.notice("info", `starting ${status.name} MCP · ${status.detail}`);
-  const state = await services.mcp.startAvailable([status.name]);
-  const next = state.snapshot.statuses.find((entry) => entry.name === status.name);
-  if (next) return selectServer(services, next);
-  services.session.notice("warn", state.error ?? `MCP server ${status.name} is no longer available.`);
-}
-
-function zapWarning(status: McpServerStatus): string | undefined {
-  if (status.source.kind !== "clai-builtin" || status.name !== "zap") return;
-  if (status.status === "error" || status.status === "degraded") return status.detail;
-}
-
-function selectServer(services: AppServices, status: McpServerStatus, announce = true): void {
-  if (status.status !== "ready") {
-    const action = status.status === "stopped" ? "start" : "reconnect";
-    const detail = status.detail ? ` · ${status.detail}` : "";
-    services.session.notice("warn", zapWarning(status) ?? `MCP server ${status.name} is ${status.status}${detail} · use /mcp ${action} ${status.name}`);
-    return;
-  }
-  const token = formatMcpToken(status.name);
-  if (composerActionPort.insert(`${token} `)) {
-    services.focus.focusRegion("composer");
-    return;
-  }
-  services.mcp.selectServer(status.name);
-  if (!announce) return;
-  services.session.notice(
-    "info",
-    `type ${token} in your prompt to use this server · ${status.toolCount} live tool${status.toolCount === 1 ? "" : "s"}`,
-  );
+  return status;
 }
 
 function locationLines(services: AppServices): string[] {
   const target = projectMcpConfigPath();
+  const { snapshot } = services.mcp.getState();
   const paths = new Set<string>([
-    ...services.mcp.getState().snapshot.statuses
+    ...snapshot.statuses
       .filter((status) => status.source.kind !== "clai-session" && status.source.kind !== "clai-builtin")
       .map((status) => status.source.path),
-    ...services.mcp.getState().snapshot.invalid.map((entry) => entry.source.path),
+    ...snapshot.invalid.map((entry) => entry.source.path),
   ]);
   paths.delete(target);
   return [
@@ -114,182 +67,26 @@ function locationLines(services: AppServices): string[] {
   ];
 }
 
-async function loginServer(
-  services: AppServices,
-  query: string,
-): Promise<boolean> {
-  const status = resolveConfiguredServer(services, query);
-  if (!status) {
-    services.session.notice(
-      "warn",
-      query
-        ? `no unique MCP server matching "${query}"`
-        : "usage: /mcp login <server>",
-    );
-    return false;
-  }
-  if (!services.mcp.canLogin(status.name)) {
-    services.session.notice(
-      "warn",
-      `MCP server ${status.name} is not configured for OAuth login`,
-    );
-    return false;
-  }
-  services.session.notice("info", `starting sign-in for MCP server ${status.name}…`);
-  const result = await services.mcp.agentLogin(status.name);
-  services.session.notice(result.ok ? "info" : "warn", result.output);
-  if (!result.ok) return false;
-  const next = services.mcp
-    .getState()
-    .snapshot.statuses.find((candidate) => candidate.name === status.name);
-  if (next?.status === "ready") selectServer(services, next);
-  return true;
-}
-
-async function finishAdd(services: AppServices, status: McpServerStatus | undefined, login = false): Promise<void> {
-  if (!status) return;
-  if (status.status === "ready" && !services.mcp.needsSignIn(status.name)) return selectServer(services, status, false);
-  if (login && services.mcp.canLogin(status.name)) await loginServer(services, status.name);
+function openTextPager(services: AppServices, title: string, body: string): void {
+  services.overlay.openPager(title, body, undefined, undefined, "plain");
 }
 
 async function addKnownServer(services: AppServices, query: string): Promise<void> {
   const known = knownMcpServer(query);
   if (!known) {
     const catalog = KNOWN_MCP_SERVERS.map((server) => server.id).join(", ");
-    services.session.notice("warn", `unknown catalog server "${query}" · catalog: ${catalog} · or paste a JSON server object`);
+    services.session.notice("warn", `unknown catalog server "${query}" · catalog: ${catalog} · or paste a JSON definition or URL`);
     return;
   }
   const existing = findSetupServer(services, known.id);
-  if (existing && "errors" in existing) return setupCommand(services, existing.name);
+  if (existing && "errors" in existing) return configureServer(services, existing);
   if (existing) {
+    if (services.mcp.needsSignIn(existing.name)) return signInServer(services, existing);
     if (existing.status === "ready") return selectServer(services, existing);
-    services.session.notice("info", `MCP server ${known.id} is ${existing.status} · use /mcp setup ${known.id}`);
+    services.session.notice("info", `MCP server ${known.id} is ${existing.status} · use /mcp manage ${known.id}`);
     return;
   }
-  await finishAdd(services, await installKnownServer(services, known), known.oauth);
-}
-function pickerTitle(services: AppServices): string {
-  const state = services.mcp.getState();
-  const statuses = state.snapshot.statuses;
-  const ready = statuses.filter((status) => status.status === "ready").length;
-  const target = displayMcpConfigPath(projectMcpConfigPath());
-  const progress = state.refreshing
-    ? " · connecting…"
-    : state.snapshot.createdAt === 0
-      ? " · discovering…"
-      : "";
-  return `MCP · ${target} · ${ready}/${statuses.length} live · ${state.activeToolCount} active tools${progress}`;
-}
-
-function canSignIn(
-  services: AppServices,
-  status: McpServerStatus,
-): boolean {
-  if (!services.mcp.canLogin(status.name)) return false;
-  if (status.status === "ready") return services.mcp.needsSignIn(status.name);
-  return status.status === "error" || status.status === "degraded";
-}
-
-const MCP_STATUS_ICON: Record<McpServerStatus["status"], { icon: string; tone: PickerOption["tone"] }> = {
-  available: { icon: "→", tone: "accent" },
-  ready: { icon: "●", tone: "success" },
-  connecting: { icon: "⟳", tone: "warn" },
-  degraded: { icon: "◐", tone: "warn" },
-  error: { icon: "✗", tone: "error" },
-  disabled: { icon: "■", tone: "muted" },
-  stopped: { icon: "■", tone: "muted" },
-};
-
-function serverPickerOptions(services: AppServices): PickerOption[] {
-  const state = services.mcp.getState();
-  return serverChoices(state.snapshot).map((status) => {
-    const signIn = canSignIn(services, status);
-    const style = signIn
-      ? { icon: "→", tone: "warn" as const }
-      : MCP_STATUS_ICON[status.status];
-    return {
-      value: signIn ? `${LOGIN_PREFIX}${status.name}` : status.name,
-      label: `${signIn ? "sign in" : status.status === "ready" ? "live" : status.status} · ${status.name}`,
-      description: signIn
-        ? `OAuth sign-in · ${statusDescription(status)}`
-        : statusDescription(status),
-      active:
-        state.selection.mode === "servers" &&
-        state.selection.serverNames.includes(status.name),
-      icon: style.icon,
-      tone: style.tone,
-    };
-  });
-}
-
-function knownPickerOptions(
-  statuses: readonly McpServerStatus[],
-): PickerOption[] {
-  const configured = new Set(statuses.map((status) => status.name.toLowerCase()));
-  return KNOWN_MCP_SERVERS.filter(
-    (server) => !configured.has(server.id) && !configured.has(server.title.toLowerCase()),
-  ).map((server) => ({
-    value: `${KNOWN_PREFIX}${server.id}`,
-    label: `add ${server.title}`,
-    description: [server.summary, server.oauth ? "OAuth sign-in" : server.requires,
-      ...server.secrets.map((field) => `${field.env}${field.optional ? " (optional)" : ""}`),
-    ].filter(Boolean).join(" · "),
-    icon: "+",
-    tone: "accent",
-  }));
-}
-
-function pickerOptions(services: AppServices): PickerOption[] {
-  const state = services.mcp.getState();
-  const target = displayMcpConfigPath(projectMcpConfigPath());
-  return [
-    {
-      value: ADD_VALUE,
-      label: "add MCP server",
-      description: `paste one JSON server object · merge into ${target}`,
-      icon: "+",
-      tone: "accent",
-    },
-    {
-      value: GUIDED_VALUE,
-      label: "add MCP server · guided",
-      description: "HTTP, SSE or local program · authentication, headers and environment variables",
-      icon: "+",
-      tone: "accent",
-    },
-    {
-      value: SETUP_VALUE,
-      label: "configure credentials and inputs",
-      description: "set up ZAP, Caido, browser paths or a configured server · /mcp setup",
-      icon: "→",
-      tone: "accent",
-    },
-    {
-      value: BURP_DAST_VALUE,
-      label: "set up Burp Suite DAST",
-      description: "read-only scan status and findings · HTTPS dashboard and API key",
-      icon: "+",
-      tone: "accent",
-    },
-    ...serverPickerOptions(services),
-    ...knownPickerOptions(state.snapshot.statuses),
-    {
-      value: OFF_VALUE,
-      label: "MCP tools off",
-      description: "default · hide MCP tools from agent requests for this session",
-      active: state.selection.mode === "off",
-      icon: "○",
-      tone: "muted",
-    },
-    {
-      value: ALL_VALUE,
-      label: "all live servers",
-      description: "expose every ready MCP tool for this session",
-      active: state.selection.mode === "all",
-      icon: "●",
-      tone: "success",
-    },
-  ];
+  await completeSetup(services, await installKnownServer(services, known), known.oauth);
 }
 
 async function pickMcp(services: AppServices, value: string): Promise<void> {
@@ -297,81 +94,48 @@ async function pickMcp(services: AppServices, value: string): Promise<void> {
   if (value === GUIDED_VALUE) return addCommand(services, "guided");
   if (value === SETUP_VALUE) return openSetupPicker(services);
   if (value === BURP_DAST_VALUE) return addBurpDast(services);
-  if (value.startsWith(KNOWN_PREFIX)) return addKnownServer(services, value.slice(KNOWN_PREFIX.length));
-  if (value.startsWith(LOGIN_PREFIX)) return loginCommand(services, value.slice(LOGIN_PREFIX.length));
   if (value === ALL_VALUE) return allCommand(services);
   if (value === OFF_VALUE) return offCommand(services);
+  if (value.startsWith(KNOWN_PREFIX)) return addKnownServer(services, value.slice(KNOWN_PREFIX.length));
+  if (value.startsWith(LOGIN_PREFIX)) return loginCommand(services, value.slice(LOGIN_PREFIX.length));
+  if (value.startsWith(FIX_PREFIX)) return manageCommand(services, value.slice(FIX_PREFIX.length));
   const status = serverChoices(services.mcp.getState().snapshot).find((entry) => entry.name === value);
-  if (status) await activateServer(services, status);
+  if (!status) return;
+  if (status.status === "ready" || status.status === "available") return activateServer(services, status);
+  manageCommand(services, status.name);
 }
 
 function openPicker(services: AppServices): void {
   services.overlay.openPicker({
-    title: pickerTitle(services), searchDescription: true, twoLine: true, options: pickerOptions(services),
+    title: mcpPickerTitle(services), searchDescription: true, twoLine: true, options: mcpPickerOptions(services),
+    preserveSelection: true, rowAction: { chord: "ctrl+o", hint: "ctrl+O manage server" },
   }, (value) => {
     services.overlay.close();
-    void pickMcp(services, value).catch((error: unknown) => commandError(services, error));
+    void pickMcp(services, value).catch((error: unknown) => reportMcpError(services, error));
+  }, (value) => {
+    const name = pickerServerName(value);
+    if (!name) return;
+    services.overlay.close();
+    manageCommand(services, name);
   });
 }
 
 function refreshOpenPicker(services: AppServices): void {
   const state = services.overlay.getState();
   if (state.kind !== "picker" || !state.request.options.some((option) => option.value === ADD_VALUE)) return;
-  services.overlay.replacePickerOptions(
-    pickerOptions(services),
-    pickerTitle(services),
-  );
+  services.overlay.replacePickerOptions(mcpPickerOptions(services), mcpPickerTitle(services));
 }
 
-function catalogText(services: AppServices): string {
-  const state = services.mcp.getState();
-  const discovery = state.snapshot;
-  const warnings = services.mcp
-    .getState()
-    .snapshot.statuses.filter((status) => status.detail)
-    .map((status) => `  ${status.name}: ${status.detail}`);
-  return [
-    ...locationLines(services),
-    "",
-    `Selection: ${selectionText(services)} · active tools: ${state.activeToolCount} · catalog: ${state.catalogSignature}`,
-    state.refreshing ? "Refresh: in progress" : "Refresh: idle",
-    state.error ? `Runtime warning: ${state.error}` : "",
-    "",
-    formatCatalog(discovery),
-    ...(warnings.length > 0 ? ["", "Server details:", ...warnings] : []),
-  ]
-    .filter((line, index, lines) => line !== "" || lines[index - 1] !== "")
-    .join("\n")
-    .trim();
+function manageCommand(services: AppServices, tail: string): void {
+  const name = resolveConfiguredServer(services, tail)?.name ?? findSetupServer(services, tail)?.name;
+  if (name && openServerMenu(services, name)) return;
+  services.session.notice("warn", tail ? `no unique MCP server matching "${tail}"` : "usage: /mcp manage <server>");
 }
 
-function toolText(services: AppServices, serverName?: string): string {
-  const tools = services.mcp
-    .getState()
-    .snapshot.tools.filter((tool) => !serverName || tool.serverName === serverName);
-  if (tools.length === 0) {
-    return serverName
-      ? `No live tools are available from MCP server ${serverName}.`
-      : "No live MCP tools are available.";
-  }
-  return tools.map(formatToolLine).join("\n");
-}
-
-async function reconnect(
-  services: AppServices,
-  query: string,
-): Promise<void> {
-  const status = resolveConfiguredServer(services, query);
-  if (!status) {
-    services.session.notice(
-      "warn",
-      query
-        ? `no unique MCP server matching "${query}"`
-        : "usage: /mcp reconnect <server>",
-    );
-    return;
-  }
-  if (await needsBuiltinSetup(services, status)) return setupCommand(services, status.name);
+async function reconnect(services: AppServices, query: string): Promise<void> {
+  const status = requireServer(services, query, "reconnect");
+  if (!status) return;
+  if (await needsBuiltinSetup(services, status)) return configureServer(services, status);
   services.session.notice("info", `reconnecting MCP server ${status.name}…`);
   const state = await services.mcp.reconnect(status.name);
   const next = state.snapshot.statuses.find((candidate) => candidate.name === status.name);
@@ -380,46 +144,30 @@ async function reconnect(
     return;
   }
   if (next.status !== "ready") {
-    const detail = next.detail ?? `use /mcp setup ${status.name}`;
+    const detail = next.detail ?? `use /mcp manage ${status.name}`;
     services.session.notice("warn", zapWarning(next) ?? `MCP server ${status.name} ${next.status} · ${detail}`);
     return;
   }
-  services.session.notice("info", `MCP server ${status.name} live · ${next.toolCount} tool${next.toolCount === 1 ? "" : "s"}`);
+  services.session.notice("info", `MCP server ${status.name} live · ${countLabel(next.toolCount, "tool")}`);
 }
 
 async function stopCommand(services: AppServices, tail: string): Promise<void> {
-  const status = resolveConfiguredServer(services, tail);
-  if (!status) {
-    services.session.notice(
-      "warn",
-      tail
-        ? `no unique MCP server matching "${tail}"`
-        : "usage: /mcp stop <server>",
-    );
-    return;
-  }
+  const status = requireServer(services, tail, "stop");
+  if (!status) return;
   if (status.status === "stopped") {
-    services.session.notice(
-      "info",
-      `MCP server ${status.name} is already stopped · /mcp start ${status.name} reconnects it`,
-    );
+    services.session.notice("info", `MCP server ${status.name} is already stopped · /mcp start ${status.name} reconnects it`);
     return;
   }
-  const before = status.toolCount;
   const state = await services.mcp.stopServer(status.name);
   services.session.notice(
     "info",
-    `stopped MCP server ${status.name} · ${before} tool${before === 1 ? "" : "s"} removed from requests · ${state.activeToolCount} active · /mcp start ${status.name} reconnects it`,
+    `stopped MCP server ${status.name} · ${countLabel(status.toolCount, "tool")} removed from requests · ${state.activeToolCount} active · /mcp start ${status.name} reconnects it`,
   );
 }
 
-type McpSubcommandHandler = (
-  services: AppServices,
-  tail: string,
-) => void | Promise<void>;
-
 async function loginCommand(services: AppServices, tail: string): Promise<void> {
-  await loginServer(services, tail);
+  const status = requireServer(services, tail, "login");
+  if (status) await signInServer(services, status);
 }
 
 async function addBurpDast(services: AppServices): Promise<void> {
@@ -429,8 +177,8 @@ async function addBurpDast(services: AppServices): Promise<void> {
 
 async function addCommand(services: AppServices, tail: string): Promise<void> {
   if (isBurpDastServer(tail)) return addBurpDast(services);
-  if (tail === "guided") return finishAdd(services, await guidedMcpServer(services), true);
-  if (!tail || /^[{[]/.test(tail) || tail.includes('"')) return finishAdd(services, await addJsonServer(services, tail));
+  if (tail === "guided") return completeSetup(services, await guidedMcpServer(services), true);
+  if (!tail || looksLikePastedServer(tail)) return completeSetup(services, await addPastedServer(services, tail));
   const existing = findSetupServer(services, tail);
   if (existing && "errors" in existing) return setupCommand(services, tail);
   if (existing?.source.kind === "clai-builtin") return activateServer(services, existing);
@@ -445,8 +193,7 @@ async function setupCommand(services: AppServices, name: string): Promise<void> 
     services.session.notice("warn", `No unique configuration for ${name}. Use /mcp setup to choose the source or /mcp add to add it.`);
     return;
   }
-  const status = await setupMcp(services, server);
-  if (status) selectServer(services, status);
+  await configureServer(services, server);
 }
 
 function openSetupPicker(services: AppServices): void {
@@ -457,25 +204,17 @@ function openSetupPicker(services: AppServices): void {
     options: servers.map((server, index) => ({
       value: String(index), label: server.name,
       description: server.source.kind === "clai-builtin" ? `Built-in · ${server.source.path}` : server.source.path,
+      group: "errors" in server ? "Needs values" : server.source.kind === "clai-builtin" ? "Built in" : "Configured",
     })),
   }, (value) => {
     services.overlay.close();
     const server = servers[Number(value)];
-    if (!server) return;
-    void setupMcp(services, server).then((status) => {
-      if (status) selectServer(services, status);
-    }).catch((error: unknown) => commandError(services, error));
+    if (server) void configureServer(services, server).catch((error: unknown) => reportMcpError(services, error));
   });
 }
 
 function locationsCommand(services: AppServices): void {
-  services.overlay.openPager(
-    "MCP configuration locations",
-    locationLines(services).join("\n"),
-    undefined,
-    undefined,
-    "plain",
-  );
+  openTextPager(services, "MCP configuration locations", locationLines(services).join("\n"));
 }
 
 function allCommand(services: AppServices): void {
@@ -489,65 +228,46 @@ function offCommand(services: AppServices): void {
 }
 
 function listCommand(services: AppServices): void {
-  services.overlay.openPager(
-    "MCP catalog",
-    catalogText(services),
-    undefined,
-    undefined,
-    "plain",
-  );
+  const state = services.mcp.getState();
+  openTextPager(services, "MCP catalog", [
+    ...locationLines(services),
+    "",
+    `Selection: ${selectionText(services)} · active tools: ${state.activeToolCount} · catalog: ${state.catalogSignature}`,
+    `Refresh: ${state.refreshing ? "in progress" : "idle"}`,
+    ...(state.error ? [`Runtime warning: ${state.error}`] : []),
+    "",
+    formatCatalog(state.snapshot),
+  ].join("\n"));
 }
 
 function statusCommand(services: AppServices): void {
-  const state = services.mcp.getState();
-  services.overlay.openPager(
-    "MCP status",
-    [
-      ...locationLines(services),
-      "",
-      `Selection: ${selectionText(services)} · ${state.activeToolCount} active tools`,
-      "",
-      formatStatuses(serverChoices(state.snapshot)),
-      ...(state.snapshot.invalid.length > 0
-        ? [
-            "",
-            "Invalid configurations:",
-            ...state.snapshot.invalid.map(
-              (entry) =>
-                `  ${entry.name} · ${entry.source.path} · ${entry.errors.join("; ")}`,
-            ),
-          ]
-        : []),
-    ].join("\n"),
-    undefined,
-    undefined,
-    "plain",
-  );
+  const { snapshot, activeToolCount } = services.mcp.getState();
+  openTextPager(services, "MCP status", [
+    ...locationLines(services),
+    "",
+    `Selection: ${selectionText(services)} · ${activeToolCount} active tools`,
+    "",
+    formatStatuses(serverChoices(snapshot)),
+    ...(snapshot.invalid.length ? ["", "Invalid configurations:"] : []),
+    ...snapshot.invalid.map((entry) => `  ${entry.name} · ${entry.source.path} · ${entry.errors.join("; ")}`),
+  ].join("\n"));
 }
 
 function toolsCommand(services: AppServices, tail: string): void {
-  const server = tail
-    ? resolveConfiguredServer(services, tail)
-    : undefined;
-  if (tail && !server) {
-    services.session.notice("warn", `no unique MCP server matching "${tail}"`);
-    return;
-  }
-  services.overlay.openPager(
-    server ? `MCP tools · ${server.name}` : "MCP tools",
-    server?.status === "available" ? `Start this built-in with /mcp ${server.name} to list its tools.` : toolText(services, server?.name),
-    undefined,
-    undefined,
-    "plain",
-  );
+  const server = tail ? requireServer(services, tail, "tools") : undefined;
+  if (tail && !server) return;
+  if (server && openToolBrowser(services, server.name)) return;
+  const { tools } = services.mcp.getState().snapshot;
+  const empty = server ? `No live tools are available from MCP server ${server.name}.` : "No live MCP tools are available.";
+  const body = server?.status === "available" ? `Start this built-in with /mcp ${server.name} to list its tools.`
+    : server || !tools.length ? empty : tools.map(formatToolLine).join("\n\n");
+  openTextPager(services, server ? `MCP tools · ${server.name}` : "MCP tools", body);
 }
 
 async function refreshCommand(services: AppServices): Promise<void> {
   services.session.notice("info", "refreshing MCP configurations and live tools…");
   const state = await services.mcp.refresh({ force: true });
-  const ready = state.snapshot.statuses.filter(
-    (status) => status.status === "ready",
-  ).length;
+  const ready = state.snapshot.statuses.filter((status) => status.status === "ready").length;
   services.session.notice(
     state.error ? "warn" : "info",
     `MCP refresh · ${ready}/${state.snapshot.statuses.length} live · ${state.activeToolCount} active tools${state.error ? ` · ${state.error}` : ""}`,
@@ -561,6 +281,7 @@ const MCP_SUBCOMMANDS = new Map<string, McpSubcommandHandler>([
   ["add", addCommand],
   ["new", addCommand],
   ["setup", setupCommand],
+  ["manage", manageCommand],
   ["clear", clearMcpInputs],
   ["locations", locationsCommand],
   ["location", locationsCommand],
@@ -604,10 +325,6 @@ async function runMcpCommand(services: AppServices, args: string): Promise<void>
   await activateServer(services, status);
 }
 
-function commandError(services: AppServices, error: unknown): void {
-  services.session.notice("warn", `MCP · ${error instanceof Error ? error.message : "setup failed"}`);
-}
-
 export async function handleMcp(services: AppServices, invocation: CommandInvocation): Promise<void> {
-  await runMcpCommand(services, invocation.args.trim()).catch((error: unknown) => commandError(services, error));
+  await runMcpCommand(services, invocation.args.trim()).catch((error: unknown) => reportMcpError(services, error));
 }

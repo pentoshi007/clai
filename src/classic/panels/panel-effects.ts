@@ -58,6 +58,9 @@ function applyPanelEffect(effect: PanelEffect, context: PanelEffectContext): voi
     case "secret":
       overlay.answerSecret(effect.value);
       return;
+    case "secret-action":
+      effect.action.run();
+      return;
     case "text-editor":
       overlay.answerTextEditor(effect.value);
       return;
