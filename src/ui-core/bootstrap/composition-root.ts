@@ -26,7 +26,7 @@ import {
 import { ActionRouter } from "../actions/action-router.js";
 import { FocusController } from "../controllers/focus-controller.js";
 import { SelectionController } from "../controllers/selection-controller.js";
-import { ToastController, DEFAULT_TOAST_DURATION_MS } from "../controllers/toast-controller.js";
+import { ToastController, toastReadingMs } from "../controllers/toast-controller.js";
 import { isProviderFailureStatus } from "../../llm/key-rotation.js";
 import { InterruptibleController } from "../controllers/interruptible-controller.js";
 import { OverlayController } from "../controllers/overlay-controller.js";
@@ -309,7 +309,7 @@ export function createCompositionRoot(
           : providerFailure
             ? "provider-status"
             : `notice-${level}`,
-        durationMs: apiKeyRotation ? 3000 : DEFAULT_TOAST_DURATION_MS,
+        durationMs: apiKeyRotation ? 3000 : toastReadingMs(text),
       });
     }
     if (captureEvents) {

@@ -2,12 +2,14 @@ import type { PickerOption } from "./picker-filter.js";
 import { PICKER_CURRENT_SUFFIX } from "./picker-accents.js";
 import { wrapPagerLine } from "./pager-chrome.js";
 import { renderColumns } from "./text-width.js";
+import { viewFullLabel } from "./view-full.js";
 
 export interface PickerLine {
   readonly text: string;
   readonly description: boolean;
   readonly padding?: boolean;
   readonly heading?: boolean;
+  readonly viewFull?: boolean;
 }
 
 export interface PickerItemLayout {
@@ -16,6 +18,8 @@ export interface PickerItemLayout {
   readonly height: number;
   readonly leading?: number;
 }
+
+export const SHORT_DESCRIPTION_LINES = 3;
 
 const BLANK_LINE: PickerLine = { text: "", description: false, padding: true };
 
@@ -29,21 +33,31 @@ const lineCache = new WeakMap<PickerOption, {
   width: number;
   twoLine: boolean;
   rowPadding: number;
+  descriptionLines: number;
   contentLines: readonly PickerLine[];
 }>();
+
+function limitDescription(lines: readonly PickerLine[], limit: number, pad: string, width: number): readonly PickerLine[] {
+  if (lines.length <= limit + 1) return lines;
+  const label = viewFullLabel(width - pad.length);
+  if (!label) return lines;
+  return [...lines.slice(0, limit), { text: `${pad}${label}`, description: true, viewFull: true }];
+}
 
 export function layoutPickerOptions(
   options: readonly PickerOption[],
   width: number,
   twoLine: boolean,
   rowPadding = 0,
+  descriptionLines = Number.POSITIVE_INFINITY,
 ): readonly PickerItemLayout[] {
   const textWidth = Math.max(1, width - (width >= 3 ? 2 : 0));
   let top = 0;
   return options.map((option, index) => {
     const cached = lineCache.get(option);
     let contentLines: readonly PickerLine[];
-    if (cached?.width === width && cached.twoLine === twoLine && cached.rowPadding === rowPadding) {
+    if (cached?.width === width && cached.twoLine === twoLine && cached.rowPadding === rowPadding
+      && cached.descriptionLines === descriptionLines) {
       contentLines = cached.contentLines;
     } else {
       const iconPrefix = option.icon ? `${option.icon} ` : "";
@@ -56,9 +70,9 @@ export function layoutPickerOptions(
             .map((text) => ({ text: `${pad}${text}`, description }));
         });
       contentLines = twoLine
-        ? [...wrap(label, false), ...wrap(option.description ?? "", true)]
+        ? [...wrap(label, false), ...limitDescription(wrap(option.description ?? "", true), descriptionLines, descriptionPad, textWidth)]
         : wrap(`${label}${option.description ? `  ${option.description}` : ""}`, false);
-      lineCache.set(option, { width, twoLine, rowPadding, contentLines });
+      lineCache.set(option, { width, twoLine, rowPadding, descriptionLines, contentLines });
     }
     const padded = index > 0 && rowPadding > 0
       ? [...Array.from({ length: rowPadding }, () => BLANK_LINE), ...contentLines]

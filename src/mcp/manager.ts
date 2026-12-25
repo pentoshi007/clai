@@ -737,6 +737,7 @@ export class McpManager {
       toolsByWireName: byWire,
       shadowed: this.discovery.shadowed as readonly McpShadowedServer[],
       invalid: this.discovery.invalid as readonly McpInvalidServer[],
+      unreadable: this.discovery.unreadable ?? [],
     };
     return Object.freeze(snapshot);
   }

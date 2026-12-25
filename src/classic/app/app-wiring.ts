@@ -96,6 +96,7 @@ export class ClassicAppWiring implements WiringHost {
   pagerContextHitRegion: WiringHost["pagerContextHitRegion"] = undefined;
   composerPointerView: WiringHost["composerPointerView"] = undefined;
   composerPointerGeometry: WiringHost["composerPointerGeometry"] = undefined;
+  viewFullHitRegions: WiringHost["viewFullHitRegions"] = [];
   jumpToLatestHitRegion: WiringHost["jumpToLatestHitRegion"] = undefined;
   stickyPromptHitRegion: WiringHost["stickyPromptHitRegion"] = undefined;
   observeComposer = (view: WiringHost["composerPointerView"]): void => { this.composerPointerView = view; };

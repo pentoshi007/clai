@@ -27,6 +27,7 @@ const cases = [
   ["footer-layout", "Native footer layout passed"],
   ["pending-tools", "Native pending tools passed"],
   ["tool-status-ball", "Native tool-status balls passed"],
+  ["view-full", "Native view full buttons passed"],
 ] as const;
 
 describe.skipIf(!bun)("native terminal presentation", () => {

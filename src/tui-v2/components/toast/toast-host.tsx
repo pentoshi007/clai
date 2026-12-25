@@ -2,17 +2,18 @@
 
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { countRender } from "../../perf/render-counters.js";
-import { TextAttributes } from "@opentui/core";
+import { TextAttributes, type MouseEvent } from "@opentui/core";
 import type {
   ToastController,
   ToastItem,
   ToastLevel,
 } from "../../../ui-core/controllers/toast-controller.js";
-import { TOAST_ENTER_MS } from "../../../ui-core/controllers/toast-controller.js";
+import { TOAST_ENTER_MS, toastTruncated } from "../../../ui-core/controllers/toast-controller.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import { useToastState } from "../../../ui-core/react/use-toast.js";
-import { centerChromeRow, fitOneLine } from "../../../ui-core/rendering/pager-chrome.js";
+import { centerChromeRow, fitOneLine, wrapPagerLine } from "../../../ui-core/rendering/pager-chrome.js";
 import { renderColumns } from "../../../ui-core/rendering/text-width.js";
+import { viewFullLabel } from "../../../ui-core/rendering/view-full.js";
 import { overlaySize } from "../../../ui-core/layout/overlay-size.js";
 import {
   TOAST_BOX_HEIGHT,
@@ -26,6 +27,7 @@ export interface ToastHostProps {
   readonly termWidth: number;
   readonly termHeight: number;
   readonly compact?: boolean;
+  readonly onViewFull?: ((id: string) => void) | undefined;
 }
 
 const TOAST_STACK_GAP = 1;
@@ -34,7 +36,11 @@ const TICK_MS = 33;
 
 const H_PAD = 2;
 
+const MIN_CLIPPED_TEXT = 8;
+
 const MAX_BODY_LINES = 6;
+
+const SHORT_BODY_LINES = 3;
 
 function levelGlyph(level: ToastLevel): string {
   switch (level) {
@@ -60,87 +66,24 @@ function levelPlate(level: ToastLevel, theme: Theme): string {
   }
 }
 
-export function wrapToastBody(
-  level: ToastLevel,
-  message: string,
-  innerWidth: number,
-): string[] {
-  const w = Math.max(8, innerWidth);
+export interface ToastBody {
+  readonly lines: readonly string[];
+  readonly clipped: boolean;
+}
+
+export function layoutToastBody(level: ToastLevel, message: string, innerWidth: number, maxLines = MAX_BODY_LINES): ToastBody {
+  const width = Math.max(8, innerWidth);
   const prefix = `${levelGlyph(level)}  `;
-  const indent = " ".repeat(Math.min(prefix.length, w));
-  const words = message.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
-  if (words.length === 0) return [prefix.trimEnd() || "·"];
+  const wrapped = wrapPagerLine(message.replace(/\s+/g, " ").trim(), width - prefix.length).map((line) => line.trim());
+  const clipped = wrapped.length > maxLines;
+  const shown = wrapped.slice(0, maxLines);
+  if (clipped) shown.push(fitOneLine([`${shown.pop() ?? ""}…`], width - prefix.length));
+  const indent = " ".repeat(prefix.length);
+  return { lines: shown.map((line, index) => `${index === 0 ? prefix : indent}${line}`), clipped };
+}
 
-  const lines: string[] = [];
-  let line = prefix;
-  let isFirst = true;
-
-  const push = (s: string): void => {
-    lines.push(s);
-  };
-
-  for (const word of words) {
-    const lead = isFirst ? prefix : indent;
-    if (lines.length === 0 && isFirst) {
-      if (prefix.length + word.length <= w) {
-        line = prefix + word;
-        isFirst = false;
-        continue;
-      }
-      const chunk = word.slice(0, Math.max(1, w - prefix.length));
-      push(prefix + chunk);
-      let rest = word.slice(chunk.length);
-      while (rest.length > 0 && lines.length < MAX_BODY_LINES) {
-        const piece = rest.slice(0, w - indent.length);
-        push(indent + piece);
-        rest = rest.slice(piece.length);
-      }
-      isFirst = false;
-      line = indent;
-      continue;
-    }
-
-    const candidate = `${line} ${word}`;
-    if (candidate.length <= w) {
-      line = candidate;
-      continue;
-    }
-    push(line);
-    if (lines.length >= MAX_BODY_LINES) break;
-    if (indent.length + word.length <= w) {
-      line = indent + word;
-    } else {
-      let rest = word;
-      while (rest.length > 0 && lines.length < MAX_BODY_LINES) {
-        const piece = rest.slice(0, Math.max(1, w - indent.length));
-        if (line !== indent && line.length > indent.length) {
-          push(line);
-          if (lines.length >= MAX_BODY_LINES) break;
-        }
-        line = indent + piece;
-        rest = rest.slice(piece.length);
-        if (rest.length === 0) break;
-        push(line);
-        line = indent;
-      }
-    }
-  }
-  if (line.trim().length > 0 && lines.length < MAX_BODY_LINES) {
-    if (lines[lines.length - 1] !== line) push(line);
-  }
-
-  if (lines.length >= MAX_BODY_LINES) {
-    const last = lines[MAX_BODY_LINES - 1] ?? "";
-    lines.length = MAX_BODY_LINES;
-    if (!last.endsWith("…")) {
-      lines[MAX_BODY_LINES - 1] =
-        last.length >= w
-          ? `${last.slice(0, Math.max(1, w - 1))}…`
-          : `${last}…`;
-    }
-  }
-
-  return lines.map((l) => (l.length > w ? l.slice(0, w) : l));
+export function wrapToastBody(level: ToastLevel, message: string, innerWidth: number): string[] {
+  return [...layoutToastBody(level, message, innerWidth).lines];
 }
 
 export function padToastLines(bodyLines: string[], chipWidth: number): string[] {
@@ -160,6 +103,17 @@ export function toastChipWidth(
   return Math.min(maxWidth, Math.max(TOAST_MIN_CHIP_WIDTH, contentWidth + H_PAD * 2));
 }
 
+function pressable(open: (() => void) | undefined) {
+  if (!open) return {};
+  return {
+    onMouseDown(event: MouseEvent): void {
+      event.preventDefault();
+      event.stopPropagation();
+      open();
+    },
+  };
+}
+
 function ToastPill(props: {
   item: ToastItem;
   theme: Theme;
@@ -168,8 +122,9 @@ function ToastPill(props: {
   width: number;
   bodyLines: string[];
   visibility: number;
+  onViewFull?: (() => void) | undefined;
 }): ReactNode {
-  const { item, theme, top, left, width, bodyLines, visibility } = props;
+  const { item, theme, top, left, width, bodyLines, visibility, onViewFull } = props;
   if (visibility <= 0.02) return null;
 
   const plate = levelPlate(item.level, theme);
@@ -182,6 +137,8 @@ function ToastPill(props: {
 
   return (
     <box
+      id={`toast-${item.id}`}
+      {...pressable(onViewFull)}
       style={{
         position: "absolute",
         top,
@@ -219,7 +176,7 @@ function ToastPill(props: {
 
 function ToastHostImpl(props: ToastHostProps): ReactNode {
   countRender("ToastHost");
-  const { toast, theme, termWidth, termHeight, compact } = props;
+  const { toast, theme, termWidth, termHeight, compact, onViewFull } = props;
   const items = useToastState(toast);
   const [now, setNow] = useState(() => Date.now());
 
@@ -246,10 +203,16 @@ function ToastHostImpl(props: ToastHostProps): ReactNode {
     const size = overlaySize(termWidth, termHeight);
     if (!size.marginTop) return null;
     const item = items.at(-1)!;
+    const message = `${levelGlyph(item.level)} ${item.message.replace(/\s+/g, " ")}`;
+    const clipped = toastTruncated(item) || renderColumns(message) > size.width;
+    const label = clipped && onViewFull ? viewFullLabel(size.width - MIN_CLIPPED_TEXT) : "";
+    const content = label ? `${fitOneLine([message], size.width - renderColumns(label) - 1)} ${label}` : message;
     return (
       <text
+        id="toast-compact"
         selectable={false}
-        content={centerChromeRow(`${levelGlyph(item.level)} ${item.message.replace(/\s+/g, " ")}`, size.width)}
+        {...pressable(label ? () => onViewFull?.(item.id) : undefined)}
+        content={centerChromeRow(content, size.width)}
         style={{
           position: "absolute", top: 0, left: size.marginX, width: size.width, height: 1,
           zIndex: 1000, fg: theme.white, bg: levelPlate(item.level, theme),
@@ -272,10 +235,10 @@ function ToastHostImpl(props: ToastHostProps): ReactNode {
     <>
       {visible.map((item) => {
         const toastWidth = toastChipWidth(item.level, item.message, maxWidth);
-        const bodyLines = padToastLines(
-          wrapToastBody(item.level, item.message, Math.max(8, toastWidth - H_PAD * 2)),
-          toastWidth,
-        );
+        const innerWidth = Math.max(8, toastWidth - H_PAD * 2);
+        const body = layoutToastBody(item.level, item.message, innerWidth, onViewFull ? SHORT_BODY_LINES : MAX_BODY_LINES);
+        const label = onViewFull && (body.clipped || toastTruncated(item)) ? viewFullLabel(innerWidth, { chord: true }) : "";
+        const bodyLines = padToastLines(label ? [...body.lines, label] : [...body.lines], toastWidth);
         const boxHeight = bodyLines.length;
         const left = Math.max(0, Math.floor((termWidth - toastWidth) / 2));
         const anim = toastAnimAt(
@@ -298,6 +261,7 @@ function ToastHostImpl(props: ToastHostProps): ReactNode {
             left={left}
             width={toastWidth}
             bodyLines={bodyLines}
+            onViewFull={label ? () => onViewFull?.(item.id) : undefined}
             visibility={anim.visibility}
           />
         );

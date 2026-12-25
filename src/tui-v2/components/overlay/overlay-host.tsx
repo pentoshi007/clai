@@ -131,7 +131,7 @@ function OverlayHostImpl(props: OverlayHostProps): ReactNode {
       }}
     >
       {state.kind === "picker" ? (
-        <Picker key={state.id} services={services} theme={theme} request={state.request} />
+        <Picker key={state.id} services={services} theme={theme} request={state.request} position={state.position} />
       ) : null}
       {state.kind === "pager" ? (
         <Pager

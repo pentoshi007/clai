@@ -363,6 +363,7 @@ See [MCP utilization measurements](docs/mcp-utilization.md) for reproducible off
 
 | Symptom | Action or behavior |
 | --- | --- |
+| `mcp.json` is damaged | Run `/mcp` and choose the **fix** entry. Correct the file at the line shown, or start a new one and keep the old file as `mcp.json.invalid-<time>`. |
 | Server is invalid | Check `/mcp list` for missing environment variables, malformed fields, or the winning config source. |
 | Executable cannot start | Install its runtime, check `PATH` and `cwd`, then use `/mcp reconnect <server>`. |
 | First connection is slow | Increase `connectTimeoutMs` if package installation or startup needs more than the default 30 seconds. |

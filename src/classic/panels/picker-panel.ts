@@ -1,7 +1,9 @@
-import type { PickerRequest } from "../../ui-core/controllers/overlay-controller.js";
+import type { PickerPosition, PickerRequest } from "../../ui-core/controllers/overlay-controller.js";
 import {
   activeIndex,
   filterPickerOptions,
+  optionIndex,
+  pickerOptionText,
   type PickerOption,
 } from "../../ui-core/rendering/picker-filter.js";
 import type { InkTheme } from "../render/ink-theme.js";
@@ -17,6 +19,8 @@ import {
 } from "../../ui-core/rendering/picker-layout.js";
 import { pickerToneColor } from "../../ui-core/rendering/picker-style.js";
 import { hasUltraEffect, splitCurrentMarker, ultraGlow } from "../../ui-core/rendering/picker-accents.js";
+import { VIEW_FULL_CHORD, VIEW_FULL_HINT } from "../../ui-core/rendering/view-full.js";
+import { layoutWidth } from "../render/measure.js";
 import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-frame.js";
 import { handled, unhandled, type PanelKeyResult } from "./panel-effect.js";
 
@@ -27,8 +31,13 @@ export interface PickerPanelState {
   readonly freeScroll?: boolean | undefined;
 }
 
-export function pickerInitialState(request: PickerRequest): PickerPanelState {
-  return { query: "", cursor: activeIndex(request.options), top: 0 };
+export function pickerInitialState(request: PickerRequest, position?: PickerPosition): PickerPanelState {
+  if (!position) return { query: "", cursor: activeIndex(request.options), top: 0 };
+  return { query: position.query, cursor: optionIndex(pickerFiltered(request, position.query), position.value), top: 0 };
+}
+
+function pickerItems(request: PickerRequest, options: readonly PickerOption[], width: number): readonly PickerItemLayout[] {
+  return layoutPickerOptions(options, width, pickerRowHeight(request) === 2, 0, request.descriptionLines);
 }
 
 export function pickerRowHeight(request: PickerRequest): 1 | 2 {
@@ -82,7 +91,7 @@ export function pickerWheel(input: PickerWheelInput): PickerPanelState {
   const { request, state } = input;
   const filtered = pickerFiltered(request, state.query);
   const capacity = itemCapacity(input.rows, state.query);
-  const items = layoutPickerOptions(filtered, panelBodyWidth(input.columns), pickerRowHeight(request) === 2);
+  const items = pickerItems(request, filtered, panelBodyWidth(input.columns));
   const cursor = Math.min(state.cursor, Math.max(0, filtered.length - 1));
   const from = state.freeScroll ? clampTop(items, capacity, state.top) : pickerScrollTop(items, cursor, capacity, state.top);
   const top = clampTop(items, capacity, from + input.delta);
@@ -94,7 +103,7 @@ export function pickerKey(input: PickerKeyInput): PanelKeyResult<PickerPanelStat
   const filtered = pickerFiltered(request, state.query);
   const count = filtered.length;
   const capacity = itemCapacity(input.rows, state.query);
-  const items = layoutPickerOptions(filtered, panelBodyWidth(input.columns ?? 80), pickerRowHeight(request) === 2);
+  const items = pickerItems(request, filtered, panelBodyWidth(input.columns ?? 80));
 
   const move = (delta: number): PanelKeyResult<PickerPanelState> => {
     if (count === 0) return handled(state);
@@ -129,6 +138,12 @@ export function pickerKey(input: PickerKeyInput): PanelKeyResult<PickerPanelStat
       ? handled(state, { kind: "picker-select", value: option.value })
       : handled(state);
   }
+  if (chord === VIEW_FULL_CHORD) {
+    const option = filtered[Math.min(state.cursor, Math.max(0, count - 1))];
+    return option
+      ? handled(state, { kind: "picker-view-full", value: option.value, query: state.query })
+      : handled(state);
+  }
   if (chord === "backspace") {
     return handled({ ...state, query: state.query.slice(0, -1), cursor: 0, top: 0, freeScroll: false });
   }
@@ -161,13 +176,21 @@ export interface PickerViewInput {
   readonly state: PickerPanelState;
 }
 
+export interface PickerButton {
+  readonly value: string;
+  readonly row: number;
+  readonly left: number;
+  readonly width: number;
+}
+
 export interface PickerView {
   readonly frame: PanelFrameInput;
+  readonly buttons: readonly PickerButton[];
   readonly top: number;
   readonly count: number;
 }
 
-function pickerHints(ink: InkTheme, request: PickerRequest): readonly string[] {
+function pickerHints(ink: InkTheme, request: PickerRequest, selected: PickerOption | undefined): readonly string[] {
   const accept = request.selectLabel ?? (request.historyStyle === true ? "resume" : "select");
   const hints = [
     `${ink.glyphs.scrollUp}${ink.glyphs.scrollDown}/tab move`,
@@ -175,6 +198,7 @@ function pickerHints(ink: InkTheme, request: PickerRequest): readonly string[] {
   ];
   if (request.adjustment) hints.push(request.adjustment.hint);
   if (request.rowAction) hints.push(request.rowAction.hint);
+  if (request.descriptionLines !== undefined && pickerOptionText(selected)) hints.push(VIEW_FULL_HINT);
   hints.push("esc cancel", "type to filter");
   hints.push(`pg${ink.glyphs.scrollUp}${ink.glyphs.scrollDown} scroll`);
   return hints;
@@ -188,6 +212,7 @@ function pickerLine(
   marker: string,
   twoLine: boolean,
 ): string {
+  if (line.viewFull) return ink.fg("accent", `${marker}${line.text}`);
   if (line.description) return ink.style(`${marker}${line.text}`, { fg: "muted" });
   const icon = offset === 0 && option?.icon && line.text.startsWith(option.icon) ? option.icon : "";
   const text = line.text.slice(icon.length);
@@ -216,11 +241,12 @@ export function pickerView(input: PickerViewInput): PickerView {
   const bodyHeight = panelBodyHeight(input.rows);
   const filterRows = state.query.length > 0 && bodyHeight > 1 ? 1 : 0;
   const capacity = itemCapacity(input.rows, state.query);
-  const items = layoutPickerOptions(filtered, width, twoLine);
+  const items = pickerItems(request, filtered, width);
   const cursor = Math.min(state.cursor, Math.max(0, count - 1));
   const top = state.freeScroll ? clampTop(items, capacity, state.top) : pickerScrollTop(items, cursor, capacity, state.top);
 
   const body: string[] = [];
+  const buttons: PickerButton[] = [];
   if (filterRows === 1) {
     body.push(filterRow(ink, width, "filter", `${state.query} ${ink.glyphs.separator} ${count}/${request.options.length}`));
   }
@@ -244,6 +270,11 @@ export function pickerView(input: PickerViewInput): PickerView {
         }
         const offset = lineIndex - (item.leading ?? 0);
         const marker = width >= 3 ? active && offset === 0 ? `${ink.glyphs.promptMark} ` : "  " : "";
+        if (line.viewFull && option) {
+          const label = line.text.trimStart();
+          const left = layoutWidth(marker) + layoutWidth(line.text) - layoutWidth(label);
+          buttons.push({ value: option.value, row: body.length, left, width: layoutWidth(label) });
+        }
         if (active) {
           body.push(ink.selectedRow(`${marker}${line.text}`, width));
           return;
@@ -260,9 +291,10 @@ export function pickerView(input: PickerViewInput): PickerView {
       rows: input.rows,
       title: request.title,
       counter: windowCounter(state.cursor, count),
-      hints: pickerHints(ink, request),
+      hints: pickerHints(ink, request, filtered[cursor]),
       body: body.slice(0, Math.max(0, bodyHeight)),
     },
+    buttons: buttons.filter(({ row }) => row < bodyHeight),
     top,
     count,
   };

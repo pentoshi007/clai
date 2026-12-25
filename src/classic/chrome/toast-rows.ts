@@ -1,6 +1,7 @@
-import type { ToastItem, ToastLevel } from "../../ui-core/controllers/toast-controller.js";
+import { toastTruncated, type ToastItem, type ToastLevel } from "../../ui-core/controllers/toast-controller.js";
 import { clipToWidth } from "../render/ansi-text.js";
 import { centerChromeRow } from "../../ui-core/rendering/pager-chrome.js";
+import { viewFullLabel } from "../../ui-core/rendering/view-full.js";
 import { layoutWidth } from "../render/measure.js";
 import type { InkTheme, ThemeToken } from "../render/ink-theme.js";
 import { MAX_TOAST_ROWS } from "./row-budget.js";
@@ -14,6 +15,7 @@ const PLATE: Readonly<Record<ToastLevel, ThemeToken>> = {
 };
 
 const H_PAD = 2;
+const MIN_CLIPPED_TEXT = 8;
 
 function pillInnerWidth(columns: number): number {
   const width = Math.max(1, Math.floor(columns));
@@ -41,6 +43,19 @@ export interface ToastViewInput {
   readonly columns: number;
   readonly allocatedRows: number;
   readonly toasts: readonly ToastItem[];
+  readonly viewFull?: { readonly chord: boolean } | undefined;
+}
+
+export interface ToastButton {
+  readonly id: string;
+  readonly row: number;
+  readonly left: number;
+  readonly width: number;
+}
+
+export interface ToastLayout {
+  readonly rows: readonly string[];
+  readonly buttons: readonly ToastButton[];
 }
 
 export function visibleToasts(
@@ -65,12 +80,16 @@ function levelGlyph(ink: InkTheme, level: ToastLevel): string {
 }
 
 export function toastRows(input: ToastViewInput): readonly string[] {
+  return toastLayout(input).rows;
+}
+
+export function toastLayout(input: ToastViewInput): ToastLayout {
   const { ink } = input;
   const width = Math.max(1, Math.floor(input.columns));
   const maxPill = Math.min(width, Math.max(20, Math.min(width - 4, Math.floor(width * 0.85))));
   const inner = Math.max(1, maxPill - H_PAD * 2);
   const budget = Math.max(0, Math.min(Math.floor(input.allocatedRows), MAX_TOAST_ROWS));
-  if (budget === 0 || input.toasts.length === 0) return [];
+  if (budget === 0 || input.toasts.length === 0) return { rows: [], buttons: [] };
 
   const reversed = [...input.toasts].reverse();
   const hiddenCountForLast = (visibleCount: number): number => {
@@ -79,6 +98,7 @@ export function toastRows(input: ToastViewInput): readonly string[] {
   };
 
   const rows: string[] = [];
+  const buttons: ToastButton[] = [];
   let usedToasts = 0;
 
   for (const toast of reversed) {
@@ -95,20 +115,31 @@ export function toastRows(input: ToastViewInput): readonly string[] {
       rows.length + displayLines.length > budget
         ? displayLines.slice(0, budget - rows.length)
         : displayLines;
+    const clipped = lines.length > effectiveLines.length || toastTruncated(toast);
+    const button = clipped && input.viewFull ? viewFullLabel(inner - MIN_CLIPPED_TEXT, input.viewFull) : "";
+    const buttonWidth = layoutWidth(button);
+    const textWidth = button ? inner - buttonWidth - 1 : inner;
 
     for (let li = 0; li < effectiveLines.length; li += 1) {
       const line = effectiveLines[li]!;
       const isLastLineOfToast = li === effectiveLines.length - 1;
       const needsOverflow = isLastLineOfToast && usedToasts === Math.min(reversed.length, budget) && hidden > 0 && effectiveLines.length === displayLines.length;
-      const text = needsOverflow && !line.includes(` (+${hidden})`) ? clipToWidth(`${line} (+${hidden})`, inner, ink.glyphs.ellipsis) : line;
+      const counted = needsOverflow && !line.includes(` (+${hidden})`) ? `${line} (+${hidden})` : line;
+      const buttonHere = isLastLineOfToast && button !== "";
+      const body = counted === line && !buttonHere ? line : clipToWidth(counted, buttonHere ? textWidth : inner, ink.glyphs.ellipsis);
+      const text = buttonHere ? `${body.trim()} ${button}` : body;
       const pillWidth = Math.min(maxPill, Math.max(16, layoutWidth(text) + H_PAD * 2));
       const pill = ink.plate(PLATE[toast.level], centerChromeRow(text.trim(), pillWidth));
       const leftPad = Math.max(0, Math.floor((width - pillWidth) / 2));
       const rightPad = Math.max(0, width - pillWidth - leftPad);
+      if (buttonHere) {
+        const start = leftPad + Math.floor((pillWidth - layoutWidth(text)) / 2);
+        buttons.push({ id: toast.id, row: rows.length, left: start + layoutWidth(text) - buttonWidth, width: buttonWidth });
+      }
       rows.push(`${" ".repeat(leftPad)}${pill}${" ".repeat(rightPad)}`);
       if (rows.length >= budget) break;
     }
   }
 
-  return rows;
+  return { rows, buttons };
 }

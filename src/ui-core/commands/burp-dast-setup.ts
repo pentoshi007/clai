@@ -13,6 +13,7 @@ import { formatMcpToken } from "../../mcp/mentions.js";
 import type { McpRuntimeState } from "../../mcp/runtime.js";
 import type { McpServerStatus, McpSnapshot } from "../../mcp/types.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
+import { ensureUsableMcpConfig } from "./mcp-config-repair.js";
 
 const TITLE = "Burp Suite DAST";
 
@@ -98,7 +99,9 @@ export async function setupBurpDast(services: AppServices): Promise<McpServerSta
     return undefined;
   }
   const { snapshot } = await services.mcp.ensureReady();
-  const conflict = configurationConflict(snapshot, userMcpConfigPath(process.env.CLAI_MCP_HOME), Boolean(envKey));
+  const path = userMcpConfigPath(process.env.CLAI_MCP_HOME);
+  if (envKey && !await ensureUsableMcpConfig(services, path)) return undefined;
+  const conflict = configurationConflict(snapshot, path, Boolean(envKey));
   if (conflict) {
     services.session.notice("warn", conflict);
     return undefined;

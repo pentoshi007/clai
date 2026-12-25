@@ -29,6 +29,10 @@ export function panelBodyWidth(columns: number): number {
   return Math.max(1, Math.floor(columns) < 5 ? Math.floor(columns) : Math.floor(columns) - 4);
 }
 
+export function panelBodyOrigin(columns: number, rows: number): { readonly left: number; readonly top: number } {
+  return columns < 5 || rows < 3 ? { left: 0, top: 0 } : { left: 2, top: 1 };
+}
+
 function statusBody(status: string | undefined, width: number): string {
   return status && layoutWidth(status) + 16 <= width ? ` ${status} ` : "";
 }

@@ -5,7 +5,7 @@ import { ActionRouter } from "../ui-core/actions/action-router.js";
 import { FocusController } from "../ui-core/controllers/focus-controller.js";
 import { OverlayController } from "../ui-core/controllers/overlay-controller.js";
 import { SelectionController } from "../ui-core/controllers/selection-controller.js";
-import { ToastController, type ToastItem } from "../ui-core/controllers/toast-controller.js";
+import { ToastController, toastFullText, type ToastItem } from "../ui-core/controllers/toast-controller.js";
 import { InterruptibleController } from "../ui-core/controllers/interruptible-controller.js";
 import { detectCapabilities } from "../ui-core/bootstrap/capabilities.js";
 import { createOverlayConfirmPort, createOverlayQuestionPort, createOverlaySecretPort } from "../ui-core/bootstrap/overlay-ports.js";
@@ -59,7 +59,7 @@ export function createRuntimeViewServices(options: RuntimeViewServicesOptions): 
     const next = new Map<string, { item: ToastItem; localId: string }>();
     for (const item of latest) {
       const previous = mirrored.get(item.id);
-      const localId = previous?.item === item ? previous.localId : toast.show(item.message, { level: item.level, key: `runtime-${item.id}`, durationMs: item.durationMs, sticky: item.sticky });
+      const localId = previous?.item === item ? previous.localId : toast.show(toastFullText(item), { level: item.level, key: `runtime-${item.id}`, durationMs: item.durationMs, sticky: item.sticky });
       next.set(item.id, { item, localId });
     }
     for (const [id, value] of mirrored) if (!next.has(id)) toast.dismiss(value.localId);

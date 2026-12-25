@@ -1,6 +1,6 @@
 
 import type { FocusController, OverlayContext } from "./focus-controller.js";
-import type { PickerOption } from "../rendering/picker-filter.js";
+import { pickerOptionText, type PickerOption } from "../rendering/picker-filter.js";
 import type { ArtifactPagerSource } from "../rendering/artifact-pager-source.js";
 import type { PagerBodyRegions } from "../rendering/pager-regions.js";
 import type { OperationReview } from "../../app/operation-review.js";
@@ -31,9 +31,15 @@ export interface PickerRequest {
   readonly searchDescription?: boolean | undefined;
   readonly preserveSelection?: boolean | undefined;
   readonly twoLine?: boolean | undefined;
+  readonly descriptionLines?: number | undefined;
   readonly historyStyle?: boolean | undefined;
   readonly selectLabel?: string | undefined;
   readonly adjustment?: { readonly hint: string } | undefined;
+}
+
+export interface PickerPosition {
+  readonly query: string;
+  readonly value: string;
 }
 
 export interface SecretAction {
@@ -103,6 +109,7 @@ export type OverlayState =
       readonly kind: "picker";
       readonly id: number;
       readonly request: PickerRequest;
+      readonly position?: PickerPosition | undefined;
       readonly onSelect: (value: string) => void;
       readonly onRowAction?: ((value: string) => void) | undefined;
       readonly onAdjust?: ((value: string, direction: -1 | 1) => void) | undefined;
@@ -194,23 +201,45 @@ export class OverlayController {
     );
   }
 
+  activePicker(): Extract<OverlayState, { kind: "picker" }> | undefined {
+    if (this.state.kind === "picker") return this.state;
+    if (this.suspended?.kind === "picker") return this.suspended;
+    return undefined;
+  }
+
   replacePickerOptions(options: readonly PickerOption[], title?: string): void {
-    if (this.state.kind !== "picker") return;
-    this.state = {
-      ...this.state,
-      request: {
-        ...this.state.request,
-        options,
-        ...(title !== undefined ? { title } : {}),
-      },
-    };
+    const picker = this.activePicker();
+    if (!picker) return;
+    const next = { ...picker, request: { ...picker.request, options, ...(title !== undefined ? { title } : {}) } };
+    if (picker !== this.state) {
+      this.suspended = next;
+      return;
+    }
+    this.state = next;
     this.notify();
+  }
+
+  viewPickerText(position: PickerPosition): boolean {
+    if (this.state.kind !== "picker") return false;
+    const option = this.state.request.options.find(({ value }) => value === position.value);
+    const text = pickerOptionText(option);
+    if (!option || !text) return false;
+    this.state = { ...this.state, position };
+    return this.openPager(option.label, text, undefined, undefined, "plain");
   }
 
   replacePagerBody(body: string): void {
     if (this.state.kind !== "pager") return;
     this.state = { ...this.state, body, regions: undefined };
     this.notify();
+  }
+
+  private stackable(): boolean {
+    return !this.suspended && ["confirm", "secret", "jobs", "picker"].includes(this.state.kind);
+  }
+
+  canOpenPager(): boolean {
+    return this.state.kind === "none" || this.stackable();
   }
 
   openPager(
@@ -230,9 +259,8 @@ export class OverlayController {
       ...(markdown ? { markdown } : {}),
       ...(regions ? { regions } : {}),
     };
-    const stackable = this.state.kind === "confirm" || this.state.kind === "secret" || this.state.kind === "jobs" || this.state.kind === "picker";
     const opened =
-      stackable && !this.suspended
+      this.stackable()
         ? this.suspendUnder(pager, "pager")
         : this.open(pager, "pager");
     if (!opened) source?.dispose();

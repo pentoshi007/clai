@@ -1,5 +1,13 @@
 
-import type { ToastController, ToastLevel } from "./controllers/toast-controller.js";
+import type { OverlayController } from "./controllers/overlay-controller.js";
+import { toastFullText, type ToastController, type ToastLevel } from "./controllers/toast-controller.js";
+
+const LEVEL_TITLES: Readonly<Record<ToastLevel, string>> = {
+  info: "Message",
+  success: "Message",
+  warn: "Warning",
+  error: "Error",
+};
 
 export interface NotifyTarget {
   readonly toast: ToastController;
@@ -23,6 +31,16 @@ export function notify(
       : {}),
     ...(options.key !== undefined ? { key: options.key } : {}),
   });
+}
+
+export function viewFullToast(
+  services: NotifyTarget & { readonly overlay: OverlayController },
+  id?: string,
+): boolean {
+  const item = services.toast.find(id);
+  if (!item || !services.overlay.openPager(LEVEL_TITLES[item.level], toastFullText(item), undefined, undefined, "plain")) return false;
+  services.toast.dismiss(item.id);
+  return true;
 }
 
 export function notifySuccess(

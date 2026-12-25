@@ -1,6 +1,7 @@
 import type { McpToolMetadata } from "../../mcp/types.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import type { PickerOption } from "../rendering/picker-filter.js";
+import { SHORT_DESCRIPTION_LINES } from "../rendering/picker-layout.js";
 import { countLabel } from "./mcp-connect.js";
 
 interface ToolKind {
@@ -50,6 +51,7 @@ export function toolOptions(tools: readonly McpToolMetadata[]): PickerOption[] {
       value: tool.canonicalName,
       label: tool.title ? `${tool.toolName} · ${tool.title}` : tool.toolName,
       description: firstParagraph(tool.description),
+      fullText: tool.description,
       group: kind.group,
       icon: kind.icon,
       tone: kind.tone,
@@ -61,7 +63,7 @@ export function openToolBrowser(services: AppServices, serverName: string): bool
   if (!tools.length) return false;
   return services.overlay.openPicker({
     title: `${serverName} · ${countLabel(tools.length, "tool")}`,
-    twoLine: true, searchDescription: true, selectLabel: "details", options: toolOptions(tools),
+    twoLine: true, searchDescription: true, descriptionLines: SHORT_DESCRIPTION_LINES, selectLabel: "details", options: toolOptions(tools),
   }, (value) => {
     const tool = tools.find(({ canonicalName }) => canonicalName === value);
     if (tool) services.overlay.openPager(tool.toolName, toolDetails(tool), undefined, undefined, "plain");
