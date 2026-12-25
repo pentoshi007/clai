@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { act, createElement } from "react";
-import { BoxRenderable, TextareaRenderable, type Renderable } from "@opentui/core";
+import { BoxRenderable, type Renderable } from "@opentui/core";
 import { testRender } from "@opentui/react/test-utils";
 import { App } from "../../src/tui-v2/app/App.js";
 import { ServicesProvider } from "../../src/ui-core/react/providers.js";
@@ -49,21 +49,10 @@ function required(id: string): Renderable {
   return node;
 }
 
-function findTextarea(): TextareaRenderable {
-  const pending: Renderable[] = [setup.renderer.root];
-  while (pending.length > 0) {
-    const node = pending.pop()!;
-    if (node instanceof TextareaRenderable) return node;
-    pending.push(...node.getChildren());
-  }
-  throw new Error("Composer textarea is missing");
-}
-
-function borderedAncestor(node: Renderable): BoxRenderable {
-  for (let current = node.parent; current; current = current.parent) {
-    if (current instanceof BoxRenderable && current.border) return current;
-  }
-  throw new Error("Composer box is missing");
+function composerBox(): BoxRenderable {
+  const node = required("composer-box");
+  assert.ok(node instanceof BoxRenderable, "Composer box is missing");
+  return node;
 }
 
 async function click(id: string): Promise<void> {
@@ -91,7 +80,7 @@ async function verifyMenuOverPane(): Promise<string> {
   const frame = setup.captureCharFrame();
   const rows = frame.split("\n");
   const header = rows[menu.y + 1]!;
-  const composer = borderedAncestor(findTextarea());
+  const composer = composerBox();
   const { width, height } = setup.renderer.root;
   assert.deepEqual({ y: pane.y, height: pane.height }, before, "The menu must not shorten the Tasks pane");
   assert.equal(menu.x, 0);
@@ -124,7 +113,7 @@ async function verifyResponsiveTasks(): Promise<void> {
   await settle(() => setup.resize(WIDTH, HEIGHT));
   const resizedMenu = required("completion-menu");
   assert.equal(resizedMenu.width, WIDTH);
-  assert.equal(resizedMenu.y + resizedMenu.height, borderedAncestor(findTextarea()).y);
+  assert.equal(resizedMenu.y + resizedMenu.height, composerBox().y);
   assert.equal(find("plan-pane"), undefined);
   await closeMenu();
 
@@ -150,7 +139,7 @@ try {
   await settle(() => setup.resize(120, 30));
   const splitPane = required("tasks-pane");
   assert.equal(splitPane.y, 0);
-  assert.equal(splitPane.height, borderedAncestor(findTextarea()).y);
+  assert.equal(splitPane.height, composerBox().y);
   await settle(() => setup.resize(WIDTH, HEIGHT));
   required("plan-pane");
   await click("plan-hide");
