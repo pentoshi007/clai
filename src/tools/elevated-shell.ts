@@ -139,51 +139,44 @@ export async function prepareElevatedBackgroundCommand(
   );
 }
 
-export async function tryRunElevatedWithoutTty(
+async function elevationGate(
   command: string,
-  options: {
-    cwd?: string | undefined;
-    timeoutMs?: number | undefined;
-    signal?: AbortSignal | undefined;
-    onOutput?: ToolRunOptions["onOutput"];
-    requestSecret?: ToolRunOptions["requestSecret"];
-  },
-  dependencies: {
-    available?: ((command: string) => Promise<boolean>) | undefined;
-    run?: (typeof spawnArgv) | undefined;
-    isRoot?: (() => boolean) | undefined;
-  } = {},
-): Promise<ToolResult | undefined> {
+  requestSecret: ToolRunOptions["requestSecret"],
+  isRoot: () => boolean,
+  available: (name: string) => Promise<boolean>,
+): Promise<"ready" | ToolResult | undefined> {
   const kind = interactiveStdinKind(command);
   if (!kind) return undefined;
-  if (kind === "tty") {
-    return { ok: false, exitCode: 1, output: TTY_ONLY_MESSAGE };
-  }
-  if (process.platform === "win32") {
-    return { ok: false, exitCode: 1, output: WINDOWS_ELEVATION_MESSAGE };
-  }
-
-  const isRoot = dependencies.isRoot ?? (() => process.getuid?.() === 0);
+  if (kind === "tty") return { ok: false, exitCode: 1, output: TTY_ONLY_MESSAGE };
+  if (process.platform === "win32") return { ok: false, exitCode: 1, output: WINDOWS_ELEVATION_MESSAGE };
   if (isRoot()) return undefined;
-  if (!options.requestSecret) {
+  if (!requestSecret) {
     try {
       if (await getMachineSudoPassword() === undefined) return undefined;
     } catch {
       return { ok: false, exitCode: 1, output: "Machine sudo credentials could not be unlocked. Check /creds; no command was started." };
     }
   }
+  if (await available("sudo")) return "ready";
+  return {
+    ok: false, exitCode: 1,
+    output: "This command needs administrator access, but sudo is unavailable. " +
+      "Run it without elevation or in an interactive session via terminal.start.",
+  };
+}
 
-  const available = dependencies.available ?? commandAvailable;
-  if (!(await available("sudo"))) {
-    return {
-      ok: false,
-      exitCode: 1,
-      output:
-        "This command needs administrator access, but sudo is unavailable. " +
-        "Run it without elevation or in an interactive session via terminal.start.",
-    };
-  }
-
+export async function tryRunElevatedWithoutTty(
+  command: string,
+  options: Pick<import("./shell.js").SpawnArgvArgs, "cwd" | "timeoutMs" | "signal" | "onOutput" | "offerForeground"> & Pick<ToolRunOptions, "requestSecret">,
+  dependencies: {
+    available?: ((command: string) => Promise<boolean>) | undefined;
+    run?: (typeof spawnArgv) | undefined;
+    isRoot?: (() => boolean) | undefined;
+  } = {},
+): Promise<ToolResult | undefined> {
+  const isRoot = dependencies.isRoot ?? (() => process.getuid?.() === 0);
+  const gate = await elevationGate(command, options.requestSecret, isRoot, dependencies.available ?? commandAvailable);
+  if (gate !== "ready") return gate;
   const run = dependencies.run ?? spawnArgv;
   const outcome = await obtainSudoPassword(
     {
@@ -217,6 +210,7 @@ export async function tryRunElevatedWithoutTty(
     command: "sudo",
     argv: ["-S", "-p", "", "sh", "-c", command],
     stdinText: stdinPassword,
+    offerForeground: options.offerForeground,
     cwd: options.cwd,
     timeoutMs: options.timeoutMs,
     signal: options.signal,

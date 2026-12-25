@@ -56,6 +56,8 @@ const canonical = [
   "test/app/session-generation.test.ts",
   "test/app/live-generation.test.ts",
   "test/tool-output-saving.test.ts",
+  "test/shell-handoff.test.ts",
+  "test/agent/live-shell-responder.test.ts",
   "test/release-targets.test.ts",
   "test/ui-core/ui-selection.test.ts",
   "test/ui-core/rendering/reasoning-markdown.test.ts",
@@ -108,13 +110,14 @@ const windowsClassic = [
   "test/classic/blocks/thinking-lines.test.ts",
   "test/classic/panels/question.test.ts",
   "test/classic/app/follow-up-mode.test.ts",
+  "test/classic/shell-handoff.test.ts",
   "test/classic/blocks/subagent-call-cards.test.ts",
   "test/classic/blocks/compacted-cards.test.ts",
 ];
 
 const presentation = [
   "test/tui-v2/presentation-native.test.ts",
-  "--testNamePattern=composer-chip-colors|tool-output-preview|status-navigation|footer-layout",
+  "--testNamePattern=composer-chip-colors|tool-output-preview|status-navigation|footer-layout|shell-handoff",
 ];
 
 export function platformSuites(platform) {

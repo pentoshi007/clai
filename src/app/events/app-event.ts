@@ -71,6 +71,10 @@ export interface AppEventPayloads {
   "tool-started": {
     readonly toolCallId: ToolCallId;
   };
+  "foreground-shell": {
+    readonly toolEventId: string | undefined;
+    readonly jobId: string | undefined;
+  };
   "tool-output": { readonly ref: OutputChunkRef };
   "tool-result": {
     readonly toolCallId: ToolCallId;

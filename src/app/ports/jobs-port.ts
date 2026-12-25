@@ -25,6 +25,7 @@ export interface JobsPort {
   outputPreview?(id: string): readonly string[];
   tail(id: string, bytes?: number): Promise<ToolResult>;
   stop(id: string): Promise<ToolResult>;
+  backgroundShell?(sessionId: string, id: string): ToolResult | undefined;
   start(command: string, options?: StartJobOptions): Promise<ToolResult>;
   pendingNotifications(sessionId?: string): ResponderNotification[];
   activateResponderLease(sessionId: string): string;

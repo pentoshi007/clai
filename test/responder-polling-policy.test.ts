@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { toolRegistry_SHELL_3 } from "../src/tools/handlers/shell-3.js";
 import {
+  jobManager,
   responderPollingPolicy,
   type BackgroundJob,
   type JobStatus,
@@ -108,4 +110,27 @@ describe("Responder polling policy", () => {
       }),
     ).toEqual({ blocked: false });
   });
+});
+
+it("suppresses shell.wait only while Responder owns live completion tracking", async () => {
+  const handler = toolRegistry_SHELL_3["shell.wait"]!;
+  const get = vi.spyOn(jobManager, "getJob");
+  const wait = vi.spyOn(jobManager, "waitForJob").mockResolvedValue({ ok: true, output: "finished" });
+  try {
+    for (const status of ["starting", "running", "stopping"] as const) {
+      get.mockReturnValueOnce(job("active", { responder: true, status }));
+      const result = await handler({ id: "active" });
+      expect(result).toMatchObject({ ok: true, suppressedRepeat: true });
+      expect(result.output).toContain("shell.wait was not dispatched");
+    }
+    expect(wait).not.toHaveBeenCalled();
+    get.mockReturnValueOnce(job("finished", { responder: true, status: "exited" }));
+    await handler({ id: "finished" });
+    get.mockReturnValueOnce(job("normal"));
+    await handler({ id: "normal", timeoutMs: 2500 });
+    expect(wait.mock.calls).toEqual([["finished", {}], ["normal", { timeoutMs: 2500 }]]);
+  } finally {
+    get.mockRestore();
+    wait.mockRestore();
+  }
 });

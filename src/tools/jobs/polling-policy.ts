@@ -17,14 +17,14 @@ export function responderPollingPolicy(
   input: ResponderPollingPolicyInput,
 ): { blocked: boolean; reason?: string | undefined } {
   if (
-    input.call.name === "shell.tail" &&
+    (input.call.name === "shell.tail" || input.call.name === "shell.wait") &&
     input.targetJob?.responder &&
     LIVE_JOB_STATUSES.has(input.targetJob.status)
   ) {
     return {
       blocked: true,
       reason:
-        `Responder owns job ${input.targetJob.id}; shell.tail was not dispatched. ` +
+        `Responder owns job ${input.targetJob.id}; ${input.call.name} was not dispatched. ` +
         "This job is fire-and-continue: its terminal result will be delivered automatically. " +
         "Continue other work, and call job.read only after analyzing that delivered completion.",
     };

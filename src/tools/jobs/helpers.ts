@@ -32,8 +32,9 @@ export function jobStdoutPrelude(command: string): string {
 export function launchFollowUp(id: string, responder: boolean): string {
   return responder
     ? "Responder owns completion tracking for this self-completing job. " +
-        "Do not poll it with shell.tail/shell.jobs, sleep, or read its artifact. " +
-        "Continue other work; if not already delivered, its terminal result will be delivered automatically."
+        "Do not poll it with shell.tail/shell.jobs, block with shell.wait, sleep, read its artifact while running, or relaunch it. " +
+        "Continue independent work now. If nothing else can proceed, yield; its terminal result will be delivered automatically. " +
+        `Analyze the delivered result, then call job.read with jobId=${id}.`
     : "OS launch does not prove application readiness or continued liveness. " +
         `If this command is finite, block once with shell.wait {"id":"${id}"} rather than polling for status; ` +
         "repeated identical polls return no new information and are refused. " +

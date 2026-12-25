@@ -1,21 +1,19 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { mkdir, open, stat } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import type { Readable } from "node:stream";
 import type { ToolResult } from "../types.js";
-import { redactSecrets } from "../llm/provider.js";
-import { safeCwd } from "../os/cwd.js";
-import { augmentedPathEnv } from "../os/command.js";
 import { getJobsDir } from "../store/paths.js";
-import { resolveShell } from "./shell.js";
 import { terminateProcessTree } from "../os/process-tree.js";
 import { forgetProcessIdentity, processAlive, processIdentity } from "./jobs/process-identity.js";
-import { RotatingRedactedWriter } from "./jobs/redacted-writer.js";
+import type { RotatingRedactedWriter } from "./jobs/redacted-writer.js";
 import { responderPollingPolicy } from "./jobs/polling-policy.js";
-import { ARCHIVED_UNSETTLED_MAX_AGE_MS, DEFAULT_TAIL_BYTES, DURABLE_PROGRESS_FLUSH_MS, LIST_JOBS_MAX_LINES, LIVENESS_LOST_GRACE_MS, LIVENESS_PROBE_INTERVAL_MS, LIVENESS_WATCH_INTERVAL_MS, MAX_ARCHIVED_UNSETTLED_NOTIFICATIONS, MAX_DURABLE_TERMINAL_JOBS, MAX_SUPERSEDED_REVISIONS, PROGRESS_FLUSH_MS, REGISTRY_FILE, SETTLEMENT_DEAD_LETTER_MS, SETTLEMENT_MAX_BACKOFF_MS, TERMINAL_JOB_MAX_AGE_MS, TRANSIENT_V2_REGISTRY_FILE, WAIT_JOB_DEFAULT_TIMEOUT_MS, WAIT_JOB_INTERVAL_MS, WAIT_JOB_MAX_TIMEOUT_MS, WAIT_JOB_TAIL_BYTES } from "./jobs/limits.js";
-import { commandDisplay, formatJobElapsed, jobStdoutPrelude, launchFollowUp, looksLikeEphemeralToolTrack, trailingIncompleteBytes } from "./jobs/helpers.js";
+import { ARCHIVED_UNSETTLED_MAX_AGE_MS, DEFAULT_TAIL_BYTES, LIST_JOBS_MAX_LINES, LIVENESS_LOST_GRACE_MS, LIVENESS_PROBE_INTERVAL_MS, LIVENESS_WATCH_INTERVAL_MS, MAX_ARCHIVED_UNSETTLED_NOTIFICATIONS, MAX_DURABLE_TERMINAL_JOBS, MAX_SUPERSEDED_REVISIONS, REGISTRY_FILE, SETTLEMENT_DEAD_LETTER_MS, SETTLEMENT_MAX_BACKOFF_MS, TERMINAL_JOB_MAX_AGE_MS, TRANSIENT_V2_REGISTRY_FILE, WAIT_JOB_DEFAULT_TIMEOUT_MS, WAIT_JOB_INTERVAL_MS, WAIT_JOB_MAX_TIMEOUT_MS, WAIT_JOB_TAIL_BYTES } from "./jobs/limits.js";
+import { formatJobElapsed, launchFollowUp, looksLikeEphemeralToolTrack, trailingIncompleteBytes } from "./jobs/helpers.js";
+import { createShellJob, expiredAuthorization, immediateFailure, jobReceipt, launchChild, launchReceipt, validateLaunch, type PreparedLaunch } from "./jobs/launch.js";
+import { closedAtLaunch, monitorProcess, openJobWriters } from "./jobs/monitor.js";
+import type { ForegroundStreams, OfferForegroundShell } from "./shell/foreground.js";
 import { BackgroundJob, BackgroundSpawnSpec, ConsumedResponderResult, JobArtifactReceipt, JobLinkMetadata, JobManagerChange, JobManagerListener, JobStatus, JobTerminalStatus, PendingSettlement, PersistedRegistry, PersistedRegistryV2, ResponderNotification, StartJobOptions } from "./jobs/types.js";
 export type { BackgroundJob, BackgroundSpawnSpec, JobArtifactReceipt, JobKind, JobLinkMetadata, JobManagerChange, JobManagerListener, JobMonitorMetadata, JobStatus, JobTerminalStatus, PendingSettlement, ResponderNotification, StartJobOptions, SupersededResultRevision } from "./jobs/types.js";
 export { formatJobElapsed };
@@ -656,400 +654,172 @@ export class JobManager {
     this.emit({ type: "job", jobId: id });
   }
 
-  async startJob(command: string | BackgroundSpawnSpec, options?: StartJobOptions): Promise<ToolResult> {
-    if (options?.authorization?.expiresAt) {
-      const expiry = Date.parse(options.authorization.expiresAt);
-      if (Number.isFinite(expiry) && expiry <= Date.now()) {
-        return { ok: false, output: `Engagement authorization for ${options.authorization.target} has expired.`, exitCode: 1 };
-      }
+  private readonly foregroundShells = new Map<string, {
+    id: string;
+    toolEventId: string;
+    promote: () => ToolResult;
+  }[]>();
+
+  private publishForeground(ownerSessionId: string): void {
+    const active = this.foregroundShells.get(ownerSessionId)?.at(-1);
+    this.emit({ type: "foreground", ownerSessionId, jobId: active?.id, toolEventId: active?.toolEventId });
+  }
+
+  offerForegroundShell(command: string, options: StartJobOptions): OfferForegroundShell | undefined {
+    const { ownerSessionId, monitor } = options;
+    const toolEventId = monitor?.toolEventId;
+    if (!ownerSessionId || typeof toolEventId !== "string" || !toolEventId || monitor?.toolName !== "shell.exec") return;
+    return (child, streams, transfer) => {
+      const id = randomUUID().slice(0, 8);
+      const startedAt = new Date().toISOString();
+      const promote = () => {
+        const job = createShellJob(this.jobsDir, command, { ...options, responder: true, wakeOnCompletion: true }, id, startedAt);
+        return this.adoptShell(job, child, streams, transfer, options);
+      };
+      const shells = this.foregroundShells.get(ownerSessionId) ?? [];
+      const entry = { id, toolEventId, promote };
+      shells.push(entry);
+      this.foregroundShells.set(ownerSessionId, shells);
+      queueMicrotask(() => {
+        if (shells.at(-1) === entry) this.publishForeground(ownerSessionId);
+      });
+      return () => {
+        const index = shells.indexOf(entry);
+        if (index < 0) return;
+        shells.splice(index, 1);
+        if (!shells.length) this.foregroundShells.delete(ownerSessionId);
+        if (index === shells.length) this.publishForeground(ownerSessionId);
+      };
+    };
+  }
+
+  backgroundShell(sessionId: string, id: string): ToolResult | undefined {
+    const entry = this.foregroundShells.get(sessionId)?.at(-1);
+    if (entry?.id !== id || this.jobs.has(id)) return;
+    return entry.promote();
+  }
+
+  private adoptShell(
+    job: BackgroundJob, child: ChildProcess, streams: ForegroundStreams,
+    transfer: (receipt: ToolResult) => void, options: StartJobOptions,
+  ): ToolResult {
+    if (!child.pid || child.exitCode !== null || child.signalCode != null || child.killed) {
+      return { ok: false, output: "Command is no longer running in the foreground." };
     }
-    if (options?.delegationId) {
-      const existing = [...this.jobs.values()].find(
-        (candidate) =>
-          candidate.delegationId === options.delegationId &&
-          candidate.ownerSessionId === (options.ownerSessionId ?? "unknown"),
+    const expired = expiredAuthorization(options);
+    if (expired) return expired;
+    this.bindProcess(job, child);
+    this.jobs.set(job.id, job);
+    if (!this.persistSync()) {
+      this.jobs.delete(job.id);
+      this.processes.delete(job.id);
+      return { ok: false, output: "Could not persist the Responder job. Command remains in the foreground." };
+    }
+    const receipt = launchReceipt(job, options, true);
+    this.monitorChild(job, child, streams);
+    transfer(receipt);
+    child.unref();
+    this.publishJob(job.id, false);
+    return receipt;
+  }
+
+  private bindProcess(job: BackgroundJob, child: ChildProcess): void {
+    job.pid = child.pid;
+    job.processGroupId = process.platform === "win32" ? undefined : child.pid;
+    job.status = "running";
+    job.heartbeatAt = new Date().toISOString();
+    job.processIdentity = processIdentity(child.pid, { refresh: true });
+    this.processes.set(job.id, child);
+  }
+
+  private publishJob(jobId: string, persist: boolean): void {
+    if (persist && !this.persistSync()) this.scheduleRegistryRetry();
+    this.emit({ type: "job", jobId });
+  }
+
+  private monitorChild(job: BackgroundJob, child: ChildProcess, prior?: ForegroundStreams): void {
+    const writers = openJobWriters(job);
+    this.writers.set(job.id, writers);
+    this.scheduleAuthorizationExpiry(job);
+    monitorProcess(child, job, writers,
+      persist => this.publishJob(job.id, persist),
+      (status, exitCode, signal) => { void this.finalizeJob(job, status, { exitCode, signal }); },
+      prior,
+    );
+  }
+
+  async startJob(command: string | BackgroundSpawnSpec, options: StartJobOptions = {}): Promise<ToolResult> {
+    const expired = expiredAuthorization(options);
+    if (expired) return expired;
+    if (options.delegationId) {
+      const existing = [...this.jobs.values()].find(candidate =>
+        candidate.delegationId === options.delegationId && candidate.ownerSessionId === (options.ownerSessionId ?? "unknown"),
       );
       if (existing) return this.startJobReceipt(existing, "existing delegation");
     }
-    const id = randomUUID().slice(0, 8);
-    const cwd = options?.cwd ?? safeCwd();
-    try {
-      const cwdStat = await stat(cwd);
-      if (!cwdStat.isDirectory()) {
-        return {
-          ok: false,
-          output:
-            `Background command launch error [INVALID_CWD]: working directory is not a directory.\n` +
-            `cwd=${JSON.stringify(cwd)}\nThe command did not start; correct the cwd instead of changing command syntax.`,
-          exitCode: 127,
-        };
-      }
-    } catch (error) {
-      return {
-        ok: false,
-        output:
-          `Background command launch error [INVALID_CWD]: ${error instanceof Error ? error.message : String(error)}\n` +
-          `cwd=${JSON.stringify(cwd)}\nThe command did not start; correct the cwd instead of changing command syntax.`,
-        exitCode: 127,
-      };
-    }
-    const shell = typeof command === "string" ? resolveShell() : undefined;
-    if (typeof command === "string" && !shell) {
-      return {
-        ok: false,
-        output:
-          `Background command launch error [SHELL_NOT_FOUND]: no usable command shell was found.\n` +
-          `cwd=${JSON.stringify(cwd)}\nThe command did not start.`,
-        exitCode: 127,
-      };
-    }
-    await mkdir(this.jobsDir, { recursive: true, mode: 0o700 });
-    const prefix = `${new Date().toISOString().replace(/[:.]/g, "-")}-${id}`;
-    const stdoutArtifact = join(this.jobsDir, `${prefix}.stdout.log`);
-    const stderrArtifact = join(this.jobsDir, `${prefix}.stderr.log`);
-    const makeReceipt = (path: string): JobArtifactReceipt => ({ path, chunks: [], bytes: 0, droppedBytes: 0, redacted: false, sha256: "" });
-    const safeDisplay = redactSecrets(options?.requestedCommand ?? commandDisplay(command));
-    const monitor = options?.monitor !== undefined || options?.profile !== undefined || options?.estimatedSeconds !== undefined
-      ? {
-          ...(options?.monitor ?? {}),
-          ...(options?.profile !== undefined ? { profile: options.profile } : {}),
-          ...(options?.estimatedSeconds !== undefined ? { estimatedSeconds: options.estimatedSeconds } : {}),
-        }
-      : undefined;
-    const job: BackgroundJob = {
-      id,
-      command: safeDisplay,
-      commandDisplay: safeDisplay,
-      cwd,
-      status: "starting",
-      startedAt: new Date().toISOString(),
-      artifactPath: stdoutArtifact,
-      stdoutArtifact,
-      stderrArtifact,
-      artifacts: { stdout: makeReceipt(stdoutArtifact), stderr: makeReceipt(stderrArtifact) },
-      redactionProfile: "provider-secrets-v1",
-      ownerSessionId: options?.ownerSessionId ?? "unknown",
-      kind: "durable",
-      ...(options?.name ? { name: options.name } : {}),
-      ...(options?.taskId ? { taskId: options.taskId } : {}),
-      ...(options?.parentTaskId ? { parentTaskId: options.parentTaskId } : {}),
-      ...(options?.delegationId ? { delegationId: options.delegationId } : {}),
-      ...(options?.wakeOnCompletion !== undefined ? { wakeOnCompletion: options.wakeOnCompletion } : {}),
-      ...(options?.responder !== undefined ? { responder: options.responder } : {}),
-      ...(monitor !== undefined ? { monitor } : {}),
-      ...(options?.responderLeaseId
-        ? { responderLeaseId: options.responderLeaseId }
-        : {}),
-      ...(options?.authorization ? { authorization: options.authorization } : {}),
-    };
-    this.jobs.set(id, job);
+    const job = createShellJob(this.jobsDir, command, options);
+    const prepared = await validateLaunch(command, job.cwd);
+    if ("ok" in prepared) return prepared;
+    this.jobs.set(job.id, job);
     this.pruneTerminalJobs();
     try {
       await this.persist();
     } catch {
-      this.forgetJob(id);
+      this.forgetJob(job.id);
       return {
         ok: false,
         output: "Background command launch error [PERSIST_FAILED]: could not persist the job registry; the command was not started.",
         exitCode: 1,
       };
     }
-    this.emit({ type: "job", jobId: id });
+    this.emit({ type: "job", jobId: job.id });
+    return this.startProcess(prepared, job, options);
+  }
 
-    let launchConfirmed = false;
+  private async startProcess(command: PreparedLaunch, job: BackgroundJob, options: StartJobOptions): Promise<ToolResult> {
     try {
-      const detached = process.platform !== "win32";
-      const environment = options?.env
-        ? { env: { ...process.env, PATH: augmentedPathEnv(), ...options.env } }
-        : {};
-      const spawnChild = (): ChildProcess =>
-        typeof command === "string"
-          ? spawn(command, {
-              cwd,
-              detached,
-              shell: shell!,
-              stdio: ["ignore", "pipe", "pipe"],
-              ...environment,
-            })
-          : spawn(command.command, command.argv, {
-              cwd,
-              detached,
-              shell: false,
-              stdio: [command.stdinText === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-              ...environment,
-            });
-      let child = spawnChild();
-      const stdout = new RotatingRedactedWriter(job.artifacts.stdout);
-      const stderr = new RotatingRedactedWriter(job.artifacts.stderr);
-      this.writers.set(id, { stdout, stderr });
-      stdout.append(jobStdoutPrelude(job.commandDisplay));
-
-      const waitForLaunch = (
-        candidate: ChildProcess,
-      ): Promise<NodeJS.ErrnoException | undefined> =>
-        new Promise((resolve) => {
-          const onSpawn = (): void => {
-            candidate.off("error", onError);
-            resolve(undefined);
-          };
-          const onError = (error: Error): void => {
-            candidate.off("spawn", onSpawn);
-            resolve(error as NodeJS.ErrnoException);
-          };
-          candidate.once("spawn", onSpawn);
-          candidate.once("error", onError);
-        });
-      let launchError = await waitForLaunch(child);
-      let launchRetried = false;
-      if (
-        launchError?.code === "ENOENT" &&
-        typeof command === "string" &&
-        existsSync(shell!) &&
-        existsSync(cwd)
-      ) {
-        launchRetried = true;
-        await new Promise((resolve) => setTimeout(resolve, 75));
-        child = spawnChild();
-        launchError = await waitForLaunch(child);
-      }
-      if (launchError) {
-        const target = typeof command === "string" ? shell! : command.command;
-        const code = launchError.code ?? "UNKNOWN";
-        const fields = [
-          `target=${JSON.stringify(target)}`,
-          `cwd=${JSON.stringify(cwd)}`,
-          launchError.syscall ? `syscall=${JSON.stringify(launchError.syscall)}` : undefined,
-          launchError.path ? `path=${JSON.stringify(launchError.path)}` : undefined,
-        ].filter((value): value is string => Boolean(value));
-        const ownership = job.responder
-          ? "Responder owns this terminal launch failure; do not poll or retry it. Its result will be delivered automatically."
-          : "Inspect the failed job receipt before deciding whether changed evidence supports a retry.";
-        const detail =
-          `${launchRetried ? "Automatic retry after a transient launch ENOENT also failed.\n" : ""}` +
-          `Background command launch error [${code}]: ${launchError.message}\n` +
-          `${fields.join("; ")}\n` +
-          "The command did not start. Do not rewrite its syntax to work around this infrastructure error; verify the target and cwd.\n" +
-          ownership;
-        stderr.append(`${detail}\n`);
-        await this.finalizeJob(job, "failed", { exitCode: 127 });
-        return {
-          ok: false,
-          output: detail,
-          exitCode: 127,
-          outputPath: stdoutArtifact,
-          backgroundJob: {
-            id,
-            status: "failed",
-            exitCode: 127,
-            artifactPath: stdoutArtifact,
-            ...(job.responder ? { responder: true } : {}),
-            nextOffset: 0,
-          },
-        };
-      }
-      launchConfirmed = true;
-      options?.onSpawn?.();
-
-      if (typeof command !== "string" && command.stdinText !== undefined) {
+      const launched = await launchChild(command, job, options.env);
+      if (!launched.child) return this.failedLaunch(job, launched.failure);
+      const { child } = launched;
+      this.bindProcess(job, child);
+      this.monitorChild(job, child);
+      options.onSpawn?.();
+      if ("stdinText" in command) {
+        child.stdin?.on("error", () => {});
         child.stdin?.end(command.stdinText);
       }
-      job.pid = child.pid;
-      job.processGroupId = detached ? child.pid : undefined;
-      job.status = "running";
-      job.heartbeatAt = new Date().toISOString();
-      job.processIdentity = processIdentity(child.pid, { refresh: true });
-      this.processes.set(id, child);
-      this.writers.set(id, { stdout, stderr });
-      this.scheduleAuthorizationExpiry(job);
-      let lastProgressFlush = 0;
-      let lastDurableFlush = Date.now();
-      let progressDirty = false;
-      let progressTimer: ReturnType<typeof setTimeout> | undefined;
-      const flushProgress = (): void => {
-        progressDirty = false;
-        lastProgressFlush = Date.now();
-        if (lastProgressFlush - lastDurableFlush >= DURABLE_PROGRESS_FLUSH_MS) {
-          lastDurableFlush = lastProgressFlush;
-          this.persistSync();
-        }
-        this.emit({ type: "job", jobId: id });
-      };
-      const scheduleProgressFlush = (): void => {
-        const elapsed = Date.now() - lastProgressFlush;
-        if (elapsed >= PROGRESS_FLUSH_MS) {
-          if (progressTimer) {
-            clearTimeout(progressTimer);
-            progressTimer = undefined;
-          }
-          flushProgress();
-          return;
-        }
-        progressDirty = true;
-        if (progressTimer) return;
-        progressTimer = setTimeout(() => {
-          progressTimer = undefined;
-          if (progressDirty) flushProgress();
-        }, PROGRESS_FLUSH_MS - elapsed);
-        progressTimer.unref?.();
-      };
-      const stopProgressFlush = (): void => {
-        if (progressTimer) {
-          clearTimeout(progressTimer);
-          progressTimer = undefined;
-        }
-        progressDirty = false;
-      };
-      const recordOutput = (
-        writer: RotatingRedactedWriter,
-        source: Readable,
-        chunk: Buffer,
-      ): void => {
-        const writable = writer.append(chunk);
-        if (!writable) {
-          source.pause();
-          void writer.waitForDrain().then(() => {
-            if (this.isLive(job) && !source.destroyed) source.resume();
-          });
-        }
-        job.heartbeatAt = new Date().toISOString();
-        scheduleProgressFlush();
-      };
-      child.stdout?.on("data", (chunk: Buffer) =>
-        recordOutput(stdout, child.stdout!, chunk),
-      );
-      child.stderr?.on("data", (chunk: Buffer) =>
-        recordOutput(stderr, child.stderr!, chunk),
-      );
-      child.on("close", (code, signal) => {
-        stopProgressFlush();
-        const status: JobTerminalStatus = signal ? "killed" : code === 0 ? "exited" : "failed";
-        void this.finalizeJob(job, status, {
-          ...(code !== null ? { exitCode: code } : {}),
-          ...(signal !== null ? { signal } : {}),
-        });
-      });
-      child.on("error", (error: NodeJS.ErrnoException) => {
-        stopProgressFlush();
-        const code = error.code ?? "UNKNOWN";
-        try { stderr.append(`Background process error [${code}]: ${error.message}\n`); } catch { }
-        void this.finalizeJob(job, "failed", { exitCode: 127 });
-      });
-      this.persistSync();
-      this.emit({ type: "job", jobId: id });
-
-      let closedEarly = false;
-      await new Promise<void>((resolve) => {
-        if (!this.isLive(job)) {
-          resolve();
-          return;
-        }
-        const onClose = (): void => {
-          closedEarly = true;
-          clearTimeout(timer);
-          resolve();
-        };
-        const timer = setTimeout(() => {
-          child.off("close", onClose);
-          resolve();
-        }, 30);
-        child.once("close", onClose);
-      });
-      if (closedEarly) {
-        const finalization = this.finalizations.get(id);
-        if (finalization) await finalization;
-      }
-      const earlyStatus = this.getJob(id)?.status;
-      if (earlyStatus === "failed") {
-        await this.persist();
-        const failureFollowUp = job.responder
-          ? "Responder owns this terminal failure; do not poll or retry it. Its result will be delivered automatically."
-          : `Use shell.tail {"id":"${id}"} for captured stderr; do not retry unchanged.`;
-        return {
-          ok: false,
-          output:
-            `Background job failed immediately: id=${id} exit=${job.exitCode ?? "?"}\n` +
-            `Command: ${job.commandDisplay}\n${failureFollowUp}`,
-          exitCode: job.exitCode ?? 1,
-          outputPath: stdoutArtifact,
-          backgroundJob: {
-            id,
-            status: "failed",
-            exitCode: job.exitCode,
-            artifactPath: stdoutArtifact,
-            ...(job.responder ? { responder: true } : {}),
-            nextOffset: 0,
-          },
-        };
-      }
-
+      this.publishJob(job.id, true);
+      if (this.isLive(job) && await closedAtLaunch(child)) await this.finalizations.get(job.id);
+      if (job.status === "failed") return immediateFailure(job);
       child.unref();
       await this.persist();
-      return {
-        ok: true,
-        output:
-          `OS process launch confirmed: id=${id} (canonical job ID) pid=${child.pid ?? "?"}\n` +
-          `Command: ${job.commandDisplay}\nArtifact: ${stdoutArtifact}\n` +
-          launchFollowUp(id, job.responder === true),
-        outputPath: stdoutArtifact,
-        backgroundJob: {
-          id,
-          status: job.status,
-          artifactPath: stdoutArtifact,
-          ...(job.responder ? { responder: true } : {}),
-          ...(options?.profile ? { profile: options.profile } : {}),
-          ...(options?.estimatedSeconds !== undefined ? { estimatedSeconds: options.estimatedSeconds } : {}),
-          nextOffset: 0,
-        },
-      };
+      return launchReceipt(job, options);
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      if (launchConfirmed) {
-        const alive = processAlive(job.pid);
-        if (!alive && this.isLive(job)) {
-          await this.finalizeJob(job, "failed", { exitCode: job.exitCode ?? 1 });
-        } else if (alive) {
-          job.status = "running";
-          this.persistSync();
-          this.emit({ type: "job", jobId: id });
-        }
-        const followUp = launchFollowUp(id, job.responder === true);
-        return {
-          ok: alive,
-          output:
-            `Background command launched as pid=${job.pid ?? "?"}, but job setup/persistence failed: ${detail}\n` +
-            `${alive ? `The process is still running as job ${id}; do not launch a duplicate. ` : "The process has already stopped. "}` +
-            followUp,
-          exitCode: alive ? undefined : job.exitCode,
-          outputPath: stdoutArtifact,
-          backgroundJob: {
-            id,
-            status: job.status,
-            exitCode: job.exitCode,
-            artifactPath: stdoutArtifact,
-            ...(job.responder ? { responder: true } : {}),
-            nextOffset: 0,
-          },
-        };
-      }
-      await this.finalizeJob(job, "failed", { exitCode: 127 });
-      return {
-        ok: false,
-        output:
-          `Background command launch error [UNKNOWN]: ${detail}\n` +
-          `cwd=${JSON.stringify(cwd)}\nThe command did not start.\n` +
-          launchFollowUp(id, job.responder === true),
-        exitCode: 127,
-        outputPath: stdoutArtifact,
-        backgroundJob: {
-          id,
-          status: "failed",
-          exitCode: 127,
-          artifactPath: stdoutArtifact,
-          ...(job.responder ? { responder: true } : {}),
-          nextOffset: 0,
-        },
-      };
+      return this.launchException(job, error);
     }
+  }
+
+  private async failedLaunch(job: BackgroundJob, detail: string): Promise<ToolResult> {
+    const writers = openJobWriters(job);
+    this.writers.set(job.id, writers);
+    writers.stderr.append(`${detail}\n`);
+    await this.finalizeJob(job, "failed", { exitCode: 127 });
+    return jobReceipt(job, false, detail, 127);
+  }
+
+  private async launchException(job: BackgroundJob, error: unknown): Promise<ToolResult> {
+    const detail = error instanceof Error ? error.message : String(error);
+    const followUp = launchFollowUp(job.id, job.responder === true);
+    if (!job.pid) {
+      return this.failedLaunch(job, `Background command launch error [UNKNOWN]: ${detail}\ncwd=${JSON.stringify(job.cwd)}\nThe command did not start.\n${followUp}`);
+    }
+    const alive = processAlive(job.pid);
+    if (!alive && this.isLive(job)) await this.finalizeJob(job, "failed", { exitCode: job.exitCode ?? 1 });
+    if (alive) this.publishJob(job.id, true);
+    const state = alive ? `The process is still running as job ${job.id}; do not launch a duplicate. ` : "The process has already stopped. ";
+    return jobReceipt(job, alive,
+      `Background command launched as pid=${job.pid}, but job setup/persistence failed: ${detail}\n${state}${followUp}`,
+      alive ? undefined : job.exitCode);
   }
 
   listJobs(sessionId?: string): ToolResult {

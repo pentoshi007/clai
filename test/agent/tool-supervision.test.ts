@@ -91,6 +91,23 @@ describe("tool supervision", () => {
     expect(h.events).toEqual(["cleanup"]);
   });
 
+  it("keeps the committed Responder receipt if the foreground turn is cancelled in the same tick", async () => {
+    const controller = new AbortController();
+    const h = harness({ parentSignal: controller.signal });
+    const result: ToolResult = {
+      ok: true, output: "moved",
+      backgroundJob: { id: "live", status: "running", artifactPath: "live.log", nextOffset: 0, responder: true },
+    };
+    const outcome = await superviseToolExecution(h.ports, async () => {
+      controller.abort();
+      return result;
+    });
+    expect(outcome).toEqual({ kind: "settled", result });
+    expect(h.events).toEqual(["job:exited:none", "cleanup"]);
+  });
+});
+
+describe("tool supervision errors", () => {
   it("keeps a watchdog timeout result instead of reporting user cancellation", async () => {
     const controller = new AbortController();
     controller.abort();

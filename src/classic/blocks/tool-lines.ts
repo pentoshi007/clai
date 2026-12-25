@@ -13,6 +13,7 @@ import { layoutWidth } from "../render/measure.js";
 import { wrapAnsiLine } from "../render/wrap.js";
 import { clipRow, formatElapsed, separator, type BlockContext } from "./block-context.js";
 import { appendDisclosure } from "./disclosure-lines.js";
+import { BACKGROUND_SHELL_HINT, foregroundShellId } from "../../ui-core/actions/background-shell.js";
 import { logicalOutputLines, outputBodyRows, OUTPUT_PREVIEW_LINES, PREVIEW_LINE_CHARS } from "./output-lines.js";
 
 export const TOOL_STATUS_TOKEN: Readonly<Record<ToolStatus, ThemeToken>> = {
@@ -141,26 +142,52 @@ function bodySource(ctx: BlockContext, item: ToolItem): string {
   return output.trim() ? output : (item.status === "blocked" ? item.reason : item.summary) ?? "";
 }
 
+function appendArtifactNotice(ctx: BlockContext, item: ToolItem, lines: string[], truncated: boolean): void {
+  const notice = ctx.spool.notice?.(item.toolCallId);
+  if (notice) lines.push(...hintRows(ctx, "    ", notice));
+  else if (truncated) lines.push(...hintRows(ctx, "    ", "Earlier output is saved in the artifact"));
+  if (item.artifactPath && (notice ? notice.startsWith("Large output") : truncated)) {
+    appendDisclosure(ctx, lines, true, { label: "+ full output", chord: "/output", action: "output" });
+  }
+}
+
+function appendShellHint(ctx: BlockContext, lines: string[]): void {
+  const row = lines.at(-1)!;
+  const suffix = `${separator(ctx)}${BACKGROUND_SHELL_HINT}`;
+  if (layoutWidth(row) + layoutWidth(suffix) <= ctx.width) {
+    lines[lines.length - 1] = row + ctx.ink.fg("hint", suffix);
+    return;
+  }
+  lines.push(...hintRows(ctx, "    ", BACKGROUND_SHELL_HINT));
+}
+
+function emptyBodyRows(ctx: BlockContext, item: ToolItem): string[] {
+  const open = item.status === "queued" || item.status === "running";
+  return outputBodyRows(ctx, [open ? "waiting for output" : "(no output)"], false, { token: "hint" });
+}
+
+function hideCollapsedBody(ctx: BlockContext, item: ToolItem): boolean {
+  if (item.status === "failed" || item.status === "blocked") return false;
+  return item.name === "fs.read" || subagentRows(ctx, item) !== undefined;
+}
+
 export function buildToolBodyLines(ctx: BlockContext, item: ToolItem, options: ToolBodyOptions = {}): string[] {
   if (item.pending) return hintRows(ctx, "    ", pendingArgumentsText(ctx.now - item.timestamp));
   const expanded = isItemExpanded(ctx.state, item);
-  const failed = item.status === "failed" || item.status === "blocked";
   const source = logicalOutputLines(bodySource(ctx, item), item.name);
-  const hiddenRead = !expanded && !failed && (item.name === "fs.read" || subagentRows(ctx, item) !== undefined);
-  const lines = hiddenRead ? [] : outputBodyRows(ctx, source, expanded, { maxLines: options.maxRows ?? OUTPUT_PREVIEW_LINES });
-  const spoolState = ctx.spool.state(item.toolCallId);
-  const notice = ctx.spool.notice?.(item.toolCallId);
-  if (expanded && notice) lines.push(...hintRows(ctx, "    ", notice));
-  if (expanded && spoolState?.truncated && !notice) lines.push(...hintRows(ctx, "    ", "Earlier output is saved in the artifact"));
-  if (expanded && (notice?.startsWith("Large output") || spoolState?.truncated && !notice) && item.artifactPath) {
-    appendDisclosure(ctx, lines, true, { label: "+ full output", chord: "/output", action: "output" });
-  }
-  if (source.length === 0 && !hiddenRead) {
-    const open = item.status === "queued" || item.status === "running";
-    lines.push(...outputBodyRows(ctx, [open ? "waiting for output" : "(no output)"], false, { token: "hint" }));
-  }
-  appendDisclosure(ctx, lines, expanded, { hidden: hiddenRead || spoolState?.truncated ? 0 : Math.max(0, source.length - (options.maxRows ?? OUTPUT_PREVIEW_LINES)) });
+  const hiddenRead = !expanded && hideCollapsedBody(ctx, item);
+  const maxLines = options.maxRows ?? OUTPUT_PREVIEW_LINES;
+  const lines = hiddenRead ? [] : outputBodyRows(ctx, source, expanded, { maxLines });
+  const truncated = ctx.spool.state(item.toolCallId)?.truncated === true;
+  if (expanded) appendArtifactNotice(ctx, item, lines, truncated);
+  if (!hiddenRead && !source.length) lines.push(...emptyBodyRows(ctx, item));
+  appendToolFooter(ctx, item, lines, expanded, hiddenRead || truncated ? 0 : Math.max(0, source.length - maxLines));
   return lines;
+}
+
+function appendToolFooter(ctx: BlockContext, item: ToolItem, lines: string[], expanded: boolean, hidden: number): void {
+  appendDisclosure(ctx, lines, expanded, { hidden });
+  if (foregroundShellId(item)) appendShellHint(ctx, lines);
 }
 
 export function buildToolLines(ctx: BlockContext, item: ToolItem, options: ToolBodyOptions = {}): string[] {

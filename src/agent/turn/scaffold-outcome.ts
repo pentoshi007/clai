@@ -150,7 +150,7 @@ export const reconcileScaffoldOutcome = (
   call: ToolCall,
   result: ToolResult,
 ): ScaffoldOutcome => {
-  if (call.name !== "shell.exec") {
+  if (call.name !== "shell.exec" || result.backgroundJob) {
     return unchanged(result);
   }
   if (

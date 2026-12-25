@@ -59,6 +59,25 @@ function receiptPath(notification: ResponderNotification): string {
   );
 }
 
+function taskRefs(source: BackgroundJob | ResponderNotification): string {
+  const task = source.taskId ? ` task=${source.taskId}` : "";
+  const parent = source.parentTaskId ? ` parent=${source.parentTaskId}` : "";
+  return task + parent;
+}
+
+function activeJobLine(job: BackgroundJob): string {
+  return `- job=${job.id} pid=${job.pid ?? "?"} status=${job.status}` +
+    `${taskRefs(job)} command=${oneLine(job.commandDisplay)}`;
+}
+
+function completionLine(notification: ResponderNotification): string {
+  const signal = notification.signal ? ` signal=${notification.signal}` : "";
+  return `- notification=${notification.id} job=${notification.jobId} status=${notification.status}` +
+    ` exit=${notification.exitCode ?? "?"}${signal}${taskRefs(notification)}` +
+    ` stdout=${receiptPath(notification)} bytes=${notification.stdoutArtifact.bytes}` +
+    ` stderr=${notification.stderrArtifact.path}`;
+}
+
 export function responderContextMessage(input: {
   running: readonly BackgroundJob[];
   pending: readonly ResponderNotification[];
@@ -66,30 +85,10 @@ export function responderContextMessage(input: {
   if (input.running.length === 0 && input.pending.length === 0) return undefined;
   const lines = [RESPONDER_CONTEXT_PREFIX];
   if (input.running.length > 0) {
-    lines.push("Active monitored jobs:");
-    for (const job of input.running.slice(0, 10)) {
-      lines.push(
-        `- job=${job.id} pid=${job.pid ?? "?"} status=${job.status}` +
-          `${job.taskId ? ` task=${job.taskId}` : ""}` +
-          `${job.parentTaskId ? ` parent=${job.parentTaskId}` : ""}` +
-          ` command=${oneLine(job.commandDisplay)}`,
-      );
-    }
+    lines.push("Active monitored jobs:", ...input.running.slice(0, 10).map(activeJobLine));
   }
   if (input.pending.length > 0) {
-    lines.push("Unread completions (durable until job.read and persisted analysis):");
-    for (const notification of input.pending.slice(0, 12)) {
-      lines.push(
-        `- notification=${notification.id} job=${notification.jobId} status=${notification.status}` +
-          ` exit=${notification.exitCode ?? "?"}` +
-          `${notification.signal ? ` signal=${notification.signal}` : ""}` +
-          `${notification.taskId ? ` task=${notification.taskId}` : ""}` +
-          `${notification.parentTaskId ? ` parent=${notification.parentTaskId}` : ""}` +
-          ` stdout=${receiptPath(notification)}` +
-          ` bytes=${notification.stdoutArtifact.bytes}` +
-          ` stderr=${notification.stderrArtifact.path}`,
-      );
-    }
+    lines.push("Unread completions (durable until job.read and persisted analysis):", ...input.pending.slice(0, 12).map(completionLine));
   }
   lines.push(
     "FIRE AND CONTINUE: after launching, move to the next task immediately. Do NOT sleep, shell.jobs-poll, repeat shell.tail, or fs.read the job log to watch progress — this inbox delivers each completion to you automatically at the next safe model boundary.",
@@ -100,7 +99,7 @@ export function responderContextMessage(input: {
     "PARENT OWNERSHIP: when you delegate to the Responder, pass parentTaskId with the plan task id that owns the work (e.g. parentTaskId:\"t3\"). The child subtask is created under exactly that task; an unknown, completed, or Responder-owned id is rejected.",
     "DECLARED WAITS ONLY: never idle because a Responder job is running. If a foreground task genuinely cannot start until a child finishes, declare that child as its dependency when you add it; otherwise keep executing the next dependency-ready task and fold late results in as an addendum.",
     "FRAME COMMANDS TO PRESERVE THE KEY FIELDS: choose flags/output so the completed result still carries exactly what you need and little else — e.g. ffuf with -json (or a matcher on real codes, not a blanket -mc all), nmap -oX/-oG, grep -o for just the hits. Never run a command that discards the required signal.",
-    "ONLY when every other non-report task is finished and nothing else remains may you call shell.jobs ONCE. If jobs are still live, STOP and report what you did plus which jobs are running — do not enter a sleep/poll/tail loop.",
+    "When no independent work remains, report what is still running and yield. Do not poll, sleep, or call shell.wait for Responder jobs; the next terminal receipt resumes the session.",
   );
   return lines.join("\n");
 }

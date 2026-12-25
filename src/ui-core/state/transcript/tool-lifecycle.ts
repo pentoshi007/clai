@@ -1,4 +1,4 @@
-import type { AnyAppEvent } from "../../../app/events/app-event.js";
+import { asToolCallId, type AnyAppEvent } from "../../../app/events/app-event.js";
 import { fileLineChanges, sumLineChanges } from "../../../app/controllers/session-changes.js";
 import { appendItem, updateItem } from "../transcript-struct.js";
 import type { AssistantItem, ToolItem, TranscriptState } from "../transcript-types.js";
@@ -87,6 +87,26 @@ function applyToolStarted(state: TranscriptState, event: ToolEvent<"tool-started
   return { ...next, runningStatus: startedName ?? started.runningStatus };
 }
 
+function applyForegroundShell(state: TranscriptState, event: ToolEvent<"foreground-shell">): TranscriptState {
+  const { toolEventId, jobId } = event.payload;
+  const previous = state.foregroundShellItemId && state.byId.get(state.foregroundShellItemId);
+  let next = state;
+  if (previous && previous.kind === "tool") {
+    if (previous.foregroundJobId === jobId) return state;
+    next = updateItem(state, previous.id, () => ({ ...previous, foregroundJobId: undefined }));
+  }
+  let foregroundShellItemId: string | undefined;
+  if (toolEventId && jobId) {
+    const target = asToolCallId(state.activeTurnId ? `${state.activeTurnId}:${toolEventId}` : toolEventId);
+    next = updateToolItem(next, target, item => {
+      if (item.name !== "shell.exec" || item.status !== "running" || item.pending) return item;
+      foregroundShellItemId = item.id;
+      return { ...item, foregroundJobId: jobId };
+    });
+  }
+  return { ...next, foregroundShellItemId };
+}
+
 function applyToolOutput(state: TranscriptState, event: ToolEvent<"tool-output">): TranscriptState {
   return updateToolItem(state, event.payload.ref.toolCallId, item => ({ ...item, outputBytes: event.payload.ref.totalBytes }));
 }
@@ -113,6 +133,7 @@ function applyToolBlocked(state: TranscriptState, event: ToolEvent<"tool-blocked
 export const toolEventHandlers = {
   "tool-call": applyToolCall,
   "tool-started": applyToolStarted,
+  "foreground-shell": applyForegroundShell,
   "tool-output": applyToolOutput,
   "tool-result": applyToolResult,
   "tool-blocked": applyToolBlocked,
