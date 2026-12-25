@@ -42,10 +42,18 @@ try {
   const names = new Set(index.split("\n").slice(1).flatMap(line => line.split(" ").map(item => item.split(/[(!~#^%@]/, 1)[0])));
   const unlisted = tools.filter(tool => !names.has(tool.toolName));
   if (tools.length < 100 || unlisted.length > 0) throw new Error(`Tool index lists ${tools.length - unlisted.length} of ${tools.length} tools`);
+  const prerequisites = new Map(tools.map(tool => [tool.canonicalName, tool.prerequisites]));
   const lookup = performance.now();
   for (const tool of tools) {
     const catalog = await runtime.agentTools(REA_SERVER, { query: tool.toolName });
-    if (!catalog.ok || !catalog.output.includes(`- ${tool.canonicalName} [`) || (catalog.output.match(/^- mcp\./gm) ?? []).length !== 1) {
+    const listed = [...catalog.output.matchAll(/^- (mcp\.\S+) \[/gm)].map(match => match[1]!);
+    const allowed = new Set([tool.canonicalName]);
+    const unexpected = listed.filter(name => {
+      if (!allowed.has(name)) return true;
+      prerequisites.get(name)?.forEach(prerequisite => allowed.add(prerequisite));
+      return false;
+    });
+    if (!catalog.ok || listed[0] !== tool.canonicalName || unexpected.length > 0) {
       throw new Error(`Exact schema lookup failed for ${tool.toolName}`);
     }
   }

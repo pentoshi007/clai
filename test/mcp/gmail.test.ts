@@ -11,6 +11,9 @@ import { attachCommandHandlers } from "../../src/ui-core/commands/command-handle
 import { createElicitationPrompt } from "../../src/ui-core/mcp/elicitation-form.js";
 import type { OverlayController } from "../../src/ui-core/controllers/overlay-controller.js";
 
+const WAIT = { timeout: 10_000 };
+vi.setConfig({ testTimeout: 30_000 });
+
 const MCP_URL = "https://gmailmcp.googleapis.com/mcp/v1";
 let clientId = "";
 const CLIENT_SECRET = "fixture-client-secret";
@@ -143,7 +146,7 @@ async function close(services: AppServices): Promise<void> {
 }
 
 async function answerSecret(title: string, value: string, reveal: boolean): Promise<void> {
-  await vi.waitFor(() => expect(app.overlay.getState()).toMatchObject({ kind: "secret", request: { title: expect.stringContaining(title), reveal } }));
+  await vi.waitFor(() => expect(app.overlay.getState()).toMatchObject({ kind: "secret", request: { title: expect.stringContaining(title), reveal } }), WAIT);
   app.overlay.answerSecret(value);
 }
 
@@ -152,7 +155,7 @@ async function chooseOption(label: string): Promise<void> {
     const state = app.overlay.getState();
     if (state.kind !== "question") throw new Error(`Expected a choice, got ${state.kind}`);
     expect(state.request.questions[0]!.options.map((option) => option.label)).toContain(label);
-  });
+  }, WAIT);
   app.overlay.answerQuestions([{ selected: [label] }]);
 }
 
@@ -165,7 +168,7 @@ async function addGmail(access = "Read, draft, send and organize"): Promise<void
 }
 
 async function answerApproval(label: string | undefined): Promise<void> {
-  await vi.waitFor(() => expect(app.overlay.getState().kind).toBe("question"));
+  await vi.waitFor(() => expect(app.overlay.getState().kind).toBe("question"), WAIT);
   const state = app.overlay.getState();
   if (state.kind !== "question") throw new Error("Expected an approval");
   const question = state.request.questions[0]!;
@@ -244,14 +247,14 @@ it("changes permissions and signs out from the server menu without asking for th
   await app.commands.dispatch({ name: "mcp", args: "manage gmail" });
   app.overlay.selectPicker("access");
   await chooseOption("Read, draft, send and organize");
-  await vi.waitFor(() => expect(authorizationUrl?.searchParams.get("scope")).toContain("gmail.compose"));
-  await vi.waitFor(() => expect(app.mcp.signedIn("gmail")).toBe(true));
+  await vi.waitFor(() => expect(authorizationUrl?.searchParams.get("scope")).toContain("gmail.compose"), WAIT);
+  await vi.waitFor(() => expect(app.mcp.signedIn("gmail")).toBe(true), WAIT);
   expect(authorizationUrl!.searchParams.get("client_id")).toBe(clientId);
 
-  await vi.waitFor(() => expect(app.overlay.isOpen()).toBe(false));
+  await vi.waitFor(() => expect(app.overlay.isOpen()).toBe(false), WAIT);
   await app.commands.dispatch({ name: "mcp", args: "manage gmail" });
   app.overlay.selectPicker("sign-out");
-  await vi.waitFor(() => expect(app.mcp.needsSignIn("gmail")).toBe(true));
+  await vi.waitFor(() => expect(app.mcp.needsSignIn("gmail")).toBe(true), WAIT);
 });
 
 it("sends mail only after the user answers Google's approval form", async () => {

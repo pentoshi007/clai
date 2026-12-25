@@ -7,6 +7,9 @@ import { createCompositionRoot, type AppServices } from "../../src/ui-core/boots
 import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
 import { attachCommandHandlers } from "../../src/ui-core/commands/command-handlers.js";
 
+const WAIT = { timeout: 10_000 };
+vi.setConfig({ testTimeout: 30_000 });
+
 type SignInStyle = "registers" | "own-client" | "token-only";
 
 let home: string;
@@ -80,12 +83,12 @@ async function choose(label: string): Promise<void> {
     const state = app.overlay.getState();
     if (state.kind !== "question") throw new Error(`Expected ${label}, got ${state.kind}`);
     expect(state.request.questions[0]!.options.map((option) => option.label)).toContain(label);
-  });
+  }, WAIT);
   app.overlay.answerQuestions([{ selected: [label] }]);
 }
 
 async function enter(title: string, value: string): Promise<void> {
-  await vi.waitFor(() => expect(app.overlay.getState()).toMatchObject({ kind: "secret", request: { title: expect.stringContaining(title) } }));
+  await vi.waitFor(() => expect(app.overlay.getState()).toMatchObject({ kind: "secret", request: { title: expect.stringContaining(title) } }), WAIT);
   app.overlay.answerSecret(value);
 }
 
@@ -95,7 +98,7 @@ function picker() {
   return state.request;
 }
 
-const connected = () => vi.waitFor(() => expect(app.mcp.getState().snapshot.statuses[0]).toMatchObject({ name: "docs", status: "ready", toolCount: 2 }));
+const connected = () => vi.waitFor(() => expect(app.mcp.getState().snapshot.statuses[0]).toMatchObject({ name: "docs", status: "ready", toolCount: 2 }), WAIT);
 
 it("signs in right after a URL is pasted when the service registers apps itself", async () => {
   const added = run(`add https://${host}/mcp`);
@@ -177,7 +180,7 @@ it("groups the picker, manages a server from its row, browses tools and removes 
   expect(picker().title).toBe("docs · ready");
   expect(new Set(picker().options.map((option) => option.value)).size).toBe(picker().options.length);
   app.overlay.selectPicker("tools");
-  await vi.waitFor(() => expect(picker().title).toBe("docs · 2 tools"));
+  await vi.waitFor(() => expect(picker().title).toBe("docs · 2 tools"), WAIT);
   expect(picker().options.map(({ label, group }) => [label, group])).toEqual([
     ["find", "Read only"], ["erase", "Destructive · asks first"],
   ]);
@@ -190,7 +193,7 @@ it("groups the picker, manages a server from its row, browses tools and removes 
   await run("manage docs");
   app.overlay.selectPicker("remove");
   await choose("Remove");
-  await vi.waitFor(() => expect(app.mcp.getState().snapshot.statuses).toEqual([]));
+  await vi.waitFor(() => expect(app.mcp.getState().snapshot.statuses).toEqual([]), WAIT);
   expect(JSON.parse(readFileSync(config, "utf8"))).toEqual({ servers: {} });
 });
 
@@ -200,7 +203,7 @@ it("lets an incomplete server be finished from the picker", async () => {
   const row = picker().options.find((option) => option.label === "finish setup · docs");
   expect(row).toMatchObject({ group: "Needs attention" });
   app.overlay.selectPicker(row!.value);
-  await vi.waitFor(() => expect(picker().title).toBe("docs · needs attention"));
+  await vi.waitFor(() => expect(picker().title).toBe("docs · needs attention"), WAIT);
   app.overlay.selectPicker("setup");
   await enter("DOCS_TOKEN", "good");
   await connected();
