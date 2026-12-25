@@ -45,10 +45,10 @@ describe("classic pager regions", () => {
       ink: colorInk,
       regions: { codeStart: 2, codeEnd: 3 },
     });
-    expect(painted[0]).toBe(colorInk.fg("foreground", "file: sample.ts"));
+    expect(painted[0]).toBe(`${colorInk.fg("aqua", "file: ")}${colorInk.fg("foreground", "sample.ts")}`);
     expect(painted[2]).toContain(keyword("export"));
     expect(painted[2]).toContain(colorInk.hex(syntaxColor("number", colorInk.theme), "42"));
-    expect(painted[4]).toBe(colorInk.fg("foreground", "── full file ──"));
+    expect(painted[4]).toBe(colorInk.fg("chip", "── full file ──"));
     const wrapped = pagerLines(`${"a".repeat(20)} constant`, 14, 20, "raw", false, undefined, {
       path: "x.ts",
       ink: colorInk,
@@ -64,6 +64,11 @@ describe("classic pager regions", () => {
     const withoutRegions = pagerLines(diff, 80, 8, "raw", false, undefined, { path: "a.ts", ink: colorInk });
     expect(withRegions).toEqual(withoutRegions);
     expect(withRegions.join("\n")).toContain(colorInk.fg("diffAdd", "│ "));
+    const headerDiff = pagerLines(["   │ edit · src/app.ts", "   │ +2 −1 lines", "  1 │   const kept = 2"].join("\n"), 80, 8, "raw", false, undefined, { path: "src/app.ts", ink: colorInk });
+    expect(headerDiff[0]).toContain(colorInk.bold(colorInk.hex(colorInk.theme.inputBorder, "src/app.ts")));
+    expect(headerDiff[1]).toContain(colorInk.bold(colorInk.hex(colorInk.theme.diffAdd, "+2")));
+    expect(headerDiff[1]).toContain(colorInk.bold(colorInk.hex(colorInk.theme.diffDel, "−1")));
+    expect(headerDiff[2]).toContain(colorInk.style("  1 ", { fg: "diffGutter", dim: true }));
     const mono = pagerLines("command: ls\n\nout", 80, 8, "raw", false, undefined, { ink, regions: { inputEnd: 1 } });
     expect(mono).toEqual(pagerLines("command: ls\n\nout", 80, 8, "raw", false, undefined));
     expect(mono.join("")).not.toContain("\x1b[");
@@ -87,6 +92,8 @@ describe("classic pager regions", () => {
     ).lastFrame() ?? "";
     expect(frame).toContain(opening((text) => colorInk.fg(token, text), "command: npm run build"));
     expect(frame).toContain(opening((text) => colorInk.fg("foreground", text), "built ok"));
+    expect(frame.split("\n")[0]).toContain(opening((text) => colorInk.fg("cyan", text), " shell.exec "));
+    expect(frame.split("\n")[0]).not.toContain(opening((text) => colorInk.fg("success", text), " shell.exec "));
   });
 
   it("highlights a real fs.read pager opened from the transcript", async () => {
@@ -155,5 +162,15 @@ describe("classic pager search keeps colours", () => {
     expect(painted.slice(resetAt, resetAt + 4 + matchOpen.length)).toBe(`\u001b[0m${matchOpen}`);
     expect(painted.indexOf(matchOpen)).toBeLessThan(painted.indexOf("b"));
     expect(paintSearchMatches(ink, styled, [{ text: "abcdef", kind: "match" }])).toBe(styled);
+  });
+
+  it("applies default foreground to formatted markdown pagers so unstyled text never inherits terminal green", () => {
+    const fgOpen = colorInk.fg("foreground", "\u0000").split("\u0000")[0]!;
+    const md = ["# Session usage", "", "Intro text · `sess-1` · **216 requests**", "", "| API | REQ |", "| --- | ---: |", "| gemini | 216 |"].join("\n");
+    const lines = pagerLines(md, 80, 16, "formatted", false, colorInk);
+    const rows = panelFrameRows(pagerView({ ink: colorInk, columns: 80, rows: 16, title: "Session usage", lines, state: PAGER_INITIAL_STATE })).rows;
+    expect(rows[3]).toContain(`${fgOpen}Intro text · `);
+    expect(rows[5]).toContain(`${fgOpen}\u001b[2m┌`);
+    expect(rows[8]).toContain(`${fgOpen}\u001b[2m│\u001b[22m gemini `);
   });
 });

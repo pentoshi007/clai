@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { jobsKey, jobsView, JOBS_INITIAL_STATE } from "../../../src/classic/panels/jobs-panel.js";
 import { panelFrameRows } from "../../../src/classic/panels/panel-frame.js";
-import { asciiInk, createHarness, ink, job, rowsOf } from "./harness.js";
+import { asciiInk, colorInk, createHarness, ink, job, rowsOf } from "./harness.js";
 
 const NOW = 300_000;
 
@@ -61,6 +61,11 @@ describe("jobs rows", () => {
     const { rows } = render({ cursor: 1, top: 0 });
     expect(rows[2]).toContain("❯");
     expect(rows[1]).not.toContain("❯");
+    const colored = jobsView({ ink: colorInk, columns: 80, rows: 7, jobs: JOBS, state: { cursor: 1, top: 0 }, now: NOW });
+    expect(colored.titleColor).toBe("accent");
+    expect(colored.metaColor).toBe("muted");
+    const activeRow = panelFrameRows(colored).rows[2]!;
+    expect(activeRow).toContain(`${colorInk.bold(colorInk.fg("activity", "\u0000")).split("\u0000")[0]!}❯ `);
   });
 });
 

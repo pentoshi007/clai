@@ -28,7 +28,7 @@ export function buildAssistantLines(
   if (!source.trim()) {
     if (!item.streaming) return { lines: [], cache: EMPTY_MARKDOWN_STREAM_CACHE };
     return {
-      lines: [clipRow(ctx, `${bullet}${ctx.ink.dim(ctx.glyphs.ellipsis)}`)],
+      lines: [clipRow(ctx, `${bullet}${ctx.ink.style(ctx.glyphs.ellipsis, { fg: "muted", dim: true })}`)],
       cache: EMPTY_MARKDOWN_STREAM_CACHE,
     };
   }
@@ -57,7 +57,7 @@ export function buildAssistantLines(
   if (item.streaming && lines.length > 0) {
     const last = lines.length - 1;
     lines[last] = trimTrailingSpaces(
-      sealStyle(`${lines[last]}${ctx.ink.dim(ctx.glyphs.ellipsis)}`),
+      sealStyle(`${lines[last]}${ctx.ink.style(ctx.glyphs.ellipsis, { fg: "muted", dim: true })}`),
     );
   }
   return { lines, cache: rendered.cache };

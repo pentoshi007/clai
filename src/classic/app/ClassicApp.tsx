@@ -275,7 +275,7 @@ export function ClassicApp(
   if (expanded) return <Box width={columns} height={rows} paddingX={expandedSize.marginX} paddingTop={expandedSize.marginTop}>{panelSlot}</Box>;
 
   return <Box width={columns} paddingX={shellPadding} flexDirection="column">
-    {standaloneLabel === undefined ? null : <Text wrap="truncate">{standaloneLabel}</Text>}
+    {standaloneLabel === undefined ? null : <Text wrap="truncate">{feed.ink.fg("muted", standaloneLabel)}</Text>}
     <Chrome layout={layout} columns={shellWidth} liveTail={<LiveTail window={feed.window} rows={layout.liveTail} columns={shellWidth} document={selectionDocument} selection={selection} ink={feed.ink} highlight={highlight} sticky={stickyLine} footer={jump?.line} />} slots={{
       plan: plan && snapshot.planVisible ? <PlanPanel session={session} ink={feed.ink} columns={shellWidth} rows={layout.plan} plan={plan} state={panel.plan} focused={services.focus.activeContext() === "plan"} /> : undefined,
       overlay: panelSlot,

@@ -21,12 +21,18 @@ export function responderRow(input: ResponderViewInput): string {
   const { ink, state } = input;
   const density = statusDensityForWidth(input.columns);
   const compact = density === "xs" || density === "sm";
-  const active = state.running > 0;
-  const bullet = ink.fg(active ? "spinner" : "muted", ink.glyphs.taskActive);
+  const token = state.ready > 0
+    ? "success"
+    : state.mode === "listening"
+      ? "cyan"
+      : state.archived > 0
+        ? "queued"
+        : "muted";
+  const bullet = ink.fg(token, ink.glyphs.taskActive);
   const jobs = ink.fg("muted", `${ink.glyphs.separator} ctrl+J jobs`);
 
   return clipToWidth(
-    `${bullet} ${ink.fg("muted", responderStatusText(state, compact))} ${jobs}`,
+    `${bullet} ${ink.fg(token, responderStatusText(state, compact))} ${jobs}`,
     Math.max(1, Math.floor(input.columns)),
     ink.glyphs.ellipsis,
   );

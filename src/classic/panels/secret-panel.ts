@@ -125,13 +125,13 @@ function secretField(input: SecretViewInput): string {
   const before = value.slice(win.start, cursor);
   const after = value.slice(cursor, win.end);
   return sealStyle(
-    `${ink.fg("inputBorder", ink.glyphs.promptMark)} ${lead}${before}${ink.fg("inputBorder", ink.glyphs.caret)}${after}${tail}`,
+    `${ink.style(ink.glyphs.promptMark, { fg: "secretAccent", bold: true })} ${ink.fg("foreground", `${lead}${before}`)}${ink.style(ink.glyphs.caret, { fg: "secretAccent", bold: true })}${ink.fg("foreground", `${after}${tail}`)}`,
   );
 }
 
 function secretBody(input: SecretViewInput): readonly string[] {
   const available = Math.max(0, panelBodyHeight(input.rows) - 1);
-  return [...secretPrompt(input.request, input.columns).slice(0, available), secretField(input)];
+  return [...secretPrompt(input.request, input.columns).slice(0, available).map((line) => input.ink.fg("foreground", line)), secretField(input)];
 }
 
 export function secretView(input: SecretViewInput): PanelFrameInput {
@@ -141,7 +141,9 @@ export function secretView(input: SecretViewInput): PanelFrameInput {
     columns: input.columns,
     rows: input.rows,
     title: `${ink.glyphs.lock} ${input.request.title}`,
-    borderColor: "magenta",
+    borderColor: "secretAccent",
+    titlePlate: "secretAccent",
+    hintColor: "cyan",
     hints: [
       `${ink.glyphs.enter} submit`,
       ...(input.request.review ? ["ctrl+O view operation"] : []),

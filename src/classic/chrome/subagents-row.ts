@@ -14,14 +14,15 @@ export function subagentsVisible(state: SubagentsRuntimeState): boolean {
 
 export function subagentsRow(input: SubagentsViewInput): string {
   const { ink, state } = input;
-  const active = state.running > 0;
-  const bullet = ink.fg(active ? "spinner" : "muted", ink.glyphs.assistantBullet);
+  const running = state.running > 0;
+  const token = running ? "cyan" : state.settled > 0 ? "success" : "muted";
+  const bullet = ink.fg(token, ink.glyphs.assistantBullet);
   const parts = [
     `${state.running} running`,
     ...(state.implementing > 0 ? [`${state.implementing} implementing`] : []),
     `${state.settled} done`,
   ];
-  const summary = ink.fg(active ? "spinner" : "muted", parts.join(` ${ink.glyphs.separator} `));
+  const summary = ink.fg(token, parts.join(` ${ink.glyphs.separator} `));
   const held = state.awaitingIntegration > 0
     ? ` ${ink.fg("activity", `${ink.glyphs.separator} ${state.awaitingIntegration} awaiting integration`)}`
     : "";

@@ -1,5 +1,5 @@
 import { clipToWidth, padToWidth, sealStyle } from "../render/ansi-text.js";
-import type { InkTheme, ThemeToken } from "../render/ink-theme.js";
+import { paintDefaultFg, type InkTheme, type ThemeToken } from "../render/ink-theme.js";
 import { layoutWidth } from "../render/measure.js";
 
 export interface PanelFrameInput {
@@ -12,6 +12,11 @@ export interface PanelFrameInput {
   readonly hints?: readonly string[] | undefined;
   readonly status?: string | undefined;
   readonly borderColor?: ThemeToken | undefined;
+  readonly titleColor?: ThemeToken | undefined;
+  readonly titlePlate?: ThemeToken | undefined;
+  readonly metaColor?: ThemeToken | undefined;
+  readonly hintColor?: ThemeToken | undefined;
+  readonly statusColor?: ThemeToken | undefined;
   readonly body: readonly string[];
 }
 
@@ -75,13 +80,20 @@ export function panelFrameRows(input: PanelFrameInput): PanelFrameRows {
     1,
     width - 2 - layoutWidth(head) - layoutWidth(tail),
   );
-  const top = paint(clipToWidth(
-    `${glyphs.boxTopLeft}${clipToWidth(head, Math.max(0, width - 3), glyphs.ellipsis)}${glyphs.rule.repeat(fillWidth)}${tail}${glyphs.boxTopRight}`,
-    width,
-  ));
+  const clippedHead = clipToWidth(head, Math.max(0, width - 3), glyphs.ellipsis);
+  const headText = input.titlePlate
+    ? ink.style(clippedHead, { fg: "background", bg: input.titlePlate, bold: true })
+    : ink.fg(input.titleColor ?? token, clippedHead);
+  const roomForTail = Math.max(0, width - 2 - layoutWidth(clippedHead) - fillWidth);
+  const clippedTail = clipToWidth(tail, roomForTail, "");
+  const tailText = clippedTail === "" ? "" : ink.fg(input.metaColor ?? token, clippedTail);
+  const top = sealStyle(
+    `${paint(glyphs.boxTopLeft)}${headText}${paint(glyphs.rule.repeat(fillWidth))}${tailText}${paint(glyphs.boxTopRight)}`,
+  );
 
   const status = statusBody(input.status, width);
   const statusWidth = layoutWidth(status);
+  const statusText = status === "" ? "" : input.statusColor ? ink.fg(input.statusColor, status) : status;
   const hintText = (input.hints ?? []).join(` ${glyphs.separator} `);
   const hintBudget = Math.max(0, width - 5 - statusWidth);
   const hintBody =
@@ -89,14 +101,16 @@ export function panelFrameRows(input: PanelFrameInput): PanelFrameRows {
       ? ""
       : ` ${clipToWidth(hintText, hintBudget, glyphs.ellipsis)} `;
   const bottomFill = Math.max(0, width - 2 - layoutWidth(hintBody) - statusWidth);
-  const bottom = `${paint(glyphs.boxBottomLeft)}${ink.fg("muted", hintBody)}${paint(glyphs.rule.repeat(bottomFill))}${status}${paint(glyphs.boxBottomRight)}`;
+  const bottom = sealStyle(
+    `${paint(glyphs.boxBottomLeft)}${ink.fg(input.hintColor ?? "muted", hintBody)}${paint(glyphs.rule.repeat(bottomFill))}${statusText}${paint(glyphs.boxBottomRight)}`,
+  );
 
   const side = paint(glyphs.boxVertical);
   const body: string[] = [];
   for (let index = 0; index < bodyHeight; index += 1) {
     const content = input.body[index] ?? "";
     const cell = padToWidth(content, bodyWidth);
-    body.push(sealStyle(`${side} ${cell} ${side}`));
+    body.push(sealStyle(`${side} ${paintDefaultFg(ink, cell)} ${side}`));
   }
 
   return {

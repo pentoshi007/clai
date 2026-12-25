@@ -144,11 +144,18 @@ export function scopeView({ ink, state, columns, rows }: ScopeViewInput): PanelF
     }));
   }
   const empty = !state.targets.length && !state.excludedTargets.length;
+  const status = state.error
+    ? ink.style(state.error, { fg: "foreground", bg: "failedBg" })
+    : empty ? "Save empty to disable" : "Exclusions win";
   return {
     ink, columns, rows, body,
     title: "Engagement scope",
+    borderColor: "inputBorder",
+    titlePlate: "inputBorder",
+    metaColor: "muted",
     tags: [listLabel(state)],
-    status: state.error ?? (empty ? "Save empty to disable" : "Exclusions win"),
+    status,
+    ...(state.error ? {} : { statusColor: "muted" as const }),
     counter: windowCounter(state.cursor, count),
     hints: [`${ink.glyphs.scrollUp}${ink.glyphs.scrollDown}`, `${ink.glyphs.enter} edit`, "Tab lists", "ctrl+D remove", "ctrl+S save", "ctrl+R clear list", "esc"],
   };

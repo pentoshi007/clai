@@ -62,6 +62,7 @@ export const Composer = memo(function Composer(props: ComposerProps): ReactNode 
     scrollTop: top,
     showCaret: frame.showCaret,
     placeholder: state.text.length === 0 ? frame.placeholder : undefined,
+    cursorToken: frame.markColor,
     ...(props.accentSpans ? { accentSpans: props.accentSpans } : {}),
   });
 
@@ -76,7 +77,7 @@ export const Composer = memo(function Composer(props: ComposerProps): ReactNode 
           (index === rendered.rows.length - 1 && rendered.clippedBelow);
         const lead = index === 0 ? ink.fg(frame.markColor, `${frame.mark} `) : "  ";
         const text = padToWidth(row, frame.textWidth);
-        const clipMark = ink.dim(clipped ? glyphs.clip : " ");
+        const clipMark = ink.style(clipped ? glyphs.clip : " ", { fg: "muted", dim: true });
         const inner = padToWidth(`${lead}${text}${clipMark}`, frame.width);
         return (
           <Text key={`composer-row-${index}`} wrap="truncate">

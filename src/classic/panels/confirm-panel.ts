@@ -120,6 +120,13 @@ export function confirmRowsWanted(
   return preview.reasonLines.length + preview.promptLines.length + 4;
 }
 
+function confirmAccent(kind: ConfirmRequest["kind"]): "mode" | "chipTeal" | "queued" | "cyan" {
+  if (kind === "pentest") return "mode";
+  if (kind === "plan") return "chipTeal";
+  if (kind === "reset") return "queued";
+  return "cyan";
+}
+
 function confirmBody(input: ConfirmViewInput): readonly string[] {
   const { ink, request } = input;
   const width = panelBodyWidth(input.columns);
@@ -127,14 +134,14 @@ function confirmBody(input: ConfirmViewInput): readonly string[] {
   const spacer = height >= 5 ? [""] : [];
   const preview = confirmationPreview(request, width, height - spacer.length - 1);
   const actions = confirmActions(request)
-    .map((action) => `${ink.fg("inputBorder", action.chord)} ${action.label}`)
+    .map((action) => `${ink.fg("cyan", action.chord)} ${ink.fg("cyan", action.label)}`)
     .join("   ");
   return [
     ...preview.reasonLines.map((line) => ink.fg("activity", line)),
     ...preview.promptLines,
     ...spacer,
     fitOneLine([
-      `${ink.fg("inputBorder", ink.glyphs.promptMark)} ${actions}`,
+      `${ink.style(ink.glyphs.promptMark, { fg: "cyan", bold: true })} ${actions}`,
       `${ink.glyphs.promptMark} ${confirmHints(request).join(" · ")}`,
     ], width),
   ];
@@ -145,12 +152,15 @@ export function confirmView(input: ConfirmViewInput): PanelFrameInput {
   const body = confirmBody(input);
   const height = panelBodyHeight(input.rows);
   const visible = height === 0 ? [] : body.slice(-height);
+  const accent = confirmAccent(request.kind);
   return {
     ink,
     columns: input.columns,
     rows: input.rows,
     title: `${ink.glyphs.warning} ${TITLES[request.kind]}`,
-    borderColor: "activity",
+    borderColor: accent,
+    titlePlate: accent,
+    hintColor: "cyan",
     hints: confirmHints(request),
     body: visible,
   };

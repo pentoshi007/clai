@@ -34,13 +34,13 @@ export function queueRows(input: QueueViewInput): readonly string[] {
 
   const width = Math.max(1, Math.floor(input.columns));
   const hints = HINTS;
-  const header = clipToWidth(
-    ink.fg(
-      "activity",
+  const header = ink.fg(
+    "queued",
+    clipToWidth(
       `${ink.glyphs.warning} ${input.queued.length} queued ${ink.glyphs.separator} ${hints.join(` ${ink.glyphs.separator} `)}`,
+      width,
+      ink.glyphs.ellipsis,
     ),
-    width,
-    ink.glyphs.ellipsis,
   );
 
   const capacity = granted - 1;
@@ -52,12 +52,15 @@ export function queueRows(input: QueueViewInput): readonly string[] {
   const items = shown.map((entry, index) => {
     const mark =
       index === selected
-        ? ink.fg("inputBorder", `${ink.glyphs.promptMark} `)
+        ? ink.fg("accent", `${ink.glyphs.promptMark} `)
         : "  ";
-    return clipToWidth(
-      `  ${ink.fg("muted", String(index + 1))} ${mark}${attachmentDisplayText(entry).replace(/\s+/g, " ").trim()}`,
-      width,
-      ink.glyphs.ellipsis,
+    return ink.fg(
+      "foreground",
+      clipToWidth(
+        `  ${ink.fg("muted", String(index + 1))} ${mark}${ink.fg("foreground", attachmentDisplayText(entry).replace(/\s+/g, " ").trim())}`,
+        width,
+        ink.glyphs.ellipsis,
+      ),
     );
   });
 

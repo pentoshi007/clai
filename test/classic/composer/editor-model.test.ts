@@ -199,7 +199,7 @@ describe("rendering", () => {
   });
 
   it("omits the caret when suppressed", () => {
-    expect(renderCaretRow(ink, "abc", 1, false)).toBe("abc");
+    expect(renderCaretRow(ink, "abc", 1, false)).toBe(ink.fg("foreground", "abc"));
   });
 
   it("pads to the requested height and reports clipping", () => {

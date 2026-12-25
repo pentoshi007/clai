@@ -20,12 +20,17 @@ describe("confirm rows", () => {
     expect(rows[1]).toContain(prompt);
   });
 
-  it("uses the warning glyph, the activity border, and the y/n hints", () => {
+  it("uses the warning glyph, the cyan border, and the y/n hints", () => {
     const { frame, rows } = render({ kind: "tool", prompt: "Run tool?" });
     expect(frame.title).toBe("⚠ Approve tool");
-    expect(frame.borderColor).toBe("activity");
+    expect(frame.borderColor).toBe("cyan");
+    expect(frame.titlePlate).toBe("cyan");
+    expect(frame.hintColor).toBe("cyan");
     expect(frame.hints).toEqual(["y/n", "esc deny"]);
     expect(rows[rows.length - 1]).toContain("y/n · esc deny");
+    expect(render({ kind: "pentest", prompt: "Authorize?" }).frame.borderColor).toBe("mode");
+    expect(render({ kind: "plan", prompt: "Approve?" }).frame.borderColor).toBe("chipTeal");
+    expect(render({ kind: "reset", prompt: "Reset?" }).frame.borderColor).toBe("queued");
   });
 
   it("adds the preview action only when the request carries a path", () => {

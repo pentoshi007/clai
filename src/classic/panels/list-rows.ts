@@ -15,6 +15,7 @@ export interface ListRowInput {
   readonly descriptionToken?: ThemeToken | undefined;
   readonly trailing?: string | undefined;
   readonly marker?: string | undefined;
+  readonly markerToken?: ThemeToken | undefined;
 }
 
 export function showsDescription(columns: number): boolean {
@@ -42,7 +43,7 @@ export function listRow(input: ListRowInput): string {
   if (input.active) {
     return ink.selectedRow(`${markerText}${label}${tailText === "" ? "" : ` ${tailText}`}`, input.width);
   }
-  const marker = ink.style(markerText, { fg: "inputBorder" });
+  const marker = ink.style(markerText, { fg: input.markerToken ?? "inputBorder" });
   const painted = ink.style(label, { fg: input.labelToken ?? "foreground" });
   const tail =
     tailText === ""
@@ -73,12 +74,12 @@ export function listSubRow(input: ListSubRowInput): string {
   return sealStyle(ink.style(body, { fg: input.token ?? "muted", bold: input.active }));
 }
 
-export function filterRow(ink: InkTheme, width: number, label: string, query: string): string {
+export function filterRow(ink: InkTheme, width: number, label: string, query: string, token: ThemeToken = "accent"): string {
   const text = padToWidth(
     clipToWidth(`${label}: ${query}`, width, ink.glyphs.ellipsis),
     width,
   );
-  return sealStyle(ink.fg("accent", text));
+  return sealStyle(ink.fg(token, text));
 }
 
 export function emptyRow(ink: InkTheme, width: number, text = "no matches"): string {

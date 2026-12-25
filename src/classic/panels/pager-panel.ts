@@ -117,7 +117,7 @@ function rawPaintedLines(logical: readonly string[], width: number, paint: Pager
   const { path, ink, regions } = paint;
   const diff = path ? diffPagerLines(logical, width, ink ? { path, ink } : { path }) : undefined;
   if (diff) return diff;
-  if (!regions || !ink || ink.colorMode === "none") return undefined;
+  if (!ink || ink.colorMode === "none") return undefined;
   return regionPagerLines(logical, width, regions, path, ink);
 }
 
@@ -164,7 +164,7 @@ export function pagerPaintOptions(
   const path = overlay.highlightPath || undefined;
   const currentRegions = overlay.source?.regions ? overlay.source.regions() : overlay.regions;
   const regions = pagerRegionsForPage(currentRegions, pageOffset);
-  if (!path && !regions) return undefined;
+  if (!path && !regions && !ink) return undefined;
   return { ...(path ? { path } : {}), ...(ink ? { ink } : {}), ...(regions ? { regions } : {}) };
 }
 
@@ -460,6 +460,8 @@ export function pagerView(input: PagerViewInput): PanelFrameInput {
     rows: input.rows,
     title: input.title,
     borderColor: "border",
+    titleColor: "cyan",
+    metaColor: "muted",
     counter: count === 0 ? undefined : `${Math.min(top + Math.max(1, height), count)}/${count}`,
     tags,
     hints,

@@ -8,7 +8,7 @@ import { clipRow, type BlockContext } from "./block-context.js";
 function noticeToken(item: NoticeItem): ThemeToken {
   if (item.level === "error") return "diffDel";
   if (item.level === "warn") return "activity";
-  return item.tone === "goal" ? "magenta" : "muted";
+  return item.tone === "goal" ? "magenta" : "cyan";
 }
 
 function noticeMark(ctx: BlockContext, item: NoticeItem): string {

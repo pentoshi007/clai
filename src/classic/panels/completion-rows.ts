@@ -111,7 +111,7 @@ function slashRows(input: CompletionViewInput, items: readonly CommandDefinition
     return twoColumnRow(
       ink,
       marker,
-      ink.fg("accent", commandLabel(command)),
+      ink.fg("foreground", commandLabel(command)),
       ink.fg("muted", right),
       width,
       activeRow,
@@ -130,7 +130,7 @@ function mentionRows(input: CompletionViewInput, items: readonly FileSuggestion[
       : isImageSuggestion(suggestion)
         ? ink.fg("magenta", "[img]")
         : "";
-    return twoColumnRow(ink, marker, suggestion.label, tag, width, activeRow);
+    return twoColumnRow(ink, marker, ink.fg("foreground", suggestion.label), tag, width, activeRow);
   });
 }
 
@@ -178,6 +178,9 @@ export function completionView(input: CompletionViewInput): CompletionView | und
       columns: input.columns,
       rows: input.rows,
       title: menu.kind === "slash" ? "/commands" : "@files",
+      borderColor: "border",
+      titleColor: "strongForeground",
+      metaColor: "muted",
       counter: windowCounter(input.active, count),
       hints,
       body,

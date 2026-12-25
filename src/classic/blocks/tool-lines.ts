@@ -11,7 +11,7 @@ import { clipToWidth } from "../render/ansi-text.js";
 import type { ThemeToken } from "../render/ink-theme.js";
 import { layoutWidth } from "../render/measure.js";
 import { wrapAnsiLine } from "../render/wrap.js";
-import { clipRow, formatElapsed, joinMeta, separator, type BlockContext } from "./block-context.js";
+import { clipRow, formatElapsed, separator, type BlockContext } from "./block-context.js";
 import { appendDisclosure } from "./disclosure-lines.js";
 import { logicalOutputLines, outputBodyRows, OUTPUT_PREVIEW_LINES, PREVIEW_LINE_CHARS } from "./output-lines.js";
 
@@ -39,7 +39,9 @@ export function toolSuffix(ctx: BlockContext, item: ToolItem, statusLabel: strin
   const label = item.status === "ok" ? undefined : toolStatusText(statusLabel);
   const token = item.status === "failed" || item.status === "blocked" ? "diffDel" : "hint";
   const elapsed = toolElapsed(ctx, item);
-  return joinMeta(ctx, [label ? ctx.ink.fg(token, label) : undefined, elapsed ? ctx.ink.fg(TOOL_STATUS_TOKEN[item.status], elapsed) : undefined]);
+  const parts = [label ? ctx.ink.fg(token, label) : undefined, elapsed ? ctx.ink.fg(TOOL_STATUS_TOKEN[item.status], elapsed) : undefined]
+    .filter((part): part is string => part !== undefined);
+  return parts.join(ctx.ink.fg("hint", separator(ctx)));
 }
 
 export function hintRows(ctx: BlockContext, indent: string, text: string): string[] {
@@ -73,7 +75,7 @@ function readHeaderLines(ctx: BlockContext, item: ToolItem, expanded: boolean): 
     const section = sections.find((entry) => entry.index === index + 1);
     const token = section?.ok === false ? "diffDel" : "foreground";
     const body = `${ctx.ink.fg("toolOutput", "Read")} ${ctx.ink.fg(token, file.path)}`;
-    const prefix = index === 0 ? `  ${ctx.glyphs.bodyBranch} ` : "    ";
+    const prefix = index === 0 ? ctx.ink.fg("toolOutput", `  ${ctx.glyphs.bodyBranch} `) : "    ";
     const width = Math.max(1, ctx.width - 4);
     const rows = expanded ? wrapAnsiLine(body, width) : [clipToWidth(body, width, ctx.glyphs.ellipsis)];
     for (const [row, chunk] of rows.entries()) lines.push(clipRow(ctx, `${row === 0 ? prefix : "    "}${chunk}`));
@@ -105,7 +107,7 @@ function subagentHeaderLines(ctx: BlockContext, item: ToolItem, rows: NonNullabl
   for (const [index, row] of rows.entries()) {
     const value = row.segments.map((segment) => ctx.ink.fg(SUBAGENT_TONE[segment.tone], segment.text)).join(dot);
     const body = clipToWidth(`${ctx.ink.fg("hint", row.label)} ${value}`, width, ctx.glyphs.ellipsis);
-    lines.push(clipRow(ctx, `${index === 0 ? `  ${ctx.glyphs.bodyBranch} ` : "    "}${body}`));
+    lines.push(clipRow(ctx, `${index === 0 ? ctx.ink.fg("hint", `  ${ctx.glyphs.bodyBranch} `) : "    "}${body}`));
   }
   return lines;
 }

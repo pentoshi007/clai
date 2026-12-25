@@ -151,6 +151,9 @@ export function textEditorView(input: TextEditorViewInput): PanelFrameInput {
     rows: input.rows,
     title: request.title,
     borderColor: "modalBorder",
+    titleColor: "modalBorder",
+    metaColor: "muted",
+    hintColor: "cyan",
     counter: `ln ${caret.line + 1}/${lines} · col ${caret.column + 1}`,
     hints: [
       `ctrl+S ${request.submitLabel ?? "save"}`,
