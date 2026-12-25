@@ -5,6 +5,7 @@ import {
   secretInitialState,
   secretKey,
   secretPaste,
+  secretRowsWanted,
   secretView,
 } from "../../../src/classic/panels/secret-panel.js";
 import { plainText } from "../../../src/classic/render/ansi-text.js";
@@ -26,6 +27,29 @@ function render(state = secretInitialState(), request = REQUEST) {
 }
 
 describe("secret rows", () => {
+  it("grows for long prompts and always keeps the input visible", async () => {
+    const request = { title: "MCP sign-in", prompt: `Open this link:\nhttps://example.test/?${"a".repeat(500)}\nPaste the result.` };
+    expect(secretRowsWanted(request, 80)).toBeGreaterThan(9);
+    const frame = secretView({ ink, columns: 80, rows: 5, request, state: typed("value") });
+    expect(rowsOf(panelFrameRows(frame).rows).join("\n")).toContain("❯ •••••");
+    const harness = createHarness();
+    const pending = harness.overlay.openSecret(request);
+    expect(harness.panels.rowsWanted()).toBeGreaterThan(9);
+    harness.press("escape");
+    expect(await pending).toBeUndefined();
+  });
+
+  it("runs request actions without closing the prompt", async () => {
+    let copied = 0;
+    const harness = createHarness();
+    const pending = harness.overlay.openSecret({ ...REQUEST, actions: [{ chord: "ctrl+y", hint: "ctrl+Y copy link", run: () => { copied += 1; } }] });
+    harness.press("ctrl+y");
+    expect(copied).toBe(1);
+    expect(harness.overlay.getState().kind).toBe("secret");
+    harness.press("escape");
+    await pending;
+  });
+
   it("uses the magenta border and the lock title", () => {
     const { frame } = render();
     expect(frame.borderColor).toBe("magenta");

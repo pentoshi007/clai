@@ -9,6 +9,7 @@ export interface UserQuestion {
   readonly header?: string | undefined;
   readonly options: readonly QuestionOption[];
   readonly multiSelect: boolean;
+  readonly choicesOnly?: boolean | undefined;
 }
 
 export interface QuestionAnswer {

@@ -9,7 +9,7 @@ export type McpChoice = string | { readonly label: string; readonly description:
 export async function chooseMcpOption(services: AppServices, question: string, choices: readonly McpChoice[]) {
   const options = choices.map((choice) => typeof choice === "string" ? { label: choice } : choice);
   const result = await services.overlay.openQuestions({ questions: [{
-    header: "MCP", question, multiSelect: false, options,
+    header: "MCP", question, multiSelect: false, choicesOnly: true, options,
   }] });
   const selected = result?.[0]?.selected[0];
   return options.some(({ label }) => label === selected) ? selected : undefined;

@@ -7,7 +7,7 @@ import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js
 import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import type { QuestionRequest } from "../../../app/ports/question-port.js";
 import {
-  currentQuestion, questionFlowInitialState, questionFlowKey, questionFlowPaste,
+  currentQuestion, questionCancelHint, questionFlowInitialState, questionFlowKey, questionFlowPaste, questionRowCount,
   questionFlowPick, type QuestionFlowOutcome, type QuestionFlowState,
 } from "../../../ui-core/question/question-flow.js";
 import { questionRows, type QuestionRow } from "../../../ui-core/question/question-rows.js";
@@ -27,8 +27,8 @@ function hintLine(request: QuestionRequest, state: QuestionFlowState, width: num
   if (state.editing) return fitOneLine(["enter save  ·  ctrl+U clear  ·  esc back", "enter · esc"], width);
   const question = currentQuestion(request, state);
   const last = state.index + 1 >= request.questions.length;
-  const parts = ["↑↓ move", `1-${question.options.length + 1} pick`, ...(question.multiSelect ? ["space toggle"] : []),
-    `enter ${last ? "submit" : "next"}`, ...(state.index > 0 ? ["← back"] : []), "esc skip"];
+  const parts = ["↑↓ move", `1-${questionRowCount(question)} pick`, ...(question.multiSelect ? ["space toggle"] : []),
+    `enter ${last ? "submit" : "next"}`, ...(state.index > 0 ? ["← back"] : []), questionCancelHint(question)];
   return fitOneLine([parts.join("  ·  "), parts.join(" · "), "enter · esc"], width);
 }
 

@@ -74,10 +74,13 @@ function serverOption(services: AppServices, status: McpServerStatus): PickerOpt
   };
 }
 
-function invalidOption(server: McpInvalidServer): PickerOption {
+function invalidOption(services: AppServices, server: McpInvalidServer): PickerOption {
+  const fields = services.mcp.inputs.find(server.name, server.source.path)?.fields ?? [];
+  const missing = fields.filter((field) => !field.available).map((field) => field.description || field.id);
+  const problem = missing.length ? `Needs ${missing.join(", ")}` : server.errors.join("; ");
   return {
     value: `${FIX_PREFIX}${server.name}`, label: `finish setup · ${server.name}`,
-    description: `${server.errors.join("; ")}\n${MCP_SOURCE_LABELS[server.source.kind]}`,
+    description: `${problem} · ${MCP_SOURCE_LABELS[server.source.kind]}`,
     group: ATTENTION, icon: "✗", tone: "error",
   };
 }
@@ -130,12 +133,18 @@ export function mcpPickerTitle(services: AppServices): string {
 
 export function mcpPickerOptions(services: AppServices): PickerOption[] {
   const { snapshot } = services.mcp.getState();
-  const servers = [...serverChoices(snapshot).map((status) => serverOption(services, status)), ...snapshot.invalid.map(invalidOption)];
+  const servers = [
+    ...serverChoices(snapshot).map((status) => serverOption(services, status)),
+    ...snapshot.invalid.map((server) => invalidOption(services, server)),
+  ];
   const configured = new Set([...snapshot.statuses, ...snapshot.invalid].map(({ name }) => name.toLowerCase()));
+  const inGroups = (...groups: string[]): PickerOption[] =>
+    groups.flatMap((group) => servers.filter((option) => option.group === group));
   return [
     ...chatOptions(services),
-    ...[ATTENTION, CONNECTED, IDLE, BUILT_IN].flatMap((group) => servers.filter((option) => option.group === group)),
+    ...inGroups(ATTENTION, CONNECTED, IDLE),
     ...addOptions(),
+    ...inGroups(BUILT_IN),
     ...catalogOptions(configured),
   ];
 }

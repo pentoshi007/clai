@@ -41,6 +41,7 @@ export function questionRows(question: UserQuestion, state: QuestionFlowState, w
     const prefix = optionPrefix(index, question.multiSelect, selected);
     return { index, lines: questionOptionLines({ prefix, label, description: option.description, width }) };
   });
+  if (question.choicesOnly) return options;
   const custom = state.custom[state.index];
   const index = question.options.length;
   const label = custom || `Type your own answer${glyphs.ellipsis}`;

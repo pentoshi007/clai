@@ -78,7 +78,7 @@ export function Picker(props: PickerProps): ReactNode {
       const next = filtered.findIndex((option) => option.value === value);
       selectIndex(next >= 0 ? next : Math.min(index, Math.max(0, filtered.length - 1)));
     } else {
-      selectIndex(activeIndex(filtered));
+      selectIndex(query.trim() ? 0 : activeIndex(filtered));
     }
     previousFilter.current = { options: filtered, query };
   }, [filtered, query, request.preserveSelection]);

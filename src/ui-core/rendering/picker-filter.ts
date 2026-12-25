@@ -36,7 +36,8 @@ function bestFieldScore(
   searchDescription: boolean,
 ): number | undefined {
   const fields = [option.label, option.value];
-  if (searchDescription && option.description) fields.push(option.description);
+  const description = searchDescription ? option.description?.replace(/\s+/g, "") : undefined;
+  if (description?.toLowerCase().includes(needle)) fields.push(description);
 
   let best: number | undefined;
   const seen = new Set<string>();

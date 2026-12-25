@@ -4,7 +4,7 @@ import { sealStyle } from "../render/ansi-text.js";
 import type { InkTheme } from "../render/ink-theme.js";
 import { layoutWidth, stripAnsi } from "../render/measure.js";
 import { wrapWithPrefixes } from "../render/wrap.js";
-import { panelBodyWidth, type PanelFrameInput } from "./panel-frame.js";
+import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-frame.js";
 import { handled, type PanelKeyResult } from "./panel-effect.js";
 import { isPrintable } from "./picker-panel.js";
 
@@ -89,8 +89,12 @@ export interface SecretViewInput {
   readonly state: SecretPanelState;
 }
 
-export function secretRowsWanted(input: SecretViewInput): number {
-  return secretBody(input).length + 2;
+function secretPrompt(request: SecretRequestView, columns: number): readonly string[] {
+  return wrapWithPrefixes(request.prompt.replace(/\r/g, "").trim(), { width: panelBodyWidth(columns) });
+}
+
+export function secretRowsWanted(request: SecretRequestView, columns: number): number {
+  return secretPrompt(request, columns).length + 3;
 }
 
 export interface CaretWindow {
@@ -126,11 +130,8 @@ function secretField(input: SecretViewInput): string {
 }
 
 function secretBody(input: SecretViewInput): readonly string[] {
-  const width = panelBodyWidth(input.columns);
-  const prompt = wrapWithPrefixes(input.request.prompt.replace(/\r/g, "").trim(), {
-    width,
-  });
-  return [...prompt, secretField(input)];
+  const available = Math.max(0, panelBodyHeight(input.rows) - 1);
+  return [...secretPrompt(input.request, input.columns).slice(0, available), secretField(input)];
 }
 
 export function secretView(input: SecretViewInput): PanelFrameInput {

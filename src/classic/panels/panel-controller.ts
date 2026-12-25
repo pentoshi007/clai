@@ -31,7 +31,7 @@ import { panelWheelMove } from "./panel-wheel.js";
 import { scopeInitialState, scopeKey } from "./scope-panel.js";
 import { questionKey, questionRowsWanted } from "./question-panel.js";
 import { questionFlowInitialState, questionFlowPaste } from "../../ui-core/question/question-flow.js";
-import { secretInitialState, secretKey, secretPaste } from "./secret-panel.js";
+import { secretInitialState, secretKey, secretPaste, secretRowsWanted } from "./secret-panel.js";
 import {
   textEditorInitialState,
   textEditorKey,
@@ -102,7 +102,7 @@ export class PanelController {
       case "confirm":
         return confirmRowsWanted(snapshot.overlay.request, columns);
       case "secret":
-        return OVERLAY_MIN_ROWS;
+        return Math.min(generous, Math.max(OVERLAY_MIN_ROWS, secretRowsWanted(snapshot.overlay.request, columns)));
       case "question":
         return Math.min(
           generous,

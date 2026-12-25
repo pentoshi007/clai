@@ -26,6 +26,15 @@ const type = (start: QuestionFlowState, text: string): QuestionFlowState =>
   [...text].reduce((current, char) => state(questionFlowKey(request, current, char === " " ? "space" : char, char)), start);
 
 describe("question flow", () => {
+  it("offers no typed answer when only the listed choices are allowed", () => {
+    const fixed: QuestionRequest = { questions: [{ ...request.questions[0]!, choicesOnly: true }] };
+    const start = questionFlowInitialState(fixed);
+    expect(state(questionFlowKey(fixed, start, "3")).editing).toBe(false);
+    expect(state(questionFlowKey(fixed, start, "up")).cursor).toBe(1);
+    expect(questionFlowPaste(fixed, start, "ALLOW")).toBe(start);
+    expect(questionFlowKey(fixed, start, "2")).toEqual({ kind: "submit", answers: [{ selected: ["SQLite"] }] });
+  });
+
   it("picks a single option with a digit and advances to the next question", () => {
     const next = state(questionFlowKey(request, questionFlowInitialState(request), "2"));
     expect(next.index).toBe(1);

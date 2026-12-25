@@ -160,7 +160,7 @@ class ElicitationForm {
     const question = [this.message, label].filter(Boolean).join("\n\n");
     const options = choices.map((choice) => ({ label: choice.label }));
     const answers = await whileActive(this.overlay, this.request.signal, () =>
-      this.overlay.openQuestions({ questions: [{ header: this.title, question, multiSelect: multiple, options }] }));
+      this.overlay.openQuestions({ questions: [{ header: this.title, question, multiSelect: multiple, choicesOnly: true, options }] }));
     const selected = choices.filter((choice) => answers?.[0]?.selected.includes(choice.label));
     if (!selected.length) return undefined;
     if (selected.includes(SKIP)) return { value: undefined };

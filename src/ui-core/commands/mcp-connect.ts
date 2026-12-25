@@ -20,9 +20,7 @@ export function serverStatus(services: AppServices, name: string): McpServerStat
 }
 
 export function canSignIn(services: AppServices, status: McpServerStatus): boolean {
-  if (!services.mcp.canLogin(status.name)) return false;
-  if (status.status === "ready") return services.mcp.needsSignIn(status.name);
-  return status.status === "error" || status.status === "degraded";
+  return services.mcp.canLogin(status.name) && services.mcp.needsSignIn(status.name);
 }
 
 export function zapWarning(status: McpServerStatus): string | undefined {

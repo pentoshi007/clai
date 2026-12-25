@@ -117,7 +117,7 @@ Use an API user with permission to view the sites, scans, and issues you want to
 clai connects directly to [Google's hosted Gmail MCP server](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server). There is nothing to install and no API key: you sign in with Google, using an OAuth client you own.
 
 1. Open Google's [personal setup for a Desktop app](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true). Choose or create a project, keep **Use this client for an AI-powered agent** selected, and continue. Google enables the APIs and shows a client ID and secret.
-2. Run `/mcp add gmail` and enter both values. They are saved encrypted. You can instead export `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` before starting clai.
+2. Run `/mcp add gmail`, choose what clai may do, and enter both values. They are saved encrypted. You can instead export `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` before starting clai.
 3. Approve the Google sign-in. On a desktop the browser opens and returns to clai. Over SSH, open the link on any device; when the final `127.0.0.1` page fails to load, copy its full address into clai's sign-in dialog.
 4. Try `@mcp:gmail Summarize my unread mail from today`.
 
@@ -127,7 +127,7 @@ Use a **Desktop app** client. For a Workspace account that needs manual setup, f
 
 Google may ask you to approve sensitive actions such as sending. clai shows that form to you directly and the model cannot answer it. Escape denies the action. This is in addition to clai's own confirmation. One-shot runs cannot show the form, so those calls fail safely. Review or revoke saved approvals in Google Workspace Studio.
 
-clai requests the `gmail.readonly`, `gmail.compose` and `gmail.modify` scopes. `create_filter` also needs `https://www.googleapis.com/auth/gmail.settings.basic`; add it to `auth.scopes` in your user MCP config and to your OAuth client's data access. Email is untrusted content that can contain hidden instructions, and results are sent to your selected model provider.
+Setup offers three permission levels: read only; read, draft, send and organize; or full access with mail filters. Change it later with `/mcp manage gmail` → **Change permissions**. A client that was set up manually must also allow those scopes in its data access settings. Email is untrusted content that can contain hidden instructions, and results are sent to your selected model provider.
 
 | Symptom | Fix |
 | --- | --- |

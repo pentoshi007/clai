@@ -1,5 +1,5 @@
 import type { QuestionRequest } from "../../app/ports/question-port.js";
-import { currentQuestion, questionFlowKey, type QuestionFlowState } from "../../ui-core/question/question-flow.js";
+import { currentQuestion, questionCancelHint, questionFlowKey, questionRowCount, type QuestionFlowState } from "../../ui-core/question/question-flow.js";
 import { questionRows, type QuestionRow } from "../../ui-core/question/question-rows.js";
 import { sealStyle } from "../render/ansi-text.js";
 import { ASCII_GLYPHS, type Glyphs } from "../render/glyphs.js";
@@ -63,11 +63,11 @@ function questionHints(input: QuestionViewInput): string[] {
   const last = state.index + 1 >= request.questions.length;
   return [
     `${ink.glyphs.scrollUp}${ink.glyphs.scrollDown}`,
-    `1-${question.options.length + 1} pick`,
+    `1-${questionRowCount(question)} pick`,
     ...(question.multiSelect ? ["space toggle"] : []),
     `${ink.glyphs.enter} ${last ? "submit" : "next"}`,
     ...(state.index > 0 ? ["← back"] : []),
-    "esc skip",
+    questionCancelHint(question),
   ];
 }
 

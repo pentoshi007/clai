@@ -81,6 +81,20 @@ try {
   assert.match(warning, /\/mcp\s+setup\s+zap/);
   assert.match(warning, /http:\/\/127\.0\.0\.1:8282/);
   assert.ok(!warning.includes(key));
+  const sections = await frame(async () => {
+    await services.commands.dispatch({ name: "mcp", args: "" });
+  });
+  assert.match(sections, /Tools in this chat/);
+  assert.match(sections, /Needs attention/);
+  assert.match(sections, /ctrl\+O manage server/);
+  const filtered = await frame(() => setup.mockInput.typeText("zap"));
+  assert.match(filtered, /filter: zap/);
+  assert.match(filtered, /❯ .* zap/);
+  const menu = await frame(() => setup.mockInput.pressKey("o", { ctrl: true }));
+  assert.match(menu, /zap · error/);
+  assert.match(menu, /type to filter/);
+  assert.match(menu, /Change settings/);
+  await frame(() => services.overlay.close());
   console.log("OpenTUI MCP setup passed");
 } finally {
   await act(async () => {
