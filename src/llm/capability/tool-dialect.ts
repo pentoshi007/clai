@@ -46,6 +46,7 @@ const providerToolDialect: Record<ProviderId, ToolDialect> = {
   omnirush: "openai",
   tokenharbor: "openai",
   qoder: "openai",
+  supergrok: "openai",
   refuseless: "openai",
   unrestricted: "openai",
   unaligned: "openai",

@@ -48,6 +48,7 @@ import { glmProvider } from "../glm.js";
 import { minimaxProvider } from "../minimax.js";
 import { clineProvider } from "../cline.js";
 import { qoderProvider } from "../qoder/qoder.js";
+import { supergrokProvider } from "../supergrok/supergrok.js";
 import { codexProvider } from "../codex.js";
 import { copilotProvider } from "../copilot.js";
 import { kiroProvider } from "../kiro.js";
@@ -109,6 +110,7 @@ export const providers: Record<ProviderId, LlmProvider> = {
   silkcompute: silkcomputeProvider,
   subq: subqProvider,
   antigravity: antigravityProvider,
+  supergrok: supergrokProvider,
   "opencode-go": opencodeGoProvider,
 };
 
@@ -159,6 +161,7 @@ const fallbackOrder: ProviderId[] = [
   "silkcompute",
   "subq",
   "antigravity",
+  "supergrok",
   "opencode-go",
 ];
 

@@ -15,7 +15,7 @@ import {
   setProviderModel,
   updateConfig,
 } from "./store/config.js";
-import { assertProvider } from "./llm/provider.js";
+import { assertProvider, normalizeProvider } from "./llm/provider.js";
 import { parsePermissionMode, permissionModeLabel } from "./safety/permission-mode.js";
 import { canUseTui } from "./ui-core/bootstrap/can-use-tui.js";
 import { loadProductionReact } from "./ui-core/bootstrap/production-react.js";
@@ -455,10 +455,10 @@ function registerAuthCommand(program: Command): void {
   program
     .command("auth")
     .description(
-      "authenticate a provider via browser/device flow (Qoder, Freebuff, Cline, ChatGPT Subscription, Github Copilot, Kiro, Omnirush, Antigravity)",
+      "authenticate a provider via browser/device flow (Qoder, Freebuff, Cline, ChatGPT Subscription, Github Copilot, Kiro, Omnirush, Antigravity, Grok Subscription)",
     )
-    .argument("<provider>", "provider id (qoder, freebuff, cline, chatgpt, copilot, kiro, omnirush, antigravity)")
-    .option("--import", "import an existing app sign-in (Qoder/Freebuff/Cline/ChatGPT Subscription/Github Copilot/Kiro/Omnirush/Antigravity)")
+    .argument("<provider>", "provider id (qoder, freebuff, cline, chatgpt, copilot, kiro, omnirush, antigravity, supergrok)")
+    .option("--import", "import an existing app sign-in (Qoder/Freebuff/Cline/ChatGPT Subscription/Github Copilot/Kiro/Omnirush/Antigravity/Grok CLI)")
     .option("--browser", "authenticate via browser")
     .option("--headless", "authenticate via headless/device flow")
     .option("--pat", "prompt securely for a Qoder personal access token")
@@ -481,6 +481,7 @@ function registerAuthCommand(program: Command): void {
         if (/^kr$|kiro/.test(id)) return auth.authKiro("kiro", options);
         if (["omni", "omni-rush"].includes(id) || id.includes("omnirush")) return auth.authOmnirush("omnirush", options);
         if (id.includes("qoder")) return auth.authQoder("qoder", options);
+        if (normalizeProvider(id) === "supergrok") return auth.authSupergrok("supergrok", options);
         return auth.authCline(provider, options);
       },
     );

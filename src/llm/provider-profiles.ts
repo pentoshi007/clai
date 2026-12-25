@@ -46,6 +46,7 @@ const NATIVE_WIRE_API: Partial<Record<ProviderId, WireApi>> = {
   codex: "responses",
   subq: "responses",
   grok: "responses",
+  supergrok: "responses",
   antigravity: "gemini-generate-content",
 };
 

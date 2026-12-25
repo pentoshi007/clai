@@ -46,6 +46,7 @@ export const providerIds = [
   "silkcompute",
   "subq",
   "antigravity",
+  "supergrok",
   "opencode-go",
 ] as const;
 

@@ -17,6 +17,7 @@ import {
   modelSupportsVision,
   visionSubstitutionOrigin,
 } from "../capabilities.js";
+import { isGrokProvider } from "../grok-family.js";
 import { buildReasoningPayload, reasoningRejectionAdvice, stripImagesFromMessages } from "../http.js";
 import type { ReasoningStyle } from "../http.js";
 import { isBuiltInProviderId } from "../provider-profile.js";
@@ -276,7 +277,7 @@ async function probeEffort(
 }
 
 function canProbeEffort(input: EffortPreflightInput): boolean {
-  return !input.singleDispatch && input.providerId !== "codex" && input.providerId !== "subq" && input.providerId !== "grok";
+  return !input.singleDispatch && input.providerId !== "codex" && input.providerId !== "subq" && !isGrokProvider(input.providerId);
 }
 
 export async function preflightEffort(

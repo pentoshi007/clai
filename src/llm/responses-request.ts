@@ -20,6 +20,7 @@ import {
 } from "./reasoning-artifacts.js";
 import { compileRequestPlan } from "./request-plan.js";
 import { modelCatalogFacts } from "./capabilities.js";
+import { isGrokProvider } from "./grok-family.js";
 import { hasMainEffortKnowledge, mainEffortProbe } from "./main-effort-discovery.js";
 import type { RequestPlanV1 } from "./request-plan.js";
 import type { ResponsesDialectConfig } from "./responses-config.js";
@@ -357,7 +358,7 @@ function responsesReasoning(config: ResponsesDialectConfig, plan: RequestPlanV1,
 }
 
 function responsesTimeline(config: ResponsesDialectConfig, options: BuildResponsesBodyOptions, plan: RequestPlanV1) {
-  const supportsTools = (config.providerId !== "sarvam" && config.providerId !== "grok") ||
+  const supportsTools = (config.providerId !== "sarvam" && !isGrokProvider(config.providerId)) ||
     (modelCatalogFacts(config.providerId, options.model)?.tools !== false && !isTextOnlyModel(config.providerId, options.model));
   const input = toResponsesInput(
     [...plan.timeline.messages], plan.images.visionAccepted,

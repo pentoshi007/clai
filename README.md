@@ -16,7 +16,7 @@ An open-source AI coding and security agent for the terminal.
 
 </div>
 
-clai reads your repository, edits files with reviewable diffs, runs commands and tests, and works with 35+ model providers: a keyless free tier, account sign-ins (ChatGPT, GitHub Copilot, Kiro, Cline, Qoder), API keys, or a local Ollama model. It ships as a single native binary and needs no account to start.
+clai reads your repository, edits files with reviewable diffs, runs commands and tests, and works with 35+ model providers: a keyless free tier, account sign-ins (ChatGPT, GitHub Copilot, Kiro, Cline, Qoder, Grok subscriptions), API keys, or a local Ollama model. It ships as a single native binary and needs no account to start.
 
 ## Features
 
@@ -73,7 +73,7 @@ A fresh setup uses the keyless Free provider in ask mode. Type `/agent` to let c
 Sign in with an existing account:
 
 ```sh
-clai auth chatgpt      # or: copilot, kiro, cline, qoder, omnirush
+clai auth chatgpt      # or: copilot, kiro, cline, qoder, supergrok, omnirush
 clai use chatgpt
 ```
 
@@ -147,11 +147,12 @@ Start clai on a remote machine, detach, and reattach later over SSH with the sam
 Run `clai set <provider>` to add a key (`--from-env <variable>` imports one from the environment), `/set` to manage, disable or reorder keys, `/model` to pick a model, and `/usage` to see token and cache usage. The [provider guide](PROVIDERS.md) covers each provider.
 
 <details>
-<summary><b>Account sign-ins</b>: ChatGPT, GitHub Copilot, Cline, Kiro, OmniRush, Qoder, Freebuff</summary>
+<summary><b>Account sign-ins</b>: ChatGPT, Grok subscription, GitHub Copilot, Cline, Kiro, OmniRush, Qoder, Freebuff</summary>
 
 | Provider | Sign-in command | Notes |
 | --- | --- | --- |
 | ChatGPT (Codex) | `clai auth chatgpt` | Stored as `codex`; browser/headless sign-in or existing Codex CLI import. |
+| [Grok subscription](PROVIDERS.md#grok-subscription) | `clai auth supergrok` | SuperGrok or X Premium account; browser, SSH, or existing Grok CLI sign-in. Separate from the `grok` API-key provider. |
 | GitHub Copilot | `clai auth copilot` | Browser/device sign-in or supported credential import. |
 | Cline | `clai auth cline` | Account sign-in or supported credential import. |
 | Kiro | `clai auth kiro` | Social login, AWS Builder ID, or IAM Identity Center. |

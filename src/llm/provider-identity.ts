@@ -1,10 +1,12 @@
 import type { ProviderId } from "../types.js";
 import { antigravityDefaultModel } from "./antigravity/antigravity-models.js";
+import { supergrokDefaultModel } from "./supergrok/supergrok-default.js";
 
 export const CHATGPT_SUBSCRIPTION_DISPLAY_NAME = "Chatgpt Subscription(free/go/plus/pro)";
 export const GITHUB_COPILOT_DISPLAY_NAME = "Github Copilot";
 export const KIRO_DISPLAY_NAME = "Kiro AI";
 export const ANTIGRAVITY_DISPLAY_NAME = "Google Antigravity";
+export const SUPERGROK_DISPLAY_NAME = "Grok Subscription (SuperGrok/X Premium)";
 
 export const providerAliases: Record<string, ProviderId> = {
   free: "free",
@@ -187,6 +189,17 @@ export const providerAliases: Record<string, ProviderId> = {
   "google-antigravity": "antigravity",
   "google antigravity": "antigravity",
   googleantigravity: "antigravity",
+  supergrok: "supergrok",
+  "super-grok": "supergrok",
+  "super grok": "supergrok",
+  "grok-subscription": "supergrok",
+  "grok subscription": "supergrok",
+  "grok-oauth": "supergrok",
+  "grok-cli": "supergrok",
+  "grok-build": "supergrok",
+  "xai-oauth": "supergrok",
+  "x-premium": "supergrok",
+  "x premium": "supergrok",
 };
 
 export const defaultModels: Record<ProviderId, string> = {
@@ -237,6 +250,9 @@ export const defaultModels: Record<ProviderId, string> = {
   silkcompute: "deepseek-v4.1-flash-1017-uncensored",
   subq: "subq-savant-1.4",
   "opencode-go": "glm-5.3",
+  get supergrok() {
+    return supergrokDefaultModel();
+  },
   get antigravity() {
     return antigravityDefaultModel();
   },
@@ -330,5 +346,6 @@ export const envVars: Record<ProviderId, string | undefined> = {
   silkcompute: "SILK_API_KEY",
   subq: "SUBQ_API_KEY",
   antigravity: "ANTIGRAVITY_API_KEY",
+  supergrok: "SUPERGROK_ACCESS_TOKEN",
   "opencode-go": "OPENCODE_API_KEY",
 };

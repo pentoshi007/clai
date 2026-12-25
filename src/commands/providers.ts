@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import { askChoice, askLine, askSecret } from "../noninteractive/readline-prompts.js";
 import { prefetchProviderCatalog } from "../llm/catalog-prefetch.js";
+import { isGrokProvider } from "../llm/grok-family.js";
 import { getProvider, pingProvider } from "../llm/router.js";
 import {
   assertProvider,
@@ -34,6 +35,7 @@ import {
   startClineDeviceAuth,
 } from "../llm/cline-auth.js";
 export { authQoder } from "./qoder.js";
+export { authSupergrok } from "./supergrok.js";
 export { authAntigravity } from "./antigravity.js";
 import type { ClineOAuthTokens } from "../llm/cline-auth.js";
 import {
@@ -41,6 +43,7 @@ import {
   storeAntigravityCredential,
 } from "../llm/antigravity/antigravity-auth.js";
 import { resolveAntigravityCredentialInteractive } from "./antigravity.js";
+import { signInSupergrokInteractive } from "./supergrok.js";
 import {
   importExistingOmnirushAuth,
   pollOmnirushDeviceAuth,
@@ -208,6 +211,8 @@ function invalidFormatHint(provider: ProviderId): string {
     return "Freebuff uses browser sign-in — run `clai auth freebuff` (or import with --import)";
   if (provider === "codex")
     return "Chatgpt Subscription uses ChatGPT sign-in — run `clai auth chatgpt` (or import with --import)";
+  if (provider === "supergrok")
+    return "Grok subscriptions use browser sign-in — run `clai auth supergrok` (xAI API keys belong to the grok provider)";
   if (provider === "copilot")
     return "Github Copilot uses GitHub sign-in — run `clai auth copilot` (or import with --import)";
   if (provider === "kiro")
@@ -296,6 +301,10 @@ export async function setProviderKey(
       console.log("cancelled");
       return;
     }
+  }
+  if (!secret && provider === "supergrok" && !options.fromEnv) {
+    if (!(await signInSupergrokInteractive())) console.log("cancelled");
+    return;
   }
   if (!secret && provider === "antigravity" && !options.fromEnv) {
     const credential = await resolveAntigravityCredentialInteractive();
@@ -508,10 +517,14 @@ export async function ensureProviderConfigured(
   }
   const secret = await getProviderSecret(provider);
   if (secret.value || envValue(provider) || provider === "ollama" || provider === "free") {
-    if (provider === "grok" || provider === "subq" || provider === "antigravity" || provider === "opencode-go") await prefetchProviderCatalog(provider);
+    if (isGrokProvider(provider) || provider === "subq" || provider === "antigravity" || provider === "opencode-go") await prefetchProviderCatalog(provider);
     return;
   }
   if (!process.stdin.isTTY) return;
+  if (provider === "supergrok") {
+    await signInSupergrokInteractive();
+    return;
+  }
   if (provider === "antigravity") {
     const credential = await resolveAntigravityCredentialInteractive();
     if (!credential) return;
@@ -576,6 +589,11 @@ export async function useProvider(providerValue: string): Promise<void> {
         return;
       }
       await appendProviderKey("freebuff", token);
+    } else if (provider === "supergrok") {
+      if (!(await signInSupergrokInteractive())) {
+        console.log("provider unchanged");
+        return;
+      }
     } else if (provider === "antigravity") {
       const credential = await resolveAntigravityCredentialInteractive();
       if (!credential) {

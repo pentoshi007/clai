@@ -210,6 +210,7 @@ function serializerId(
     case "vercel":
     case "subq":
     case "grok":
+    case "supergrok":
       return "responses";
     case "opencode-go":
       return opencodeGoWireApi(input.model);
