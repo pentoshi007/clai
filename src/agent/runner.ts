@@ -113,6 +113,7 @@ import {
   shouldEnableImageOcr,
   type SessionPolicy,
 } from "./session-policy.js";
+import { resetSecurityReminderState } from "./security-reminders.js";
 import { codingSessionFromContext } from "./progress-pause-policy.js";
 import { userAskedForFeatureApp } from "./task-evidence.js";
 import type { PreviousTurnSignal } from "./continue-orient.js";
@@ -465,6 +466,7 @@ function turnCompaction(turn: Turn, conversation: Conversation, progress: Progre
     clearProviderMeasurement: () => { loop.providerMeasurement = undefined; },
     instructionsBlock: conversation.instructionsBlock, skillsBlock: () => turn.instructions.skillsBlock,
     planApproved: () => session.planApproved.value, resetReadOnlyGuard: () => turn.loopGuard.resetReadOnly(),
+    onCompacted: afterTokens => resetSecurityReminderState(session, afterTokens),
     restoreRequestContext: conversation.restoreRequestContext,
     refreshSessionState: (plan, target) => progress.refreshSessionState(plan ?? null, target),
     setLastCompactionMsgCount: () => undefined,

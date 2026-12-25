@@ -2,6 +2,7 @@ import type { SubagentManager } from "./subagents/manager.js";
 import type { PromptMutex } from "./turn/tool-call-preparation.js";
 import type { PlanContextTracker } from "./plan/context-delta.js";
 import type { EngagementPolicyEngine } from "../safety/engagement-policy.js";
+import type { SecurityReminderState } from "./security-reminders.js";
 
 export interface SessionPolicy {
   subagents?: SubagentManager;
@@ -12,6 +13,7 @@ export interface SessionPolicy {
   sessionId: string;
   compactPromptModes?: Map<string, boolean>;
   planContextTracker?: PlanContextTracker;
+  securityReminder?: SecurityReminderState | undefined;
   planApproved: { value: boolean };
 }
 

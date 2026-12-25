@@ -62,6 +62,7 @@ import { providerContextMeasurement } from "../provider-measurement.js";
 import { stripToolCallSurfaces } from "../../../ui-core/rendering/strip-tool-surfaces.js";
 import { imageBudgetFor } from "../../../attachments/image-content.js";
 import { imageRetentionLimits, releaseStaleImages } from "../../../attachments/image-retention.js";
+import { maybeAppendSecurityReminder, SECURITY_REMINDER_TOAST } from "../../security-reminders.js";
 
 export const runTurnRounds = async (
   deps: TurnLoopDeps,
@@ -120,6 +121,20 @@ export const runTurnRounds = async (
         if (!(error instanceof SubagentInboxCapacityError)) throw error;
         await deps.maybeAutoCompact("subagent-result-delivery", { bypassThreshold: true });
         subagentDeliveries = prepareSubagentDeliveries();
+      }
+
+      const securityReminder = maybeAppendSecurityReminder({
+        messages: deps.messages,
+        session: deps.session,
+        isPlanMode: deps.isPlanMode,
+        mode: deps.options.mode,
+        idleOrSocialPrompt: deps.idleOrSocialPrompt,
+        estimateTokens: deps.estimateNextRequestTokens,
+        measureTokens: deps.measureRequestTokens,
+        effectiveSafeTokens: inboxLimit,
+      });
+      if (securityReminder.reminded) {
+        deps.writeNotice("info", SECURITY_REMINDER_TOAST);
       }
 
       const streamLabel =
