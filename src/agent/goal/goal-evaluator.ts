@@ -19,6 +19,8 @@ import { parseGoalVerdict, type GoalVerdict } from "./goal-verdict.js";
 const VERDICT_OUTPUT_TOKENS = 1024;
 const EXCERPT_OUTPUT_TOKENS = 2048;
 const EXCERPT_BUDGET_CHARS = 48_000;
+const MIN_EXCERPT_BUDGET_CHARS = 4_000;
+const EXCERPT_CHARS_PER_TOKEN = 3;
 const USER_CLIP_CHARS = 4_000;
 const CONTEXT_CLIP_CHARS = 600;
 const ASSISTANT_CLIP_CHARS = 4_000;
@@ -50,18 +52,19 @@ function clip(text: string, limit: number): string {
   return flat.length > limit ? `${flat.slice(0, limit - 1)}…` : flat;
 }
 
-function replayOutputTokens(base: SuccessfulRequestSnapshot): number {
+function replayOutputTokens(base: SuccessfulRequestSnapshot, contextLimitTokens: number | undefined): number {
   const reasoning = base.thinking?.enabled === true ? effortReasoningBudgetTokens(base.thinking.effort) : 0;
   const wanted = VERDICT_OUTPUT_TOKENS + reasoning;
-  const ceiling = modelMaxOutputTokens(base.provider, base.model);
-  return ceiling === undefined ? wanted : Math.max(VERDICT_OUTPUT_TOKENS, Math.min(wanted, ceiling));
+  const modelCeiling = modelMaxOutputTokens(base.provider, base.model) ?? wanted;
+  const windowCeiling = contextLimitTokens === undefined ? wanted : Math.floor(contextLimitTokens / 2);
+  return Math.max(VERDICT_OUTPUT_TOKENS, Math.min(wanted, modelCeiling, windowCeiling));
 }
 
 export function buildGoalReplayRequest(input: GoalEvaluationInput): CompletionRequest | undefined {
   const base = input.baseRequest;
   if (base?.provider !== input.provider || base.model !== input.model) return undefined;
   const prompt = goalEvaluationPrompt(input.objective);
-  const maxTokens = replayOutputTokens(base);
+  const maxTokens = replayOutputTokens(base, input.contextLimitTokens);
   const history = projectToolHistory(input.history).messages;
   const plan = planCompactionReplay({
     baseRequest: base,
@@ -133,15 +136,24 @@ export function buildGoalExcerpt(history: readonly ChatMessage[], budgetChars = 
   return [header, "", lines.join("\n\n")].join("\n");
 }
 
+function excerptBudgetChars(prompt: string, contextLimitTokens: number | undefined): number {
+  if (contextLimitTokens === undefined) return EXCERPT_BUDGET_CHARS;
+  const available = (contextLimitTokens - EXCERPT_OUTPUT_TOKENS) * EXCERPT_CHARS_PER_TOKEN -
+    GOAL_EVALUATOR_SYSTEM_PROMPT.length - prompt.length;
+  return Math.max(MIN_EXCERPT_BUDGET_CHARS, Math.min(EXCERPT_BUDGET_CHARS, available));
+}
+
 export function buildGoalExcerptRequest(input: GoalEvaluationInput): CompletionRequest {
   const history = projectToolHistory(input.history).messages;
+  const prompt = goalEvaluationPrompt(input.objective);
+  const excerpt = buildGoalExcerpt(history, excerptBudgetChars(prompt, input.contextLimitTokens));
   return {
     provider: input.provider,
     model: input.model,
     purpose: "auxiliary",
     messages: [
       { role: "system", content: GOAL_EVALUATOR_SYSTEM_PROMPT },
-      { role: "user", content: `${buildGoalExcerpt(history)}\n\n${goalEvaluationPrompt(input.objective)}` },
+      { role: "user", content: `${excerpt}\n\n${prompt}` },
     ],
     temperature: 0.1,
     maxTokens: EXCERPT_OUTPUT_TOKENS,

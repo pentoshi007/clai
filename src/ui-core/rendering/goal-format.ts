@@ -33,6 +33,23 @@ function sentence(text: string): string {
 export interface GoalNotice {
   readonly level: NoticeLevel;
   readonly text: string;
+  readonly fullText?: string | undefined;
+}
+
+const NOTICE_OBJECTIVE_CHARS = 240;
+
+function flatten(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function objectiveNotice(level: NoticeLevel, title: string, objective: string, reason = ""): GoalNotice {
+  const detail = reason ? `\n${reason}` : "";
+  const characters = [...flatten(objective)];
+  if (characters.length <= NOTICE_OBJECTIVE_CHARS) {
+    return { level, text: `${title}: ${characters.join("")}${detail}` };
+  }
+  const shown = characters.slice(0, NOTICE_OBJECTIVE_CHARS - 1).join("").trimEnd();
+  return { level, text: `${title}: ${shown}…${detail}`, fullText: `${title}: ${objective}${detail}` };
 }
 
 export function formatGoalUpdate(update: GoalUpdate): GoalNotice {
@@ -49,15 +66,15 @@ export function formatGoalUpdate(update: GoalUpdate): GoalNotice {
       return { level: "info", text: `Goal achieved · ${stats}${reason ? `\n${reason}` : ""}` };
     }
     case "failed":
-      return { level: "error", text: `Goal failed: ${update.objective}${reason ? `\n${reason}` : ""}` };
+      return objectiveNotice("error", "Goal failed", update.objective, reason);
     case "paused":
       return { level: "warn", text: `Goal paused: ${sentence(reason || "paused")} ${resumeHint(update.resumeOnPrompt)}` };
     case "resumed":
-      return { level: "info", text: `Goal resumed: ${update.objective}` };
+      return objectiveNotice("info", "Goal resumed", update.objective);
     case "cleared":
-      return { level: "info", text: `Goal cleared: ${update.objective}` };
+      return objectiveNotice("info", "Goal cleared", update.objective);
     case "replaced":
-      return { level: "info", text: `Goal replaced: ${update.objective}` };
+      return objectiveNotice("info", "Goal replaced", update.objective);
     case "unrecoverable":
       return {
         level: "warn",
@@ -86,6 +103,8 @@ export interface GoalStripModel {
 
 function phaseDetail(view: GoalView, now: number, running: boolean): string | undefined {
   if (view.phase === "evaluating") return "checking";
+  if (running) return "working";
+  if (view.phase === "idle") return "/goal resume to continue";
   if (view.phase === "retrying") {
     return view.retryAt === undefined ? "retrying" : `retrying in ${formatGoalElapsed(Math.max(0, view.retryAt - now))}`;
   }
@@ -94,7 +113,12 @@ function phaseDetail(view: GoalView, now: number, running: boolean): string | un
       ? "waits for plan mode to end"
       : "waiting for background work";
   }
-  return running ? "working" : undefined;
+  return undefined;
+}
+
+function phaseTone(view: GoalView, running: boolean): GoalStripTone {
+  if (view.phase === "evaluating") return "busy";
+  return running || view.phase === undefined || view.phase === "idle" ? "active" : "busy";
 }
 
 export function goalStripModel(view: GoalView, now: number, running: boolean): GoalStripModel {
@@ -108,10 +132,10 @@ export function goalStripModel(view: GoalView, now: number, running: boolean): G
   }
   const phase = phaseDetail(view, now, running);
   return {
-    tone: phase && phase !== "working" ? "busy" : "active",
+    tone: phaseTone(view, running),
     label: "goal active",
     details: [
-      formatGoalElapsed(now - view.startedAt),
+      formatGoalElapsed(view.elapsedMs ?? now - view.startedAt),
       ...(view.turns > 0 ? [plural(view.turns, "turn")] : []),
       ...(phase ? [phase] : []),
     ],
@@ -124,20 +148,20 @@ export function goalStripText(model: GoalStripModel, glyph: string = GOAL_GLYPH,
 }
 
 function statusLabel(report: GoalReport): string {
-  if (report.status === "achieved") return "achieved";
-  if (report.status === "paused") return "paused";
+  if (report.status !== "active") return report.status;
   if (report.phase === "evaluating") return "active · checking";
   if (report.phase === "retrying") return "active · retrying";
   if (report.phase === "waiting") return "active · waiting";
+  if (report.phase === "idle") return "active · idle";
   return "active";
 }
 
 export function formatGoalStatus(report: GoalReport): string {
+  const achieved = report.status === "achieved";
   const lines = [
     `**Goal ${statusLabel(report)}**`,
     "",
-    `- Condition: ${report.objective}`,
-    `- ${report.status === "achieved" ? "Duration" : "Running for"}: ${formatGoalElapsed(report.durationMs)}`,
+    `- ${achieved ? "Duration" : "Active for"}: ${formatGoalElapsed(report.durationMs)}`,
     `- Turns evaluated: ${report.turns}`,
     `- Tokens: ${formatTokenCount(report.tokens, true)}`,
   ];
@@ -145,8 +169,10 @@ export function formatGoalStatus(report: GoalReport): string {
   if (report.status === "paused" && report.pauseReason) {
     lines.push(`- Paused: ${sentence(report.pauseReason)} ${resumeHint(report.resumeOnPrompt)}`);
   }
-  if (report.status !== "achieved") {
+  if (report.phase === "idle") lines.push(`- Restored with this session. ${resumeHint(true)}`);
+  if (!achieved) {
     lines.push("", "Commands: `/goal pause`, `/goal resume`, `/goal clear`, `/goal <condition>` to replace it.");
   }
+  lines.push("", "**Condition**", "", report.objective);
   return lines.join("\n");
 }

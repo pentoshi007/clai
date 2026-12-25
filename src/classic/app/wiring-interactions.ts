@@ -336,7 +336,7 @@ export function revealItem(host: WiringHost, itemId: string): void {
   }
   host.services.overlay.openPager(
     host.itemTitle(item),
-    itemSearchText(item),
+    item.kind === "notice" ? item.fullText ?? item.text : itemSearchText(item),
     undefined,
     undefined,
     item.kind === "assistant" ? "auto" : "plain",
@@ -355,7 +355,7 @@ export function itemTitle(item: TranscriptItem): string {
       return `${item.name} · output`;
     case "compacted":
       return "Compacted context";
-    case "notice": return "Notice";
+    case "notice": return item.tone === "goal" ? "Goal" : "Notice";
     case "turn-summary": return "Turn summary";
   }
 }

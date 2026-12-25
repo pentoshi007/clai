@@ -6,7 +6,9 @@ import { useTerminalDimensionsContext } from "../../hooks/terminal-dimensions.js
 import type { NoticeItem } from "../../../ui-core/state/transcript-types.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import { wrapAnsiLine } from "../../../ui-core/rendering/markdown.js";
+import { viewFullLabel } from "../../../ui-core/rendering/view-full.js";
 import { LinkableText } from "./linkable-text.js";
+import { useClickWithoutDrag } from "./use-click-without-drag.js";
 
 const BADGE_WIDTH = 6;
 const BODY_PADDING = 1;
@@ -28,9 +30,13 @@ export function NoticeRow(props: {
   item: NoticeItem;
   theme: Theme;
   contentWidth?: number | undefined;
+  onViewFull?: ((text: string) => void) | undefined;
 }): ReactNode {
-  const { item, theme, contentWidth } = props;
+  const { item, theme, contentWidth, onViewFull } = props;
   const { width: termWidth } = useTerminalDimensionsContext();
+  const click = useClickWithoutDrag(() => {
+    if (item.fullText !== undefined) onViewFull?.(item.fullText);
+  });
   const b = badge(item);
   const fg = bodyColor(item, theme);
 
@@ -41,9 +47,10 @@ export function NoticeRow(props: {
       BODY_PADDING,
   );
   const lines = useMemo(
-    () => wrapAnsiLine(item.text, wrapWidth),
+    () => item.text.split("\n").flatMap((line) => wrapAnsiLine(line, wrapWidth)),
     [item.text, wrapWidth],
   );
+  const viewFull = item.fullText !== undefined && onViewFull ? viewFullLabel(wrapWidth) : "";
 
   return (
     <box
@@ -85,6 +92,16 @@ export function NoticeRow(props: {
             wrapMode="none"
           />
         ))}
+        {viewFull ? (
+          <text
+            id={`${item.id}-view-full`}
+            selectable={false}
+            content={viewFull}
+            onMouseDown={click.onMouseDown}
+            onMouseUp={click.onMouseUp}
+            style={{ height: 1, width: viewFull.length, flexShrink: 0, fg: theme.accent }}
+          />
+        ) : null}
       </box>
     </box>
   );

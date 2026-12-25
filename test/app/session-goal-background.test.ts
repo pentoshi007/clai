@@ -19,8 +19,10 @@ const completed: TurnResult = {
   finalAnswer: "ok",
 };
 
-function harness() {
+function harness(options: { conditionInContext?: boolean } = {}) {
   let now = 0;
+  let tokens = 0;
+  let busy = false;
   let background: GoalBackgroundWork = { running: [], pendingDeliveries: 0 };
   const timers: { at: number; callback: () => void }[] = [];
   const prompts: string[] = [];
@@ -40,11 +42,12 @@ function harness() {
   const goal: SessionGoal = new SessionGoal({
     now: () => now,
     mintId: () => "id",
-    isBusy: () => false,
+    isBusy: () => busy,
     hasQueuedWork: () => false,
     mode: () => "agent",
     background: () => background,
-    tokens: () => 0,
+    tokens: () => tokens,
+    conditionInContext: () => options.conditionInContext ?? false,
     evaluate: async () => {
       evaluations += 1;
       return verdicts.shift();
@@ -76,6 +79,8 @@ function harness() {
     flush,
     evaluations: () => evaluations,
     setBackground: (value: GoalBackgroundWork) => { background = value; },
+    setBusy: (value: boolean) => { busy = value; },
+    spend: (value: number) => { tokens += value; },
     advance: async (ms: number) => {
       now += ms;
       for (const entry of timers.filter((timer) => timer.at <= now)) {
@@ -144,5 +149,53 @@ describe("goal background deferral", () => {
     expect(h.prompts).toHaveLength(1 + GOAL_MAX_IDLE_CHECK_INS);
     expect(h.timers).toHaveLength(0);
     expect(h.evaluations()).toBe(0);
+  });
+});
+
+describe("goal accounting and queued starts", () => {
+  it("excludes paused time and tokens from the goal", async () => {
+    const h = harness();
+    h.setBackground({ running: ["job"], pendingDeliveries: 0 });
+    h.goal.set("tests pass");
+    await h.flush();
+    h.spend(100);
+    await h.advance(10_000);
+    h.goal.pause();
+    h.spend(900);
+    await h.advance(60_000);
+    expect(h.goal.report()).toMatchObject({ status: "paused", durationMs: 10_000, tokens: 100 });
+    h.goal.resume();
+    h.spend(50);
+    await h.advance(5_000);
+    expect(h.goal.report()).toMatchObject({ status: "active", durationMs: 15_000, tokens: 150 });
+  });
+
+  it.each(["blocked", "partial"] as const)("starts a queued goal after unrelated work ends %s", async (status) => {
+    const h = harness();
+    h.setBusy(true);
+    h.goal.noteUserPrompt();
+    expect(h.goal.set("tests pass")).toMatchObject({ ok: true, deferred: true });
+    await h.flush();
+    h.goal.noteUserPrompt();
+    h.goal.handleTurnEnd({ ...completed, outcome: { ...completed.outcome, status } });
+    expect(h.goal.view()).toMatchObject({ status: "active" });
+    expect(h.prompts).toHaveLength(0);
+    h.setBusy(false);
+    h.verdicts.push({ kind: "met", reason: "green" });
+    h.goal.scheduleWake();
+    await h.flush();
+    expect(h.prompts).toHaveLength(1);
+    expect(h.updates.map((update) => update.kind)).toEqual(["achieved"]);
+  });
+
+  it.each([true, false])("repeats a long condition only when the conversation lost it (in context: %s)", async (conditionInContext) => {
+    const h = harness({ conditionInContext });
+    const objective = `start ${"detail ".repeat(1_000)}LAST_WORD`;
+    h.verdicts.push({ kind: "not_met", reason: "missing" }, { kind: "met", reason: "green" });
+    h.goal.set(objective);
+    await h.flush();
+    expect(h.prompts).toHaveLength(2);
+    expect(h.prompts[0]).toContain("LAST_WORD");
+    expect(h.prompts[1]!.includes("LAST_WORD")).toBe(!conditionInContext);
   });
 });

@@ -60,6 +60,7 @@ export interface NoticeItem extends ItemBase {
   readonly kind: "notice";
   readonly level: NoticeLevel;
   readonly text: string;
+  readonly fullText?: string | undefined;
   readonly tone?: "goal" | undefined;
 }
 

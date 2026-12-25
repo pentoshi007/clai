@@ -27,22 +27,22 @@ When an approval prompt appears, `Ctrl+O` opens the complete pending operation, 
 - **Impossible**: the goal is cleared and the transcript records it as failed, with the reason.
 - **Blocked**: the goal pauses when progress needs something only you can provide, such as a decision or credentials.
 
-The evaluator does not run tools. Write the condition as something the conversation can show, with one measurable end state and how to check it, for example `/goal all tests in test/auth pass and npm run lint exits 0`. Conditions can be up to 4,000 characters. A goal does not change the mode or the permission policy; use agent mode with suitable permissions for unattended work.
+The evaluator does not run tools. Write the condition as something the conversation can show, with one measurable end state and how to check it, for example `/goal all tests in test/auth pass and npm run lint exits 0`. Conditions can be up to 32,000 characters. The full text is sent once and stays in the conversation; follow-up turns repeat conditions of up to 4,000 characters and refer back to longer ones, resending the full text if compaction removed it. A goal does not change the mode or the permission policy; use agent mode with suitable permissions for unattended work.
 
 | Command | Effect |
 | --- | --- |
 | `/goal <condition>` | Set the goal, replacing any current one. If a turn is running, the goal starts after it. |
-| `/goal` | Show the condition, running time, evaluated turns, tokens spent and the last evaluator reason. After a goal is achieved, shows that goal's result. |
+| `/goal` | Show the condition, active time, evaluated turns, tokens spent and the last evaluator reason. After a goal is achieved, shows that goal's result. |
 | `/goal pause`, `/goal resume` | Stop or restart automatic turns without clearing the goal. |
 | `/goal clear` | Remove the goal. `stop`, `off`, `reset`, `none` and `cancel` are aliases. `/clear` also removes it, and `/new` starts a session without it. |
 
-A strip above the composer shows `◎ goal active` with the elapsed time and evaluated turns, or `goal paused` with how to continue. Click it in OpenTUI to open the status view.
+A strip above the composer shows `◎ goal active` with the elapsed time and evaluated turns, or `goal paused` with how to continue. Click it in either UI to open the status view. Time and tokens spent while the goal is paused are not counted.
 
 The goal pauses and your next message resumes it when you interrupt a goal turn with `Esc`, when three turns in a row make no tool calls, after 50 automatic turns, or after a rate or usage limit. Network and server errors retry after 15 s, 30 s and 60 s, then pause. Authentication failures, exhausted credits, an unavailable model, and context overflow clear the goal; fix the cause and run `/goal` again. `/goal pause` waits for `/goal resume`.
 
 While a subagent or background job runs, evaluation waits and resumes after the result is delivered. After 30 minutes of waiting, clai starts a check-in turn that reviews the running work, then waits twice as long before each later check-in, up to two hours and at most three times until you send a message. Plan mode also defers evaluation until you switch modes.
 
-Resuming a session restores a goal that was still active or paused, with its timer, turn count and token baseline reset. It does not start a turn until you send a message or run `/goal resume`. Achieved and cleared goals are not restored. Private mode and `--no-history` keep the goal in memory only.
+Resuming a session restores a goal that was still active or paused, along with its active time, evaluated turns and token count. It does not start a turn, or count time, until you send a message or run `/goal resume`. Achieved and cleared goals are not restored. Private mode and `--no-history` keep the goal in memory only.
 
 Evaluation reuses the conversation's prompt cache. The evaluator request repeats the last model request unchanged, with the same tools and reasoning settings, and adds the evaluation question at the end. The question is never written to history, and continuation prompts are appended as hidden messages, so the cached prefix stays the same for the next turn. When no reusable request exists, for example right after compaction or a model switch, clai evaluates a bounded transcript excerpt as a separate background request that uses its own cache key.
 
