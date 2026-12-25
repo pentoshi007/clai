@@ -18,7 +18,22 @@ $pending = $null
 $backup = $null
 $verified = $false
 function Save-Status($state, $message) {
-  @{ state=$state; version=$task.version; message=$message; time=[DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress | Set-Content -LiteralPath $status -Encoding UTF8
+  $json = @{ state=$state; version=$task.version; message=$message; time=[DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress
+  $next = "$status.$([Guid]::NewGuid().ToString('N')).tmp"
+  for ($attempt = 1; ; $attempt++) {
+    try {
+      [IO.File]::WriteAllText($next, $json, [Text.Encoding]::UTF8)
+      if ([IO.File]::Exists($status)) { [IO.File]::Replace($next, $status, [NullString]::Value) }
+      else { [IO.File]::Move($next, $status) }
+      return
+    } catch {
+      $code = $_.Exception.GetBaseException().HResult -band 65535
+      if ($attempt -ge 20 -or $code -notin @(32, 33)) { throw }
+      Start-Sleep -Milliseconds 50
+    } finally {
+      Remove-Item -LiteralPath $next -Force -ErrorAction SilentlyContinue
+    }
+  }
 }
 function Quote-Argument($value) {
   if ($value -notmatch '[\s"]' -and $value.Length -gt 0) { return $value }

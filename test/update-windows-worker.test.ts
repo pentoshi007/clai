@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { runUpdateCommand } from "../src/commands/update/process.js";
+import { psQuote, runUpdateCommand } from "../src/commands/update/process.js";
 import { windowsUpdateScript, windowsWorkerLaunch, type WindowsUpdateTask } from "../src/commands/update/windows-stage.js";
 
 const powershell = process.platform === "win32" ? "powershell.exe" : process.env.CLAI_TEST_POWERSHELL;
@@ -20,12 +20,15 @@ function fixture() {
   const task: WindowsUpdateTask = { kind: "binary", source, destination, digest: digest(readFileSync(source)), previousDigest: digest(readFileSync(destination)), version };
   return { root, stage, status, task };
 }
-async function apply(value: ReturnType<typeof fixture>, task: WindowsUpdateTask = value.task, pid = 2147483647, lockFile?: string, lockToken?: string) {
+async function runWorker(value: ReturnType<typeof fixture>, source: string) {
   const script = join(value.stage, "apply.ps1");
-  const encoded = Buffer.from(JSON.stringify({ task, stage: value.stage, status: value.status, pid, lockFile, lockToken })).toString("base64");
-  writeFileSync(script, windowsUpdateScript(encoded));
+  writeFileSync(script, source);
   await runUpdateCommand({ file: powershell!, args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script] }, { timeoutMs: 30_000 });
   return receiptAt(value.status);
+}
+async function apply(value: ReturnType<typeof fixture>, task: WindowsUpdateTask = value.task, pid = 2147483647, lockFile?: string, lockToken?: string) {
+  const encoded = Buffer.from(JSON.stringify({ task, stage: value.stage, status: value.status, pid, lockFile, lockToken })).toString("base64");
+  return runWorker(value, windowsUpdateScript(encoded));
 }
 function receiptAt(status: string): { state: string; message: string } {
   const data: unknown = JSON.parse(readFileSync(status, "utf8").replace(/^\uFEFF/, ""));
@@ -121,6 +124,21 @@ describe.skipIf(!powershell)("actual PowerShell worker execution on the host", (
 const hasBun = process.platform === "win32" && spawnSync("bun", ["--version"], { windowsHide: true }).status === 0;
 
 describe.skipIf(process.platform !== "win32")("native Windows staging handshake and owner exit", () => {
+  it("publishes a receipt while the previous receipt is open for reading", async () => {
+    const value = fixture();
+    writeFileSync(value.status, "previous receipt");
+    const encoded = Buffer.from(JSON.stringify({ task: value.task, stage: value.stage, status: value.status, pid: 2147483647 })).toString("base64");
+    const receipt = await runWorker(value, `$ErrorActionPreference = 'Stop'
+$reader = [IO.File]::Open(${psQuote(value.status)}, 'Open', 'Read', 'Read, Delete')
+try {
+${windowsUpdateScript(encoded)}
+} finally {
+  $reader.Dispose()
+}`);
+    expect(receipt.state, receipt.message).toBe("applied");
+    expect(readdirSync(value.root).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  }, 30_000);
+
   it("captures pre-acknowledgement failures inside the worker without keeping launcher pipes open", async () => {
     const root = mkdtempSync(join(tmpdir(), "clai-bootstrap's & %fixture%-")); roots.push(root);
     const script = join(root, "invalid.ps1");
@@ -150,7 +168,9 @@ describe.skipIf(process.platform !== "win32")("native Windows staging handshake 
       const receipt: unknown = JSON.parse(output);
       if (!receipt || typeof receipt !== "object" || !("status" in receipt) || typeof receipt.status !== "string") throw new Error("missing stage receipt");
       const status = receipt.status;
-      await expect.poll(() => receiptAt(status), { timeout: 20_000 }).toMatchObject({ state: "applied" });
+      await expect.poll(() => receiptAt(status).state, { timeout: 20_000 }).toMatch(/^(applied|failed)$/);
+      const result = receiptAt(status);
+      expect(result.state, result.message).toBe("applied");
       expect(readFileSync(join(root, "applied.txt"), "utf8")).toBe("applied after owner exit");
       await expect.poll(() => readdirSync(root).filter((name) => name.startsWith("clai-update-stage-")), { timeout: 10_000 }).toEqual([]);
       expect(existsSync(`${status}.startup-error.log`)).toBe(false);
