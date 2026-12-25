@@ -12,7 +12,7 @@ import { currentSessionAffinity } from "../../src/llm/session-affinity.js";
 import { successfulRequestSnapshot } from "../../src/llm/routing/attempt-request.js";
 import type { StreamWithProviderOptions } from "../../src/llm/router.js";
 import { getConfig, updateConfig } from "../../src/store/config.js";
-import { GOAL_EVALUATION_MARKER, GOAL_PROMPT_MARKER } from "../../src/agent/goal/goal-prompts.js";
+import { GOAL_EVALUATION_MARKER, GOAL_PROMPT_MARKER, GOAL_REPEATED_CONDITION_CHARS } from "../../src/agent/goal/goal-prompts.js";
 import type { CompletionRequest, ProviderId } from "../../src/types.js";
 import { declaredAnswer } from "../helpers/declared-answer.js";
 
@@ -106,12 +106,14 @@ function expectExtends(previous: CompletionRequest, next: CompletionRequest, dia
 }
 
 describe("/goal cache continuity", () => {
-  it.each<[ProviderId, string, WireDialect]>([
-    ["explabs", "gpt-5.6-luna", "chat"],
-    ["explabs", "gpt-5.6-luna", "responses"],
-    ["openai", "gpt-5", "responses"],
-    ["kiro", "claude-opus-5.5-thinking", "kiro"],
-  ])("keeps %s %s %s prefixes, settings and affinity across kickoff, evaluation and continuation", async (provider, model, dialect) => {
+  it.each<[ProviderId, string, WireDialect, number]>([
+    ["explabs", "gpt-5.6-luna", "chat", 150],
+    ["explabs", "gpt-5.6-luna", "responses", 150],
+    ["openai", "gpt-5", "responses", 150],
+    ["kiro", "claude-opus-5.5-thinking", "kiro", 150],
+    ["explabs", "gpt-5.6-luna", "chat", 1_400],
+    ["openai", "gpt-5", "responses", 1_400],
+  ])("keeps %s %s %s prefixes, settings and affinity across kickoff, evaluation and continuation (%i sentences)", async (provider, model, dialect, sentences) => {
     const path = join(directory, "one.ts");
     await writeFile(path, "export const value = 1;\n");
     const requests: (CompletionRequest & { readonly purpose?: CompletionRequest["purpose"] })[] = [];
@@ -144,7 +146,8 @@ describe("/goal cache continuity", () => {
       persistence: { async saveSession() {}, async loadPlan() { return undefined; }, async savePlan() {}, async deletePlan() {} },
     });
     session.setContextLimitTokens(1_000_000);
-    expect(session.setGoal(`one.ts is read and its value explained\n${"Relevant evidence. ".repeat(150)}`)).toMatchObject({ ok: true });
+    const condition = `one.ts is read and its value explained\n${"Relevant evidence. ".repeat(sentences)}`.trim();
+    expect(session.setGoal(condition)).toMatchObject({ ok: true });
     await vi.waitFor(() => {
       expect(requests).toHaveLength(5);
       expect(session!.getState().goal).toBeUndefined();
@@ -168,5 +171,8 @@ describe("/goal cache continuity", () => {
     const goalPrompts = history.filter((message) => message.role === "user" && message.content.startsWith(GOAL_PROMPT_MARKER));
     expect(goalPrompts.map((message) => message.internal === true)).toEqual([false, true]);
     expect(goalPrompts[1]!.content).toContain("Evaluator reason: the value was not explained");
+    expect(goalPrompts[0]!.content).toContain(condition);
+    expect(goalPrompts[1]!.content.includes(condition)).toBe(condition.length <= GOAL_REPEATED_CONDITION_CHARS);
+    for (const evaluation of [firstEvaluation, secondEvaluation]) expect(evaluation.messages.at(-1)!.content).toContain(condition);
   }, 60_000);
 });

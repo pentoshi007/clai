@@ -3,15 +3,17 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { TextAttributes, type MouseEvent } from "@opentui/core";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
+import { showGoalStatus } from "../../../ui-core/commands/goal-commands.js";
 import { useSessionState } from "../../../ui-core/react/use-session-state.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import {
   GOAL_GLYPH,
-  formatGoalStatus,
   goalStripModel,
   type GoalStripTone,
 } from "../../../ui-core/rendering/goal-format.js";
-import { clipSegment } from "../../../ui-core/rendering/status-segments.js";
+import { fitOneLine } from "../../../ui-core/rendering/pager-chrome.js";
+import { sanitizeDisplayText } from "../../../ui-core/rendering/sanitize-display.js";
+import { renderColumns } from "../../../ui-core/rendering/text-width.js";
 
 export interface GoalPanelProps {
   readonly services: AppServices;
@@ -45,15 +47,16 @@ export const GoalPanel = memo(function GoalPanel(props: GoalPanelProps): ReactNo
   const model = goalStripModel(goal, Math.max(now, goal.startedAt), session.running);
   const color = toneColor(model.tone, theme);
   const head = `${GOAL_GLYPH} ${model.label}`;
-  const details = model.details.length > 0 ? ` · ${model.details.join(" · ")}` : "";
-  const room = Math.max(0, width - 2 - head.length - details.length - 3);
-  const objective = room > 1 ? ` · ${clipSegment(model.objective.replace(/\s+/g, " "), room)}` : "";
+  const detailRoom = Math.max(0, width - 2 - renderColumns(head));
+  const fullDetails = model.details.length > 0 ? ` · ${model.details.join(" · ")}` : "";
+  const details = fullDetails && detailRoom > 0 ? fitOneLine([fullDetails], detailRoom) : "";
+  const room = detailRoom - renderColumns(details) - 3;
+  const objective = room > 1 ? ` · ${fitOneLine([sanitizeDisplayText(model.objective).replace(/\s+/g, " ")], room)}` : "";
 
   function openStatus(event: MouseEvent): void {
     event.preventDefault();
     event.stopPropagation();
-    const report = services.session.goalReport();
-    if (report) services.overlay.openPager("Goal", formatGoalStatus(report), undefined, undefined, "force");
+    showGoalStatus(services);
   }
 
   return (

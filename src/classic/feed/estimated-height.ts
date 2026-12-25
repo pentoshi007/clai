@@ -20,6 +20,6 @@ export function estimatedBlockRows(item: TranscriptItem, width: number): number 
     case "tool": return 6;
     case "compacted": return 3;
     case "turn-summary": return 2;
-    case "notice": return textRows(item.text, width);
+    case "notice": return textRows(item.text, width) + (item.fullText === undefined ? 0 : 1);
   }
 }

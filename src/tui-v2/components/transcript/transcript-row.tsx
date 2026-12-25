@@ -118,7 +118,16 @@ export function TranscriptRowImpl(props: {
       break;
     }
     case "notice":
-      body = <NoticeRow item={item} theme={theme} contentWidth={contentWidth} />;
+      body = (
+        <NoticeRow
+          item={item}
+          theme={theme}
+          contentWidth={contentWidth}
+          onViewFull={(text) => {
+            services.overlay.openPager(item.tone === "goal" ? "Goal" : "Notice", text, undefined, undefined, "plain");
+          }}
+        />
+      );
       break;
     case "turn-summary":
       body = <TurnSummaryRow item={item} theme={theme} contentWidth={contentWidth} />;

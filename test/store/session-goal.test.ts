@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { MAX_GOAL_OBJECTIVE_CHARS } from "../../src/agent/goal/goal-prompts.js";
 import { loadSessionGoal, saveSessionGoal, sessionGoalPath } from "../../src/store/session-goal.js";
 import { registerKnownSecret, resetKnownSecrets } from "../../src/security/known-secrets.js";
 
@@ -34,7 +35,7 @@ describe("session goal storage", () => {
     { version: 2, sessionId: "goal-invalid", goal: { id: "g", objective: "x", status: "active", createdAt: 1 } },
     { version: 1, sessionId: "goal-invalid", goal: { id: "g", objective: " ", status: "active", createdAt: 1 } },
     { version: 1, sessionId: "goal-invalid", goal: { id: "g", objective: "x", status: "achieved", createdAt: 1 } },
-    { version: 1, sessionId: "goal-invalid", goal: { id: "g", objective: "x".repeat(4001), status: "active", createdAt: 1 } },
+    { version: 1, sessionId: "goal-invalid", goal: { id: "g", objective: "x".repeat(MAX_GOAL_OBJECTIVE_CHARS + 1), status: "active", createdAt: 1 } },
   ])("rejects malformed or wrongly owned goals", (body) => {
     const path = sessionGoalPath("goal-invalid");
     mkdirSync(dirname(path), { recursive: true });

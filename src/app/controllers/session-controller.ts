@@ -122,6 +122,7 @@ import { isInternalChatMessage } from "../../types.js";
 import { generationTokensPerSecond, type GenerationProgress } from "../../llm/generation-metrics.js";
 import { randomUUID } from "node:crypto";
 import { evaluateGoal } from "../../agent/goal/goal-evaluator.js";
+import { goalConditionInContext } from "../../agent/goal/goal-prompts.js";
 import type { GoalVerdict } from "../../agent/goal/goal-verdict.js";
 import { effectiveContextWindowTokens } from "../../llm/context-windows.js";
 import { SessionGoal, type GoalBackgroundWork, type GoalTimers } from "./session-goal.js";
@@ -368,6 +369,7 @@ export class SessionController implements Disposable {
       background: () => this.goalBackgroundWork(),
       tokens: () => this.usageLedger.report().totals.totalTokens,
       evaluate: (objective, signal) => this.evaluateGoal(objective, signal),
+      conditionInContext: (objective) => goalConditionInContext(objective, this.history),
       runTurn: (prompt, options) => {
         if (options.kickoff) this.activateUserWork();
         return this.runTurn(prompt, { displayPrompt: options.displayPrompt });

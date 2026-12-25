@@ -1,6 +1,7 @@
 import { classifyGoalFailure, type GoalFailure } from "../../agent/goal/goal-failure.js";
 import {
   goalCheckInPrompt,
+  goalCommandText,
   goalContinuationPrompt,
   goalKickoffPrompt,
   goalRetryPrompt,
@@ -51,6 +52,7 @@ export interface SessionGoalDeps {
   readonly background: () => GoalBackgroundWork;
   readonly tokens: () => number;
   readonly evaluate: (objective: string, signal: AbortSignal) => Promise<GoalVerdict | undefined>;
+  readonly conditionInContext?: ((objective: string) => boolean) | undefined;
   readonly runTurn: (prompt: string, options: GoalTurnOptions) => Promise<TurnResult>;
   readonly load: () => PersistedGoal | undefined;
   readonly save: (goal: PersistedGoal | undefined) => void;
@@ -68,12 +70,18 @@ interface GoalRetry {
   readonly cause: string;
 }
 
+interface GoalSpend {
+  readonly elapsedMs: number;
+  readonly tokens: number;
+}
+
 interface GoalRecord {
   readonly id: string;
   readonly objective: string;
   readonly createdAt: number;
-  readonly startedAt: number;
-  readonly tokenBaseline: number;
+  startedAt: number;
+  tokenBaseline: number;
+  frozen: GoalSpend | undefined;
   status: GoalStatus;
   pause: PersistedGoalPause | undefined;
   turns: number;
@@ -135,6 +143,7 @@ export class SessionGoal {
       objective: goal.objective,
       status: goal.status,
       startedAt: goal.startedAt,
+      ...(goal.frozen ? { elapsedMs: goal.frozen.elapsedMs } : {}),
       turns: goal.turns,
       ...(phase ? { phase } : {}),
       ...(goal.lastReason ? { lastReason: goal.lastReason } : {}),
@@ -148,12 +157,13 @@ export class SessionGoal {
     const goal = this.goal;
     if (!goal) return this.achieved;
     const phase = this.phaseOf(goal);
+    const { elapsedMs, tokens } = this.spend(goal);
     return {
       objective: goal.objective,
       status: goal.status,
-      durationMs: Math.max(0, this.deps.now() - goal.startedAt),
+      durationMs: elapsedMs,
       turns: goal.turns,
-      tokens: this.spent(goal),
+      tokens,
       ...(phase ? { phase } : {}),
       ...(goal.lastReason ? { lastReason: goal.lastReason } : {}),
       ...(goal.pause ? { pauseReason: goal.pause.reason, resumeOnPrompt: goal.pause.resumeOnPrompt } : {}),
@@ -200,6 +210,7 @@ export class SessionGoal {
       this.deps.emit({ kind: "resumed", objective: goal.objective });
       this.changed();
     } else if (!goal.kickoffPending && !goal.retry && !this.evaluation) {
+      this.thaw(goal);
       goal.evaluationDue = true;
     }
     this.scheduleWake();
@@ -233,11 +244,13 @@ export class SessionGoal {
       this.persist();
       this.deps.emit({ kind: "resumed", objective: goal.objective });
     }
+    if (goal.status === "active") this.thaw(goal);
     this.changed();
   }
 
   noteTurnStarted(): void {
     this.toolCalls = 0;
+    if (this.goal?.status === "active") this.thaw(this.goal);
   }
 
   noteToolCall(): void {
@@ -271,6 +284,7 @@ export class SessionGoal {
   }
 
   private afterGoalReply(goal: GoalRecord, outcome: TurnOutcome, userPrompt: boolean): void {
+    if (goal.kickoffPending) return;
     if (outcome.status === "blocked") {
       this.hold(goal, outcome.reason ?? "Waiting for the user.", true);
       return;
@@ -279,7 +293,6 @@ export class SessionGoal {
       this.hold(goal, outcome.reason ?? "Waiting for the next instruction.", true);
       return;
     }
-    if (goal.kickoffPending) return;
     goal.retries = 0;
     goal.evaluationDue = true;
   }
@@ -319,6 +332,7 @@ export class SessionGoal {
     const persisted = this.deps.load();
     if (!persisted) return;
     this.goal = this.record(persisted, false);
+    this.freeze(this.goal);
     this.changed();
   }
 
@@ -362,14 +376,14 @@ export class SessionGoal {
       const retry = goal.retry;
       goal.retry = undefined;
       if (retry.source === "turn") {
-        await this.runGoalTurn(goal, goalRetryPrompt(goal.objective, retry.cause));
+        await this.runGoalTurn(goal, goalRetryPrompt(goal.objective, retry.cause, this.inContext(goal)));
         return;
       }
       goal.evaluationDue = true;
     }
     if (goal.kickoffPending) {
       goal.kickoffPending = false;
-      await this.runGoalTurn(goal, goalKickoffPrompt(goal.objective), `/goal ${goal.objective}`, true);
+      await this.runGoalTurn(goal, goalKickoffPrompt(goal.objective), goalCommandText(goal.objective), true);
       return;
     }
     if (!goal.evaluationDue) return;
@@ -467,7 +481,7 @@ export class SessionGoal {
     this.deps.emit({ kind: "continuing", objective: goal.objective, reason: verdict.reason, turns: goal.turns });
     await this.runGoalTurn(
       goal,
-      goalContinuationPrompt(goal.objective, { reason: verdict.reason, nextStep: verdict.nextStep }),
+      goalContinuationPrompt(goal.objective, { reason: verdict.reason, nextStep: verdict.nextStep }, this.inContext(goal)),
     );
   }
 
@@ -484,7 +498,8 @@ export class SessionGoal {
     goal.idleCheckIns += 1;
     goal.checkInIntervalMs = Math.min(goal.checkInIntervalMs * 2, GOAL_MAX_CHECK_IN_MS);
     goal.checkInAt = now + goal.checkInIntervalMs;
-    await this.runGoalTurn(goal, goalCheckInPrompt(goal.objective, running, goal.idleCheckIns === GOAL_MAX_IDLE_CHECK_INS));
+    const lastCheckIn = goal.idleCheckIns === GOAL_MAX_IDLE_CHECK_INS;
+    await this.runGoalTurn(goal, goalCheckInPrompt(goal.objective, running, lastCheckIn, this.inContext(goal)));
   }
 
   private markWaiting(goal: GoalRecord, waitingFor: readonly string[]): void {
@@ -548,6 +563,7 @@ export class SessionGoal {
     goal.retry = undefined;
     goal.waitingFor = undefined;
     goal.checkInAt = undefined;
+    this.freeze(goal);
     this.persist();
     this.deps.emit({ kind: "paused", objective: goal.objective, reason, resumeOnPrompt });
     this.changed();
@@ -562,8 +578,7 @@ export class SessionGoal {
   }
 
   private finish(goal: GoalRecord, outcome: "achieved" | "failed", reason: string): void {
-    const durationMs = Math.max(0, this.deps.now() - goal.startedAt);
-    const tokens = this.spent(goal);
+    const { elapsedMs: durationMs, tokens } = this.spend(goal);
     this.cancelTimer?.();
     this.cancelTimer = undefined;
     this.goal = undefined;
@@ -576,6 +591,7 @@ export class SessionGoal {
   }
 
   private activate(goal: GoalRecord): void {
+    this.thaw(goal);
     goal.status = "active";
     goal.pause = undefined;
     goal.stalls = 0;
@@ -617,11 +633,29 @@ export class SessionGoal {
     if (this.evaluation?.goal === goal) return "evaluating";
     if (goal.retry) return "retrying";
     if (goal.waitingFor) return "waiting";
-    return undefined;
+    return goal.frozen ? "idle" : undefined;
   }
 
-  private spent(goal: GoalRecord): number {
-    return Math.max(0, this.deps.tokens() - goal.tokenBaseline);
+  private inContext(goal: GoalRecord): boolean {
+    return this.deps.conditionInContext?.(goal.objective) ?? false;
+  }
+
+  private spend(goal: GoalRecord): GoalSpend {
+    return goal.frozen ?? {
+      elapsedMs: Math.max(0, this.deps.now() - goal.startedAt),
+      tokens: Math.max(0, this.deps.tokens() - goal.tokenBaseline),
+    };
+  }
+
+  private freeze(goal: GoalRecord): void {
+    goal.frozen = this.spend(goal);
+  }
+
+  private thaw(goal: GoalRecord): void {
+    if (!goal.frozen) return;
+    goal.startedAt = this.deps.now() - goal.frozen.elapsedMs;
+    goal.tokenBaseline = this.deps.tokens() - goal.frozen.tokens;
+    goal.frozen = undefined;
   }
 
   private record(source: PersistedGoal, kickoff: boolean): GoalRecord {
@@ -631,6 +665,7 @@ export class SessionGoal {
       createdAt: source.createdAt,
       startedAt: this.deps.now() - (source.elapsedMs ?? 0),
       tokenBaseline: this.deps.tokens() - (source.tokens ?? 0),
+      frozen: undefined,
       status: source.status,
       pause: source.status === "paused" ? source.pause ?? { reason: "paused", resumeOnPrompt: true } : undefined,
       turns: source.turns ?? 0,
@@ -659,8 +694,7 @@ export class SessionGoal {
           createdAt: goal.createdAt,
           ...(goal.status === "paused" && goal.pause ? { pause: goal.pause } : {}),
           turns: goal.turns,
-          tokens: this.spent(goal),
-          elapsedMs: Math.max(0, this.deps.now() - goal.startedAt),
+          ...this.spend(goal),
           ...(goal.lastReason ? { lastReason: goal.lastReason } : {}),
         }
       : undefined);

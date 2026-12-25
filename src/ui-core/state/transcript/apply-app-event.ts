@@ -13,16 +13,22 @@ import { settlePendingTools, toolEventHandlers } from "./tool-lifecycle.js";
 
 type EventFor<K extends AppEventType> = Extract<AnyAppEvent, { type: K }>;
 
-function pushNotice(state: TranscriptState, event: AnyAppEvent, level: NoticeLevel, text: string, tone?: NoticeItem["tone"]): TranscriptState {
+function pushNotice(
+  state: TranscriptState,
+  event: AnyAppEvent,
+  level: NoticeLevel,
+  text: string,
+  options: Pick<NoticeItem, "tone" | "fullText"> = {},
+): TranscriptState {
   return appendItem(state, {
     id: `notice-${event.id}`, sequence: event.sequence, turnId: event.turnId,
-    timestamp: event.timestamp, kind: "notice", level, text, ...(tone ? { tone } : {}),
+    timestamp: event.timestamp, kind: "notice", level, text, ...options,
   });
 }
 
 function applyGoalUpdated(state: TranscriptState, event: EventFor<"goal-updated">): TranscriptState {
-  const notice = formatGoalUpdate(event.payload);
-  return pushNotice(state, event, notice.level, notice.text, "goal");
+  const { level, text, fullText } = formatGoalUpdate(event.payload);
+  return pushNotice(state, event, level, text, { tone: "goal", ...(fullText ? { fullText } : {}) });
 }
 
 function appendTurnSummary(

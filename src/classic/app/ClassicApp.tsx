@@ -256,6 +256,7 @@ export function ClassicApp(
     wiring.viewFullHitRegions = viewFullHitRegions({
       services, panels: wiring.panels, ink: feed.ink, panel, size: expandedSize,
       toasts: { buttons: toasts.buttons, left: shellPadding, top: standaloneLabel === undefined ? 0 : 1 },
+      goalStrip: !expanded && layout.goal > 0 ? { left: shellPadding, top: composerTop - 1 - layout.goal, width: shellWidth } : undefined,
     });
     return () => { wiring.viewFullHitRegions = []; };
   });

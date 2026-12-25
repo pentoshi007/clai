@@ -9,6 +9,7 @@ import { loadImagePaths } from "../ui/mentions.js";
 import type { TranscriptItem } from "../app/ports/transcript-item.js";
 import { flattenTranscriptHistory } from "../ui-core/state/transcript-history.js";
 import type { PreviousTurnSignal } from "../agent/continue-orient.js";
+import { goalUserText } from "../agent/goal/goal-prompts.js";
 import { redactSecrets } from "../llm/provider.js";
 import { canonicalizeChatMessageReasoningArtifacts } from "../llm/reasoning-artifacts.js";
 import { redactResponsesReplay, restoreResponsesReplay } from "../llm/responses-replay.js";
@@ -47,11 +48,12 @@ function fallbackSessionName(messages: ChatMessage[]): string | undefined {
     (message) => message.role === "user" && !isInternalChatMessage(message),
   );
   if (!firstUser) return undefined;
-  const preview = firstUser.content
+  const content = goalUserText(firstUser.content);
+  const preview = content
     .slice(0, FALLBACK_SESSION_NAME_LIMIT)
     .replace(/\n/g, " ")
     .trim();
-  return preview + (firstUser.content.length > FALLBACK_SESSION_NAME_LIMIT ? "…" : "");
+  return preview + (content.length > FALLBACK_SESSION_NAME_LIMIT ? "…" : "");
 }
 
 function workspaceFieldsFromActive(existing?: HistoryRecord, location?: HistorySessionLocation): {

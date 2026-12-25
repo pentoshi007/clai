@@ -1,4 +1,5 @@
 import { isInternalChatMessage, type ChatMessage } from "../../types.js";
+import { goalUserText } from "../../agent/goal/goal-prompts.js";
 import type { TranscriptItem } from "../ports/transcript-item.js";
 import type { SessionPromptInput } from "../../store/session-prompts.js";
 
@@ -21,7 +22,7 @@ export function* legacySessionPrompts(
   if (found) return;
   for (const message of messages) {
     if (message.role === "user" && !isInternalChatMessage(message) && message.content.trim()) {
-      yield { content: message.content, imported: true };
+      yield { content: goalUserText(message.content), imported: true };
     } else if (message.role === "system" && message.compaction) {
       for (const prompt of message.compaction.recentUserPrompts) {
         yield { content: prompt.content, imported: true };
