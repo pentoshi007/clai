@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { nativePackages, parseReleaseTarget, releaseTargets, targetBuildArguments, targetNativePackages } from "../scripts/release-targets.js";
+import { nativePackages, parseReleaseTarget, releaseTargets, targetBuildArguments, targetNativePackages, verifyWindowsBundle } from "../scripts/release-targets.js";
 
 describe("target-specific release bundles", () => {
   it.each(releaseTargets)("keeps only the native library %s can load", (target) => {
@@ -11,6 +11,7 @@ describe("target-specific release bundles", () => {
     expect(args).toContain("--splitting");
     expect(args).toContain("react-devtools-core");
     expect(args).toContain(target);
+    expect(args[1]).toBe("./src/index.ts");
     if (target.includes("linux")) {
       expect(keep).toEqual([`@opentui/core-linux-${target.split("-")[2]}`]);
       expect(args).toContain(`@opentui/core-linux-${target.split("-")[2]}-musl`);
@@ -42,5 +43,36 @@ describe("target-specific release bundles", () => {
     expect(build).toContain("targetBuildArguments");
     expect(workflow).toContain("bun run scripts/build.ts --target ${{ matrix.target }}");
     expect(workflow).not.toContain("Install all @opentui/core");
+  });
+});
+
+describe("Windows bundle verification", () => {
+  const classic = {
+    "src/classic/bootstrap/start-classic.tsx": { imports: [] },
+    "src\\classic\\bootstrap\\runtime-view.tsx": { imports: [] },
+  };
+
+  it("requires both Classic launch paths", () => {
+    expect(() => verifyWindowsBundle(classic)).not.toThrow();
+    expect(() => verifyWindowsBundle({})).toThrow(/missing.*start-classic/);
+    expect(() => verifyWindowsBundle({ "src/classic/bootstrap/start-classic.tsx": { imports: [] } })).toThrow(/missing.*runtime-view/);
+  });
+
+  it.each([
+    "src/tui-v2/bootstrap/start-tui-v2.ts",
+    "src\\tui-v2\\bootstrap\\runtime-view.ts",
+    "node_modules/@opentui/core/index.js",
+    "node_modules\\@opentui\\core-win32-arm64\\libopentui.dll",
+    "vendor/opentui.dll",
+  ])("rejects bundled %s", (path) => {
+    expect(() => verifyWindowsBundle({ ...classic, [path]: { imports: [] } })).toThrow(/includes OpenTUI/);
+  });
+
+  it.each([
+    { path: "@opentui/react/jsx-runtime" },
+    { path: "@opentui/core" },
+    { original: "../tui-v2/bootstrap/runtime-view.js", path: "./runtime-view-hash.js" },
+  ])("rejects unresolved or split imports: %j", (item) => {
+    expect(() => verifyWindowsBundle({ ...classic, "src/index.ts": { imports: [item] } })).toThrow(/includes OpenTUI/);
   });
 });

@@ -173,4 +173,6 @@ jobs:
           target="bun-windows-$(node -p 'process.arch')"
           bun run scripts/build.ts --target "$target"
           "release/clai-$target.exe" --version
-          "release/clai-$target.exe" --help > /dev/null
+          node --import tsx scripts/windows-classic-smoke.ts "release/clai-$target.exe"
+          bun build scripts/session-stability-smoke.ts --compile --target="$target" --outfile="$RUNNER_TEMP/clai-stability.exe"
+          "$RUNNER_TEMP/clai-stability.exe"

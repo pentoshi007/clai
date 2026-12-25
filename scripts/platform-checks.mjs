@@ -28,6 +28,7 @@ const host = [
   "test/ui-core/capabilities.test.ts",
   "test/ui-core/minimise-command.test.ts",
   "test/os/windows-console.test.ts",
+  "test/os/windows-architecture.test.ts",
   "test/session-runtime/startup.test.ts",
   "test/session-runtime/startup-identity.test.ts",
   "test/session-runtime/startup.integration.test.ts",
@@ -48,11 +49,16 @@ const host = [
 ];
 
 const canonical = [
+  "test/store/audit-rotation.test.ts",
+  "test/store/session-stability.test.ts",
+  "test/llm/generation-tools.test.ts",
+  "test/llm/generation-phases.test.ts",
+  "test/app/session-generation.test.ts",
+  "test/app/live-generation.test.ts",
   "test/tool-output-saving.test.ts",
-  "test/tui-v2/settings.test.ts",
-  "test/tui-v2/context-limit-chip.test.ts",
+  "test/release-targets.test.ts",
+  "test/ui-core/ui-selection.test.ts",
   "test/ui-core/rendering/reasoning-markdown.test.ts",
-  "test/tui-v2/thinking-markdown.test.ts",
   "test/ui-core/effort-picker.test.ts",
   "test/store/history-session-thinking.test.ts",
   "test/ui-core/session-model-picker.test.ts",
@@ -63,15 +69,21 @@ const canonical = [
   "test/llm/zen-tools.test.ts",
   "test/llm/free-savant-responses.test.ts",
   "test/ui-core/question-flow.test.ts",
-  "test/tui-v2/question-modal.test.ts",
   "test/agent/user-ask.test.ts",
   "test/credentials.test.ts",
-  "test/tui-v2/follow-up-mode.test.ts",
   "test/conformance/composer-steering.test.ts",
   "test/agent/steer-request-boundary.test.ts",
-  "test/tui-v2/compacted-card-native.test.ts",
   "test/rea",
   "test/agent/stable-catalog-cache-continuity.test.ts",
+];
+
+const openTui = [
+  "test/tui-v2/settings.test.ts",
+  "test/tui-v2/context-limit-chip.test.ts",
+  "test/tui-v2/thinking-markdown.test.ts",
+  "test/tui-v2/question-modal.test.ts",
+  "test/tui-v2/follow-up-mode.test.ts",
+  "test/tui-v2/compacted-card-native.test.ts",
 ];
 
 const macHost = [
@@ -83,6 +95,9 @@ const macHost = [
 ];
 
 const windowsClassic = [
+  "test/classic/no-opentui.test.ts",
+  "test/classic/architecture.test.ts",
+  "test/classic/app/footer-layout.test.ts",
   "test/classic/app/settings.test.ts",
   "test/classic/composer/chip-colors.test.ts",
   "test/classic/panels/picker.test.ts",
@@ -104,11 +119,11 @@ const presentation = [
 
 export function platformSuites(platform) {
   if (platform === "darwin") {
-    return { host: [["--host", ...host, ...macHost]], canonical: [canonical, presentation] };
+    return { host: [["--host", ...host, ...macHost]], canonical: [[...canonical, ...openTui], presentation] };
   }
   return {
     host: [["--host", ...host, "test/classic/app/prompts.test.ts"]],
-    canonical: [[...canonical, ...windowsClassic], presentation],
+    canonical: [[...canonical, ...windowsClassic]],
   };
 }
 

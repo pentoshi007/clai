@@ -1,14 +1,15 @@
-import { mkdir, readdir, rename, stat, appendFile, readFile, writeFile, rm, chown } from 'node:fs/promises';
-import { fixOwner, handlePermissionError } from '../os/permissions.js';
-
+import { mkdir, readdir, rename, stat, appendFile, readFile, writeFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { fixOwner, handlePermissionError } from '../os/permissions.js';
 import { redactSecrets } from '../llm/provider.js';
+import { acquireStorageWriteLock } from './history/jsonl-lock.js';
 import { getGlobalArtifactDir, getLogsDirRoot } from './paths.js';
 import { getSessionWorkspaceParent } from './session-workspace.js';
 
 const logsDir = getLogsDirRoot();
 const maxLogBytes = 10 * 1024 * 1024;
+let pendingWrite = Promise.resolve();
 
 function today(): string {
   return new Date().toISOString().slice(0, 10).replaceAll('-', '');
@@ -18,33 +19,59 @@ export function getLogPath(): string {
   return join(logsDir, `clai-${today()}.log`);
 }
 
-async function rotateIfNeeded(path: string): Promise<void> {
-  if (!existsSync(path)) return;
-  const info = await stat(path);
-  if (info.size < maxLogBytes) return;
-  const siblings = await readdir(logsDir).catch(() => []);
-  const count = siblings.filter((name) => name.startsWith(`clai-${today()}.log.`)).length + 1;
-  const newPath = `${path}.${count}`;
-  await rename(path, newPath);
-  await fixOwner(newPath);
+async function nextArchivePath(path: string): Promise<string> {
+  const prefix = `${basename(path)}.`;
+  let highest = 0;
+  for (const name of await readdir(logsDir)) {
+    if (!name.toLowerCase().startsWith(prefix)) continue;
+    const suffix = Number(name.slice(prefix.length));
+    if (Number.isSafeInteger(suffix)) highest = Math.max(highest, suffix);
+  }
+  return `${path}.${highest + 1}`;
 }
 
-export async function auditLog(event: string, payload: unknown = {}): Promise<void> {
+async function rotateIfNeeded(path: string): Promise<void> {
   try {
-    await mkdir(logsDir, { recursive: true });
-    await fixOwner(logsDir);
+    if ((await stat(path)).size < maxLogBytes) return;
+    const archive = await nextArchivePath(path);
+    await rename(path, archive);
+    await fixOwner(archive);
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error)) throw error;
+    if (error.code === 'ENOENT') return;
+    if (error.code !== 'EPERM' && error.code !== 'EBUSY' && error.code !== 'EACCES') throw error;
+    console.warn(`clai: audit rotation deferred (${error.code}); appending to current log`);
+  }
+}
+
+function queueAuditOperation<T>(operation: () => Promise<T>): Promise<T> {
+  const run = pendingWrite.then(async () => {
+    const release = await acquireStorageWriteLock(join(logsDir, '.audit-rotation.lock'), 'audit log');
+    try {
+      return await operation();
+    } finally {
+      await release();
+    }
+  }).catch(handlePermissionError);
+  pendingWrite = run.then(() => undefined, () => console.warn('clai: audit log operation failed'));
+  return run;
+}
+
+export function auditLog(event: string, payload: unknown = {}): Promise<void> {
+  return queueAuditOperation(async () => {
     const path = getLogPath();
     await rotateIfNeeded(path);
     const entry = redactSecrets(JSON.stringify({ at: new Date().toISOString(), event, payload }));
     await appendFile(path, `${entry}\n`, 'utf8');
     await fixOwner(path);
-  } catch (err: any) {
-    handlePermissionError(err);
-  }
+  });
 }
 
-export async function clearAuditLogs(): Promise<{ removed: number }> {
-  if (!existsSync(logsDir)) return { removed: 0 };
+export function clearAuditLogs(): Promise<{ removed: number }> {
+  return queueAuditOperation(removeAuditFiles);
+}
+
+async function removeAuditFiles(): Promise<{ removed: number }> {
   const entries = await readdir(logsDir).catch(() => []);
   let removed = 0;
   for (const entry of entries) {

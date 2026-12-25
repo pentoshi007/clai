@@ -6,7 +6,7 @@ export interface GenerationMetrics {
 }
 
 export interface GenerationProgress extends GenerationMetrics {
-  readonly phase?: "reasoning" | "response" | undefined;
+  readonly phase?: "reasoning" | "response" | "tool" | undefined;
   readonly estimated?: true | undefined;
 }
 

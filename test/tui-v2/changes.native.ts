@@ -50,7 +50,11 @@ for (const width of [120, 80, 40]) {
     const frame = await waitFor("Worked for 1m16s · +213 -435 · /changes");
     assert.ok(frame.includes("Worked for 5.0s · aborted · +5 -1 · /changes"), frame);
     assert.ok(frame.includes("Worked for 2.0s"), frame);
-    assert.doesNotMatch(frame, /tok\/s|\btps\b/);
+    const rows = setup.captureCharFrame().split("\n");
+    const footerRow = setup.renderer.height - 1;
+    assert.doesNotMatch(frame, /tok\/s/);
+    assert.doesNotMatch(rows.slice(0, footerRow).join("\n"), /\btps\b/);
+    assert.match(rows[footerRow]!, /-- tps\b/);
     assert.ok(!frame.includes("Worked for 2.0s · +"), frame);
     assertColor("Worked for 1m16s", theme.muted);
     assertColor("+213", theme.success);

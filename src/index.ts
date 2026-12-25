@@ -28,13 +28,16 @@ import {
 import {
   UI_FLAG_CHOICES,
   resolveUiChoice,
+  type UiChoice,
 } from "./ui-core/bootstrap/ui-selection.js";
 import { resolveResumeOption, type ResumeTarget } from "./ui-core/bootstrap/resume-option.js";
 import { warnOnce } from "./ui/warn-once.js";
 import { tryRunDurableInteractive } from "./session-runtime/client.js";
+import type { IndependentRuntimeOptions } from "./session-runtime/start-runtime.js";
 import { RUNTIME_HOST_ENV, isIndependentRuntimeChild, runtimeChildSessionId } from "./session-runtime/launch.js";
 import { listLiveSessionRuntimes } from "./session-runtime/discovery.js";
 import { formatRuntimeError } from "./os/runtime-error.js";
+import { restoreChildEnvironment } from "./os/windows-architecture.js";
 
 interface GlobalOptions {
   mode?: Mode | undefined;
@@ -69,10 +72,16 @@ function interactiveChildArgs(options: GlobalOptions): string[] {
   if (options.mode) args.push("--mode", options.mode);
   if (options.provider) args.push("--provider", options.provider);
   if (options.model) args.push("--model", options.model);
+  if (process.platform === "win32") return [...args, "--classic"];
   if (options.tui) args.push("--tui");
   if (options.classic) args.push("--classic");
   if (options.ui) args.push("--ui", options.ui);
   return args;
+}
+
+function runtimeUi(options: GlobalOptions): "classic" | "tui" | "auto" {
+  if (process.platform === "win32" || options.classic || options.ui === "classic") return "classic";
+  return options.tui || options.ui === "tui" ? "tui" : "auto";
 }
 
 async function startInteractive(
@@ -90,13 +99,12 @@ async function startInteractive(
     entryPath: CLAI_ENTRY,
     childArgs: interactiveChildArgs(options),
     noHistory: resolved.noHistory,
-    ui: options.classic || options.ui === "classic" ? "classic" : options.tui || options.ui === "tui" ? "tui" : "auto",
+    ui: runtimeUi(options),
     ...(resolved.resume ? { resume: resolved.resume } : {}),
   });
   if (durable) return;
 
   loadProductionReact();
-  const ui = resolveUiChoice(options);
   const childSessionId = runtimeChildSessionId();
   const interactiveOptions = {
     ...resolved,
@@ -104,45 +112,39 @@ async function startInteractive(
   };
   if (isIndependentRuntimeChild()) {
     const { startIndependentRuntime } = await import("./session-runtime/start-runtime.js");
-    await startIndependentRuntime(interactiveOptions);
-    return;
+    return startIndependentRuntime(interactiveOptions);
   }
-
+  const ui = resolveUiChoice(options);
   if (ui === "noninteractive") {
     throw new Error("No prompt supplied; pass a prompt or pipe one on stdin.");
   }
+  return startForeground(ui, interactiveOptions);
+}
 
-  if (ui === "classic") {
-    const { startClassic } = await import("./classic/bootstrap/start-classic.js");
-    await startClassic(interactiveOptions);
-    return;
-  }
-
+function prepareTui(): boolean {
   const gate = canUseTui();
   if (!gate.ok) {
     warnOnce(`TUI unavailable (${gate.reason}); using classic.`);
-    const { startClassic } = await import("./classic/bootstrap/start-classic.js");
-    await startClassic(interactiveOptions);
-    return;
+    return false;
   }
+  if (isBunRuntime()) return true;
+  reexecWithBunIfNeeded(CLAI_ENTRY);
+  warnOnce(openTuiRuntimeHint());
+  return false;
+}
 
-  if (!isBunRuntime()) {
-    if (reexecWithBunIfNeeded(CLAI_ENTRY)) return;
-    warnOnce(openTuiRuntimeHint());
-    const { startClassic } = await import("./classic/bootstrap/start-classic.js");
-    await startClassic(interactiveOptions);
-    return;
+async function startForeground(ui: UiChoice, options: IndependentRuntimeOptions): Promise<void> {
+  if (process.platform !== "win32" && ui === "tui" && prepareTui()) {
+    try {
+      const { startTuiV2 } = await import("./tui-v2/bootstrap/start-tui-v2.js");
+      return await startTuiV2(options);
+    } catch (error) {
+      if (!isOpenTuiFfiError(error)) throw error;
+      warnOnce("Failed to start OpenTUI renderer; using classic.");
+    }
   }
-
-  try {
-    const { startTuiV2 } = await import("./tui-v2/bootstrap/start-tui-v2.js");
-    await startTuiV2(interactiveOptions);
-  } catch (error) {
-    if (!isOpenTuiFfiError(error)) throw error;
-    warnOnce("Failed to start OpenTUI renderer; using classic.");
-    const { startClassic } = await import("./classic/bootstrap/start-classic.js");
-    await startClassic(interactiveOptions);
-  }
+  const { startClassic } = await import("./classic/bootstrap/start-classic.js");
+  return startClassic(options);
 }
 
 async function oneShot(
@@ -223,8 +225,21 @@ async function main(): Promise<void> {
     const { runRuntimeHostFromEnvironment } = await import("./session-runtime/host.js");
     if (await runRuntimeHostFromEnvironment()) return;
   }
+  if (process.platform === "win32" && runtimeChildSessionId()) restoreChildEnvironment(process.env);
   const program = new Command();
+  registerGlobalOptions(program);
+  registerConfigCommand(program);
+  registerKeyCommands(program);
+  registerProviderCommands(program);
+  registerAuthCommand(program);
+  registerHistoryCommand(program);
+  registerMaintenanceCommands(program);
+  registerScopeCommands(program);
+  registerPrivacyCommands(program);
+  await program.parseAsync(process.argv);
+}
 
+function registerGlobalOptions(program: Command): void {
   program
     .name("clai")
     .description(
@@ -245,8 +260,12 @@ async function main(): Promise<void> {
     )
     .option("--verbose", "show expanded tool output and diff hunks")
     .option("--quiet", "write only the final answer to stdout")
-    .option("--tui", "launch OpenTUI; ignored when a prompt is supplied")
-    .option("--classic", "launch classic UI; ignored when a prompt is supplied")
+    .addOption(process.platform === "win32"
+      ? new Option("--tui").hideHelp()
+      : new Option("--tui", "launch OpenTUI; ignored when a prompt is supplied"))
+    .option("--classic", process.platform === "win32"
+      ? "launch Classic, the only Windows UI; ignored when a prompt is supplied"
+      : "launch classic UI; ignored when a prompt is supplied")
     .option(
       "--resume [sessionId]",
       "resume the latest session, or a session by id (accepts a unique id prefix); ignored when a prompt is supplied",
@@ -258,8 +277,8 @@ async function main(): Promise<void> {
     .addOption(
       new Option(
         "--ui <mode>",
-        "interactive frontend: tui (OpenTUI) or classic. v2/opentui alias tui; legacy/ink alias classic; ignored when a prompt is supplied",
-      ).choices([...UI_FLAG_CHOICES]),
+        process.platform === "win32" ? "classic" : "interactive frontend: tui (OpenTUI) or classic. v2/opentui alias tui; legacy/ink alias classic; ignored when a prompt is supplied",
+      ).choices([...UI_FLAG_CHOICES]).hideHelp(process.platform === "win32"),
     )
     .argument("[prompt...]", "one-shot prompt")
     .action(
@@ -267,99 +286,72 @@ async function main(): Promise<void> {
         await oneShot(promptParts, options);
       },
     );
+}
 
+function registerConfigCommand(program: Command): void {
   program
     .command("config")
     .description("print, set, or get configuration settings")
     .argument("[key]", "config key to get, or 'set' action")
     .argument("[value]", "config value to set, or key if first arg is 'set'")
     .argument("[value2]", "value if using 'config set key value'")
-    .action(
-      (
-        key: string | undefined,
-        value: string | undefined,
-        value2: string | undefined,
-      ) => {
-        const current = getConfig();
-        if (!key) {
-          console.log(`Config path: ${getConfigPath()}`);
-          console.log(JSON.stringify(current, null, 2));
-          return;
-        }
+    .action((key?: string, value?: string, value2?: string) => {
+      const current = getConfig();
+      if (!key) {
+        console.log(`Config path: ${getConfigPath()}`);
+        console.log(JSON.stringify(current, null, 2));
+        return;
+      }
+      const explicit = key === "set" || key === "get";
+      const targetKey = explicit ? value : key;
+      if (!targetKey) {
+        console.error(chalk.red("  ✗ Missing configuration key"));
+        process.exit(1);
+      }
+      if (!(targetKey in current)) {
+        console.error(chalk.red(`  ✗ Unknown configuration key: ${targetKey}`));
+        console.error(`  Available keys: ${Object.keys(current).join(", ")}`);
+        process.exit(1);
+      }
+      const existing: unknown = Reflect.get(current, targetKey);
+      if (key === "get" || (!explicit && value === undefined)) {
+        console.log(existing);
+        return;
+      }
+      setConfigValue(targetKey, explicit ? value2 : value, typeof existing);
+    });
+}
 
-        let targetKey: string | undefined;
-        let targetValue: string | undefined;
-        let isSet = false;
+function setConfigValue(key: string, value: string | undefined, currentType: string): void {
+  if (value === undefined) {
+    console.error(chalk.red("  ✗ Missing value for key: " + key));
+    process.exit(1);
+  }
+  if (key === "permissions") {
+    const permissions = parsePermissionMode(value);
+    if (!permissions) {
+      console.error(chalk.red("  ✗ Permissions must be default, auto-allow, or full-access"));
+      process.exitCode = 1;
+      return;
+    }
+    updateConfig({ permissions });
+    console.log(chalk.green(`  ✓ Set permissions = ${permissionModeLabel(permissions)}`));
+    return;
+  }
+  let typedValue: string | boolean | number = value;
+  if (currentType === "boolean") typedValue = ["true", "1", "yes"].includes(value);
+  if (currentType === "number") {
+    typedValue = Number(value);
+    if (Number.isNaN(typedValue)) {
+      console.error(chalk.red(`  ✗ Value for ${key} must be a number`));
+      process.exit(1);
+    }
+  }
+  updateConfig({ [key]: typedValue });
+  console.log(chalk.green(`  ✓ Set ${key} = ${typedValue}`));
+}
 
-        if (key === "set") {
-          targetKey = value;
-          targetValue = value2;
-          isSet = true;
-        } else if (key === "get") {
-          targetKey = value;
-          isSet = false;
-        } else if (value !== undefined) {
-          targetKey = key;
-          targetValue = value;
-          isSet = true;
-        } else {
-          targetKey = key;
-          isSet = false;
-        }
-
-        if (!targetKey) {
-          console.error(chalk.red("  ✗ Missing configuration key"));
-          process.exit(1);
-        }
-
-        if (!(targetKey in current)) {
-          console.error(
-            chalk.red(`  ✗ Unknown configuration key: ${targetKey}`),
-          );
-          console.error(`  Available keys: ${Object.keys(current).join(", ")}`);
-          process.exit(1);
-        }
-
-        if (isSet) {
-          if (targetValue === undefined) {
-            console.error(chalk.red("  ✗ Missing value for key: " + targetKey));
-            process.exit(1);
-          }
-          if (targetKey === "permissions") {
-            const permissions = parsePermissionMode(targetValue);
-            if (!permissions) {
-              console.error(chalk.red("  ✗ Permissions must be default, auto-allow, or full-access"));
-              process.exitCode = 1;
-              return;
-            }
-            updateConfig({ permissions });
-            console.log(chalk.green(`  ✓ Set permissions = ${permissionModeLabel(permissions)}`));
-            return;
-          }
-          let typedValue: any = targetValue;
-          const currentType = typeof (current as any)[targetKey];
-          if (currentType === "boolean") {
-            typedValue =
-              targetValue === "true" ||
-              targetValue === "1" ||
-              targetValue === "yes";
-          } else if (currentType === "number") {
-            typedValue = Number(targetValue);
-            if (isNaN(typedValue)) {
-              console.error(
-                chalk.red(`  ✗ Value for ${targetKey} must be a number`),
-              );
-              process.exit(1);
-            }
-          }
-          updateConfig({ [targetKey]: typedValue });
-          console.log(chalk.green(`  ✓ Set ${targetKey} = ${typedValue}`));
-        } else {
-          console.log((getConfig() as any)[targetKey]);
-        }
-      },
-    );
-
+function registerKeyCommands(program: Command): void {
   program
     .command("set")
     .description("store or append an API key (multi-key) or endpoint URL")
@@ -409,7 +401,9 @@ async function main(): Promise<void> {
       const { printProviderKeys } = await import("./commands/providers.js");
       await printProviderKeys();
     });
+}
 
+function registerProviderCommands(program: Command): void {
   program
     .command("use")
     .description("set the active default provider")
@@ -455,7 +449,9 @@ async function main(): Promise<void> {
       const { runDoctor } = await import("./commands/doctor.js");
       await runDoctor();
     });
+}
 
+function registerAuthCommand(program: Command): void {
   program
     .command("auth")
     .description(
@@ -476,91 +472,21 @@ async function main(): Promise<void> {
           pat?: boolean | undefined;
         },
       ) => {
-        const {
-          authAntigravity,
-          authCline,
-          authCodex,
-          authCopilot,
-          authFreebuff,
-          authKiro,
-          authOmnirush,
-          authQoder,
-        } = await import("./commands/providers.js");
+        const auth = await import("./commands/providers.js");
         const id = provider.trim().toLowerCase();
-        if (
-          id === "antigravity" ||
-          id === "agy" ||
-          id === "antigravity-cli" ||
-          id === "antigravitycli" ||
-          id === "google-antigravity" ||
-          id.includes("antigravity")
-        ) {
-          await authAntigravity("antigravity", options);
-          return;
-        }
-        if (
-          id === "codex" ||
-          id === "chatgpt" ||
-          id === "openai-codex" ||
-          id === "codex-cli" ||
-          id === "chatgpt-codex" ||
-          id === "chatgpt-subscription" ||
-          id.startsWith("chatgpt")
-        ) {
-          await authCodex("codex", options);
-          return;
-        }
-        if (
-          id === "copilot" ||
-          id === "github-copilot" ||
-          id === "gh-copilot" ||
-          id === "copilot-chat" ||
-          id === "github" ||
-          id.includes("copilot")
-        ) {
-          await authCopilot("copilot", options);
-          return;
-        }
-        if (id === "freebuff" || id === "fb" || id === "free-buff") {
-          await authFreebuff("freebuff", options);
-          return;
-        }
-        if (
-          id === "kiro" ||
-          id === "kr" ||
-          id === "kiro-ai" ||
-          id === "kiro.dev" ||
-          id === "kiro-desktop" ||
-          id === "aws-kiro" ||
-          id.includes("kiro")
-        ) {
-          await authKiro("kiro", options);
-          return;
-        }
-        if (
-          id === "omnirush" ||
-          id === "omni" ||
-          id === "omnirush-ai" ||
-          id === "omni-rush" ||
-          id.includes("omnirush")
-        ) {
-          await authOmnirush("omnirush", options);
-          return;
-        }
-        if (
-          id === "qoder" ||
-          id === "qoder-cli" ||
-          id === "qodercli" ||
-          id === "qoder.ai" ||
-          id.includes("qoder")
-        ) {
-          await authQoder("qoder", options);
-          return;
-        }
-        await authCline(provider, options);
+        if (/^agy$|antigravity/.test(id)) return auth.authAntigravity("antigravity", options);
+        if (id.startsWith("chatgpt") || ["codex", "openai-codex", "codex-cli"].includes(id)) return auth.authCodex("codex", options);
+        if (/^github$|copilot/.test(id)) return auth.authCopilot("copilot", options);
+        if (["freebuff", "fb", "free-buff"].includes(id)) return auth.authFreebuff("freebuff", options);
+        if (/^kr$|kiro/.test(id)) return auth.authKiro("kiro", options);
+        if (["omni", "omni-rush"].includes(id) || id.includes("omnirush")) return auth.authOmnirush("omnirush", options);
+        if (id.includes("qoder")) return auth.authQoder("qoder", options);
+        return auth.authCline(provider, options);
       },
     );
+}
 
+function registerHistoryCommand(program: Command): void {
   program
     .command("history")
     .description("list saved sessions")
@@ -606,7 +532,9 @@ async function main(): Promise<void> {
         console.log(`  ${resumeCommand(session.id)}`);
       }
     });
+}
 
+function registerMaintenanceCommands(program: Command): void {
   program
     .command("update")
     .description("update the active installation and verify the result")
@@ -626,9 +554,9 @@ async function main(): Promise<void> {
         "Pentest authorization acknowledgement stored. Only test systems you own or have written permission to test.",
       );
     });
+}
 
-  registerScopeCommands(program);
-
+function registerPrivacyCommands(program: Command): void {
   const privacyCommand = program
     .command("privacy")
     .description("control retention, private mode, and clear stored data");
@@ -679,6 +607,10 @@ async function main(): Promise<void> {
       console.log(`historyRetentionLimit=${n || "unlimited"}`);
     });
 
+  registerClearCommands(privacyCommand);
+}
+
+function registerClearCommands(privacyCommand: Command): void {
   privacyCommand
     .command("clear-history")
     .description("delete all saved chat history")
@@ -722,8 +654,6 @@ async function main(): Promise<void> {
         `history (${a.detail || "ok"}); logs (${b.removed}); artifacts (${c.removed})`,
       );
     });
-
-  await program.parseAsync(process.argv);
 }
 
 main().catch((error) => {

@@ -172,6 +172,26 @@ describe("resolveUiChoice precedence", () => {
   });
 });
 
+describe("Windows Classic-only selection", () => {
+  it.each(UI_FLAG_CHOICES)("keeps --ui %s and the matching environment override in Classic", (ui) => {
+    expect(resolveUiChoice({ ui }, { CLAI_UI: "tui" }, WIN_TTY)).toBe("classic");
+    expect(resolveUiChoice({}, { CLAI_UI: ui }, WIN_TTY)).toBe("classic");
+    expect(isTuiRequested({ ui }, {}, WIN_TTY)).toBe(false);
+  });
+
+  it("does not advertise an unavailable renderer when --tui is passed", () => {
+    const selection = explainUiChoice({ tui: true }, {}, WIN_TTY);
+    expect(selection.choice).toBe("classic");
+    expect(selection.reason).toMatch(/Windows.*classic/i);
+  });
+
+  it("preserves pipes and plain mode", () => {
+    expect(resolveUiChoice({}, { CLAI_CLASSIC_UI: "plain" }, WIN_TTY)).toBe("noninteractive");
+    expect(resolveUiChoice({}, { CLAI_UI: "tui" }, { ...WIN_TTY, stdinIsTTY: false })).toBe("noninteractive");
+    expect(resolveUiChoice({ tui: true }, {}, { ...WIN_TTY, stdoutIsTTY: false })).toBe("noninteractive");
+  });
+});
+
 describe("regressions fixed in W03", () => {
   it("--classic wins over CLAI_UI=tui", () => {
     expect(resolveUiChoice({ classic: true }, { CLAI_UI: "tui" }, POSIX_TTY)).toBe("classic");

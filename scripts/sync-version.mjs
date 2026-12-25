@@ -62,9 +62,8 @@ const scoopPath = join(root, "manifests/scoop/clai.json");
 if (existsSync(scoopPath)) {
   const scoop = JSON.parse(readFileSync(scoopPath, "utf8"));
   scoop.version = version;
-  if (scoop.architecture?.["64bit"]?.url) {
-    scoop.architecture["64bit"].url =
-      `${MIRROR_BASE}/v${version}/clai-bun-windows-x64.exe#/clai.exe`;
+  for (const [key, arch] of [["64bit", "x64"], ["arm64", "arm64"]]) {
+    scoop.architecture[key].url = `${MIRROR_BASE}/v${version}/clai-bun-windows-${arch}.exe#/clai.exe`;
   }
   const next = `${JSON.stringify(scoop, null, 2)}\n`;
   writeIfChanged(scoopPath, next);

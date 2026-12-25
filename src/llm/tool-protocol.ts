@@ -1,3 +1,4 @@
+import { observeToolArguments } from "./generation-context.js";
 import type {
   NativeToolCall,
   ProviderId,
@@ -309,6 +310,34 @@ export interface AccumulateToolCallDeltaResult {
   argumentsBytes: number;
 }
 
+function mergeArgumentText(acc: OpenAiToolCallAccumulator, fragment: string): string {
+  if (!fragment) return acc.arguments;
+  if (!acc.arguments) return fragment;
+  acc.argumentsMode ??= fragment.startsWith(acc.arguments) ? "snapshots" : "fragments";
+  return acc.argumentsMode === "snapshots" ? fragment : acc.arguments + fragment;
+}
+
+function updateToolArguments(
+  index: number,
+  acc: OpenAiToolCallAccumulator,
+  input: string | Record<string, unknown>,
+): void {
+  const text = typeof input === "string" ? mergeArgumentText(acc, input) : JSON.stringify(input);
+  if (text.length > MAX_TOOL_ARG_BYTES) {
+    throw new Error(
+      `Tool call arguments exceeded ${MAX_TOOL_ARG_BYTES} bytes — split the file or reduce content size.`,
+    );
+  }
+  acc.arguments = text;
+  observeToolArguments(index, text);
+}
+
+function updateToolName(acc: OpenAiToolCallAccumulator, name: string): void {
+  const nextName = sanitizeToolName(name) || name;
+  if (acc.name && sanitizeToolName(acc.name) !== sanitizeToolName(nextName)) return;
+  acc.name = nextName;
+}
+
 export function accumulateOpenAiToolCallDelta(
   state: Map<number, OpenAiToolCallAccumulator>,
   entry: {
@@ -319,63 +348,13 @@ export function accumulateOpenAiToolCallDelta(
   },
 ): AccumulateToolCallDeltaResult {
   const index = entry.index ?? 0;
-  let acc = state.get(index);
-  if (!acc) {
-    acc = { arguments: "" };
-    state.set(index, acc);
-  }
+  const acc: OpenAiToolCallAccumulator = state.get(index) ?? { arguments: "" };
+  state.set(index, acc);
   const hadName = Boolean(acc.name);
   if (entry.id) acc.id = entry.id;
-  if (entry.function?.name) {
-    const nextName =
-      sanitizeToolName(entry.function.name) || entry.function.name;
-    if (
-      acc.name &&
-      nextName &&
-      acc.name !== nextName &&
-      sanitizeToolName(acc.name) !== sanitizeToolName(nextName)
-    ) {
-    } else {
-      acc.name = nextName;
-    }
-  }
-  if (typeof entry.function?.arguments === "string") {
-    const fragment = entry.function.arguments;
-    if (fragment.length > 0) {
-      if (acc.arguments.length === 0) {
-        acc.arguments = fragment;
-      } else if (acc.argumentsMode === "snapshots") {
-        acc.arguments = fragment;
-      } else if (acc.argumentsMode === "fragments") {
-        acc.arguments += fragment;
-      } else if (
-        fragment === acc.arguments ||
-        (fragment.length > acc.arguments.length && fragment.startsWith(acc.arguments))
-      ) {
-        acc.arguments = fragment;
-        acc.argumentsMode = "snapshots";
-      } else {
-        acc.arguments += fragment;
-        acc.argumentsMode = "fragments";
-      }
-    }
-    if (acc.arguments.length > MAX_TOOL_ARG_BYTES) {
-      throw new Error(
-        `Tool call arguments exceeded ${MAX_TOOL_ARG_BYTES} bytes — split the file or reduce content size.`,
-      );
-    }
-  } else if (
-    entry.function?.arguments &&
-    typeof entry.function.arguments === "object"
-  ) {
-    const serializedArguments = JSON.stringify(entry.function.arguments) ?? "";
-    if (serializedArguments.length > MAX_TOOL_ARG_BYTES) {
-      throw new Error(
-        `Tool call arguments exceeded ${MAX_TOOL_ARG_BYTES} bytes — split the file or reduce content size.`,
-      );
-    }
-    acc.arguments = serializedArguments;
-  }
+  const fn = entry.function ?? {};
+  if (fn.name) updateToolName(acc, fn.name);
+  if (fn.arguments) updateToolArguments(index, acc, fn.arguments);
   return {
     index,
     ...(acc.id !== undefined ? { id: acc.id } : {}),

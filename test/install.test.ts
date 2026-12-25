@@ -71,10 +71,12 @@ describe("phase 11 — manifests align with package version", () => {
     expect(rb).toContain(`version "${pkg.version}"`);
   });
 
-  it("Scoop manifest lists the package version", () => {
-    const json = JSON.parse(
-      readFileSync(resolve(__dirname, "../manifests/scoop/clai.json"), "utf8"),
-    ) as { version: string };
+  it.each([["64bit", "x64"], ["arm64", "arm64"]])("Scoop selects native %s releases and checksums", (key, arch) => {
+    const json = JSON.parse(readFileSync(resolve(__dirname, "../manifests/scoop/clai.json"), "utf8"));
     expect(json.version).toBe(pkg.version);
+    const file = `clai-bun-windows-${arch}.exe`;
+    expect(json.architecture[key].url).toContain(`/v${pkg.version}/${file}#/clai.exe`);
+    expect(json.autoupdate.architecture[key].url).toContain(`/v$version/${file}#/clai.exe`);
+    expect(json.autoupdate.architecture[key].hash.url).toContain(`/v$version/${file}.sha256`);
   });
 });

@@ -75,6 +75,7 @@ it("aggregates response speed separately from provider totals that include tool 
     wires[0]!.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", content: "" }, done: true, prompt_eval_count: 1_000, eval_count: 66 })}\n`));
     wires[0]!.close();
     await vi.waitFor(() => expect(wires).toHaveLength(2));
+    expect(session.getState().generation).toEqual({ phase: "tool", outputTokens: 66, durationMs: 3_000 });
     now = 10_000;
     wires[1]!.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", content: "hi" }, done: false })}\n`));
     wires[1]!.enqueue(encoder.encode(`${JSON.stringify({ message: { role: "assistant", content: "" }, done: true, prompt_eval_count: 1_000, eval_count: 500 })}\n`));
@@ -84,8 +85,8 @@ it("aggregates response speed separately from provider totals that include tool 
     expect(session.getState().running).toBe(false);
     const summary = transcriptItems(services.transcript.getState()).find((item) => item.kind === "turn-summary");
     expect(summary?.generation).toEqual({ outputTokens: 566, durationMs: 10_000 });
-    expect(session.getState().generation).toEqual({ phase: "response", outputTokens: 502, durationMs: 10_000, estimated: true });
-    expect(footerMetrics(session.getState().contextUsage!, session.getState().generation, 80).rate).toBe("~50.2 tps");
+    expect(session.getState().generation).toEqual({ phase: "response", outputTokens: 500, durationMs: 7_000 });
+    expect(footerMetrics(session.getState().contextUsage!, session.getState().generation, 80).rate).toBe("71.4 tps");
   } finally {
     services.dispose();
     await pending.catch(() => undefined);

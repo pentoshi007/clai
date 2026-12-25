@@ -8,6 +8,10 @@
     "64bit": {
       "url": "https://downloads.clai.aniketpandey.website/v5.19.1/clai-bun-windows-x64.exe#/clai.exe",
       "hash": "sha256:TO_BE_FILLED_BY_RELEASE_WORKFLOW"
+    },
+    "arm64": {
+      "url": "https://downloads.clai.aniketpandey.website/v5.19.1/clai-bun-windows-arm64.exe#/clai.exe",
+      "hash": "sha256:TO_BE_FILLED_BY_RELEASE_WORKFLOW"
     }
   },
   "bin": "clai.exe",
@@ -20,6 +24,12 @@
         "url": "https://downloads.clai.aniketpandey.website/v$version/clai-bun-windows-x64.exe#/clai.exe",
         "hash": {
           "url": "https://downloads.clai.aniketpandey.website/v$version/clai-bun-windows-x64.exe.sha256"
+        }
+      },
+      "arm64": {
+        "url": "https://downloads.clai.aniketpandey.website/v$version/clai-bun-windows-arm64.exe#/clai.exe",
+        "hash": {
+          "url": "https://downloads.clai.aniketpandey.website/v$version/clai-bun-windows-arm64.exe.sha256"
         }
       }
     }

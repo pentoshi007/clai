@@ -139,13 +139,15 @@ function addResponseProgress(
   previous: GenerationProgress | null | undefined,
   next: GenerationProgress | null | undefined,
 ): GenerationProgress | null | undefined {
-  if (next === null || next?.phase === "reasoning") return previous;
+  if (next === null) return previous;
+  if (!next) return null;
+  if (next.phase === "reasoning" || next.phase === "tool") return previous;
   const total = addGenerationMetrics(previous, next);
   if (!total) return null;
   return {
     ...total,
-    ...(next?.phase ? { phase: next.phase } : {}),
-    ...(previous?.estimated || next?.estimated ? { estimated: true } : {}),
+    ...(next.phase ? { phase: next.phase } : {}),
+    ...(previous?.estimated || next.estimated ? { estimated: true } : {}),
   };
 }
 
@@ -190,19 +192,21 @@ export class TurnController implements Disposable {
       options.onSubmitted?.();
       submitted = true;
     };
+    const recordCompletion = (progress: GenerationProgress | null | undefined) => {
+      responses = addResponseProgress(responses, progress);
+      if (progress) options.onGeneration?.(progress);
+    };
     const coalescer = new DeltaCoalescer((event) => {
       if (!acceptingEvents) return;
       if (event.type === "turn-start" && options.prepareRequest) return;
       if (event.type === "model-submitted") {
         usage.onSubmitted();
         acknowledge();
-        options.onGeneration?.(undefined);
       }
       if (event.type === "generation-progress" && !signal.aborted) options.onGeneration?.(event.metrics);
       if (event.type === "generation-completed") {
         const { progress = event.metrics } = event;
-        responses = addResponseProgress(responses, progress);
-        if (progress) options.onGeneration?.(progress);
+        recordCompletion(progress);
       }
       adapter.ingest(event);
     });

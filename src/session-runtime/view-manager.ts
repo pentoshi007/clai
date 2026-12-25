@@ -31,8 +31,9 @@ interface ManagedView {
 }
 
 async function mountView(services: AppServices, terminal: RuntimeViewTerminal, options: RuntimeTerminalOptions): Promise<RuntimeViewRenderer> {
-  const tui = options.ui !== "classic" && process.platform !== "win32" && isBunRuntime() && evaluateTui({ stdoutIsTTY: true, stdinIsTTY: true, columns: terminal.stdout.columns, rows: terminal.stdout.rows }).ok;
-  if (tui) {
+  if (process.platform !== "win32" && options.ui !== "classic" && isBunRuntime() && evaluateTui({
+    stdoutIsTTY: true, stdinIsTTY: true, columns: terminal.stdout.columns, rows: terminal.stdout.rows,
+  }).ok) {
     try {
       const { mountOpenTuiRuntimeView } = await import("../tui-v2/bootstrap/runtime-view.js");
       return await mountOpenTuiRuntimeView(services, terminal, options.env);

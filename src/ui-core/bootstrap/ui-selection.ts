@@ -74,11 +74,7 @@ export function currentPlatformProbe(): PlatformProbe {
   };
 }
 
-export function explainUiChoice(
-  options: UiSelectionOptions,
-  env: NodeJS.ProcessEnv = process.env,
-  platform: PlatformProbe = currentPlatformProbe(),
-): UiSelectionExplanation {
+function uiOverride(options: UiSelectionOptions, env: NodeJS.ProcessEnv): UiSelectionExplanation | undefined {
   const fromFlag = normalizeUiToken(options.ui);
   if (fromFlag) {
     return {
@@ -121,7 +117,21 @@ export function explainUiChoice(
     };
   }
 
+  return undefined;
+}
+
+export function explainUiChoice(
+  options: UiSelectionOptions,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: PlatformProbe = currentPlatformProbe(),
+): UiSelectionExplanation {
+  const requested = uiOverride(options, env);
   const choice = defaultUiForPlatform(platform);
+  if (requested && platform.platform !== "win32") return requested;
+  if (requested && choice === "classic") {
+    if (requested.choice !== "tui") return requested;
+    return { ...requested, choice, reason: `${requested.reason}; Windows supports only classic` };
+  }
   return {
     choice,
     source: "platform-default",

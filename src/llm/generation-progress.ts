@@ -5,7 +5,24 @@ import { generationTokensPerSecond, type GenerationProgress } from "./generation
 import type { ProviderStreamEvent } from "./stream-events.js";
 
 const UPDATE_INTERVAL_MS = 250;
-type Phase = NonNullable<GenerationProgress["phase"]>;
+type Phase = "reasoning" | "response";
+
+class ToolArguments {
+  private tokenizer = createIncrementalCounter({ disallowedSpecial: new Set() });
+  private counted = "";
+  snapshot = "";
+
+  count(): number {
+    if (this.snapshot === this.counted) return this.tokenizer.count();
+    if (!this.snapshot.startsWith(this.counted)) {
+      this.tokenizer = createIncrementalCounter({ disallowedSpecial: new Set() });
+      this.counted = "";
+    }
+    const delta = this.snapshot.slice(this.counted.length);
+    this.counted = this.snapshot;
+    return this.tokenizer.append(delta);
+  }
+}
 
 function splitOutput(usage: TokenUsage | undefined) {
   if (!usage?.exact) return undefined;
@@ -33,7 +50,7 @@ class PhaseCounter {
     this.reported = undefined;
   }
 
-  private count(): number {
+  count(): number {
     if (!this.pending) return this.tokenizer.count();
     const total = this.tokenizer.append(this.pending);
     this.pending = "";
@@ -62,6 +79,8 @@ export class GenerationProgressTracker {
   private positionMs = 0;
   private sawReasoning = false;
   private sawTool = false;
+  private readonly tools = new Map<number, ToolArguments>();
+  private toolTotal: number | undefined;
   private parser = this.createParser();
   private publishedAt = -Infinity;
   private lastPublished: GenerationProgress | undefined;
@@ -94,6 +113,8 @@ export class GenerationProgressTracker {
     this.positionMs = 0;
     this.sawReasoning = false;
     this.sawTool = false;
+    this.tools.clear();
+    this.toolTotal = undefined;
     this.parser = this.createParser();
     this.publishedAt = -Infinity;
     this.lastPublished = undefined;
@@ -131,6 +152,29 @@ export class GenerationProgressTracker {
     }
   }
 
+  observeToolArguments(index: number, snapshot: string): void {
+    if (this.closed || !snapshot) return;
+    const tool = this.tools.get(index) ?? new ToolArguments();
+    if (snapshot === tool.snapshot) return;
+    this.sawTool = true;
+    this.toolTotal = undefined;
+    tool.snapshot = snapshot;
+    this.tools.set(index, tool);
+    this.update(false);
+  }
+
+  private get measuringTools(): boolean {
+    return this.tools.size > 0 || (this.sawTool && !this.counters.response.hasText);
+  }
+
+  private toolSample(durationMs: number): GenerationProgress | undefined {
+    if (this.toolTotal !== undefined) return { phase: "tool", outputTokens: this.toolTotal, durationMs };
+    if (!this.tools.size) return undefined;
+    let outputTokens = this.counters.response.count() + this.counters.reasoning.count();
+    for (const tool of this.tools.values()) outputTokens += tool.count();
+    return { phase: "tool", outputTokens, durationMs, estimated: true };
+  }
+
   private advance(phase: Phase): void {
     const elapsed = performance.now() - this.startedAt;
     this.counters[phase].durationMs += elapsed - this.positionMs;
@@ -140,6 +184,7 @@ export class GenerationProgressTracker {
 
   private append(phase: Phase, text: string): void {
     if (!text) return;
+    this.toolTotal = undefined;
     this.advance(phase);
     this.counters[phase].append(text);
     if (phase === "reasoning") this.sawReasoning = true;
@@ -149,6 +194,14 @@ export class GenerationProgressTracker {
   private applyUsage(usage: TokenUsage | undefined): boolean {
     const counts = splitOutput(usage);
     if (!counts) return false;
+    if (this.measuringTools) {
+      this.toolTotal = counts.reasoning + counts.response;
+      return true;
+    }
+    return this.reportTextUsage(counts);
+  }
+
+  private reportTextUsage(counts: NonNullable<ReturnType<typeof splitOutput>>): boolean {
     this.sawReasoning ||= counts.sawReasoning;
     const phase = this.phase ?? (counts.response > 0 ? "response" : "reasoning");
     if (!counts[phase]) return false;
@@ -167,12 +220,25 @@ export class GenerationProgressTracker {
     this.close();
     if (elapsed < UPDATE_INTERVAL_MS) return undefined;
     this.parser.finish();
-    this.sawTool ||= Boolean(calls?.length);
+    if (calls?.length) {
+      const counts = splitOutput(usage);
+      if (counts) return { phase: "tool", outputTokens: counts.reasoning + counts.response, durationMs: elapsed };
+      if (!this.tools.size) this.loadBufferedTools(calls);
+    }
     this.applyUsage(usage);
     return this.sample(elapsed);
   }
 
+  private loadBufferedTools(calls: readonly NativeToolCall[]): void {
+    for (const [index, call] of calls.entries()) {
+      const tool = new ToolArguments();
+      tool.snapshot = call.rawArguments ?? JSON.stringify(call.args);
+      this.tools.set(index, tool);
+    }
+  }
+
   private sample(elapsed: number): GenerationProgress | undefined {
+    if (this.measuringTools) return this.toolSample(elapsed);
     if (!this.phase) return undefined;
     const counter = this.counters[this.phase];
     const other = this.phase === "reasoning" ? this.counters.response : this.counters.reasoning;
@@ -195,9 +261,11 @@ export class GenerationProgressTracker {
   private emit(exact: boolean): void {
     const elapsed = performance.now() - this.startedAt;
     if (this.closed || elapsed < UPDATE_INTERVAL_MS) return;
-    const correction = exact && this.lastPublished?.estimated;
-    const samePhase = this.lastPublished?.phase === this.phase;
-    if (samePhase && !correction && elapsed - this.publishedAt < UPDATE_INTERVAL_MS) return;
+    const previous = this.lastPublished;
+    if (previous && elapsed - this.publishedAt < UPDATE_INTERVAL_MS) {
+      const phase = this.measuringTools ? "tool" : this.phase;
+      if (previous.phase === phase && !(exact && previous.estimated)) return;
+    }
     const metrics = this.sample(elapsed);
     if (!metrics) return;
     this.publishedAt = elapsed;
