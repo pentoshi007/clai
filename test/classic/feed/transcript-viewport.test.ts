@@ -16,7 +16,7 @@ function block(key: string, height: number): FeedBlock {
   };
 }
 
-const input: TranscriptViewportInput = { columns: 80, generation: 0, navigationVersion: 0, offset: 492 };
+const input: TranscriptViewportInput = { columns: 80, generation: 0, navigationVersion: 0, offset: 493 };
 const blocks = [block("a", 200), block("b", 200), block("c", 200), block("d", 200)];
 
 function first(window: ReturnType<typeof planTranscriptWindow>): string | undefined {
@@ -56,11 +56,13 @@ describe("Classic anchored viewport", () => {
     const bottom = { ...input, offset: 0 };
     expect(viewport.plan(blocks, 10, bottom).offset).toBe(0);
     const grown = [...blocks, block("e", 100)];
-    expect(viewport.plan(grown, 10, bottom).rows.at(-1)?.line).toBe("e: 99 🙂");
+    const followed = viewport.plan(grown, 10, bottom);
+    expect(followed.rows.at(-1)).toMatchObject({ line: "", lineIndex: undefined, gapOffset: 0 });
+    expect(followed.rows.at(-2)?.line).toBe("e: 99 🙂");
     const paused = viewport.plan(grown, 10, { ...input, navigationVersion: 1 });
     expect(paused.offset).toBe(input.offset);
     expect(viewport.plan(blocks, 10, { ...bottom, navigationVersion: 2 }).offset).toBe(0);
-    expect(viewport.plan(grown, 10, { ...bottom, navigationVersion: 2 }).rows.at(-1)?.line).toBe("e: 99 🙂");
+    expect(viewport.plan(grown, 10, { ...bottom, navigationVersion: 2 }).rows.at(-2)?.line).toBe("e: 99 🙂");
   });
 
   it("retains a paused anchor when temporary shrink clamps its offset to zero", () => {
@@ -108,7 +110,7 @@ describe("Classic anchored viewport", () => {
 
   it("preserves gap anchors and adjusts the viewport budget without losing the first row", () => {
     const viewport = new TranscriptViewport();
-    const gap = { ...input, offset: 593 };
+    const gap = { ...input, offset: 594 };
     const original = viewport.plan(blocks, 10, gap);
     expect(first(original)).toBe("a:gap");
     const changed = [blocks[0]!, block("b", 2), block("c", 2), blocks[3]!];

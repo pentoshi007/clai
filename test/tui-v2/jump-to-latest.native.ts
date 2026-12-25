@@ -46,7 +46,7 @@ for (const width of [40, 52, 68, 80, 120]) {
     const frame = setup.captureCharFrame();
     assert.ok(target.x >= 0 && target.x + target.width <= width, frame);
     const rows = frame.split("\n");
-    const composerTop = rows.findIndex((row) => row.includes("┏"));
+    const composerTop = rows.findIndex((row) => row.startsWith("━"));
     assert.ok(composerTop > 0, frame);
     assert.ok(target.y < composerTop, `the jump control floats above the composer: ${JSON.stringify({ y: target.y, composerTop })}`);
     const leftGap = target.x;

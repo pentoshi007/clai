@@ -221,10 +221,11 @@ describe("ClassicApp", () => {
     expect(layout).toBeDefined();
     // The full-height allocator intentionally fills the terminal exactly.
     expect(layout.total).toBe(24);
-    // The mode badge leads the composer's first row; the status row under it does not repeat it.
-    expect(rows.find((row) => row.includes("┃"))).toMatch(/┃ .*ASK.*❯/);
+    expect(rows.find((row) => /^━+ \S/.test(row))).toBeDefined();
+    expect(rows.find((row) => /^━+.*llama-3\.3-70b.*━━$/.test(row))).toBeDefined();
+    expect(rows.find((row) => /^━+/.test(row))).not.toMatch(/ (agent|ask|plan) /i);
+    expect(rows.find((row) => /^❯ /.test(row))).toBeDefined();
     expect(rows.at(-1)).not.toContain("ASK");
-    // …while the model rides on the composer's top border meta.
     expect(lastFrame()).toContain("llama-3.3-70b");
     unmount();
     wiring.dispose();

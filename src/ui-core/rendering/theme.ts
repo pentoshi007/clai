@@ -49,6 +49,8 @@ export interface Theme {
   readonly thinkingDim: string;
   readonly thinkingBg: string;
   readonly inputBorder: string;
+  readonly askBorder: string;
+  readonly planBorder: string;
   readonly userBorder: string;
   readonly toolBorder: string;
   readonly toolOutput: string;
@@ -111,6 +113,8 @@ const DARK_THEME: Theme = {
   thinkingDim: "#8B79C4",
   thinkingBg: "#140F1C",
   inputBorder: "#2EEBFF",
+  askBorder: "#818CF8",
+  planBorder: "#F59E0B",
   userBorder: "#f5b351",
   toolBorder: "#3B82F6",
   toolOutput: "#7DD3FC",
@@ -173,6 +177,8 @@ const LIGHT_THEME: Theme = {
   thinkingDim: "#9a72e0",
   thinkingBg: "#F5F0FF",
   inputBorder: "#06B6D4",
+  askBorder: "#4F46E5",
+  planBorder: "#B45309",
   userBorder: "#f5b351",
   toolBorder: "#2563eb",
   toolOutput: "#0369a1",
@@ -212,8 +218,20 @@ const MODE_BADGE_TOKENS: Readonly<Record<Mode, ThemeColorToken>> = {
   plan: "mode",
 };
 
+const MODE_COMPOSER_BORDER_TOKENS: Readonly<Record<Mode, ThemeColorToken>> = {
+  agent: "inputBorder",
+  ask: "askBorder",
+  plan: "planBorder",
+};
+
 export function modeBadgeToken(mode: string): ThemeColorToken {
   return Object.hasOwn(MODE_BADGE_TOKENS, mode)
     ? MODE_BADGE_TOKENS[mode as Mode]
     : MODE_BADGE_TOKENS.agent;
+}
+
+export function composerBorderToken(mode: string): ThemeColorToken {
+  return Object.hasOwn(MODE_COMPOSER_BORDER_TOKENS, mode)
+    ? MODE_COMPOSER_BORDER_TOKENS[mode as Mode]
+    : MODE_COMPOSER_BORDER_TOKENS.agent;
 }

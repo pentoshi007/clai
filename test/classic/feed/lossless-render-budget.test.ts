@@ -55,7 +55,7 @@ describe("Classic lossless render budgets", () => {
     }));
     const document = normalizeSemanticDocument(classicTranscriptDocument(blocks));
     expect(reads.size).toBe(0);
-    expect(totalTranscriptRows(blocks)).toBe(5000 * 41 - 1);
+    expect(totalTranscriptRows(blocks)).toBe(5000 * 41);
     const last = planTranscriptWindow(blocks, 20, 0);
     expect(last.rows).toHaveLength(20);
     expect([...reads.keys()]).toEqual([4999]);

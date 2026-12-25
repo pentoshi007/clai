@@ -8,36 +8,30 @@ import {
   type MouseEvent,
   type TextareaRenderable,
 } from "@opentui/core";
-import type { Mode } from "../../../types.js";
-import {
-  COMPOSER_MODE_GUTTER_COLUMNS,
-  modeBadgeParts,
-  modeGutterPadding,
-} from "../../../ui-core/composer/composer-gutter.js";
-import { colorHex, modeBadgeToken, type Theme } from "../../../ui-core/rendering/theme.js";
+import { composerTopBorderParts } from "../../../ui-core/composer/composer-gutter.js";
+import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 
-/** Mode pill on the composer's first row; wrapped rows leave the gutter blank. */
-function ComposerModeBadge(props: { readonly mode: Mode; readonly theme: Theme }): ReactNode {
-  const { mode, theme } = props;
-  const { cap, plate } = modeBadgeParts(mode);
-  const badge = colorHex(theme[modeBadgeToken(mode)]);
+function ComposerTopBorder(props: {
+  readonly metaShown: string;
+  readonly width: number;
+  readonly chromeFg: string;
+  readonly theme: Theme;
+}): ReactNode {
+  const { metaShown, width, chromeFg, theme } = props;
+  const parts = composerTopBorderParts(width, metaShown);
+  const bg = colorHex(theme.background);
+  const rule = (count: number): ReactNode =>
+    count > 0 ? (
+      <text selectable={false} content={"━".repeat(count)} style={{ fg: chromeFg, bg, flexShrink: 0 }} />
+    ) : null;
+
   return (
-    <box
-      style={{
-        flexDirection: "row",
-        width: COMPOSER_MODE_GUTTER_COLUMNS,
-        height: 1,
-        flexShrink: 0,
-        alignSelf: "flex-start",
-      }}
-    >
-      <text selectable={false} content={cap} style={{ fg: badge, bg: colorHex(theme.background) }} />
-      <text
-        selectable={false}
-        content={plate}
-        style={{ fg: theme.white, bg: badge, attributes: TextAttributes.BOLD }}
-      />
-      <text selectable={false} content={modeGutterPadding(mode)} style={{ bg: colorHex(theme.background) }} />
+    <box style={{ flexDirection: "row", width, height: 1, flexShrink: 0 }}>
+      {rule(parts.leftRules)}
+      {parts.metaLabel ? (
+        <text selectable={false} content={parts.metaLabel} style={{ fg: theme.muted, bg, flexShrink: 0 }} />
+      ) : null}
+      {rule(parts.rightRules)}
     </box>
   );
 }
@@ -47,7 +41,6 @@ export function ComposerInputBox(props: {
   readonly boxRef: RefObject<BoxRenderable | null>;
   readonly editorRef: RefObject<TextareaRenderable | null>;
   readonly focused: boolean;
-  readonly mode: Mode;
   readonly placeholder: string;
   readonly width: number;
   readonly boxHeight: number;
@@ -70,7 +63,6 @@ export function ComposerInputBox(props: {
     boxRef,
     editorRef,
     focused,
-    mode,
     placeholder,
     width,
     boxHeight,
@@ -89,25 +81,15 @@ export function ComposerInputBox(props: {
     onKeyDown,
   } = props;
 
+  const bg = colorHex(theme.background);
+
   return (
     <box
       ref={boxRef}
-      border
-      borderStyle="heavy"
-      {...(metaShown
-        ? {
-            title: ` ${metaShown} `,
-            titleAlignment: "right" as const,
-            titleColor: theme.muted,
-          }
-        : {})}
       style={{
         height: boxHeight,
         width,
-        borderColor: chromeFg,
-        backgroundColor: colorHex(theme.background),
-        paddingLeft: 1,
-        paddingRight: 1,
+        backgroundColor: bg,
         flexDirection: "column",
         minWidth: 0,
       }}
@@ -126,47 +108,62 @@ export function ComposerInputBox(props: {
       }}
       onMouseScroll={onMouseScroll}
     >
-      <box style={{ flexDirection: "row", width: "100%", flexGrow: 1, minHeight: 1 }}>
-        <ComposerModeBadge mode={mode} theme={theme} />
-        <text
-          content="❯ "
-          style={{
-            fg: chromeFg,
-            width: 2,
-            flexShrink: 0,
-            attributes: focused ? TextAttributes.BOLD : TextAttributes.DIM,
-          }}
-        />
-        <textarea
-          ref={editorRef}
-          focused={focused}
-          selectable
-          selectionBg={theme.selection}
-          selectionFg={theme.white}
-          placeholder={placeholder}
-          placeholderColor={theme.muted}
-          textColor={theme.foreground}
-          backgroundColor={colorHex(theme.background)}
-          cursorColor={chromeFg}
-          keyBindings={keyBindings}
-          wrapMode="word"
-          onSubmit={onSubmit}
-          onContentChange={onContentChange}
-          onCursorChange={onCursorChange}
-          onKeyDown={onKeyDown}
-          onMouseDown={onTextareaMouseDown ?? onMouseDown}
-          {...(onTextareaMouseMove ? { onMouseMove: onTextareaMouseMove, onMouseOver: onTextareaMouseMove } : {})}
-          style={{
-            flexGrow: 1,
-            flexShrink: 1,
-            minWidth: 0,
-            minHeight: 1,
-            width: 0,
-            height: "100%",
-          }}
-        />
+      <ComposerTopBorder metaShown={metaShown} width={width} chromeFg={chromeFg} theme={theme} />
+      <box
+        style={{
+          height: Math.max(1, boxHeight - 2),
+          flexGrow: 1,
+          flexShrink: 1,
+          width,
+          backgroundColor: bg,
+          paddingLeft: 0,
+          paddingRight: 1,
+          flexDirection: "column",
+          minWidth: 0,
+        }}
+      >
+        <box style={{ flexDirection: "row", width: "100%", flexGrow: 1, minHeight: 1 }}>
+          <text
+            content="❯ "
+            style={{
+              fg: chromeFg,
+              width: 2,
+              flexShrink: 0,
+              attributes: focused ? TextAttributes.BOLD : TextAttributes.DIM,
+            }}
+          />
+          <textarea
+            ref={editorRef}
+            focused={focused}
+            selectable
+            selectionBg={theme.selection}
+            selectionFg={theme.white}
+            placeholder={placeholder}
+            placeholderColor={theme.muted}
+            textColor={theme.foreground}
+            backgroundColor={bg}
+            cursorColor={chromeFg}
+            keyBindings={keyBindings}
+            wrapMode="word"
+            onSubmit={onSubmit}
+            onContentChange={onContentChange}
+            onCursorChange={onCursorChange}
+            onKeyDown={onKeyDown}
+            onMouseDown={onTextareaMouseDown ?? onMouseDown}
+            {...(onTextareaMouseMove ? { onMouseMove: onTextareaMouseMove, onMouseOver: onTextareaMouseMove } : {})}
+            style={{
+              flexGrow: 1,
+              flexShrink: 1,
+              minWidth: 0,
+              minHeight: 1,
+              width: 0,
+              height: "100%",
+            }}
+          />
+        </box>
+        {pastePreview}
       </box>
-      {pastePreview}
+      <text selectable={false} content={"━".repeat(Math.max(0, width))} style={{ fg: chromeFg, bg, height: 1, flexShrink: 0 }} />
     </box>
   );
 }

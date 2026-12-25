@@ -40,9 +40,9 @@ interface TranscriptIndex {
 const transcriptIndexes = new WeakMap<readonly FeedBlock[], TranscriptIndex>();
 
 function gapAfter(blocks: readonly FeedBlock[], index: number): number {
-  const next = blocks[index + 1];
-  if (!next) return 0;
   const current = blocks[index]!;
+  const next = blocks[index + 1];
+  if (!next) return blockRows(current) > 0 ? BLOCK_GAP_ROWS : 0;
   const responseEndsTurn = next.kind === "turn-summary" && current.kind === "assistant" && !current.open && blockRows(current) > 0;
   return BLOCK_GAP_ROWS + Number(responseEndsTurn);
 }

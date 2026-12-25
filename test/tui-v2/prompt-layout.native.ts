@@ -56,7 +56,7 @@ for (const width of [100, 140]) {
     const cardRight = prompt.x + prompt.width - 1;
     const queueTop = frame.findIndex(line => line.includes("╭─ queued"));
     assert.equal(frame[queueTop]!.indexOf("╮"), cardRight, "queue panel matches the transcript width");
-    const composerRow = frame.findIndex(line => line.includes("┏"));
+    const composerRow = frame.findIndex(line => line.startsWith("━"));
     if (width >= 120) assert.match(frame[composerRow - 1]!, /╰─+╯╰─+╯/, "Tasks reaches the composer beside the queue with no spacer");
 
     const target = disclosure()!;

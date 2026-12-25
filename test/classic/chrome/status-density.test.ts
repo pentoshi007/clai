@@ -76,7 +76,7 @@ describe("status rows", () => {
         const rows = statusRows(base(width, state.overrides));
         for (const row of rows) {
           expect(displayWidth(row)).toBeLessThanOrEqual(width);
-          expect(displayWidth(plainText(row).trimEnd())).toBe(width - 1);
+          expect(displayWidth(plainText(row).trimEnd())).toBe(width);
         }
         expect(rows.map(plainText)).toMatchSnapshot();
       });
@@ -94,11 +94,11 @@ describe("status rows", () => {
     }
   });
 
-  it("starts the hints under the composer's mode badge", () => {
+  it("starts the hints flush left under the composer prompt mark", () => {
     const row = plainText(statusRows(base(120, { hasDraft: true }))[0]!);
-    expect(row.startsWith("  ctrl+X:cut")).toBe(true);
+    expect(row.startsWith("ctrl+X:cut")).toBe(true);
     const busy = plainText(statusRows(base(120, { running: true, activity: "responding" }))[0]!);
-    expect(busy).toMatch(/^ {2}\S/);
+    expect(busy).toMatch(/^\S/);
   });
 
   it("places cwd and branch between the hints and the metrics like OpenTUI", () => {
@@ -111,11 +111,11 @@ describe("status rows", () => {
   it.each([48, 100, 140])("leads with cwd and branch while the footer is idle and empty at %i columns", (columns) => {
     const location = { cwd: "~/repo/clai", branch: "main", showLocation: columns > 119 };
     const idle = plainText(statusRows(base(columns, location))[0]!);
-    expect(idle).toMatch(/^ {2}~\/repo\/clai \ue0a0 main +\S/);
+    expect(idle).toMatch(/^~\/repo\/clai \ue0a0 main +\S/);
     const typing = plainText(statusRows(base(columns, { ...location, hasDraft: true }))[0]!);
-    expect(typing.startsWith("  ctrl+X:cut")).toBe(true);
+    expect(typing.startsWith("ctrl+X:cut")).toBe(true);
     const running = plainText(statusRows(base(columns, { ...location, running: true, activity: "x" }))[0]!);
-    expect(running).toMatch(/^ {2}⠋/);
+    expect(running).toMatch(/^⠋/);
   });
 
   it("clips the branch before the path and never overflows", () => {
@@ -141,7 +141,7 @@ describe("status rows", () => {
   it.each(WIDTHS)("shows the edit shortcut in ASCII mode at width %i", (columns) => {
     const row = plainText(statusRows(base(columns, { ink: ascii }))[0]!);
     expect(row).toContain("^L 24.1k");
-    expect(displayWidth(row.trimEnd())).toBe(columns - 1);
+    expect(displayWidth(row.trimEnd())).toBe(columns);
   });
 
   it("renders context editing inline without the legacy percentage chip", () => {

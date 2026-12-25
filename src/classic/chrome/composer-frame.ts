@@ -1,9 +1,7 @@
 import type { FollowUpMode } from "../../app/follow-up-mode.js";
 import type { Mode } from "../../types.js";
-import {
-  COMPOSER_CHROME_COLUMNS,
-  COMPOSER_MODE_GUTTER_COLUMNS,
-} from "../../ui-core/composer/composer-gutter.js";
+import type { ThemeHint } from "../../ui-core/bootstrap/capabilities.js";
+import { COMPOSER_CHROME_COLUMNS } from "../../ui-core/composer/composer-gutter.js";
 import {
   countComposerVisualLines,
   resolveComposerTextRows,
@@ -11,6 +9,7 @@ import {
 import { clipComposerMeta } from "../../ui-core/composer/composer-meta.js";
 import { composerPlaceholder, type ComposerPhase } from "../../ui-core/composer/composer-placeholder.js";
 import { CARD_BORDER_HEX } from "../../ui-core/rendering/card-style.js";
+import { colorHex, composerBorderToken, themeFor } from "../../ui-core/rendering/theme.js";
 import type { ThemeToken } from "../render/ink-theme.js";
 import { COMPOSER_BORDER_ROWS } from "./row-budget.js";
 
@@ -25,6 +24,7 @@ export interface ComposerFrameInput {
   readonly followUpMode?: FollowUpMode;
   readonly unicode: boolean;
   readonly metaLabel?: string | undefined;
+  readonly themeHint?: ThemeHint | undefined;
 }
 
 export interface ComposerFrame {
@@ -51,8 +51,7 @@ export const CLASSIC_NEWLINE_LABEL = "Ctrl+N newline";
 /** Border + padding + mode gutter + `❯ ` + clip column, matching the OpenTUI composer. */
 export const COMPOSER_CHROME_COLS = COMPOSER_CHROME_COLUMNS;
 
-/** Screen column where composer text starts: border, padding, mode gutter, then `❯ `. */
-export const COMPOSER_TEXT_LEFT = 2 + COMPOSER_MODE_GUTTER_COLUMNS + 2;
+export const COMPOSER_TEXT_LEFT = 2;
 
 export function composerFrame(input: ComposerFrameInput): ComposerFrame {
   const width = Math.max(1, Math.floor(input.columns));
@@ -64,14 +63,18 @@ export function composerFrame(input: ComposerFrameInput): ComposerFrame {
   );
   const suspended = input.phase === "suspended";
   const delivery = input.phase === "running" ? input.followUpMode ?? "steer" : undefined;
+  const modeToken = composerBorderToken(input.mode);
 
   return {
     width,
     textWidth,
     textRows,
     borderStyle: input.unicode ? "round" : "classic",
-    borderColor: CARD_BORDER_HEX,
-    markColor: suspended ? "muted" : "inputBorder",
+    borderColor:
+      input.mode === "agent"
+        ? CARD_BORDER_HEX
+        : colorHex(themeFor(input.themeHint ?? "dark")[modeToken]),
+    markColor: suspended ? "muted" : modeToken,
     mark: input.unicode ? "❯" : ">",
     mode: input.mode,
     placeholder: composerPlaceholder({

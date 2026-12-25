@@ -150,9 +150,10 @@ function ClickableHint(props: {
   readonly theme: Theme;
   readonly onClick?: (() => void) | undefined;
   readonly accent?: boolean | undefined;
+  readonly flushLeft?: boolean | undefined;
 }): ReactNode {
   // Hover only highlights the hint; its text never changes.
-  const { short, label, active, theme, onClick, accent = false } = props;
+  const { short, label, active, theme, onClick, accent = false, flushLeft = false } = props;
   const [hovered, setHovered] = useState(false);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -206,7 +207,7 @@ function ClickableHint(props: {
         alignItems: "center",
         flexShrink: 0,
         backgroundColor: bgColor(bg),
-        paddingLeft: 1,
+        paddingLeft: flushLeft && !accent ? 0 : 1,
         paddingRight: 1,
       }}
     >
@@ -237,17 +238,16 @@ function ClickableHint(props: {
 
 interface Segment {
   readonly key: string;
-  readonly node: ReactNode;
+  readonly render: (first: boolean) => ReactNode;
 }
 
-/** Left-hand segments, each preceded by a separator except the first. */
 function SegmentRow(props: { readonly segments: readonly Segment[]; readonly theme: Theme }): ReactNode {
   return (
     <>
-      {props.segments.map(({ key, node }, index) => (
+      {props.segments.map(({ key, render }, index) => (
         <box key={key} style={{ flexDirection: "row", alignItems: "center", flexShrink: 0 }}>
           {index > 0 ? sep(props.theme) : null}
-          {node}
+          {render(index === 0)}
         </box>
       ))}
     </>
@@ -302,8 +302,8 @@ function busySegments(props: StatusLineProps, compacting: boolean, frame: number
   const activityText = compacting ? "compacting" : formatActivity(activity, activityMax);
   const segments: Segment[] = [{
     key: "activity",
-    node: (
-      <box style={{ flexDirection: "row", paddingLeft: 1, flexShrink: 1, minWidth: 0 }}>
+    render: () => (
+      <box style={{ flexDirection: "row", flexShrink: 1, minWidth: 0 }}>
         <text selectable={false} content={SPINNER_FRAMES[frame] ?? ""} style={{ fg: theme.spinner, flexShrink: 0 }} />
         {density !== "xs" && activityText ? (
           <text selectable={false} content={` ${clip(activityText, activityMax)}`} style={{ fg: theme.activity, flexShrink: 1 }} />
@@ -314,8 +314,8 @@ function busySegments(props: StatusLineProps, compacting: boolean, frame: number
   if (cancelArmed || (density !== "xs" && !compacting)) {
     segments.push({
       key: "cancel",
-      node: <ClickableHint short={cancelArmed ? armedCancelHint() : busyCancelHint(density).short}
-        active={cancelArmed} theme={theme} accent onClick={onRequestCancel} />,
+      render: (first) => <ClickableHint short={cancelArmed ? armedCancelHint() : busyCancelHint(density).short}
+        active={cancelArmed} theme={theme} accent flushLeft={first} onClick={onRequestCancel} />,
     });
   }
   return segments;
@@ -326,16 +326,16 @@ function idleSegments(props: StatusLineProps, runningSubagents: number): Segment
   const { onOpenCommands, onCutDraft, onClearDraft, onToggleThinking, onToggleOutput, thinkingExpanded = false, outputExpanded = false } = props;
   const segments: Segment[] = [];
   if (cancelArmed) {
-    segments.push({ key: "cancel", node: <ClickableHint short={armedCancelHint()} active theme={theme} accent onClick={onRequestCancel} /> });
+    segments.push({ key: "cancel", render: (first) => <ClickableHint short={armedCancelHint()} active theme={theme} accent flushLeft={first} onClick={onRequestCancel} /> });
   } else if (runningSubagents > 0) {
     segments.push({
       key: "stop-subagents",
-      node: <ClickableHint id="status-stop-subagents" short={stopSubagentsHint()} active={false} theme={theme} accent onClick={onStopSubagents} />,
+      render: (first) => <ClickableHint id="status-stop-subagents" short={stopSubagentsHint()} active={false} theme={theme} accent flushLeft={first} onClick={onStopSubagents} />,
     });
   }
   for (const key of idleHintIds(statusDensityForWidth(props.width), hasDraft)) {
     const hint = (short: string, label: string | undefined, active: boolean, onClick?: () => void): void => {
-      segments.push({ key, node: <ClickableHint short={short} label={label} active={active} theme={theme} onClick={onClick} /> });
+      segments.push({ key, render: (first) => <ClickableHint short={short} label={label} active={active} theme={theme} flushLeft={first} onClick={onClick} /> });
     };
     if (key === "commands") hint("/", undefined, false, onOpenCommands);
     if (key === "cut-draft") hint("ctrl+X", "cut", false, onCutDraft);
@@ -361,13 +361,13 @@ function useStatusSegments(props: StatusLineProps, state: SessionState): Segment
   if (hasActivePlan && !planVisible) {
     segments.push({
       key: "tasks",
-      node: <ClickableHint id="status-tasks-toggle" short="ctrl+H" label="tasks" active={planVisible} theme={theme} onClick={onTogglePlan} />,
+      render: (first) => <ClickableHint id="status-tasks-toggle" short="ctrl+H" label="tasks" active={planVisible} theme={theme} flushLeft={first} onClick={onTogglePlan} />,
     });
   }
   const queued = state.queued.length;
   if (queued > 0) {
     const content = busy || density === "sm" ? `${queued}q` : `${queued} queued`;
-    segments.push({ key: "queued", node: <text selectable={false} content={content} style={{ fg: theme.mode, flexShrink: 0 }} /> });
+    segments.push({ key: "queued", render: () => <text selectable={false} content={content} style={{ fg: theme.mode, flexShrink: 0 }} /> });
   }
   return segments;
 }
@@ -379,7 +379,7 @@ function useStatusLocation({ theme, width, hideLocation }: StatusLineProps, lead
   return (
     <box style={{
       flexDirection: "row", flexShrink: 1, minWidth: 0, maxWidth: "100%", overflow: "hidden",
-      justifyContent: leads ? "flex-start" : "flex-end", paddingLeft: leads ? 1 : 0,
+      justifyContent: leads ? "flex-start" : "flex-end", paddingLeft: 0,
     }}>
       {cwdWidth > 0 ? <CwdViewport content={cwd} width={cwdWidth} theme={theme} /> : null}
       {branch ? (
@@ -410,7 +410,7 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
   return (
     <box style={{
       flexDirection: "row", width: "100%", height: 1, flexShrink: 0, alignItems: "center",
-      justifyContent: "space-between", backgroundColor: bgColor(theme.background), paddingLeft: 1, paddingRight: 1,
+      justifyContent: "space-between", backgroundColor: bgColor(theme.background), paddingLeft: 0, paddingRight: 0,
     }}>
       <box style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0, overflow: "hidden" }}>
         {locationLeads ? location : <SegmentRow segments={segments} theme={theme} />}

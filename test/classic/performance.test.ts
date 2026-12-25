@@ -117,7 +117,7 @@ describe("classic performance safeguards", () => {
     const window = planTranscriptWindow(blocks, 40, 100_000);
     expect(performance.now() - started).toBeLessThan(200);
     expect(window.rows).toHaveLength(40);
-    expect(window.totalRows).toBe(5_000 * 41 - 1);
+    expect(window.totalRows).toBe(5_000 * 41);
   });
 
   it(`folds a ${SEMANTIC_ITEMS}-item semantic transcript within a generous budget`, () => {

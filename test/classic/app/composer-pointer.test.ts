@@ -98,9 +98,10 @@ describe("composer pointer state boundaries", () => {
 describe("classic transcript and composer alignment", () => {
   it.each([24, 28, 40, 80, 120])("spans the full terminal width like the OpenTUI composer at %i columns", async (columns) => {
     await setup("draft", columns, 52);
-    const composer = ui!.lastFrame()!.split("\n").find((line) => line.includes("┏"))!;
-    expect(composer.indexOf("┏")).toBe(0);
-    expect(composer.lastIndexOf("┓")).toBe(columns - 1);
+    const composer = ui!.lastFrame()!.split("\n").find((line) => line.startsWith("━"))!;
+    expect(composer.startsWith("━")).toBe(true);
+    expect(composer.endsWith("━")).toBe(true);
+    expect(composer.length).toBe(columns);
     expect(h!.wiring.composerPointerView!.layout.width).toBe(columns - COMPOSER_CHROME_COLUMNS);
     const point = textPoint("draft", 2);
     click(point.x, point.y);

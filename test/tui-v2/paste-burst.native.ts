@@ -73,13 +73,14 @@ const submitDraft = async (): Promise<string[]> => {
   await settle(() => setup.mockInput.pressEnter());
   return [...sent];
 };
+const composerFrameRows = (frame: readonly string[]): string[] => {
+  const bottom = frame.findLastIndex((line) => /^━+\s*$/.test(line));
+  const top = bottom > 0 ? frame.findLastIndex((line, index) => index < bottom && line.startsWith("━")) : -1;
+  return top >= 0 && bottom > top ? frame.slice(top + 1, bottom) : [];
+};
 const composerLines = (): string[] =>
-  setup
-    .captureCharFrame()
-    .split("\n")
-    .filter((line) => line.includes("┃"))
-    // Drop the frame, the prompt mark and the mode badge that leads the first row.
-    .map((line) => line.replace(/[┃❯]/g, "").replace(/▐[A-Z]+/, "").trim())
+  composerFrameRows(setup.captureCharFrame().split("\n"))
+    .map((line) => line.replace(/❯/g, "").trim())
     .filter((line) => line.length > 0);
 
 function composerEditor(): TextareaRenderable {
@@ -158,12 +159,12 @@ try {
   assert.ok(transcriptMs < 2000, "a transcript paste must leave the UI responsive");
   const pasteFrame = setup.captureCharFrame().split("\n");
   const badgeRow = pasteFrame.findIndex((line) => /\d+ lines pasted/.test(line));
-  assert.ok(badgeRow >= 0 && pasteFrame[badgeRow]?.includes("┃"), "the paste count belongs inside the composer");
+  assert.ok(badgeRow >= 0 && composerFrameRows(pasteFrame).includes(pasteFrame[badgeRow]!), "the paste count belongs inside the composer");
   assert.match(pasteFrame[badgeRow]!, /\[\d+ lines pasted #\d+ · ctrl\+E\]/, "the expansion hint is inside the pasted-text brackets before hovering");
   await settle(() => setup.mockMouse.moveTo(pasteFrame[badgeRow]!.indexOf("[") + 2, badgeRow));
   const hoverFrame = setup.captureCharFrame().split("\n");
   const hint = hoverFrame.find((line) => line.includes("double-click to expand"));
-  assert.ok(hint?.includes("┃"), "the hover preview belongs inside the composer too");
+  assert.ok(hint !== undefined && composerFrameRows(hoverFrame).includes(hint), "the hover preview belongs inside the composer too");
   const hoverPoint = [pasteFrame[badgeRow]!.indexOf("[") + 2, badgeRow] as const;
   for (let index = 0; index < 6; index += 1) {
     await settle(() => setup.mockMouse.moveTo(hoverPoint[0] + index % 2, hoverPoint[1]));

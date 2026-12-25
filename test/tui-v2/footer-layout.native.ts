@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { act, createElement } from "react";
+import { RGBA } from "@opentui/core";
 import { testRender } from "@opentui/react/test-utils";
 import { App } from "../../src/tui-v2/app/App.js";
 import { installShrinkResizeGuard } from "../../src/tui-v2/bootstrap/shrink-resize-guard.js";
@@ -9,6 +10,7 @@ import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-r
 import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
 import { composerActionPort } from "../../src/ui-core/composer/composer-action-port.js";
 import { CONTEXT_EDIT_ICON } from "../../src/ui-core/rendering/context-limit.js";
+import { colorHex, composerBorderToken, themeFor } from "../../src/ui-core/rendering/theme.js";
 import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
 import type { RunTurnHandlers } from "../../src/app/ports/agent-port.js";
 import "./offline-free-catalog.js";
@@ -34,12 +36,31 @@ async function settle(action: () => void): Promise<void> {
   await act(async () => { action(); await new Promise(resolve => setTimeout(resolve, 30)); });
   await act(async () => { await setup.flush(); });
 }
-/** The footer holds the last row, directly under the composer that carries the mode badge. */
+const theme = themeFor(services.capabilities.themeHint);
+
+function assertComposerModeColor(mode: "agent" | "plan" | "ask"): void {
+  const expected = RGBA.fromHex(colorHex(theme[composerBorderToken(mode)]));
+  const lines = setup.captureSpans().lines;
+  const bottomIndex = lines.findLastIndex((line) => /^━+\s*$/.test(line.spans.map((span) => span.text).join("")));
+  assert.ok(bottomIndex > 1, "missing composer bottom border");
+  const topIndex = lines.findLastIndex((line, index) => index < bottomIndex && line.spans.map((span) => span.text).join("").startsWith("━"));
+  assert.ok(topIndex >= 0, "missing composer top border");
+  const topText = lines[topIndex]!.spans.map((span) => span.text).join("");
+  assert.doesNotMatch(topText, / (agent|plan|ask) /i);
+  const topRule = lines[topIndex]!.spans.find((span) => span.text.includes("━"));
+  const bottomRule = lines[bottomIndex]!.spans.find((span) => span.text.includes("━"));
+  const promptMark = lines[topIndex + 1]!.spans.find((span) => span.text.includes("❯"));
+  assert.ok(topRule?.fg.equals(expected), `expected ${mode} top border ${colorHex(theme[composerBorderToken(mode)])}`);
+  assert.ok(bottomRule?.fg.equals(expected), `expected ${mode} bottom border ${colorHex(theme[composerBorderToken(mode)])}`);
+  assert.ok(promptMark?.fg.equals(expected), `expected ${mode} prompt mark ${colorHex(theme[composerBorderToken(mode)])}`);
+}
+
 function assertFooterLast(height: number): void {
   const rows = setup.captureCharFrame().split("\n");
   assert.match(rows[height - 1]!, new RegExp(`${CONTEXT_EDIT_ICON} \\d`), rows[height - 1]);
-  assert.match(rows[height - 2]!, /^┗━+┛\s*$/, rows[height - 2]);
-  assert.ok(rows.some((row) => /┃ ▐AGENT +❯/.test(row)), "the composer leads with the mode badge");
+  assert.match(rows[height - 2]!, /^━+\s*$/, rows[height - 2]);
+  assert.ok(rows.some((row) => /^━+ free/.test(row)), "the composer top border omits the mode badge before provider meta");
+  assert.ok(rows.some((row) => /^❯ /.test(row)), "the composer row leads with the prompt mark");
 }
 
 try {
@@ -64,18 +85,23 @@ try {
     assertFooterLast(height);
     await settle(() => composerActionPort.clear());
   }
+  assertComposerModeColor("agent");
   await settle(() => setup.mockInput.pressKey("\x1b[Z"));
   assert.equal(services.session.getState().mode, "plan");
   assert.match(setup.captureCharFrame(), /PLAN MODE/);
-  assert.match(setup.captureCharFrame(), /┃ ▐PLAN +❯/);
+  assert.doesNotMatch(setup.captureCharFrame(), /^━+ plan\b/m);
+  assertComposerModeColor("plan");
   await settle(() => services.session.setMode("ask"));
   assert.match(setup.captureCharFrame(), /ASK MODE/);
-  assert.match(setup.captureCharFrame(), /┃ ▐ASK +❯/);
+  assert.doesNotMatch(setup.captureCharFrame(), /^━+ ask\b/m);
+  assertComposerModeColor("ask");
   await settle(() => services.session.setMode("agent"));
   assert.match(setup.captureCharFrame(), /AGENT MODE/);
+  assertComposerModeColor("agent");
   let pending: ReturnType<typeof services.session.submit> | undefined;
   await settle(() => { pending = services.session.submit("measure generation"); });
   assert.ok(finish);
+  assert.doesNotMatch(setup.captureCharFrame(), /^━+ (?:agent|plan|ask)  /m);
   await settle(() => activeHandlers?.onEvent({ type: "model-submitted" }));
   assert.match(setup.captureCharFrame().split("\n")[39]!, /-- tps/);
   await settle(() => activeHandlers?.onEvent({ type: "generation-progress", metrics: { phase: "tool", outputTokens: 60, durationMs: 2_000, estimated: true } }));

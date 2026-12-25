@@ -23,8 +23,9 @@ afterEach(() => {
 function expectFooterLast(frame: readonly string[], rows: number): void {
   const plain = frame.map((row) => row.replace(/\x1b\[[0-9;]*m/g, ""));
   expect(plain[rows - 1]).toContain(`${CONTEXT_EDIT_ICON} `);
-  expect(plain[rows - 2]).toMatch(/^┗━+┛$/);
-  expect(plain.some((row) => /┃ [▐ ]AGENT +❯/.test(row))).toBe(true);
+  expect(plain[rows - 2]).toMatch(/^━+$/);
+  expect(plain.some((row) => /^━+ agent  \S/.test(row))).toBe(true);
+  expect(plain.some((row) => /^❯ /.test(row))).toBe(true);
 }
 
 it.each([[40, 12], [80, 24], [120, 40], [160, 50]])("keeps classic footer on the last row at %i×%i", async (columns, rows) => {
@@ -69,6 +70,7 @@ it.each([40, 80])("renders live, exact, idle, and next-turn TPS below the classi
     await vi.waitFor(() => expect(handlers).toBeDefined());
     handlers!.onEvent({ type: "generation-progress", metrics: { phase: "reasoning", outputTokens: 1_000, durationMs: 4_000 } });
     await vi.waitFor(() => expect(footer()).toContain("250.0 tps"));
+    expect(rendered.lastFrame()!.split("\n")[20]).not.toContain(" agent ");
     expect(footer()).not.toMatch(/think|thk/);
     handlers!.onEvent({ type: "generation-progress", metrics: { phase: "response", outputTokens: 100, durationMs: 2_000, estimated: true } });
     await vi.waitFor(() => expect(footer()).toContain("~50.0 tps"));
@@ -134,6 +136,60 @@ it.each([40, 80, 120].flatMap((columns) =>
       expect(transcript).not.toMatch(/tok\/s|\btps\b/);
     });
     expect(h.services.session.getState().generation).toEqual({ outputTokens: 566, durationMs: 10_000 });
+  } finally {
+    finish?.();
+    await pending;
+  }
+});
+
+it("keeps one blank row between overflowing transcript blocks and the composer", async () => {
+  let handlers: RunTurnHandlers | undefined;
+  let finish: (() => void) | undefined;
+  const h = createHarness({
+    columns: 80, rows: 20,
+    agent: {
+      async runTurn(_request, next) {
+        handlers = next;
+        await new Promise<void>((resolve) => { finish = resolve; });
+        return createTurnOutcome({ status: "succeeded", answer: "done", steps: 1, remainingCriteria: [] });
+      },
+    },
+  });
+  harness = h;
+  ui = render(createElement(ServicesProvider, {
+    services: h.services, children: createElement(ClassicApp, { wiring: h.wiring }),
+  }));
+  const pending = h.services.session.submit("overflow transcript");
+  try {
+    await vi.waitFor(() => expect(handlers).toBeDefined());
+    handlers!.onEvent({ type: "turn-start", prompt: "overflow transcript" });
+    for (let i = 1; i <= 8; i += 1) {
+      handlers!.onEvent({ type: "tool-call", id: `c${i}`, name: "shell.exec", argsDisplay: `echo ${i}` });
+      handlers!.onEvent({ type: "tool-start", id: `c${i}` });
+      handlers!.onEvent({ type: "tool-output", id: `c${i}`, chunk: "line\n".repeat(4) });
+      handlers!.onEvent({ type: "tool-result", id: `c${i}`, ok: true, summary: `done ${i}` });
+    }
+    let lastBottomLine = "";
+    await vi.waitFor(() => {
+      const lines = ui!.lastFrame()!.split("\n").map((row) => row.replace(/\x1b\[[0-9;]*m/g, ""));
+      const composerTop = lines.findIndex((row) => /^━+/.test(row));
+      expect(composerTop).toBeGreaterThan(2);
+      expect(lines[composerTop - 1]?.trim()).toBe("");
+      expect(lines[composerTop - 2]?.trim()).not.toBe("");
+      lastBottomLine = lines[composerTop - 2]!;
+      const lastToolStart = lines.findLastIndex((row, idx) => idx < composerTop && row.includes("Shell "));
+      expect(lastToolStart).toBeGreaterThan(1);
+      expect(lines[lastToolStart - 1]?.trim()).toBe("");
+      expect(lines[lastToolStart - 2]?.trim()).not.toBe("");
+    });
+    h.wiring.scrollFeed(1);
+    await vi.waitFor(() => {
+      const lines = ui!.lastFrame()!.split("\n").map((row) => row.replace(/\x1b\[[0-9;]*m/g, ""));
+      const composerTop = lines.findIndex((row) => /^━+/.test(row));
+      expect(composerTop).toBeGreaterThan(2);
+      expect(lines[composerTop - 1]).toContain(lastBottomLine.trim().slice(0, 20));
+      expect(lines[composerTop - 1]).toContain("[↓ Jump to latest]");
+    });
   } finally {
     finish?.();
     await pending;

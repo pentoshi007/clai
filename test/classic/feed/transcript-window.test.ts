@@ -17,7 +17,7 @@ function block(id: number, lines: readonly string[]): FeedBlock {
 function flattened(blocks: readonly FeedBlock[]): string[] {
   return blocks.flatMap((entry, index) => [
     ...entry.lines.map((_, line) => `${entry.key}:${line}`),
-    ...(index < blocks.length - 1 ? [`${entry.key}:gap`] : []),
+    ...(index < blocks.length - 1 || entry.lines.length > 0 ? [`${entry.key}:gap`] : []),
   ]);
 }
 
@@ -25,16 +25,16 @@ describe("indexed transcript windows", () => {
   it("accounts for the extra response-to-summary row and anchors either gap independently", () => {
     const summary = { ...block(2, ["Worked for 1s"]), kind: "turn-summary" } as const;
     const blocks = [block(1, ["Answer"]), summary];
-    const window = planTranscriptWindow(blocks, 4, 0);
-    expect(window.rows.map(row => row.line)).toEqual(["Answer", "", "", "Worked for 1s"]);
-    expect(window.totalRows).toBe(4);
-    expect(new Set(window.rows.map(row => row.key)).size).toBe(4);
+    const window = planTranscriptWindow(blocks, 5, 0);
+    expect(window.rows.map(row => row.line)).toEqual(["Answer", "", "", "Worked for 1s", ""]);
+    expect(window.totalRows).toBe(5);
+    expect(new Set(window.rows.map(row => row.key)).size).toBe(5);
     for (const row of window.rows.slice(1, 3)) {
       const offset = offsetForTranscriptAnchor(blocks, 1, { blockKey: row.block.key, lineIndex: row.lineIndex, gapOffset: row.gapOffset });
       expect(planTranscriptWindow(blocks, 1, offset!).rows[0]?.key).toBe(row.key);
     }
     const noResponse = planTranscriptWindow([{ ...block(1, ["Prompt"]), kind: "user" }, summary], 4, 0);
-    expect(noResponse.rows.map(row => row.line)).toEqual(["Prompt", "", "Worked for 1s"]);
+    expect(noResponse.rows.map(row => row.line)).toEqual(["Prompt", "", "Worked for 1s", ""]);
   });
 
   it("does not rescan offscreen blocks on each scroll", () => {
@@ -49,7 +49,7 @@ describe("indexed transcript windows", () => {
     expect(window.rows).toHaveLength(40);
     expect(readLines.mock.calls.length).toBeLessThan(200);
     readLines.mockClear();
-    expect(totalTranscriptRows(blocks)).toBe(19_999);
+    expect(totalTranscriptRows(blocks)).toBe(20_000);
     expect(readLines).not.toHaveBeenCalled();
   });
 
@@ -73,7 +73,7 @@ describe("indexed transcript windows", () => {
     const first = block(0, ["a", "b"]);
     const last = block(1, ["c"]);
     const blocks = [first, last];
-    expect(totalTranscriptRows(blocks)).toBe(4);
+    expect(totalTranscriptRows(blocks)).toBe(5);
     const grown = { ...last, lines: ["c", "d", "e"] };
     for (const next of [[first, grown], [first, last, block(2, ["f"])], [last, first], [grown], []]) {
       const flat = flattened(next);

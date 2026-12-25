@@ -14,7 +14,7 @@ import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js
 import { formatAttachmentReference } from "../../ui/mentions.js";
 import { getConfig, getProviderModel } from "../../store/config.js";
 import type { AppServices } from "../../ui-core/bootstrap/composition-root.js";
-import type { Theme } from "../../ui-core/rendering/theme.js";
+import { colorHex, composerBorderToken, type Theme } from "../../ui-core/rendering/theme.js";
 import { chordFromKeyEvent } from "../input/chord-from-opentui-key.js";
 import { resolvePlanInteraction } from "../components/plan/plan-interaction.js";
 import { PromptHistory, recallPromptHistory } from "../../ui-core/composer/prompt-history.js";
@@ -718,7 +718,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
   const boxHeight = textRows + previewRows + 2;
   const delivery = props.running && !props.inputSuspended ? session.followUpMode : undefined;
   const metaShown = clipComposerMeta(metaLabel, inputWidth, delivery);
-  const chromeFg = shouldOwnKeyboard ? theme.inputBorder : theme.muted;
+  const chromeFg = shouldOwnKeyboard ? colorHex(theme[composerBorderToken(session.mode)]) : theme.muted;
 
   function focusComposer(): boolean {
     if (props.inputSuspended) return false;
@@ -800,7 +800,6 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
         boxRef={boxRef}
         editorRef={editorRef}
         focused={shouldOwnKeyboard}
-        mode={session.mode}
         placeholder={composerPlaceholder({
           phase: props.inputSuspended ? "suspended" : props.running ? "running" : "idle",
           followUpMode: delivery,
@@ -820,7 +819,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
           <PastePreview
             entry={hoveredPaste}
             theme={theme}
-            width={inputWidth - 4}
+            width={inputWidth - 1}
             maxRows={previewRows}
             onExpand={expandPasteChip}
           />

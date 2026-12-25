@@ -284,7 +284,7 @@ describe("feed world remapping (03-RENDER-MODEL §10)", () => {
       turnId: undefined,
       sequence: 0,
     };
-    const window = planTranscriptWindow([block], 2, 0);
+    const window = planTranscriptWindow([block], 2, 1);
     harness.wiring.observeFeed({
       columns: 96,
       generation: harness.wiring.feedGenerationValue,
@@ -328,7 +328,7 @@ describe("feed world remapping (03-RENDER-MODEL §10)", () => {
       { width: 58, colorMode: "truecolor" },
     ).map((line, index) => `${index === 0 ? "• " : "  "}${line}`);
     const block: FeedBlock = { key: "0:a", itemId: "a", kind: "assistant", open: false, lines, turnId: undefined, sequence: 0 };
-    const window = planTranscriptWindow([block], lines.length, 0);
+    const window = planTranscriptWindow([block], lines.length, 1);
     harness.wiring.observeFeed({ columns: 96, generation: harness.wiring.feedGenerationValue, navigationVersion: harness.wiring.feedNavigationVersion, requestedOffset: harness.wiring.liveOffsetValue, blocks: [block], window } as never);
     harness.wiring.setTranscriptSelectionGeometry({ left: 0, top: 0 });
     const write = vi.spyOn(harness.services.ports.clipboard, "writeText");

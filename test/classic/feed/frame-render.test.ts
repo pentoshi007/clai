@@ -153,7 +153,9 @@ describe("the transcript window scrolls as one page", () => {
     const window = planTranscriptWindow(blocks, 10, 0);
     expect(window.offset).toBe(0);
     expect(window.lastItemId).toBe(blocks.at(-1)?.itemId);
-    expect(window.rows.at(-1)?.line).toBe(blocks.at(-1)?.lines.at(-1));
+    expect(window.rows.at(-1)).toMatchObject({ line: "", lineIndex: undefined, gapOffset: 0 });
+    expect(window.rows.at(-2)?.line).toBe(blocks.at(-1)?.lines.at(-1));
+    expect(planTranscriptWindow(blocks, 10, 1).rows.at(-1)?.line).toBe(blocks.at(-1)?.lines.at(-1));
   });
 
   it("shows the intro card when scrolled to the very top", () => {

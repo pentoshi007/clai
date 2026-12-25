@@ -18,7 +18,7 @@ describe("LiveTail transcript selection", () => {
       turnId: undefined,
       sequence: 0,
     };
-    const window = planTranscriptWindow([block], 1, 0);
+    const window = planTranscriptWindow([block], 1, 1);
     const document = classicTranscriptDocument([block]);
     const selection = {
       activePane: "transcript" as const,
@@ -45,7 +45,7 @@ describe("LiveTail transcript selection", () => {
       turnId: undefined,
       sequence: 0,
     };
-    const window = planTranscriptWindow([block], 1, 0);
+    const window = planTranscriptWindow([block], 1, 1);
     const document = classicTranscriptDocument([block]);
     const selection = {
       activePane: "transcript" as const,

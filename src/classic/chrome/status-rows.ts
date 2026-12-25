@@ -40,7 +40,7 @@ function paintKeyHint(ink: InkTheme, hint: KeyHint, active: boolean): string {
 
 
 export const STATUS_INSET_COLUMNS = 0;
-const STATUS_RIGHT_INSET_COLUMNS = STATUS_INSET_COLUMNS + 1;
+const STATUS_RIGHT_INSET_COLUMNS = STATUS_INSET_COLUMNS;
 
 export function insetRow(text: string): string {
   const pad = " ".repeat(STATUS_INSET_COLUMNS);
@@ -92,8 +92,7 @@ const LOCATION_METRICS_GAP = 3;
 /** Smallest gap kept between the left hints and the right-hand group. */
 const LEFT_RIGHT_GAP = 2;
 
-/** Leading columns that line the first hint up under the composer's mode badge. */
-const LEFT_INSET = "  ";
+const LEFT_INSET = "";
 
 function metricSegments(input: StatusViewInput): { readonly context: string; readonly rate: string } {
   const usage: ContextUsageSnapshot = input.contextUsage ?? {

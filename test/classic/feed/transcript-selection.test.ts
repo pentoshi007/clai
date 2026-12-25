@@ -42,7 +42,7 @@ describe("classic transcript selection", () => {
 
   it("maps terminal geometry, source line indices, and wide columns to anchors", () => {
     const blocks = [block("0:a", "a", ["zero", "A界B"]), block("0:b", "b", ["last"])];
-    const window = planTranscriptWindow(blocks, 4, 0);
+    const window = planTranscriptWindow(blocks, 4, 1);
     expect(window.rows.map((row) => row.lineIndex)).toEqual([0, 1, undefined, 0]);
     expect(anchorAtTranscriptPointer(window, 5, 3, { left: 2, top: 2 })).toEqual({
       blockId: "0:a",
@@ -71,7 +71,7 @@ describe("classic transcript selection", () => {
 
   it("reports the cell under the pointer, clamping past the line end and spanning wide glyphs", () => {
     const blocks = [block("0:a", "a", ["A界B"])];
-    const window = planTranscriptWindow(blocks, 1, 0);
+    const window = planTranscriptWindow(blocks, 1, 1);
     const geometry = { left: 0, top: 0 };
     const offsets = (x: number) => {
       const cell = cellAtTranscriptPointer(window, x, 0, geometry)!;

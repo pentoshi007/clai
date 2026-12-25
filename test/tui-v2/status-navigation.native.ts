@@ -31,7 +31,6 @@ async function mountStatus(services: AppServices, width: number, planVisible: bo
     boxRef: composerRef,
     editorRef: createRef<TextareaRenderable>(),
     focused: false,
-    mode: "agent",
     placeholder: "",
     width,
     boxHeight: 3,
@@ -79,7 +78,7 @@ function assertSpacing(view: Awaited<ReturnType<typeof mountStatus>>, queued = t
   assert.doesNotMatch(row, /\bctx\b/);
   const context = contextPattern.exec(row);
   assert.ok(context, row);
-  assert.equal(context.index + context[0].trimEnd().length, composer.x + composer.width - 1, `context stays inside the composer border: ${row}`);
+  assert.equal(context.index + context[0].trimEnd().length, composer.x + composer.width, `context stays aligned with the composer border: ${row}`);
   const rate = "-- tps · ";
   assert.equal(row.slice(context.index - rate.length, context.index), rate, row);
   const beforeMetrics = row.slice(0, context.index - rate.length);
@@ -88,7 +87,7 @@ function assertSpacing(view: Awaited<ReturnType<typeof mountStatus>>, queued = t
   const hasSegments = /│|ctrl\+|queued|esc/.test(beforeBranch) || /^\s*\d+q/.test(beforeBranch);
   const locationLeads = branchStart >= 0 && !hasSegments;
   if (locationLeads) {
-    assert.match(row.slice(composer.x, composer.x + 3), /^ {2}\S/, `an idle footer leads with the location under the badge: ${row}`);
+    assert.match(row.slice(composer.x, composer.x + 1), /^\S/, `an idle footer leads with the location flush left under the prompt mark: ${row}`);
   } else if (branchStart >= 0 && beforeMetrics.slice(branchStart + 1).trim() !== "") {
     assert.match(beforeMetrics, /\S {3}$/, `location/branch and metrics have a three-column gap: ${row}`);
   }
