@@ -19,6 +19,7 @@ import {
 } from "./compaction-recent-history.js";
 import { reconcileCompactionUserInstructions } from "./compaction-user-instructions.js";
 import { activeSkillMessages, compactedSkills, renderSkillRecovery, withoutSkillRecovery } from "./compaction-skills.js";
+import { isSecurityWorkflowReminderMessage } from "../security-reminders.js";
 import { redactUserCredentialsFromMemory } from "./user-credentials.js";
 import {
   canonicalMemoryLayout,
@@ -310,7 +311,8 @@ function continuationHistory(source: Source, retainedStart: number) {
   const live = completed ? undefined : latestUserMessage(messages);
   const protectedMessages = activeSkillMessages(messages, skills.length ? live : undefined);
   if (live) protectedMessages.add(live);
-  const tail = retainedContinuation(messages, retainedStart, protectedMessages);
+  const tail = retainedContinuation(messages, retainedStart, protectedMessages)
+    .filter(message => !isSecurityWorkflowReminderMessage(message));
   const retained = new Set(tail);
   const middle = new Set(messages.slice(retainedStart, tailStart).filter(message => retained.has(message)));
   for (const message of middle) {

@@ -34,6 +34,7 @@ import {
   type ContextUsageTarget,
 } from "./session-context-usage.js";
 import { createSessionPolicy, isAbortError, type SessionPolicy } from "../../agent/session-policy.js";
+import { resetSecurityReminderState } from "../../agent/security-reminders.js";
 import { SubagentManager } from "../../agent/subagents/manager.js";
 import { claimDiscardedAttemptUsage, knownAttemptUsage, type OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import { getActiveProjectRoot } from "../../agent/project-root.js";
@@ -752,6 +753,8 @@ export class SessionController implements Disposable {
       this.policy = createSessionPolicy(this.sessionIdValue);
       this.persistence.rebind(options.persistenceRevision);
       void this.deps.interactiveSessions?.activateOwner(this.sessionIdValue).catch(() => undefined);
+    } else {
+      this.policy.securityReminder = undefined;
     }
     this.prompts.rebind();
     this.resetPromptHistory();
@@ -1131,6 +1134,7 @@ export class SessionController implements Disposable {
           if (result.summarized) {
             this.contentVersion += 1;
             this.lastMainRequestSnapshot = undefined;
+            resetSecurityReminderState(this.policy, reported.afterTokens);
             this.noteContextCompacted(reported.afterTokens, reported.scope, compactionId);
           }
           this.notifyState();

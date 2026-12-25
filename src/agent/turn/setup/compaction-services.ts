@@ -70,6 +70,7 @@ export interface CompactionServicesInput {
   readonly skillsBlock: () => string | undefined;
   readonly planApproved: () => boolean;
   readonly resetReadOnlyGuard: () => void;
+  readonly onCompacted?: ((afterTokens: number) => void) | undefined;
   readonly restoreRequestContext: (target: ChatMessage[]) => void;
   readonly refreshSessionState: (plan: SessionPlan | undefined, target: ChatMessage[]) => void;
   readonly setLastCompactionMsgCount: (count: number) => void;
@@ -193,6 +194,7 @@ export const createCompactionServices = (
     skillsBlock: input.skillsBlock,
     planApproved: input.planApproved,
     resetReadOnlyGuard: input.resetReadOnlyGuard,
+    onCompacted: input.onCompacted,
     refreshSessionState: (plan, target) => refreshCompactedSession(target, () => {
       input.restoreRequestContext(target);
       input.refreshSessionState(plan, target);

@@ -71,6 +71,7 @@ export interface CompactionCoordinatorPorts {
   readonly skillsBlock: () => string | undefined;
   readonly planApproved: () => boolean;
   readonly resetReadOnlyGuard: () => void;
+  readonly onCompacted?: ((afterTokens: number) => void) | undefined;
   readonly refreshSessionState: (plan: SessionPlan | undefined, target: ChatMessage[]) => void;
   readonly outputReserve?: ((toolsAttached: boolean) => number) | undefined;
   readonly thinking?: (() => ReasoningPreference | undefined) | undefined;
@@ -192,6 +193,7 @@ function commitCompaction(
   ports.messages.splice(0, ports.messages.length, ...candidate);
   ports.attempts.recordSuccess(attemptKey);
   ports.resetReadOnlyGuard();
+  ports.onCompacted?.(afterTokens);
   ports.clearSuccessfulRequestSnapshot();
   ports.setLastCompactionMsgCount(ports.messages.length);
   ports.clearProviderMeasurement();
