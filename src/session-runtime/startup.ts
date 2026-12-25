@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { safeCwd } from "../os/cwd.js";
 import { updateOriginEnvironment } from "../os/update-origin.js";
+import { windowsRuntimeEnvironment } from "../os/windows-architecture.js";
 import { findBunExecutable, isBunRuntime } from "../os/bun-runtime.js";
 import { probeRuntime } from "./discovery.js";
 import {
@@ -41,7 +42,7 @@ function childEnvironment(payload: string): NodeJS.ProcessEnv {
   delete env[RUNTIME_SESSION_ENV];
   delete env[RUNTIME_VIEWS_ENV];
   env[RUNTIME_HOST_ENV] = payload;
-  return env;
+  return isBunRuntime() ? windowsRuntimeEnvironment(env) : env;
 }
 
 function brokerLaunch(options: RuntimeStartupOptions): RuntimeLaunchSpec {

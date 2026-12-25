@@ -45,3 +45,15 @@ export function targetBuildArguments(target: ReleaseTarget, output: string): str
     ...exclude.flatMap((name) => ["--external", name]),
   ];
 }
+
+export function verifyWindowsBundle(inputs: Record<string, { imports: { path: string; original?: string }[] }>): void {
+  const modules = Object.keys(inputs).map(path => path.replaceAll("\\", "/"));
+  const references = Object.values(inputs).flatMap(input => input.imports.flatMap(item => [item.path, item.original ?? ""]));
+  const forbidden = /(?:^|[\\/])(?:@opentui|tui-v2)(?:[\\/]|$)|(?:lib)?opentui\.dll/i;
+  const leak = [...modules, ...references].find(path => forbidden.test(path));
+  if (leak) throw new Error(`Windows build includes OpenTUI: ${leak}`);
+  for (const entry of ["start-classic", "runtime-view"]) {
+    const file = `src/classic/bootstrap/${entry}.tsx`;
+    if (!modules.some(path => path.endsWith(file))) throw new Error(`Windows build missing ${file}`);
+  }
+}

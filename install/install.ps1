@@ -19,7 +19,9 @@ $skipChecksum = $env:CLAI_SKIP_CHECKSUM -eq "1"
 $noMirror = $env:CLAI_NO_MIRROR -eq "1"
 $mirrorBase = if ($env:CLAI_DOWNLOAD_BASE) { $env:CLAI_DOWNLOAD_BASE.Trim().TrimEnd('/') } else { "https://downloads.clai.aniketpandey.website" }
 
-$arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } elseif ([Environment]::Is64BitOperatingSystem) { "x64" } else { "x64" }
+$machineArch = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')
+$isArm64 = @($machineArch, $env:PROCESSOR_ARCHITEW6432, $env:PROCESSOR_ARCHITECTURE) -contains 'ARM64'
+$arch = if ($isArm64 -or $env:PROCESSOR_IDENTIFIER -match '^ARM(v\d+|64)\b') { 'arm64' } else { 'x64' }
 $name = "clai-bun-windows-${arch}.exe"
 $sumName = "${name}.sha256"
 

@@ -1,4 +1,5 @@
 import type { SudoAuthOutcome } from "../../tools/sudo-session.js";
+import { nativeArchitecture } from "../../os/windows-architecture.js";
 export { downloadBinary } from "./download.js";
 export { installDirectBinary } from "./native.js";
 export { installViaPackageManager } from "./package-managers.js";
@@ -32,7 +33,7 @@ export interface PlatformTarget {
   readonly file: string;
 }
 
-export function currentPlatformTarget(platform = process.platform, arch = process.arch): PlatformTarget {
+export function currentPlatformTarget(platform = process.platform, arch = nativeArchitecture(platform)): PlatformTarget {
   if (platform !== "darwin" && platform !== "linux" && platform !== "win32") throw new Error(`unsupported update OS: ${platform}`);
   if (arch !== "arm64" && arch !== "x64") throw new Error(`unsupported update architecture: ${arch}`);
   const p = platform === "win32" ? "windows" : platform;

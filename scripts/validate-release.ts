@@ -49,7 +49,13 @@ if (assetArg) {
   const asset = resolve(assetArg);
   const info = await stat(asset);
   if (!info.isFile() || info.size === 0) throw new Error(`Release asset is empty: ${asset}`);
-  const digest = createHash("sha256").update(await readFile(asset)).digest("hex");
+  const bytes = await readFile(asset);
+  if (asset.endsWith(".exe")) {
+    for (const marker of ["@opentui/", "@opentui\\", "libopentui.dll", "startTuiV2", "mountOpenTuiRuntimeView"]) {
+      if (bytes.includes(marker)) throw new Error(`OpenTUI reference in Windows executable ${asset}: ${marker}`);
+    }
+  }
+  const digest = createHash("sha256").update(bytes).digest("hex");
   if (sidecarArg) {
     const expected = (await readFile(resolve(sidecarArg), "utf8")).trim().split(/\s+/, 1)[0];
     if (digest !== expected) throw new Error(`SHA256 mismatch for ${asset}`);

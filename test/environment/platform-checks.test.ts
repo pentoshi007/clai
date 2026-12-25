@@ -37,7 +37,14 @@ describe("local macOS checks", () => {
     expect(host[0]).toContain("--host");
     expect(host[0]).toContain("test/mcp");
     expect(canonical[0]).toContain("test/rea");
-    expect(canonical[1]).toContain("test/tui-v2/presentation-native.test.ts");
+    expect(canonical[0]).toContain("test/ui-core/ui-selection.test.ts");
+    if (platform === "win32") {
+      expect(canonical[0]).toContain("test/classic/no-opentui.test.ts");
+      expect(canonical.flat().some(path => path.startsWith("test/tui-v2/"))).toBe(false);
+    } else {
+      expect(canonical[0]).toContain("test/tui-v2/compacted-card-native.test.ts");
+      expect(canonical[1]).toContain("test/tui-v2/presentation-native.test.ts");
+    }
     for (const group of [...host, ...canonical]) {
       const { forwarded } = parseArgs(group);
       expect(await isFullSuite(forwarded)).toBe(false);

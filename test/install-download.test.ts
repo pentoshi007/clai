@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,7 +34,10 @@ if (!windows && process.env.PATH?.split(delimiter).some(dir => existsSync(join(d
 describe.each(installers)("%s release downloads", (command) => {
   const posix = command === "sh";
   const os = process.platform === "darwin" ? "darwin" : "linux";
-  const name = posix ? `clai-bun-${os}-${process.arch}` : "clai-bun-windows-x64.exe";
+  const machine = windows ? execFileSync(command, ["-NoProfile", "-NonInteractive", "-Command",
+    "[Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE','Machine')"], { encoding: "utf8" }).trim() : "";
+  const windowsArch = machine === "ARM64" ? "arm64" : "x64";
+  const name = posix ? `clai-bun-${os}-${process.arch}` : `clai-bun-windows-${windowsArch}.exe`;
   let root: string;
   let asset: string;
   let dest: string;

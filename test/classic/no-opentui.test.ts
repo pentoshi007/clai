@@ -86,14 +86,11 @@ describe("the classic frontend never pulls in OpenTUI", () => {
     expect(dynamic).toContain("./classic/bootstrap/start-classic.js");
   });
 
-  it("src/index.ts branches to classic before probing Bun or OpenTUI", () => {
+  it("gates the Bun probe and both renderer imports directly on the target platform", () => {
     const source = readFileSync(INDEX, "utf8");
-    const classicBranch = source.indexOf('ui === "classic"');
-    const bunProbe = source.indexOf("isBunRuntime()");
-    const tuiImport = source.indexOf("./tui-v2/bootstrap/start-tui-v2.js");
-    expect(classicBranch).toBeGreaterThan(-1);
-    expect(classicBranch).toBeLessThan(bunProbe);
-    expect(classicBranch).toBeLessThan(tuiImport);
+    const views = readFileSync(resolve(srcRoot, "session-runtime/view-manager.ts"), "utf8");
+    expect(source).toMatch(/if \(process\.platform !== "win32" && ui === "tui" && prepareTui\(\)\)/);
+    expect(views).toMatch(/if \(process\.platform !== "win32" && options\.ui !== "classic" && isBunRuntime\(\)/);
   });
 
   it("src/index.ts gates the whole interactive flow behind resolveUiChoice", () => {

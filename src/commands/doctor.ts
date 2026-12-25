@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import { commandAvailable, detectPackageManager } from '../os/pkgmgr.js';
 import { detectSystem } from '../os/detect.js';
+import { nativeArchitecture } from '../os/windows-architecture.js';
 import { getConfig, getConfigPath } from '../store/config.js';
 import { getHistoryPath, getSessionsDir } from '../store/history.js';
 import { getFallbackKeysPath, probeKeychain } from '../store/keys.js';
@@ -32,15 +33,35 @@ export async function runDoctor(): Promise<void> {
   console.log(chalk.bold('clai doctor'));
   console.log('Built by: Aniket Pandey, pentoshi007 on GitHub');
   console.log(`OS: ${system.osName} ${system.release} ${system.arch}`);
+  if (nativeArchitecture() !== process.arch) {
+    console.log(chalk.yellow('Windows ARM64 is emulating x64. Install the ARM64 build to avoid emulation crashes.'));
+  }
   console.log(`Shell: ${system.shell}`);
   console.log(`CWD: ${system.cwd}`);
   console.log(`Config: ${getConfigPath()}`);
   console.log(`History: ${getHistoryPath()}`);
   console.log(`Sessions: ${getSessionsDir()}`);
-  const tuiGate = canUseTui();
+  printUiDiagnostics();
+  await printRuntimeDependencies();
+  console.log(`Package manager: ${pkgmgr.id}`);
+  await printConfigDiagnostics();
+  console.log('');
+  console.log(chalk.bold('Providers'));
+  await printProviderKeys();
+  console.log('');
+  console.log(chalk.bold('Tools'));
+  for (const tool of pentestTools) {
+    const available = await commandAvailable(tool);
+    const fix = available ? '' : ` · install: ${pkgmgr.installCommand(tool)}`;
+    console.log(`${available ? chalk.green('✓') : chalk.red('✗')} ${tool}${fix}`);
+  }
+}
+
+function printUiDiagnostics(): void {
   const probe = currentPlatformProbe();
   const selection = explainUiChoice({}, process.env, probe);
-  console.log(`UI default: ${describeUiDefault()}`);
+  const description = process.platform === 'win32' ? 'classic (Ink) only on Windows; noninteractive for pipes' : describeUiDefault();
+  console.log(`UI default: ${description}`);
   console.log(
     `UI resolved now: ${chalk.bold(selection.choice)} ${chalk.dim(`(${selection.source}: ${selection.reason})`)}`,
   );
@@ -51,25 +72,23 @@ export async function runDoctor(): Promise<void> {
       }, stdin ${probe.stdinIsTTY ? 'tty' : 'not a tty'})`,
     )}`,
   );
-  console.log(
-    `UI host: ${tuiGate.ok ? chalk.green('ok for full-screen TUI') : chalk.yellow(`unavailable — ${tuiGate.reason}`)}`,
-  );
-  const bunPath = findBunExecutable();
-  console.log(
-    `OpenTUI runtime: ${
-      isBunRuntime()
-        ? chalk.green('Bun (native FFI ok)')
-        : bunPath
-          ? chalk.yellow(`Node — will re-exec ${bunPath} for TUI`)
-          : chalk.red('Bun missing — OpenTUI cannot start')
-    }`,
-  );
-  if (!isBunRuntime() && !bunPath) {
-    console.log(chalk.dim(openTuiRuntimeHint().split('\n').slice(1).join('\n')));
+  if (process.platform !== 'win32') {
+    const tuiGate = canUseTui();
+    console.log(
+      `UI host: ${tuiGate.ok ? chalk.green('ok for full-screen TUI') : chalk.yellow(`unavailable — ${tuiGate.reason}`)}`,
+    );
+    const bunPath = findBunExecutable();
+    if (isBunRuntime()) console.log(`OpenTUI runtime: ${chalk.green('Bun (native FFI ok)')}`);
+    else if (bunPath) console.log(`OpenTUI runtime: ${chalk.yellow(`Node — will re-exec ${bunPath} for TUI`)}`);
+    else {
+      console.log(`OpenTUI runtime: ${chalk.red('Bun missing — OpenTUI cannot start')}`);
+      console.log(chalk.dim(openTuiRuntimeHint().split('\n').slice(1).join('\n')));
+    }
+    console.log(chalk.dim('  OpenTUI: clai (Bun/native runtime)  ·  classic Ink UI: clai --classic'));
   }
-  console.log(
-    chalk.dim('  OpenTUI: clai (Bun/native runtime)  ·  classic Ink UI: clai --classic'),
-  );
+}
+
+async function printRuntimeDependencies(): Promise<void> {
   let nodePtyOk = false;
   try {
     await import('node-pty');
@@ -104,7 +123,9 @@ export async function runDoctor(): Promise<void> {
     );
     console.log(`         ${chalk.dim(`→ ${getFallbackKeysPath()} (mode 0600, NOT encrypted)`)}`);
   }
-  console.log(`Package manager: ${pkgmgr.id}`);
+}
+
+async function printConfigDiagnostics(): Promise<void> {
   const config = getConfig();
   const toolDialect = resolveToolDialect(
     config.defaultProvider,
@@ -140,15 +161,5 @@ export async function runDoctor(): Promise<void> {
     console.log(
       `Engagement scope: ${chalk.dim('none')} ${chalk.dim(`(create at ${getScopePath()})`)}`,
     );
-  }
-  console.log('');
-  console.log(chalk.bold('Providers'));
-  await printProviderKeys();
-  console.log('');
-  console.log(chalk.bold('Tools'));
-  for (const tool of pentestTools) {
-    const available = await commandAvailable(tool);
-    const fix = available ? '' : ` · install: ${pkgmgr.installCommand(tool)}`;
-    console.log(`${available ? chalk.green('✓') : chalk.red('✗')} ${tool}${fix}`);
   }
 }
