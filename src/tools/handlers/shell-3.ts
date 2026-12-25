@@ -1,21 +1,6 @@
-import { responderJobOptions } from "./responder-job-options.js";
-import { safeCwd } from "../../os/cwd.js";
-import { jobManager, type StartJobOptions } from "../jobs.js";
-import { resolveShellExecBackgroundPolicy } from "../command-intent.js";
-import { type ToolRunOptions, type ToolHandler } from "../tool-types.js";
-import {
-  prepareElevatedBackgroundCommand,
-  tryRunElevatedWithoutTty,
-} from "../elevated-shell.js";
-import {
-  optionalBoolean,
-  optionalNumber,
-  optionalResponseMode,
-  optionalString,
-  requireNumber,
-  requireString,
-  requireStringAllowEmpty,
-} from "./args.js";
+import { jobManager, responderPollingPolicy } from "../jobs.js";
+import type { ToolHandler } from "../tool-types.js";
+import { optionalNumber, optionalString, requireString } from "./args.js";
 
 export const toolRegistry_SHELL_3: Record<string, ToolHandler> = {
   async "shell.jobs"(_args, options) {
@@ -37,7 +22,12 @@ export const toolRegistry_SHELL_3: Record<string, ToolHandler> = {
   },
   async "shell.wait"(args, options) {
     const timeoutMs = optionalNumber(args, "timeoutMs");
-    return jobManager.waitForJob(requireString(args, "id"), {
+    const id = requireString(args, "id");
+    const policy = responderPollingPolicy({ call: { name: "shell.wait", args }, targetJob: jobManager.getJob(id) });
+    if (policy.blocked && policy.reason) {
+      return { ok: true, exitCode: 0, output: policy.reason, suppressedRepeat: true };
+    }
+    return jobManager.waitForJob(id, {
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...(options?.signal ? { signal: options.signal } : {}),
     });

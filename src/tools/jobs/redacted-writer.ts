@@ -8,7 +8,7 @@ import { StringDecoder } from "node:string_decoder";
 
 const PER_FILE_BYTES = 1024 * 1024;
 
-const MAX_STREAM_BYTES = 16 * 1024 * 1024;
+export const MAX_STREAM_BYTES = 16 * 1024 * 1024;
 
 export class RotatingRedactedWriter {
   private stream: WriteStream | undefined;
@@ -27,11 +27,43 @@ export class RotatingRedactedWriter {
   private readonly backpressuredStreams = new Set<WriteStream>();
   private static readonly REDACTION_OVERLAP_CHARS = 4096;
 
+  private replay: Promise<void> | undefined;
+  private deferred: (Buffer | string)[] | undefined;
+
   constructor(private readonly receipt: JobArtifactReceipt) {
     this.acceptedBytes = receipt.bytes;
   }
 
+  restore(chunks: Iterable<Buffer>): void {
+    const history = [...chunks];
+    if (!history.length) return;
+    this.deferred = history;
+    this.replay = this.writeHistory(history);
+  }
+
+  private async writeHistory(history: (Buffer | string)[]): Promise<void> {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    try {
+      for (const chunk of history) {
+        if (!this.writeChunk(chunk)) await this.drainStreams();
+      }
+    } catch (error) {
+      this.writeError ??= error instanceof Error ? error : new Error(String(error));
+    } finally {
+      this.deferred = undefined;
+      this.replay = undefined;
+    }
+  }
+
   append(raw: Buffer | string): boolean {
+    if (this.deferred) {
+      this.deferred.push(raw);
+      return false;
+    }
+    return this.writeChunk(raw);
+  }
+
+  private writeChunk(raw: Buffer | string): boolean {
     if (this.closed) throw new Error("Cannot append to a closed job artifact");
     this.pending += Buffer.isBuffer(raw) ? this.decoder.write(raw) : raw;
     let writable = true;
@@ -58,6 +90,10 @@ export class RotatingRedactedWriter {
   }
 
   waitForDrain(): Promise<void> {
+    return this.replay ?? this.drainStreams();
+  }
+
+  private drainStreams(): Promise<void> {
     const blocked = [...this.backpressuredStreams].filter(
       (stream) => stream.writableNeedDrain,
     );
@@ -82,6 +118,7 @@ export class RotatingRedactedWriter {
   }
 
   close(): Promise<void> {
+    if (this.replay) return this.replay.then(() => this.close());
     if (this.closePromise) return this.closePromise;
     this.pending += this.decoder.end();
     if (this.pending) this.writeRedacted(this.pending);

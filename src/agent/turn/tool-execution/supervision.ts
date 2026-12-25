@@ -48,7 +48,7 @@ export const superviseToolExecution = async (
 ): Promise<ToolSupervisionOutcome> => {
   try {
     const result = await ports.watchdog.run(startWork);
-    if (cancelledByUser(ports)) {
+    if (!result.backgroundJob?.responder && cancelledByUser(ports)) {
       return { kind: "cancelled", result: CANCELLED_BY_USER };
     }
     if (ports.liveBytes() > 0) ports.writeToolOutput("\n");

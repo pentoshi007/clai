@@ -44,6 +44,7 @@ export interface ToolItem extends ItemBase {
   readonly argsDisplay: string;
   readonly pending?: boolean | undefined;
   readonly status: ToolStatus;
+  readonly foregroundJobId?: string | undefined;
   readonly exitCode: number | undefined;
   readonly summary: string | undefined;
   readonly artifactPath: string | undefined;
@@ -135,6 +136,7 @@ export interface TranscriptState {
   readonly runningStatus: string | undefined;
   readonly activeTurnStartedAt?: number | undefined;
   readonly activeTurnId?: TurnId | undefined;
+  readonly foregroundShellItemId?: string | undefined;
   readonly activeTurnChanges?: ReadonlyMap<ToolCallId, LineChangeTotals> | undefined;
   readonly expandThinkingGlobal: boolean;
   readonly expandOutputGlobal: boolean;

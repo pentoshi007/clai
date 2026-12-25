@@ -18,6 +18,7 @@ export interface ShellExecArgs {
   requestedCommand?: string | undefined;
   env?: Readonly<Record<string, string>> | undefined;
   onSpawn?: (() => void) | undefined;
+  offerForeground?: import("./shell/foreground.js").OfferForegroundShell | undefined;
   cwd?: string | undefined;
   timeoutMs?: number | undefined;
   signal?: AbortSignal | undefined;

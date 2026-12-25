@@ -6,6 +6,7 @@ import { useTerminalDimensionsContext } from "../../hooks/terminal-dimensions.js
 import type { OutputSpool } from "../../../app/events/event-buffer.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
 import type { ToolItem } from "../../../ui-core/state/transcript-types.js";
+import { BACKGROUND_SHELL_HINT, foregroundShellId } from "../../../ui-core/actions/background-shell.js";
 import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import {
   batchSummaryLine,
@@ -280,7 +281,7 @@ function SubagentRows(props: {
   );
 }
 
-export function ToolCard(props: {
+type CardProps = {
   item: ToolItem;
   theme: Theme;
   spool: OutputSpool;
@@ -290,94 +291,31 @@ export function ToolCard(props: {
   fileDiffExpanded?: boolean;
   onToggleFileDiff?: () => void;
   contentWidth?: number | undefined;
-}): ReactNode {
-  const {
-    item,
-    theme,
-    spool,
-    expanded,
-    services,
-    onToggle,
-    fileDiffExpanded = true,
-    onToggleFileDiff,
-    contentWidth,
-  } = props;
-  const { statusLabel, name, argsLabel, argsDisplay, detail, pathLine, isFileDiff } =
-    presentTool(item);
-  const statusText = toolStatusText(statusLabel);
-  const isFsRead = item.name === "fs.read";
-  const isImageTool = item.name === "image.view" || item.name === "image.ocr";
-  const isPathPagerOnly = isFsRead || item.name === "image.view";
-  const fsReadArgs = useMemo(() => isFsRead ? presentFsReadArgs(item.argsDisplay) : undefined, [isFsRead, item.argsDisplay]);
-  const imageArgs = useMemo(() => isImageTool ? presentImageArgs(item.argsDisplay) : undefined, [isImageTool, item.argsDisplay]);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (item.status !== "running") return;
-    const clock = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(clock);
-  }, [item.status]);
-  const elapsedLabel = toolElapsedLabel(item, now);
-  const tail = spool.tail(item.toolCallId);
-  const agentRows = useMemo(
-    () => item.status === "blocked" ? undefined : subagentCallRows(item.name, tail),
-    [item.status, item.name, tail],
-  );
-  const isPagerOnly = isPathPagerOnly || agentRows !== undefined;
-  const fsReadSections = useMemo(() => fsReadArgs?.files ? parseFsReadSections(tail) : [], [fsReadArgs, tail]);
-  const pathArgsRows = useMemo((): readonly ArgsPathRow[] | undefined => {
-    if (fsReadArgs) {
-      const files = fsReadArgs.files ?? [fsReadArgs];
-      const outcomes = files.map((_, index) => fsReadSections.find((section) => section.index === index + 1)?.ok);
-      return buildArgsPathRows(files, "file", Boolean(fsReadArgs.files), outcomes);
+};
+
+function usePathRows(item: ToolItem, tail: string) {
+  const { name, argsDisplay } = item;
+  const files = useMemo(() => name === "fs.read" ? presentFsReadArgs(argsDisplay) : undefined, [name, argsDisplay]);
+  const images = useMemo(() => name === "image.view" || name === "image.ocr"
+    ? presentImageArgs(argsDisplay) : undefined, [name, argsDisplay]);
+  return useMemo(() => {
+    if (files) {
+      const entries = files.files ?? [files];
+      const sections = files.files ? parseFsReadSections(tail) : [];
+      const outcomes = entries.map((_, index) => sections.find(section => section.index === index + 1)?.ok);
+      return buildArgsPathRows(entries, "file", Boolean(files.files), outcomes);
     }
-    if (!imageArgs) return undefined;
-    const images = imageArgs.images ?? [imageArgs];
-    return buildArgsPathRows(images, "image", images.length > 1);
-  }, [fsReadArgs, fsReadSections, imageArgs]);
-  const fileChanges = item.fileChanges;
-  const fileChangeStats = fileChangeLineStats(fileChanges);
-  const isWriteMany = item.name === "fs.writeMany";
-  const isMutation = isFileMutationTool(item.name);
+    if (!images) return undefined;
+    const entries = images.images ?? [images];
+    return buildArgsPathRows(entries, "image", entries.length > 1);
+  }, [files, images, tail]);
+}
 
-  const isBatchName = isBatchToolName(item.name);
-  const batchSections = useMemo(
-    () => (isBatchName && tail ? buildBatchCardsFromSpool(tail) : []),
-    [isBatchName, tail],
-  );
-  const isBatch = isBatchName && batchSections.length > 0;
-  const isBatchLive = isBatchName && item.status === "running";
-  const batchExpanded = expanded;
-
-  const { width: termWidth } = useTerminalDimensionsContext();
-  // The supplied pane width includes both borders and the card's horizontal padding.
-  const cardInnerWidth = Math.max(0, (contentWidth ?? termWidth - 6) - 4);
-  const diffPaneWidth = Math.max(20, contentWidth ?? termWidth - 6);
-  const argsWidth = Math.max(8, cardInnerWidth - (argsLabel ? argsLabel.length + 2 : 0));
-  const boundedArgs = useMemo(
-    () => (argsDisplay ? boundArgsRows(argsDisplay, argsWidth) : undefined),
-    [argsDisplay, argsWidth],
-  );
+function useMarkdownPreview(props: CardProps, tail: string, cardInnerWidth: number, enabled: boolean) {
+  const { item, theme, services, expanded } = props;
   const colorMode = services.capabilities.colorMode;
-  const readPath = pathFromArgsDisplay(item.argsDisplay);
-  const tailFormatted = useMemo(
-    () =>
-      shouldDefaultFormattedView({
-        kind: "tool",
-        toolName: item.name,
-        path: readPath,
-        body: tail,
-      }),
-    [item.name, readPath, tail],
-  );
-  const formatMdRead =
-    !isPagerOnly &&
-    !isBatch &&
-    !isBatchLive &&
-    !isFileDiff &&
-    !isMutation &&
-    tailFormatted;
-  const mdPreview = useMemo(() => {
-    if (!formatMdRead || !tail.trim()) return null;
+  return useMemo(() => {
+    if (!enabled || !tail.trim()) return null;
     const width = Math.max(1, cardInnerWidth - 3);
     const rendered = MARKDOWN_PREVIEWS.resolve(
       item,
@@ -385,13 +323,7 @@ export function ToolCard(props: {
       () => {
         const clean = extractFsReadFileBody(tail);
         return clean.trim()
-          ? renderStyledMarkdownLines(clean, {
-              width,
-              defaultFg: theme.toolOutput,
-              stripOuterIndent: true,
-              theme,
-              colorMode,
-            })
+          ? renderStyledMarkdownLines(clean, { width, defaultFg: theme.toolOutput, stripOuterIndent: true, theme, colorMode })
           : [];
       },
       styledLinesWeight,
@@ -399,418 +331,278 @@ export function ToolCard(props: {
     if (rendered.length === 0) return null;
     if (expanded) return rendered.slice(0, 60);
     return collapseOutputLines(rendered, (hiddenLines) =>
-      styleAnsiLine(toolOutputGapLabel(hiddenLines), theme.muted),
-      rendered.length, "first-three",
+      styleAnsiLine(toolOutputGapLabel(hiddenLines), theme.muted), rendered.length, "first-three",
     ).lines;
-  }, [formatMdRead, item, tail, expanded, cardInnerWidth, theme, colorMode]);
+  }, [enabled, item, tail, expanded, cardInnerWidth, theme, colorMode]);
+}
 
-  const presentsRawOutput =
-    !(isPagerOnly || isBatch || isBatchLive || isFileDiff || isWriteMany || isMutation || formatMdRead);
-  const { lines, hiddenAboveCount, truncatedNotice } = useMemo(
-    () =>
-      presentsRawOutput
-        ? presentOutput(tail, spool.state(item.toolCallId), expanded, item.name, "first-three")
-        : EMPTY_OUTPUT,
-    [presentsRawOutput, tail, spool, item.toolCallId, item.outputBytes, expanded, item.name],
-  );
+function useToolOutput(props: CardProps, tail: string, innerWidth: number, enabled: boolean) {
+  const { item, spool, expanded } = props;
+  const readPath = pathFromArgsDisplay(item.argsDisplay);
+  const formatted = useMemo(() => enabled && shouldDefaultFormattedView({
+    kind: "tool", toolName: item.name, path: readPath, body: tail,
+  }), [enabled, item.name, readPath, tail]);
+  const mdPreview = useMarkdownPreview(props, tail, innerWidth, formatted);
+  const raw = enabled && !formatted;
+  const { lines, hiddenAboveCount, truncatedNotice } = useMemo(() => raw
+    ? presentOutput(tail, spool.state(item.toolCallId), expanded, item.name, "first-three")
+    : EMPTY_OUTPUT, [raw, tail, spool, item.toolCallId, item.outputBytes, expanded, item.name]);
+  const hasOutput = lines.length > 0 || Boolean(mdPreview?.length);
+  const hasBody = hasOutput || item.outputBytes > 0 || Boolean(item.artifactPath);
+  const canToggle = expanded || hiddenAboveCount > 0 || Boolean(mdPreview?.length);
+  return { lines, mdPreview, truncatedNotice, hasOutput, hasBody, canToggle };
+}
 
-  const hasOutputBranch = !isBatch && !isBatchLive && !isFileDiff &&
-    (lines.length > 0 || Boolean(mdPreview?.length));
-  const argumentStem = hasOutputBranch ? "\n│".repeat((boundedArgs?.split("\n").length ?? 1) - 1) : "";
-  const statusFg = colorHex(theme[STATUS_COLOR[item.status]]);
-  const statusBadgeBg =
-    item.status === "ok"
-      ? theme.successBg
-      : item.status === "failed" || item.status === "blocked"
-        ? theme.failedBg
-        : item.status === "running"
-          ? theme.activityBg
-          : theme.chip;
+function useCardContent(props: CardProps) {
+  const { item, spool, contentWidth } = props;
+  const { width: termWidth } = useTerminalDimensionsContext();
+  const paneWidth = contentWidth ?? termWidth - 6;
+  const innerWidth = Math.max(0, paneWidth - 4);
+  const tail = spool.tail(item.toolCallId);
+  const presentation = presentTool(item);
+  const agentRows = useMemo(() => item.status === "blocked" ? undefined : subagentCallRows(item.name, tail),
+    [item.status, item.name, tail]);
+  const pagerOnly = item.name === "fs.read" || item.name === "image.view" || agentRows !== undefined;
+  const batchName = isBatchToolName(item.name);
+  const sections = useMemo(() => batchName && tail ? buildBatchCardsFromSpool(tail) : [], [batchName, tail]);
+  const batch = sections.length > 0 || (batchName && item.status === "running");
+  const mutation = isFileMutationTool(item.name);
+  const regular = !pagerOnly && !batch && !presentation.isFileDiff;
+  const output = useToolOutput(props, tail, innerWidth, regular && !mutation);
+  const pathRows = usePathRows(item, tail);
+  return { ...props, presentation, agentRows, pathRows, sections, batch, pagerOnly, regular, mutation,
+    output, innerWidth, paneWidth, fileDiffExpanded: props.fileDiffExpanded ?? true };
+}
 
-  const hasWriteManyBody =
-    isWriteMany && Boolean(fileChanges && fileChanges.length > 0);
-  const hasBody =
-    isPagerOnly ||
-    isBatch ||
-    isBatchLive ||
-    (isFileDiff && !isWriteMany) ||
-    hasWriteManyBody ||
-    lines.length > 0 ||
-    Boolean(mdPreview && mdPreview.length > 0) ||
-    item.outputBytes > 0 ||
-    Boolean(item.artifactPath);
+type Card = ReturnType<typeof useCardContent>;
 
-  const canToggleOutput =
-    !isPagerOnly &&
-    !isFileDiff &&
-    !isBatch &&
-    !isBatchLive &&
-    hasBody &&
-    (expanded ||
-      hiddenAboveCount > 0 ||
-      (formatMdRead && (mdPreview?.length ?? 0) > 0));
+function hasCardBody(card: Card): boolean {
+  if (card.pagerOnly || card.batch || card.output.hasBody) return true;
+  if (card.item.name === "fs.writeMany") return Boolean(card.item.fileChanges?.length);
+  return card.presentation.isFileDiff;
+}
 
-  const openFull = (): void => {
-    if (!isPagerOnly && expanded) return;
-    if (item.status === "running" && !hasBody) return;
-    void openToolOutputPager(services, item);
-  };
-  const openFullClick = useClickWithoutDrag(openFull);
-  const openInputClick = useClickWithoutDrag(() => { void openToolOutputPager(services, item); });
+function Elapsed({ item, theme }: Pick<Card, "item" | "theme">): ReactNode {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (item.status !== "running") return;
+    const clock = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(clock);
+  }, [item.status]);
+  const label = toolElapsedLabel(item, now);
+  return label ? <text selectable={false} content={` · ${label}`} style={{ fg: theme.muted, flexShrink: 0 }} /> : null;
+}
 
-  const openFileChange = (change: FileChange): void => {
-    if (expanded) return;
-    void openToolOutputPager(services, item, { fileChange: change });
-  };
+function statusBackground(item: ToolItem, theme: Theme): string {
+  if (item.status === "ok") return theme.successBg;
+  if (item.status === "failed" || item.status === "blocked") return theme.failedBg;
+  return item.status === "running" ? theme.activityBg : theme.chip;
+}
 
-  const openSection = (section: BatchSection): void => {
-    void openToolOutputPager(
-      services,
-      {
-        toolCallId: item.toolCallId,
-        name: section.name,
-        argsDisplay: `#${section.index}`,
-        artifactPath: undefined,
-        fileChanges: undefined,
-      },
-      {
-        bodyOverride: formatBatchSectionForPager(section),
-        skipArtifact: true,
-      },
-    );
-  };
-
-  let footerHint: string | undefined;
-  if (isPagerOnly) {
-    footerHint = "click to open pager";
-  } else if (isWriteMany && item.status !== "running") {
-    const n = fileChanges?.length ?? 0;
-    footerHint =
-      n > 0
-        ? fileDiffExpanded
-          ? `${n} file${n === 1 ? "" : "s"} · click hunk · open file`
-          : `${n} file${n === 1 ? "" : "s"} · expand for diffs · click for full`
-        : item.status === "failed" || item.status === "blocked"
-          ? "write failed · click for details"
-          : undefined;
-  } else if (isFileDiff && !isWriteMany && item.status !== "running") {
-    footerHint = fileDiffExpanded
-      ? "click hunk · open file"
-      : "click title · open file";
-  } else if (item.status !== "running" && hasBody) {
-    if (expanded) {
-      footerHint = isBatch
-        ? "sub-calls expanded · click batch or sub-tool for pager · ctrl+O collapses"
-        : "expanded · ctrl+O to collapse";
-    } else if (isBatch) {
-      footerHint =
-        "click batch = all output · click sub-tool = that call · ctrl+O expands all";
-    } else {
-      footerHint = "click for full · ctrl+O to expand";
-    }
-  } else if (isBatchLive) {
-    footerHint =
-      "live nested sub-tools · outputs appear as each call finishes · ctrl+O expands further";
-  } else if (item.status === "running" && hasBody && !expanded) {
-    footerHint = "click for full · ctrl+O to expand";
+function OutputToggle({ card }: { card: Card }): ReactNode {
+  if (card.presentation.isFileDiff) {
+    return <DiffActionButton label={card.fileDiffExpanded ? "collapse" : "expand"} theme={card.theme}
+      onClick={() => card.onToggleFileDiff?.()} />;
   }
+  if (!card.regular || !card.output.hasBody || !card.output.canToggle) return null;
+  return <DiffActionButton label={card.expanded ? "collapse" : "expand"} theme={card.theme} onClick={card.onToggle} />;
+}
 
-  const detailContent = !item.pending && detail
-    ? <LinkableText text={detail} theme={theme} fg={theme.mode} selectable />
-    : null;
-  const summary = isBatch ? batchSummaryLine(batchSections, "glyph") : undefined;
-  const summaryFg =
-    isBatch &&
-    batchSections.some((s) => s.status === "fail" || s.status === "cancelled")
-      ? theme.mode
-      : theme.muted;
-
+function Header({ card, click }: { card: Card; click: ReturnType<typeof useClickWithoutDrag> }): ReactNode {
+  const { item, theme, services, presentation, batch } = card;
+  const { isFileDiff, statusLabel, name } = presentation;
+  const status = toolStatusText(statusLabel);
+  const stats = isFileDiff ? fileChangeLineStats(item.fileChanges) : undefined;
+  const { colorMode, unicode, reducedMotion } = services.capabilities;
   return (
-    <box
-      id={item.id}
-      border
-      borderStyle="rounded"
-      style={{
-        flexDirection: "column",
-        width: "100%",
-        marginBottom: 1,
-        borderColor: theme.aqua,
-        backgroundColor: colorHex(theme.background),
-        paddingLeft: 1,
-        paddingRight: 1,
-        paddingTop: 0,
-        paddingBottom: 0,
-       }}
-       {...(isPagerOnly
-         ? {
-             onMouseDown: openFullClick.onMouseDown,
-             onMouseUp: openFullClick.onMouseUp,
-           }
-         : {})}
-    >
-      {}
-      <box
-        style={{
-          flexDirection: "row",
-          width: "100%",
-          height: 1,
-          flexShrink: 0,
-          paddingTop: 0,
-          paddingBottom: 0,
-          marginTop: 0,
-          marginBottom: 0,
-          alignItems: "center",
-        }}
-      >
-        <box
-          style={{
-            flexDirection: "row",
-            flexGrow: 1,
-            flexShrink: 1,
-            minWidth: 0,
-          }}
-           {...(!isPagerOnly
-             ? {
-                 onMouseDown: openFullClick.onMouseDown,
-                 onMouseUp: openFullClick.onMouseUp,
-               }
-             : {})}
-        >
-          <ToolStatusBall status={item.pending ? "queued" : item.status} theme={theme} colorMode={services.capabilities.colorMode} unicode={services.capabilities.unicode} reducedMotion={services.capabilities.reducedMotion} />
-          <text
-            selectable
-            content={` ${name}`}
-            style={{
-              fg: statusFg,
-              attributes: TextAttributes.BOLD,
-              flexShrink: 1,
-            }}
-          />
-          {elapsedLabel ? (
-            <text
-              selectable={false}
-              content={` · ${elapsedLabel}`}
-              style={{ fg: theme.muted, flexShrink: 0 }}
-            />
-          ) : null}
-        </box>
-        {isFileDiff && fileChangeStats ? (
-          <box
-            style={{
-              flexDirection: "row",
-              flexShrink: 0,
-              alignItems: "center",
-            }}
-          >
-            <text
-              selectable={false}
-              content={`+${fileChangeStats.added}`}
-              style={{ fg: theme.success, attributes: TextAttributes.BOLD }}
-            />
-            <text content=" " selectable={false} />
-            <text
-              selectable={false}
-              content={`-${fileChangeStats.removed}`}
-              style={{ fg: theme.diffDel, attributes: TextAttributes.BOLD }}
-            />
-          </box>
-        ) : null}
-        {statusText ? (
-          <>
-            <text content=" " selectable={false} style={{ flexShrink: 0 }} />
-            <text
-              selectable={false}
-              content={` ${statusText} `}
-              style={{
-                fg: theme.white,
-                bg: statusBadgeBg,
-                attributes: TextAttributes.BOLD,
-                flexShrink: 0,
-              }}
-            />
-          </>
-        ) : null}
-        {isFileDiff ? (
-          <DiffActionButton
-            label={fileDiffExpanded ? "collapse" : "expand"}
-            theme={theme}
-            onClick={() => onToggleFileDiff?.()}
-          />
-        ) : null}
-        {canToggleOutput ? (
-          <DiffActionButton
-            label={expanded ? "collapse" : "expand"}
-            theme={theme}
-            onClick={onToggle}
-          />
-        ) : null}
-        {isBatch || isBatchLive ? (
-          <>
-            <text content=" " selectable={false} />
-            <text selectable={false} style={{ fg: theme.muted, attributes: TextAttributes.DIM }}>
-              batch
-            </text>
-          </>
-        ) : null}
+    <box style={{ flexDirection: "row", width: "100%", height: 1, flexShrink: 0, alignItems: "center" }}>
+      <box style={{ flexDirection: "row", flexGrow: 1, flexShrink: 1, minWidth: 0 }} {...(card.pagerOnly ? {} : click)}>
+        <ToolStatusBall status={item.pending ? "queued" : item.status} theme={theme} colorMode={colorMode}
+          unicode={unicode} reducedMotion={reducedMotion} />
+        <text selectable content={` ${name}`}
+          style={{ fg: colorHex(theme[STATUS_COLOR[item.status]]), attributes: TextAttributes.BOLD, flexShrink: 1 }} />
+        <Elapsed item={item} theme={theme} />
       </box>
-
-      {agentRows ? (
-        <SubagentRows rows={agentRows} theme={theme} contentWidth={cardInnerWidth} />
-      ) : pathArgsRows ? (
-        <ArgsPathRows rows={pathArgsRows} theme={theme} contentWidth={cardInnerWidth} />
-      ) : argsDisplay && argsLabel ? (
-        <box
-          style={{
-            flexDirection: "row",
-            width: "100%",
-            marginTop: 0,
-            marginBottom: 0,
-            paddingTop: 0,
-            flexShrink: 0,
-          }}
-          onMouseDown={openInputClick.onMouseDown}
-          onMouseUp={openInputClick.onMouseUp}
-        >
-          <text selectable style={{ fg: theme.muted, width: argsLabel.length + 2, flexShrink: 0 }}>
-            {argsLabel}:{" "}<span style={{ fg: theme.toolOutput }}>{argumentStem}</span>
-          </text>
-          <text selectable wrapMode="none" style={{ fg: theme.foreground, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-            {boundedArgs}
-          </text>
+      {stats ? (
+        <box style={{ flexDirection: "row", flexShrink: 0, alignItems: "center" }}>
+          <text selectable={false} content={`+${stats.added}`} style={{ fg: theme.success, attributes: TextAttributes.BOLD }} />
+          <text content=" " selectable={false} />
+          <text selectable={false} content={`-${stats.removed}`} style={{ fg: theme.diffDel, attributes: TextAttributes.BOLD }} />
         </box>
       ) : null}
+      {status ? (
+        <>
+          <text content=" " selectable={false} style={{ flexShrink: 0 }} />
+          <text selectable={false} content={` ${status} `}
+            style={{ fg: theme.white, bg: statusBackground(item, theme), attributes: TextAttributes.BOLD, flexShrink: 0 }} />
+        </>
+      ) : null}
+      <OutputToggle card={card} />
+      {batch ? (
+        <>
+          <text content=" " selectable={false} />
+          <text selectable={false} style={{ fg: theme.muted, attributes: TextAttributes.DIM }}>batch</text>
+        </>
+      ) : null}
+    </box>
+  );
+}
+
+function Arguments({ card }: { card: Card }): ReactNode {
+  const { item, theme, innerWidth, agentRows, pathRows, services, output } = card;
+  const { argsDisplay, argsLabel } = card.presentation;
+  const click = useClickWithoutDrag(() => { void openToolOutputPager(services, item); });
+  const width = Math.max(8, innerWidth - (argsLabel ? argsLabel.length + 2 : 0));
+  const args = useMemo(() => argsDisplay ? boundArgsRows(argsDisplay, width) : "", [argsDisplay, width]);
+  if (agentRows) return <SubagentRows rows={agentRows} theme={theme} contentWidth={innerWidth} />;
+  if (pathRows) return <ArgsPathRows rows={pathRows} theme={theme} contentWidth={innerWidth} />;
+  if (!argsDisplay || !argsLabel) return null;
+  const stem = output.hasOutput ? "\n│".repeat(args.split("\n").length - 1) : "";
+  return (
+    <box style={{ flexDirection: "row", width: "100%", flexShrink: 0 }} {...click}>
+      <text selectable style={{ fg: theme.muted, width: argsLabel.length + 2, flexShrink: 0 }}>
+        {argsLabel}:{" "}<span style={{ fg: theme.toolOutput }}>{stem}</span>
+      </text>
+      <text selectable wrapMode="none" style={{ fg: theme.foreground, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>{args}</text>
+    </box>
+  );
+}
+
+function BatchOutput({ card }: { card: Card }): ReactNode {
+  const { sections, theme, services, item, expanded, innerWidth } = card;
+  if (!sections.length) return null;
+  const summary = batchSummaryLine(sections, "glyph");
+  const failed = sections.some(s => s.status === "fail" || s.status === "cancelled");
+  const openSection = (section: BatchSection): void => {
+    void openToolOutputPager(services, {
+      toolCallId: item.toolCallId, name: section.name, argsDisplay: `#${section.index}`,
+      artifactPath: undefined, fileChanges: undefined,
+    }, { bodyOverride: formatBatchSectionForPager(section), skipArtifact: true });
+  };
+  return (
+    <>
+      {summary ? <text selectable style={{ fg: failed ? theme.mode : theme.muted, attributes: TextAttributes.DIM }}>{summary}</text> : null}
+      {sections.map(section => (
+        <BatchSubCard key={`${item.id}-sub-${section.index}`} section={section} theme={theme} expanded={expanded}
+          parentExpanded={expanded} onOpen={openSection} contentWidth={Math.max(0, innerWidth - 6)} />
+      ))}
+    </>
+  );
+}
+
+function CardOutput({ card, click }: { card: Card; click: ReturnType<typeof useClickWithoutDrag> }): ReactNode {
+  const { item, theme, output, services, expanded, presentation } = card;
+  if (card.batch) return <BatchOutput card={card} />;
+  if (presentation.isFileDiff && item.fileChanges && item.fileChanges[0]?.kind !== "delete") {
+    const open = (change: FileChange): void => {
+      if (!expanded) void openToolOutputPager(services, item, { fileChange: change });
+    };
+    return (
+      <box style={{ flexDirection: "column", width: "100%", flexShrink: 1 }}>
+        <FileDiffBody changes={item.fileChanges} theme={theme} diffExpanded={card.fileDiffExpanded} outputExpanded={expanded}
+          multiFilePreview={item.name === "fs.writeMany"} onOpen={open} contentWidth={Math.max(20, card.paneWidth)} />
+      </box>
+    );
+  }
+  if (!output.hasOutput) return null;
+  return (
+    <box style={{ flexDirection: "column", width: "100%", flexShrink: 1 }} {...click}>
+      <ToolOutputBranch lines={output.lines} formatted={output.mdPreview} theme={theme} />
+    </box>
+  );
+}
+
+function fileHints(card: Card): string | undefined {
+  const { item, fileDiffExpanded } = card;
+  if (item.name !== "fs.writeMany") return fileDiffExpanded ? "click hunk · open file" : "click title · open file";
+  const n = item.fileChanges?.length ?? 0;
+  if (n > 0) {
+    const label = `${n} file${n === 1 ? "" : "s"}`;
+    return fileDiffExpanded ? `${label} · click hunk · open file` : `${label} · expand for diffs · click for full`;
+  }
+  if (item.status === "failed" || item.status === "blocked") return "write failed · click for details";
+}
+
+function batchHint(card: Card): string {
+  if (card.item.status === "running") return "live nested sub-tools · outputs appear as each call finishes · ctrl+O expands further";
+  return card.expanded ? "sub-calls expanded · click batch or sub-tool for pager · ctrl+O collapses"
+    : "click batch = all output · click sub-tool = that call · ctrl+O expands all";
+}
+
+function disclosureHint(card: Card): string | undefined {
+  const { item, expanded } = card;
+  if (card.pagerOnly) return "click to open pager";
+  if (item.status !== "running" && (item.name === "fs.writeMany" || card.presentation.isFileDiff)) return fileHints(card);
+  if (card.batch) return batchHint(card);
+  if (!hasCardBody(card)) return;
+  if (!expanded) return "click for full · ctrl+O to expand";
+  if (item.status !== "running") return "expanded · ctrl+O to collapse";
+}
+
+function shellHints(card: Card): string[] {
+  const available = card.innerWidth - 2;
+  const disclosure = card.expanded ? "ctrl+O to collapse" : "ctrl+O to expand";
+  const full = !card.expanded && card.output.hasBody ? `click for full · ${disclosure}` : disclosure;
+  const suffix = ` · ${BACKGROUND_SHELL_HINT}`;
+  if (renderColumns(full + suffix) <= available) return [full + suffix];
+  if (renderColumns(disclosure + suffix) <= available) return [disclosure + suffix];
+  return [disclosure, BACKGROUND_SHELL_HINT];
+}
+
+function CardFooter({ card, click }: { card: Card; click: ReturnType<typeof useClickWithoutDrag> }): ReactNode {
+  const { item, theme, innerWidth, output, expanded } = card;
+  const hints = foregroundShellId(item) ? shellHints(card) : [disclosureHint(card)];
+  const row = { width: "100%", height: 1, flexShrink: 0, overflow: "hidden" } as const;
+  return (
+    <>
+      {item.artifactPath && card.regular && !card.mutation ? (
+        <box style={{ ...row, flexDirection: "row" }}>
+          <LinkableText text={item.artifactPath} theme={theme} fg={theme.cyan} selectable wrapMode="none" clipTo={innerWidth} />
+        </box>
+      ) : null}
+      {output.truncatedNotice ? (
+        <text selectable style={{ fg: theme.muted, attributes: TextAttributes.ITALIC }}>{output.truncatedNotice}</text>
+      ) : null}
+      {hints.map(hint => hint ? (
+        <box key={hint} style={{ ...row, flexDirection: "row" }} {...(expanded ? {} : click)}>
+          <text selectable={false} style={{ fg: theme.cyan }}>{"› "}</text>
+          <text selectable={false} style={{ fg: theme.cyan, attributes: TextAttributes.DIM }}>{hint}</text>
+        </box>
+      ) : null)}
+    </>
+  );
+}
+
+export function ToolCard(props: CardProps): ReactNode {
+  const card = useCardContent(props);
+  const { item, services, theme, expanded, presentation, output, pagerOnly } = card;
+  const { detail, pathLine, isFileDiff } = presentation;
+  const click = useClickWithoutDrag(() => {
+    if (!pagerOnly && expanded) return;
+    if (item.status === "running" && !hasCardBody(card)) return;
+    void openToolOutputPager(services, item);
+  });
+  const info = !item.pending && detail ? <LinkableText text={detail} theme={theme} fg={theme.mode} selectable /> : null;
+  return (
+    <box id={item.id} border borderStyle="rounded" style={{
+      flexDirection: "column", width: "100%", marginBottom: 1, borderColor: theme.aqua,
+      backgroundColor: colorHex(theme.background), paddingLeft: 1, paddingRight: 1,
+    }} {...(pagerOnly ? click : {})}>
+      <Header card={card} click={click} />
+      <Arguments card={card} />
       {pathLine && !isFileDiff ? (
-        <box style={{ flexDirection: "row", width: "100%", marginTop: 0 }}>
+        <box style={{ flexDirection: "row", width: "100%" }}>
           <LinkableText text={pathLine} theme={theme} fg={theme.muted} selectable />
         </box>
       ) : null}
       {item.pending ? <PendingArguments theme={theme} /> : null}
-      {hasOutputBranch && detailContent ? (
-        <box
-          border={["left"]}
-          style={{
-            flexDirection: "column",
-            width: "100%",
-            flexShrink: 0,
-            borderColor: theme.toolOutput,
-            paddingLeft: 2,
-          }}
-        >
-          {detailContent}
+      {output.hasOutput && info ? (
+        <box border={["left"]} style={{ flexDirection: "column", width: "100%", flexShrink: 0, borderColor: theme.toolOutput, paddingLeft: 2 }}>
+          {info}
         </box>
-      ) : detailContent}
-
-      {summary ? (
-        <text selectable style={{ fg: summaryFg, attributes: TextAttributes.DIM }}>{summary}</text>
-      ) : null}
-
-      {}
-      {isBatch
-        ? batchSections.map((section) => (
-            <BatchSubCard
-              key={`${item.id}-sub-${section.index}`}
-              section={section}
-              theme={theme}
-              expanded={batchExpanded}
-              parentExpanded={batchExpanded}
-              onOpen={openSection}
-              contentWidth={Math.max(0, cardInnerWidth - 6)}
-            />
-          ))
-        : null}
-
-      {}
-      {!isBatch && !isBatchLive && isFileDiff && fileChanges && fileChanges[0]?.kind !== "delete" ? (
-        <box
-          style={{
-            flexDirection: "column",
-            width: "100%",
-            marginTop: 0,
-            flexShrink: 1,
-          }}
-        >
-          <FileDiffBody
-            changes={fileChanges}
-            theme={theme}
-            diffExpanded={fileDiffExpanded}
-            outputExpanded={expanded}
-            multiFilePreview={isWriteMany}
-            onOpen={openFileChange}
-            contentWidth={diffPaneWidth}
-          />
-        </box>
-      ) : null}
-
-      {}
-      {hasOutputBranch ? (
-        <box
-          style={{
-            flexDirection: "column",
-            width: "100%",
-            paddingLeft: 0,
-            paddingRight: 0,
-            paddingTop: 0,
-            paddingBottom: 0,
-            marginTop: 0,
-            flexShrink: 1,
-          }}
-          onMouseDown={openFullClick.onMouseDown}
-          onMouseUp={openFullClick.onMouseUp}
-        >
-          <ToolOutputBranch lines={lines} formatted={mdPreview} theme={theme} />
-        </box>
-      ) : null}
-
-      {}
-      {item.artifactPath && !isPagerOnly && !isFileDiff && !isMutation ? (
-        <box
-          style={{
-            flexDirection: "row",
-            width: "100%",
-            marginTop: 0,
-            height: 1,
-            flexShrink: 0,
-            overflow: "hidden",
-          }}
-        >
-          <LinkableText
-            text={item.artifactPath}
-            theme={theme}
-            fg={theme.cyan}
-            selectable
-            wrapMode="none"
-            clipTo={cardInnerWidth}
-          />
-        </box>
-      ) : null}
-      {truncatedNotice ? (
-        <text selectable style={{ fg: theme.muted, attributes: TextAttributes.ITALIC }}>
-          {truncatedNotice}
-        </text>
-      ) : null}
-      {footerHint ? (
-        <box
-          style={{
-            flexDirection: "row",
-            width: "100%",
-            marginTop: 0,
-            marginBottom: 0,
-            paddingBottom: 0,
-            height: 1,
-            flexShrink: 0,
-            overflow: "hidden",
-          }}
-          {...(expanded
-            ? {}
-            : {
-                onMouseDown: openFullClick.onMouseDown,
-                onMouseUp: openFullClick.onMouseUp,
-              })}
-        >
-          <text selectable={false} style={{ fg: theme.cyan }}>{"› "}</text>
-          <text selectable={false} style={{ fg: theme.cyan, attributes: TextAttributes.DIM }}>{footerHint}</text>
-        </box>
-      ) : null}
+      ) : info}
+      <CardOutput card={card} click={click} />
+      <CardFooter card={card} click={click} />
     </box>
   );
 }

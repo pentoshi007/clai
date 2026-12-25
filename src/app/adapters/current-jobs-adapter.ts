@@ -10,6 +10,7 @@ export function createCurrentJobsPort(manager: JobManager = jobManager): JobsPor
     outputPreview: (id) => manager.outputPreview(id),
     tail: (id, bytes) => manager.tailJob(id, bytes),
     stop: (id) => manager.stopJob(id),
+    backgroundShell: (sessionId, id) => manager.backgroundShell(sessionId, id),
     start: (command, options) => manager.startJob(command, options),
     pendingNotifications: (sessionId) => manager.getPendingNotifications(sessionId),
     activateResponderLease: (sessionId) => manager.activateResponderLease(sessionId),

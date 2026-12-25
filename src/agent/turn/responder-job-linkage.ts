@@ -159,15 +159,15 @@ export const responderLinkageNote = (
 ): string =>
   `\nResponder linked job ${jobId} to subtask [${responderTaskId}]` +
   `${parentTaskId ? ` under [${parentTaskId}]` : ""}. ` +
-  "This child subtask advances on its own from the real process result — do not mark, poll, or wait on it. " +
-  "Mark your current launch step done and move to the next task now; do NOT shell.tail/shell.jobs/sleep to watch it. " +
-  "The Responder delivers the completion into your context automatically when it is ready.";
+  "This child advances from the real process result — do not mark, poll, or wait on it. " +
+  "A launch receipt is not proof that dependent work succeeded.";
 
 export const linkResponderJobToPlan = async (
   ports: ResponderLinkagePorts,
   input: ResponderLinkageInput,
   result: ToolResult,
 ): Promise<ToolResult> => {
+  if (input.call.name !== "shell.exec") return result;
   const livePlan = await ports.loadPlan();
   let linkedTaskId = input.delegationTaskId;
   let linkedParentTaskId: string | undefined;

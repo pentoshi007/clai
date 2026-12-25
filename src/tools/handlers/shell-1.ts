@@ -1,9 +1,11 @@
 import { responderJobOptions } from "./responder-job-options.js";
+import { safeCwd } from "../../os/cwd.js";
 import type { ToolResult } from "../../types.js";
 import { getAllowInteractiveStdinInherit, looksInteractiveStdin, shellExec } from "../shell.js";
 import { resolveShellJobLaunch, SHELL_JOB_TITLE_REQUIRED } from "../shell/job-launch.js";
 import { DEFAULT_SHELL_TIMEOUT_MS } from "../shell/timeout.js";
 import { jobManager } from "../jobs.js";
+import { normalizeJobTitle } from "../jobs/title.js";
 import { prepareRtkExecution } from "../rtk/rewrite.js";
 import type { ToolHandler, ToolRunOptions } from "../tool-types.js";
 import { prepareElevatedBackgroundCommand, tryRunElevatedWithoutTty } from "../elevated-shell.js";
@@ -40,16 +42,19 @@ async function runForegroundShell(
   command: string,
   cwd: string | undefined,
   timeoutMs: number,
-  options?: ToolRunOptions,
+  name: unknown,
+  options: ToolRunOptions = {},
 ): Promise<ToolResult> {
+  cwd ??= safeCwd();
+  const offerForeground = options.monitor ? jobManager.offerForegroundShell(command, {
+    cwd,
+    name: normalizeJobTitle(name, command) ?? "Shell command",
+    authorization: options.engagementAuthorization,
+    ...responderJobOptions(options),
+  }) : undefined;
+  const run = { cwd, timeoutMs, signal: options.signal, onOutput: options.onOutput, offerForeground };
   if (looksInteractiveStdin(command)) {
-    const elevated = await tryRunElevatedWithoutTty(command, {
-      cwd,
-      timeoutMs,
-      signal: options?.signal,
-      onOutput: options?.onOutput,
-      requestSecret: options?.requestSecret,
-    });
+    const elevated = await tryRunElevatedWithoutTty(command, { ...run, requestSecret: options.requestSecret });
     if (elevated) return elevated;
     const isRoot = process.getuid?.() === 0;
     if (!isRoot && !getAllowInteractiveStdinInherit()) {
@@ -64,16 +69,13 @@ async function runForegroundShell(
     }
   }
 
-  const execution = await prepareRtkExecution(command, options?.signal, options?.sessionId);
+  const execution = await prepareRtkExecution(command, options.signal, options.sessionId);
   return shellExec({
+    ...run,
     command: execution.command,
     requestedCommand: command,
     env: execution.env,
     onSpawn: execution.onSpawn,
-    cwd,
-    timeoutMs,
-    signal: options?.signal,
-    onOutput: options?.onOutput,
     interactiveStdin: getAllowInteractiveStdinInherit() ? "auto" : false,
   });
 }
@@ -98,7 +100,7 @@ export const toolRegistry_SHELL_1: Record<string, ToolHandler> = {
       return { ok: false, exitCode: 1, output: SHELL_JOB_TITLE_REQUIRED };
     }
     if (launch.kind === "foreground") {
-      return runForegroundShell(command, cwd, requestedTimeoutMs ?? DEFAULT_SHELL_TIMEOUT_MS, options);
+      return runForegroundShell(command, cwd, requestedTimeoutMs ?? DEFAULT_SHELL_TIMEOUT_MS, args.name, options);
     }
     const job = await startShellJob(command, cwd, launch, options);
     return job.ok && requestedTimeoutMs !== undefined

@@ -15,7 +15,8 @@ import { formatAttachmentReference } from "../../ui/mentions.js";
 import { getConfig, getProviderModel } from "../../store/config.js";
 import type { AppServices } from "../../ui-core/bootstrap/composition-root.js";
 import { colorHex, composerBorderToken, type Theme } from "../../ui-core/rendering/theme.js";
-import { chordFromKeyEvent } from "../input/chord-from-opentui-key.js";
+import { chordFromKeyEvent, isKeyEventRepeat } from "../input/chord-from-opentui-key.js";
+import { backgroundShell } from "../../ui-core/actions/background-shell.js";
 import { resolvePlanInteraction } from "../components/plan/plan-interaction.js";
 import { PromptHistory, recallPromptHistory } from "../../ui-core/composer/prompt-history.js";
 import { bindSavedPromptHistory } from "../../ui-core/composer/saved-prompt-history.js";
@@ -75,6 +76,11 @@ import {
   wheelNotches,
 } from "./composer-wheel.js";
 import { disableNativeTextareaScroll } from "./disable-native-textarea-scroll.js";
+
+function isPlainCharacter(key: KeyEvent): boolean {
+  if (key.ctrl || key.meta || key.option || key.super) return false;
+  return key.sequence.length === 1 && key.sequence >= " " && key.name !== "tab";
+}
 
 export interface ComposerEditorProps {
   readonly services: AppServices;
@@ -207,59 +213,44 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
   useKeyboard((key) => {
     if (key.defaultPrevented || key.eventType === "release" || !canReceiveInput()) return;
     const chord = chordFromKeyEvent(key);
+    if (backgroundShell(services, chord, isKeyEventRepeat(key))) {
+      key.preventDefault();
+      return;
+    }
     if (imagePaste.handleChord(chord, "none", key)) return;
     const context = services.focus.activeContext();
     if (context === "plan" && resolvePlanInteraction(chord)) return;
-    const ownsKeyboard = context === "composer" && shouldOwnKeyboard;
-
-    if (menuKindRef.current !== "none" && !ownsKeyboard) {
-      if (
-        chord === "up" ||
-        chord === "down" ||
-        chord === "tab" ||
-        chord === "enter" ||
-        chord === "escape"
-      ) {
-        services.focus.focusRegion("composer");
-        editorRef.current?.focus();
-        handleMenuOrComposerKey(key);
-        return;
-      }
+    if (context === "composer" && shouldOwnKeyboard) {
+      focusDraft();
+      return;
     }
+    typeFromPanel();
 
-    if (ownsKeyboard) {
+    function focusDraft(): void {
       const editor = editorRef.current;
       if (editor && !editor.focused) editor.focus();
       if (chord === "escape" && menuKindRef.current !== "none") {
         key.preventDefault();
         resetMenuState();
       }
-      return;
     }
 
-    if (
-      chord === "up" ||
-      chord === "down" ||
-      chord === "pageup" ||
-      chord === "pagedown" ||
-      chord === "home" ||
-      chord === "end" ||
-      key.name === "up" ||
-      key.name === "down"
-    ) {
-      return;
+    function typeFromPanel(): void {
+      if (menuKindRef.current !== "none" && ["up", "down", "tab", "enter", "escape"].includes(chord)) {
+        focusComposer();
+        handleMenuOrComposerKey(key);
+        return;
+      }
+      if (["up", "down", "pageup", "pagedown", "home", "end"].includes(chord)) return;
+      if (key.name === "up" || key.name === "down" || !isPlainCharacter(key)) return;
+      key.preventDefault();
+      focusComposer();
+      editorRef.current?.insertText(key.sequence);
+      queueMicrotask(() => {
+        refreshMenu();
+        syncContentRows();
+      });
     }
-    if (key.ctrl || key.meta || key.option || key.super) return;
-    const text = key.sequence;
-    if (!text || text.length !== 1 || text < " " || key.name === "tab") return;
-    key.preventDefault();
-    services.focus.focusRegion("composer");
-    editorRef.current?.focus();
-    editorRef.current?.insertText(text);
-    queueMicrotask(() => {
-      refreshMenu();
-      syncContentRows();
-    });
   });
 
   usePaste((event) => {

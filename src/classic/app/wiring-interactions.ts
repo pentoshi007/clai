@@ -1,5 +1,6 @@
 import { submitComposerPrompt } from "../../ui-core/composer/submit-composer-prompt.js";
 import { notify } from "../../ui-core/notify.js";
+import { backgroundShell } from "../../ui-core/actions/background-shell.js";
 import { draftAfterDeletion } from "../../ui-core/input/draft-deletion.js";
 import { contextLimitChipPressed, contextLimitInput } from "../chrome/context-limit-editor.js";
 import { planPagerContent } from "../../ui-core/rendering/plan-view.js";
@@ -180,6 +181,7 @@ export function handlePanelKey(
   chord: string,
   context: string,
 ): void {
+  if (backgroundShell(host.services, chord)) return;
   if (context === "composer") {
     if (host.composer.handleChord(chord)) return;
     if (chord === "tab" && host.services.session.toggleFollowUpMode()) return;

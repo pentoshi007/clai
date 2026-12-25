@@ -103,6 +103,7 @@ export interface ResponderNotification {
 }
 
 export type JobManagerChange =
+  | { type: "foreground"; ownerSessionId: string; jobId: string | undefined; toolEventId: string | undefined }
   | { type: "job"; jobId: string }
   | { type: "notification"; jobId: string; notificationId: string };
 

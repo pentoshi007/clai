@@ -443,6 +443,12 @@ export class SessionController implements Disposable {
       ...(notifyResponderDelivery ? { notifyDelivery: notifyResponderDelivery } : {}),
     });
     const unsubscribe = jobs.subscribe((change) => {
+      if (change.type === "foreground") {
+        if (change.ownerSessionId !== this.sessionIdValue || !jobs.backgroundShell) return;
+        const { toolEventId, jobId } = change;
+        this.deps.emit(this.sequencer.build("foreground-shell", { toolEventId, jobId }, undefined));
+        return;
+      }
       responder.handleChange(change);
       this.goal.scheduleWake();
     });
