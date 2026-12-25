@@ -2,6 +2,7 @@ import type { DecodedEvent, KeyEvent, KeyModifiers } from "./key-event.js";
 import { keyEvent } from "./key-event.js";
 import { sanitizePasteText } from "./paste-decoder.js";
 import { parseSgrMouse } from "./sgr-mouse.js";
+import type { WindowsConsoleInput } from "./windows-console.js";
 import { PASTE_BURST_BULK_CHARS } from "../../ui-core/input/paste-burst.js";
 import { layoutIndependentKeyName } from "../../ui-core/actions/chord.js";
 import {
@@ -18,6 +19,8 @@ import {
   SS3_KEYS,
   isCsiFinalByte,
   isCsiParameterByte,
+  isFunctionalKeyCode,
+  keypadCharacterCode,
   modifiersFromCsi,
 } from "./terminal-sequences.js";
 
@@ -25,6 +28,7 @@ export interface RawDecoderOptions {
   readonly now?: (() => number) | undefined;
   readonly mouse?: boolean | undefined;
   readonly bulkText?: boolean | undefined;
+  readonly windowsConsole?: WindowsConsoleInput | undefined;
   readonly onWarn?: ((message: string) => void) | undefined;
 }
 
@@ -67,7 +71,7 @@ function altKey(char: string): KeyEvent {
   if (char === "\r") return keyEvent("enter", { alt: true });
   if (char === "\n") return keyEvent("j", { ctrl: true, alt: true });
   if (char === "\t") return keyEvent("tab", { alt: true });
-  if (char === "\x7f") return keyEvent("backspace", { alt: true });
+  if (char === "\x7f" || char === "\b") return keyEvent("backspace", { alt: true });
   if (isControl(char)) {
     const base = controlKey(char);
     return { ...base, alt: true };
@@ -80,10 +84,29 @@ function namedKey(name: string, modifiers: KeyModifiers): KeyEvent {
   return keyEvent(name, modifiers);
 }
 
-function csiUKey(code: number, modifiers: KeyModifiers, baseLayoutCode?: number): KeyEvent | undefined {
-  if (!Number.isInteger(code) || code < 0) return undefined;
+interface AlternateKeyCodes {
+  readonly shifted?: number | undefined;
+  readonly baseLayout?: number | undefined;
+}
+
+const SHIFTED_SYMBOL = /^[!-/:-@[-`{-~]$/;
+
+function controlSymbol(modifiers: KeyModifiers, shifted: number | undefined): string | undefined {
+  if (!modifiers.ctrl || !modifiers.shift || !shifted) return undefined;
+  const symbol = String.fromCharCode(shifted);
+  return SHIFTED_SYMBOL.test(symbol) ? symbol : undefined;
+}
+
+function csiUKey(reportedCode: number, modifiers: KeyModifiers, alternates: AlternateKeyCodes = {}): KeyEvent | undefined {
+  if (!Number.isInteger(reportedCode) || reportedCode < 0) return undefined;
+  const code = keypadCharacterCode(reportedCode) ?? reportedCode;
+  const baseLayoutCode = alternates.baseLayout;
   const named = CSI_U_KEYS[code];
+  if (named === "space" && !modifiers.ctrl && !modifiers.alt && !modifiers.meta) return keyEvent(named, modifiers, " ");
   if (named) return keyEvent(named, modifiers);
+  if (isFunctionalKeyCode(code)) return undefined;
+  const symbol = controlSymbol(modifiers, alternates.shifted);
+  if (symbol) return keyEvent(symbol, { ...modifiers, shift: false });
   let char: string;
   try {
     char = String.fromCodePoint(code);
@@ -162,9 +185,16 @@ export class RawDecoder {
     return events;
   }
 
+  private windowsBackspace(char: string): KeyEvent | undefined {
+    const input = this.options.windowsConsole;
+    if (!input || (char !== "\b" && char !== "\x7f")) return undefined;
+    const plain = input === "vt" ? "\x7f" : "\b";
+    return char === plain ? keyEvent("backspace") : { ...keyEvent("backspace", { ctrl: true }), raw: char };
+  }
+
   private consumePlain(events: DecodedEvent[], char: string): void {
     if (isControl(char)) {
-      events.push({ type: "key", key: controlKey(char) });
+      events.push({ type: "key", key: this.windowsBackspace(char) ?? controlKey(char) });
       this.buffer = this.buffer.slice(1);
       return;
     }
@@ -299,8 +329,8 @@ export class RawDecoder {
     const modifiers = modifiersFromCsi(params[1]);
     const modifiedKey = finalByte === "~" && params[0] === 27 && params.length === 3;
     if (finalByte === "u" || modifiedKey) {
-      const baseLayoutCode = modifiedKey ? undefined : Number(fields[0]?.split(":")[2]);
-      const key = csiUKey(params[modifiedKey ? 2 : 0] as number, modifiers, baseLayoutCode);
+      const [, shifted, baseLayout] = modifiedKey ? [] : (fields[0] ?? "").split(":").map(Number);
+      const key = csiUKey(params[modifiedKey ? 2 : 0] as number, modifiers, { shifted, baseLayout });
       if (key) events.push({ type: "key", key });
       return;
     }

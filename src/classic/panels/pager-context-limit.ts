@@ -1,3 +1,4 @@
+import { draftAfterDeletion } from "../../ui-core/input/draft-deletion.js";
 import type { ArtifactPagerSource } from "../../ui-core/rendering/artifact-pager-source.js";
 import { contextChipLabel, parseContextLimitInput } from "../../ui-core/rendering/context-limit.js";
 import { contextLimitEditorLabel, paintContextChip } from "../chrome/context-limit-editor.js";
@@ -35,8 +36,8 @@ export function pagerContextKey<S extends PagerContextEditState>(
     const limit = parseContextLimitInput(draft);
     return limit === null ? handled(state) : handled(closed, { kind: "pager-context-limit", limit });
   }
-  if (chord === "backspace") return handled({ ...state, contextDraft: draft.slice(0, -1) });
-  if (chord === "ctrl+u") return handled({ ...state, contextDraft: "" });
+  const shortened = draftAfterDeletion(draft, chord);
+  if (shortened !== undefined) return handled({ ...state, contextDraft: shortened });
   if (isPrintable(chord, text) && CONTEXT_LIMIT_CHARS.test(text ?? "")) return handled({ ...state, contextDraft: `${draft}${text}` });
   return handled(state);
 }

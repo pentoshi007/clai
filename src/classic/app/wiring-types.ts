@@ -14,6 +14,7 @@ import type { InputRouter } from "../input/input-router.js";
 import type { KeyEvent } from "../input/key-event.js";
 import type { PanelController, PanelSnapshot } from "../panels/panel-controller.js";
 import type { TranscriptFind } from "../feed/transcript-find.js";
+import type { PanelSelection } from "../panels/panel-selection.js";
 import type { FeedSnapshot } from "./use-feed.js";
 import type { FeedBlock } from "../feed/feed-blocks.js";
 import type { SemanticAnchor, SemanticCell, SemanticDocument } from "../../ui-core/state/semantic-document.js";
@@ -22,7 +23,7 @@ import type { PaintPacing } from "./paint-pacing.js";
 import type { WheelScroll } from "../../ui-core/motion/wheel-scroll.js";
 import type { ContextLimitHitRegion } from "../chrome/context-limit-editor.js";
 import type { ViewFullHitRegion } from "./view-full-buttons.js";
-import type { ComposerPointerView, ComposerPointerGeometry } from "../chrome/composer-pointer.js";
+import type { ComposerPointerView, ComposerPointerGeometry, ComposerPress } from "../chrome/composer-pointer.js";
 
 export interface ResizeSource {
   readonly columns?: number | undefined;
@@ -70,6 +71,7 @@ export interface WiringHost {
   readonly composer: ComposerController;
   readonly panels: PanelController;
   readonly find: TranscriptFind;
+  readonly panelSelection: PanelSelection;
   readonly ladder: CancelLadder;
   readonly input: InputPipeline;
   readonly router: InputRouter;
@@ -109,6 +111,7 @@ export interface WiringHost {
   pagerContextHitRegion: ContextLimitHitRegion | undefined;
   composerPointerView: ComposerPointerView | undefined;
   composerPointerGeometry: ComposerPointerGeometry | undefined;
+  composerPress: ComposerPress | undefined;
   viewFullHitRegions: readonly ViewFullHitRegion[];
   jumpToLatestHitRegion: { readonly left: number; readonly top: number; readonly width: number } | undefined;
   stickyPromptHitRegion: { readonly left: number; readonly top: number; readonly width: number; readonly blockKey: string } | undefined;

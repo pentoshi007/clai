@@ -36,6 +36,7 @@ export interface InputRouterDeps {
   readonly acceptsPaste: () => boolean;
   readonly acceptsText: () => boolean;
   readonly hasSelection: () => boolean;
+  readonly editsDraft?: (() => boolean) | undefined;
   readonly contextLimitEditing?: (() => boolean) | undefined;
   readonly onContextLimitStart?: (() => void) | undefined;
   readonly onContextLimitKey?: ((key: KeyEvent, chord: string) => void) | undefined;
@@ -70,7 +71,13 @@ export class InputRouter {
     for (const event of events) this.handle(event);
   }
 
-  private routeKey(key: KeyEvent): void {
+  private resolveWindowsBackspace(key: KeyEvent): KeyEvent {
+    const sharesByteWithCtrlH = key.raw === "\b" && key.name === "backspace";
+    return sharesByteWithCtrlH && this.deps.editsDraft?.() !== true ? { ...key, name: "h" } : key;
+  }
+
+  private routeKey(event: KeyEvent): void {
+    const key = this.resolveWindowsBackspace(event);
     this.deps.onKeyboardInput?.();
     const chord = chordFromKey(key);
     const context = this.deps.focus.activeContext();

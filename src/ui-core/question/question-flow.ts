@@ -1,3 +1,4 @@
+import { draftAfterDeletion } from "../input/draft-deletion.js";
 import type { QuestionAnswer, QuestionRequest, UserQuestion } from "../../app/ports/question-port.js";
 import { sanitizeDisplayText } from "../rendering/sanitize-display.js";
 
@@ -126,8 +127,8 @@ function saveDraft(request: QuestionRequest, state: QuestionFlowState): Question
 function editKey(request: QuestionRequest, state: QuestionFlowState, chord: string, text?: string): QuestionFlowOutcome {
   if (chord === "enter") return saveDraft(request, state);
   if (chord === "escape") return stay({ ...state, editing: false, draft: "" });
-  if (chord === "backspace") return stay({ ...state, draft: [...state.draft].slice(0, -1).join("") });
-  if (chord === "ctrl+u") return stay({ ...state, draft: "" });
+  const shortened = draftAfterDeletion(state.draft, chord);
+  if (shortened !== undefined) return stay({ ...state, draft: shortened });
   return isPrintableInput(chord, text) ? stay({ ...state, draft: state.draft + text }) : stay(state);
 }
 

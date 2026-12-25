@@ -1,5 +1,6 @@
 import type { RuntimeTerminalOptions, RuntimeViewFrame } from "./types.js";
 import { TERMINAL_IDENTITY_ENV_KEYS } from "../ui-core/bootstrap/capabilities.js";
+import { shouldRequestKittyKeyboard } from "../ui-core/bootstrap/kitty-keyboard.js";
 
 const TERMINAL_ENV_KEYS = new Set([
   ...TERMINAL_IDENTITY_ENV_KEYS, "COLORFGBG", "CLAI_THEME",
@@ -10,13 +11,12 @@ export function runtimeTerminalOptions(
   ui: RuntimeTerminalOptions["ui"] = "auto",
   env: NodeJS.ProcessEnv = process.env,
 ): RuntimeTerminalOptions {
-  return {
-    ui,
-    env: Object.fromEntries([...TERMINAL_ENV_KEYS].flatMap((key) => {
-      const value = env[key];
-      return typeof value === "string" && value.length <= 256 ? [[key, value]] : [];
-    })),
-  };
+  const forwarded: Record<string, string> = Object.fromEntries([...TERMINAL_ENV_KEYS].flatMap((key) => {
+    const value = env[key];
+    return typeof value === "string" && value.length <= 256 ? [[key, value]] : [];
+  }));
+  const losesKittyKeyboard = shouldRequestKittyKeyboard(env, process.platform) && !shouldRequestKittyKeyboard(forwarded, process.platform);
+  return { ui, env: losesKittyKeyboard ? { ...forwarded, CLAI_KITTY_KEYBOARD: "1" } : forwarded };
 }
 
 export function parseRuntimeTerminalOptions(value: unknown): RuntimeTerminalOptions | undefined {

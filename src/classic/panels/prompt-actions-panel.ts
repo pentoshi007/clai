@@ -86,5 +86,7 @@ export function promptActionsView(input: PromptActionsViewInput): PanelFrameInpu
       lines.length > height ? `${window.top + 1}/${lines.length}` : undefined,
     hints: ["c copy", "r resend", "e edit", "esc close"],
     body,
+    scroll: { lines, offset: window.top },
+    source: input.request.prompt,
   };
 }

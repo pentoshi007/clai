@@ -1,4 +1,5 @@
 import { installTerminalRescue, type RescueProcess } from "../../os/terminal-rescue.js";
+import { KittyNegotiation } from "./kitty-negotiation.js";
 
 export const BRACKETED_PASTE_ON = "\x1b[?2004h";
 export const BRACKETED_PASTE_OFF = "\x1b[?2004l";
@@ -33,6 +34,7 @@ export interface TerminalSessionOptions {
   readonly stdout?: TerminalOutput | undefined;
   readonly stdin?: TerminalInput | undefined;
   readonly mouse?: boolean | undefined;
+  readonly kittyKeyboard?: boolean | undefined;
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
   readonly proc?: RescueProcess | undefined;
 }
@@ -54,6 +56,7 @@ export class TerminalSession {
   private readonly stdout: TerminalOutput;
   private readonly stdin: TerminalInput;
   private readonly mouse: boolean;
+  private readonly keyboard: KittyNegotiation | undefined;
   private readonly mode: TerminalSessionMode;
   private enteredValue = false;
   private inputAttachedValue = false;
@@ -69,6 +72,7 @@ export class TerminalSession {
     this.stdout = options.stdout ?? process.stdout;
     this.stdin = options.stdin ?? process.stdin;
     this.mouse = mouseRequested(options);
+    this.keyboard = options.kittyKeyboard ? new KittyNegotiation((sequence) => this.emit(sequence)) : undefined;
     this.mode = mode;
     this.rescueProcess = options.proc;
   }
@@ -100,6 +104,7 @@ export class TerminalSession {
     this.emit(BRACKETED_PASTE_ON);
     this.emit(CURSOR_HIDE);
     if (this.mouse) this.emit(MOUSE_ON);
+    this.keyboard?.start();
     this.rescueDisarm = installTerminalRescue({
       stdout: this.stdout,
       stdin: this.stdin,
@@ -111,6 +116,7 @@ export class TerminalSession {
     if (!this.enteredValue) return;
     if (this.mode.detachOnLeave) this.detachInput();
     this.enteredValue = false;
+    this.keyboard?.stop();
     if (this.mouse) this.emit(MOUSE_OFF);
     this.emit(CURSOR_SHOW);
     this.emit(BRACKETED_PASTE_OFF);
@@ -132,9 +138,11 @@ export class TerminalSession {
       return;
     }
     this.listener = (chunk) => {
+      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      this.keyboard?.observe(text);
       const handler = this.handler;
       if (!handler) return;
-      handler(typeof chunk === "string" ? chunk : chunk.toString("utf8"));
+      handler(text);
     };
     this.stdin.on("data", this.listener);
   }

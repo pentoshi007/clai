@@ -1,3 +1,4 @@
+import { draftAfterDeletion } from "../../ui-core/input/draft-deletion.js";
 import type { OverlayState } from "../../ui-core/controllers/overlay-controller.js";
 import type { ArtifactPagerSource } from "../../ui-core/rendering/artifact-pager-source.js";
 import { renderMarkdownLines } from "../../ui-core/rendering/render-markdown-lines.js";
@@ -356,11 +357,8 @@ export function pagerKey(input: PagerKeyInput): PanelKeyResult<PagerPanelState> 
     }
     if (chord === "up" || chord === "ctrl+r") return stepMatch(state, state.draft, -1);
     if (chord === "down") return stepMatch(state, state.draft, 1);
-    if (chord === "backspace") return refine(state.draft.slice(0, -1));
-    if (chord === "ctrl+u") return refine("");
-    if (chord === "ctrl+w" || chord === "alt+backspace" || chord === "ctrl+backspace") {
-      return refine(state.draft.replace(/\s*\S+\s*$/u, ""));
-    }
+    const shortened = draftAfterDeletion(state.draft, chord);
+    if (shortened !== undefined) return refine(shortened);
     if (isPrintable(chord, input.text)) return refine(`${state.draft}${input.text ?? ""}`);
     return handled(state);
   }
@@ -405,6 +403,7 @@ export interface PagerViewInput {
   readonly state: PagerPanelState;
   readonly live?: boolean | undefined;
   readonly contextChip?: string | undefined;
+  readonly source?: string | undefined;
 }
 
 export function pagerView(input: PagerViewInput): PanelFrameInput {
@@ -467,5 +466,7 @@ export function pagerView(input: PagerViewInput): PanelFrameInput {
     hints,
     ...(input.contextChip && !state.contextEditing ? { status: pagerContextStatus(ink, input.contextChip) } : {}),
     body,
+    scroll: { lines: input.lines, offset: top },
+    ...(input.source === undefined ? {} : { source: input.source }),
   };
 }

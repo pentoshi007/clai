@@ -1,3 +1,4 @@
+import { deletionUnit } from "../../ui-core/input/draft-deletion.js";
 import { SecretBuffer } from "../../ui-core/composer/secret-buffer.js";
 import type { SecretRequestView } from "../../ui-core/controllers/overlay-controller.js";
 import { sealStyle } from "../render/ansi-text.js";
@@ -6,6 +7,7 @@ import { layoutWidth, stripAnsi } from "../render/measure.js";
 import { wrapWithPrefixes } from "../render/wrap.js";
 import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-frame.js";
 import { handled, type PanelKeyResult } from "./panel-effect.js";
+import type { LineRange } from "./panel-selection.js";
 import { isPrintable } from "./picker-panel.js";
 
 export interface SecretPanelState {
@@ -45,8 +47,9 @@ export function secretKey(input: SecretKeyInput): PanelKeyResult<SecretPanelStat
     state.buffer.clear();
     return handled({ ...state, cursor: 0 }, { kind: "secret", value: undefined });
   }
-  if (chord === "backspace") {
-    return handled({ ...state, cursor: state.buffer.deleteBackward(state.cursor) });
+  const unit = deletionUnit(chord);
+  if (unit) {
+    return handled({ ...state, cursor: state.buffer.deleteBefore(state.cursor, unit) });
   }
   if (chord === "delete") {
     return handled({ ...state, cursor: state.buffer.deleteForward(state.cursor) });
@@ -62,10 +65,6 @@ export function secretKey(input: SecretKeyInput): PanelKeyResult<SecretPanelStat
   }
   if (chord === "end") {
     return handled({ ...state, cursor: state.buffer.length });
-  }
-  if (chord === "ctrl+u") {
-    state.buffer.clear();
-    return handled({ ...state, cursor: 0 });
   }
   if (isPrintable(chord, input.text)) {
     const clean = sanitizeSecretInput(input.text ?? "");
@@ -110,7 +109,12 @@ export function caretWindow(length: number, cursor: number, width: number): Care
   return { start, end: start + budget };
 }
 
-function secretField(input: SecretViewInput): string {
+interface SecretField {
+  readonly text: string;
+  readonly decorations: readonly Omit<LineRange, "line">[];
+}
+
+function secretField(input: SecretViewInput): SecretField {
   const { ink, state } = input;
   const width = panelBodyWidth(input.columns);
   const value =
@@ -124,14 +128,28 @@ function secretField(input: SecretViewInput): string {
   const tail = win.end < value.length ? ellipsis : "";
   const before = value.slice(win.start, cursor);
   const after = value.slice(cursor, win.end);
-  return sealStyle(
-    `${ink.style(ink.glyphs.promptMark, { fg: "secretAccent", bold: true })} ${ink.fg("foreground", `${lead}${before}`)}${ink.style(ink.glyphs.caret, { fg: "secretAccent", bold: true })}${ink.fg("foreground", `${after}${tail}`)}`,
-  );
+  const prefix = `${ink.glyphs.promptMark} `;
+  const caret = ink.glyphs.caret;
+  const caretStart = prefix.length + lead.length + before.length;
+  return {
+    text: sealStyle(
+      `${ink.style(ink.glyphs.promptMark, { fg: "secretAccent", bold: true })} ${ink.fg("foreground", `${lead}${before}`)}${ink.style(caret, { fg: "secretAccent", bold: true })}${ink.fg("foreground", `${after}${tail}`)}`,
+    ),
+    decorations: [
+      { start: 0, end: prefix.length },
+      { start: caretStart, end: caretStart + caret.length },
+    ],
+  };
 }
 
-function secretBody(input: SecretViewInput): readonly string[] {
+function secretContent(input: SecretViewInput): Pick<PanelFrameInput, "body" | "decorations"> {
   const available = Math.max(0, panelBodyHeight(input.rows) - 1);
-  return [...secretPrompt(input.request, input.columns).slice(0, available).map((line) => input.ink.fg("foreground", line)), secretField(input)];
+  const prompt = secretPrompt(input.request, input.columns).slice(0, available);
+  const field = secretField(input);
+  return {
+    body: [...prompt.map((line) => input.ink.fg("foreground", line)), field.text],
+    decorations: field.decorations.map((decoration) => ({ line: prompt.length, ...decoration })),
+  };
 }
 
 export function secretView(input: SecretViewInput): PanelFrameInput {
@@ -150,6 +168,7 @@ export function secretView(input: SecretViewInput): PanelFrameInput {
       ...(input.request.actions ?? []).map((action) => action.hint),
       "esc cancel",
     ],
-    body: secretBody(input),
+    ...secretContent(input),
+    source: input.request.prompt,
   };
 }

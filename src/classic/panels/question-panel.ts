@@ -91,5 +91,6 @@ export function questionView(input: QuestionViewInput): PanelFrameInput {
     title: `? ${question.header ?? "Question"}`,
     counter: request.questions.length > 1 ? `${state.index + 1}/${request.questions.length}` : undefined,
     borderColor: "accent", titlePlate: "accent", metaColor: "muted", hints: questionHints(input), body: body.slice(0, panelBodyHeight(input.rows)),
+    source: question.question,
   };
 }

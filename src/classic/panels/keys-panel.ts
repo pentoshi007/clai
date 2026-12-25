@@ -1,3 +1,4 @@
+import { draftAfterDeletion } from "../../ui-core/input/draft-deletion.js";
 import { MAX_PROVIDER_KEYS } from "../../llm/key-rotation.js";
 import type { KeysEditorRequest } from "../../ui-core/controllers/overlay-controller.js";
 import type { InkTheme } from "../render/ink-theme.js";
@@ -93,8 +94,8 @@ export function keysKey(input: KeysKeyInput): PanelKeyResult<KeysPanelState> {
       return handled({ ...state, rows, editing: false, draft: "" });
     }
     if (chord === "escape") return handled({ ...state, editing: false, draft: "" });
-    if (chord === "backspace") return handled({ ...state, draft: state.draft.slice(0, -1) });
-    if (chord === "ctrl+u") return handled({ ...state, draft: "" });
+    const shortened = draftAfterDeletion(state.draft, chord);
+    if (shortened !== undefined) return handled({ ...state, draft: shortened });
     if (isPrintable(chord, input.text)) {
       return handled({ ...state, draft: `${state.draft}${input.text ?? ""}` });
     }

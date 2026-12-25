@@ -63,7 +63,7 @@ export function textEditorKey(
   if (chord === "escape") {
     return handled(state, { kind: "text-editor", value: undefined });
   }
-  if (chord === "ctrl+s" || chord === "ctrl+enter" || chord === "meta+enter") {
+  if (chord === "ctrl+s" || chord === "ctrl+enter" || chord === "meta+enter" || chord === "super+enter") {
     return handled(state, {
       kind: "text-editor",
       value: state.editor.text,

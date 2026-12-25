@@ -163,5 +163,6 @@ export function confirmView(input: ConfirmViewInput): PanelFrameInput {
     hintColor: "cyan",
     hints: confirmHints(request),
     body: visible,
+    source: request.prompt,
   };
 }

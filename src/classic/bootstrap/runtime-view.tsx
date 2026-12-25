@@ -15,6 +15,7 @@ export async function mountClassicRuntimeView(
 ): Promise<{ repaint(): boolean; dispose(): Promise<void> }> {
   const session = createTerminalSession({
     stdin: terminal.stdin, stdout: terminal.stdout, proc: terminal, env,
+    kittyKeyboard: services.capabilities.kittyKeyboard,
   });
   const wiring = createClassicAppWiring({ services, mouse: session.mouseEnabled, resizeSource: terminal.stdout });
   let instance: Instance | undefined;

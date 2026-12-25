@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Text selection and word deletion
+
+- Select text with the mouse in the Classic composer, pagers, pickers, confirmations, questions and MCP key or sign-in windows. Releasing the button copies it. Links and sentences that wrap across rows are copied as one piece, and typing or deleting replaces the selection in the composer.
+- Delete the previous word with Option/Alt+Backspace in both interfaces, including iTerm2 and Alacritty profiles that otherwise send the same byte as plain Backspace. It also works in key, filter, search and answer fields. In macOS Terminal.app, turn on **Use Option as Meta key**.
+- Delete the whole line with Ctrl+Backspace in native Windows consoles, where it shares a byte with Ctrl+H. Ctrl+H still toggles tasks while the composer is empty.
+
 ### Goals
 
 - Raise the `/goal` condition limit from 4,000 to 32,000 characters. Follow-up turns refer back to a long condition instead of resending it, and resend it in full if compaction removed it. Prompts for conditions up to 4,000 characters are unchanged.
