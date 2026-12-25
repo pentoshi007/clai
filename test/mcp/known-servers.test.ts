@@ -4,6 +4,7 @@ import {
   knownMcpServer,
   planKnownMcpInstall,
 } from "../../src/mcp/known-servers.js";
+import { validateServerEntry } from "../../src/mcp/validation.js";
 
 describe("knownMcpServer", () => {
   it("resolves exact and partial matches", () => {
@@ -75,6 +76,25 @@ describe("planKnownMcpInstall", () => {
       "@modelcontextprotocol/server-filesystem",
       "/repo/root",
     ]);
+  });
+
+  it("plans Gmail with referenced client credentials and a valid server entry", () => {
+    const gmail = knownMcpServer("gmail")!;
+    expect(planKnownMcpInstall(gmail, { env: {} }).missingSecrets.map((secret) => secret.env)).toEqual([
+      "GOOGLE_OAUTH_CLIENT_ID",
+      "GOOGLE_OAUTH_CLIENT_SECRET",
+    ]);
+    const env = { GOOGLE_OAUTH_CLIENT_ID: "id", GOOGLE_OAUTH_CLIENT_SECRET: "secret" };
+    const { entry } = planKnownMcpInstall(gmail, { env });
+    expect(entry.auth).toMatchObject({
+      clientId: "${env:GOOGLE_OAUTH_CLIENT_ID}",
+      clientSecret: "${env:GOOGLE_OAUTH_CLIENT_SECRET}",
+    });
+    const validation = validateServerEntry("gmail", entry, { env, workspaceFolder: "/repo", inputs: new Map() });
+    expect(validation).toMatchObject({
+      ok: true,
+      server: { config: { protocolVersion: "2026-07-28", auth: { clientId: "id", clientSecret: "secret", deviceFlow: false } } },
+    });
   });
 
   it("marks oauth servers", () => {

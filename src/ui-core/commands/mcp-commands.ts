@@ -148,7 +148,7 @@ async function loginServer(
 
 async function finishAdd(services: AppServices, status: McpServerStatus | undefined, login = false): Promise<void> {
   if (!status) return;
-  if (status.status === "ready") return selectServer(services, status, false);
+  if (status.status === "ready" && !services.mcp.needsSignIn(status.name)) return selectServer(services, status, false);
   if (login && services.mcp.canLogin(status.name)) await loginServer(services, status.name);
 }
 
@@ -186,6 +186,7 @@ function canSignIn(
   status: McpServerStatus,
 ): boolean {
   if (!services.mcp.canLogin(status.name)) return false;
+  if (status.status === "ready") return services.mcp.needsSignIn(status.name);
   return status.status === "error" || status.status === "degraded";
 }
 

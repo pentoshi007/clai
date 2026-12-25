@@ -6,7 +6,7 @@ export interface KnownMcpServerSecret {
   readonly hint?: string | undefined;
   readonly optional?: boolean | undefined;
   readonly password?: boolean | undefined;
-  readonly target?: "env" | "auth.clientId" | "bearer" | undefined;
+  readonly target?: "env" | "auth.clientId" | "auth.clientSecret" | "bearer" | undefined;
 }
 
 export interface KnownMcpServer {
@@ -31,6 +31,10 @@ export interface KnownMcpInstallPlan {
 }
 
 const ENV_REF = (name: string): string => `\${env:${name}}`;
+
+const GMAIL_MCP_URL = "https://gmailmcp.googleapis.com/mcp/v1";
+const GOOGLE_DESKTOP_CLIENT_SETUP =
+  "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true";
 
 export const KNOWN_MCP_SERVERS: readonly KnownMcpServer[] = [
   {
@@ -63,6 +67,44 @@ export const KNOWN_MCP_SERVERS: readonly KnownMcpServer[] = [
     entry: {
       url: "https://mcp.notion.com/mcp",
       auth: { kind: "oauth" },
+    },
+  },
+  {
+    id: "gmail",
+    title: "Gmail",
+    summary: "Search, read, draft, send and organize email via Google's hosted Gmail MCP server.",
+    homepage: "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server",
+    oauth: true,
+    secrets: [
+      {
+        env: "GOOGLE_OAUTH_CLIENT_ID",
+        label: "Google OAuth client ID (Desktop app, enabled for AI-powered agents)",
+        hint: GOOGLE_DESKTOP_CLIENT_SETUP,
+        target: "auth.clientId",
+      },
+      {
+        env: "GOOGLE_OAUTH_CLIENT_SECRET",
+        label: "Google OAuth client secret (shown next to the client ID)",
+        hint: GOOGLE_DESKTOP_CLIENT_SETUP,
+        password: true,
+        target: "auth.clientSecret",
+      },
+    ],
+    entry: {
+      url: GMAIL_MCP_URL,
+      protocolVersion: "2026-07-28",
+      auth: {
+        kind: "oauth",
+        authorizationServer: "https://accounts.google.com",
+        resource: GMAIL_MCP_URL,
+        scopes: [
+          "https://www.googleapis.com/auth/gmail.readonly",
+          "https://www.googleapis.com/auth/gmail.compose",
+          "https://www.googleapis.com/auth/gmail.modify",
+        ],
+        authorizationParams: { access_type: "offline", prompt: "consent" },
+        deviceFlow: false,
+      },
     },
   },
   {
@@ -239,8 +281,9 @@ function assignInput(entry: JsonObject, field: KnownMcpServerSecret, value: stri
     entry.auth = { kind: "bearer", token: value };
     return;
   }
-  if (field.target === "auth.clientId") {
-    entry.auth = { kind: "oauth", ...entry.auth as JsonObject, clientId: value };
+  if (field.target === "auth.clientId" || field.target === "auth.clientSecret") {
+    const key = field.target.slice("auth.".length);
+    entry.auth = { kind: "oauth", ...entry.auth as JsonObject, [key]: value };
     return;
   }
   entry.env = { ...entry.env as JsonObject, [field.env]: value };

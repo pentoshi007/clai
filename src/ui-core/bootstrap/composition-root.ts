@@ -32,6 +32,7 @@ import { InterruptibleController } from "../controllers/interruptible-controller
 import { OverlayController } from "../controllers/overlay-controller.js";
 import { McpRuntime, type McpRuntimeOptions } from "../../mcp/runtime.js";
 import { openSystemBrowser, systemBrowserAvailable } from "../../mcp/auth/loopback.js";
+import { createElicitationPrompt } from "../mcp/elicitation-form.js";
 import { getSkillIndex } from "../../skills/registry.js";
 import { safeCwd } from "../../os/cwd.js";
 import { TranscriptStore } from "../state/transcript-store.js";
@@ -188,6 +189,7 @@ export function createCompositionRoot(
           info.signal.removeEventListener("abort", onAbort);
         }
       },
+      requestElicitation: createElicitationPrompt(interactiveOverlay),
       requestOAuthConsent: options.requestOAuthConsent ?? ((info) =>
         interactiveOverlay()?.openConfirm({
           kind: "mcp-oauth",

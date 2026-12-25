@@ -12,6 +12,7 @@ import { parseWwwAuthenticate } from "./auth/www-authenticate.js";
 import type { McpAuthChallenge, McpAuthProvider } from "./auth/types.js";
 import {
   MCP_PROTOCOL_VERSION,
+  MCP_STATELESS_PROTOCOL_VERSION,
   type JsonRpcNotification,
   type JsonRpcRequest,
   type JsonRpcResponse,
@@ -113,6 +114,20 @@ function baseHeaders(
   if (sessionId) headers[SESSION_HEADER] = sessionId;
   if (protocolVersion) headers[PROTOCOL_HEADER] = protocolVersion;
   return headers;
+}
+
+function headerValue(value: string): string {
+  const plain = /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/.test(value) && !/^=\?base64\?.*\?=$/.test(value);
+  return plain ? value : `=?base64?${Buffer.from(value, "utf8").toString("base64")}?=`;
+}
+
+function routingHeaders(message: JsonRpcRequest): Record<string, string> {
+  const params = message.params as { name?: unknown } | undefined;
+  const name = message.method === "tools/call" ? params?.name : undefined;
+  return {
+    "mcp-method": message.method,
+    ...(typeof name === "string" ? { "mcp-name": headerValue(name) } : {}),
+  };
 }
 
 async function collectSseResponse(
@@ -289,7 +304,9 @@ export class StreamableHttpTransport implements McpTransport {
     const { signal, dispose } = withTimeout(parent, timeoutMs);
     const accept = "application/json, text/event-stream";
     const body = JSON.stringify(framed);
-    const resend = (): Promise<Response> => this.sendOnce(accept, "POST", body, signal);
+    const stateless = this.protocolVersion === MCP_STATELESS_PROTOCOL_VERSION;
+    const routing = stateless ? routingHeaders(framed) : undefined;
+    const resend = (): Promise<Response> => this.sendOnce(accept, "POST", body, signal, routing);
     try {
       let response = await resend();
       if (framed.method === "initialize" && response.ok) this.captureSession(response);
@@ -320,6 +337,7 @@ export class StreamableHttpTransport implements McpTransport {
           } catch (error) {
             if (
               signal.aborted ||
+              stateless ||
               !lastEventId ||
               attempt >= 3 ||
               (error instanceof McpTransportError &&
@@ -344,7 +362,7 @@ export class StreamableHttpTransport implements McpTransport {
         throw new McpTransportError("protocol", "MCP HTTP response id did not match the request.");
       return parsed;
     } catch (error) {
-      if (signal.aborted && message.method !== "initialize" && !this.closed) {
+      if (signal.aborted && !stateless && message.method !== "initialize" && !this.closed) {
         void this.notify(
           createNotification("notifications/cancelled", {
             requestId: id,

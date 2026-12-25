@@ -15,6 +15,7 @@ export interface McpAuthProvider {
     options?: McpAuthRequestOptions,
   ): Promise<boolean>;
   liveSecrets(): readonly string[];
+  needsSignIn?(): boolean;
 }
 
 export interface McpAuthRequestOptions {
@@ -48,6 +49,7 @@ export interface OAuthTokenSet {
   readonly refreshToken?: string | undefined;
   readonly expiresAt?: number | undefined;
   readonly scope?: string | undefined;
+  readonly requestedScope?: string | undefined;
   readonly clientId?: string | undefined;
   readonly clientSecret?: string | undefined;
 }

@@ -112,6 +112,29 @@ In Classic or OpenTUI, run `/mcp add burp-dast` or select **set up Burp Suite DA
 
 Use an API user with permission to view the sites, scans, and issues you want to review. To begin, submit `@mcp:burp-dast Summarize existing findings for triage`, or use `/mcp tools burp-dast` to see the available reports. clai exposes only supported reporting tools that declare themselves read-only; scan launches and other mutations are not available. If no supported tools are advertised, `/mcp status` explains why the integration is not ready. Use `/mcp reconnect burp-dast` after a server restart.
 
+## Gmail
+
+clai connects directly to [Google's hosted Gmail MCP server](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server). There is nothing to install and no API key: you sign in with Google, using an OAuth client you own.
+
+1. Open Google's [personal setup for a Desktop app](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true). Choose or create a project, keep **Use this client for an AI-powered agent** selected, and continue. Google enables the APIs and shows a client ID and secret.
+2. Run `/mcp add gmail` and enter both values. They are saved encrypted. You can instead export `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` before starting clai.
+3. Approve the Google sign-in. On a desktop the browser opens and returns to clai. Over SSH, open the link on any device; when the final `127.0.0.1` page fails to load, copy its full address into clai's sign-in dialog.
+4. Try `@mcp:gmail Summarize my unread mail from today`.
+
+Repeat steps 2 and 3 on each machine; the same OAuth client works everywhere. clai refreshes the sign-in automatically.
+
+Use a **Desktop app** client. For a Workspace account that needs manual setup, follow Google's guide to enable the Gmail API and Gmail MCP API and configure the consent screen. An External app left in Testing has sign-ins that expire after seven days.
+
+Google may ask you to approve sensitive actions such as sending. clai shows that form to you directly and the model cannot answer it. Escape denies the action. This is in addition to clai's own confirmation. One-shot runs cannot show the form, so those calls fail safely. Review or revoke saved approvals in Google Workspace Studio.
+
+clai requests the `gmail.readonly`, `gmail.compose` and `gmail.modify` scopes. `create_filter` also needs `https://www.googleapis.com/auth/gmail.settings.basic`; add it to `auth.scopes` in your user MCP config and to your OAuth client's data access. Email is untrusted content that can contain hidden instructions, and results are sent to your selected model provider.
+
+| Symptom | Fix |
+| --- | --- |
+| Tools are listed but calls return 401 | Google lists tools without a sign-in. Run `/mcp login gmail`. |
+| 403 or "invalid token" | Check **Use this client for an AI-powered agent**, that both Gmail APIs are enabled, and that you granted every permission. Run `/mcp login gmail` to grant missing ones. |
+| `redirect_uri_mismatch` | The client is a Web application. Create a Desktop app client. |
+
 ## Catalog setup
 
 Run `/mcp add <name>` and then `/mcp tools <name>`. For `npx` presets install Node.js with npm. For `fetch` install `uv` so that `uvx` is on your path.
@@ -119,6 +142,7 @@ Run `/mcp add <name>` and then `/mcp tools <name>`. For `npx` presets install No
 | Name | Setup |
 | --- | --- |
 | `github`, `notion` | Complete OAuth sign-in. GitHub can also take your OAuth App client ID (`GITHUB_OAUTH_CLIENT_ID`). |
+| `gmail` | Your Google OAuth client ID and secret, then Google sign-in. See [Gmail](#gmail). |
 | `context7` | Use the default or enter an optional `CONTEXT7_API_KEY`. clai sends the [Bearer header](https://github.com/upstash/context7) for you. |
 | `brave-search`, `mongodb` | `npx` plus `BRAVE_API_KEY` or the `MDB_MCP_CONNECTION_STRING` connection URI, respectively. |
 | `slack` | `npx`, a bot token (`SLACK_BOT_TOKEN`) and a workspace ID (`SLACK_TEAM_ID`). |
@@ -237,7 +261,9 @@ Some services require a registered OAuth client rather than dynamic registration
 }
 ```
 
-Use the service's registered redirect URI `http://127.0.0.1:8765/callback` with this example. Omit `clientSecret` for a public client. Supported token endpoint methods are `none`, `client_secret_basic`, and `client_secret_post`; clai also uses the authorization server's advertised method when possible. `authorizationServer` and `resource` can be set when the service requires explicit discovery or audience settings.
+Use the service's registered redirect URI `http://127.0.0.1:8765/callback` with this example. Omit `clientSecret` for a public client. Supported token endpoint methods are `none`, `client_secret_basic`, and `client_secret_post`; clai also uses the authorization server's advertised method when possible. `authorizationServer` and `resource` can be set when the service requires explicit discovery or audience settings. `authorizationParams` adds provider-specific sign-in parameters, such as `{ "access_type": "offline" }`. Set `deviceFlow: false` when a provider advertises device codes but does not allow them for the scopes you need.
+
+Set a server's `protocolVersion` to `"2026-07-28"` to use the stateless MCP revision over Streamable HTTP, including approval forms requested by the server. Other servers keep the default handshake. Tools that rely on `x-mcp-header` parameter headers are not supported yet.
 
 OAuth credentials are scoped by resource, authorization server, and configured client identity. Expanding requested scopes requires authorization for the new grant. Refreshes are coordinated across terminals so rotating refresh tokens are consumed once. Credentials are retained in restricted local files under `~/.clai/mcp-oauth/` and mirrored to the OS keyring when available. Existing `mcp-oauth.json` credentials remain readable and are migrated as used. These local files contain plaintext secrets; POSIX permissions are `0600` for files and `0700` for directories.
 

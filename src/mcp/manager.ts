@@ -34,6 +34,8 @@ import {
   type OAuthConsentInfo,
 } from "./auth/provider.js";
 import type { McpAuthProvider } from "./auth/types.js";
+import type { McpElicitationResult, McpServerElicitationRequest } from "./elicitation.js";
+import { MCP_STATELESS_PROTOCOL_VERSION } from "./types.js";
 import type {
   McpDiscoveryOptions,
   McpDiscoveryResult,
@@ -72,6 +74,9 @@ export interface McpManagerOptions {
   readonly onDeviceAuthorization?: AuthProviderDeps["onDeviceAuthorization"];
   readonly onAuthorizationUrl?: AuthProviderDeps["onAuthorizationUrl"];
   readonly readCallbackUrl?: AuthProviderDeps["readCallbackUrl"];
+  readonly requestElicitation?:
+    | ((request: McpServerElicitationRequest) => Promise<McpElicitationResult>)
+    | undefined;
   readonly authProviderFactory?:
     | ((definition: McpServerDefinition) => McpAuthProvider | undefined)
     | undefined;
@@ -221,6 +226,12 @@ export class McpManager {
     if (!definition || isBurpDastServer(definition.name) || definition.config.transport === "stdio") return false;
     const auth = definition.config.auth;
     return auth === undefined || auth.kind === "oauth";
+  }
+
+  needsSignIn(serverName: string): boolean {
+    const definition = this.findDefinition(serverName);
+    if (!definition || definition.config.transport === "stdio" || definition.config.auth?.kind !== "oauth") return false;
+    return this.authProviders.get(definition.name)?.needsSignIn?.() ?? false;
   }
 
   resolveServerName(serverName: string): string | undefined {
@@ -467,7 +478,7 @@ export class McpManager {
     if (this.options.transportFactory || definition.source.kind === "clai-builtin" || isBurpDastServer(definition.name)) return undefined;
     if (![400, 404, 405, 410, 415].includes(status)) return undefined;
     const config = definition.config;
-    if (config.transport === "stdio") return undefined;
+    if (config.transport === "stdio" || config.protocolVersion === MCP_STATELESS_PROTOCOL_VERSION) return undefined;
     const alternate: McpHttpConfig = {
       ...config,
       transport: config.transport === "sse" ? "http" : "sse",
@@ -480,6 +491,17 @@ export class McpManager {
     return alternate.transport === "sse"
       ? new LegacySseTransport(alternate, httpOptions)
       : new StreamableHttpTransport(alternate, httpOptions);
+  }
+
+  private protocolOptions(definition: McpServerDefinition): McpClientOptions {
+    const { protocolVersion } = definition.config;
+    const { requestElicitation } = this.options;
+    return {
+      ...(protocolVersion ? { protocolVersion } : {}),
+      ...(requestElicitation
+        ? { elicit: (request) => requestElicitation({ ...request, serverName: definition.name }) }
+        : {}),
+    };
   }
 
   private async attemptConnect(
@@ -497,7 +519,7 @@ export class McpManager {
       const roots = managed ? undefined : () => [
         { uri: pathToFileURL(this.options.discovery?.workspaceFolder ?? safeCwd()).href },
       ];
-      client = new McpClient(transport, { roots, ...this.options.clientOptions });
+      client = new McpClient(transport, { roots, ...this.protocolOptions(definition), ...this.options.clientOptions });
       client.onToolsChanged(() => this.scheduleCatalogRefresh(state));
       const init = await awaitMcpOperation(
         client.initialize({

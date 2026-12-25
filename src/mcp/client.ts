@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { VERSION } from "../version.generated.js";
+import { answerInputRequired, isRecord, readInputRequired, type McpElicitationHandler } from "./elicitation.js";
 import { createNotification, createRequest, JsonRpcError, resultOrThrow } from "./jsonrpc.js";
 import { normalizeToolResult, parseToolDescriptor } from "./results.js";
 import type { McpTransport } from "./transport.js";
@@ -7,6 +8,7 @@ import { awaitMcpOperation, McpTransportError, withTimeout } from "./transport.j
 import {
   MCP_CLIENT_NAME,
   MCP_PROTOCOL_VERSION,
+  MCP_STATELESS_PROTOCOL_VERSION,
   MCP_SUPPORTED_PROTOCOL_VERSIONS,
   type JsonRpcRequest,
   type JsonRpcResponse,
@@ -18,7 +20,9 @@ import {
 } from "./types.js";
 
 const MAX_TOOL_PAGES = 100;
+const MAX_INPUT_ROUNDS = 8;
 const PROGRESS_INTERVAL_MS = 250;
+const META_PREFIX = "io.modelcontextprotocol/";
 
 export interface McpClientOptions {
   readonly clientName?: string | undefined;
@@ -27,6 +31,7 @@ export interface McpClientOptions {
   readonly capabilities?: Readonly<Record<string, unknown>> | undefined;
   readonly roots?: (() => readonly { uri: string; name?: string }[]) | undefined;
   readonly handleRequest?: ((request: JsonRpcRequest) => Promise<unknown>) | undefined;
+  readonly elicit?: McpElicitationHandler | undefined;
 }
 
 export class McpClient {
@@ -107,8 +112,65 @@ export class McpClient {
     return this.serverCapabilities;
   }
 
+  private get stateless(): boolean {
+    return this.options.protocolVersion === MCP_STATELESS_PROTOCOL_VERSION;
+  }
+
+  private get clientInfo(): McpServerInfo {
+    return {
+      name: this.options.clientName ?? MCP_CLIENT_NAME,
+      version: this.options.clientVersion ?? VERSION,
+    };
+  }
+
+  private requestParams(params: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+    if (!this.stateless) return params;
+    return {
+      ...params,
+      _meta: {
+        ...(isRecord(params?._meta) ? params._meta : {}),
+        [`${META_PREFIX}protocolVersion`]: MCP_STATELESS_PROTOCOL_VERSION,
+        [`${META_PREFIX}clientInfo`]: this.clientInfo,
+        [`${META_PREFIX}clientCapabilities`]: {
+          ...(this.options.elicit ? { elicitation: { form: {} } } : {}),
+          ...this.options.capabilities,
+        },
+      },
+    };
+  }
+
+  private async send(
+    method: string,
+    params: Record<string, unknown> | undefined,
+    options: McpRequestOptions,
+  ): Promise<unknown> {
+    return resultOrThrow(await this.transport.request(createRequest(0, method, this.requestParams(params)), options));
+  }
+
+  private async discover(options: McpRequestOptions): Promise<McpInitializeResult> {
+    this.transport.setProtocolVersion(MCP_STATELESS_PROTOCOL_VERSION);
+    const result = await this.send("server/discover", undefined, options);
+    if (!isRecord(result)) throw new McpTransportError("protocol", "MCP server/discover returned no result object.");
+    const { supportedVersions } = result;
+    if (Array.isArray(supportedVersions) && !supportedVersions.includes(MCP_STATELESS_PROTOCOL_VERSION)) {
+      throw new McpTransportError("protocol", `MCP server does not support protocol version ${MCP_STATELESS_PROTOCOL_VERSION}.`);
+    }
+    const meta = isRecord(result._meta) ? result._meta : {};
+    const parsed = this.parseInitialize({
+      serverInfo: meta[`${META_PREFIX}serverInfo`],
+      ...result,
+      protocolVersion: MCP_STATELESS_PROTOCOL_VERSION,
+    });
+    this.serverProtocolVersion = parsed.protocolVersion;
+    this.serverCapabilities = parsed.capabilities;
+    this.serverInfo = parsed.serverInfo;
+    this.initialized = true;
+    return parsed;
+  }
+
   async initialize(options: McpRequestOptions = {}): Promise<McpInitializeResult> {
     await this.transport.start(options);
+    if (this.stateless) return this.discover(options);
     const protocolVersion = this.options.protocolVersion ?? MCP_PROTOCOL_VERSION;
     const params = {
       protocolVersion,
@@ -116,10 +178,7 @@ export class McpClient {
         ...(this.options.roots ? { roots: {} } : {}),
         ...this.options.capabilities,
       },
-      clientInfo: {
-        name: this.options.clientName ?? MCP_CLIENT_NAME,
-        version: this.options.clientVersion ?? VERSION,
-      },
+      clientInfo: this.clientInfo,
     };
     const response = await this.transport.request(createRequest(0, "initialize", params), options);
     const result = resultOrThrow(response);
@@ -181,11 +240,7 @@ export class McpClient {
       let cursor: string | undefined;
       for (let page = 0; page < MAX_TOOL_PAGES; page++) {
         const params = cursor === undefined ? undefined : { cursor };
-        const response = await awaitMcpOperation(
-          this.transport.request(createRequest(0, "tools/list", params), { ...options, signal }),
-          signal,
-        );
-        const result = resultOrThrow(response);
+        const result = await awaitMcpOperation(this.send("tools/list", params, { ...options, signal }), signal);
         const record =
           typeof result === "object" && result !== null ? (result as Record<string, unknown>) : {};
         if (!Array.isArray(record.tools))
@@ -236,13 +291,28 @@ export class McpClient {
       });
     }
     try {
-      const response = await this.transport.request(createRequest(0, "tools/call", {
+      return normalizeToolResult(await this.completeCall({
         ...params, ...(token ? { _meta: { progressToken: token } } : {}),
-      }), options);
-      return normalizeToolResult(resultOrThrow(response));
+      }, name, options));
     } finally {
       if (token) this.progressListeners.delete(token);
     }
+  }
+
+  private async completeCall(
+    params: Record<string, unknown>,
+    toolName: string,
+    options: McpRequestOptions,
+  ): Promise<unknown> {
+    const context = { toolName, signal: options.signal, elicit: this.options.elicit };
+    let answers: Record<string, unknown> = {};
+    for (let round = 0; round < MAX_INPUT_ROUNDS; round++) {
+      const result = await this.send("tools/call", { ...params, ...answers }, options);
+      const pending = this.stateless ? readInputRequired(result) : undefined;
+      if (!pending) return result;
+      answers = await answerInputRequired(pending, context);
+    }
+    throw new McpTransportError("protocol", `MCP tool ${toolName} kept asking for input after ${MAX_INPUT_ROUNDS} rounds.`);
   }
 
   async ping(options: McpRequestOptions = {}): Promise<void> {

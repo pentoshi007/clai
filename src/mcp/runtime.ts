@@ -52,6 +52,7 @@ export interface McpRuntimeOptions {
   readonly onDeviceAuthorization?: McpManagerOptions["onDeviceAuthorization"];
   readonly onAuthorizationUrl?: McpManagerOptions["onAuthorizationUrl"];
   readonly readCallbackUrl?: McpManagerOptions["readCallbackUrl"];
+  readonly requestElicitation?: McpManagerOptions["requestElicitation"];
 }
 
 function resolveManagerOptions(options: McpRuntimeOptions): McpManagerOptions | undefined {
@@ -67,6 +68,7 @@ function resolveManagerOptions(options: McpRuntimeOptions): McpManagerOptions | 
       : {}),
     ...(options.onAuthorizationUrl ? { onAuthorizationUrl: options.onAuthorizationUrl } : {}),
     ...(options.readCallbackUrl ? { readCallbackUrl: options.readCallbackUrl } : {}),
+    ...(options.requestElicitation ? { requestElicitation: options.requestElicitation } : {}),
   };
   if (Object.keys(extra).length === 0) return base;
   return { ...(base ?? {}), ...extra };
@@ -993,7 +995,7 @@ export class McpRuntime {
       (candidate) => candidate.name === written.serverName,
     );
     const base = `${written.replaced ? "Updated" : "Added"} MCP server ${written.serverName} in ${written.displayPath}`;
-    if (status?.status === "ready") {
+    if (status?.status === "ready" && !this.manager.needsSignIn(written.serverName)) {
       return {
         ok: true,
         output: `${base} · live with ${status.toolCount} tools. Enable with mcp.enable ${written.serverName} to call them.`,
@@ -1033,6 +1035,10 @@ export class McpRuntime {
 
   canLogin(serverName: string): boolean {
     return this.manager.canLogin(serverName);
+  }
+
+  needsSignIn(serverName: string): boolean {
+    return this.manager.needsSignIn(serverName);
   }
 
   promptCatalog(options: McpPromptOptions): McpPromptCatalog {

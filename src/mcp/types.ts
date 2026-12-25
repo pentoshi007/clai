@@ -4,6 +4,13 @@ export const MCP_PROTOCOL_VERSION = "2025-06-18" as const;
 
 export const MCP_SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
 
+export const MCP_STATELESS_PROTOCOL_VERSION = "2026-07-28" as const;
+
+export const MCP_CONFIGURABLE_PROTOCOL_VERSIONS: readonly string[] = [
+  MCP_STATELESS_PROTOCOL_VERSION,
+  ...MCP_SUPPORTED_PROTOCOL_VERSIONS,
+];
+
 export const MCP_CLIENT_NAME = "clai" as const;
 
 export type McpTransportKind = "stdio" | "http" | "sse";
@@ -15,6 +22,7 @@ export interface McpDiscoveryPolicy {
 
 export interface McpConnectionConfig {
   readonly discoveryPolicy?: McpDiscoveryPolicy | undefined;
+  readonly protocolVersion?: string | undefined;
   readonly timeoutMs?: number | undefined;
   readonly connectTimeoutMs?: number | undefined;
 }
@@ -42,6 +50,8 @@ export type McpAuthConfig =
       readonly resource?: string | undefined;
       readonly authorizationServer?: string | undefined;
       readonly callbackPort?: number | undefined;
+      readonly authorizationParams?: Readonly<Record<string, string>> | undefined;
+      readonly deviceFlow?: boolean | undefined;
       readonly tokenEndpointAuthMethod?:
         | "none"
         | "client_secret_basic"
