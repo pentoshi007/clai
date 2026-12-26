@@ -10,6 +10,7 @@ import { renderMarkdownLines } from "../ui-core/rendering/render-markdown-lines.
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
 import { liveThinkingDisplay } from "../ui-core/rendering/thinking-tail.js";
 import { BODY_INDENT, StreamContext, StreamVerbosity, hiddenTrailer, indented, marker, meta, quiet, row, styled, verbose } from "./blocks/tool-blocks.js";
+import type { Identity } from "../identity.js";
 export { buildBatchLines, buildPlanUpdateLines, buildToolDiffLines, buildToolResultLines } from "./blocks/tool-blocks.js";
 export type { StreamContext, StreamVerbosity, ToolResultExtras } from "./blocks/tool-blocks.js";
 
@@ -19,6 +20,7 @@ export interface StreamContextInput {
   readonly unicode: boolean;
   readonly verbosity: StreamVerbosity;
   readonly showThinking: boolean;
+  readonly identity?: Identity | undefined;
 }
 
 export const COLLAPSED_BODY_ROWS = TOOL_PREVIEW_HEAD_LINES + TOOL_PREVIEW_TAIL_LINES + 1;
@@ -32,6 +34,7 @@ export function createStreamContext(input: StreamContextInput): StreamContext {
       colorMode: input.color ? "truecolor" : "none",
       unicode: input.unicode,
       italic: false,
+      identity: input.identity,
     }),
     glyphs: glyphsFor(input.unicode),
     verbosity: input.verbosity,

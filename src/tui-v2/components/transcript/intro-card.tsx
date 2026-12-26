@@ -25,6 +25,7 @@ export function IntroCard(props: IntroCardProps): ReactNode {
   const width = widthProp ?? Math.max(56, termWidth - 4);
 
   const mode = useSessionField(services.session, state => state.mode);
+  const identity = useSessionField(services.session, state => state.identity);
   const selectedProvider = useSessionField(services.session, state => state.provider);
   const selectedModel = useSessionField(services.session, state => state.model);
   const thinking = useSessionField(services.session, state => state.thinking);
@@ -51,9 +52,11 @@ export function IntroCard(props: IntroCardProps): ReactNode {
         variant,
         ultra,
         theme,
+        identity,
       }).map((line) => ansiToStyledText(line.length === 0 ? " " : line)),
     [
       theme,
+      identity,
       width,
       version,
       mode,

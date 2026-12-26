@@ -32,6 +32,7 @@ import {
 } from "./stream-blocks.js";
 import { StreamSpinner } from "./stream-spinner.js";
 import { liveThinkingTail } from "../ui-core/rendering/thinking-tail.js";
+import type { Identity } from "../identity.js";
 
 export interface StreamRendererOptions {
   readonly out: NodeJS.WritableStream;
@@ -41,6 +42,7 @@ export interface StreamRendererOptions {
   readonly unicode: boolean;
   readonly verbosity: StreamVerbosity;
   readonly showThinking: boolean;
+  readonly identity?: Identity | undefined;
 }
 
 interface ToolRecord {

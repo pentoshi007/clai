@@ -43,6 +43,8 @@ export function buildExitSummaryInput(
     width: liveColumns(options) ?? capabilities.columns,
     color: !capabilities.noColor,
     unicode: capabilities.unicode,
+    identity: state.identity,
+    themeHint: capabilities.themeHint,
   };
 }
 

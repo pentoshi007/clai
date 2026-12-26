@@ -8,9 +8,9 @@ import {
 } from "../../ui-core/composer/composer-height.js";
 import { clipComposerMeta } from "../../ui-core/composer/composer-meta.js";
 import { composerPlaceholder, type ComposerPhase } from "../../ui-core/composer/composer-placeholder.js";
-import { CARD_BORDER_HEX } from "../../ui-core/rendering/card-style.js";
 import { colorHex, composerBorderToken, themeFor } from "../../ui-core/rendering/theme.js";
 import type { ThemeToken } from "../render/ink-theme.js";
+import type { Identity } from "../../identity.js";
 import { COMPOSER_BORDER_ROWS } from "./row-budget.js";
 
 export type { ComposerPhase };
@@ -25,6 +25,7 @@ export interface ComposerFrameInput {
   readonly unicode: boolean;
   readonly metaLabel?: string | undefined;
   readonly themeHint?: ThemeHint | undefined;
+  readonly identity?: Identity | undefined;
 }
 
 export interface ComposerFrame {
@@ -70,10 +71,7 @@ export function composerFrame(input: ComposerFrameInput): ComposerFrame {
     textWidth,
     textRows,
     borderStyle: input.unicode ? "round" : "classic",
-    borderColor:
-      input.mode === "agent"
-        ? CARD_BORDER_HEX
-        : colorHex(themeFor(input.themeHint ?? "dark")[modeToken]),
+    borderColor: colorHex(themeFor(input.themeHint ?? "dark", input.identity)[modeToken]),
     markColor: suspended ? "muted" : modeToken,
     mark: input.unicode ? "❯" : ">",
     mode: input.mode,

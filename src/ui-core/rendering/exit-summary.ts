@@ -8,8 +8,9 @@ import {
   type WordmarkSize,
 } from "./wordmark.js";
 import { Glyphs, IDENTITY, Paint, Palette, count, padEnd, plural, tableLines, truncateEnd, truncateMiddle } from "./exit-summary/table.js";
-
-const BRAND_HEX = "#2EEBFF";
+import { brandHex } from "./theme.js";
+import type { ThemeHint } from "../bootstrap/capabilities.js";
+import type { Identity } from "../../identity.js";
 const MISSING = "—";
 const MISSING_ASCII = "-";
 const INDENT = "  ";
@@ -29,13 +30,15 @@ export interface ExitSummaryInput {
   readonly width: number;
   readonly color: boolean;
   readonly unicode: boolean;
+  readonly identity?: Identity | undefined;
+  readonly themeHint?: ThemeHint | undefined;
 }
 
 export function resumeCommand(sessionId: string): string {
   return `clai --resume ${sessionId}`;
 }
 
-function palette(color: boolean): Palette {
+function palette(color: boolean, brand: string): Palette {
   if (!color) {
     return {
       brand: IDENTITY,
@@ -48,13 +51,13 @@ function palette(color: boolean): Palette {
     };
   }
   return {
-    brand: (text) => chalk.bold.hex(BRAND_HEX)(text),
+    brand: (text) => chalk.bold.hex(brand)(text),
     title: (text) => chalk.bold.whiteBright(text),
     muted: (text) => chalk.dim(text),
     label: (text) => chalk.gray(text),
     value: (text) => chalk.whiteBright(text),
-    total: (text) => chalk.bold.cyanBright(text),
-    command: (text) => chalk.bold.hex(BRAND_HEX)(text),
+    total: (text) => chalk.bold.hex(brand)(text),
+    command: (text) => chalk.bold.hex(brand)(text),
   };
 }
 
@@ -218,12 +221,13 @@ interface LogoBlock {
 
 const LOGO_SIZES: readonly WordmarkSize[] = ["large", "compact"];
 
-function wordmarkBlock(unicode: boolean, size: WordmarkSize): LogoBlock {
+function wordmarkBlock(unicode: boolean, size: WordmarkSize, identity?: Identity): LogoBlock {
   return {
     lines: renderWordmark("clai", {
       indent: "",
       style: unicode ? "block" : "ascii",
       size,
+      identity,
     }).split("\n"),
     width: wordmarkWidth("clai", size),
   };
@@ -284,7 +288,7 @@ function bannerLines(
 ): string[] {
   const required = Math.max(MIN_INFO, hardValueWidth(input, glyphs));
   for (const size of LOGO_SIZES) {
-    const logo = wordmarkBlock(input.unicode, size);
+    const logo = wordmarkBlock(input.unicode, size, input.identity);
     for (const gap of [LOGO_GAP, LOGO_GAP_TIGHT]) {
       const room = available - logo.width - gap;
       if (room >= required) {
@@ -331,7 +335,7 @@ export function renderExitSummaryLines(input: ExitSummaryInput): string[] {
 }
 
 function build(input: ExitSummaryInput): string[] {
-  const colors = palette(input.color);
+  const colors = palette(input.color, brandHex(input.themeHint ?? "dark", input.identity));
   const glyphs = input.unicode ? UNICODE_GLYPHS : ASCII_GLYPHS;
   const width = Math.max(MIN_WIDTH, Math.floor(input.width) || 80);
   const available = width - INDENT.length;

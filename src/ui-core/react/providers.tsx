@@ -1,5 +1,6 @@
 
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { useSessionField } from "./use-transcript-meta.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import { themeFor, type Theme } from "../rendering/theme.js";
 
@@ -14,10 +15,11 @@ export function ServicesProvider(props: {
   services: AppServices;
   children: ReactNode;
 }): ReactNode {
-  const value: ServicesContextValue = {
-    services: props.services,
-    theme: themeFor(props.services.capabilities.themeHint),
-  };
+  const { services } = props;
+  const themeHint = services.capabilities.themeHint;
+  const identity = useSessionField(services.session, (state) => state.identity);
+  const theme = useMemo(() => themeFor(themeHint, identity), [themeHint, identity]);
+  const value: ServicesContextValue = useMemo(() => ({ services, theme }), [services, theme]);
   return (
     <ServicesContext.Provider value={value}>
       {props.children}

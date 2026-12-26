@@ -320,6 +320,12 @@ export class FeedBlockCache {
     };
   }
 
+  clear(): void {
+    this.entries = new Map();
+    this.layouts.clear();
+    this.intro = undefined;
+  }
+
   commit(next: Map<string, CachedBlock>): void {
     for (const [id, entry] of this.entries) {
       if (!next.has(id)) this.layouts.remove(entry.inputs);

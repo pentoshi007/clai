@@ -3,6 +3,8 @@ import { askChoice, askLine, askSecret } from "../noninteractive/readline-prompt
 import { prefetchProviderCatalog } from "../llm/catalog-prefetch.js";
 import { isGrokProvider } from "../llm/grok-family.js";
 import { getProvider, pingProvider } from "../llm/router.js";
+import { brandHex } from "../ui-core/rendering/theme.js";
+import { getDefaultIdentity } from "../store/config.js";
 import {
   assertProvider,
   maskSecret,
@@ -442,7 +444,7 @@ export async function printProviderKeys(): Promise<void> {
 
   for (const s of statuses) {
     const mark = s.configured ? chalk.green("✓") : chalk.red("✗");
-    const tag = s.active ? chalk.cyan(" ◀") : "";
+    const tag = s.active ? chalk.hex(brandHex("dark", getDefaultIdentity()))(" ◀") : "";
     const count = s.keyCount ?? (s.maskedKey ? 1 : 0);
     const keySummary =
       s.provider === "ollama"
@@ -464,7 +466,7 @@ export async function printProviderKeys(): Promise<void> {
     }
     if (s.endpoints && s.endpoints.length > 1) {
       s.endpoints.forEach((url, i) => {
-        const star = i === (s.activeEndpointIndex ?? 0) ? chalk.cyan(" ★ active") : "";
+        const star = i === (s.activeEndpointIndex ?? 0) ? chalk.hex(brandHex("dark", getDefaultIdentity()))(" ★ active") : "";
         const disabled = s.disabledEndpoints?.includes(url)
           ? chalk.yellow(" (disabled)")
           : "";
@@ -478,7 +480,7 @@ export async function printProviderKeys(): Promise<void> {
         if (found >= 0) activeIdx = found;
       }
       s.maskedKeys.forEach((masked, i) => {
-        const star = i === activeIdx ? chalk.cyan(" ★ active") : "";
+        const star = i === activeIdx ? chalk.hex(brandHex("dark", getDefaultIdentity()))(" ★ active") : "";
         const disabled = s.keyDisabled?.[i] === true ? chalk.yellow(" (disabled)") : "";
         console.log(`      [${i + 1}] ${masked}${star}${disabled}`);
       });
@@ -1457,7 +1459,7 @@ export async function setKeyPicker(
             : chalk.red("✗ no key");
       const name = getProvider(status.provider).displayName;
       return {
-        name: `${name.padEnd(34)} ${label}${status.active ? chalk.cyan(" (active)") : ""}`,
+        name: `${name.padEnd(34)} ${label}${status.active ? chalk.hex(brandHex("dark", getDefaultIdentity()))(" (active)") : ""}`,
         value: status.provider,
       };
     }),
@@ -1492,7 +1494,7 @@ export async function unsetKeyPicker(
   const selected = await askChoice<ProviderId>(
     "Unset API key for provider:",
     statuses.map((status) => ({
-      name: `${getProvider(status.provider).displayName.padEnd(34)} ${status.configured ? chalk.green("✓ ") + (status.maskedKey ?? "key set") : chalk.red("✗ no key")}${status.active ? chalk.cyan(" (active)") : ""}`,
+      name: `${getProvider(status.provider).displayName.padEnd(34)} ${status.configured ? chalk.green("✓ ") + (status.maskedKey ?? "key set") : chalk.red("✗ no key")}${status.active ? chalk.hex(brandHex("dark", getDefaultIdentity()))(" (active)") : ""}`,
       value: status.provider,
     })),
   );

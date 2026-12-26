@@ -7,6 +7,7 @@ import { colorHex, themeFor } from "../../ui-core/rendering/theme.js";
 import { type Glyphs, glyphsFor } from "./glyphs.js";
 import { nearestAnsi16, nearestAnsi256 } from "../../ui-core/rendering/ansi-palette.js";
 import { padToWidth, reopenAfterResets, sealStyle } from "./ansi-text.js";
+import type { Identity } from "../../identity.js";
 
 export type ThemeToken = keyof Theme;
 
@@ -54,10 +55,11 @@ export interface InkThemeInput {
   readonly colorMode: ColorMode;
   readonly unicode: boolean;
   readonly italic?: boolean | undefined;
+  readonly identity?: Identity | undefined;
 }
 
 export function createInkTheme(input: InkThemeInput): InkTheme {
-  const theme = themeFor(input.themeHint);
+  const theme = themeFor(input.themeHint, input.identity);
   const level = CHALK_LEVEL[input.colorMode];
   const paint: ChalkInstance = new Chalk({ level });
   const colored = level > 0;

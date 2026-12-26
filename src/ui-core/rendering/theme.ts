@@ -1,5 +1,6 @@
 import type { Mode } from "../../types.js";
 import type { ThemeHint } from "../bootstrap/capabilities.js";
+import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 
 export interface TerminalColor {
   readonly hex: string;
@@ -80,7 +81,7 @@ export interface Theme {
   readonly searchActiveText: string;
 }
 
-const DARK_THEME: Theme = {
+const DARK_DEV_THEME: Theme = Object.freeze({
   background: terminalBackground("#000000"),
   foreground: "#F4F4F5",
   strongForeground: "#FFFFFF",
@@ -144,9 +145,9 @@ const DARK_THEME: Theme = {
   searchMatchText: "#FEF3C7",
   searchActive: "#FACC15",
   searchActiveText: "#000000",
-};
+});
 
-const LIGHT_THEME: Theme = {
+const LIGHT_DEV_THEME: Theme = Object.freeze({
   background: terminalBackground("#fdfdfd"),
   foreground: "#1c1f24",
   strongForeground: "#1c1f24",
@@ -210,10 +211,42 @@ const LIGHT_THEME: Theme = {
   searchMatchText: "#1C1F24",
   searchActive: "#F59E0B",
   searchActiveText: "#000000",
-};
+});
 
-export function themeFor(hint: ThemeHint): Theme {
-  return hint === "light" ? LIGHT_THEME : DARK_THEME;
+const HACKER_DARK_OVERRIDES = {
+  aqua: "#E05A47",
+  aquaLight: "#EF7B6A",
+  border: "#D95240",
+  modalBorder: "#D95240",
+  inputBorder: "#E05A47",
+  cyan: "#EF7B6A",
+  chipTeal: "#9B2C22",
+  accent: "#E86F5C",
+  toolOutput: "#F29485",
+} as const satisfies Partial<Theme>;
+
+const HACKER_LIGHT_OVERRIDES = {
+  aqua: "#B83B2E",
+  aquaLight: "#E05A47",
+  border: "#B83B2E",
+  modalBorder: "#B83B2E",
+  inputBorder: "#C94635",
+  cyan: "#B83B2E",
+  chipTeal: "#9B2C22",
+  accent: "#A63226",
+  toolOutput: "#962D22",
+} as const satisfies Partial<Theme>;
+
+const DARK_HACKER_THEME: Theme = Object.freeze({ ...DARK_DEV_THEME, ...HACKER_DARK_OVERRIDES });
+const LIGHT_HACKER_THEME: Theme = Object.freeze({ ...LIGHT_DEV_THEME, ...HACKER_LIGHT_OVERRIDES });
+
+export function themeFor(hint: ThemeHint, identity: Identity = DEFAULT_IDENTITY): Theme {
+  if (identity === "hacker") return hint === "light" ? LIGHT_HACKER_THEME : DARK_HACKER_THEME;
+  return hint === "light" ? LIGHT_DEV_THEME : DARK_DEV_THEME;
+}
+
+export function brandHex(hint: ThemeHint, identity: Identity = DEFAULT_IDENTITY): string {
+  return colorHex(themeFor(hint, identity).aqua);
 }
 
 export type ThemeColorToken = keyof Theme;

@@ -1,4 +1,5 @@
 import chalk from "chalk";
+import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 
 const COMPACT_I: readonly string[] = [
   "##",
@@ -105,6 +106,7 @@ export interface WordmarkOptions {
   readonly indent?: string;
   readonly style?: WordmarkStyle;
   readonly size?: WordmarkSize;
+  readonly identity?: Identity | undefined;
 }
 
 interface Spec {
@@ -123,12 +125,10 @@ const ON = "#";
 
 export const WORDMARK_TOP_HEX = "#12D9B0";
 
-const RAMP: readonly string[] = [
-  WORDMARK_TOP_HEX,
-  "#1FE4DA",
-  "#2EEBFF",
-  "#8FEFFF",
-];
+export const WORDMARK_RAMPS: Readonly<Record<Identity, readonly string[]>> = {
+  developer: [WORDMARK_TOP_HEX, "#1FE4DA", "#2EEBFF", "#8FEFFF"],
+  hacker: ["#B83B2E", "#CE4B3B", "#E05A47", "#F29485"],
+};
 
 const RAMP_STEPS = 12;
 
@@ -181,12 +181,12 @@ function channels(hex: string): readonly number[] {
   );
 }
 
-function rampHex(position: number): string {
+function rampHex(position: number, ramp: readonly string[]): string {
   const clamped = Math.min(1, Math.max(0, position));
-  const span = (RAMP.length - 1) * clamped;
-  const index = Math.min(RAMP.length - 2, Math.floor(span));
-  const from = channels(RAMP[index] ?? WORDMARK_TOP_HEX);
-  const to = channels(RAMP[index + 1] ?? WORDMARK_TOP_HEX);
+  const span = (ramp.length - 1) * clamped;
+  const index = Math.min(ramp.length - 2, Math.floor(span));
+  const from = channels(ramp[index] ?? ramp[0]!);
+  const to = channels(ramp[index + 1] ?? ramp[0]!);
   const local = span - index;
   const mixed = from.map((value, channel) =>
     Math.round(value + ((to[channel] ?? value) - value) * local),
@@ -194,13 +194,13 @@ function rampHex(position: number): string {
   return `#${mixed.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
 }
 
-function columnHex(column: number, width: number): string {
-  if (width <= 1) return rampHex(0);
+function columnHex(column: number, width: number, ramp: readonly string[]): string {
+  if (width <= 1) return rampHex(0, ramp);
   const step = Math.round((column / (width - 1)) * (RAMP_STEPS - 1));
-  return rampHex(step / (RAMP_STEPS - 1));
+  return rampHex(step / (RAMP_STEPS - 1), ramp);
 }
 
-function paintRow(row: string, width: number): string {
+function paintRow(row: string, width: number, ramp: readonly string[]): string {
   let out = "";
   let run = "";
   let runHex = "";
@@ -211,7 +211,7 @@ function paintRow(row: string, width: number): string {
   };
   for (let column = 0; column < row.length; column += 1) {
     const char = row[column] ?? " ";
-    const hex = char === " " ? "" : columnHex(column, width);
+    const hex = char === " " ? "" : columnHex(column, width, ramp);
     if (hex !== runHex) {
       flush();
       runHex = hex;
@@ -227,8 +227,9 @@ export function renderWordmark(
   options: WordmarkOptions = {},
 ): string {
   const { indent = "  ", style = "block", size = "compact" } = options;
+  const ramp = WORDMARK_RAMPS[options.identity ?? DEFAULT_IDENTITY];
   const width = wordmarkWidth(word, size);
   return plainRows(word, style, SPECS[size])
-    .map((row) => `${indent}${paintRow(row, width)}`)
+    .map((row) => `${indent}${paintRow(row, width, ramp)}`)
     .join("\n");
 }

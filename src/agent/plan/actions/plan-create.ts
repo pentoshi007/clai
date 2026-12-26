@@ -1,4 +1,5 @@
 import chalk from "chalk";
+import { brandHex } from "../../../ui-core/rendering/theme.js";
 import {
   appendPlanTask,
   applyForegroundSnapshot,
@@ -107,7 +108,7 @@ async function extendExistingPlan(session: SessionPolicy, entries: NormalizedPla
     handled: true,
     ok: true,
     plan: saved.plan,
-    display: chalk.cyan("  ● active plan extended (append-only)\n") + renderPlanForTerminal(saved.plan) + "\n",
+    display: chalk.hex(brandHex("dark", session.identity))("  ● active plan extended (append-only)\n") + renderPlanForTerminal(saved.plan) + "\n",
     modelNote: `Preserved ACTIVE PLAN and appended ${appended.map(task => `[${task.id}]`).join(", ")}. ` +
       "Do NOT re-execute completed work. Use task.add for new tasks or plan.update when the title also changes.",
   };
@@ -188,14 +189,14 @@ async function saveDraft(plan: SessionPlan, previous: SessionPlan | undefined): 
   return revised.ok ? revised.plan : undefined;
 }
 
-function describeCreatedPlan(plan: SessionPlan, autoApprove: boolean): PlanToolResult {
+function describeCreatedPlan(plan: SessionPlan, autoApprove: boolean, identity?: SessionPolicy["identity"]): PlanToolResult {
   const first = readyPlanTasks(plan)[0];
   const heading = autoApprove ? "tasks created" : "planning";
   return {
     handled: true,
     ok: true,
     plan,
-    display: chalk.cyan(`  ● ${heading}\n`) + renderPlanForTerminal(plan) + "\n",
+    display: chalk.hex(brandHex("dark", identity))(`  ● ${heading}\n`) + renderPlanForTerminal(plan) + "\n",
     modelNote: autoApprove
       ? `Saved ${plan.tasks.length} tasks.${first ? ` First ready: [${first.id}].` : ""} Continue with task.update and verify before done.`
       : `Plan saved with ${plan.tasks.length} task(s). STOP here and wait for approval. On revision feedback, call plan.create once with the COMPLETE updated goal/detail/tasks; omit obsolete work. Then STOP again for Accept, Discard, View, or Suggest changes.`,
@@ -235,5 +236,5 @@ export async function handlePlanCreate(call: ToolCall, session: SessionPolicy, o
   const saved = await saveDraft(draft, previous);
   if (!saved) return createFailure("revision was not durably committed. Reload the plan before retrying.");
   session.planApproved.value = autoApprove;
-  return describeCreatedPlan(saved, autoApprove);
+  return describeCreatedPlan(saved, autoApprove, session.identity);
 }

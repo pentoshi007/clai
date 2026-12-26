@@ -89,6 +89,7 @@ export async function startNoninteractive(
     unicode: options.unicode ?? (tty && !plain),
     verbosity: options.quiet ? "quiet" : options.verbose ? "verbose" : "normal",
     showThinking: options.showThinking ?? process.env.CLAI_SHOW_THINKING === "1",
+    identity: options.identity,
   });
   const controller = new AbortController();
   const forwardAbort = (): void => controller.abort(options.signal?.reason);

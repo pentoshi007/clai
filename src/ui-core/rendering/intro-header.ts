@@ -6,11 +6,10 @@ import { normalizeProvider } from "../../llm/provider.js";
 import { getProvider } from "../../llm/router.js";
 import { renderWordmark, wordmarkWidth } from "./wordmark.js";
 import { DEFAULT_PERMISSION_MODE, permissionModeLabel } from "../../safety/permission-mode.js";
-import { CARD_BORDER_HEX, CARD_INSET_COLUMNS } from "./card-style.js";
+import { CARD_INSET_COLUMNS } from "./card-style.js";
+import { identityMeta, type Identity } from "../../identity.js";
 import { middleClipText, terminalWidth } from "./text-width.js";
 import { colorHex, modeBadgeToken, themeFor, type Theme } from "./theme.js";
-
-const cardBorder = (text: string): string => chalk.hex(CARD_BORDER_HEX)(text);
 
 const SGR = /\x1b\[[0-9;]*m/g;
 
@@ -35,6 +34,7 @@ export interface IntroHeaderOptions {
   ultra?: boolean | undefined;
   paintBorder?: ((text: string) => string) | undefined;
   theme?: Theme | undefined;
+  identity?: Identity | undefined;
 }
 
 export function displayWorkdir(workdir: string, home: string = homedir()): string {
@@ -94,12 +94,15 @@ interface CardModel {
   readonly ultra: boolean;
   readonly cwd: string;
   readonly theme: Theme;
+  readonly identity: Identity;
   readonly paintBorder: (text: string) => string;
 }
 
 function resolveCard(opts: IntroHeaderOptions): CardModel {
   const providerId = normalizeProvider(opts.provider || "openai");
   const rawPermissions = opts.permissions || DEFAULT_PERMISSION_MODE;
+  const identity = opts.identity ?? "developer";
+  const theme = opts.theme ?? themeFor("dark", identity);
   return {
     version: opts.version || "0.0.0",
     mode: (opts.mode || "agent").toLowerCase(),
@@ -110,8 +113,9 @@ function resolveCard(opts: IntroHeaderOptions): CardModel {
     effort: opts.ultra ? `${ULTRA_MARK}${effortOf(opts.variant) ?? "highest available"}` : effortOf(opts.variant),
     ultra: opts.ultra === true,
     cwd: opts.workdir,
-    theme: opts.theme ?? themeFor("dark"),
-    paintBorder: opts.paintBorder ?? cardBorder,
+    theme,
+    identity,
+    paintBorder: opts.paintBorder ?? ((text: string) => chalk.hex(colorHex(theme.inputBorder))(text)),
   };
 }
 
@@ -199,6 +203,7 @@ function renderIntroHeaderLinesInner(opts: IntroHeaderOptions): string[] {
   const wmLines = renderWordmark("clai", {
     indent: "",
     size: leftWidth >= wordmarkWidth("clai", "large") ? "large" : "compact",
+    identity: card.identity,
   }).split("\n");
 
   const rightRows = ["", ...infoRows(card, rightWidth), "", ...badgeRows(card, rightWidth), ""];
@@ -225,10 +230,8 @@ function renderIntroHeaderLinesInner(opts: IntroHeaderOptions): string[] {
   const centered = (text: string): string =>
     " ".repeat(Math.max(0, Math.floor((boxOuterWidth - visibleWidth(text)) / 2))) + text;
 
-  const tagline =
-    available >= 64
-      ? "AI coding & security agent for the terminal · ask, plan & agent modes"
-      : "AI coding & security agent";
+  const meta = identityMeta(card.identity);
+  const tagline = available >= 64 ? meta.taglineWide : meta.taglineNarrow;
 
   return [
     "",
@@ -251,8 +254,8 @@ function renderCompactCard(card: CardModel, totalWidth: number): string[] {
 
   const wmLines =
     inner >= wordmarkWidth("clai")
-      ? renderWordmark("clai", { indent: "" }).split("\n")
-      : [chalk.hex(CARD_BORDER_HEX).bold("clai")];
+      ? renderWordmark("clai", { indent: "", identity: card.identity }).split("\n")
+      : [chalk.hex(colorHex(card.theme.inputBorder)).bold("clai")];
   const lines: string[] = ["", lead + paintBorder(`╭${"─".repeat(rule)}╮`)];
   for (const wm of wmLines) lines.push(row(wm, "center"));
   lines.push(row(""));

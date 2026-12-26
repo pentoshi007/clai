@@ -7,8 +7,10 @@ import {
 } from "../tools/web/providers/provider.js";
 import {
   getActiveSearchProvider,
+  getDefaultIdentity,
   setActiveSearchProvider,
 } from "../store/config.js";
+import { brandHex } from "../ui-core/rendering/theme.js";
 import {
   appendSearchProviderKey,
   getFallbackKeysPath,
@@ -126,7 +128,7 @@ export async function printSearchProviderKeys(): Promise<void> {
   for (const id of ids) {
     const adapter = searchProviders[id];
     const isActive = id === active;
-    const tag = isActive ? chalk.cyan(" ◀") : "";
+    const tag = isActive ? chalk.hex(brandHex("dark", getDefaultIdentity()))(" ◀") : "";
 
     if (!adapter || !adapter.needsApiKey) {
       console.log(`  ${chalk.green("✓")} ${id.padEnd(13)} keyless   —${tag}`);
@@ -148,7 +150,7 @@ export async function printSearchProviderKeys(): Promise<void> {
     console.log(`  ${mark} ${id.padEnd(13)} ${source} ${keySummary}${tag}`);
     if (count > 1) {
       multi.keys.forEach((key, index) => {
-        const star = index === activeIndex ? chalk.cyan(" ★ active") : "";
+        const star = index === activeIndex ? chalk.hex(brandHex("dark", getDefaultIdentity()))(" ★ active") : "";
         console.log(`      [${index + 1}] ${maskSecret(key.value)}${star}`);
       });
     }
