@@ -39,15 +39,20 @@ export interface FramedResult {
   readonly artifactPath: string | undefined;
 }
 
+async function resultArtifact(ports: ResultFramingPorts, call: ToolCall, result: ToolResult): Promise<string | undefined> {
+  if (result.sensitive) return;
+  const capturedShell = call.name === "shell.exec" && result.stats;
+  if (result.outputPath || capturedShell) return result.outputPath;
+  const output = result.output.trim();
+  if (output) return ports.saveArtifact(call, output);
+}
+
 export const frameToolResult = async (
   ports: ResultFramingPorts,
   call: ToolCall,
   result: ToolResult,
 ): Promise<FramedResult> => {
-  const output = result.output.trim();
-  const artifactPath = result.sensitive
-    ? undefined
-    : result.outputPath ?? (output ? await ports.saveArtifact(call, output) : undefined);
+  const artifactPath = await resultArtifact(ports, call, result);
   const framed: ToolResult = {
     ...result,
     outputPath: artifactPath,

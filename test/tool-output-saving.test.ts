@@ -100,3 +100,49 @@ it("keeps noArtifact authoritative when automatic saving is enabled", async () =
   expect(result.outputPath).toBeUndefined();
   expect(existsSync(artifacts)).toBe(false);
 });
+
+const oversized = "é".repeat(3000) + "MIDDLE\n" + "界".repeat(2000);
+const shellCall = { name: "shell.exec", args: { command: "node" } };
+
+it("keeps a single byte-bounded preview and the complete saved command output", async () => {
+  updateConfig({ saveToolOutputs: true });
+  await writeFile(script, `process.stdout.write(${JSON.stringify(oversized)})`);
+  const result = await runners.shell();
+  expect(result.stats?.bytesDropped).toBe(7);
+  expect(readFileSync(result.outputPath!, "utf8")).toBe(oversized);
+  const context = formatToolContext(shellCall, result);
+  expect(context).toContain("7 bytes omitted from shell preview");
+  expect(context).not.toContain("MIDDLE");
+  expect(context).toContain(result.outputPath);
+});
+
+it.each([false, true])("does not persist oversized previews with saving disabled or private mode enabled (private: %s)", async privateMode => {
+  updateConfig({ saveToolOutputs: privateMode, privateMode });
+  await writeFile(script, `process.stdout.write(${JSON.stringify(oversized)})`);
+  const result = await runners.shell();
+  const context = formatToolContext(shellCall, result);
+  expect(result.outputPath).toBeUndefined();
+  expect(existsSync(artifacts)).toBe(false);
+  expect(context).toContain("7 bytes omitted from shell preview");
+  expect(context).toContain("Full body was not persisted");
+});
+
+it("stops a capped artifact before a split UTF-8 character and does not advertise it as complete", async () => {
+  const artifactPath = join(directory, "capped.txt");
+  await writeFile(script, 'process.stdout.write("é界😀a")');
+  const result = await spawnArgv({ command: process.execPath, argv: [script], artifactPath, maxCaptureBytes: 6 });
+  expect(result.stats?.captureLimitHit).toBe(true);
+  expect(readFileSync(artifactPath, "utf8")).toBe("é界");
+  const context = formatToolContext(shellCall, result);
+  expect(context).toContain(`Partial artifact: ${artifactPath}`);
+  expect(context).not.toContain("Full output saved");
+});
+
+it("flushes pending decoder text to both the preview and artifact at process exit", async () => {
+  updateConfig({ saveToolOutputs: true });
+  await writeFile(script, "process.stdout.write(Buffer.from([65, 0xf0, 0x9f]))");
+  const result = await runners.shell();
+  expect(result.output).toBe("A\uFFFD");
+  expect(result.stats).toMatchObject({ bytesRead: 3, bytesDropped: 0 });
+  expect(readFileSync(result.outputPath!, "utf8")).toBe(result.output);
+});

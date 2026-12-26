@@ -45,6 +45,7 @@ const ERROR_LINE_RE =
   /\b(?:error|exception|failed|failure|fatal|traceback|panic|ECONNREFUSED|ENOENT|TypeError|SyntaxError|ReferenceError|Cannot find|not found|exit code)\b/i;
 
 const MIN_PARTIAL_LINE_CHARS = 200;
+const SUMMARY_OVERHEAD_CHARS = 200;
 
 function lineOmissionNotice(omittedChars: number): string {
   return `… (${omittedChars.toLocaleString()} chars of this line omitted)`;
@@ -134,7 +135,7 @@ export function summarizeOutput(
       `... (${lines.length.toLocaleString()} lines truncated; tail kept) ...`,
       ...tail,
     ].join("\n");
-    return { text: body.slice(0, maxChars + 200), truncated: true };
+    return { text: body.slice(0, maxChars + SUMMARY_OVERHEAD_CHARS), truncated: true };
   }
 
   const half = Math.floor(maxChars / 2);
@@ -238,6 +239,12 @@ function artifactFooter(
   return `\n\n[${kind} exceeds ${cap.toLocaleString()} chars; head/tail shown. Full body was not persisted.]`;
 }
 
+function shellPreviewFooter(result: ToolResult): string {
+  if (!result.outputPath) return "\n\n[Full body was not persisted.]";
+  if (result.stats?.captureLimitHit) return `\n\n[Capture limit reached. Partial artifact: ${result.outputPath}]`;
+  return `\n\n[Full artifact: ${result.outputPath}. Use fs.read on this path for the omitted output.]`;
+}
+
 function fileContext(call: ToolCall, result: ToolResult, output: string): string {
   const cap = fsPassthroughCapChars();
   if (call.name === "fs.read" && isFsReadMultiOutput(output)) {
@@ -307,8 +314,12 @@ function boundedContext(call: ToolCall, result: ToolResult, output: string): str
 
   const body = structuredSummary(call, output);
   const reduced = body !== output;
-  const { text, truncated } = summarizeOutput(body, DEFAULT_CONTEXT_CAP_CHARS, { preferErrors });
-  const footer = artifactFooter(result.outputPath, truncated || reduced, DEFAULT_CONTEXT_CAP_CHARS, "Output");
+  const shellPreview = call.name === "shell.exec" && result.stats && result.truncated;
+  const cap = shellPreview ? DEFAULT_CONTEXT_CAP_CHARS + SUMMARY_OVERHEAD_CHARS : DEFAULT_CONTEXT_CAP_CHARS;
+  const { text, truncated } = summarizeOutput(body, cap, { preferErrors });
+  const footer = shellPreview
+    ? shellPreviewFooter(result)
+    : artifactFooter(result.outputPath, truncated || reduced, cap, "Output");
   if (!reduced) return text + footer;
   const note = result.outputPath
     ? "\n(Structured hit summary above.)"

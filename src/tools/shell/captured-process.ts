@@ -109,8 +109,8 @@ class ForegroundProcess {
   };
 
   private readonly onClose = (code: number | null): void => {
-    this.cleanup();
     const result = this.output.result(code, this.args.signal?.aborted ? "abort" : this.stopReason);
+    this.cleanup();
     if (!this.artifact) return this.resolve(result);
     void this.artifact.finalize(result).then(this.resolve, () => this.resolve(result));
   };

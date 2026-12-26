@@ -43,6 +43,7 @@ it("never treats a memory index, narrative, filtered read, or a clipped receipt 
     ...pair(core, toolBody + "\n[Output exceeds 12,000 chars; head/tail shown.]"),
     ...pair(core, toolBody.replace(body, "(empty file)")),
     ...pair(core, toolBody.replace(body, "Start\n... (29,123 bytes / ~490 lines truncated) ...\nEnd")),
+    ...pair(core, toolBody.replace(body, "Start\n... (1 byte omitted from shell preview) ...\nEnd")),
     ...pair({ id: "filter", name: "fs.read", args: { path: file, pattern: "layout" } }, body),
   ];
   expect(activeSkillMessages(history, prefix[1]).size).toBe(0);

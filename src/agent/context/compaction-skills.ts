@@ -26,11 +26,11 @@ function rememberSkill(skills: Map<string, CompactedSkill>, skill: CompactedSkil
 }
 
 const OMITTED_CONTENT = /^(?:\[(?:Output exceeds |File content exceeds |Output truncated;|Evidence truncated |duplicate tool output |context-note\])|…\((?:trimmed oversized dump|truncated; read |skill body truncated)|Not inlined \(turn budget reached\))/m;
-const TRUNCATED_LINES = /^\.\.\. \((?:[\d,.]+ bytes \/ ~)?[\d,.]+ (?:output )?lines truncated\)/m;
+const TRUNCATED_PREVIEW = /^\.\.\. \((?:[^\n]+ bytes? omitted from shell preview|(?:[\d,.]+ bytes \/ ~)?[\d,.]+ (?:output )?lines truncated)\)/m;
 const PARTIAL_FILE = /^(?:# (?:hasMore=true|truncated at |Content capped at |Output clipped|auto-head: |fs\.read path=.+ (?:truncated=true|pattern=))|Path is a directory \(not a file\)|Bodies omitted; coverage is incomplete)/m;
 
 function incompleteBody(text: string): boolean {
-  return !text || text === "(empty file)" || OMITTED_CONTENT.test(text) || TRUNCATED_LINES.test(text);
+  return !text || text === "(empty file)" || OMITTED_CONTENT.test(text) || TRUNCATED_PREVIEW.test(text);
 }
 
 function skillRecord(name: string, file: string, body: string): CompactedSkill {

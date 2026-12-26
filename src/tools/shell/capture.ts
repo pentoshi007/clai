@@ -85,33 +85,40 @@ export class OutputDecoder {
   }
 }
 
+export function utf8Prefix(text: string, maxBytes: number): string {
+  const buffer = Buffer.alloc(maxBytes);
+  const written = buffer.write(text);
+  return buffer.toString("utf8", 0, written);
+}
+
 export class RingBuffer {
-  private chunks: string[] = [];
+  private readonly buffer: Buffer;
+  private next = 0;
   private bytes = 0;
 
-  constructor(private readonly capacity: number) {}
+  constructor(private readonly capacity: number) {
+    this.buffer = Buffer.alloc(capacity);
+  }
+
+  private get start(): number {
+    return (this.next + this.capacity - this.bytes) % this.capacity;
+  }
 
   push(text: string): void {
-    if (text.length >= this.capacity) {
-      this.chunks = [text.slice(text.length - this.capacity)];
-      this.bytes = this.chunks[0]!.length;
-      return;
-    }
-    this.chunks.push(text);
-    this.bytes += text.length;
-    while (this.bytes > this.capacity && this.chunks.length > 1) {
-      const removed = this.chunks.shift()!;
-      this.bytes -= removed.length;
-    }
-    if (this.bytes > this.capacity && this.chunks.length === 1) {
-      const only = this.chunks[0]!;
-      this.chunks[0] = only.slice(only.length - this.capacity);
-      this.bytes = this.chunks[0]!.length;
-    }
+    if (!this.capacity) return;
+    const chunk = Buffer.from(text).subarray(-this.capacity);
+    const copied = chunk.copy(this.buffer, this.next);
+    if (copied < chunk.length) chunk.copy(this.buffer, 0, copied);
+    this.next = (this.next + chunk.length) % this.capacity;
+    this.bytes = Math.min(this.capacity, this.bytes + chunk.length);
+    while (this.bytes && (this.buffer[this.start]! & 0xc0) === 0x80) this.bytes--;
   }
 
   toString(): string {
-    return this.chunks.join("");
+    if (!this.bytes) return "";
+    const start = this.start;
+    if (start < this.next) return this.buffer.toString("utf8", start, this.next);
+    return Buffer.concat([this.buffer.subarray(start), this.buffer.subarray(0, this.next)]).toString();
   }
 
   size(): number {
