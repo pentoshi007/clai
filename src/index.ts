@@ -3,6 +3,7 @@ import { Command, Option } from "commander";
 import chalk from "chalk";
 import { fileURLToPath } from "node:url";
 import type { Mode, ProviderId } from "./types.js";
+import { IDENTITIES, normalizeIdentity, type Identity } from "./identity.js";
 
 const CLAI_ENTRY = fileURLToPath(import.meta.url);
 import { readStdinText } from "./noninteractive/read-stdin.js";
@@ -41,6 +42,7 @@ import { restoreChildEnvironment } from "./os/windows-architecture.js";
 
 interface GlobalOptions {
   mode?: Mode | undefined;
+  identity?: string | undefined;
   provider?: string | undefined;
   model?: string | undefined;
   yes?: boolean | undefined;
@@ -70,6 +72,8 @@ function resolveProvider(value?: string): ProviderId | undefined {
 function interactiveChildArgs(options: GlobalOptions): string[] {
   const args: string[] = [];
   if (options.mode) args.push("--mode", options.mode);
+  const identity = options.identity ? normalizeIdentity(options.identity) : undefined;
+  if (identity) args.push("--identity", identity);
   if (options.provider) args.push("--provider", options.provider);
   if (options.model) args.push("--model", options.model);
   if (process.platform === "win32") return [...args, "--classic"];
@@ -88,6 +92,7 @@ async function startInteractive(
   options: GlobalOptions,
   resolved: {
     mode: Mode;
+    identity?: Identity | undefined;
     provider: ProviderId | undefined;
     model: string;
     modelExplicit?: boolean | undefined;
@@ -152,6 +157,12 @@ async function oneShot(
   options: GlobalOptions,
 ): Promise<void> {
   const promptFromArgs = promptParts?.join(" ").trim() ?? "";
+  const identity = options.identity === undefined ? undefined : normalizeIdentity(options.identity);
+  if (options.identity !== undefined && identity === undefined) {
+    console.error(chalk.red(`Invalid identity "${options.identity}". Valid values: ${IDENTITIES.join(", ")}.`));
+    process.exitCode = 1;
+    return;
+  }
   const config = getConfig();
   const provider = resolveProvider(options.provider);
   const activeProvider = provider ?? config.defaultProvider;
@@ -168,6 +179,7 @@ async function oneShot(
   if (!prompt) {
     await startInteractive(options, {
       mode,
+      ...(identity ? { identity } : {}),
       provider,
       model,
       modelExplicit: options.model !== undefined,
@@ -203,6 +215,7 @@ async function oneShot(
     provider: resolved.provider,
     model: resolved.model,
     mode: resolved.mode,
+    ...(identity ? { identity } : {}),
     yes: options.yes,
     noHistory: options.history === false,
     showThinking: options.showThinking,
@@ -247,6 +260,7 @@ function registerGlobalOptions(program: Command): void {
     )
     .version(getCurrentVersion())
     .addOption(modeOption())
+    .option("--identity <identity>", "agent identity: developer (default) or hacker (aliases: dev, code, hack, sec, red, redteam, pentest, hunter)")
     .option("--provider <provider>", "LLM provider to use")
     .option("--model <model>", "model to use")
     .option("-y, --yes", "auto-confirm tool execution for one-shot agent mode")
