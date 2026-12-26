@@ -35,7 +35,7 @@ try {
     };
     const bodySpans = () => {
       const lines = setup.captureSpans().lines;
-      const start = lines.findIndex((line) => line.spans.map((span) => span.text).join("").includes("command:")
+      const start = lines.findIndex((line) => line.spans.map((span) => span.text).join("").includes("printf INPUT_FIRST")
         || line.spans.map((span) => span.text).join("").includes("file:"));
       return lines.slice(Math.max(0, start)).flatMap((line) => line.spans);
     };
@@ -68,9 +68,10 @@ try {
         await waitFor("INPUT_FIRST");
         const rows = setup.captureCharFrame().split("\n");
         const hints = rows.findIndex(row => row.includes("ctrl+R:search"));
-        const content = rows.findIndex(row => row.includes("command: printf INPUT_FIRST"));
+        const content = rows.findIndex(row => row.includes("printf INPUT_FIRST"));
         assert.ok(hints >= 0, rows.join("\n"));
         assert.equal(content, hints + 1, "the first content row follows the shortcuts directly");
+        assert.ok(!rows[content]!.includes("command:"), rows[content]);
         assertPlain("ctrl+R:search");
         assertPlain("r:raw");
         const border = setup.captureSpans().lines.find((line) => line.spans.some((span) => span.text.includes("╭")));

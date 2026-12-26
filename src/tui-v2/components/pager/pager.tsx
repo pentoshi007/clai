@@ -268,7 +268,7 @@ function PagerContent({ v }: { v: View }): ReactNode {
     scrollbarOptions={HIDDEN_SCROLLBARS} verticalScrollbarOptions={HIDDEN_SCROLLBARS} horizontalScrollbarOptions={HIDDEN_SCROLLBARS}
     style={{ flexGrow: 1, flexShrink: 1, width: "100%", minHeight: 1, backgroundColor: bgColor(theme.background), paddingLeft: geometry.padding, paddingRight: geometry.padding }}
     onMouseScroll={event => viewport.wheel(event.scroll?.direction)}>
-    {command ? <text id="pager-command" selectable wrapMode="word" content={`command: ${sanitizeDisplayText(command)}\n`}
+    {command ? <text id="pager-command" selectable wrapMode="word" content={`${sanitizeDisplayText(command)}\n`}
       style={{ width: "100%", flexShrink: 0, fg: colorHex(theme[pagerCommandColor(layout.tone ?? "running")]), bg: bgColor(theme.background) }} /> : null}
     <box key="before" style={{ height: start, flexShrink: 0 }} />{rows}<box key="after" style={{ height: layout.rows.length - end, flexShrink: 0 }} />
   </scrollbox>;

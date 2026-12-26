@@ -1,6 +1,11 @@
 import type { ToolCall, ToolDefinition } from "../../../types.js";
 import type { BoundCall } from "../contracts.js";
 import { PARALLEL_SAFE_TOOLS } from "../../../tools/registry.js";
+import { classifyToolCall } from "../../../safety/classifier.js";
+import { filesystemPermission } from "../../../safety/filesystem-permissions.js";
+import { DEFAULT_PERMISSION_MODE, type PermissionMode } from "../../../safety/permission-mode.js";
+import type { EngagementScope } from "../../../store/scope.js";
+import { foregroundVerification } from "./verification-command.js";
 import type { PermissionSegment } from "../../../safety/shell-permission-words.js";
 import { foregroundShellSegments, isReadOnlyInspection } from "../../../tools/read-only-shell.js";
 
@@ -15,7 +20,7 @@ export function withCallScheduling(definition: ToolDefinition): ToolDefinition {
   const after = {
     type: "array", items: { type: "integer", minimum: 1 },
     ...(definition.name === "shell.exec" && {
-      description: "Use [] to run independent foreground commands concurrently. List earlier 1-based call numbers only for required successes. Omit for shared resources.",
+      description: "Batch independent foreground checks together with []. List earlier 1-based calls only for required successes. Use separate batches for shared outputs, ports or locks.",
     }),
   };
   return { ...definition, parameters: { ...parameters, properties: { ...parameters.properties, after } } };
@@ -36,10 +41,12 @@ function prerequisiteNumbers(
 
 export function bindSchedule(bound: BoundCall, slots?: readonly (ToolCall | undefined)[]): BoundCall {
   const { name, args } = bound.call;
-  if (!SCHEDULABLE.has(name) || !Object.hasOwn(args, "after")) return bound;
+  const verification = foregroundVerification(bound.call);
+  const scheduled = verification ? { ...bound, verification } : bound;
+  if (!SCHEDULABLE.has(name) || !Object.hasOwn(args, "after")) return scheduled;
   const { after, ...inputs } = args;
   const prerequisites = prerequisiteNumbers(after, bound.callNumber, slots);
-  return { ...bound, call: { name, args: inputs }, prerequisites };
+  return { ...scheduled, call: { name, args: inputs }, prerequisites };
 }
 
 const SHORT_VERSION = new Set(["node", "npm", "pnpm", "yarn", "bun"]);
@@ -65,24 +72,44 @@ function isInlineProbe(name: string, args: string[]): boolean {
   return /^python[\d.]*$/.test(name) && args[0] === "-c";
 }
 
+function isInspection(name: string, args: string[]): boolean {
+  if (name === "git" && GIT_INSPECTIONS.has(args[0] ?? "")) return !args.some(arg => GIT_SIDE_EFFECT.test(arg));
+  return isReadOnlyInspection(name, args) || isVersionCheck(name, args) || SIMPLE_PROBES.has(name);
+}
+
 function shareableSegment({ words }: PermissionSegment, explicit: boolean): boolean {
-  const name = words[0]!.value.toLowerCase().replace(/\.exe$/, "");
-  const args = words.slice(1).map(word => word.value);
-  if (isReadOnlyInspection(name, args) || isVersionCheck(name, args)) return true;
+  const wrapped = /^g?timeout$/.test(words[0]!.value) && /^\d+[smh]?$/.test(words[1]?.value ?? "");
+  const [executable, ...args] = words.slice(wrapped ? 2 : 0).map(word => word.value);
+  if (!executable) return false;
+  const name = executable.toLowerCase().replace(/\.exe$/, "");
+  if (isInspection(name, args)) return true;
   if (!explicit) return false;
-  if (name === "git") return GIT_INSPECTIONS.has(args[0] ?? "") && !args.some(arg => GIT_SIDE_EFFECT.test(arg));
   if (name === "curl") return args.every(arg => /^(?:-[sSfILk]+$|https?:\/\/)/.test(arg));
-  return SIMPLE_PROBES.has(name) || isInlineProbe(name, args);
+  return isInlineProbe(name, args);
 }
 
 function canShareShell(call: ToolCall, binding: BoundCall | undefined): boolean {
   const segments = foregroundShellSegments(call);
   const explicit = Array.isArray(binding?.prerequisites);
-  return segments.length > 0 && segments.every(segment => shareableSegment(segment, explicit));
+  const first = segments[0]?.words;
+  const skipDirectory = first?.[0]?.value === "cd" && first.length === 2;
+  const probes = skipDirectory ? segments.slice(1) : segments;
+  return probes.length > 0 && probes.every(segment => shareableSegment(segment, explicit));
 }
 
 export function canShareBatch(call: ToolCall, binding: BoundCall | undefined): boolean {
-  if (call.name === "shell.exec") return canShareShell(call, binding);
+  if (call.name === "shell.exec") return Boolean(binding?.verification) || canShareShell(call, binding);
   if (call.name === "http.fetch") return /^(GET|HEAD)$/i.test(String(call.args.method ?? "GET"));
   return PARALLEL_SAFE_TOOLS.has(call.name);
+}
+
+export function batchLane(
+  call: ToolCall, binding: BoundCall | undefined, scope?: EngagementScope, mode: PermissionMode = DEFAULT_PERMISSION_MODE,
+): boolean | "verification" {
+  if (!canShareBatch(call, binding)) return false;
+  const { level } = classifyToolCall(call, { scope });
+  if (!binding?.verification) return level === "safe";
+  if (level === "block" || (level === "confirm" && mode === "default")) return false;
+  if (filesystemPermission(call, mode) === "confirm") return false;
+  return "verification";
 }

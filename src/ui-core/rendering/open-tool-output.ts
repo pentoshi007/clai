@@ -134,6 +134,10 @@ function toolArgsHeaderKind(name: string, openedSourceFile: boolean): string {
   return "query";
 }
 
+function toolArgsHeader(kind: string, label: string): string {
+  return kind === "command" ? `${label}\n\n` : `${kind}: ${label}\n\n`;
+}
+
 export function pathFromArgsDisplay(argsDisplay: string | undefined): string | undefined {
   const args = presentFsReadArgs(argsDisplay);
   if (args.files) return undefined;
@@ -236,7 +240,7 @@ export async function openToolOutputPager(
   try {
     if ((item.status === "running" || item.status === "queued") && options.bodyOverride === undefined && !options.fileChange) {
       const label = cleanArgsLabel(item.name, item.argsDisplay);
-      const header = label ? `${item.name === "shell.exec" ? "command" : "query"}: ${label}\n\n` : "";
+      const header = label ? toolArgsHeader(item.name === "shell.exec" ? "command" : "query", label) : "";
       const inputEnd = item.name === "shell.exec" && header ? header.split("\n").length - 2 : 0;
       const source = createToolOutputPagerSource(
         services, item, (raw) => `${header}${formatToolPagerBody(raw) || "(no output yet)"}`,
@@ -407,7 +411,7 @@ export async function openToolOutputPager(
       const label = cleanArgsLabel(item.name, item.argsDisplay);
       if (label) {
         const kind = toolArgsHeaderKind(item.name, openedSourceFile);
-        header = `${kind}: ${label}\n\n`;
+        header = toolArgsHeader(kind, label);
         headerLines = header.split("\n").length - 1;
         if (kind === "command") commandLines = headerLines - 1;
       }

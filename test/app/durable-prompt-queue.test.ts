@@ -116,15 +116,19 @@ describe("durable queued prompts", () => {
     expect(session(id).value.queued()).toEqual(["retry me", "later"]);
   });
 
-  it("does not replay a submitted prompt when the stream fails afterward", async () => {
-    const agent: AgentPort = { reportsModelSubmission: true, async runTurn(_request, handlers) {
+  it("does not replay any part of a submitted batch when the stream fails afterward", async () => {
+    const sent: string[] = [];
+    const agent: AgentPort = { reportsModelSubmission: true, async runTurn(request, handlers) {
+      sent.push(request.prompt);
       handlers.onEvent({ type: "model-submitted" });
+      value.enqueue("not sent");
       throw new Error("stream disconnected");
     } };
     const value = session("durable-stream-failed", agent).value;
     value.enqueue("sent");
-    value.enqueue("not sent");
+    value.enqueue("also sent");
     await value.drain();
+    expect(sent).toEqual(["sent\n\nalso sent"]);
     expect(value.queued()).toEqual(["not sent"]);
     expect(session(value.sessionId).value.queued()).toEqual(["not sent"]);
   });

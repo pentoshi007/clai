@@ -6,8 +6,6 @@ export interface ToolExecutionState {
   narrowNmapDispatchCount: number;
   pendingSessionStatePlan: SessionPlan | null | undefined;
   taskWorkLedger: TaskWorkLedger | null;
-  dispatchedTaskId: string | undefined;
-  delegation: { id: string; taskId?: string } | undefined;
   retryDependenciesChanged: boolean;
   retryEnvironmentChanged: boolean;
   governorState: GovernorState;
@@ -23,8 +21,6 @@ export const createToolExecutionState = (
   narrowNmapDispatchCount: 0,
   pendingSessionStatePlan: activePlan,
   taskWorkLedger: null,
-  dispatchedTaskId: undefined,
-  delegation: undefined,
   retryDependenciesChanged: false,
   retryEnvironmentChanged: false,
   governorState,

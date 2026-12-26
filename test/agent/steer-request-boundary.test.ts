@@ -67,7 +67,6 @@ it("sends file references and image bytes on the current route, and keeps tool-s
     await writeFile(image, Buffer.from(pixels, "base64"));
     steer("read @package.json");
     steer(text);
-    steer("use @mcp:docs for the follow-up");
     await withSteerRequest(deps, async (wire, submit) => {
       expect(wire.slice(2).map(m => m.content)).toEqual(["read @package.json", text]);
       expect(wire.at(-1)?.images?.[0]?.dataBase64).toBe(pixels);
@@ -75,11 +74,32 @@ it("sends file references and image bytes on the current route, and keeps tool-s
       submit();
     });
     expect(deps.emit).toHaveBeenCalledWith({ type: "user-steer", text, displayPrompt: "look at [Image 1]" });
+    steer("another question");
+    steer("use @mcp:docs for the follow-up");
+    await withSteerRequest(deps, async (wire, submit) => {
+      expect(wire).toHaveLength(4);
+      submit();
+    });
     expect(accepted).toHaveBeenCalledTimes(2);
     expect(deps.writeNotice).toHaveBeenCalledWith("info", expect.stringContaining("queued for a separate turn"));
-    expect(queue.snapshot()).toEqual(["use @mcp:docs for the follow-up"]);
+    expect(queue.snapshot()).toEqual(["another question", "use @mcp:docs for the follow-up"]);
     expect(deps.steering.pending()).toBe(false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+it("does not let newer steers pass a follow-up that requires turn setup", async () => {
+  const { deps, queue, steer, accepted } = setup();
+  steer("use @mcp:docs for this");
+  steer("include the first page");
+  await withSteerRequest(deps, async (wire, submit) => {
+    expect(wire).toHaveLength(2);
+    submit();
+  });
+  steer("also quote it");
+  expect(deps.steering.pending()).toBe(false);
+  expect(deps.steering.claim()).toBeUndefined();
+  expect(accepted).not.toHaveBeenCalled();
+  expect(queue.snapshot()).toEqual(["use @mcp:docs for this", "include the first page", "also quote it"]);
 });

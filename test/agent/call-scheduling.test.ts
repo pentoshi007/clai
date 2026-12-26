@@ -1,47 +1,12 @@
 import os from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ToolCall, ToolResult } from "../../src/types.js";
-import { groupToolCallsForExecution } from "../../src/agent/tool-call-parser.js";
+import type { ToolCall } from "../../src/types.js";
 import { bindToolCalls, reconcileToolCallIds } from "../../src/agent/turn/loop/call-binding.js";
 import { canShareBatch } from "../../src/agent/turn/loop/call-scheduling.js";
-import { executeToolGroups, type GroupExecutionPorts } from "../../src/agent/turn/loop/group-execution.js";
-import type { RecordedToolResult } from "../../src/agent/turn/loop/round-recorder.js";
-import { createRoundState } from "../../src/agent/turn/loop/round-state.js";
+import type { GroupExecutionPorts } from "../../src/agent/turn/loop/group-execution.js";
+import { batch, bind, command, receipt } from "./scheduling-fixture.js";
 
 const read = (after: number[] = []): ToolCall => ({ name: "fs.read", args: { path: "file", after } });
-const command = (command: string, args: ToolCall["args"] = {}): ToolCall => ({
-  name: "shell.exec", args: { command, after: [], ...args },
-});
-const bind = (calls: ToolCall[], visible = "") => bindToolCalls({
-  nativeToolCalls: calls.map((call, index) => ({ id: String(index + 1), ...call })),
-  visible, thinkContent: "", primaryCall: undefined,
-});
-const receipt = (call: ToolCall, result: Partial<ToolResult> = {}) => ({
-  call, ok: result.ok ?? true, result: { ok: true, output: "receipt", ...result }, contextOutput: "receipt",
-});
-
-function batch(calls: ToolCall[] | string, limit = 8) {
-  const bound = typeof calls === "string" ? bind([], calls) : bind(calls);
-  const bindings = new Map(bound.map(entry => [entry.call, entry]));
-  const groups = groupToolCallsForExecution([...bindings.keys()], call => canShareBatch(call, bindings.get(call)), limit);
-  const started: string[] = [];
-  const recorded = new Map<string, RecordedToolResult>();
-  const remembered: string[] = [];
-  const round = createRoundState(false, bound.length);
-  const base: GroupExecutionPorts = {
-    round, isCancelled: () => false, boundFor: call => bindings.get(call), eventIdFor: entry => entry.id,
-    replay: () => undefined, execute: async call => receipt(call),
-    record: (entry, result) => recorded.set(entry.id, result), remember: entry => remembered.push(entry.id),
-  };
-  const run = (ports: Partial<GroupExecutionPorts> = {}) => executeToolGroups({
-    ...base, ...ports,
-    execute: (call, id) => {
-      started.push(id);
-      return (ports.execute ?? base.execute)(call, id);
-    },
-  }, groups);
-  return { run, round, recorded, remembered, started };
-}
 
 beforeEach(() => {
   vi.spyOn(os, "availableParallelism").mockReturnValue(8);
@@ -148,6 +113,33 @@ describe("ordered receipt buffering", () => {
 });
 
 describe("same-response execution", () => {
+  it.each([false, true])("starts a build and four independently logged source checks together (hint=%s)", async hint => {
+    const tasks = [
+      ["npm run build", "build"],
+      ["timeout 240 bun run test/tui-v2/status-navigation.native.ts", "status"],
+      ["timeout 180 bun run test/tui-v2/footer-layout.native.ts", "footer"],
+      ["timeout 180 bun run test/tui-v2/toast-centered.native.ts", "toast"],
+      ["timeout 120 bun run test/tui-v2/thinking-markdown.native.ts", "thinking"],
+    ] as const;
+    const calls = tasks.map(([task, name]) => {
+      const log = `/tmp/${name}.log`;
+      const command = `cd /home/ubuntu/projects/clai && ${task} > ${log} 2>&1; rc=$?; tail -15 ${log}; echo "${name.toUpperCase()}_EXIT=$rc"`;
+      return { name: "shell.exec", args: { command, ...(hint ? { after: [] } : {}) } };
+    });
+    const { run, started, recorded } = batch(calls);
+    const release = Promise.withResolvers<void>();
+    const done = run({ execute: async (call, id) => {
+      if (id === "1") await release.promise;
+      return receipt(call);
+    } });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const running = [...started];
+    release.resolve();
+    await done;
+    expect(running).toEqual(["1", "2", "3", "4", "5"]);
+    expect([...recorded.keys()]).toEqual(running);
+  });
+
   it("does not stall a ready branch behind a slower sibling, or a join behind the wrong receipt", async () => {
     const { run, recorded, started } = batch([read(), read(), read([1, 2]), read([2]), read([3, 4])]);
     const slow = Promise.withResolvers<void>();

@@ -77,6 +77,19 @@ describe("session prompt capture and naming", () => {
     expect(naming).not.toContain("Private assistant");
   });
 
+  it("keeps individual history entries and display overrides when sending one queued batch", async () => {
+    const { session } = makeSession();
+    session.enqueue("hidden instructions", { displayPrompt: "user label" });
+    session.enqueue("second message");
+    session.enqueue("hidden text", { displayPrompt: null });
+    expect(await session.drain()).toHaveLength(1);
+    expect(await session.promptHistory.count()).toBe(2);
+    const body = await readFile(session.promptHistory.path, "utf8");
+    expect(body).toContain("user label");
+    expect(body).toContain("second message");
+    expect(body).not.toContain("hidden");
+  });
+
   it("records edited queued prompts once when dispatched, using the route at dispatch", async () => {
     const { session } = makeSession();
     session.enqueue("removed prompt");

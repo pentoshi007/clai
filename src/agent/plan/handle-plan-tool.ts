@@ -48,14 +48,13 @@ export async function handlePlanTool(
     autoApprove?: boolean;
     taskWork?: TaskUpdateWork;
     qualityGate?: boolean;
-    taskKind?: string;
   },
 ): Promise<PlanToolResult> {
   const autoApprove = Boolean(ctx.autoApprove);
   void ctx.loopGuard;
   void ctx.step;
   if (call.name === "plan.create") {
-    return handlePlanCreate(call, session, { autoApprove, qualityGate: ctx.qualityGate, taskKind: ctx.taskKind });
+    return handlePlanCreate(call, session, { autoApprove, qualityGate: ctx.qualityGate });
   }
 
   if (call.name === "plan.clear") {

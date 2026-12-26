@@ -81,7 +81,7 @@ describe("continuous pager rows", () => {
   });
 
   it("tones every shell.exec command line, including blank heredoc lines, and leaves output untoned", () => {
-    const body = "command: cat > /tmp/x.sh <<'EOF'\necho one\n\necho two\nEOF\n\nfile1.txt\nfile2.txt";
+    const body = "cat > /tmp/x.sh <<'EOF'\necho one\n\necho two\nEOF\n\nfile1.txt\nfile2.txt";
     const rows = plainRows(body, { regions: { inputEnd: 5 } });
     const toneByIndex = new Map(rows.map((row) => [row.index, row.tone]));
     for (const index of [0, 1, 2, 3, 4]) expect(toneByIndex.get(index)).toBe("running");
@@ -90,7 +90,7 @@ describe("continuous pager rows", () => {
   });
 
   it("leaves pagers without regions untoned and unhighlighted", () => {
-    for (const body of ["command: not-a-header\nexit 127\n\nreal output", "✓ anthropic  configured (env)\nStatus  2/3 ready"]) {
+    for (const body of ["not-a-header\nexit 127\n\nreal output", "✓ anthropic  configured (env)\nStatus  2/3 ready"]) {
       const rows = plainRows(body);
       expect(rows.every((row) => row.tone === undefined && row.spans === undefined)).toBe(true);
     }

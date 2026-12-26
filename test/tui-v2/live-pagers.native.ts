@@ -77,7 +77,7 @@ try {
   assert.equal(services.overlay.getState().kind, "pager", setup.captureCharFrame());
   await settle(() => setup.mockInput.pressKey("\x1b[H"));
   await waitFor("stream line 1");
-  assertColor("command: example", "userBorder");
+  assertColor("example streaming command", "userBorder");
   await settle(() => tool.output("\nAPPENDED_WHILE_PAUSED"));
   let frame = await waitFor("paused");
   assert.ok(!frame.includes("APPENDED_WHILE_PAUSED"), frame);
@@ -106,8 +106,9 @@ try {
     await waitFor("stream line 45");
     await settle(() => setup.mockInput.pressKey("\x1b[H"));
     frame = await waitFor("stream line 1");
-    assertColor("command: npm test", "userBorder");
+    assertColor("npm test", "userBorder");
     assert.equal(frame.match(/npm test/g)?.length, 1, frame);
+    assert.ok(!frame.includes("command: npm test"), frame);
     const border = setup.captureCharFrame().split("\n").find((line) => line.includes("╭") && line.includes("shell.exec"));
     assert.ok(border && !border.includes("npm test"), setup.captureCharFrame());
     await type("l");
@@ -122,7 +123,7 @@ try {
     const failed = key === "v";
     await settle(() => job.update({ status: failed ? "failed" : "exited", exitCode: failed ? 1 : 0 }));
     frame = await waitFor("finished");
-    assertColor("command: npm test", failed ? "diffDel" : "success");
+    assertColor("npm test", failed ? "diffDel" : "success");
     assert.ok(frame.includes("stream line 1"), frame);
     assert.ok(!frame.includes("PAUSED_DISK_APPEND"), frame);
     await type("l");
@@ -148,12 +149,13 @@ try {
   await settle(output.emit);
   frame = await waitFor("STDERR_READY", "STDOUT_PROGRESS", "STDERR_PHASE_START STDERR_PROGRESS");
   assert.equal(manager.getJob(managedJobId)?.status, "running");
-  assertColor("command: progress fixture", "userBorder");
+  assertColor("progress fixture", "userBorder");
   assert.equal(frame.match(/progress fixture/g)?.length, 1, frame);
+  assert.ok(!frame.includes("command: progress fixture"), frame);
   await settle(output.finish);
   frame = await waitFor("finished", "STDERR_PROGRESS DONE", "STDOUT_PROGRESS DONE");
   assert.equal(frame.match(/STDERR_PROGRESS/g)?.length, 1, frame);
-  assertColor("command: progress fixture", "success");
+  assertColor("progress fixture", "success");
   await type("q");
   await waitFor("Background jobs");
   await type("q");

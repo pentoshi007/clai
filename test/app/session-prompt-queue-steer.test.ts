@@ -70,7 +70,7 @@ describe("session prompt queue steering", () => {
     expect(restored.queue.snapshot()).toEqual(["unsent"]);
   });
 
-  it("keeps only the entries that need a different turn for normal preparation", () => {
+  it("holds a batch for turn setup until the blocking prompt is edited or removed", () => {
     const h = harness();
     h.steer("attach image");
     h.steer("plain steer");
@@ -78,9 +78,11 @@ describe("session prompt queue steering", () => {
     b.keepQueued(b.entries[0]!.id);
     b.settle();
     expect(h.inbox.pending()).toBe(false);
-    expect(h.accepted.mock.calls.map(([e]) => e.text)).toEqual(["plain steer"]);
-    expect(h.queue.snapshot()).toEqual(["attach image"]);
-    expect(h.store()).toEqual([{ id: 1, text: "attach image" }]);
+    expect(h.accepted).not.toHaveBeenCalled();
+    expect(h.queue.snapshot()).toEqual(["attach image", "plain steer"]);
+    expect(h.store()).toEqual([{ id: 1, text: "attach image" }, { id: 2, text: "plain steer" }]);
+    h.queue.edit(0, "edited text");
+    expect(h.inbox.claim()?.entries.map(entry => entry.text)).toEqual(["edited text", "plain steer"]);
   });
 
   it("does not let edit, drop, or send-now act on an already dispatched copy", () => {

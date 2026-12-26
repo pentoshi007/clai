@@ -25,7 +25,7 @@ const opening = (paint: (text: string) => string, text: string) => `${paint("\u0
 
 describe("classic pager regions", () => {
   it.each([['running', 'userBorder'], ['success', 'success'], ['failed', 'diffDel']] as const)("paints %s commands with %s, including wrapped rows", (inputTone, token) => {
-    const command = `command: npm run build -- --filter ${"x".repeat(90)}`;
+    const command = `npm run build -- --filter ${"x".repeat(90)}`;
     const body = `${command}\n\n${"o".repeat(120)}`;
     const painted = pagerLines(body, 60, 20, "raw", false, undefined, { ink: colorInk, regions: { inputEnd: 1, inputTone } });
     const plain = pagerLines(body, 60, 20, "raw", false, undefined);
@@ -69,8 +69,8 @@ describe("classic pager regions", () => {
     expect(headerDiff[1]).toContain(colorInk.bold(colorInk.hex(colorInk.theme.diffAdd, "+2")));
     expect(headerDiff[1]).toContain(colorInk.bold(colorInk.hex(colorInk.theme.diffDel, "−1")));
     expect(headerDiff[2]).toContain(colorInk.style("  1 ", { fg: "diffGutter", dim: true }));
-    const mono = pagerLines("command: ls\n\nout", 80, 8, "raw", false, undefined, { ink, regions: { inputEnd: 1 } });
-    expect(mono).toEqual(pagerLines("command: ls\n\nout", 80, 8, "raw", false, undefined));
+    const mono = pagerLines("ls\n\nout", 80, 8, "raw", false, undefined, { ink, regions: { inputEnd: 1 } });
+    expect(mono).toEqual(pagerLines("ls\n\nout", 80, 8, "raw", false, undefined));
     expect(mono.join("")).not.toContain("\x1b[");
   });
 
@@ -90,7 +90,8 @@ describe("classic pager regions", () => {
     const frame = render(
       <PanelHost controller={harness.panels} ink={colorInk} columns={100} rows={12} jobs={harness.jobs} now={0} />,
     ).lastFrame() ?? "";
-    expect(frame).toContain(opening((text) => colorInk.fg(token, text), "command: npm run build"));
+    expect(frame).toContain(opening((text) => colorInk.fg(token, text), "npm run build"));
+    expect(frame).not.toContain("command: npm run build");
     expect(frame).toContain(opening((text) => colorInk.fg("foreground", text), "built ok"));
     expect(frame.split("\n")[0]).toContain(opening((text) => colorInk.fg("cyan", text), " shell.exec "));
     expect(frame.split("\n")[0]).not.toContain(opening((text) => colorInk.fg("success", text), " shell.exec "));
@@ -114,7 +115,7 @@ describe("classic pager regions", () => {
 
   it("drops page-zero regions once a paged body moves past its first page", async () => {
     const lines = Array.from({ length: 600 }, (_, index) => `row ${String(index).padStart(6, "0")}`);
-    const source = createTextPagerSource(`command: seq\n\n${lines.join("\n")}`, "memory://seq", 1024);
+    const source = createTextPagerSource(`seq\n\n${lines.join("\n")}`, "memory://seq", 1024);
     const first = await source.readPage(0);
     const harness = createHarness({ columns: 100, rows: 220 });
     harness.overlay.openPager("seq", first.body, source, undefined, "plain", { inputEnd: 1 });
@@ -122,7 +123,7 @@ describe("classic pager regions", () => {
     const mount = () => render(
       <PanelHost controller={harness.panels} ink={colorInk} columns={100} rows={220} jobs={harness.jobs} now={0} />,
     ).lastFrame() ?? "";
-    expect(mount()).toContain(opening((text) => colorInk.fg("userBorder", text), "command: seq"));
+    expect(mount()).toContain(opening((text) => colorInk.fg("userBorder", text), "seq"));
     harness.press("shift+g");
     await vi.waitFor(() => expect(harness.panels.getSnapshot().pagerPageOffset).toBeGreaterThan(0));
     const firstShown = harness.panels.getSnapshot().pagerBody.split("\n")[0]!;

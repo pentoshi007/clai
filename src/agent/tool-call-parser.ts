@@ -76,28 +76,21 @@ export function countToolFences(text: string): number {
 
 export function groupToolCallsForExecution(
   calls: readonly ToolCall[],
-  isParallelSafe: (call: ToolCall) => boolean,
+  laneFor: (call: ToolCall) => boolean | "verification",
   concurrency = 4,
 ) {
   const groups: ToolCall[][] = [];
-  let parallel: ToolCall[] | undefined;
+  let previous: ReturnType<typeof laneFor> = false;
   for (const call of calls) {
-    let shareable: boolean;
+    let lane: ReturnType<typeof laneFor>;
     try {
-      shareable = isParallelSafe(call);
+      lane = laneFor(call);
     } catch {
-      shareable = false;
+      lane = false;
     }
-    if (!shareable) {
-      parallel = undefined;
-      groups.push([call]);
-      continue;
-    }
-    if (!parallel) {
-      parallel = [];
-      groups.push(parallel);
-    }
-    parallel.push(call);
+    if (lane && lane === previous) groups.at(-1)!.push(call);
+    else groups.push([call]);
+    previous = lane;
   }
   const limit = Number.isFinite(concurrency) ? Math.floor(concurrency) : 1;
   return { groups, concurrency: Math.max(1, limit) };

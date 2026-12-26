@@ -40,7 +40,6 @@ type Proposal = { goal: string; detail: string; kind: string; entries: Normalize
 export interface PlanCreateOptions {
   readonly autoApprove: boolean;
   readonly qualityGate?: boolean | undefined;
-  readonly taskKind?: string | undefined;
 }
 
 function entryDetails(entry: NormalizedPlanTask): Pick<PlanTask, "acceptanceCriteria" | "steps" | "note"> {
@@ -62,7 +61,7 @@ function readProposal(args: ToolCall["args"], options: PlanCreateOptions): Propo
   return {
     goal,
     detail: normalizePlanDetail(args),
-    kind: normalizePlanKind(args, options.autoApprove ? options.taskKind : undefined),
+    kind: normalizePlanKind(args),
     entries,
   };
 }

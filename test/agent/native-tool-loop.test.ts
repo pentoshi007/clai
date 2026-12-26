@@ -107,7 +107,7 @@ describe("native tool loop integration", () => {
       if (sent.length === 1) return {
         text: "", provider, model, finishReason: "tool_calls",
         toolCalls: [
-          { id: "create", name: "plan.create", args: { tasks: ["Reproduce the editor issue", "Fix keyboard navigation"] } },
+          { id: "create", name: "plan.create", args: { kind: "coding", tasks: ["Reproduce the editor issue", "Fix keyboard navigation"] } },
           { id: "open", name: "task.update", args: { taskId: "t1", state: "in_progress" } },
         ],
       };
@@ -128,7 +128,7 @@ describe("native tool loop integration", () => {
     expect(active[0]!.content).toContain("[t1] (in_progress)");
     expect(active[0]!.content).not.toContain("The user APPROVED");
     expect(await loadPlan(session.sessionId)).toMatchObject({
-      detail: "", kind: "bugfix", status: "in_progress", tasks: [{ id: "t1", state: "in_progress" }, { id: "t2", state: "pending" }],
+      detail: "", kind: "coding", status: "in_progress", tasks: [{ id: "t1", state: "in_progress" }, { id: "t2", state: "pending" }],
     });
   });
 

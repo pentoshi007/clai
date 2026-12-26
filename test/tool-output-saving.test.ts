@@ -74,6 +74,19 @@ describe.each(Object.entries(runners))("%s automatic output saving", (_name, run
   });
 });
 
+it("keeps simultaneous snapshots for the same tool separate", async () => {
+  updateConfig({ saveToolOutputs: true });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const inputs = ["first", "second", "third"];
+    const paths = await Promise.all(inputs.map(text => saveToolOutput({ name: "shell.exec", args: {} }, text)));
+    expect(new Set(paths).size).toBe(inputs.length);
+    expect(paths.map(path => readFileSync(path!, "utf8").trim())).toEqual(inputs);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("preserves an explicitly requested capture while automatic saving is off", async () => {
   const outputPath = join(directory, "explicit.txt");
   const result = await spawnArgv({ command: process.execPath, argv: [script], artifactPath: outputPath });

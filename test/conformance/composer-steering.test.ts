@@ -101,3 +101,31 @@ it("delivers steers after the tool batch and final stream in the same turn, then
     await active;
   }
 }, 15_000);
+
+it("sends every waiting composer prompt in a single ordered follow-up request", async () => {
+  const wire = streamTransport();
+  const services = createCompositionRoot({ noHistory: true, provider: "ollama", model: "llama3.1:8b", mode: "agent" });
+  const { session } = services;
+  const ends = vi.fn();
+  session.onTurnEnd(ends);
+  const active = session.submit(ask);
+  try {
+    await wire.request(0);
+    session.toggleFollowUpMode();
+    const pending = ["First queued instruction", "Second queued instruction", "Third queued instruction"];
+    for (const prompt of pending) await submitComposerPrompt(services, prompt);
+    expect(session.queued()).toEqual(pending);
+    wire.write(0, { content: "The package is @pentoshi/clai." }, true);
+    const second = await wire.request(1);
+    const followUp = second.filter(message => message.role === "user").at(-1);
+    expect(followUp?.text).toBe(pending.join("\n\n"));
+    expect(session.queued()).toEqual([]);
+    wire.write(1, { content: "All three are noted." }, true);
+    await vi.waitFor(() => expect(ends).toHaveBeenCalledTimes(2));
+    expect(session.getState().running).toBe(false);
+  } finally {
+    services.dispose();
+    wire.stop();
+    await active;
+  }
+}, 15_000);

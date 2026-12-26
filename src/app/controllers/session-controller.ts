@@ -198,6 +198,7 @@ export type SessionStateListener = () => void;
 
 type SessionTurnOptions = TurnDisplayOptions & Pick<TurnRunOptions, "onStarted" | "onSubmitted"> & {
   materializeHistoryImages?: boolean | undefined;
+  historyPrompts?: readonly string[];
 };
 
 type HistoryLoadOptions = {
@@ -1512,10 +1513,12 @@ export class SessionController implements Disposable {
 
   private captureTurnPrompt(input: TurnRequestInput, effort: SessionPromptInput["effort"], opts?: SessionTurnOptions): void {
     if (!this.isPromptHistoryEnabled() || opts?.displayPrompt === null || opts?.internal) return;
-    const content = opts?.displayPrompt ?? input.prompt;
-    if (!content.trim() || isInternalChatMessage({ role: "user", content })) return;
-    void this.appendCapturedPrompt({ content, timestamp: this.contextTimestamp(), provider: input.provider, model: input.model, effort })
-      .catch(() => undefined);
+    const prompts = opts?.historyPrompts ?? [opts?.displayPrompt ?? input.prompt];
+    for (const content of prompts) {
+      if (!content.trim() || isInternalChatMessage({ role: "user", content })) continue;
+      void this.appendCapturedPrompt({ content, timestamp: this.contextTimestamp(), provider: input.provider, model: input.model, effort })
+        .catch(() => undefined);
+    }
   }
 
   private turnOptions(input: TurnRequestInput, turnGeneration: number, opts?: SessionTurnOptions): TurnRunOptions {

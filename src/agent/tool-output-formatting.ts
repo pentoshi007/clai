@@ -1,4 +1,5 @@
 
+import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
@@ -31,8 +32,8 @@ export async function saveToolOutput(
     await mkdir(dir, { recursive: true });
     await fixOwner(dir);
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const path = join(dir, `${stamp}-${safeArtifactName(call.name)}.txt`);
-    await writeFile(path, `${output}\n`, "utf8");
+    const path = join(dir, `${stamp}-${randomUUID().slice(0, 8)}-${safeArtifactName(call.name)}.txt`);
+    await writeFile(path, `${output}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
     await fixOwner(path);
     return path;
   } catch {

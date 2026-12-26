@@ -161,7 +161,7 @@ describe("SessionController queued-draft management (INPUT-007)", () => {
     release();
     await running;
     await vi.waitFor(() => {
-      expect(seen).toEqual(["active", "queued-a", "queued-b"]);
+      expect(seen).toEqual(["active", "queued-a\n\nqueued-b"]);
       expect(session.queued()).toEqual([]);
     });
   });
@@ -301,7 +301,8 @@ describe("SessionController compaction queueing", () => {
 
       expect(seen).toEqual([]);
       expect(session.queued()).toHaveLength(3);
-      expect(session.queued()[0]).toBe("after-compact");
+      const batch = session.queued().join("\n\n");
+      expect(batch).toMatch(/^after-compact\n\n/);
       expect(await session.drain()).toEqual([]);
       await session.continueQueue();
       expect(seen).toEqual([]);
@@ -315,8 +316,7 @@ describe("SessionController compaction queueing", () => {
       const result = await compacting;
       expect(result.summarized).toBe(true);
       await vi.waitFor(() => {
-        expect(seen).toHaveLength(3);
-        expect(seen[0]).toBe("after-compact");
+        expect(seen).toEqual([batch]);
         expect(session.queued()).toEqual([]);
       });
       expect(notices.some((text) => text.includes("Session context changed"))).toBe(false);
@@ -521,16 +521,12 @@ describe("SessionController compaction queueing", () => {
     }
   });
 
-  it("queues with delivery queue instead of steer while auto-compaction is active during a turn", async () => {
-    const enqueue = vi.fn();
-    const services = {
-      session: {
-        getState: () => ({ running: true, compacting: true, followUpMode: "steer" }),
-        enqueue,
-        submit: vi.fn(),
-      },
-    } as unknown as AppServices;
-    await submitComposerPrompt(services, "wait for compaction");
-    expect(enqueue).toHaveBeenCalledWith("wait for compaction", { delivery: "queue" });
+  it.each(["queue", "steer"] as const)("preserves explicit %s mode during automatic compaction", async delivery => {
+    const session = buildSession();
+    const enqueue = vi.spyOn(session, "enqueue");
+    vi.spyOn(session, "getState").mockReturnValue({ ...session.getState(), running: true, compacting: true, followUpMode: delivery });
+    await submitComposerPrompt(compactionServices(session), "wait for compaction");
+    expect(enqueue).toHaveBeenCalledWith("wait for compaction", { delivery });
+    session.dispose();
   });
 });

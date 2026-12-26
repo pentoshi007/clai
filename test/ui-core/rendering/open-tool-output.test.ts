@@ -284,7 +284,8 @@ describe("tool pager regions", () => {
     const opened = calls[0]!;
     expect(opened.regions).toEqual({ inputEnd: 5, inputTone });
     const lines = opened.body.split("\n");
-    expect(lines.slice(0, 5).join("\n")).toBe(`command: ${command}`);
+    expect(lines.slice(0, 5).join("\n")).toBe(command);
+    expect(opened.body).not.toContain(`command: ${command}`);
     expect(lines.slice(6)).toEqual(["file1.txt", "file2.txt"]);
   });
 

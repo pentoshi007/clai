@@ -46,10 +46,10 @@ describe("live tool-output source", () => {
     const h = createHarness();
     const tool = liveTool(h.services);
     const command = "printf first\n\nprintf second";
-    const source = createToolOutputPagerSource(h.services, tool.item(), (text) => `command: ${command}\n\n${text}`, 3, command);
+    const source = createToolOutputPagerSource(h.services, tool.item(), (text) => `${command}\n\n${text}`, 3, command);
     try {
       tool.output("stream output");
-      expect(await source.readAll()).toContain(`command: ${command}`);
+      expect(await source.readAll()).toContain(command);
       expect(source.commandText?.()).toBeUndefined();
       await writeFile(path, "final output\n");
       tool.finish(path);
