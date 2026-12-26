@@ -7,6 +7,7 @@ import { DEFAULT_EXA_SEARCH_TYPE } from "../../tools/web/types.js";
 import type { ExaSearchType, SearchProviderId } from "../../tools/web/types.js";
 import { providerIds } from "../../types.js";
 import type { ProviderId, ReasoningPreference } from "../../types.js";
+import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 import Conf from "conf";
 import { statSync } from "node:fs";
 import { dirname } from "node:path";
@@ -75,6 +76,7 @@ export interface ClaiConfig {
   subagentStrategy?: "auto" | "peer" | "tiered" | undefined;
   allowAlwaysTools: string[];
   pentestAuthorized: boolean;
+  defaultIdentity?: Identity | undefined;
   sandboxRoots: string[];
   ollamaHost: string;
   /**
@@ -122,6 +124,7 @@ const defaults: ClaiConfig = {
   providerModels: {},
   allowAlwaysTools: [],
   pentestAuthorized: false,
+  defaultIdentity: DEFAULT_IDENTITY,
   sandboxRoots: [safeCwd()],
   ollamaHost: "http://localhost:11434",
   modalBaseUrl: "",

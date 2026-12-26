@@ -43,6 +43,7 @@ export function createCurrentPersistencePort(): PersistencePort {
           options.location,
           options.changes,
           options.unsyncedItemIds,
+          options.identity,
         );
         return mergedTranscript(canonical);
       }
@@ -57,6 +58,7 @@ export function createCurrentPersistencePort(): PersistencePort {
         sessionModel,
         options?.location,
         options?.changes,
+        options?.identity,
       );
     },
     pendingSessionMerge: async (sessionId) => mergedTranscript(await pendingSessionMerge(sessionId)),

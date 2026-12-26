@@ -7,6 +7,7 @@ import { historySummary } from "../history-index.js";
 import type { HistorySummary } from "../history-index.js";
 import { historyDirPath } from "./jsonl-lock.js";
 import { HistoryRecord, historyRevision, historyWriterGeneration, hydrateHistoryRecord, PersistedContextUsage } from "./recovery.js";
+import { resolveIdentity, type Identity } from "../../identity.js";
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -81,6 +82,7 @@ export async function loadDatabase(): Promise<DatabaseLike | undefined> {
         message_count INTEGER NOT NULL DEFAULT 0,
         item_count INTEGER NOT NULL DEFAULT 0,
         has_images INTEGER NOT NULL DEFAULT 0,
+        identity TEXT,
         messages_json TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS tool_calls (
@@ -123,6 +125,9 @@ export async function loadDatabase(): Promise<DatabaseLike | undefined> {
         "ALTER TABLE sessions ADD COLUMN has_images INTEGER NOT NULL DEFAULT 0;",
       );
     }
+    if (!sessionColumns.some((column) => column.name === "identity")) {
+      cachedDb.exec("ALTER TABLE sessions ADD COLUMN identity TEXT;");
+    }
     return cachedDb;
   } catch (err: any) {
     if (err && err.code === "EACCES") {
@@ -154,6 +159,7 @@ function serializeSessionPayload(record: HistoryRecord): string {
     ...(record.previousTurn ? { previousTurn: record.previousTurn } : {}),
     ...(record.unsyncedItemIds?.length ? { unsyncedItemIds: record.unsyncedItemIds } : {}),
     ...sessionModelFields(record),
+    ...(record.identity ? { identity: record.identity } : {}),
     ...(record.workspaceFolder
       ? {
           workspaceFolder: record.workspaceFolder,
@@ -168,8 +174,8 @@ export function upsertSqlite(db: DatabaseLike, record: HistoryRecord): void {
   db.prepare(
     `INSERT INTO sessions
        (id, name, created_at, updated_at, writer_generation, revision, cwd,
-        message_count, item_count, has_images, messages_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        message_count, item_count, has_images, identity, messages_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name,
        created_at = excluded.created_at,
@@ -180,6 +186,7 @@ export function upsertSqlite(db: DatabaseLike, record: HistoryRecord): void {
        message_count = excluded.message_count,
        item_count = excluded.item_count,
        has_images = excluded.has_images,
+       identity = excluded.identity,
        messages_json = excluded.messages_json
      WHERE (sessions.writer_generation IS NULL AND excluded.writer_generation IS NOT NULL)
         OR excluded.writer_generation > sessions.writer_generation
@@ -198,6 +205,7 @@ export function upsertSqlite(db: DatabaseLike, record: HistoryRecord): void {
     summary.messageCount,
     summary.itemCount,
     summary.hasImages ? 1 : 0,
+    record.identity ?? null,
     serializeSessionPayload(record),
   );
 }
@@ -208,7 +216,7 @@ export async function enforceSqliteRetention(db: DatabaseLike): Promise<void> {
   try {
     const doomed = db
       .prepare(
-        `SELECT id, name, created_at, updated_at, writer_generation, revision, cwd, messages_json FROM sessions
+        `SELECT id, name, created_at, updated_at, writer_generation, revision, cwd, identity, messages_json FROM sessions
          WHERE id NOT IN (SELECT id FROM sessions ORDER BY updated_at DESC LIMIT ?)`,
       )
       .all(Math.floor(limit)) as unknown[];
@@ -230,6 +238,7 @@ export function rowToSession(row: unknown): HistoryRecord {
     writer_generation?: string | null | undefined;
     revision?: number | undefined;
     cwd: string;
+    identity?: string | null | undefined;
     messages_json: string;
   };
   const parsed = JSON.parse(data.messages_json) as
@@ -244,6 +253,7 @@ export function rowToSession(row: unknown): HistoryRecord {
         provider?: ProviderId;
         model?: string;
         thinking?: ReasoningPreference;
+        identity?: Identity;
         workspaceFolder?: string;
         workspaceCode?: string;
       };
@@ -276,6 +286,7 @@ export function rowToSession(row: unknown): HistoryRecord {
     provider: payload.provider,
     model: payload.model,
     thinking: payload.thinking,
+    identity: resolveIdentity(payload.identity ?? data.identity ?? undefined),
     workspaceFolder: payload.workspaceFolder,
     workspaceCode: payload.workspaceCode,
   });
@@ -293,6 +304,7 @@ export function rowToSummary(row: unknown): HistorySummary {
     message_count?: number | undefined;
     item_count?: number | undefined;
     has_images?: number | undefined;
+    identity?: string | null | undefined;
   };
   return {
     id: data.id,
@@ -309,5 +321,6 @@ export function rowToSummary(row: unknown): HistorySummary {
     messageCount: Math.max(0, data.message_count ?? 0),
     itemCount: Math.max(0, data.item_count ?? data.message_count ?? 0),
     hasImages: data.has_images === 1,
+    ...(typeof data.identity === "string" ? { identity: resolveIdentity(data.identity) } : {}),
   };
 }
