@@ -17,6 +17,8 @@ export const slashCommands: SlashCommand[] = [
     usage: "[developer|hacker|default <name>|status]",
     description: "switch between Developer (coding) and Hacker (security) identities",
   },
+  { command: "/developer", description: "switch to the Developer identity" },
+  { command: "/hacker", description: "switch to the Hacker identity" },
   { command: "/settings", description: "configure preferences, including automatic tool-output saving" },
   {
     command: "/orchestrator",

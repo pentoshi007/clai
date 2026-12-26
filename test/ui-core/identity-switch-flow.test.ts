@@ -141,18 +141,44 @@ describe("identity switch flow", () => {
     expect(services.session.identity).toBe("developer");
   });
 
-  it("switches instantly on a fresh session only through /identity", async () => {
+  it("switches instantly on a fresh session via /identity, /developer, and /hacker only", async () => {
     const services = buildServices();
-    expect(await services.commands.dispatch({ name: "hacker", args: "" })).toBe(false);
-    expect(await services.commands.dispatch({ name: "dev", args: "" })).toBe(false);
-    expect(await services.commands.dispatch({ name: "identity", args: "hacker" })).toBe(true);
+    for (const removed of ["dev", "hack", "operator", "sec", "redteam"]) {
+      expect(await services.commands.dispatch({ name: removed, args: "" }), removed).toBe(false);
+    }
+    expect(await services.commands.dispatch({ name: "hacker", args: "" })).toBe(true);
     expect(services.session.getState().identity).toBe("hacker");
     expect(hasToast(services, "Switched to")).toBe(false);
+    expect(await services.commands.dispatch({ name: "developer", args: "" })).toBe(true);
+    expect(services.session.getState().identity).toBe("developer");
+    await services.commands.dispatch({ name: "identity", args: "hacker" });
+    expect(services.session.getState().identity).toBe("hacker");
     await services.commands.dispatch({ name: "identity", args: "developer" });
     expect(services.session.getState().identity).toBe("developer");
     await services.commands.dispatch({ name: "identity", args: "developer" });
     expect(services.session.getState().identity).toBe("developer");
     expect(hasToast(services, "already active")).toBe(true);
+  });
+
+  it("/hacker and /developer switch in-session with warnings when history exists", async () => {
+    const services = buildServices();
+    services.session.loadHistory(HISTORY, { identity: "developer" });
+    expect(await services.commands.dispatch({ name: "hacker", args: "" })).toBe(true);
+    expect(services.session.getState().identity).toBe("hacker");
+    expect(hasToast(services, "Switched to Hacker")).toBe(true);
+    expect(hasToast(services, "one-time cache miss")).toBe(true);
+    expect(services.overlay.getState().kind).toBe("none");
+
+    expect(await services.commands.dispatch({ name: "developer", args: "" })).toBe(true);
+    expect(services.session.getState().identity).toBe("hacker");
+    const overlay = services.overlay.getState();
+    expect(overlay.kind).toBe("picker");
+    if (overlay.kind === "picker") {
+      expect(overlay.request.title).toBe("Switch to Developer");
+      services.overlay.selectPicker("same-session");
+    }
+    expect(services.session.getState().identity).toBe("developer");
+    expect(hasToast(services, "prior history stays in context")).toBe(true);
   });
 
   it("developer -> hacker with history switches immediately with a cache-miss notice", async () => {

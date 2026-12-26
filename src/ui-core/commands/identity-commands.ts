@@ -11,7 +11,7 @@ import type { PickerOption } from "../rendering/picker-filter.js";
 import { startFreshSession } from "./session-commands.js";
 
 const IDENTITY_USAGE =
-  "usage: /identity [developer|hacker|default <name>|status]";
+  "usage: /identity [developer|hacker|default <name>|status] · /developer · /hacker";
 
 function identityToastText(identity: Identity, persistDefault: boolean): string {
   const suffix = persistDefault ? " · saved as default" : "";
@@ -236,4 +236,11 @@ export function handleIdentity(
     return;
   }
   switchIdentity(services, target);
+}
+
+export function handleIdentityAlias(
+  services: AppServices,
+  identity: Identity,
+): void {
+  switchIdentity(services, identity);
 }

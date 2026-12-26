@@ -38,10 +38,12 @@ describe("V2-024 command registry", () => {
     expect(registry.resolve("/nope")).toBeUndefined();
   });
 
-  it("keeps /identity as the only identity command", () => {
+  it("keeps /identity, /developer, and /hacker as the only identity commands", () => {
     const registry = buildDefaultCommandRegistry();
     expect(registry.resolve("/identity")).toBe("identity");
-    for (const alias of ["/dev", "/developer", "/hacker", "/hack", "/operator", "/sec", "/redteam"]) {
+    expect(registry.resolve("/developer")).toBe("developer");
+    expect(registry.resolve("/hacker")).toBe("hacker");
+    for (const alias of ["/dev", "/hack", "/operator", "/sec", "/redteam"]) {
       expect(registry.resolve(alias), alias).toBeUndefined();
     }
   });

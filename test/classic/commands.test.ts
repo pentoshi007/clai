@@ -119,15 +119,15 @@ describe("classic command parity (W12)", () => {
   });
 
   spec(
-    ["identity"],
-    "/identity switches identity and persists defaults",
+    ["identity", "developer", "hacker"],
+    "/identity, /developer, and /hacker switch identity and persist defaults",
     async () => {
       const { services } = open();
       updateConfig({ defaultIdentity: "developer" });
-      await run(services, "identity", "hacker");
+      await run(services, "hacker");
       expect(services.session.getState().identity).toBe("hacker");
       expect(getConfig().defaultIdentity).toBe("developer");
-      await run(services, "identity", "developer");
+      await run(services, "developer");
       expect(services.session.getState().identity).toBe("developer");
       await run(services, "identity", "status");
       expect(noticed(services, "identity: Developer")).toBe(true);
@@ -140,7 +140,7 @@ describe("classic command parity (W12)", () => {
         services.overlay.selectPicker("hacker");
       }
       expect(services.session.getState().identity).toBe("hacker");
-      await run(services, "identity", "developer");
+      await run(services, "developer");
       expect(services.session.getState().identity).toBe("developer");
       await run(services, "identity", "default hacker");
       expect(services.session.getState().identity).toBe("hacker");
