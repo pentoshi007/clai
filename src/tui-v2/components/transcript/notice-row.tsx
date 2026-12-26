@@ -5,7 +5,6 @@ import { TextAttributes } from "@opentui/core";
 import { useTerminalDimensionsContext } from "../../hooks/terminal-dimensions.js";
 import type { NoticeItem } from "../../../ui-core/state/transcript-types.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
-import { wrapAnsiLine } from "../../../ui-core/rendering/markdown.js";
 import { viewFullLabel } from "../../../ui-core/rendering/view-full.js";
 import { LinkableText } from "./linkable-text.js";
 import { useClickWithoutDrag } from "./use-click-without-drag.js";
@@ -46,10 +45,7 @@ export function NoticeRow(props: {
       BADGE_WIDTH -
       BODY_PADDING,
   );
-  const lines = useMemo(
-    () => item.text.split("\n").flatMap((line) => wrapAnsiLine(line, wrapWidth)),
-    [item.text, wrapWidth],
-  );
+  const lines = useMemo(() => item.text.split("\n"), [item.text]);
   const viewFull = item.fullText !== undefined && onViewFull ? viewFullLabel(wrapWidth) : "";
 
   return (
@@ -89,7 +85,8 @@ export function NoticeRow(props: {
             theme={theme}
             fg={fg}
             selectable
-            wrapMode="none"
+            rows="auto"
+            wrapMode="word"
           />
         ))}
         {viewFull ? (
