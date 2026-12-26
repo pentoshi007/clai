@@ -1,3 +1,4 @@
+import { clipEndText } from "../rendering/text-width.js";
 import { otherFollowUpMode, type FollowUpMode } from "../../app/follow-up-mode.js";
 import { effectiveThinkingEffort } from "../../llm/capabilities.js";
 import { permissionModeLabel } from "../../safety/permission-mode.js";
@@ -41,7 +42,6 @@ export function clipComposerMeta(label: string, inputWidth: number, delivery?: F
   const hint = delivery && `Tab to ${otherFollowUpMode(delivery)}`;
   const text = [hint, label].filter(Boolean).join(" · ");
   const max = Math.max(12, inputWidth - 6);
-  if (text.length <= max) return text;
-  if (hint && max <= hint.length + 3) return hint;
-  return `${text.slice(0, max - 1)}…`;
+  if (hint && max <= hint.length + 3 && text !== hint) return hint;
+  return clipEndText(text, max);
 }

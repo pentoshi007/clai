@@ -10,7 +10,7 @@ import { MAX_FS_READ_FILES } from "../../tools/fs/read-input.js";
 import { restoredTerminalArgs } from "../../agent/parser/terminal-args.js";
 import { terminalOutputView } from "./terminal-output.js";
 import { firstPagerRow, wrapPagerLine } from "./pager-chrome.js";
-import { terminalWidth } from "./text-width.js";
+import { graphemeSlice, renderColumns } from "./text-width.js";
 import { transcriptToolLabel } from "./tool-usage-label.js";
 
 const STATUS_GLYPH: Record<ToolStatus, string> = {
@@ -102,15 +102,15 @@ function layoutArgsRows(logical: readonly string[], carried: number, width: numb
       break;
     }
     let line = logical[index]!;
-    if (rows.length > 0 && budget < ARGS_PREVIEW_MIN_FRAGMENT && terminalWidth(line) > budget) {
+    if (rows.length > 0 && budget < ARGS_PREVIEW_MIN_FRAGMENT && renderColumns(line) > budget) {
       hidden += logical.length - index;
       break;
     }
-    if (terminalWidth(line) > budget) {
+    if (renderColumns(line) > budget) {
       line = firstPagerRow(line, budget).trimEnd();
       clipped = true;
     }
-    budget -= terminalWidth(line);
+    budget -= renderColumns(line);
     const wrapped = wrapPagerLine(line, Math.max(1, width));
     const room = maxRows - rows.length;
     rows.push(...wrapped.slice(0, room));
@@ -234,7 +234,7 @@ function toolFailureDetail(item: ToolItem): string | undefined {
   const terminalError = item.name.startsWith("terminal.") ? summaryLines.find(line => /^\[[A-Z_]+\]/.test(line)) : undefined;
   const short = (terminalError ?? summaryLines[0])?.trim();
   if (!short || /^Full output saved/i.test(short)) return undefined;
-  return short.length <= FAILURE_DETAIL_CHARS ? short : `${short.slice(0, FAILURE_DETAIL_CHARS - 1).trimEnd()}…`;
+  return short.length <= FAILURE_DETAIL_CHARS ? short : `${graphemeSlice(short, 0, FAILURE_DETAIL_CHARS - 1).trimEnd()}…`;
 }
 
 function toolStatusLabel(item: ToolItem): string {
@@ -330,7 +330,7 @@ function isSpoolNoiseLine(line: string): boolean {
 
 export function sampleEnds(raw: string, eachEnd = SAMPLE_CHARS): string {
   if (raw.length <= eachEnd * 2) return raw;
-  return `${raw.slice(0, eachEnd)}\n…\n${raw.slice(-eachEnd)}`;
+  return `${graphemeSlice(raw, 0, eachEnd)}\n…\n${graphemeSlice(raw, raw.length - eachEnd)}`;
 }
 
 function roughLineCount(raw: string): number {

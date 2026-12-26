@@ -1,3 +1,4 @@
+import { clipEndText } from "./text-width.js";
 
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -85,11 +86,7 @@ export function cleanArgsLabel(
   options: { maxLen?: number } = {},
 ): string {
   const maxLen = options.maxLen;
-  const clip = (s: string): string => {
-    if (maxLen === undefined || maxLen <= 0 || s.length <= maxLen) return s;
-    if (maxLen <= 1) return "…";
-    return `${s.slice(0, Math.max(0, maxLen - 1))}…`;
-  };
+  const clip = (s: string): string => maxLen && maxLen > 0 ? clipEndText(s, maxLen) : s;
   const raw = (argsDisplay ?? "").trim();
   if (!raw) return "";
   if (name === "fs.read") return clip(presentFsReadArgs(raw).path);

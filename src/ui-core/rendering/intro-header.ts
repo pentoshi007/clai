@@ -8,7 +8,7 @@ import { renderWordmark, wordmarkWidth } from "./wordmark.js";
 import { DEFAULT_PERMISSION_MODE, permissionModeLabel } from "../../safety/permission-mode.js";
 import { CARD_INSET_COLUMNS } from "./card-style.js";
 import { identityMeta, type Identity } from "../../identity.js";
-import { middleClipText, terminalWidth } from "./text-width.js";
+import { middleClipText, renderColumns } from "./text-width.js";
 import { colorHex, modeBadgeToken, themeFor, type Theme } from "./theme.js";
 
 const SGR = /\x1b\[[0-9;]*m/g;
@@ -45,7 +45,7 @@ export function displayWorkdir(workdir: string, home: string = homedir()): strin
 }
 
 function visibleWidth(text: string): number {
-  return terminalWidth(text.replace(SGR, ""));
+  return renderColumns(text.replace(SGR, ""));
 }
 
 function fitCell(content: string, width: number, align: "left" | "center" = "left"): string {

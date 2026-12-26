@@ -1,3 +1,4 @@
+import { graphemeSlice } from "./text-width.js";
 
 export const LIVE_THINKING_TAIL_CHARS = 2_000;
 
@@ -6,7 +7,7 @@ export function liveThinkingTail(
   limit = LIVE_THINKING_TAIL_CHARS,
 ): string {
   if (content.length <= limit) return content;
-  const slice = content.slice(content.length - limit);
+  const slice = graphemeSlice(content, content.length - limit);
   const newline = slice.indexOf("\n");
   const aligned = newline >= 0 && newline < 200 ? slice.slice(newline + 1) : slice;
   return `…\n${aligned}`;
@@ -70,10 +71,10 @@ export function liveCompactionHeadTail(
   tailLimit = LIVE_COMPACTION_TAIL_CHARS,
 ): string {
   if (content.length <= headLimit + tailLimit) return content;
-  const rawHead = content.slice(0, headLimit);
+  const rawHead = graphemeSlice(content, 0, headLimit);
   const headBreak = rawHead.lastIndexOf("\n");
   const head = headBreak > headLimit / 2 ? rawHead.slice(0, headBreak) : rawHead;
-  const rawTail = content.slice(content.length - tailLimit);
+  const rawTail = graphemeSlice(content, content.length - tailLimit);
   const tailBreak = rawTail.indexOf("\n");
   const tail = tailBreak >= 0 && tailBreak < 200 ? rawTail.slice(tailBreak + 1) : rawTail;
   return `${head}\n\n… streaming middle omitted …\n\n${tail}`;

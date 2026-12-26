@@ -1,3 +1,4 @@
+import { clipEndText } from "../rendering/text-width.js";
 import { readArtifactTail } from "../../app/events/artifact-output.js";
 import { realpathSync } from "node:fs";
 import { clearActiveProjectRoot } from "../../agent/project-root.js";
@@ -216,9 +217,7 @@ export function resumeNotices(
   outcome: ResumeOutcome,
 ): readonly { readonly level: "info" | "warn"; readonly text: string }[] {  const notices: { level: "info" | "warn"; text: string }[] = [];
   const title = outcome.title?.trim();
-  const shortTitle = title
-    ? ` · ${title.length > 28 ? `${title.slice(0, 27)}…` : title}`
-    : "";
+  const shortTitle = title ? ` · ${clipEndText(title, 28)}` : "";
   notices.push({
     level: "info",
     text: `resumed${shortTitle}${outcome.hasPlan ? " · plan" : ""} · ${outcome.itemCount} items`,

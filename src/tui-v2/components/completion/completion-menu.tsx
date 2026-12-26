@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/react */
 
+import { padColumns as padLine } from "../../../ui-core/rendering/text-width.js";
 import type { ReactNode } from "react";
 import type { MouseEvent } from "@opentui/core";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
@@ -27,11 +28,6 @@ export interface CompletionMenuViewProps {
   readonly onScrollRows?: ((rows: number) => void) | undefined;
 }
 
-function padLine(text: string, width: number): string {
-  if (width <= 0) return text;
-  if (text.length >= width) return text.slice(0, width);
-  return text + " ".repeat(width - text.length);
-}
 
 export function CompletionMenuView(props: CompletionMenuViewProps): ReactNode {
   const {

@@ -6,6 +6,11 @@ import {
 
 export type { KeyEventLike };
 
+export function isPlainCharacter(key: KeyEventLike): boolean {
+  if (key.ctrl || key.meta || key.option || key.super || isKeyEventRelease(key)) return false;
+  return Boolean(key.sequence && !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(key.sequence));
+}
+
 const ENTER_NAMES = new Set(["return", "kpenter"]);
 
 function isEscapeKey(key: KeyEventLike): boolean {

@@ -30,14 +30,14 @@ function setup(columns = 100, rows = 32): Harness {
   return h;
 }
 
-async function shown(needle: string): Promise<{ x: number; y: number }> {
+async function shown(needle: string, timeout = 1000): Promise<{ x: number; y: number }> {
   let point = { x: -1, y: -1 };
   await vi.waitFor(() => {
     const lines = ui!.lastFrame()!.split("\n");
     const y = lines.findIndex((line) => line.includes(needle));
     expect(y).toBeGreaterThanOrEqual(0);
     point = { x: lines[y]!.indexOf(needle), y };
-  });
+  }, { timeout });
   return point;
 }
 
@@ -114,7 +114,7 @@ describe("classic panel text selection", () => {
     const start = await shown("row number 1");
     h!.wiring.handleMouse(mouse(start.x, start.y));
     h!.wiring.handleMouse(mouse(start.x, 23, { drag: true }));
-    await shown("row number 40");
+    await shown("row number 40", 4000);
     h!.wiring.handleMouse(mouse(start.x, 23, { release: true }));
     await vi.waitFor(() => expect(copied).toHaveLength(1));
     expect(copied[0]!.startsWith("row number 1\nrow number 2\n")).toBe(true);

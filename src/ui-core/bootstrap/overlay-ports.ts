@@ -42,7 +42,7 @@ export async function loadDeletePreview(path: string): Promise<string> {
         `Approve with y to delete, or n/esc to cancel.`
       );
     }
-    let text = head.toString("utf8");
+    let text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(head, { stream: head.length < buf.length });
     if (buf.length > PREVIEW_MAX_BYTES) {
       text +=
         `\n\n… truncated preview (${PREVIEW_MAX_BYTES} of ${buf.length} bytes). ` +

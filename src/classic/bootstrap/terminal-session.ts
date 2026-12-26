@@ -1,3 +1,4 @@
+import { StringDecoder } from "node:string_decoder";
 import { installTerminalRescue, type RescueProcess } from "../../os/terminal-rescue.js";
 import { KittyNegotiation } from "./kitty-negotiation.js";
 
@@ -137,12 +138,12 @@ export class TerminalSession {
       this.inputAttachedValue = false;
       return;
     }
+    const decoder = new StringDecoder("utf8");
     this.listener = (chunk) => {
-      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
+      if (!text) return;
       this.keyboard?.observe(text);
-      const handler = this.handler;
-      if (!handler) return;
-      handler(text);
+      this.handler?.(text);
     };
     this.stdin.on("data", this.listener);
   }

@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, type ReactNode } from "react";
 import { TextAttributes } from "@opentui/core";
+import { clipToColumns } from "../../../ui-core/rendering/text-width.js";
 import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import {
   pastePreviewLines,
@@ -50,7 +51,7 @@ export function PastePreview(props: {
         <text
           key={index}
           selectable={false}
-          content={line.slice(0, Math.max(1, width))}
+          content={clipToColumns(line, Math.max(1, width))}
           style={{
             fg: index === rows.length - 1 ? theme.cyan : theme.muted,
             height: 1,

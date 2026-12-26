@@ -1,3 +1,4 @@
+import { graphemeSlice } from "../rendering/text-width.js";
 import {
   isRecord,
   type McpElicitationResult,
@@ -34,7 +35,7 @@ function displayMessage(message: string): string {
     .filter(Boolean);
   const text = lines.slice(0, MAX_MESSAGE_LINES).join("\n");
   const shortened = lines.length > MAX_MESSAGE_LINES || text.length > MAX_MESSAGE_CHARS;
-  return shortened ? `${text.slice(0, MAX_MESSAGE_CHARS)}…\n(message shortened)` : text;
+  return shortened ? `${graphemeSlice(text, 0, MAX_MESSAGE_CHARS)}…\n(message shortened)` : text;
 }
 
 function displayLabel(value: unknown): string {

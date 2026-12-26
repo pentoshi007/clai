@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/react */
 
+import { clipEndText, padColumns as pad } from "../../../ui-core/rendering/text-width.js";
 import { memo } from "react";
 import { attachmentDisplayText } from "../../../attachments/labels.js";
 import type { ReactNode } from "react";
@@ -18,10 +19,7 @@ export interface QueuePanelProps {
 const MAX_VISIBLE = 4;
 
 function clip(text: string, max: number): string {
-  const one = text.replace(/\s+/g, " ").trim();
-  if (max <= 1) return "…";
-  if (one.length <= max) return one;
-  return `${one.slice(0, Math.max(1, max - 1))}…`;
+  return clipEndText(text.replace(/\s+/g, " ").trim(), max);
 }
 
 function QueuePanelImpl(props: QueuePanelProps): ReactNode {
@@ -116,9 +114,4 @@ function QueueRow(props: {
   );
 }
 
-function pad(text: string, width: number): string {
-  if (width <= 0) return text;
-  if (text.length >= width) return text.slice(0, width);
-  return text + " ".repeat(width - text.length);
-}
 export const QueuePanel = memo(QueuePanelImpl);

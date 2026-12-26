@@ -19,14 +19,15 @@ import { splitMarkdownBreaks } from "./markdown/markup.js";
 import { splitBoldLines } from "./markdown/bold-lines.js";
 import { tone } from "./markdown/tones.js";
 
-import { terminalWidth } from "./text-width.js";
+import { renderColumns } from "./text-width.js";
+import { wrapAnsiLine } from "./markdown/ansi-wrap.js";
 import { wrapPagerLine } from "./pager-chrome.js";
 import { paintLineChangeCounts } from "./line-change-labels.js";
 import { diffMarkdownRows, emptyDiffRowState } from "./markdown-diff-rows.js";
 import { detectThemeHint } from "../bootstrap/capabilities.js";
 import { themeFor, type Theme } from "./theme.js";
-export { renderInlineMarkdown };
-export { terminalWidth as visibleWidth } from "./text-width.js";
+export { renderInlineMarkdown, wrapAnsiLine };
+export { renderColumns as visibleWidth } from "./text-width.js";
 
 export const CHALK_LEVEL: Record<ColorMode, 0 | 1 | 2 | 3> = {
   none: 0,
@@ -190,7 +191,7 @@ function wrapMarkdownLine(
   if (quote) {
     const content = quote[1]!;
     const prefix = paint.dim(context.appearance?.quotePrefix ?? "│ ");
-    const width = Math.max(2, wrapWidth - terminalWidth(prefix));
+    const width = Math.max(2, wrapWidth - renderColumns(prefix));
     if (context.appearance?.literalQuotes) {
       const rows = context.appearance.lineChangeColors
         ? wrapAnsiLine(paintChangeCounts(content, context), width)
@@ -210,7 +211,7 @@ function wrapMarkdownLine(
       : tone(paint, "cyan", context.theme)(marker.length === 1 ? "•" : marker);
     const indent = list[1]!.replaceAll("\t", "    ").slice(0, Math.max(0, wrapWidth - marker.length - 3));
     const prefix = `${indent}${bullet} `;
-    const prefixLength = terminalWidth(prefix);
+    const prefixLength = renderColumns(prefix);
     const content = task ? task[2] ?? "" : list[3]!;
     const rows = wrapInlineMarkdown(content, Math.max(2, wrapWidth - prefixLength), context, checked);
     return rows.map((row, index) => (index === 0 ? prefix : " ".repeat(prefixLength)) + row);
@@ -380,142 +381,4 @@ export function createMarkdownStreamWriter(
       }
     },
   };
-}
-
-const SGR = /\x1b\[[0-9;]*m/g;
-const WRAP_PART = /\x1b\[[0-9;]*m| +|[^ \x1b]+|\x1b/g;
-const WORD_PART = /\x1b\[[0-9;]*m|[^\x1b]+|\x1b/g;
-const NON_ASCII = /[^ -~]/;
-const SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-interface Style {
-  readonly attributes: Set<number>;
-  fg: string;
-  bg: string;
-}
-
-const ATTRIBUTE_CLOSES: Readonly<Record<number, readonly number[]>> = {
-  22: [1, 2],
-  23: [3],
-  24: [4],
-  29: [9],
-};
-
-function applyStyle(style: Style, sequence: string): void {
-  const codes = sequence.slice(2, -1).split(";").map(Number);
-  for (let i = 0; i < codes.length; i += 1) {
-    const code = codes[i]!;
-    if (code === 0) {
-      style.attributes.clear();
-      style.fg = "";
-      style.bg = "";
-    } else if (code === 38 || code === 48) {
-      const mode = codes[i + 1];
-      const args = mode === 2 ? 4 : mode === 5 ? 2 : 0;
-      if (args > 0 && i + args < codes.length) {
-        style[code === 38 ? "fg" : "bg"] = `\x1b[${codes.slice(i, i + args + 1).join(";")}m`;
-        i += args;
-      }
-    } else if (code === 39) {
-      style.fg = "";
-    } else if (code === 49) {
-      style.bg = "";
-    } else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) {
-      style.fg = `\x1b[${code}m`;
-    } else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) {
-      style.bg = `\x1b[${code}m`;
-    } else if ((code >= 1 && code <= 4) || code === 9) {
-      style.attributes.add(code);
-    } else {
-      for (const attribute of ATTRIBUTE_CLOSES[code] ?? []) style.attributes.delete(attribute);
-    }
-  }
-}
-
-function* glyphs(text: string): Iterable<string> {
-  if (!NON_ASCII.test(text)) {
-    yield* text;
-    return;
-  }
-  for (const { segment } of SEGMENTER.segment(text)) yield segment;
-}
-
-export function wrapAnsiLine(source: string, maxWidth: number): string[] {
-  const width = Math.max(1, Math.floor(maxWidth));
-  const text = source.includes("\t") ? source.replaceAll("\t", "    ") : source;
-  if (terminalWidth(text) <= width) return [text];
-
-  const lines: string[] = [];
-  const style: Style = { attributes: new Set(), fg: "", bg: "" };
-  let line = "";
-  let used = 0;
-  let word = "";
-  let gap = "";
-  let gapWidth = 0;
-
-  const flush = (): void => {
-    const attributes = Array.from(style.attributes, (code) => `\x1b[${code}m`).join("");
-    const reopen = attributes + style.fg + style.bg;
-    lines.push(reopen ? `${line}\x1b[0m` : line);
-    line = reopen;
-    used = 0;
-  };
-
-  const writeStyled = (value: string): void => {
-    line += value;
-    if (value.includes("\x1b")) {
-      for (const [sequence] of value.matchAll(SGR)) applyStyle(style, sequence);
-    }
-  };
-
-  const writeWord = (): void => {
-    if (!word) return;
-    const columns = terminalWidth(word);
-    if (columns === 0) {
-      gap += word;
-      word = "";
-      return;
-    }
-    if (used > 0 && used + gapWidth + columns > width) flush();
-    writeStyled(used > 0 ? gap : gap.replace(/ +/g, ""));
-    if (used > 0) used += gapWidth;
-    gap = "";
-    gapWidth = 0;
-
-    if (columns <= width) {
-      writeStyled(word);
-      used += columns;
-    } else {
-      for (const [part] of word.matchAll(WORD_PART)) {
-        if (part.startsWith("\x1b")) {
-          line += part;
-          if (part.endsWith("m")) applyStyle(style, part);
-          continue;
-        }
-        for (const glyph of glyphs(part)) {
-          const size = terminalWidth(glyph);
-          if (used > 0 && used + size > width) flush();
-          line += glyph;
-          used += size;
-        }
-      }
-    }
-    word = "";
-  };
-
-  for (const [part] of text.matchAll(WRAP_PART)) {
-    if (part.startsWith(" ")) {
-      writeWord();
-      gap += part;
-      gapWidth += part.length;
-    } else {
-      word += part;
-    }
-  }
-  writeWord();
-  if (used > 0) {
-    writeStyled(gap.replace(/ +/g, ""));
-    flush();
-  }
-  return lines.length > 0 ? lines : [" ".repeat(width)];
 }

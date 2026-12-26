@@ -49,6 +49,15 @@ describe("patchOpenTuiTextContent", () => {
     expect(chunks.map((chunk) => chunk.text).join("")).toContain("\x1b[32m");
   });
 
+  it("keeps search and syntax spans from splitting joined letters", () => {
+    const parts = ["क", "्", "षि हि", "न्द", "ी 👩", "‍💻한글"];
+    const styled = new StyledText(parts.flatMap(text => stringToStyledText(text).chunks));
+    const aligned = sanitizeOpenTuiTextContent(styled);
+    if (typeof aligned === "string") throw new Error("lost styled text");
+    expect(aligned.chunks.map(chunk => chunk.text)).toEqual(["क्षि", " हि", "न्दी", " 👩‍💻", "한글"]);
+    expect(styled.chunks.map(chunk => chunk.text)).toEqual(parts);
+  });
+
   it("uses a safe placeholder for styled content containing only controls", () => {
     const dirty = new StyledText([
       ...stringToStyledText("\x1b[").chunks,

@@ -7,10 +7,8 @@ import type {
 } from "../../store/plan.js";
 import { foregroundActiveTask, isAgentTaskList, planProgress, shortenPlanGoal } from "../../store/plan.js";
 import { DEFAULT_JOB_TITLE, LEGACY_RESPONDER_TITLE_PREFIX, looksLikeCommandLabel } from "../../tools/jobs/title.js";
-import { terminalWidth } from "./text-width.js";
+import { graphemes, renderColumns } from "./text-width.js";
 import { sanitizeDisplayText } from "./sanitize-display.js";
-
-const planGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 export interface PlanProgressView {
   readonly done: number;
@@ -193,23 +191,26 @@ export function taskPaneGlyph(task: PlanTask): string {
   return task.responderOwned && task.state === "failed" ? "" : taskGlyph(task);
 }
 
+function planBreakIndex(line: string, next: string): number {
+  const space = line.lastIndexOf(" ");
+  return next === " " || space <= 0 ? line.length : space;
+}
+
 export function wrapPlanText(text: string, width: number): string[] {
   const clean = sanitizeDisplayText(text).replace(/\s+/g, " ").trim();
-  if (!clean) return [""];
   const max = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 1;
-  if (terminalWidth(clean) <= max) return [clean];
+  if (renderColumns(clean) <= max) return [clean];
   const lines: string[] = [];
   let line = "";
   let columns = 0;
-  for (const { segment } of planGraphemes.segment(clean)) {
-    const piece = terminalWidth(segment) > max ? "…" : segment;
-    const size = terminalWidth(piece);
+  for (const { segment } of graphemes.segment(clean)) {
+    const piece = renderColumns(segment) > max ? "…" : segment;
+    const size = renderColumns(piece);
     while (line && columns + size > max) {
-      const space = line.lastIndexOf(" ");
-      const split = piece === " " || space <= 0 ? line.length : space;
+      const split = planBreakIndex(line, piece);
       lines.push(line.slice(0, split).trimEnd());
       line = line.slice(split).trimStart();
-      columns = terminalWidth(line);
+      columns = renderColumns(line);
     }
     if (line || piece !== " ") {
       line += piece;

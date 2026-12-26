@@ -1,6 +1,6 @@
 import { usageCacheHitRate } from "../../../app/controllers/session-usage-ledger.js";
 import type { SessionUsageReport, SessionUsageRoute, SessionUsageTotals } from "../../../app/controllers/session-usage-ledger.js";
-import { renderColumns } from "../text-width.js";
+import { clipEndText as truncateEnd, middleClipText, renderColumns } from "../text-width.js";
 import { usageSourceLabel } from "../../../app/controllers/session-usage-source.js";
 
 const MIN_LABEL_COLUMNS = 10;
@@ -50,27 +50,11 @@ export function plural(value: number, singular: string): string {
   return `${count(value)} ${singular}${value === 1 ? "" : "s"}`;
 }
 
-export function truncateEnd(text: string, width: number): string {
-  if (width <= 0) return "";
-  if (renderColumns(text) <= width) return text;
-  if (width === 1) return [...text][0] ?? "";
-  let out = "";
-  for (const char of text) {
-    if (renderColumns(out + char) > width - 1) break;
-    out += char;
-  }
-  return `${out}…`;
-}
+export { truncateEnd };
 
 export function truncateMiddle(text: string, width: number): string {
-  if (width <= 0) return "";
-  if (renderColumns(text) <= width) return text;
   if (width <= 3) return truncateEnd(text, width);
-  const chars = [...text];
-  const keep = width - 1;
-  const head = Math.ceil(keep / 2);
-  const tail = keep - head;
-  return `${chars.slice(0, head).join("")}…${chars.slice(chars.length - tail).join("")}`;
+  return middleClipText(text, width, Math.ceil((width - 1) / 2));
 }
 
 function padStart(text: string, width: number): string {

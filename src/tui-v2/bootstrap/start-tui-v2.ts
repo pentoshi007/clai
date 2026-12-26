@@ -47,6 +47,7 @@ import type { Identity } from "../../identity.js";
 import { runFreebuffSessionShutdownCleanup } from "../../llm/freebuff-session.js";
 import { createOpenTuiRendererHandle } from "./renderer-handle.js";
 import { repaintAttachedScreen } from "./resize-repaint.js";
+import { installComplexTextRepaint } from "./complex-text-repaint.js";
 import { installShrinkResizeGuard } from "./shrink-resize-guard.js";
 import { installPasteBurstGuard } from "../input/paste-burst-guard.js";
 
@@ -106,6 +107,7 @@ export async function startTuiV2(
   try {
     (renderer as unknown as { setMaxListeners?: (n: number) => void }).setMaxListeners?.(50);
   } catch {}
+  installComplexTextRepaint(renderer);
   const root = createRoot(renderer);
   root.render(
     createElement("box", {

@@ -1,5 +1,5 @@
 
-import { renderColumns } from "./text-width.js";
+import { clipToColumns, graphemes, renderColumns as columns } from "./text-width.js";
 
 export const PAGER_HELP_FULL =
   "↑↓:scroll  ·  pg↑↓  ·  ctrl+U:top  ·  ctrl+D:bottom  ·  ctrl+R:search  ·  q/esc:close";
@@ -9,28 +9,7 @@ export const PAGER_HELP_SHORT =
   "↑↓ · ctrl+U:top · ctrl+D:bottom · ctrl+R:search · q:close";
 export const PAGER_HELP_MIN = "ctrl+R:search  ·  q/esc:close";
 
-const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, {
-  granularity: "grapheme",
-});
-
-function columns(text: string): number {
-  return renderColumns(text);
-}
-
-
-export function clipToColumns(text: string, maxCols: number): string {
-  if (maxCols <= 0) return "";
-  if (columns(text) <= maxCols) return text;
-  let out = "";
-  let used = 0;
-  for (const { segment: cluster } of GRAPHEME_SEGMENTER.segment(text)) {
-    const width = Math.max(0, columns(cluster));
-    if (used + width > maxCols) break;
-    out += cluster;
-    used += width;
-  }
-  return out;
-}
+export { clipToColumns };
 
 export function fitOneLine(candidates: readonly string[], maxCols: number): string {
   const budget = Math.max(1, maxCols);
@@ -95,7 +74,7 @@ function* unicodeRows(line: string, width: number, preserve: boolean): Generator
   let cells: string[] = [];
   let used = 0;
   let skipSpaces = false;
-  for (const { segment } of GRAPHEME_SEGMENTER.segment(line)) {
+  for (const { segment } of graphemes.segment(line)) {
     const size = columns(segment);
     while (cells.length && used + size > width) {
       const cut = wrapBoundary(cells.lastIndexOf(" "), cells.length, width);

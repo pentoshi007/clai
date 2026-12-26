@@ -1,5 +1,5 @@
 import { clipSegment } from "../rendering/status-segments.js";
-import { terminalWidth } from "../rendering/text-width.js";
+import { renderColumns } from "../rendering/text-width.js";
 
 export const COMPOSER_FRAME_COLUMNS = 3;
 
@@ -27,7 +27,7 @@ export function composerTopBorderParts(
   const trimmedMeta = meta.trim();
   if (trimmedMeta === "" || metaBudget <= 0) return fallback;
   const metaLabel = ` ${clipSegment(trimmedMeta, metaBudget)} `;
-  const metaWidth = terminalWidth(metaLabel);
+  const metaWidth = renderColumns(metaLabel);
   if (metaWidth > metaBudget + 2) return fallback;
   return {
     leftRules: total - TOP_EDGE_RULES - metaWidth,

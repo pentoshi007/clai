@@ -1,3 +1,4 @@
+import { alignAnsiStyles } from "../../ui-core/rendering/text-width.js";
 import { layoutWidth, stripAnsi } from "./measure.js";
 
 const RESET = "\x1b[0m";
@@ -194,7 +195,8 @@ export function sealStyle(text: string): string {
 
 const TAB_WIDTH = 8;
 
-export function expandTabs(text: string, tabWidth = TAB_WIDTH): string {
+export function expandTabs(source: string, tabWidth = TAB_WIDTH): string {
+  const text = alignAnsiStyles(source);
   if (!text.includes("\t")) return text;
   let out = "";
   let column = 0;

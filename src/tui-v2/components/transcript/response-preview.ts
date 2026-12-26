@@ -1,3 +1,4 @@
+import { graphemeSlice } from "../../../ui-core/rendering/text-width.js";
 import { sanitizeDisplayText } from "../../../ui-core/rendering/sanitize-display.js";
 import type { TranscriptMatch } from "../../../ui-core/state/transcript-search.js";
 
@@ -25,8 +26,8 @@ function cleanExcerpt(text: string): string {
 }
 
 export function responseEdges(text: string): { head: string; tail: string } {
-  const head = text.slice(0, EXCERPT_CHARS).split("\n", EXCERPT_LINES).join("\n");
-  const tail = text.slice(-EXCERPT_CHARS).trimEnd().split("\n").slice(-EXCERPT_LINES).join("\n");
+  const head = graphemeSlice(text, 0, EXCERPT_CHARS).split("\n", EXCERPT_LINES).join("\n");
+  const tail = graphemeSlice(text, Math.max(0, text.length - EXCERPT_CHARS)).trimEnd().split("\n").slice(-EXCERPT_LINES).join("\n");
   return { head: cleanExcerpt(head).trimEnd(), tail: cleanExcerpt(tail).trimStart() };
 }
 
@@ -37,6 +38,6 @@ export function responseSearchExcerpt(text: string, matches: readonly Transcript
   const start = Math.max(match.start - 80, previous?.itemId === match.itemId ? previous.end : 0);
   const end = Math.min(start + EXCERPT_CHARS, next?.itemId === match.itemId ? next.start : text.length);
   const before = text.slice(start, match.start);
-  const context = text.slice(start + before.lastIndexOf("\n") + 1, end);
+  const context = graphemeSlice(text, start + before.lastIndexOf("\n") + 1, end);
   return cleanExcerpt(context.split("\n", EXCERPT_LINES).join("\n")).trimEnd();
 }

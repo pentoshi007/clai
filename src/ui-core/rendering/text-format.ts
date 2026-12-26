@@ -1,32 +1,63 @@
+import { graphemes, middleClipText, renderColumns } from "./text-width.js";
+
 export function truncateMiddle(text: string, maxWidth: number): string {
-  if (maxWidth <= 0) return "";
-  if (text.length <= maxWidth) return text;
-  if (maxWidth <= 1) return "…";
-  const keep = maxWidth - 1;
-  const head = Math.ceil(keep * 0.6);
-  const tail = Math.floor(keep * 0.4);
-  return `${text.slice(0, head)}…${text.slice(Math.max(0, text.length - tail))}`;
+  return middleClipText(text, maxWidth, Math.ceil((maxWidth - 1) * 0.6));
+}
+
+function* asciiBreaks(line: string, width: number, wordWrap: boolean): Generator<number> {
+  let start = 0;
+  while (start + width < line.length) {
+    const space = wordWrap ? line.slice(start, start + width).lastIndexOf(" ") : -1;
+    start += space > 0 ? space + 1 : width;
+    yield start;
+  }
+}
+
+function* lineBreaks(line: string, width: number, wordWrap: boolean): Generator<number> {
+  if (/^[\x20-\x7e]*$/.test(line)) return yield* asciiBreaks(line, width, wordWrap);
+  let start = 0;
+  let used = 0;
+  let spaceEnd = 0;
+  let spaceWidth = 0;
+  for (const { index, segment } of graphemes.segment(line)) {
+    const size = renderColumns(segment);
+    if (used + size > width && spaceEnd > start) {
+      yield spaceEnd;
+      start = spaceEnd;
+      used -= spaceWidth;
+    }
+    if (used + size > width && index > start) {
+      yield index;
+      start = index;
+      used = 0;
+    }
+    used += size;
+    if (wordWrap && segment === " " && index > start) {
+      spaceEnd = index + 1;
+      spaceWidth = used;
+    }
+  }
 }
 
 export function forEachWrappedLine(
   text: string,
   width: number,
-  visit: (start: number, end: number) => void,
+  visit: (start: number, end: number) => void | boolean,
+  wordWrap = true,
 ): void {
   const columns = Math.max(1, Math.floor(width));
-  let start = 0;
+  let offset = 0;
   do {
-    const newline = text.indexOf("\n", start);
+    const newline = text.indexOf("\n", offset);
     const end = newline === -1 ? text.length : newline;
-    while (start + columns < end) {
-      const space = text.slice(start, start + columns).lastIndexOf(" ");
-      const next = start + (space > 0 ? space + 1 : columns);
-      visit(start, next);
-      start = next;
+    let start = offset;
+    for (const index of lineBreaks(text.slice(offset, end), columns, wordWrap)) {
+      if (visit(start, offset + index) === false) return;
+      start = offset + index;
     }
-    visit(start, end);
-    start = end + 1;
-  } while (start <= text.length);
+    if (visit(start, end) === false) return;
+    offset = end + 1;
+  } while (offset <= text.length);
 }
 
 export function wrapPlainString(

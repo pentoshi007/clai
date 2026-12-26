@@ -1,4 +1,4 @@
-import { displayWidth } from "../render/measure.js";
+import { layoutWidth } from "../render/measure.js";
 import type { TextRange } from "./composer-selection.js";
 import { boundaries, type EditorState } from "./editor-model.js";
 import type { EditorLayout, VisualRow } from "./editor-view.js";
@@ -27,7 +27,7 @@ function cellInRow(row: VisualRow, column: number): TextRange {
   for (let index = 1; index < bounds.length; index += 1) {
     const from = bounds[index - 1]!;
     const to = bounds[index]!;
-    width += displayWidth(row.text.slice(from, to));
+    width += layoutWidth(row.text.slice(from, to));
     if (target < width) return { start: row.start + from, end: row.start + to };
   }
   return { start: row.end, end: row.end };

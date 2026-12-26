@@ -87,6 +87,8 @@ try {
   assert.equal(setup.renderer.hasSelection, false);
   assert.deepEqual(copies, ["hello world", "hello", "hello world", "hello world\nsecon", "hello", "third", "hello world\nsecond line\nthird block"]);
 
+  await assertReleaseCopy([6, 2], [2, 1], undefined, "hello world\nsecon");
+  await assertReleaseCopy([6, 1], [2, 1], [3, 1], "hello");
   await assertReleaseCopy([2, 1], [6, 1], undefined, "hello");
   await assertReleaseCopy([2, 1], [6, 1], [3, 1], "hello");
   await assertReleaseCopy([2, 1], [39, 9], [6, 4], "hello world\nsecond line\nthird block");

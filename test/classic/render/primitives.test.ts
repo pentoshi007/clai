@@ -57,6 +57,18 @@ describe("sealStyle", () => {
 });
 
 describe("clipToWidth", () => {
+  it("clips a colored identifier between graphemes at the terminal edge", () => {
+    expect(clipToWidth(`${RED}हिन्दी${RESET}`, 4)).toBe(`${RED}हिन्दी${RESET}`);
+    expect(clipToWidth(`${RED}हिन्दी_한글${RESET}`, 6)).toBe(`${RED}हिन्दी_${RESET}`);
+    expect(clipToWidth("file👩🏽‍💻.ts", 5)).toBe("file");
+    expect(clipToWidth("file👩🏽‍💻.ts", 6)).toBe("file👩🏽‍💻");
+    expect(expandTabs("किताब\tx")).toBe("किताब   x");
+    const split = `${RED}क${RESET}िx`;
+    expect(layoutWidth(clipToWidth(split, 1))).toBe(0);
+    expect(clipToWidth(split, 2)).toBe(`${RED}कि${RESET}`);
+    expect(wrapAnsiLine(split, 2).map(row => row.replace(/\x1b\[\d+m/g, ""))).toEqual(["कि", "x"]);
+  });
+
   it("keeps content that already fits", () => {
     expect(clipToWidth("abc", 5)).toBe("abc");
   });

@@ -1,5 +1,5 @@
 import chalk, { type ChalkInstance } from "chalk";
-import { terminalWidth } from "../text-width.js";
+import { renderColumns } from "../text-width.js";
 import { stripAnsiSequences } from "../sanitize-display.js";
 import { backtickRunEnd, matchCodeSpan } from "./code-spans.js";
 import { splitMarkdownBreaks } from "./markup.js";
@@ -9,6 +9,58 @@ import type { Theme } from "../theme.js";
 
 const ESCAPABLE = /[!-/:-@\x5b-\x60{-~]/;
 
+function inlineCode(text: string, start: number, paint: ChalkInstance, theme?: Theme) {
+  const openEnd = backtickRunEnd(text, start);
+  const span = matchCodeSpan(text, start, openEnd);
+  if (!span) return { rendered: text.slice(start, openEnd), end: openEnd };
+  const { content, end } = span;
+  const padded = content.startsWith(" ") && content.endsWith(" ") && /[^ ]/.test(content);
+  return { rendered: tone(paint, "cyan", theme)(padded ? content.slice(1, -1) : content), end };
+}
+
+function inlineLink(text: string, start: number, paint: ChalkInstance, theme?: Theme) {
+  const close = text.indexOf("]", start + 1);
+  if (close < 0 || text[close + 1] !== "(") return;
+  const urlEnd = text.indexOf(")", close + 2);
+  if (urlEnd <= close + 2) return;
+  const label = text.slice(start + 1, close);
+  const url = text.slice(close + 2, urlEnd);
+  return { rendered: tone(paint, "cyan", theme).underline(label) + paint.dim(`(${url})`), end: urlEnd + 1 };
+}
+
+function inlineDelimiter(text: string, start: number): string | undefined {
+  if (text[start] === "_") {
+    const before = text.slice(Math.max(0, start - 2), start);
+    if (/[\p{ID_Continue}\p{Join_Control}$]$/u.test(before)) return;
+    return text[start + 1] === "_" ? "__" : "_";
+  }
+  if (text.startsWith("~~", start)) return "~~";
+  if (text[start] !== "*") return;
+  if (text.startsWith("***", start) && text.indexOf("***", start + 3) > start + 3) return "***";
+  return text[start + 1] === "*" ? "**" : "*";
+}
+
+function canCloseEmphasis(text: string, marker: string, from: number, close: number): boolean {
+  if (close <= from) return false;
+  const end = close + marker.length;
+  if (marker[0] === "_" && /^[\p{ID_Continue}\p{Join_Control}$]/u.test(text.slice(end, end + 2))) return false;
+  if (marker === "*" && text[end] === "*") return false;
+  return marker.length > 1 || (text[from] !== " " && text[close - 1] !== " ");
+}
+
+function inlineEmphasis(text: string, start: number, paint: ChalkInstance, theme?: Theme) {
+  const marker = inlineDelimiter(text, start);
+  if (!marker) return;
+  const from = start + marker.length;
+  const close = text.indexOf(marker, from);
+  if (!canCloseEmphasis(text, marker, from, close)) return;
+  const end = close + marker.length;
+  const body = renderInlineMarkdown(text.slice(from, close), paint, theme);
+  if (marker === "~~") return { rendered: paint.strikethrough(body), end };
+  if (marker === "***") return { rendered: paint.bold.italic(body), end };
+  return { rendered: marker.length === 2 ? paint.bold(body) : paint.italic(body), end };
+}
+
 export function renderInlineMarkdown(
   text: string,
   paint: ChalkInstance = chalk,
@@ -17,116 +69,22 @@ export function renderInlineMarkdown(
   let out = "";
   let i = 0;
   while (i < text.length) {
-    if (text[i] === "\\" && ESCAPABLE.test(text[i + 1] ?? "")) {
+    const ch = text[i]!;
+    if (ch === "\\" && ESCAPABLE.test(text[i + 1] ?? "")) {
       out += text[i + 1];
       i += 2;
       continue;
     }
-
-    if (text[i] === "`") {
-      const openEnd = backtickRunEnd(text, i);
-      const span = matchCodeSpan(text, i, openEnd);
-      if (span) {
-        const content = span.content;
-        const padded = content.startsWith(" ") && content.endsWith(" ") && /[^ ]/.test(content);
-        out += tone(paint, "cyan", theme)(padded ? content.slice(1, -1) : content);
-      } else out += text.slice(i, openEnd);
-      i = span?.end ?? openEnd;
+    let span;
+    if (ch === "`") span = inlineCode(text, i, paint, theme);
+    else if (ch === "[") span = inlineLink(text, i, paint, theme);
+    else if (ch === "*" || ch === "_" || ch === "~") span = inlineEmphasis(text, i, paint, theme);
+    if (span) {
+      out += span.rendered;
+      i = span.end;
       continue;
     }
-
-    if (text.startsWith("***", i)) {
-      const end = text.indexOf("***", i + 3);
-      if (end > i + 3) {
-        out += paint.bold.italic(renderInlineMarkdown(text.slice(i + 3, end), paint, theme));
-        i = end + 3;
-        continue;
-      }
-    }
-
-    if (text.startsWith("**", i)) {
-      const end = text.indexOf("**", i + 2);
-      if (end > i + 2) {
-        out += paint.bold(renderInlineMarkdown(text.slice(i + 2, end), paint, theme));
-        i = end + 2;
-        continue;
-      }
-    }
-
-    if (text.startsWith("__", i)) {
-      const end = text.indexOf("__", i + 2);
-      if (end > i + 2) {
-        out += paint.bold(renderInlineMarkdown(text.slice(i + 2, end), paint, theme));
-        i = end + 2;
-        continue;
-      }
-    }
-
-    if (text[i] === "*" && text[i + 1] !== "*") {
-      const end = text.indexOf("*", i + 1);
-      if (end > i + 1 && text[end + 1] !== "*") {
-        const inner = text.slice(i + 1, end);
-        if (
-          inner.length > 0 &&
-          !inner.startsWith(" ") &&
-          !inner.endsWith(" ")
-        ) {
-          out += paint.italic(renderInlineMarkdown(inner, paint, theme));
-          i = end + 1;
-          continue;
-        }
-      }
-    }
-
-    if (text[i] === "_") {
-      const prev = text[i - 1];
-      const isWordBoundary = !prev || /[\s\W]/.test(prev);
-      if (isWordBoundary) {
-        const end = text.indexOf("_", i + 1);
-        if (end > i + 1) {
-          const after = text[end + 1];
-          const isAfterBoundary = !after || /[\s\W]/.test(after);
-          const inner = text.slice(i + 1, end);
-          if (
-            isAfterBoundary &&
-            inner.length > 0 &&
-            !inner.startsWith(" ") &&
-            !inner.endsWith(" ")
-          ) {
-            out += paint.italic(renderInlineMarkdown(inner, paint, theme));
-            i = end + 1;
-            continue;
-          }
-        }
-      }
-    }
-
-    if (text.startsWith("~~", i)) {
-      const end = text.indexOf("~~", i + 2);
-      if (end > i + 2) {
-        out += paint.strikethrough(
-          renderInlineMarkdown(text.slice(i + 2, end), paint, theme),
-        );
-        i = end + 2;
-        continue;
-      }
-    }
-
-    if (text[i] === "[") {
-      const close = text.indexOf("]", i + 1);
-      if (close > i && text[close + 1] === "(") {
-        const urlEnd = text.indexOf(")", close + 2);
-        if (urlEnd > close + 2) {
-          const label = text.slice(i + 1, close);
-          const url = text.slice(close + 2, urlEnd);
-          out += tone(paint, "cyan", theme).underline(label) + paint.dim(`(${url})`);
-          i = urlEnd + 1;
-          continue;
-        }
-      }
-    }
-
-    out += text[i];
+    out += ch;
     i += 1;
   }
   return out;
@@ -155,7 +113,7 @@ export interface TableGridRow {
 }
 
 function cellLine(rendered: string): CellLine {
-  return { rendered, width: terminalWidth(rendered) };
+  return { rendered, width: renderColumns(rendered) };
 }
 
 function leftInset(slack: number, align: TableHeader["aligns"][number]): number {
@@ -246,7 +204,7 @@ function wrapColumn(
       const start = source.indexOf(text, end);
       const before = index === 0 && lineIndex > 0 ? "\n" : source.slice(end, start);
       end = start + text.length;
-      const size = terminalWidth(rendered);
+      const size = renderColumns(rendered);
       return { rendered, width: size, inset: leftInset(Math.max(0, width - size), align), before };
     });
   });

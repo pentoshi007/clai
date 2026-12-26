@@ -29,10 +29,17 @@ describe("terminal width fast path", () => {
     }), { numRuns: 2000 });
   });
 
-  it("keeps layout columns at least the plain code-unit length", () => {
+  it("budgets rendered cells rather than UTF-16 units or isolated marks", () => {
     expect(renderColumns("\x1b[1mabc\x1b[0m")).toBe(3);
     expect(renderColumns("日本")).toBe(4);
-    expect(renderColumns("e\u0301")).toBe(2);
+    expect(renderColumns("e\u0301")).toBe(1);
+    expect(renderColumns("हिन्दी")).toBe(4);
+    expect(renderColumns("किताब")).toBe(5);
+    expect(renderColumns("বাংলা ভাষায় কথা বলি")).toBe(18);
+    expect(renderColumns("नमस्ते")).toBe(4);
+    expect(renderColumns("श्री")).toBe(2);
+    expect(renderColumns("한국어")).toBe(6);
+    expect(renderColumns("👩‍💻")).toBe(2);
   });
 
   it("measures the widest line exactly like widest-line", () => {

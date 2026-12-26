@@ -10,7 +10,7 @@ import { sanitizeDisplayText } from "./sanitize-display.js";
 import { subagentToolCall, type SubagentReadTarget } from "./subagent-tool-usage.js";
 import { terminalOutputLines } from "./terminal-output.js";
 import { objectIdentity } from "./object-render-cache.js";
-import { renderColumns } from "./text-width.js";
+import { graphemeSlice, renderColumns } from "./text-width.js";
 import type { Theme } from "./theme.js";
 
 export interface SubagentSpan {
@@ -154,14 +154,14 @@ function outputLines(body: string, name: string): readonly string[] {
 }
 
 function displayLine(line: string): string {
-  return sanitizeDisplayText(redactSecrets(line.slice(0, PREVIEW_LINE_CHARS))).replace(/\t/g, "    ");
+  return sanitizeDisplayText(redactSecrets(graphemeSlice(line, 0, PREVIEW_LINE_CHARS))).replace(/\t/g, "    ");
 }
 
 export function compactSubagentResult(event: SubagentEvent): SubagentActivityEvent {
   const match = RESULT_PREFIX.exec(event.text);
   if (!match || /^Error:\s*Tool denied\b/.test(event.text)) return event;
   const lines = outputLines(event.text.slice(match[0].length), "");
-  const preview = lines.slice(0, SUBAGENT_OUTPUT_PREVIEW_LINES).map((line) => line.slice(0, PREVIEW_LINE_CHARS));
+  const preview = lines.slice(0, SUBAGENT_OUTPUT_PREVIEW_LINES).map((line) => graphemeSlice(line, 0, PREVIEW_LINE_CHARS));
   const text = `${match[0]}${preview.join("\n")}`;
   return text.length === event.text.length ? event : { ...event, text, outputLines: lines.length };
 }

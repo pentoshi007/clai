@@ -1,3 +1,4 @@
+import { clipToWidth } from "../render/ansi-text.js";
 import { draftAfterDeletion } from "../../ui-core/input/draft-deletion.js";
 import type { PickerPosition, PickerRequest } from "../../ui-core/controllers/overlay-controller.js";
 import {
@@ -264,7 +265,7 @@ export function pickerView(input: PickerViewInput): PickerView {
           return;
         }
         if (line.heading) {
-          body.push(ink.style(line.text.slice(0, width), { fg: "accent", bold: true }));
+          body.push(ink.style(clipToWidth(line.text, width), { fg: "accent", bold: true }));
           return;
         }
         const offset = lineIndex - (item.leading ?? 0);

@@ -1,3 +1,4 @@
+import { graphemeSlice } from "../../ui-core/rendering/text-width.js";
 import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js";
 import { terminalOutputLines } from "../../ui-core/rendering/terminal-output.js";
 import { clipToWidth, expandTabs, trimTrailingSpaces } from "../render/ansi-text.js";
@@ -27,7 +28,7 @@ export function outputBodyRows(
   const budget = Math.max(1, ctx.width - 4);
   const rows: string[] = [];
   for (const [index, raw] of shown.entries()) {
-    const bounded = expanded ? raw : raw.slice(0, PREVIEW_LINE_CHARS);
+    const bounded = expanded ? raw : graphemeSlice(raw, 0, PREVIEW_LINE_CHARS);
     const text = expandTabs(bounded);
     const chunks = expanded ? wrapAnsiLine(text, budget) : [clipToWidth(text, budget, ctx.glyphs.ellipsis)];
     if (!expanded && raw.length > bounded.length && layoutWidth(chunks[0]!) < budget) {

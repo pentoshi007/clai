@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { snapSelectionStart, startSnappedSelection, type SnapNode } from "../../src/tui-v2/components/transcript/selection-snap.js";
-import { inclusiveSelectionFocus } from "../../src/tui-v2/bootstrap/patch-opentui-selection.js";
 
 interface Node extends SnapNode {
   readonly id: string;
@@ -67,18 +66,5 @@ describe("snapSelectionStart", () => {
     renderer.dragging = false;
     expect(startSnappedSelection(renderer, { ...press, button: 2 }, [{ root, viewport }])).toBe(false);
     expect(startSnappedSelection(renderer, { ...press, modifiers: { ctrl: true } }, [{ root, viewport }])).toBe(false);
-  });
-});
-
-describe("inclusiveSelectionFocus", () => {
-  it("moves a forward focus one cell right so the cell under the pointer is selected", () => {
-    expect(inclusiveSelectionFocus({ x: 2, y: 1 }, { x: 12, y: 1 })).toEqual({ x: 13, y: 1 });
-    expect(inclusiveSelectionFocus({ x: 20, y: 1 }, { x: 0, y: 3 })).toEqual({ x: 1, y: 3 });
-  });
-
-  it("leaves backward drags and the pressed cell itself unchanged", () => {
-    expect(inclusiveSelectionFocus({ x: 12, y: 1 }, { x: 2, y: 1 })).toEqual({ x: 2, y: 1 });
-    expect(inclusiveSelectionFocus({ x: 5, y: 3 }, { x: 9, y: 1 })).toEqual({ x: 9, y: 1 });
-    expect(inclusiveSelectionFocus({ x: 5, y: 1 }, { x: 5, y: 1 })).toEqual({ x: 5, y: 1 });
   });
 });

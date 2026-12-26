@@ -4,6 +4,7 @@ import {
   consumeCancellationKeyRepeat,
   isKeyEventRelease,
   isKeyEventRepeat,
+  isPlainCharacter,
 } from "../../../src/tui-v2/input/chord-from-opentui-key.js";
 import {
   escapeCancellationAction,
@@ -220,5 +221,23 @@ describe("layout-independent shortcuts", () => {
     expect(chordFromKeyEvent({ name: "к", baseCode: 114 })).toBe("к");
     expect(chordFromKeyEvent({ name: "r", ctrl: true, baseCode: 114 })).toBe("ctrl+r");
     expect(chordFromKeyEvent({ name: "escape", ctrl: true, baseCode: 27 })).toBe("ctrl+escape");
+  });
+});
+
+describe("printable text in the picker and panel-to-composer handoff", () => {
+  it.each([" ", "한국어", "हि", "e\u0301", "𝒜", "👩🏽‍💻", "क्षेत्र_123"])("accepts %s", sequence => {
+    expect(isPlainCharacter({ name: "", sequence })).toBe(true);
+  });
+
+  it.each(["", "\x7f", "\r", "\t", "\x1b[A", "text\u009b", "\ud800"])("rejects control input %j", sequence => {
+    expect(isPlainCharacter({ name: "", sequence })).toBe(false);
+  });
+
+  it("ignores key releases and command chords", () => {
+    const key = { name: "", sequence: "한국어" };
+    expect(isPlainCharacter({ ...key, eventType: "release" })).toBe(false);
+    for (const modifier of ["ctrl", "meta", "option", "super"]) {
+      expect(isPlainCharacter({ ...key, [modifier]: true })).toBe(false);
+    }
   });
 });

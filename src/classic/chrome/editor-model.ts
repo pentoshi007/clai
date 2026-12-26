@@ -86,16 +86,30 @@ export function moveRight(state: EditorState): EditorState {
 const WORD = /[\p{L}\p{N}_]/u;
 
 export function wordStartBefore(text: string, offset: number): number {
+  const parts = segmenter.segment(text);
   let at = offset;
-  while (at > 0 && !WORD.test(text[at - 1] ?? "")) at = prevBoundary(text, at);
-  while (at > 0 && WORD.test(text[at - 1] ?? "")) at = prevBoundary(text, at);
+  let inWord = false;
+  while (at > 0) {
+    const part = parts.containing(at - 1)!;
+    const word = WORD.test(part.segment);
+    if (inWord && !word) break;
+    inWord = word;
+    at = part.index;
+  }
   return at;
 }
 
 export function wordEndAfter(text: string, offset: number): number {
+  const parts = segmenter.segment(text);
   let at = offset;
-  while (at < text.length && !WORD.test(text[at] ?? "")) at = nextBoundary(text, at);
-  while (at < text.length && WORD.test(text[at] ?? "")) at = nextBoundary(text, at);
+  let inWord = false;
+  while (at < text.length) {
+    const part = parts.containing(at)!;
+    const word = WORD.test(part.segment);
+    if (inWord && !word) break;
+    inWord = word;
+    at = part.index + part.segment.length;
+  }
   return at;
 }
 

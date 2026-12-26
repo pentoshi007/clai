@@ -1,3 +1,4 @@
+import { graphemeSlice } from "./text-width.js";
 import { sanitizeDisplayText } from "./sanitize-display.js";
 
 /** Tools whose transcript card shows compact child rows instead of their raw JSON result. */
@@ -25,7 +26,7 @@ const MAX_TEXT = 240;
 function flat(value: unknown): string {
   if (typeof value !== "string") return "";
   const text = sanitizeDisplayText(value).replace(/\s+/g, " ").trim();
-  return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 1)}…` : text;
+  return text.length > MAX_TEXT ? `${graphemeSlice(text, 0, MAX_TEXT - 1)}…` : text;
 }
 
 function statusTone(status: string): SubagentCallTone {

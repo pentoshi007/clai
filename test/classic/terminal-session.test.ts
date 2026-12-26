@@ -48,6 +48,19 @@ function fakes(overrides: { isTTY?: boolean } = {}) {
 }
 
 describe("terminal session", () => {
+  it("decodes UTF-8 keys split at every byte without introducing replacement characters", () => {
+    const f = fakes();
+    const session = createTerminalSession({ ...f, mouse: false });
+    const input = "किताब_한글_👩🏽‍💻_e\u0301";
+    const keys: string[] = [];
+    session.attachInput(chunk => keys.push(chunk));
+    for (const byte of Buffer.from(input)) {
+      for (const listener of f.listeners) listener(Buffer.from([byte]));
+    }
+    session.detachInput();
+    expect(keys).toEqual(Array.from(input));
+  });
+
   it("owns a fresh alternate screen", () => {
     const f = fakes();
     const session = createTerminalSession({ ...f, mouse: true });

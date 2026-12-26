@@ -11,7 +11,7 @@ function printableAscii(code: number): boolean {
 const RUN_CACHE_LIMIT = 8192;
 const RUN_CACHE_MAX_LENGTH = 512;
 const runWidths = new Map<string, number>();
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+export const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const joinsFollowing = new Map<number, boolean>();
 
 function joinsFollowingAscii(text: string, end: number): boolean {
@@ -43,7 +43,7 @@ function runWidth(run: string): number {
   return width;
 }
 
-function plainWidth(plain: string): number {
+function plainWidth(plain: string, measure = runWidth): number {
   const length = plain.length;
   let width = 0;
   let index = 0;
@@ -67,7 +67,7 @@ function plainWidth(plain: string): number {
       }
       break;
     }
-    width += runWidth(plain.slice(start, end));
+    width += measure(plain.slice(start, end));
     index = end;
   }
   return width;
@@ -96,35 +96,144 @@ export function widestLineWidth(text: string): number {
   return widest;
 }
 
-export function renderColumns(text: string): number {
-  if (text.length === 0) return 0;
-  const plain = text.includes("\x1b") ? text.replace(SGR, "") : text;
-  return Math.max(terminalWidth(plain), plain.length);
+const rendererMeasures = new Set<(text: string) => number>();
+const renderedWidths = new Map<string, number>();
+
+export function registerRendererMeasure(measure: (text: string) => number): () => void {
+  rendererMeasures.add(measure);
+  renderedWidths.clear();
+  return () => {
+    rendererMeasures.delete(measure);
+    renderedWidths.clear();
+  };
 }
 
-export function middleClipText(text: string, columns: number): string {
+function clusterColumns(segment: string): number {
+  let width = runWidth(segment);
+  if (/[\x00-\x1f\x7f]/.test(segment)) return 0;
+  if (width > 0 && segment.length > 1) {
+    const bases = segment.match(/\p{L}/gu)?.length ?? 0;
+    if (bases > 1 || /\p{Mc}|\ufe0f/u.test(segment)) width = Math.max(width, 2);
+    if (/\p{M}/u.test(segment)) width = Math.max(width, bases);
+  }
+  for (const measure of rendererMeasures) width = Math.max(width, measure(segment));
+  return width;
+}
+
+function renderedRunWidth(run: string): number {
+  const cached = renderedWidths.get(run);
+  if (cached !== undefined) return cached;
+  let width = 0;
+  if (run.length === 1) width = clusterColumns(run);
+  else {
+    for (const { segment } of graphemes.segment(run)) {
+      width += segment === run ? clusterColumns(segment) : renderedRunWidth(segment);
+    }
+  }
+  if (run.length <= RUN_CACHE_MAX_LENGTH) {
+    if (renderedWidths.size >= RUN_CACHE_LIMIT) renderedWidths.clear();
+    renderedWidths.set(run, width);
+  }
+  return width;
+}
+
+export function renderColumns(text: string): number {
+  const plain = text.includes("\x1b") ? text.replace(SGR, "") : text;
+  return CONTROL_SEQUENCE_START.test(plain) ? terminalWidth(plain) : plainWidth(plain, renderedRunWidth);
+}
+
+function sgrEnd(text: string, start: number): number {
+  if (text.charCodeAt(start) !== 0x1b || text.charCodeAt(start + 1) !== 0x5b) return -1;
+  let index = start + 2;
+  while (index < text.length) {
+    const code = text.charCodeAt(index);
+    if (code === 0x6d) return index + 1;
+    if ((code < 0x30 || code > 0x39) && code !== 0x3b) return -1;
+    index += 1;
+  }
+  return -1;
+}
+
+function hasUnsafeStyleBoundary(text: string): boolean {
+  let at = text.indexOf("\x1b");
+  while (at !== -1) {
+    let end = sgrEnd(text, at);
+    if (end === -1) {
+      at = text.indexOf("\x1b", at + 1);
+      continue;
+    }
+    for (let next = sgrEnd(text, end); next !== -1; next = sgrEnd(text, end)) end = next;
+    const touchesEdge = at > 0 && end < text.length;
+    if (touchesEdge && (!printableAscii(text.charCodeAt(at - 1)) || !printableAscii(text.charCodeAt(end)))) {
+      return true;
+    }
+    at = text.indexOf("\x1b", end);
+  }
+  return false;
+}
+
+export function alignAnsiStyles(text: string): string {
+  if (!text.includes("\x1b") || !/[^\x00-\x7f]/.test(text) || !hasUnsafeStyleBoundary(text)) return text;
+  const plain = text.replace(SGR, "");
+  const parts = graphemes.segment(plain);
+  let removed = 0;
+  let start = 0;
+  let aligned = "";
+  for (const match of text.matchAll(SGR)) {
+    const offset = match.index - removed;
+    const last = parts.containing(offset - 1);
+    const end = last ? last.index + last.segment.length : offset;
+    aligned += plain.slice(start, end) + match[0];
+    removed += match[0].length;
+    start = end;
+  }
+  return aligned + plain.slice(start);
+}
+
+export function graphemeSlice(text: string, start: number, end = text.length): string {
+  if (start <= 0 && end >= text.length) return text;
+  const segments = graphemes.segment(text);
+  const first = segments.containing(start);
+  const last = segments.containing(end);
+  const from = first && first.index < start ? first.index + first.segment.length : start;
+  return text.slice(from, last?.index ?? end);
+}
+
+export function clipToColumns(text: string, columns: number): string {
+  if (columns <= 0) return "";
+  if (/^[\x20-\x7e]*$/.test(text)) return text.slice(0, columns);
+  let remaining = columns;
+  for (const { segment, index } of graphemes.segment(text)) {
+    remaining -= renderColumns(segment);
+    if (remaining < 0) return text.slice(0, index);
+  }
+  return text;
+}
+
+export function clipEndText(text: string, columns: number): string {
+  if (columns <= 0) return "";
+  if (renderColumns(text) <= columns) return text;
+  return `${clipToColumns(text, columns - 1)}…`;
+}
+
+export function padColumns(text: string, columns: number): string {
+  const clipped = clipToColumns(text, columns);
+  return clipped + " ".repeat(Math.max(0, columns - renderColumns(clipped)));
+}
+
+export function middleClipText(text: string, columns: number, headBudget = Math.floor((columns - 1) * 0.45)): string {
   if (columns < 1) return "";
-  if (terminalWidth(text) <= columns) return text;
+  if (renderColumns(text) <= columns) return text;
   if (columns === 1) return "…";
-  const headBudget = Math.floor((columns - 1) * 0.45);
-  const tailBudget = columns - 1 - headBudget;
-  const chars = [...text];
-  let head = "";
-  let tail = "";
-  let used = 0;
-  for (const char of chars) {
-    const width = terminalWidth(char);
-    if (used + width > headBudget) break;
-    head += char;
-    used += width;
+  const head = clipToColumns(text, headBudget);
+  let remaining = columns - 1 - renderColumns(head);
+  const segments = graphemes.segment(text);
+  let start = text.length;
+  while (start > head.length) {
+    const part = segments.containing(start - 1)!;
+    remaining -= renderColumns(part.segment);
+    if (remaining < 0) break;
+    start = part.index;
   }
-  used = 0;
-  for (let index = chars.length - 1; index >= 0; index -= 1) {
-    const char = chars[index]!;
-    const width = terminalWidth(char);
-    if (used + width > tailBudget) break;
-    tail = char + tail;
-    used += width;
-  }
-  return `${head}…${tail}`;
+  return `${head}…${text.slice(start)}`;
 }

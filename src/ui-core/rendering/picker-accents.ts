@@ -1,3 +1,4 @@
+import { graphemes } from "./text-width.js";
 import type { PickerOption } from "./picker-filter.js";
 import type { Theme } from "./theme.js";
 
@@ -22,7 +23,7 @@ const mix = (from: string, to: string, amount: number): string => {
 };
 
 export function ultraGlow(text: string, theme: Pick<Theme, "aqua" | "aquaLight" | "white">): readonly AccentSegment[] {
-  const chars = [...text];
+  const chars = Array.from(graphemes.segment(text), part => part.segment);
   const shine = mix(theme.aquaLight, theme.white, 0.55);
   return chars.map((char, index) => {
     const position = chars.length > 1 ? index / (chars.length - 1) : 0.5;

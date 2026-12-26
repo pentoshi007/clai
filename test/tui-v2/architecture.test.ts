@@ -20,6 +20,7 @@ const RENDERER_ALLOWED = new Set<string>([
   join(tuiV2Root, "app", "App.tsx"),
   join(tuiV2Root, "bootstrap", "start-tui-v2.ts"),
   join(tuiV2Root, "bootstrap", "runtime-view.ts"),
+  join(tuiV2Root, "bootstrap", "complex-text-repaint.ts"),
   join(tuiV2Root, "bootstrap", "patch-opentui-text.ts"),
   join(tuiV2Root, "bootstrap", "patch-opentui-selection.ts"),
   join(tuiV2Root, "bootstrap", "patch-opentui-wheel.ts"),

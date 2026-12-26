@@ -1,3 +1,4 @@
+import { graphemeSlice } from "../rendering/text-width.js";
 
 export type ToastLevel = "info" | "success" | "warn" | "error";
 
@@ -89,7 +90,7 @@ export class ToastController {
     const sticky = options.sticky === true;
     const body =
       text.length > MAX_MESSAGE_CHARS
-        ? `${text.slice(0, MAX_MESSAGE_CHARS - 1)}…`
+        ? `${graphemeSlice(text, 0, MAX_MESSAGE_CHARS - 1)}…`
         : text;
     const level = options.level ?? "info";
     const original = message.trim();

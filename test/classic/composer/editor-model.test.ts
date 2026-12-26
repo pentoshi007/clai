@@ -53,6 +53,15 @@ describe("grapheme boundaries", () => {
 });
 
 describe("cursor movement", () => {
+  it.each(["हिन्दी_नाम", "안_한글", "cafe\u0301_𝒜", "বাংলা_ফাইল"])("moves across a whole identifier %s", word => {
+    const text = `a ${word} b`;
+    const end = 2 + word.length;
+    expect(moveWordLeft(at(text, end))).toEqual(at(text, 2));
+    expect(moveWordRight(at(text, 2))).toEqual(at(text, end));
+    expect(deleteWordBackward(at(text, end)).text).toBe("a  b");
+    expect(deleteWordForward(at(text, 2)).text).toBe("a  b");
+  });
+
   it("steps over a ZWJ family in one press", () => {
     const start = at(FAMILY, 0);
     expect(moveRight(start).cursor).toBe(FAMILY.length);

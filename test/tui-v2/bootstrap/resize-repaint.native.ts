@@ -9,7 +9,7 @@ const corePackage = JSON.parse(readFileSync(
   new URL("./package.json", import.meta.resolve("@opentui/core")),
   "utf8",
 ));
-assert.equal(corePackage.version, "0.4.5");
+assert.equal(corePackage.version, "0.5.10");
 
 const chunks: string[] = [];
 const rawModes: boolean[] = [];

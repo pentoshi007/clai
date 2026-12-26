@@ -1,3 +1,4 @@
+import { clipToWidth } from "../render/ansi-text.js";
 import { Box, Text } from "ink";
 import type { ReactNode } from "react";
 import type { ChromeLayout } from "./row-budget.js";
@@ -33,7 +34,7 @@ function sectionLines(
   const width = Math.max(1, Math.floor(columns));
   return Array.from({ length: rows }, (_, index) =>
     content?.[index] ?? `${label} ${index + 1}/${rows}`,
-  ).map((line) => (line.length > width ? `${line.slice(0, Math.max(0, width - 1))}…` : line));
+  ).map(line => clipToWidth(line, width, "…"));
 }
 
 export function ChromeSection(props: {

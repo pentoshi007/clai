@@ -6,11 +6,6 @@ export interface CellPoint {
   readonly y: number;
 }
 
-export function inclusiveSelectionFocus(anchor: CellPoint, focus: CellPoint): CellPoint {
-  const forward = focus.y > anchor.y || (focus.y === anchor.y && focus.x > anchor.x);
-  return forward ? { x: focus.x + 1, y: focus.y } : focus;
-}
-
 let patched = false;
 let selectionBg = RGBA.fromHex("#2563EB");
 let selectionFg = RGBA.fromHex("#FFFFFF");
@@ -82,8 +77,7 @@ export function patchOpenTuiSelection(): void {
     if (!selection) return;
     const cell = tableSelectionFocus(selection, x, y);
     if (cell === null) return this.clearSelection();
-    const focus = inclusiveSelectionFocus(selection.anchor, cell ?? { x, y });
-    updateSelection.call(this, cell?.node ?? current, focus.x, focus.y, options);
+    updateSelection.call(this, cell?.node ?? current, cell?.x ?? x, cell?.y ?? y, options);
   };
 
   const finishSelection = proto.finishSelection;

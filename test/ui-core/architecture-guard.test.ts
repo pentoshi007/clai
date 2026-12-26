@@ -18,7 +18,7 @@ function walk(dir: string): string[] {
 
 const uiCoreDir = join(root, "src/ui-core");
 const CONTROL_SEQUENCE_ALLOWED = new Set([
-  join(uiCoreDir, "rendering", "markdown.ts"),
+  join(uiCoreDir, "rendering", "markdown", "ansi-wrap.ts"),
 ]);
 
 describe("ui-core stays renderer-neutral", () => {

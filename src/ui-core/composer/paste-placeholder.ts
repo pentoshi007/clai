@@ -1,3 +1,4 @@
+import { clipEndText } from "../rendering/text-width.js";
 
 import { attachmentLabel, mapAttachmentReferences } from "../../attachments/labels.js";
 
@@ -30,9 +31,7 @@ export function pastePreviewLines(text: string, maxLines = 2): string[] {
   while (lines.length < Math.max(1, maxLines)) {
     const newline = text.indexOf("\n", start);
     const end = newline < 0 ? text.length : newline;
-    const line = end - start > 72
-      ? `${text.slice(start, start + 71)}…`
-      : text.slice(start, end);
+    const line = clipEndText(text.slice(start, end), 72);
     lines.push(line || " ");
     if (newline < 0) break;
     start = newline + 1;

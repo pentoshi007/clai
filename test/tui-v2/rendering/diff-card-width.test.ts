@@ -58,11 +58,11 @@ describe("clipDiffCardText", () => {
     expect(clipDiffCardText("abc", -1)).toBe("");
   });
 
-  it("does not split surrogate pairs", () => {
-    const clipped = clipDiffCardText("👍".repeat(10), 5);
-    const chars = [...clipped];
-    expect(chars).toHaveLength(5);
-    expect(chars.every((c) => c === "…" || c.codePointAt(0)! > 0xffff)).toBe(true);
+  it("respects wide glyphs and never leaves a detached mark before the ellipsis", () => {
+    expect(clipDiffCardText("👍".repeat(10), 5)).toBe("👍👍…");
+    expect(clipDiffCardText("aहिन्दीfive", 3)).toBe("a…");
+    expect(clipDiffCardText("aहिन्दीfive", 4)).toBe("aहि…");
+    expect(clipDiffCardText("한글", 3)).toBe("한…");
   });
 });
 

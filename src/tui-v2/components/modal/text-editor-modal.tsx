@@ -11,6 +11,7 @@ import type { Theme } from "../../../ui-core/rendering/theme.js";
 import type { TextEditorRequest } from "../../../ui-core/controllers/overlay-controller.js";
 import { chordFromKeyEvent } from "../../input/chord-from-opentui-key.js";
 import { buildTextEditorTextareaOverrides } from "../../composer/textarea-keybindings.js";
+import { retainComposerText } from "../../composer/expand-paste.js";
 
 const keyBindings = buildTextEditorTextareaOverrides() as never;
 
@@ -25,6 +26,7 @@ export interface TextEditorModalProps {
 export function TextEditorModal(props: TextEditorModalProps): ReactNode {
   const { services, theme, request } = props;
   const editorRef = useRef<TextareaRenderable>(null);
+  useEffect(() => retainComposerText(editorRef.current), []);
   const [caret, setCaret] = useState({ line: 1, column: 1, lines: 1 });
   const width = Math.max(24, Math.min(props.width - 4, 120));
   const rows = Math.max(4, Math.min(props.height - 8, 24));
@@ -42,17 +44,14 @@ export function TextEditorModal(props: TextEditorModalProps): ReactNode {
   function syncCaret(): void {
     const editor = editorRef.current;
     if (!editor) return;
-    const text = editor.plainText;
-    const offset = Math.max(0, Math.min(editor.cursorOffset, text.length));
-    const before = text.slice(0, offset);
-    const line = before.split("\n").length;
-    const column = offset - (before.lastIndexOf("\n") + 1) + 1;
+    const cursor = editor.logicalCursor;
+    const line = cursor.row + 1;
+    const column = cursor.col + 1;
+    const lines = editor.plainText.split("\n").length;
     setCaret((current) =>
-      current.line === line &&
-      current.column === column &&
-      current.lines === text.split("\n").length
+      current.line === line && current.column === column && current.lines === lines
         ? current
-        : { line, column, lines: text.split("\n").length },
+        : { line, column, lines },
     );
   }
 

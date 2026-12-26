@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { TextAttributes, type MouseEvent } from "@opentui/core";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
-import { renderColumns } from "../../../ui-core/rendering/text-width.js";
+import { clipToColumns, renderColumns } from "../../../ui-core/rendering/text-width.js";
 
 const MARK = "› ";
 
@@ -12,12 +12,7 @@ export function stickyPromptLine(text: string, width: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
   if (width <= 0) return "";
   if (renderColumns(flat) <= width) return flat;
-  let out = "";
-  for (const char of flat) {
-    if (renderColumns(out + char) > width - 1) break;
-    out += char;
-  }
-  return `${out.trimEnd()}…`;
+  return `${clipToColumns(flat, width - 1).trimEnd()}…`;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { graphemeSlice } from "../../ui-core/rendering/text-width.js";
 import { isItemExpanded, type ToolItem, type ToolStatus } from "../../ui-core/state/transcript-types.js";
 import { presentFsReadArgs, presentTranscriptTool, toolStatusText } from "../../ui-core/rendering/tool-presenter.js";
 import { shouldShowToolElapsed } from "../../ui-core/rendering/duration.js";
@@ -122,7 +123,7 @@ export function toolHeaderLines(ctx: BlockContext, item: ToolItem): string[] {
   const input = inputSource(item);
   const first = input.split("\n", 1)[0]?.trim() ?? "";
   const multiline = input.includes("\n");
-  const preview = first.slice(0, PREVIEW_LINE_CHARS);
+  const preview = graphemeSlice(first, 0, PREVIEW_LINE_CHARS);
   const clipped = multiline || preview !== first ? `${preview} ${ctx.glyphs.ellipsis}` : preview;
   const lines = [headline(ctx, item, clipped)];
   const inputBudget = Math.max(0, ctx.width - layoutWidth(headline(ctx, item)) - 1);

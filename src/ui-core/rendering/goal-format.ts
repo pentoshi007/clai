@@ -1,3 +1,4 @@
+import { graphemes } from "./text-width.js";
 import type { GoalReport, GoalUpdate, GoalView } from "../../app/controllers/goal-types.js";
 import { formatTokenCount } from "../../llm/token-usage.js";
 import type { NoticeLevel } from "../state/transcript-types.js";
@@ -44,7 +45,7 @@ function flatten(text: string): string {
 
 function objectiveNotice(level: NoticeLevel, title: string, objective: string, reason = ""): GoalNotice {
   const detail = reason ? `\n${reason}` : "";
-  const characters = [...flatten(objective)];
+  const characters = Array.from(graphemes.segment(flatten(objective)), part => part.segment);
   if (characters.length <= NOTICE_OBJECTIVE_CHARS) {
     return { level, text: `${title}: ${characters.join("")}${detail}` };
   }

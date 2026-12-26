@@ -1,3 +1,4 @@
+import { clipEndText as clipSegment, renderColumns } from "./text-width.js";
 import type { ResponderRuntimeState } from "../../app/controllers/session-responder.js";
 import type { Mode } from "../../types.js";
 import type { StatusDensity } from "./context-limit.js";
@@ -88,11 +89,7 @@ export function responderStatusText(
   return compact ? `R: ${body}` : `Responder: ${body}`;
 }
 
-export function clipSegment(value: string, max: number): string {
-  if (max <= 1) return "…";
-  if (value.length <= max) return value;
-  return `${value.slice(0, Math.max(0, max - 1))}…`;
-}
+export { clipSegment };
 
 export function cwdViewportWidth(
   width: number,
@@ -118,12 +115,9 @@ export function formatActivity(activity: string | undefined, maxLen: number): st
   if (/\/output\b|open full output|Ctrl\+O or|full output saved|\.clai\/outputs/i.test(base)) {
     base = "tool finished";
   }
-  if (base.length > maxLen) {
-    const toolish = base.match(/^[\w.-]+/);
-    base = toolish ? toolish[0]! : `${base.slice(0, Math.max(0, maxLen - 1))}…`;
-  }
-  if (base.length <= 1) base = "working";
-  return base;
+  if (renderColumns(base) > maxLen) base = base.split(" ", 1)[0]!;
+  if (/^[\x00-\x7f]?$/.test(base)) base = "working";
+  return clipSegment(base, maxLen);
 }
 
 export function spinnerFrame(tick: number, unicode: boolean): string {

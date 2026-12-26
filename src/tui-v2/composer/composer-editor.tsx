@@ -24,7 +24,7 @@ import { formatAttachmentReference } from "../../ui/mentions.js";
 import { getConfig, getProviderModel } from "../../store/config.js";
 import type { AppServices } from "../../ui-core/bootstrap/composition-root.js";
 import { colorHex, composerBorderToken, type Theme } from "../../ui-core/rendering/theme.js";
-import { chordFromKeyEvent, isKeyEventRepeat } from "../input/chord-from-opentui-key.js";
+import { chordFromKeyEvent, isKeyEventRepeat, isPlainCharacter } from "../input/chord-from-opentui-key.js";
 import { backgroundShell } from "../../ui-core/actions/background-shell.js";
 import { resolvePlanInteraction } from "../components/plan/plan-interaction.js";
 import { PromptHistory, recallPromptHistory } from "../../ui-core/composer/prompt-history.js";
@@ -85,11 +85,6 @@ import {
   wheelNotches,
 } from "./composer-wheel.js";
 import { disableNativeTextareaScroll } from "./disable-native-textarea-scroll.js";
-
-function isPlainCharacter(key: KeyEvent): boolean {
-  if (key.ctrl || key.meta || key.option || key.super) return false;
-  return key.sequence.length === 1 && key.sequence >= " " && key.name !== "tab";
-}
 
 export interface ComposerEditorProps {
   readonly services: AppServices;

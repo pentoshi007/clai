@@ -1,3 +1,4 @@
+import { clipEndText } from "./text-width.js";
 import { watchFile, unwatchFile } from "node:fs";
 import type { BackgroundJob, JobsPort } from "../../app/ports/jobs-port.js";
 import { redactSecrets } from "../../llm/provider.js";
@@ -139,8 +140,7 @@ export function createJobTailPagerSource(
 export function jobTailTitle(command: string, live: boolean): string {
   const label = live ? "live" : "output";
   const trimmed = command.replace(/\s+/g, " ").trim();
-  const shown = trimmed.length > 60 ? `${trimmed.slice(0, 59)}…` : trimmed;
-  return `${shown} · ${label}`;
+  return `${clipEndText(trimmed, 60)} · ${label}`;
 }
 
 export function isLiveJobStatus(status: string): boolean {

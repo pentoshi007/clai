@@ -6,7 +6,7 @@ import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
 import { useTerminalDimensionsContext } from "../../hooks/terminal-dimensions.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
-import { chordFromKeyEvent } from "../../input/chord-from-opentui-key.js";
+import { chordFromKeyEvent, isPlainCharacter } from "../../input/chord-from-opentui-key.js";
 import { activeIndex, filterPickerOptions, optionIndex, pickerOptionText } from "../../../ui-core/rendering/picker-filter.js";
 import { pickerToneColor } from "../../../ui-core/rendering/picker-style.js";
 import { hasUltraEffect, splitCurrentMarker, ultraGlow } from "../../../ui-core/rendering/picker-accents.js";
@@ -26,18 +26,6 @@ export interface PickerProps {
 }
 
 const HIDDEN_SCROLLBARS = { visible: false, showArrows: false } as const;
-
-function isPrintableFilterChar(key: {
-  readonly name: string;
-  readonly sequence: string;
-  readonly ctrl?: boolean;
-  readonly meta?: boolean;
-  readonly option?: boolean;
-  readonly super?: boolean;
-}): boolean {
-  if (key.ctrl || key.meta || key.option || key.super) return false;
-  return key.sequence.length === 1 && key.sequence >= " " && key.sequence !== "\x7f";
-}
 
 export function Picker(props: PickerProps): ReactNode {
   const { services, theme, request, position } = props;
@@ -180,7 +168,7 @@ export function Picker(props: PickerProps): ReactNode {
       if (option) services.overlay.actOnPickerRow(option.value);
       return;
     }
-    if (isPrintableFilterChar(key)) {
+    if (isPlainCharacter(key)) {
       key.preventDefault();
       setQuery((value) => value + key.sequence);
     }

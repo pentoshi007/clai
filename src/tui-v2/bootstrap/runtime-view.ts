@@ -11,6 +11,7 @@ import { patchOpenTuiSelection } from "./patch-opentui-selection.js";
 import { patchOpenTuiWheelScroll } from "./patch-opentui-wheel.js";
 import { OPEN_TUI_FRAME_PACING } from "./frame-pacing.js";
 import { repaintAttachedScreen } from "./resize-repaint.js";
+import { installComplexTextRepaint } from "./complex-text-repaint.js";
 import { installShrinkResizeGuard } from "./shrink-resize-guard.js";
 import { installPasteBurstGuard } from "../input/paste-burst-guard.js";
 import { installTerminalRescue } from "../../os/terminal-rescue.js";
@@ -36,6 +37,7 @@ export async function mountOpenTuiRuntimeView(
     useKittyKeyboard: services.capabilities.kittyKeyboard ? { disambiguate: true, events: true } : null,
     useMouse: true, clearOnShutdown: true, onDestroy: finalized,
   });
+  installComplexTextRepaint(renderer, env);
   const root = createRoot(renderer);
   const themeMode = await renderer.waitForThemeMode(300).catch(() => null);
   const viewServices = { ...services, capabilities: resolveOpenTuiCapabilities(services.capabilities, env, { themeMode, rgb: renderer.capabilities?.rgb, ansi256: renderer.capabilities?.ansi256 }) };

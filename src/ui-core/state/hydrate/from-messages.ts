@@ -1,3 +1,4 @@
+import { clipEndText } from "../../rendering/text-width.js";
 import { goalUserText } from "../../../agent/goal/goal-prompts.js";
 import { assistantMarkupText } from "../../../agent/parser/assistant-markup.js";
 import { formatToolArgs } from "../../../agent/tool-call-parser.js";
@@ -21,9 +22,7 @@ function argsDisplayFromToolCall(
     return formatToolArgs({ name, args });
   } catch {
     try {
-      const json = JSON.stringify(args);
-      if (json.length <= 80) return json;
-      return `${json.slice(0, 77)}…`;
+      return clipEndText(JSON.stringify(args), 80);
     } catch {
       return "";
     }

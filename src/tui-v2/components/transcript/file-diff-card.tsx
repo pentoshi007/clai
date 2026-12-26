@@ -140,8 +140,8 @@ function DiffCodeRow(props: {
 }
 
 function clipPresentedRow(row: PresentedDiffRow, max: number): PresentedDiffRow {
-  if (row.displayText.length <= max) return row;
   const clipped = clipDiffCardText(row.displayText, max);
+  if (clipped === row.displayText) return row;
   return { ...row, displayText: clipped, spans: [{ kind: "plain", text: clipped }] };
 }
 

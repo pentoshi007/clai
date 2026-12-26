@@ -38,7 +38,9 @@ async function savedText(path: string, full: boolean, signal: AbortSignal): Prom
       if (bytesRead === 0) break;
       offset += bytesRead;
     }
-    return { text: bytes.subarray(0, offset).toString("utf8"), complete: offset >= info.size };
+    const complete = offset >= info.size;
+    const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, offset), { stream: !complete });
+    return { text, complete };
   } finally { await file.close(); }
 }
 

@@ -1,5 +1,7 @@
 
 import { relative } from "node:path";
+import { forEachWrappedLine } from "./text-format.js";
+import { renderColumns } from "./text-width.js";
 import type {
   DiffLine,
   DiffOp,
@@ -40,13 +42,7 @@ export function diffCardMaxLineChars(paneWidth: number, gutterChars: number): nu
   return Math.max(8, paneWidth - gutterChars - DIFF_CARD_CHROME_COLS);
 }
 
-export function clipDiffCardText(text: string, max: number): string {
-  if (max <= 0) return "";
-  const chars = [...text];
-  if (chars.length <= max) return text;
-  if (max === 1) return "…";
-  return chars.slice(0, max - 1).join("") + "…";
-}
+export { clipEndText as clipDiffCardText } from "./text-width.js";
 
 export interface PresentedDiffRow {
   readonly tone: DiffLineTone;
@@ -90,19 +86,11 @@ function prefixFor(op: DiffOp): string {
 
 export function expandTabs(text: string, tabWidth: number): string {
   if (tabWidth <= 0 || !text.includes("\t")) return text;
-  let out = "";
-  let column = 0;
-  for (const char of text) {
-    if (char === "\t") {
-      const pad = tabWidth - (column % tabWidth);
-      out += " ".repeat(pad);
-      column += pad;
-      continue;
-    }
-    out += char;
-    column += 1;
-  }
-  return out;
+  const parts = text.split("\t");
+  return parts.map((part, index) => {
+    if (index === parts.length - 1) return part;
+    return part + " ".repeat(tabWidth - (renderColumns(part) % tabWidth));
+  }).join("");
 }
 
 export type ParsedDiffLineTone = "add" | "del" | "context" | "header";
@@ -133,13 +121,11 @@ export function parseModalDiffLine(line: string): ParsedDiffLine | null {
 }
 
 export function wrapCodeLine(text: string, max: number): string[] {
-  const width = Math.max(8, max);
-  if (text.length <= width) return [text];
   const out: string[] = [];
-  for (let i = 0; i < text.length; i += width) {
-    out.push(text.slice(i, i + width));
-  }
-  return out.length > 0 ? out : [""];
+  forEachWrappedLine(text, Math.max(8, max), (start, end) => {
+    out.push(text.slice(start, end));
+  }, false);
+  return out;
 }
 
 export function sliceSpans(
