@@ -401,7 +401,7 @@ it.each(["native", "text"] as const)("reuses retained reads and catalogs across 
 
 it.each(["native", "text"] satisfies ToolCallingMode[])("preserves provider prefixes through bundled skill and reference loading in %s mode", async (toolCalling) => {
   const requests: CapturedRequest[] = [];
-  const skill = bundledSkillMetas()[0]!;
+  const skill = bundledSkillMetas().find(meta => meta.name === "clai-superman-skill")!;
   const controls = [
     { name: "skill.load", args: { name: skill.name } },
     { name: "fs.read", args: { path: join(skill.dir, "references", "novel-research.md") } },

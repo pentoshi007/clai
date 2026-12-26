@@ -2,6 +2,17 @@ import type { BundledSkillDefinition } from "./types.js";
 
 export const BUNDLED_SKILLS: readonly BundledSkillDefinition[] = [
   {
+    "name": "agent-browser",
+    "description": "Default for operating a real browser, even mid-task. Open or navigate a site, click, fill forms, scroll, inspect JS-rendered content, take screenshots, or verify a web app, UI or localhost. Includes setup without npm. Not for static research or browser questions.",
+    "digest": "94974a8c898d3af69a1e7f3d2b0f6c0ab4a4979e6ffa44ec70e0efcb49683cbd",
+    "resources": [
+      "references/setup.md",
+      "scripts/install-agent-browser.ps1",
+      "scripts/install-agent-browser.sh"
+    ],
+    "compatibility": "clai shell.exec on macOS, Linux or Windows. No Node.js or npm required."
+  },
+  {
     "name": "clai-superman-skill",
     "description": "Evidence-driven security operations, vulnerability research, pentesting and red teaming across web/API/JS, mobile, AD/identity, cloud, systems, wireless/IoT and AI/LLM agents. Use for security assessments, exploit validation, novel bug hunts, security code audits and incident/detection investigations; not routine development, ordinary debugging or simple security definitions.",
     "digest": "5cb7cf2f688bd683f9dc4f7b5606b8cf71f7ba405db33bca8f8a89108c9c3331",

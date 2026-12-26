@@ -17,6 +17,7 @@ import { formatToolContext } from "../src/agent/tool-output-formatting.js";
 import type { SkillMeta } from "../src/skills/types.js";
 
 const name = "clai-superman-skill";
+const definition = BUNDLED_SKILLS.find(skill => skill.name === name)!;
 let root: string;
 
 beforeEach(async () => {
@@ -126,9 +127,9 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(
       renderSkillCatalog({ skills: index.skills, prompt: "Perform a security assessment", identity: "hacker" }),
     ).toBe(catalog);
-    expect(
-      renderSkillCatalog({ skills: index.skills, prompt: "Perform a security assessment" }),
-    ).toBeUndefined();
+    const developer = renderSkillCatalog({ skills: index.skills, prompt: "Perform a security assessment" });
+    expect(developer).not.toContain(name);
+    expect(developer).toContain("agent-browser [bundled]");
   });
 
   it("keeps explicit named routing even when the description is omitted by the catalog budget", () => {
@@ -171,7 +172,7 @@ describe("bundled skill loading", () => {
     expect(delivered.includes(loaded.body)).toBe(true);
     expect(loaded.body).toContain("The investigation loop");
     expect(loaded.body).not.toContain("description:");
-    expect(loaded.resources).toEqual(BUNDLED_SKILLS[0]!.resources);
+    expect(loaded.resources).toEqual(definition.resources);
     for (const resource of loaded.resources) {
       const read = await fsRead(join(loaded.meta.dir, resource));
       expect(read.ok, resource).toBe(true);
@@ -267,7 +268,8 @@ describe("bundle override and index contracts", () => {
     vi.stubEnv("CLAI_SKILLS_PATH", paths.join(delimiter));
     const index = await getSkillIndex({ cwd: root });
     expect(index.truncated).toBe(true);
-    expect(index.skills).toHaveLength(301);
+    expect(index.skills).toHaveLength(300 + BUNDLED_SKILLS.length);
+    expect(index.names.has("agent-browser")).toBe(true);
     expect(index.names.has(name)).toBe(true);
   });
 
@@ -294,7 +296,7 @@ describe("bundle materialization integrity and lifecycle", () => {
     const before = await stat(meta.file);
     await loadSkill(name, { cwd: root });
     expect((await stat(meta.file)).mtimeMs).toBe(before.mtimeMs);
-    expect(await readdir(join(meta.root, name))).toEqual([BUNDLED_SKILLS[0]!.digest]);
+    expect(await readdir(join(meta.root, name))).toEqual([definition.digest]);
   });
 
   it("does not silently accept a modified core or reference", async () => {

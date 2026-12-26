@@ -95,6 +95,7 @@ import {
   upsertAgentInstructionsMessage,
 } from "./injected-blocks.js";
 import { getSkillIndex } from "../skills/registry.js";
+import { requestsBrowserOperation } from "../skills/browser.js";
 import { ensureProviderConfigured } from "../commands/providers.js";
 import { safeCwd } from "../os/cwd.js";
 import { WorkLedger } from "./durable-envelope.js";
@@ -325,7 +326,8 @@ async function prepareTurn(prompt: string, options: AgentRunOptions, output: Tur
   const instructions = await loadTurnInstructions({
     prompt, scanInput: workspace.instructionScanInput,
     scaffoldInstructionFiles: !classification.idleOrSocialPrompt && !classification.informationalQuery,
-    skillNames: skillsAvailable ? skillIndex.names : new Set<string>(),
+    browserOperation: requestsBrowserOperation(prompt, mode, classification.informationalQuery),
+    skillNames: skillIndex.names,
     notify: output.writers.writeNotice,
   });
   const { sessionId } = session;

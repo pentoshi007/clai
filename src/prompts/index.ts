@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { detectSystem } from "../os/detect.js";
 import { EMBEDDED_PROMPTS } from "./embedded.js";
+import { BROWSER_POLICY } from "../skills/browser.js";
 import { getActiveSessionScratchDir } from "../store/session-workspace.js";
 import { DEFAULT_IDENTITY, type Identity } from "../identity.js";
 
@@ -515,7 +516,7 @@ export function renderAgentSystemPrompt(
     applyImageViewAvailability(rendered, options?.imageView !== false),
     options?.subagents !== false,
   );
-  return `${stablePrompt}\n\n${FS_EDIT_DISCIPLINE}`;
+  return `${stablePrompt}\n\n${FS_EDIT_DISCIPLINE}${BROWSER_POLICY}`;
 }
 
 export function renderCompactAgentSystemPrompt(
@@ -535,8 +536,9 @@ export function renderCompactAgentSystemPrompt(
     { ...promptEnvironmentValues(stableEnvironment), tool_list: toolList },
     stableEnvironment,
   );
-  return applySubagentAvailability(
+  const stablePrompt = applySubagentAvailability(
     applyImageViewAvailability(rendered, options?.imageView !== false),
     options?.subagents !== false,
   );
+  return `${stablePrompt}\n\n${BROWSER_POLICY}`;
 }

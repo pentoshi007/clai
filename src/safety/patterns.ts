@@ -177,6 +177,8 @@ export const mutatingArgPatterns: RegExp[] = [
   /\bpnpm\s+config\s+(?:set|delete|edit)\b/i,
   /\byarn\s+config\s+(?:set|delete)\b/i,
   /\bbrew\s+(?:install|uninstall|remove|upgrade|reinstall|cask|tap|untap|link|unlink|pin|unpin|cleanup)\b/i,
+  /(?:\b(?:sh|bash|zsh|powershell|pwsh)(?:\.exe)?\s|&\s*)[^;|\n]*\binstall-agent-browser\.(?:sh|ps1)\b/i,
+  /\bagent-browser(?:\.exe|\.cmd)?["']?\s+(?:--session\s+\S+\s+)?(?:install|upgrade)\b/i,
   /\bdocker\s+(?:run|exec|build|push|pull|rm|rmi|stop|kill|start|restart|cp|commit|login)\b/i,
   /\bkubectl\s+(?:apply|create|delete|edit|patch|replace|exec|cp|drain|rollout|scale|attach|run|label|annotate|cordon|uncordon)\b/i,
 ];

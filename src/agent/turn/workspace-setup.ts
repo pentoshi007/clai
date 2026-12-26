@@ -16,7 +16,8 @@ import {
 } from "../project-root.js";
 import { loadAgentInstructions } from "../../instructions/load.js";
 import { ensureProjectInstructionFiles } from "../../instructions/scaffold.js";
-import { loadSkill } from "../../skills/registry.js";
+import { BROWSER_SKILL } from "../../skills/browser.js";
+import { getSkillIndex, loadSkill } from "../../skills/registry.js";
 import { skillMentionNames } from "../../skills/mentions.js";
 import { renderActiveSkills } from "../../skills/catalog.js";
 import type { LoadedSkill } from "../../skills/types.js";
@@ -107,13 +108,25 @@ export interface TurnInstructions {
   readonly refresh: () => Promise<string | undefined>;
 }
 
-export const loadTurnInstructions = async (input: {
+interface TurnInstructionInput {
   readonly prompt: string;
   readonly scanInput: { cwd: string; projectRoot?: string };
   readonly scaffoldInstructionFiles: boolean;
+  readonly browserOperation?: boolean;
   readonly skillNames: ReadonlySet<string>;
   readonly notify: (level: "info" | "warn", message: string) => void;
-}): Promise<TurnInstructions> => {
+}
+
+async function turnSkillNames(input: TurnInstructionInput): Promise<string[]> {
+  const names = skillMentionNames(input.prompt, input.skillNames);
+  if (!input.browserOperation || names.includes(BROWSER_SKILL) || !input.skillNames.has(BROWSER_SKILL)) return names;
+  const index = await getSkillIndex(input.scanInput);
+  const browser = index.skills.find(skill => skill.name === BROWSER_SKILL);
+  if (browser?.scope === "bundled") names.push(BROWSER_SKILL);
+  return names;
+}
+
+export const loadTurnInstructions = async (input: TurnInstructionInput): Promise<TurnInstructions> => {
   if (input.scaffoldInstructionFiles) {
     const scaffold = await ensureProjectInstructionFiles(input.scanInput).catch(
       () => undefined,
@@ -129,10 +142,7 @@ export const loadTurnInstructions = async (input: {
     () => undefined,
   );
 
-  const selectedSkillNames = skillMentionNames(
-    input.prompt,
-    input.skillNames,
-  );
+  const selectedSkillNames = await turnSkillNames(input);
   const activeSkills: LoadedSkill[] = [];
   for (const name of selectedSkillNames) {
     try {
