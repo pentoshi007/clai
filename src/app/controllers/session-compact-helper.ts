@@ -10,8 +10,9 @@ import {
   calibratedCompactionSinglePassInputBudget,
   COMPACTION_MAX_COMPLETION_TOKENS,
   COMPACTION_MAP_MAX_COMPLETION_TOKENS,
-  COMPACTION_SYSTEM_PROMPT,
+  compactionSystemPrompt,
 } from "../../agent/compaction-summary.js";
+import type { Identity } from "../../identity.js";
 import {
   capturedStableSystem,
   executeCompactionSummary,
@@ -62,6 +63,7 @@ export async function summarizeForSessionCompact(
     contextLimitTokens?: number | undefined;
     measureRequestTokens?: ((estimatedTokens: number) => number | undefined) | undefined;
     operation?: OperationLedger | undefined;
+    identity?: Identity | undefined;
     onToken?: ((token: string, replace?: boolean) => void) | undefined;
     onUsage?: ((completion: CompletionResult) => void) | undefined;
   },
@@ -69,7 +71,7 @@ export async function summarizeForSessionCompact(
   const { stage, purpose: _purpose, ...request } = opts;
   return executeCompactionSummary({
     ...request,
-    systemContent: COMPACTION_SYSTEM_PROMPT,
+    systemContent: compactionSystemPrompt(opts.identity),
     prompt,
     maxTokens: stage === "map" ? COMPACTION_MAP_MAX_COMPLETION_TOKENS : COMPACTION_MAX_COMPLETION_TOKENS,
     stream: Boolean(opts.onToken),
@@ -89,6 +91,7 @@ interface RunSessionCompactionOptions {
   readonly durableEnvelope?: string | undefined;
   readonly provider: ProviderId | undefined;
   readonly model: string | undefined;
+  readonly identity?: Identity | undefined;
   readonly successfulRequest?: SuccessfulRequestSnapshot | undefined;
   readonly requestSettings?: Omit<SuccessfulRequestSnapshot, "messages"> | undefined;
   readonly requestPrefix?: AgentRequestPrefix | undefined;
@@ -209,6 +212,7 @@ function sessionSource(options: RunSessionCompactionOptions) {
     messages: history,
     durableState: options.durableEnvelope,
     purpose: options.purpose,
+    identity: options.identity,
   });
   const replay = captured && requestSettings === captured ? planCompactionReplay({
     baseRequest: captured, history: replayHistory, prompt: instruction,
@@ -308,6 +312,7 @@ async function compactSessionSource(options: RunSessionCompactionOptions, source
       forceDirectSinglePass: Boolean(replay),
       forcePrefixSlice,
       singlePassInputBudgetTokens: source.singlePassInputBudgetTokens,
+      identity: options.identity,
     });
   };
   try {

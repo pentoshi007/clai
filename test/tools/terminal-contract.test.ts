@@ -38,7 +38,7 @@ describe("terminal model contract", () => {
   });
 
   it("keeps prompt guidance synchronized with the secret flow and timeout recovery", () => {
-    const prompt = readFileSync(new URL("../../src/prompts/system.agent.md", import.meta.url), "utf8");
+    const prompt = readFileSync(new URL("../../src/prompts/system.shared.md", import.meta.url), "utf8");
     expect(prompt).toContain("<text|secret|control|eof>");
     expect(prompt).toContain('"secretSource":"<auto|user|prompt>"');
     expect(prompt).toContain("earlier user messages or carried credentials");

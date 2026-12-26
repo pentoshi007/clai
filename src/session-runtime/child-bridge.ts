@@ -18,6 +18,7 @@ import {
   type RuntimeViewFrame,
 } from "./types.js";
 import { runtimeViewFrame } from "./terminal-options.js";
+import type { Identity } from "../identity.js";
 
 const SOCKET_FLUSH_TIMEOUT_MS = 1_000;
 
@@ -72,6 +73,7 @@ export interface RuntimeChildStatus {
   readonly active: boolean;
   readonly empty?: boolean | undefined;
   readonly title?: string | undefined;
+  readonly identity?: Identity | undefined;
 }
 
 export class RuntimeChildBridge {
@@ -139,6 +141,7 @@ export class RuntimeChildBridge {
       active: status.active,
       ...(status.empty ? { empty: true } : {}),
       ...(title ? { title } : {}),
+      ...(status.identity ? { identity: status.identity } : {}),
     };
     const key = JSON.stringify([
       normalized.sessionId,
@@ -147,6 +150,7 @@ export class RuntimeChildBridge {
       normalized.active,
       normalized.empty === true,
       normalized.title ?? null,
+      normalized.identity ?? null,
     ]);
     this.latestStatus = normalized;
     if (
@@ -166,6 +170,7 @@ export class RuntimeChildBridge {
         active: normalized.active,
         ...(normalized.empty ? { empty: true } : {}),
         ...(normalized.title ? { title: normalized.title } : {}),
+        ...(normalized.identity ? { identity: normalized.identity } : {}),
       })
     ) {
       this.lastSentStatusKey = key;

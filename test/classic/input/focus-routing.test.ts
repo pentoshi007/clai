@@ -257,7 +257,7 @@ describe("base regions", () => {
   it("routes a decoded key object without going through bytes", () => {
     const { calls, router } = build();
     router.handle({ type: "key", key: keyEvent("f6") });
-    expect(calls).toEqual(["panel:composer:f6"]);
+    expect(calls).toEqual(["action:app.cycle-identity"]);
   });
 });
 describe("operation review chord routing", () => {

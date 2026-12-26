@@ -4,6 +4,7 @@ import type { BackgroundJob } from "../../../tools/jobs.js";
 import type { TurnEvidenceFlags } from "../evidence-flags.js";
 import { createSessionStateRefresher } from "../plan-persistence.js";
 import type { PlanContextTracker } from "../../plan/context-delta.js";
+import type { Identity } from "../../../identity.js";
 
 export interface SessionStateSetupInput {
   readonly messages: ChatMessage[];
@@ -19,6 +20,7 @@ export interface SessionStateSetupInput {
   readonly planApproved: () => boolean;
   readonly runningJobs: () => readonly BackgroundJob[];
   readonly projectRoot: () => string | undefined;
+  readonly identity?: Identity | undefined;
 }
 
 export const buildSessionStateRefresher = (
@@ -34,6 +36,7 @@ export const buildSessionStateRefresher = (
     planApproved: input.planApproved,
     runningJobs: input.runningJobs,
     projectRoot: input.projectRoot,
+    identity: input.identity,
     requiresState: () => input.requiresState,
     snapshotFlags: () => ({
       featureAppRequired: input.featureAppAsk,

@@ -16,6 +16,7 @@ import { redactResponsesReplay, restoreResponsesReplay } from "../llm/responses-
 import { redactSecretsCached } from "./redaction-cache.js";
 import { knownSecretsRevision } from "../security/known-secrets.js";
 import { getConfig } from "./config.js";
+import type { Identity } from "../identity.js";
 import { safeCwd } from "../os/cwd.js";
 import { getActiveSessionWorkspace } from "./session-workspace.js";
 import { readValidatedHistoryIndex } from "./history-index.js";
@@ -302,6 +303,7 @@ export async function saveSession(
   sessionModel?: SessionModelSelection | undefined,
   location?: HistorySessionLocation | undefined,
   changes?: readonly import("../app/controllers/session-changes.js").FileLineChanges[] | undefined,
+  identity?: Identity | undefined,
 ): Promise<HistoryRecord> {
   if (!name) name = fallbackSessionName(messages);
 
@@ -324,6 +326,7 @@ export async function saveSession(
     ...(contextUsage ? { contextUsage } : {}),
     ...(previousTurn ? { previousTurn } : {}),
     ...sessionModelFields(sessionModel),
+    ...(identity ? { identity } : {}),
     ...workspace,
   };
 
@@ -365,6 +368,7 @@ export async function upsertSession(
   location?: HistorySessionLocation | undefined,
   changes?: readonly import("../app/controllers/session-changes.js").FileLineChanges[] | undefined,
   unsyncedItemIds?: readonly string[] | undefined,
+  identity?: Identity | undefined,
 ): Promise<HistoryRecord> {
   const existing = await existingSessionHeader(id);
   const requestedRevision =
@@ -402,6 +406,7 @@ export async function upsertSession(
         ? { previousTurn: existing.previousTurn }
         : {}),
     ...sessionModelFields(sessionModel, existing),
+    ...(identity ?? existing?.identity ? { identity: identity ?? existing?.identity } : {}),
     ...workspace,
     ...(unsyncedItemIds?.length ? { unsyncedItemIds: [...unsyncedItemIds] } : {}),
   };

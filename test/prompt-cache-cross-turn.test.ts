@@ -113,7 +113,7 @@ describe("cross-turn prompt cache prefix", () => {
       const block = scopeContextMessage(scope);
       const { messages, requestContextMessage } = composeTurnMessages({
         prompt: `Find public notices, revision ${index + 1}`,
-        displayPrompt: undefined, images: undefined, history, mode: "agent",
+        displayPrompt: undefined, images: undefined, history, mode: "agent", identity: "hacker",
         systemSections: block ? [block] : [], selectedSkillNames: [],
         nativeToolsActive, inputTokenBudget: 100, stableSystemContent: () => HEAD,
         instructionsBlock: undefined, skillsBlock: undefined, plan: undefined, planApproved: false,

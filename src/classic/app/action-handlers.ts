@@ -1,6 +1,7 @@
 import type { ActionId } from "../../ui-core/actions/action-id.js";
 import type { OverlayContext } from "../../ui-core/controllers/focus-controller.js";
 import { modeSwitchSummary, nextMode } from "../../ui-core/actions/mode-cycle.js";
+import { cycleIdentity } from "../../ui-core/commands/identity-commands.js";
 import type { AppServices } from "../../ui-core/bootstrap/composition-root.js";
 import { notify, viewFullToast } from "../../ui-core/notify.js";
 import { formatCommandHelpMarkdown } from "../../ui-core/rendering/format-help.js";
@@ -58,12 +59,13 @@ export class ClassicActionHandlers {
       case "app.toggle-plan":
       case "app.jobs":
       case "app.cycle-mode":
+      case "app.cycle-identity":
       case "app.redraw":
       case "notice.view-full":
       case "focus.next-region":
       case "focus.composer":
       case "focus.transcript":
-        this.handleApp(action);
+        this.handleApp(action, chord);
         return;
       case "editor.submit":
       case "editor.newline":
@@ -182,7 +184,7 @@ export class ClassicActionHandlers {
     }
   }
 
-  private handleApp(action: ActionId): void {
+  private handleApp(action: ActionId, chord: string): void {
     const { services, host, ladder } = this.deps;
     switch (action) {
       case "app.quit":
@@ -219,6 +221,10 @@ export class ClassicActionHandlers {
         });
         return;
       }
+      case "app.cycle-identity":
+        if (chord === "ctrl+i" && !services.capabilities.kittyKeyboard) return;
+        cycleIdentity(services);
+        return;
       case "focus.next-region":
         services.focus.cycleRegion(
           host.planVisible()

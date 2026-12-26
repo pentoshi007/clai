@@ -1,5 +1,6 @@
 import type { Mode } from "../../types.js";
 import type { ThemeHint } from "../bootstrap/capabilities.js";
+import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 
 export interface TerminalColor {
   readonly hex: string;
@@ -11,6 +12,16 @@ export type ThemeColor = string | TerminalColor;
 export const colorHex = (color: ThemeColor): string => typeof color === "string" ? color : color.hex;
 
 const terminalBackground = (hex: string): TerminalColor => Object.freeze({ hex, role: "background" });
+
+export const ORANGE_PALETTE = Object.freeze({
+  orange: "#D77757",
+  orangeMid: "#E2886C",
+  orangeLight: "#EB9F7F",
+  orangePale: "#F59575",
+  orangeDeep: "#B85532",
+  orangeDark: "#8F3F22",
+  orangeCream: "#FFE7DD",
+} as const);
 
 export interface Theme {
   readonly background: TerminalColor;
@@ -30,6 +41,7 @@ export interface Theme {
   readonly failedBg: string;
   readonly magenta: string;
   readonly cyan: string;
+  readonly markdownHighlight: string;
   readonly aqua: string;
   readonly aquaLight: string;
   readonly white: string;
@@ -39,6 +51,7 @@ export interface Theme {
   readonly spinner: string;
   readonly queued: string;
   readonly chipTeal: string;
+  readonly toastBg: string;
   readonly chipIndigo: string;
   readonly prompt: string;
   readonly thinking: string;
@@ -80,7 +93,7 @@ export interface Theme {
   readonly searchActiveText: string;
 }
 
-const DARK_THEME: Theme = {
+const DARK_DEV_THEME: Theme = Object.freeze({
   background: terminalBackground("#000000"),
   foreground: "#F4F4F5",
   strongForeground: "#FFFFFF",
@@ -96,26 +109,28 @@ const DARK_THEME: Theme = {
   success: "#5FD75F",
   successBg: "#166534",
   failedBg: "#991B1B",
-  magenta: "#FF55FF",
+  magenta: ORANGE_PALETTE.orange,
   cyan: "#67E8F9",
+  markdownHighlight: "#11A8CD",
   aqua: "#2EEBFF",
   aquaLight: "#67E8F9",
   white: "#FFFFFF",
   response: "#5FD75F",
   activity: "#FACC15",
   activityBg: "#854D0E",
-  spinner: "#E879F9",
+  spinner: ORANGE_PALETTE.orangeLight,
   queued: "#854D0E",
   chipTeal: "#0E7490",
-  chipIndigo: "#3730A3",
+  toastBg: "#155E75",
+  chipIndigo: ORANGE_PALETTE.orangeDeep,
   prompt: "#B45309",
   thinking: "#A78BFA",
-  current: "#FF55FF",
-  currentSelected: "#FFC2FF",
+  current: ORANGE_PALETTE.orange,
+  currentSelected: ORANGE_PALETTE.orangeCream,
   thinkingDim: "#8B79C4",
   thinkingBg: "#140F1C",
   inputBorder: "#2EEBFF",
-  askBorder: "#818CF8",
+  askBorder: ORANGE_PALETTE.orangeLight,
   planBorder: "#F59E0B",
   userBorder: "#f5b351",
   toolBorder: "#3B82F6",
@@ -144,9 +159,9 @@ const DARK_THEME: Theme = {
   searchMatchText: "#FEF3C7",
   searchActive: "#FACC15",
   searchActiveText: "#000000",
-};
+});
 
-const LIGHT_THEME: Theme = {
+const LIGHT_DEV_THEME: Theme = Object.freeze({
   background: terminalBackground("#fdfdfd"),
   foreground: "#1c1f24",
   strongForeground: "#1c1f24",
@@ -162,26 +177,28 @@ const LIGHT_THEME: Theme = {
   success: "#16A34A",
   successBg: "#14532d",
   failedBg: "#7f1d1d",
-  magenta: "#D946EF",
+  magenta: ORANGE_PALETTE.orange,
   cyan: "#0891b2",
+  markdownHighlight: "#11A8CD",
   aqua: "#0891B2",
   aquaLight: "#22D3EE",
   white: "#FFFFFF",
   response: "#15803d",
   activity: "#a16207",
   activityBg: "#92400E",
-  spinner: "#a21caf",
+  spinner: ORANGE_PALETTE.orangeDeep,
   queued: "#854D0E",
   chipTeal: "#0e7490",
-  chipIndigo: "#4338ca",
+  toastBg: "#155E75",
+  chipIndigo: ORANGE_PALETTE.orangeDeep,
   prompt: "#b45309",
   thinking: "#7c3aed",
-  current: "#D946EF",
-  currentSelected: "#FFD6FF",
+  current: ORANGE_PALETTE.orange,
+  currentSelected: ORANGE_PALETTE.orangeCream,
   thinkingDim: "#9a72e0",
   thinkingBg: "#F5F0FF",
   inputBorder: "#06B6D4",
-  askBorder: "#4F46E5",
+  askBorder: ORANGE_PALETTE.orangePale,
   planBorder: "#B45309",
   userBorder: "#f5b351",
   toolBorder: "#2563eb",
@@ -210,10 +227,46 @@ const LIGHT_THEME: Theme = {
   searchMatchText: "#1C1F24",
   searchActive: "#F59E0B",
   searchActiveText: "#000000",
-};
+});
 
-export function themeFor(hint: ThemeHint): Theme {
-  return hint === "light" ? LIGHT_THEME : DARK_THEME;
+const HACKER_DARK_OVERRIDES = {
+  aqua: ORANGE_PALETTE.orange,
+  aquaLight: ORANGE_PALETTE.orangeLight,
+  border: ORANGE_PALETTE.orange,
+  modalBorder: ORANGE_PALETTE.orange,
+  inputBorder: ORANGE_PALETTE.orange,
+  cyan: ORANGE_PALETTE.orangeLight,
+  markdownHighlight: ORANGE_PALETTE.orange,
+  chipTeal: ORANGE_PALETTE.orangeDeep,
+  toastBg: ORANGE_PALETTE.orangeDark,
+  accent: ORANGE_PALETTE.orange,
+  toolOutput: ORANGE_PALETTE.orangeLight,
+} as const satisfies Partial<Theme>;
+
+const HACKER_LIGHT_OVERRIDES = {
+  aqua: ORANGE_PALETTE.orange,
+  aquaLight: ORANGE_PALETTE.orangePale,
+  border: ORANGE_PALETTE.orange,
+  modalBorder: ORANGE_PALETTE.orange,
+  inputBorder: ORANGE_PALETTE.orange,
+  cyan: ORANGE_PALETTE.orange,
+  markdownHighlight: ORANGE_PALETTE.orange,
+  chipTeal: ORANGE_PALETTE.orangeDeep,
+  toastBg: ORANGE_PALETTE.orangeDark,
+  accent: ORANGE_PALETTE.orange,
+  toolOutput: ORANGE_PALETTE.orange,
+} as const satisfies Partial<Theme>;
+
+const DARK_HACKER_THEME: Theme = Object.freeze({ ...DARK_DEV_THEME, ...HACKER_DARK_OVERRIDES });
+const LIGHT_HACKER_THEME: Theme = Object.freeze({ ...LIGHT_DEV_THEME, ...HACKER_LIGHT_OVERRIDES });
+
+export function themeFor(hint: ThemeHint, identity: Identity = DEFAULT_IDENTITY): Theme {
+  if (identity === "hacker") return hint === "light" ? LIGHT_HACKER_THEME : DARK_HACKER_THEME;
+  return hint === "light" ? LIGHT_DEV_THEME : DARK_DEV_THEME;
+}
+
+export function brandHex(hint: ThemeHint, identity: Identity = DEFAULT_IDENTITY): string {
+  return colorHex(themeFor(hint, identity).aqua);
 }
 
 export type ThemeColorToken = keyof Theme;

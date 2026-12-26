@@ -34,6 +34,7 @@ import {
 import { selectCompactionReplaySnapshot } from "./compaction-replay-selection.js";
 import { repairToolProtocol } from "../tool-history.js";
 import type { CompactionExecutionState } from "./compaction-summarizer.js";
+import type { Identity } from "../../identity.js";
 
 export type CompactionAuditPayload = Readonly<
   Record<string, string | number | boolean | undefined>
@@ -48,6 +49,7 @@ export interface CompactionAttemptLedger {
 
 export interface CompactionCoordinatorPorts {
   readonly messages: ChatMessage[];
+  readonly identity?: Identity | undefined;
   readonly provider: () => ProviderId;
   readonly model: () => string;
   readonly dialect: () => ReturnType<typeof resolveToolDialect>;
@@ -224,6 +226,7 @@ async function runAdmittedCompaction(
     activeSkillsBlock: ports.skillsBlock(),
     livePlan,
     planApproved: ports.planApproved(),
+    identity: ports.identity,
   });
   ports.refreshSessionState(livePlan, candidate);
   repairToolProtocol(candidate);

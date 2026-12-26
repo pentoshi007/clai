@@ -1,5 +1,6 @@
 import { render, type Instance, type RenderOptions } from "ink";
 import type { Mode, ProviderId } from "../../types.js";
+import type { Identity } from "../../identity.js";
 import { attachCommandHandlers } from "../../ui-core/commands/command-handlers.js";
 import { readCapabilitiesFromProcess } from "../../ui-core/bootstrap/capabilities.js";
 import {
@@ -47,6 +48,7 @@ export const CLASSIC_INK_OPTIONS: RenderOptions = {
 
 export interface StartClassicOptions {
   readonly mode?: Mode | undefined;
+  readonly identity?: Identity | undefined;
   readonly provider?: ProviderId | undefined;
   readonly model?: string | undefined;
   readonly modelExplicit?: boolean | undefined;
@@ -110,6 +112,7 @@ export async function startClassic(
   const services = createCompositionRoot({
     ...seeded,
     mode: options.mode,
+    identity: options.identity,
     noHistory: options.noHistory,
     sessionId: options.sessionId,
     capabilities,
@@ -201,6 +204,6 @@ export async function startClassic(
 
   await lifecycle.start();
   if (!runtimeBridge) restoreBackground = matchTerminalBackground(capabilities);
-  await applyResumeResolution(services, pendingResume);
+  await applyResumeResolution(services, pendingResume, options.identity);
   await done;
 }

@@ -21,6 +21,7 @@ import { conversationItemCount, type TranscriptState } from "../state/transcript
 import type { OutputSpool } from "../../app/events/event-buffer.js";
 import type { AppServices } from "./composition-root.js";
 import type { ResumeTarget } from "./resume-option.js";
+import type { Identity } from "../../identity.js";
 
 export { resolveResumeOption, type ResumeTarget } from "./resume-option.js";
 
@@ -141,6 +142,7 @@ export async function resolveResumeTarget(
 export async function applySessionResume(
   services: AppServices,
   record: HistoryRecord,
+  identityOverride?: Identity,
 ): Promise<ResumeOutcome> {
   const plan = await services.plan.load(record.id);
   clearActiveProjectRoot();
@@ -161,6 +163,7 @@ export async function applySessionResume(
     persistenceRevision: record.revision,
     provider,
     model,
+    identity: identityOverride ?? record.identity,
     transcript: record.transcript,
     ...(record.changes ? { changes: record.changes } : {}),
     ...(record.unsyncedItemIds?.length ? { unsyncedItemIds: record.unsyncedItemIds } : {}),
@@ -235,6 +238,7 @@ export function resumeNotices(
 export async function applyResumeResolution(
   services: AppServices,
   resolution: ResumeResolution | undefined,
+  identityOverride?: Identity,
 ): Promise<void> {
   if (!resolution) return;
   if (!resolution.record) {
@@ -242,7 +246,7 @@ export async function applyResumeResolution(
     return;
   }
   try {
-    const outcome = await applySessionResume(services, resolution.record);
+    const outcome = await applySessionResume(services, resolution.record, identityOverride);
     for (const entry of resumeNotices(outcome)) {
       services.session.notice(entry.level, entry.text);
     }

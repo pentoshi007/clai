@@ -11,6 +11,15 @@ import {
 import { useKeyboard, usePaste, useRenderer } from "@opentui/react";
 import { shouldStoreInPromptHistory } from "../../ui-core/composer/input-history.js";
 import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js";
+import { renderColumns } from "../../ui-core/rendering/text-width.js";
+import { footerMetrics } from "../../ui-core/rendering/footer-metrics.js";
+import {
+  identitySwitchHintLabel,
+  identitySwitcherFits,
+  idleLeftSegmentsWidth,
+  showIdentitySwitcher,
+} from "../../ui-core/rendering/identity-switcher.js";
+import type { ContextUsageSnapshot } from "../../llm/token-usage.js";
 import { formatAttachmentReference } from "../../ui/mentions.js";
 import { getConfig, getProviderModel } from "../../store/config.js";
 import type { AppServices } from "../../ui-core/bootstrap/composition-root.js";
@@ -91,11 +100,24 @@ export interface ComposerEditorProps {
   readonly menuFloating?: boolean | undefined;
   readonly running?: boolean | undefined;
   readonly inputSuspended?: boolean | undefined;
+  readonly hasActivePlan?: boolean | undefined;
+  readonly planVisible?: boolean | undefined;
+  readonly hasDraft?: boolean | undefined;
+  readonly cancelArmed?: boolean | undefined;
   readonly focused: boolean;
   readonly onEscapeCancel?: (() => void) | undefined;
   readonly seedDraft?: { readonly token: number; readonly text: string } | undefined;
 }
 const textareaKeyBindings = buildComposerTextareaOverrides() as never;
+
+const EMPTY_CONTEXT_USAGE: ContextUsageSnapshot = {
+  contextTokens: 0,
+  contextLimit: 0,
+  lastCompletionTokens: 0,
+  sessionPromptTokens: 0,
+  sessionCompletionTokens: 0,
+  exact: true,
+};
 
 export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditorProps): ReactNode {
   countRender("ComposerEditor");
@@ -710,6 +732,30 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
   const delivery = props.running && !props.inputSuspended ? session.followUpMode : undefined;
   const metaShown = clipComposerMeta(metaLabel, inputWidth, delivery);
   const chromeFg = shouldOwnKeyboard ? colorHex(theme[composerBorderToken(session.mode)]) : theme.muted;
+  const contextUsage = session.contextUsage ?? EMPTY_CONTEXT_USAGE;
+  const footer = footerMetrics(contextUsage, session.generation, props.width, services.capabilities.unicode);
+  const rightMetrics = `${footer.rate ? (footer.context ? `${footer.rate} · ` : footer.rate) : ""}${footer.context ?? ""}`;
+  const contextGap = footer.context || footer.rate ? 3 : 0;
+  const leftSegmentsWidth = idleLeftSegmentsWidth({
+    width: props.width,
+    hasDraft: props.hasDraft === true,
+    cancelArmed: props.cancelArmed === true,
+    runningSubagents: session.subagents.running,
+    hasActivePlan: props.hasActivePlan === true,
+    planVisible: props.planVisible === true,
+    queued: session.queued.length,
+  });
+  const switcherFits = identitySwitcherFits({
+    identity: session.identity,
+    width: props.width,
+    unicode: services.capabilities.unicode,
+    rightMetricsWidth: renderColumns(rightMetrics),
+    contextGap,
+    leftSegmentsWidth,
+  });
+  const identitySwitchHint = !props.inputSuspended && showIdentitySwitcher(session) && switcherFits
+    ? identitySwitchHintLabel(session.identity, { kittyKeyboard: services.capabilities.kittyKeyboard })
+    : undefined;
 
   function focusComposer(): boolean {
     if (props.inputSuspended) return false;
@@ -796,6 +842,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
           followUpMode: delivery,
           width: inputWidth - COMPOSER_CHROME_COLUMNS,
           newlineLabel: resolveNewlineHint(services.capabilities).label,
+          identitySwitchHint,
         })}
         width={inputWidth}
         boxHeight={boxHeight}

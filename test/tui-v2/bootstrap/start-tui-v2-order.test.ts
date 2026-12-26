@@ -9,7 +9,7 @@ describe("OpenTUI resume bootstrap order", () => {
     const renderer = source.indexOf("await createCliRenderer({");
     const loading = source.indexOf("Loading session…");
     const resolve = source.indexOf("resolveResumeTarget(options.resume)");
-    const hydrate = source.indexOf("await applyResumeResolution(services, pendingResume)");
+    const hydrate = source.indexOf("await applyResumeResolution(services, pendingResume, options.identity)");
     const mount = source.indexOf("createElement(App)");
     const start = source.indexOf("await lifecycle.start()");
 

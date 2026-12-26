@@ -15,6 +15,12 @@ import type { SessionController, SessionState } from "../../../app/controllers/s
 import { useServices } from "../../../ui-core/react/providers.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import { ContextLimitChip } from "./context-limit-chip.js";
+import { IdentityStatusChip, IdentitySwitcherChips } from "./identity-switcher-chips.js";
+import {
+  identitySwitcherFits,
+  idleLeftSegmentsWidth,
+  showIdentitySwitcher,
+} from "../../../ui-core/rendering/identity-switcher.js";
 import type { ContextUsageSnapshot } from "../../../llm/token-usage.js";
 import { footerMetrics } from "../../../ui-core/rendering/footer-metrics.js";
 
@@ -56,6 +62,7 @@ export interface StatusLineProps {
   readonly onStopSubagents?: (() => void) | undefined;
   readonly onContextLimitEditingStart?: (() => void) | undefined;
   readonly onFocusComposer?: (() => void) | undefined;
+  readonly contextLimitEditing?: boolean | undefined;
 }
 
 const HIDDEN_SCROLLBARS = {
@@ -136,6 +143,7 @@ function sep(theme: Theme): ReactNode {
     <text
       selectable={false}
       content=" │ "
+      wrapMode="none"
       style={{ fg: theme.muted, flexShrink: 0 }}
     />
   );
@@ -215,11 +223,13 @@ function ClickableHint(props: {
         <>
           <text
             selectable={false}
+            wrapMode="none"
             content={short}
             style={{ fg: shown ? theme.white : active ? theme.cyan : theme.toolText, bg: bgColor(bg), attributes }}
           />
           <text
             selectable={false}
+            wrapMode="none"
             content={`:${label}`}
             style={{ fg: shown ? theme.white : active ? theme.cyan : theme.hint, bg: bgColor(bg) }}
           />
@@ -227,6 +237,7 @@ function ClickableHint(props: {
       ) : (
         <text
           selectable={false}
+          wrapMode="none"
           content={short}
           style={{ fg, bg: bgColor(bg), attributes }}
         />
@@ -304,9 +315,9 @@ function busySegments(props: StatusLineProps, compacting: boolean, frame: number
     key: "activity",
     render: () => (
       <box style={{ flexDirection: "row", flexShrink: 1, minWidth: 0 }}>
-        <text selectable={false} content={SPINNER_FRAMES[frame] ?? ""} style={{ fg: theme.spinner, flexShrink: 0 }} />
+        <text selectable={false} wrapMode="none" content={SPINNER_FRAMES[frame] ?? ""} style={{ fg: theme.spinner, flexShrink: 0 }} />
         {density !== "xs" && activityText ? (
-          <text selectable={false} content={` ${clip(activityText, activityMax)}`} style={{ fg: theme.activity, flexShrink: 1 }} />
+          <text selectable={false} wrapMode="none" content={` ${clip(activityText, activityMax)}`} style={{ fg: theme.activity, flexShrink: 1 }} />
         ) : null}
       </box>
     ),
@@ -367,7 +378,7 @@ function useStatusSegments(props: StatusLineProps, state: SessionState): Segment
   const queued = state.queued.length;
   if (queued > 0) {
     const content = busy || density === "sm" ? `${queued}q` : `${queued} queued`;
-    segments.push({ key: "queued", render: () => <text selectable={false} content={content} style={{ fg: theme.mode, flexShrink: 0 }} /> });
+    segments.push({ key: "queued", render: () => <text selectable={false} wrapMode="none" content={content} style={{ fg: theme.mode, flexShrink: 0 }} /> });
   }
   return segments;
 }
@@ -406,21 +417,35 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
   const contextUsage = state.contextUsage ?? EMPTY_USAGE;
   const { context: ctxChip, rate: rateLabel } = footerMetrics(contextUsage, state.generation, width, capabilities.unicode);
   const contextGap = ctxChip || rateLabel ? 3 : 0;
-
-  return (
-    <box style={{
-      flexDirection: "row", width: "100%", height: 1, flexShrink: 0, alignItems: "center",
-      justifyContent: "space-between", backgroundColor: bgColor(theme.background), paddingLeft: 0, paddingRight: 0,
+  const rightMetrics = `${rateLabel ? (ctxChip ? `${rateLabel} · ` : rateLabel) : ""}${ctxChip ?? ""}`;
+  const leftSegmentsWidth = idleLeftSegmentsWidth({
+    width,
+    hasDraft: props.hasDraft === true,
+    cancelArmed: props.cancelArmed === true,
+    runningSubagents: state.subagents.running,
+    hasActivePlan: props.hasActivePlan,
+    planVisible: props.planVisible,
+    queued: state.queued.length,
+  });
+  const showSwitcher = props.contextLimitEditing !== true &&
+    showIdentitySwitcher(state) &&
+    identitySwitcherFits({
+      identity: state.identity,
+      width,
+      unicode: capabilities.unicode,
+      rightMetricsWidth: renderColumns(rightMetrics),
+      contextGap,
+      leftSegmentsWidth,
+    });
+  const identityNode = showSwitcher ? (
+    <IdentitySwitcherChips identity={state.identity} theme={theme} width={width} />
+  ) : state.identity === "hacker" ? (
+    <IdentityStatusChip identity={state.identity} theme={theme} width={width} />
+  ) : null;
+  const metrics = (
+    <box key="status-metrics" style={{
+      flexDirection: "row", alignItems: "center", flexShrink: 0, paddingLeft: contextGap,
     }}>
-      <box style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0, overflow: "hidden" }}>
-        {locationLeads ? location : <SegmentRow segments={segments} theme={theme} />}
-      </box>
-      <box style={{
-        flexDirection: "row", alignItems: "center", flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0,
-        overflow: "hidden", justifyContent: "flex-end", paddingRight: contextGap,
-      }}>
-        {locationLeads ? null : location}
-      </box>
       {rateLabel ? (
         <text id="status-generation-rate" selectable={false} content={ctxChip ? `${rateLabel} · ` : rateLabel}
           style={{ fg: theme.muted, flexShrink: 0 }} />
@@ -435,6 +460,47 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
           onEditingDone={onFocusComposer}
         />
       ) : null}
+    </box>
+  );
+
+  return (
+    <box style={{
+      flexDirection: "row", width: "100%", height: 1, flexShrink: 0, alignItems: "center",
+      justifyContent: "space-between", backgroundColor: bgColor(theme.background), paddingLeft: 0, paddingRight: 0,
+    }}>
+      {locationLeads ? (
+        <>
+          <box key="status-location-lead" style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0, overflow: "hidden" }}>
+            {location}
+          </box>
+          <box key="status-identity-center" style={{
+            flexDirection: "row", alignItems: "center", flexGrow: 1, flexShrink: 0, minWidth: 0,
+            justifyContent: "center", overflow: "hidden", paddingLeft: contextGap,
+          }}>
+            {identityNode}
+          </box>
+          {metrics}
+        </>
+      ) : (
+        <>
+          <box key="status-segments" style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0, overflow: "hidden" }}>
+            <SegmentRow segments={segments} theme={theme} />
+          </box>
+          <box key="status-identity-center" style={{
+            flexDirection: "row", alignItems: "center", flexGrow: 1, flexShrink: 0, minWidth: 0,
+            justifyContent: "center", overflow: "hidden", paddingLeft: props.hideLocation ? contextGap : 0,
+          }}>
+            {identityNode}
+          </box>
+          <box key="status-location-trailing" style={{
+            flexDirection: "row", alignItems: "center", flexShrink: 100, minWidth: 0,
+            overflow: "hidden", justifyContent: "flex-end",
+          }}>
+            {location}
+          </box>
+          {metrics}
+        </>
+      )}
     </box>
   );
 });

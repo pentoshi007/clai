@@ -35,7 +35,7 @@ import {
 } from "./antigravity-auth.js";
 import {
   AntigravityEligibilityError,
-  antigravityEligibilityMessage,
+  antigravityEligibility,
 } from "./antigravity-eligibility.js";
 import {
   ANTIGRAVITY_DEFAULT_AUTH_METHOD,
@@ -99,6 +99,7 @@ export interface AntigravityAccount {
   readonly isWorkspaceUser?: boolean | undefined;
   readonly gcpManaged?: boolean | undefined;
   readonly eligibilityMessage?: string | undefined;
+  readonly eligibilityUrl?: string | undefined;
 }
 
 const modelCache = modelListCache<string[]>("antigravity");
@@ -151,9 +152,9 @@ function availableCredits(
 function accountFromPayload(payload: unknown): AntigravityAccount {
   const record = asRecord(payload) ?? {};
   const project = stringValue(record.cloudaicompanionProject);
-  const eligibilityMessage = project
-    ? undefined
-    : antigravityEligibilityMessage(payload);
+  const eligibility = project ? undefined : antigravityEligibility(payload);
+  const eligibilityMessage = eligibility?.message;
+  const eligibilityUrl = eligibility?.verificationUrl;
   const currentTier = asRecord(record.currentTier);
   const paidTier = asRecord(record.paidTier);
   const g1Tier = asRecord(record.g1Tier);
@@ -181,6 +182,7 @@ function accountFromPayload(payload: unknown): AntigravityAccount {
     ...(record.isWorkspaceUser === true ? { isWorkspaceUser: true } : {}),
     ...(record.gcpManaged === true ? { gcpManaged: true } : {}),
     ...(eligibilityMessage ? { eligibilityMessage } : {}),
+    ...(eligibilityUrl ? { eligibilityUrl } : {}),
   };
 }
 
@@ -249,7 +251,7 @@ function antigravityEligibilityError(
   account: AntigravityAccount | undefined,
 ): AntigravityEligibilityError | undefined {
   return account?.eligibilityMessage
-    ? new AntigravityEligibilityError(account.eligibilityMessage)
+    ? new AntigravityEligibilityError(account.eligibilityMessage, account.eligibilityUrl)
     : undefined;
 }
 

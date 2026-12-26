@@ -4,6 +4,7 @@ import {
   isPlanModeAllowedTool,
 } from "../session-policy.js";
 import { isScratchOnlyWrite } from "../scratch-write.js";
+import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 
 export interface PlanModeGateInput {
   readonly call: ToolCall;
@@ -11,6 +12,7 @@ export interface PlanModeGateInput {
   readonly planApproved: boolean;
   readonly scratchDir: string;
   readonly mcpSafe: boolean;
+  readonly identity?: Identity | undefined;
 }
 
 export type PlanModeGateDecision =
@@ -43,6 +45,17 @@ export const PLAN_MODE_SHELL_BLOCK_REASON =
   "Read-only shell commands stay available (ls, cat, rg, node -v, npm view, git status, …); send scratch output to /tmp or $TMPDIR. " +
   "Put implementation steps in plan.create tasks for after accept.";
 
+const PLAN_MODE_BLOCK_SUFFIX_DEVELOPER =
+  "is blocked (gather-only). " +
+  "Use read-only inspection and research tools; do not write project files or run mutating commands. " +
+  "Put implementation steps in plan.create tasks for after accept. " +
+  "Accept the plan (y/i or /implement) to switch to agent and execute.";
+
+const PLAN_MODE_SHELL_BLOCK_REASON_DEVELOPER =
+  "plan mode — this shell command writes files, scaffolds a project, or mutates state, so it is blocked until the plan is accepted. " +
+  "Read-only shell commands stay available (ls, cat, rg, node -v, npm view, git status, …); send scratch output to /tmp or $TMPDIR. " +
+  "Put implementation steps in plan.create tasks for after accept.";
+
 export const decidePlanModeGate = (
   input: PlanModeGateInput,
 ): PlanModeGateDecision => {
@@ -54,9 +67,12 @@ export const decidePlanModeGate = (
     (isPlanModeAllowedTool(input.call.name) || input.mcpSafe) &&
     !shellIsBlocked(input.call);
   if (allowed) return { blocked: false };
-  if (input.call.name === "shell.exec") return { blocked: true, reason: PLAN_MODE_SHELL_BLOCK_REASON };
+  const hacker = (input.identity ?? DEFAULT_IDENTITY) === "hacker";
+  if (input.call.name === "shell.exec") {
+    return { blocked: true, reason: hacker ? PLAN_MODE_SHELL_BLOCK_REASON : PLAN_MODE_SHELL_BLOCK_REASON_DEVELOPER };
+  }
   return {
     blocked: true,
-    reason: `plan mode — ${input.call.name} ${PLAN_MODE_BLOCK_SUFFIX}`,
+    reason: `plan mode — ${input.call.name} ${hacker ? PLAN_MODE_BLOCK_SUFFIX : PLAN_MODE_BLOCK_SUFFIX_DEVELOPER}`,
   };
 };

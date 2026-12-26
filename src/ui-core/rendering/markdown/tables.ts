@@ -5,12 +5,14 @@ import { backtickRunEnd, matchCodeSpan } from "./code-spans.js";
 import { splitMarkdownBreaks } from "./markup.js";
 import { tone } from "./tones.js";
 import type { TableHeader } from "./table-syntax.js";
+import type { Theme } from "../theme.js";
 
 const ESCAPABLE = /[!-/:-@\x5b-\x60{-~]/;
 
 export function renderInlineMarkdown(
   text: string,
   paint: ChalkInstance = chalk,
+  theme?: Theme | undefined,
 ): string {
   let out = "";
   let i = 0;
@@ -27,7 +29,7 @@ export function renderInlineMarkdown(
       if (span) {
         const content = span.content;
         const padded = content.startsWith(" ") && content.endsWith(" ") && /[^ ]/.test(content);
-        out += tone(paint, "cyan")(padded ? content.slice(1, -1) : content);
+        out += tone(paint, "cyan", theme)(padded ? content.slice(1, -1) : content);
       } else out += text.slice(i, openEnd);
       i = span?.end ?? openEnd;
       continue;
@@ -36,7 +38,7 @@ export function renderInlineMarkdown(
     if (text.startsWith("***", i)) {
       const end = text.indexOf("***", i + 3);
       if (end > i + 3) {
-        out += paint.bold.italic(renderInlineMarkdown(text.slice(i + 3, end), paint));
+        out += paint.bold.italic(renderInlineMarkdown(text.slice(i + 3, end), paint, theme));
         i = end + 3;
         continue;
       }
@@ -45,7 +47,7 @@ export function renderInlineMarkdown(
     if (text.startsWith("**", i)) {
       const end = text.indexOf("**", i + 2);
       if (end > i + 2) {
-        out += paint.bold(renderInlineMarkdown(text.slice(i + 2, end), paint));
+        out += paint.bold(renderInlineMarkdown(text.slice(i + 2, end), paint, theme));
         i = end + 2;
         continue;
       }
@@ -54,7 +56,7 @@ export function renderInlineMarkdown(
     if (text.startsWith("__", i)) {
       const end = text.indexOf("__", i + 2);
       if (end > i + 2) {
-        out += paint.bold(renderInlineMarkdown(text.slice(i + 2, end), paint));
+        out += paint.bold(renderInlineMarkdown(text.slice(i + 2, end), paint, theme));
         i = end + 2;
         continue;
       }
@@ -69,7 +71,7 @@ export function renderInlineMarkdown(
           !inner.startsWith(" ") &&
           !inner.endsWith(" ")
         ) {
-          out += paint.italic(renderInlineMarkdown(inner, paint));
+          out += paint.italic(renderInlineMarkdown(inner, paint, theme));
           i = end + 1;
           continue;
         }
@@ -91,7 +93,7 @@ export function renderInlineMarkdown(
             !inner.startsWith(" ") &&
             !inner.endsWith(" ")
           ) {
-            out += paint.italic(renderInlineMarkdown(inner, paint));
+            out += paint.italic(renderInlineMarkdown(inner, paint, theme));
             i = end + 1;
             continue;
           }
@@ -103,7 +105,7 @@ export function renderInlineMarkdown(
       const end = text.indexOf("~~", i + 2);
       if (end > i + 2) {
         out += paint.strikethrough(
-          renderInlineMarkdown(text.slice(i + 2, end), paint),
+          renderInlineMarkdown(text.slice(i + 2, end), paint, theme),
         );
         i = end + 2;
         continue;
@@ -117,7 +119,7 @@ export function renderInlineMarkdown(
         if (urlEnd > close + 2) {
           const label = text.slice(i + 1, close);
           const url = text.slice(close + 2, urlEnd);
-          out += tone(paint, "cyan").underline(label) + paint.dim(`(${url})`);
+          out += tone(paint, "cyan", theme).underline(label) + paint.dim(`(${url})`);
           i = urlEnd + 1;
           continue;
         }
@@ -195,13 +197,13 @@ function fitColumns(preferred: number[], budget: number): number[] | undefined {
   return widths;
 }
 
-function renderCell(text: string, paint: ChalkInstance): CellLine[] {
+function renderCell(text: string, paint: ChalkInstance, theme?: Theme | undefined): CellLine[] {
   return splitMarkdownBreaks(text, "\n").map((part) => {
     const trimmed = part.trim();
     const list = /^(?<marker>[-*+]|\d+[.)])[ \t]+(?<content>.*)$/.exec(trimmed)?.groups;
     const rendered = list
-      ? `${tone(paint, "cyan")(list.marker!.length === 1 ? "•" : list.marker!)} ${renderInlineMarkdown(list.content!, paint)}`
-      : renderInlineMarkdown(trimmed, paint);
+      ? `${tone(paint, "cyan", theme)(list.marker!.length === 1 ? "•" : list.marker!)} ${renderInlineMarkdown(list.content!, paint, theme)}`
+      : renderInlineMarkdown(trimmed, paint, theme);
     return cellLine(rendered.replaceAll("\t", "    "));
   });
 }
@@ -252,7 +254,7 @@ function wrapColumn(
 }
 
 export function layoutTableBlock(
-  header: TableHeader, rows: readonly string[][], availWidth: number, paint: ChalkInstance, wrap: WrapCellLine,
+  header: TableHeader, rows: readonly string[][], availWidth: number, paint: ChalkInstance, wrap: WrapCellLine, theme?: Theme | undefined,
 ): (string | TableGridRow)[] {
   const columns = header.cells.length;
   const preferred = new Array<number>(columns).fill(1);
@@ -260,7 +262,7 @@ export function layoutTableBlock(
     const source = column === columns - 1 && cells.length > columns
       ? cells.slice(column).join(" | ")
       : cells[column] ?? "";
-    const lines = renderCell(source, paint);
+    const lines = renderCell(source, paint, theme);
     for (const cell of lines) preferred[column] = Math.max(preferred[column]!, cell.width);
     return lines;
   });

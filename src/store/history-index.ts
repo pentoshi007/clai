@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { open, readFile, rename, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { compareHistoryFreshness } from "./history/freshness.js";
+import { resolveIdentity, type Identity } from "../identity.js";
 
 export interface HistorySummary {
   id: string;
@@ -15,6 +16,7 @@ export interface HistorySummary {
   hasImages: boolean;
   workspaceFolder?: string | undefined;
   workspaceCode?: string | undefined;
+  identity?: Identity | undefined;
   pendingMerge?: true | undefined;
 }
 
@@ -48,6 +50,7 @@ interface HistoryRecordShape {
   transcript?: unknown[] | undefined;
   workspaceFolder?: string | undefined;
   workspaceCode?: string | undefined;
+  identity?: unknown;
   pendingMerge?: true | undefined;
 }
 
@@ -75,6 +78,7 @@ export function historySummary(record: HistoryRecordShape): HistorySummary {
       ? { workspaceFolder: record.workspaceFolder }
       : {}),
     ...(record.workspaceCode ? { workspaceCode: record.workspaceCode } : {}),
+    ...(typeof record.identity === "string" ? { identity: resolveIdentity(record.identity) } : {}),
     ...(record.pendingMerge === true ? { pendingMerge: true as const } : {}),
   };
 }

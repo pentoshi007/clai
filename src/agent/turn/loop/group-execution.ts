@@ -1,4 +1,5 @@
 import os from "node:os";
+import { createVerificationOrder } from "./verification-command.js";
 import type { ToolCall } from "../../../types.js";
 import type { groupToolCallsForExecution } from "../../tool-call-parser.js";
 import type { BoundCall, SingleToolResult } from "../contracts.js";
@@ -16,7 +17,8 @@ export interface GroupExecutionPorts {
   readonly remember: (bound: BoundCall, res: RecordedToolResult) => void;
 }
 
-type Prerequisites = Map<number, boolean | Promise<{ succeeded: boolean }>>;
+type Completion = { succeeded: boolean; running?: boolean };
+type Prerequisites = Map<number, Promise<Completion>>;
 
 const MEMORY_PER_SLOT = 256 * 1024 ** 2;
 
@@ -38,12 +40,17 @@ function skipped(call: ToolCall, reason: string): RecordedToolResult {
   return { call, skipped: true, ok: false, result: { ok: false, output, exitCode: 1 }, contextOutput: output };
 }
 
-function prerequisiteSucceeded(receipt: RecordedToolResult): boolean {
+function prerequisiteSucceeded(receipt: RecordedToolResult, exitLabel?: string): boolean {
   const { result, call } = receipt;
   if (!receipt.ok || receipt.aborted || receipt.blockOrCancel || result.partial || result.runFailure) return false;
   if (result.backgroundJob) return result.backgroundJob.status === "exited" && result.backgroundJob.exitCode === 0;
-  if (call.name === "shell.exec") return !result.exitCode;
+  if (call.name === "shell.exec") return shellSucceeded(result, exitLabel);
   return call.name !== "subagent.start" && call.name !== "terminal.start";
+}
+
+function shellSucceeded(result: RecordedToolResult["result"], exitLabel?: string): boolean {
+  if (result.exitCode) return false;
+  return !exitLabel || result.output.trimEnd().endsWith(`${exitLabel}=0`);
 }
 
 function createDispatch(ports: GroupExecutionPorts, concurrency: number) {
@@ -73,27 +80,36 @@ async function scheduleCall(
   if (prerequisites === "invalid") return skipped(call, "after must list unambiguous earlier 1-based call numbers in this response.");
   const failed: number[] = [];
   for (const position of prerequisites ?? []) {
-    const status = success.get(position);
-    const succeeded = typeof status === "boolean" ? status : (await status)?.succeeded;
-    if (!succeeded) failed.push(position);
+    if (!(await success.get(position))?.succeeded) failed.push(position);
   }
   if (failed.length) return skipped(call, `Prerequisite ${failed.join(", ")} did not finish successfully.`);
   return dispatch(bound, uiId);
 }
 
-function queueCall(
-  dispatch: ReturnType<typeof createDispatch>, success: Prerequisites, bound: BoundCall, uiId: string,
-) {
-  const result = scheduleCall(dispatch, success, bound, uiId).then(
-    receipt => ({ receipt, succeeded: prerequisiteSucceeded(receipt) }),
-    (reason: unknown) => ({ reason, succeeded: false }),
-  );
-  success.set(bound.callNumber, result);
-  return { bound, uiId, result };
+function createQueue() {
+  const reserve = createVerificationOrder();
+  const success: Prerequisites = new Map();
+  const run = async (dispatch: ReturnType<typeof createDispatch>, bound: BoundCall, uiId: string) => {
+    const waits = reserve(bound.verification, bound.callNumber, Array.isArray(bound.prerequisites));
+    for (const owner of waits) {
+      if (!(await success.get(owner))?.running) continue;
+      const receipt = skipped(bound.call, `Call ${owner} still holds a shared resource in the background.`);
+      return { receipt, completion: { succeeded: false, running: true } };
+    }
+    const receipt = await scheduleCall(dispatch, success, bound, uiId);
+    const succeeded = prerequisiteSucceeded(receipt, bound.verification?.exitLabel);
+    const running = receipt.result.backgroundJob?.status === "running";
+    return { receipt, completion: { succeeded, running } };
+  };
+  return (dispatch: ReturnType<typeof createDispatch>, bound: BoundCall, uiId: string) => {
+    const result = run(dispatch, bound, uiId).catch((reason: unknown) => ({ reason, completion: { succeeded: false } }));
+    success.set(bound.callNumber, result.then(outcome => outcome.completion));
+    return { bound, uiId, result };
+  };
 }
 
 async function runGroup(
-  ports: GroupExecutionPorts, group: readonly ToolCall[], success: Prerequisites, concurrency: number,
+  ports: GroupExecutionPorts, group: readonly ToolCall[], queueCall: ReturnType<typeof createQueue>, concurrency: number,
 ): Promise<boolean> {
   const capacity = executionCapacity(Math.min(concurrency, group.length));
   const dispatch = createDispatch(ports, capacity);
@@ -105,7 +121,6 @@ async function runGroup(
   const recordNext = async () => {
     const { bound, uiId, result } = pending.shift()!;
     const outcome = await result;
-    success.set(bound.callNumber, outcome.succeeded);
     if ("reason" in outcome) {
       failure ??= outcome;
       return;
@@ -122,7 +137,7 @@ async function runGroup(
       if (ports.round.aborted || !proceed) break;
       const bound = ports.boundFor(call);
       if (!bound) continue;
-      pending.push(queueCall(dispatch, success, bound, ports.eventIdFor(bound)));
+      pending.push(queueCall(dispatch, bound, ports.eventIdFor(bound)));
       if (pending.length === lookahead) await recordNext();
     }
     while (pending.length) await recordNext();
@@ -138,9 +153,9 @@ async function runGroup(
 export async function executeToolGroups(
   ports: GroupExecutionPorts, { groups, concurrency }: ReturnType<typeof groupToolCallsForExecution>,
 ): Promise<void> {
-  const success: Prerequisites = new Map();
+  const queueCall = createQueue();
   for (const group of groups) {
     if (ports.round.aborted || ports.round.awaitingPlanApproval) break;
-    if (!await runGroup(ports, group, success, concurrency)) break;
+    if (!await runGroup(ports, group, queueCall, concurrency)) break;
   }
 }

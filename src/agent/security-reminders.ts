@@ -3,6 +3,7 @@ import type { SessionPolicy } from "./session-policy.js";
 import { isCompactionMemoryMessage } from "./compaction/memory-sections.js";
 import { compactedSkills } from "./context/compaction-skills.js";
 import { estimateMessageTokens } from "./request-accounting.js";
+import type { Identity } from "../identity.js";
 
 export const SECURITY_REMINDER_TOKEN_INTERVAL = 120_000;
 export const SECURITY_REMINDER_TOAST = "reminder sent · security workflow";
@@ -21,6 +22,7 @@ export interface SecurityReminderInput {
   readonly session: SessionPolicy;
   readonly isPlanMode: boolean;
   readonly mode?: Mode | undefined;
+  readonly identity?: Identity | undefined;
   readonly idleOrSocialPrompt: boolean;
   readonly estimateTokens: (messages: readonly ChatMessage[]) => number;
   readonly measureTokens?: ((estimatedTokens: number) => number | undefined) | undefined;
@@ -68,22 +70,24 @@ export function resetSecurityReminderState(session: SessionPolicy, afterTokens: 
 }
 
 export function hasLoadedSupermanSkill(messages: readonly ChatMessage[]): boolean {
-  return compactedSkills(messages).some((skill) => skill.name === SUPERMAN_SKILL_NAME);
+  return compactedSkills(messages, "hacker").some((skill) => skill.name === SUPERMAN_SKILL_NAME);
 }
 
 export function securityWorkflowReminderText(bucket: number): string {
   const label = `${bucket * INTERVAL_K}k`;
   return (
     `${SECURITY_REMINDER_PREFIX}${label} context] ` +
-    `Reminder if ${SUPERMAN_SKILL_NAME} applies (ignore if not security work or not applicable): ` +
-    `finish recon to saturation first — start testing only once all in-scope items are properly reconned and nothing is left. ` +
-    `Before testing any new surface or bug type, search references/ and fs.read all relevant resources covering it first ` +
-    `(if already mid-test without them, read them now) to raise work quality. ` +
-    `If already read in live context or not needed here, ignore this.`
+    `If ${SUPERMAN_SKILL_NAME} applies (ignore if not security work): ` +
+    `finish recon to saturation first — test only after all in-scope items are reconned. ` +
+    `Before testing any new surface or bug type, search references/ and fs.read all relevant resources first ` +
+    `(if mid-test without them, read them now). ` +
+    `Check frontier/dead-ends/capabilities; negation-audit negatives; checkpoint on budget. ` +
+    `Ignore if already read or not needed.`
   );
 }
 
 function isEligibleTurn(input: SecurityReminderInput): boolean {
+  if (input.identity === "developer") return false;
   if (input.isPlanMode || input.mode === "ask" || input.idleOrSocialPrompt) return false;
   if (input.effectiveSafeTokens === undefined) return true;
   return input.effectiveSafeTokens >= SECURITY_REMINDER_TOKEN_INTERVAL;

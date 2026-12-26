@@ -1,17 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { composeTurnMessages } from "../src/agent/turn/setup/turn-messages.js";
 import { REQUEST_CONTEXT_PREFIX } from "../src/llm/system-messages.js";
+import type { Identity } from "../src/identity.js";
 import type { ChatMessage } from "../src/types.js";
 
 const STABLE_BOILERPLATE = "Adaptive professional loop (for work the user wants performed)";
 
-function compose(prompt: string, history?: ChatMessage[], additionalSections: string[] = []) {
+function compose(
+  prompt: string,
+  history?: ChatMessage[],
+  additionalSections: string[] = [],
+  identity?: Identity,
+) {
   return composeTurnMessages({
     prompt,
     displayPrompt: prompt,
     images: undefined,
     history,
     mode: "agent",
+    identity,
     systemSections: [
       "AGENT MODE\nAdaptive professional loop (for work the user wants performed): frame, model, cover, decide, act, verify, reconcile.",
       "REQUEST ENVIRONMENT\nOS: test",
@@ -110,8 +117,8 @@ it("uses only the newest authoritative revision for each section", () => {
 });
 
 it("recomposes the required project notes and scope when compaction removes their source", () => {
-  const first = compose("Inspect the app", undefined, [rootA, notes]);
-  const followUp = compose("Thanks", stored(first.messages), [rootA, notes]);
+  const first = compose("Inspect the app", undefined, [rootA, notes], "hacker");
+  const followUp = compose("Thanks", stored(first.messages), [rootA, notes], "hacker");
   expect(followUp.requestContextMessage).not.toContain(notes);
   const compacted: ChatMessage[] = [{ role: "system", content: "Session memory from compacted earlier turns:\nThe project was inspected." }];
   followUp.restoreRequestContext(compacted);

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { renderAgentSystemPrompt, renderCompactAgentSystemPrompt } from "../src/prompts/index.js";
 
 const heading = "# PERSISTENT PROJECT INSTRUCTIONS";
-const source = readFileSync(new URL("../src/prompts/system.agent.md", import.meta.url), "utf8");
+const source = readFileSync(new URL("../src/prompts/system.shared.md", import.meta.url), "utf8");
 const policy = source.slice(source.indexOf(heading), source.indexOf("# ATTACHED REFERENCES")).trim();
 const tools = "instructions.record, fs.read, shell.exec";
 const variants = [

@@ -56,7 +56,9 @@ In OpenTUI, the compact `esc: cancel` button stays the same width on hover. Clic
 
 A running turn starts in **steer** mode. Press `Enter` to send a follow-up at the next model request; any response stream or tool batch already in progress finishes first. To save a prompt for a separate turn, press `Tab` to switch to **queue**, then `Enter`. `Tab` switches back without changing your draft. When suggestions are open, `Tab` still completes the selected suggestion.
 
-Steers stay in submission order. While a steer is being sent, it stays visible in the queue and cannot be edited. Once submitted, it appears in the current turn’s transcript. A follow-up that needs different tools or an image the active model cannot accept stays queued for normal turn setup. If you stop the turn or the provider rejects the request, unsubmitted prompts remain in the queue; prompts already accepted are not sent again as separate turns.
+Steers go together at the next model request in submission order, including messages typed during automatic compaction. They stay visible but cannot be edited while being sent. If one needs different tools or an image the active model cannot accept, the batch waits for normal turn setup so later messages cannot jump ahead.
+
+When the queue drains, clai sends the waiting prompts together in one turn, in queue order. **Send now** still prioritizes the selected prompt. If you stop the turn or the provider rejects the request, unsubmitted prompts remain in the queue. Prompts already accepted are not sent again.
 
 `/effort` changes only the current session. Resuming a saved session restores its effort; a new session uses the configured default even if it inherits the last-used model. To revisit an already delivered subagent report, use `/subagents`.
 

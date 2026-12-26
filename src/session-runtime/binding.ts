@@ -47,6 +47,7 @@ export function bindRuntimeChildBridge(
       active: runtimeSessionActive(state),
       empty: runtimeSessionEmpty(state, services.session.messages.length),
       ...(state.title ? { title: state.title } : {}),
+      identity: state.identity,
     });
   };
   const unsubscribe = services.session.subscribe(report);

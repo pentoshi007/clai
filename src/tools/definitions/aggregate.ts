@@ -178,7 +178,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   ),
   def(
     "plan.create",
-    "Agent mode: short goal and tasks only. Plan mode: submit or revise goal, kind, detail and complete tasks with steps and acceptanceCriteria. Append with task.add.",
+    "Agent mode: short goal, kind and tasks. Plan mode: submit or revise goal, kind, detail and complete tasks with steps and acceptanceCriteria. Append with task.add.",
     {
       type: "object",
       properties: {
@@ -226,7 +226,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
         },
         kind: {
           type: "string",
-          description: "Plan mode work category, e.g. feature, bugfix, testing or docs.",
+          description: "Work category you choose when creating the plan, e.g. coding, bugfix, testing, docs or operation.",
         },
       },
       required: ["tasks"],

@@ -42,6 +42,19 @@ Before confirming, answer the questions relevant to this mechanism:
 
 When evidence conflicts, use [triage](triage.md) to separate contradicted claims from missing evidence. Before sharing, use [release review](disclosure.md) for duplicate handling, redaction and corrections. Match known issues by cause and fix, not title alone.
 
+## Negation audit: before any negative verdict
+
+A negative is a claim like any other. Before recording `dead`, `not vulnerable`, or `no issue`, answer all six; if any answer is unknown, record `partial` or `blocked` instead:
+
+1. **Sink reached?** Did the request actually reach the parser, query, template, fetcher, or authorization check? Prove it with a positive control, a known marker, or a response difference that only the sink produces.
+2. **Oracle live?** Rule out a blind oracle: constant status/body hash (constant gate), challenge/login/error page, WAF block, redirect to auth, timing noise, or a response that never reflects the tested dimension.
+3. **Baseline and control?** Did the clean baseline and the negative control differ from the probe in the expected dimension, with one variable changed?
+4. **Class exhausted?** Were every applicable attack type, variation, encoding, and bypass-ladder rung tried for this surface and class — not one or two standard payloads?
+5. **Envelope exact?** Is the negative scoped to `(host, path, method, principal, state, build, representation)` with the untested dimensions listed beside it?
+6. **Evidence recorded?** Does the negative cite the exact request/response or artifact that proves the test ran and the result?
+
+A negative without an envelope is not evidence; a negative from an unproven sink or blind oracle is a false negative waiting to be found by another researcher.
+
 ## Finding quality gates (calibrate before confirming)
 
 Apply these before a candidate becomes a confirmed finding; they complement the false-positive challenge above.
@@ -73,6 +86,26 @@ Write PoCs as standalone, runnable scripts a reviewer can execute without your m
 Evidence is captured live, so hygiene happens at capture time, not in a cleanup pass afterward. Keep two classes separate: restricted originals (full captures, real identifiers, secret material — stored per engagement rules) and release derivatives (redacted, minimized). While capturing: prefer your own test accounts/objects so most exhibits contain no third-party data at all; capture in proof order (baseline → control → effect → independent confirmation) so the sequence itself tells the story; and never let credentials, session values, or other customers' data ride along in screenshots, proxy exports, or console snippets destined for a report. Detailed redaction mechanics: [release review](disclosure.md).
 
 **Deepen before you file.** A confirmed primitive is the start of the report, not the end: run the completion-rule chains ([operations](operations.md#completion-rules-for-confirmed-primitives)), sweep siblings for the same root cause, and push for deeper impact, related privileges and escalation chains (SQLi → file read/write → RCE, XSS → account takeover, SSRF → metadata → cloud credentials). Report the deepest impact you actually proved, then continue to the next untested surface with the same intensity.
+
+## Deterministic verification harnesses
+
+Prefer code-decided differentials over reading a single response. These harnesses are small scripts over `http.fetch`/curl and recorded exchanges; they return a verdict with evidence, not a keyword match.
+
+- **Echo normalization.** Before comparing two answers, replace every written form of the sent value (plain, HTML-escaped, URL-encoded, JSON-escaped, backslash-escaped) with the original value. A page that only echoes its input reads as unchanged.
+- **Duplicate baseline.** Send the unchanged request twice when a comparison is needed; words that differ between those two answers change by themselves and are ignored. If the page changes too much by itself, report `inconclusive` instead of comparing.
+- **SQLi differential.** Send the request unchanged, with an unbalanced quote, and with balanced values; for numbers also try arithmetic (`7-` vs `7-0`), and a double quote last. Verdicts: `confirmed` (unbalanced value shows a database error the normal page lacks and a balanced value does not, seen twice), `likely` (no error, but the target fails on the unbalanced value and answers an expression equal to the original like the original, seen twice), `filtered` (403/406/block page), `not_detected` (nothing broke or repaired; blind injection still possible), `inconclusive` (page changes by itself, answer lost, difference did not repeat, or error stayed constant). No value reads or changes data.
+- **Timing differential.** Warm up, then alternate delay 0 with the delay three times, then with twice the delay twice; the control uses the same payload with delay 0. Compare each delayed answer with the median of the controls sent just before and after it, not the whole run. Compute noise from how far controls stray from their neighbors; twice the worst case is `detectable_delay_ms`. Verdicts: `confirmed` (every delayed answer was late and twice the delay added twice the time), `not_delayed` (two answers were not late), `noisy` (`detectable_delay_ms` is as large as the delay asks for), `filtered`, `inconclusive`.
+- **Batch probe.** Send the unchanged request plus one request per candidate value; list values that answered like normal, and group distinct answers with status, new text, redirect, database error, reflection, and exchange id. Rows are leads, never findings.
+- **Body-contract probe.** For JSON endpoints, send the unchanged request twice (a third time when it creates something and is then refused as a duplicate), then without each field, with each candidate name added, and with each field holding another JSON type. Compare answers as sets of `path=text`, masking sent names/values and ignoring numbers/ids/dates/paths that differ between two unchanged answers. Compare a candidate with a random name that got a value of the same type. Labels: `REQUIRED`, `NOT_REQUIRED`, `TYPE_VALIDATED`, `RECOGNIZED`, `IGNORED`, `REJECTED`, `FILTERED`, `UNCLEAR`.
+- **Identity diff / AuthMatrix.** Compare two recorded exchanges with different sessions: require matching method, URL, non-credential headers, and body; report `credentials` as `same`/`different`/`not_observed` (never values), `body_equal` ignoring JSON whitespace/key order, and at most 20 changed top-level JSON field names. Replay recorded owner endpoints without credentials and as other accounts (up to 24 endpoints/64 requests, GET/HEAD/OPTIONS unless `allow_mutations`, stop on rate limit/bot check/two transport failures/four minutes); classify `access_gap`, `denied`, `public_identical`, `inconclusive`. Different credentials do not prove different users: establish ownership and expected permissions separately.
+- **Limits.** These harnesses decide only the tested envelope; a `not_detected` or `inconclusive` result is not proof of safety. Record the exact requests, controls, and exchange ids; never treat a harness verdict as a finding without the impact proof.
+
+## Adversarial gate and clean-room retest
+
+Before a finding is marked `CONFIRMED-CRITICAL` or submission-ready, run two independent checks:
+
+- **Adversarial gate.** A separate reviewer (or a fresh subagent/context) tries to disprove the finding on five axes: reachability from the stated attacker capability, prerequisite acquisition, reproducibility on the current build, scope, and claimed impact. Record the strongest counterevidence and the exact control or alternate path checked. An unresolved material gap prevents confirmation; a prior model verdict or historical example is not counterevidence.
+- **Clean-room retest.** Reproduce from a clean copy of the finding folder alone: report, vendored PoC, and evidence, with no prior session, cookies, browser profile, or workspace state. Follow the report's steps verbatim from cold start, confirm each claim and screenshot, and fix or downgrade anything that fails. A finding that only reproduces with the original session is not submission-ready.
 
 ## Writing reports humans respect
 

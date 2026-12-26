@@ -2,12 +2,14 @@ import type { Mode } from "../../types.js";
 import type { AgentPromptSection } from "../prompt-composer.js";
 import { SKILLS_CATALOG_PREFIX } from "../../skills/catalog.js";
 import { JOB_TITLE_LIMIT } from "../../tools/jobs/title.js";
+import type { Identity } from "../../identity.js";
 
 export interface PromptSectionInput {
   readonly systemSections: readonly string[];
   readonly selectedSkillNames: readonly string[];
   readonly prompt: string;
   readonly mode: Mode;
+  readonly identity?: Identity | undefined;
 }
 
 const KIND_RULES: ReadonlyArray<{
@@ -95,7 +97,7 @@ export const buildPromptSections = (
     sections.some((section) => section.kind === kind);
   if (!has("outcome")) sections.push(outcomeContract);
   if (!has("plan")) sections.push(planProtocol);
-  if (!has("scope")) sections.push(emptyScope);
+  if (!has("scope") && input.identity === "hacker") sections.push(emptyScope);
   if (input.mode !== "ask") sections.push(executionProtocol);
   return sections;
 };

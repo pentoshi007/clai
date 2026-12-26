@@ -245,12 +245,10 @@ export const runSingleTool = async (
       queueResponderLedger: (notification) =>
         deps.deferredResponderLedgerNotifications.push(notification),
       handlePlanTool: async (planCall) => {
-        const { kind } = deps.outcomeState.outcome;
         const planResult = await handlePlanTool(planCall, deps.session, {
           loopGuard: deps.loopGuard,
           step: deps.step(),
           autoApprove: !deps.isPlanMode,
-          taskKind: kind === "build" ? "coding" : kind,
           taskWork: { ledger: deps.toolState.taskWorkLedger, looseWork: deps.sessionLooseWork },
           qualityGate: !deps.toolState.planDraftRejected,
         });
@@ -321,6 +319,7 @@ export const runSingleTool = async (
     {
       isPlanMode: deps.isPlanMode,
       planApproved: () => deps.session.planApproved.value,
+      identity: deps.session.identity,
       scratchDir,
       mcpSafe: (gatedCall) =>
         deps.mcpRuntime?.classify(gatedCall.name)?.level === "safe",
@@ -473,8 +472,7 @@ export const runSingleTool = async (
     deps.emitToolResult(toolEventId, result, dispatch.reason);
     return { ok: false, call, result, contextOutput: dispatch.reason };
   }
-  deps.toolState.dispatchedTaskId = dispatch.dispatchedTaskId;
-  deps.toolState.delegation = dispatch.delegation;
+  const { dispatchedTaskId, delegation } = dispatch;
 
   if (engagementAction) {
     engagementLease = deps.engagementPolicy.acquire(scope, engagementAction);
@@ -567,9 +565,9 @@ export const runSingleTool = async (
       llmModel: deps.model(),
       fetchInlineBytes: fetchesPage(call) ? deps.fetchInlineBytes() : undefined,
       sessionId: deps.session.sessionId,
-      ...(deps.toolState.delegation?.taskId ? { taskId: deps.toolState.delegation.taskId } : {}),
-      ...(deps.toolState.delegation ? { delegationId: deps.toolState.delegation.id } : {}),
-      ...(deps.toolState.dispatchedTaskId ? { parentTaskId: deps.toolState.dispatchedTaskId } : {}),
+      ...(delegation?.taskId ? { taskId: delegation.taskId } : {}),
+      ...(delegation ? { delegationId: delegation.id } : {}),
+      ...(dispatchedTaskId ? { parentTaskId: dispatchedTaskId } : {}),
       wakeOnCompletion: true,
       monitor: {
         toolName: call.name,
@@ -653,8 +651,8 @@ export const runSingleTool = async (
     deps.writeNotice("info", scaffoldOutcome.notice);
   }
 
-  if (deps.toolState.delegation?.taskId && !result.backgroundJob) {
-    const delegationId = deps.toolState.delegation.id;
+  if (delegation?.taskId && !result.backgroundJob) {
+    const delegationId = delegation.id;
     const settledState = result.ok ? "skipped" : "failed";
     const settlement = await mutatePlan(deps.session.sessionId, (draft) => {
       const child = draft.tasks.find(
@@ -675,7 +673,6 @@ export const runSingleTool = async (
         `Delegation settlement was not durably committed (${settlement.reason ?? "persist-failed"})`,
       );
     }
-    deps.toolState.delegation = undefined;
   }
 
   if (result.backgroundJob) {
@@ -698,8 +695,8 @@ export const runSingleTool = async (
           job: durableJob,
           call,
           toolEventId,
-          delegationTaskId: deps.toolState.delegation?.taskId,
-          dispatchedTaskId: deps.toolState.dispatchedTaskId,
+          delegationTaskId: delegation?.taskId,
+          dispatchedTaskId,
         },
         result,
       );
@@ -767,7 +764,7 @@ export const runSingleTool = async (
       result,
       toolEventId,
       artifactPath: savedOutputPath,
-      dispatchedTaskId: deps.toolState.dispatchedTaskId,
+      dispatchedTaskId,
       probeStateKey: completedProbeState,
     },
   );
@@ -797,7 +794,7 @@ export const runSingleTool = async (
       bankLooseWork: (receipt) => deps.sessionLooseWork.push(receipt),
       persistTaskEvidence: deps.persistTaskEvidence,
       loadPlan: () => loadPlan(deps.session.sessionId),
-      creditId: () => deps.toolState.dispatchedTaskId,
+      creditId: () => dispatchedTaskId,
     },
     call,
     result,

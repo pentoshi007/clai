@@ -170,37 +170,52 @@ describe("system sections", () => {
 
   it("detects a pentest session from the plan kind or goal text", async () => {
     await expect(
-      buildSystemSections(input({ plan: plan({ kind: "pentest" }) })).then(
+      buildSystemSections(input({ identity: "hacker", plan: plan({ kind: "pentest" }) })).then(
         (r) => r.pentestSession,
       ),
     ).resolves.toBe(true);
     await expect(
       buildSystemSections(
-        input({ plan: plan({ kind: "other", goal: "recon the host" }) }),
+        input({ identity: "hacker", plan: plan({ kind: "other", goal: "recon the host" }) }),
       ).then((r) => r.pentestSession),
     ).resolves.toBe(true);
     await expect(
       buildSystemSections(
-        input({ plan: plan({ kind: "coding", goal: "recon the host" }) }),
+        input({ identity: "hacker", plan: plan({ kind: "coding", goal: "recon the host" }) }),
       ).then((r) => r.pentestSession),
+    ).resolves.toBe(false);
+    await expect(
+      buildSystemSections(input({ plan: plan({ kind: "pentest" }) })).then(
+        (r) => r.pentestSession,
+      ),
     ).resolves.toBe(false);
   });
 
   it("adds the nmap and pentest workflow directives under their exact gates", async () => {
     const narrow = await buildSystemSections(
-      input({ narrowNmapOperation: true, informationalQuery: false }),
+      input({ identity: "hacker", narrowNmapOperation: true, informationalQuery: false }),
     );
     expect(
       narrow.sections.some((s) => s.startsWith("NARROW NMAP OPERATION")),
     ).toBe(true);
 
     const pentest = await buildSystemSections(
-      input({ pentestLikeTurn: true, informationalQuery: false }),
+      input({ identity: "hacker", pentestLikeTurn: true, informationalQuery: false }),
     );
     expect(pentest.pentestSession).toBe(true);
     expect(
       pentest.sections.some((s) => s.startsWith("PENTEST ENGAGEMENT")) ||
         pentest.sections.some((s) => s.includes("PENTEST")),
     ).toBe(true);
+
+    const developerNarrow = await buildSystemSections(
+      input({ narrowNmapOperation: true, informationalQuery: false }),
+    );
+    expect(developerNarrow.sections.some((s) => s.startsWith("NARROW NMAP OPERATION"))).toBe(false);
+    const developerPentest = await buildSystemSections(
+      input({ pentestLikeTurn: true, informationalQuery: false }),
+    );
+    expect(developerPentest.pentestSession).toBe(false);
+    expect(developerPentest.sections.some((s) => s.startsWith("PENTEST"))).toBe(false);
   });
 });

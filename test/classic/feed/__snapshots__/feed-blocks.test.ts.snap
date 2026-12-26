@@ -162,7 +162,7 @@ exports[`golden fixtures > renders the scripted turn at 40c truecolor ascii 1`] 
 ── thinking closed
 [38;2;167;139;250m[1m* Reason[0m...[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -230,7 +230,7 @@ exports[`golden fixtures > renders the scripted turn at 40c truecolor unicode 1`
 ── thinking closed
 [38;2;167;139;250m[1m• Reasonin[0m…[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -429,7 +429,7 @@ exports[`golden fixtures > renders the scripted turn at 48c truecolor ascii 1`] 
 ── thinking closed
 [38;2;167;139;250m[1m* Reasoning[22m[39m[38;2;113;113;122m - 0.[0m...[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -495,7 +495,7 @@ exports[`golden fixtures > renders the scripted turn at 48c truecolor unicode 1`
 ── thinking closed
 [38;2;167;139;250m[1m• Reasoning[22m[39m[38;2;113;113;122m · 0.4s[0m…[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -551,7 +551,7 @@ exports[`golden fixtures > renders the scripted turn at 68c none ascii 1`] = `
   │                              │                               │
   ╰──────────────────────────────┴───────────────────────────────╯
 
-                     AI coding & security agent
+                          AI coding agent
    Welcome to clai v3.17.0!  /help commands · /history past chats
 ── user closed
 > add pagination to the users endpoint and return metadata in the
@@ -614,7 +614,7 @@ exports[`golden fixtures > renders the scripted turn at 68c none unicode 1`] = `
   │                              │                               │
   ╰──────────────────────────────┴───────────────────────────────╯
 
-                     AI coding & security agent
+                          AI coding agent
    Welcome to clai v3.17.0!  /help commands · /history past chats
 ── user closed
 › add pagination to the users endpoint and return metadata in the
@@ -677,7 +677,7 @@ exports[`golden fixtures > renders the scripted turn at 68c truecolor ascii 1`] 
   [38;2;46;235;255m│[39m                              [38;2;46;235;255m│[39m                               [38;2;46;235;255m│[39m
   [38;2;46;235;255m╰──────────────────────────────┴───────────────────────────────╯[39m
 
-                     [38;2;244;244;245mAI coding & security agent[39m
+                          [38;2;244;244;245mAI coding agent[39m
    [38;2;95;215;95m[1mWelcome to clai v3.17.0![22m[39m  [38;2;103;232;249m/help[39m[38;2;161;161;170m commands[39m[38;2;113;113;122m · [39m[38;2;103;232;249m/history[39m[38;2;161;161;170m past chats[39m
 ── user closed
 [48;2;28;28;32m[38;2;245;179;81m> [39m[38;2;244;244;245madd pagination to the users endpoint and return metadata in the [39m  [0m
@@ -685,7 +685,7 @@ exports[`golden fixtures > renders the scripted turn at 68c truecolor ascii 1`] 
 ── thinking closed
 [38;2;167;139;250m[1m* Reasoning[22m[39m[38;2;113;113;122m - 0.4s - ~18 tokens[39m[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -740,7 +740,7 @@ exports[`golden fixtures > renders the scripted turn at 68c truecolor unicode 1`
   [38;2;46;235;255m│[39m                              [38;2;46;235;255m│[39m                               [38;2;46;235;255m│[39m
   [38;2;46;235;255m╰──────────────────────────────┴───────────────────────────────╯[39m
 
-                     [38;2;244;244;245mAI coding & security agent[39m
+                          [38;2;244;244;245mAI coding agent[39m
    [38;2;95;215;95m[1mWelcome to clai v3.17.0![22m[39m  [38;2;103;232;249m/help[39m[38;2;161;161;170m commands[39m[38;2;113;113;122m · [39m[38;2;103;232;249m/history[39m[38;2;161;161;170m past chats[39m
 ── user closed
 [48;2;28;28;32m[38;2;245;179;81m› [39m[38;2;244;244;245madd pagination to the users endpoint and return metadata in the [39m  [0m
@@ -748,7 +748,7 @@ exports[`golden fixtures > renders the scripted turn at 68c truecolor unicode 1`
 ── thinking closed
 [38;2;167;139;250m[1m• Reasoning[22m[39m[38;2;113;113;122m · 0.4s · ~18 tokens[39m[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -803,7 +803,7 @@ exports[`golden fixtures > renders the scripted turn at 80c none ascii 1`] = `
   │                                    │                                     │
   ╰────────────────────────────────────┴─────────────────────────────────────╯
 
-     AI coding & security agent for the terminal · ask, plan & agent modes
+           AI coding agent for the terminal · ask, plan & agent modes
          Welcome to clai v3.17.0!  /help commands · /history past chats
 ── user closed
 > add pagination to the users endpoint and return metadata in the response body
@@ -865,7 +865,7 @@ exports[`golden fixtures > renders the scripted turn at 80c none unicode 1`] = `
   │                                    │                                     │
   ╰────────────────────────────────────┴─────────────────────────────────────╯
 
-     AI coding & security agent for the terminal · ask, plan & agent modes
+           AI coding agent for the terminal · ask, plan & agent modes
          Welcome to clai v3.17.0!  /help commands · /history past chats
 ── user closed
 › add pagination to the users endpoint and return metadata in the response body
@@ -927,14 +927,14 @@ exports[`golden fixtures > renders the scripted turn at 80c truecolor ascii 1`] 
   [38;2;46;235;255m│[39m                                    [38;2;46;235;255m│[39m                                     [38;2;46;235;255m│[39m
   [38;2;46;235;255m╰────────────────────────────────────┴─────────────────────────────────────╯[39m
 
-     [38;2;244;244;245mAI coding & security agent for the terminal · ask, plan & agent modes[39m
+           [38;2;244;244;245mAI coding agent for the terminal · ask, plan & agent modes[39m
          [38;2;95;215;95m[1mWelcome to clai v3.17.0![22m[39m  [38;2;103;232;249m/help[39m[38;2;161;161;170m commands[39m[38;2;113;113;122m · [39m[38;2;103;232;249m/history[39m[38;2;161;161;170m past chats[39m
 ── user closed
 [48;2;28;28;32m[38;2;245;179;81m> [39m[38;2;244;244;245madd pagination to the users endpoint and return metadata in the response body[39m [0m
 ── thinking closed
 [38;2;167;139;250m[1m* Reasoning[22m[39m[38;2;113;113;122m - 0.4s - ~18 tokens[39m[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -989,14 +989,14 @@ exports[`golden fixtures > renders the scripted turn at 80c truecolor unicode 1`
   [38;2;46;235;255m│[39m                                    [38;2;46;235;255m│[39m                                     [38;2;46;235;255m│[39m
   [38;2;46;235;255m╰────────────────────────────────────┴─────────────────────────────────────╯[39m
 
-     [38;2;244;244;245mAI coding & security agent for the terminal · ask, plan & agent modes[39m
+           [38;2;244;244;245mAI coding agent for the terminal · ask, plan & agent modes[39m
          [38;2;95;215;95m[1mWelcome to clai v3.17.0![22m[39m  [38;2;103;232;249m/help[39m[38;2;161;161;170m commands[39m[38;2;113;113;122m · [39m[38;2;103;232;249m/history[39m[38;2;161;161;170m past chats[39m
 ── user closed
 [48;2;28;28;32m[38;2;245;179;81m› [39m[38;2;244;244;245madd pagination to the users endpoint and return metadata in the response body[39m [0m
 ── thinking closed
 [38;2;167;139;250m[1m• Reasoning[22m[39m[38;2;113;113;122m · 0.4s · ~18 tokens[39m[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -1050,7 +1050,7 @@ exports[`golden fixtures > renders the scripted turn at 96c none ascii 1`] = `
   │                                            │                                             │
   ╰────────────────────────────────────────────┴─────────────────────────────────────────────╯
 
-             AI coding & security agent for the terminal · ask, plan & agent modes
+                   AI coding agent for the terminal · ask, plan & agent modes
      Welcome to clai v3.17.0!  /help commands · /history past chats · shift+tab switch mode
 ── user closed
 > add pagination to the users endpoint and return metadata in the response body
@@ -1111,7 +1111,7 @@ exports[`golden fixtures > renders the scripted turn at 96c none unicode 1`] = `
   │                                            │                                             │
   ╰────────────────────────────────────────────┴─────────────────────────────────────────────╯
 
-             AI coding & security agent for the terminal · ask, plan & agent modes
+                   AI coding agent for the terminal · ask, plan & agent modes
      Welcome to clai v3.17.0!  /help commands · /history past chats · shift+tab switch mode
 ── user closed
 › add pagination to the users endpoint and return metadata in the response body
@@ -1172,14 +1172,14 @@ exports[`golden fixtures > renders the scripted turn at 96c truecolor ascii 1`] 
   [38;2;46;235;255m│[39m                                            [38;2;46;235;255m│[39m                                             [38;2;46;235;255m│[39m
   [38;2;46;235;255m╰────────────────────────────────────────────┴─────────────────────────────────────────────╯[39m
 
-             [38;2;244;244;245mAI coding & security agent for the terminal · ask, plan & agent modes[39m
+                   [38;2;244;244;245mAI coding agent for the terminal · ask, plan & agent modes[39m
      [38;2;95;215;95m[1mWelcome to clai v3.17.0![22m[39m  [38;2;103;232;249m/help[39m[38;2;161;161;170m commands[39m[38;2;113;113;122m · [39m[38;2;103;232;249m/history[39m[38;2;161;161;170m past chats[39m[38;2;113;113;122m · [39m[38;2;103;232;249mshift+tab[39m[38;2;161;161;170m switch mode[39m
 ── user closed
 [48;2;28;28;32m[38;2;245;179;81m> [39m[38;2;244;244;245madd pagination to the users endpoint and return metadata in the response body[39m                 [0m
 ── thinking closed
 [38;2;167;139;250m[1m* Reasoning[22m[39m[38;2;113;113;122m - 0.4s - ~18 tokens[39m[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -1233,14 +1233,14 @@ exports[`golden fixtures > renders the scripted turn at 96c truecolor unicode 1`
   [38;2;46;235;255m│[39m                                            [38;2;46;235;255m│[39m                                             [38;2;46;235;255m│[39m
   [38;2;46;235;255m╰────────────────────────────────────────────┴─────────────────────────────────────────────╯[39m
 
-             [38;2;244;244;245mAI coding & security agent for the terminal · ask, plan & agent modes[39m
+                   [38;2;244;244;245mAI coding agent for the terminal · ask, plan & agent modes[39m
      [38;2;95;215;95m[1mWelcome to clai v3.17.0![22m[39m  [38;2;103;232;249m/help[39m[38;2;161;161;170m commands[39m[38;2;113;113;122m · [39m[38;2;103;232;249m/history[39m[38;2;161;161;170m past chats[39m[38;2;113;113;122m · [39m[38;2;103;232;249mshift+tab[39m[38;2;161;161;170m switch mode[39m
 ── user closed
 [48;2;28;28;32m[38;2;245;179;81m› [39m[38;2;244;244;245madd pagination to the users endpoint and return metadata in the response body[39m                 [0m
 ── thinking closed
 [38;2;167;139;250m[1m• Reasoning[22m[39m[38;2;113;113;122m · 0.4s · ~18 tokens[39m[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -1294,7 +1294,7 @@ exports[`golden fixtures > renders the scripted turn at 120c none ascii 1`] = `
   │                                                        │                                                         │
   ╰────────────────────────────────────────────────────────┴─────────────────────────────────────────────────────────╯
 
-                         AI coding & security agent for the terminal · ask, plan & agent modes
+                               AI coding agent for the terminal · ask, plan & agent modes
                  Welcome to clai v3.17.0!  /help commands · /history past chats · shift+tab switch mode
 ── user closed
 > add pagination to the users endpoint and return metadata in the response body
@@ -1355,7 +1355,7 @@ exports[`golden fixtures > renders the scripted turn at 120c none unicode 1`] = 
   │                                                        │                                                         │
   ╰────────────────────────────────────────────────────────┴─────────────────────────────────────────────────────────╯
 
-                         AI coding & security agent for the terminal · ask, plan & agent modes
+                               AI coding agent for the terminal · ask, plan & agent modes
                  Welcome to clai v3.17.0!  /help commands · /history past chats · shift+tab switch mode
 ── user closed
 › add pagination to the users endpoint and return metadata in the response body
@@ -1416,14 +1416,14 @@ exports[`golden fixtures > renders the scripted turn at 120c truecolor ascii 1`]
   [38;2;46;235;255m│[39m                                                        [38;2;46;235;255m│[39m                                                         [38;2;46;235;255m│[39m
   [38;2;46;235;255m╰────────────────────────────────────────────────────────┴─────────────────────────────────────────────────────────╯[39m
 
-                         [38;2;244;244;245mAI coding & security agent for the terminal · ask, plan & agent modes[39m
+                               [38;2;244;244;245mAI coding agent for the terminal · ask, plan & agent modes[39m
                  [38;2;95;215;95m[1mWelcome to clai v3.17.0![22m[39m  [38;2;103;232;249m/help[39m[38;2;161;161;170m commands[39m[38;2;113;113;122m · [39m[38;2;103;232;249m/history[39m[38;2;161;161;170m past chats[39m[38;2;113;113;122m · [39m[38;2;103;232;249mshift+tab[39m[38;2;161;161;170m switch mode[39m
 ── user closed
 [48;2;28;28;32m[38;2;245;179;81m> [39m[38;2;244;244;245madd pagination to the users endpoint and return metadata in the response body[39m                                         [0m
 ── thinking closed
 [38;2;167;139;250m[1m* Reasoning[22m[39m[38;2;113;113;122m - 0.4s - ~18 tokens[39m[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -1477,14 +1477,14 @@ exports[`golden fixtures > renders the scripted turn at 120c truecolor unicode 1
   [38;2;46;235;255m│[39m                                                        [38;2;46;235;255m│[39m                                                         [38;2;46;235;255m│[39m
   [38;2;46;235;255m╰────────────────────────────────────────────────────────┴─────────────────────────────────────────────────────────╯[39m
 
-                         [38;2;244;244;245mAI coding & security agent for the terminal · ask, plan & agent modes[39m
+                               [38;2;244;244;245mAI coding agent for the terminal · ask, plan & agent modes[39m
                  [38;2;95;215;95m[1mWelcome to clai v3.17.0![22m[39m  [38;2;103;232;249m/help[39m[38;2;161;161;170m commands[39m[38;2;113;113;122m · [39m[38;2;103;232;249m/history[39m[38;2;161;161;170m past chats[39m[38;2;113;113;122m · [39m[38;2;103;232;249mshift+tab[39m[38;2;161;161;170m switch mode[39m
 ── user closed
 [48;2;28;28;32m[38;2;245;179;81m› [39m[38;2;244;244;245madd pagination to the users endpoint and return metadata in the response body[39m                                         [0m
 ── thinking closed
 [38;2;167;139;250m[1m• Reasoning[22m[39m[38;2;113;113;122m · 0.4s · ~18 tokens[39m[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -1538,7 +1538,7 @@ exports[`golden fixtures > renders the scripted turn at 200c none ascii 1`] = `
   │                                                                                                │                                                                                                 │
   ╰────────────────────────────────────────────────────────────────────────────────────────────────┴─────────────────────────────────────────────────────────────────────────────────────────────────╯
 
-                                                                 AI coding & security agent for the terminal · ask, plan & agent modes
+                                                                       AI coding agent for the terminal · ask, plan & agent modes
                                                          Welcome to clai v3.17.0!  /help commands · /history past chats · shift+tab switch mode
 ── user closed
 > add pagination to the users endpoint and return metadata in the response body
@@ -1599,7 +1599,7 @@ exports[`golden fixtures > renders the scripted turn at 200c none unicode 1`] = 
   │                                                                                                │                                                                                                 │
   ╰────────────────────────────────────────────────────────────────────────────────────────────────┴─────────────────────────────────────────────────────────────────────────────────────────────────╯
 
-                                                                 AI coding & security agent for the terminal · ask, plan & agent modes
+                                                                       AI coding agent for the terminal · ask, plan & agent modes
                                                          Welcome to clai v3.17.0!  /help commands · /history past chats · shift+tab switch mode
 ── user closed
 › add pagination to the users endpoint and return metadata in the response body
@@ -1660,14 +1660,14 @@ exports[`golden fixtures > renders the scripted turn at 200c truecolor ascii 1`]
   [38;2;46;235;255m│[39m                                                                                                [38;2;46;235;255m│[39m                                                                                                 [38;2;46;235;255m│[39m
   [38;2;46;235;255m╰────────────────────────────────────────────────────────────────────────────────────────────────┴─────────────────────────────────────────────────────────────────────────────────────────────────╯[39m
 
-                                                                 [38;2;244;244;245mAI coding & security agent for the terminal · ask, plan & agent modes[39m
+                                                                       [38;2;244;244;245mAI coding agent for the terminal · ask, plan & agent modes[39m
                                                          [38;2;95;215;95m[1mWelcome to clai v3.17.0![22m[39m  [38;2;103;232;249m/help[39m[38;2;161;161;170m commands[39m[38;2;113;113;122m · [39m[38;2;103;232;249m/history[39m[38;2;161;161;170m past chats[39m[38;2;113;113;122m · [39m[38;2;103;232;249mshift+tab[39m[38;2;161;161;170m switch mode[39m
 ── user closed
 [48;2;28;28;32m[38;2;245;179;81m> [39m[38;2;244;244;245madd pagination to the users endpoint and return metadata in the response body[39m                                                                                                                         [0m
 ── thinking closed
 [38;2;167;139;250m[1m* Reasoning[22m[39m[38;2;113;113;122m - 0.4s - ~18 tokens[39m[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -1721,14 +1721,14 @@ exports[`golden fixtures > renders the scripted turn at 200c truecolor unicode 1
   [38;2;46;235;255m│[39m                                                                                                [38;2;46;235;255m│[39m                                                                                                 [38;2;46;235;255m│[39m
   [38;2;46;235;255m╰────────────────────────────────────────────────────────────────────────────────────────────────┴─────────────────────────────────────────────────────────────────────────────────────────────────╯[39m
 
-                                                                 [38;2;244;244;245mAI coding & security agent for the terminal · ask, plan & agent modes[39m
+                                                                       [38;2;244;244;245mAI coding agent for the terminal · ask, plan & agent modes[39m
                                                          [38;2;95;215;95m[1mWelcome to clai v3.17.0![22m[39m  [38;2;103;232;249m/help[39m[38;2;161;161;170m commands[39m[38;2;113;113;122m · [39m[38;2;103;232;249m/history[39m[38;2;161;161;170m past chats[39m[38;2;113;113;122m · [39m[38;2;103;232;249mshift+tab[39m[38;2;161;161;170m switch mode[39m
 ── user closed
 [48;2;28;28;32m[38;2;245;179;81m› [39m[38;2;244;244;245madd pagination to the users endpoint and return metadata in the response body[39m                                                                                                                         [0m
 ── thinking closed
 [38;2;167;139;250m[1m• Reasoning[22m[39m[38;2;113;113;122m · 0.4s · ~18 tokens[39m[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 

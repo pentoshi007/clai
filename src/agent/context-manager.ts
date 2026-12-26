@@ -71,13 +71,13 @@ function earlierTurnNotes(middle: ChatMessage[]): string {
   return bullets.join("\n");
 }
 
-function mechanicalMemory(messages: ChatMessage[], middle: ChatMessage[], retained: ReadonlySet<ChatMessage>, skills: ReturnType<typeof compactedSkills>): ChatMessage {
+function mechanicalMemory(messages: ChatMessage[], middle: ChatMessage[], retained: ReadonlySet<ChatMessage>, skills: ReturnType<typeof compactedSkills>, identity?: import("../identity.js").Identity): ChatMessage {
   const userInstructions = carriedUserInstructions(messages);
   const prompts = recentUserPrompts(messages);
   const live = hasCompletedConversationTurn(messages) ? undefined : latestUserMessage(messages);
   const quoted = new Set(prompts.map(prompt => prompt.message));
   const notes = earlierTurnNotes(middle.filter(message => !quoted.has(message)));
-  const sections = [renderUserInstructions(userInstructions), notes, renderSkillRecovery(skills), renderRecentUserPrompts(prompts, live, retained)];
+  const sections = [renderUserInstructions(userInstructions), notes, renderSkillRecovery(skills, identity), renderRecentUserPrompts(prompts, live, retained)];
   return {
     role: "system",
     content: `${MECHANICAL_MEMORY_PREFIX} to fit the context budget. Full artifacts (when produced) are saved on disk and can be expanded with /output.\n\n${sections.filter(Boolean).join("\n\n")}`,
@@ -99,13 +99,13 @@ export function compactMessages(messages: ChatMessage[], options: CompactOptions
   const start = compactionHistoryStart(messages);
   const tailStart = expandKeepStartForToolPairs(messages, Math.max(start, messages.length - keepRecent));
   const latestUser = latestUserMessage(messages);
-  const skills = compactedSkills(messages);
+  const skills = compactedSkills(messages, options.identity);
   const active = activeSkillMessages(messages, hasCompletedConversationTurn(messages) ? undefined : latestUser);
   if (latestUser) active.add(latestUser);
   const middle = messages.slice(start, tailStart).filter(message => !active.has(message));
   if (!middle.length && !latestUser) return messages;
   const retained = retainedContinuation(messages, tailStart, active);
-  const memo = mechanicalMemory(messages, middle, new Set(retained), skills);
+  const memo = mechanicalMemory(messages, middle, new Set(retained), skills, options.identity);
   const ledger = [...messages].reverse().find(isResponderResultLedgerMessage);
   const tail = trimContinuation(retained, active, new Set(), { tool: 6_000, assistant: 8_000, user: 8_000 });
   const compacted = [...messages.slice(0, start), memo, ...(ledger ? [ledger] : []), ...tail];

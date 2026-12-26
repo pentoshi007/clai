@@ -164,6 +164,28 @@ describe("hasLoadedSupermanSkill", () => {
       ]),
     ).toBe(false);
   });
+
+  it("keeps detecting clai-superman-skill even after 12 other skills are loaded", () => {
+    const messages = supermanLoadMessages();
+    for (let i = 0; i < 13; i += 1) {
+      const name = `extra-skill-${i}`;
+      messages.push(
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: `extra-${i}`, name: "skill.load", args: { name } }],
+        },
+        {
+          role: "tool",
+          toolCallId: `extra-${i}`,
+          name: "skill.load",
+          ok: true,
+          content: `Tool skill.load result (exit=0, ok=true):\nskill: ${name} [user]\nfile: /tmp/skills/${name}/SKILL.md\n\n---\n\nBody.`,
+        },
+      );
+    }
+    expect(hasLoadedSupermanSkill(messages)).toBe(true);
+  });
 });
 
 describe("maybeAppendSecurityReminder", () => {
@@ -188,6 +210,9 @@ describe("maybeAppendSecurityReminder", () => {
     expect(first.content).toMatch(/mid-test/i);
     expect(first.content).toMatch(/ignore if not security work/i);
     expect(first.content).toMatch(/already read|not needed/i);
+    expect(first.content).toMatch(/frontier\/dead-ends\/capabilities/i);
+    expect(first.content).toMatch(/negation-audit/i);
+    expect(first.content).toMatch(/checkpoint on budget/i);
     expect(estimateMessageTokens(first)).toBeLessThan(160);
 
     tokens = 125_000;
@@ -427,12 +452,13 @@ describe("runAgentTurn integration and cache prefix stability", () => {
       ]);
     });
 
-    const session = createSessionPolicy("sec-reminder-live");
+    const session = createSessionPolicy("sec-reminder-live", "hacker");
     await runAgentTurn("continue the authorized pentest", {
       provider: "river",
       model: "deepseek-ai/DeepSeek-V4.1-Flash-1017",
       contextLimitTokens: 256_000,
       session,
+      identity: "hacker",
       toolCalling: "native",
       autoConfirm: true,
       maxSteps: 4,

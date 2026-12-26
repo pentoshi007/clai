@@ -10,6 +10,7 @@ export interface ComposerPlaceholderInput {
   readonly width: number;
   /** How this frontend inserts a newline, e.g. `Shift+Enter newline`. */
   readonly newlineLabel: string;
+  readonly identitySwitchHint?: string | undefined;
   readonly unicode?: boolean | undefined;
 }
 
@@ -26,6 +27,7 @@ export function composerPlaceholder(input: ComposerPlaceholderInput): string {
   const separator = unicode ? " · " : " - ";
   const hints = [
     "ask anything",
+    ...(input.identitySwitchHint ? [input.identitySwitchHint] : []),
     "@ file or folder",
     input.newlineLabel,
     unicode ? "⇧⇥ mode" : "shift+tab mode",

@@ -52,6 +52,7 @@ export const providerIds = [
 
 export type ProviderId = (typeof providerIds)[number];
 export type Mode = "ask" | "agent" | "plan";
+export type { Identity } from "./identity.js";
 export type RiskLevel = "safe" | "confirm" | "block";
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 

@@ -60,6 +60,7 @@ Answer these questions in order and write the answers down:
 | Same root cause across multiple locations with one fix | One systemic or root-cause report listing every affected location and the strongest demonstrated impact |
 | Resolved original, still reproducible or bypassed | Regression or incomplete-fix finding — submit as unique, cite the original, fix version/date and current proof |
 | Same class, unclear root cause or sink | Unresolved — inspect the code path or run a discriminating test before deciding duplicate or unique |
+| Duplicate with stronger proof, impact, scope, or reproducibility than the canonical | Merge the stronger evidence into the canonical and record the upgrade; never discard a stronger proof |
 
 Worked examples from Bugcrowd:
 

@@ -57,7 +57,8 @@ import { resolveTurnInput } from "../../attachments/service.js";
 import { clearTextOnlyModels } from "../../llm/tool-protocol.js";
 import { prefetchProviderCatalog } from "../../llm/catalog-prefetch.js";
 import { publishRouteReasoningVocabulary } from "../../llm/route-vocabulary.js";
-import { getConfig, getProviderModel } from "../../store/config.js";
+import { getConfig, getDefaultIdentity, getProviderModel, setDefaultIdentity } from "../../store/config.js";
+import { resolveIdentity, type Identity } from "../../identity.js";
 import { beginSessionWorkspace, getActiveSessionWorkspace, type SessionWorkspace } from "../../store/session-workspace.js";
 import { safeCwd } from "../../os/cwd.js";
 import { materializeHistoryImages } from "../../store/history.js";
@@ -142,6 +143,7 @@ export interface SubagentsRuntimeState {
 export interface SessionState {
   readonly sessionId: SessionId;
   readonly mode: Mode;
+  readonly identity: Identity;
   readonly provider: ProviderId | undefined;
   readonly model: string | undefined;
   readonly running: boolean;
@@ -174,6 +176,7 @@ export interface SessionControllerDeps {
   readonly provider?: ProviderId | undefined;
   readonly model?: string | undefined;
   readonly mode?: Mode | undefined;
+  readonly identity?: Identity | undefined;
   readonly confirm?: ConfirmationPort | undefined;
   readonly requestSecret?: SecretPort["request"] | undefined;
   readonly askUser?: QuestionPort["ask"] | undefined;
@@ -195,6 +198,7 @@ export type SessionStateListener = () => void;
 
 type SessionTurnOptions = TurnDisplayOptions & Pick<TurnRunOptions, "onStarted" | "onSubmitted"> & {
   materializeHistoryImages?: boolean | undefined;
+  historyPrompts?: readonly string[];
 };
 
 type HistoryLoadOptions = {
@@ -208,6 +212,7 @@ type HistoryLoadOptions = {
   workspaceCode?: string | undefined;
   provider?: ProviderId | undefined;
   model?: string | undefined;
+  identity?: Identity | undefined;
   transcript?: readonly ClassicTranscriptItem[] | undefined;
   changes?: readonly FileLineChanges[] | undefined;
   unsyncedItemIds?: readonly string[] | undefined;
@@ -244,6 +249,7 @@ export class SessionController implements Disposable {
   private readonly responder: SessionResponder | undefined;
   private provider: ProviderId | undefined;
   private model: string | undefined;
+  private identityValue: Identity;
   private mode: Mode;
   private followUpMode: FollowUpMode = "steer";
   private compactingFlag = false;
@@ -297,9 +303,10 @@ export class SessionController implements Disposable {
     });
     this.provider = deps.provider;
     this.model = deps.model;
+    this.identityValue = deps.identity ?? getDefaultIdentity();
     this.mode = deps.mode ?? "agent";
     this.thinkingValue = sessionThinking(deps.thinking);
-    this.policy = createSessionPolicy(this.sessionIdValue);
+    this.policy = createSessionPolicy(this.sessionIdValue, this.identityValue);
     this.subagentsValue = this.createSubagents();
     this.policy.subagents = this.subagentsValue;
     void this.deps.interactiveSessions?.activateOwner(this.sessionIdValue).catch(() => undefined);
@@ -516,6 +523,7 @@ export class SessionController implements Disposable {
     return {
       sessionId: this.sessionIdValue,
       mode: this.mode,
+      identity: this.identityValue,
       provider: this.provider,
       model: this.model,
       running: this.turn.running,
@@ -725,8 +733,28 @@ export class SessionController implements Disposable {
     this.goal.scheduleWake();
   }
 
+  get identity(): Identity {
+    return this.identityValue;
+  }
+
+  setIdentity(identity: Identity, options?: { persistDefault?: boolean }): boolean {
+    if (identity === this.identityValue) return false;
+    if (this.turn.running || this.compactingFlag || this.activeCompactions.size > 0) return false;
+    this.identityValue = identity;
+    this.policy.identity = identity;
+    delete this.policy.planContextTracker;
+    this.lastMainRequestSnapshot = undefined;
+    if (identity === "developer") this.policy.securityReminder = undefined;
+    if (options?.persistDefault) setDefaultIdentity(identity);
+    this.contentVersion += 1;
+    this.notifyState();
+    void this.persistNow().catch(() => undefined);
+    return true;
+  }
+
   loadHistory(messages: readonly ChatMessage[], options: HistoryLoadOptions = {}): void {
     this.beginLifecycleGeneration();
+    if (options.identity !== undefined) this.identityValue = resolveIdentity(options.identity);
     this.applyRestoredModel(options);
     const healed: ChatMessage[] = messages.map((m) => ({ ...m }));
     repairToolProtocol(healed);
@@ -758,12 +786,13 @@ export class SessionController implements Disposable {
       }
       this.sessionIdValue = nextSessionId;
       this.sequencer.rebind(this.sessionIdValue);
-      this.policy = createSessionPolicy(this.sessionIdValue);
+      this.policy = createSessionPolicy(this.sessionIdValue, this.identityValue);
       this.persistence.rebind(options.persistenceRevision);
       void this.deps.interactiveSessions?.activateOwner(this.sessionIdValue).catch(() => undefined);
     } else {
       this.policy.securityReminder = undefined;
     }
+    this.policy.identity = this.identityValue;
     this.prompts.rebind();
     this.resetPromptHistory();
     this.changeLedger.restore(options.changes, options.transcript);
@@ -858,6 +887,7 @@ export class SessionController implements Disposable {
         stableSystem: capturedStableSystem(base),
         provider,
         model,
+        identity: this.identityValue,
         ...(provider === "codex" ? { thinking: { ...this.thinkingValue } } : {}),
         contextLimitTokens: effectiveContextWindowTokens(provider, model, customContextLimit(provider, model)),
         signal,
@@ -865,7 +895,7 @@ export class SessionController implements Disposable {
           if (generation === this.lifecycleGeneration) this.emitAuxiliaryUsage(result);
         },
       }),
-    );
+    this.identityValue);
     return evaluation.verdict;
   }
 
@@ -971,6 +1001,7 @@ export class SessionController implements Disposable {
 
   private createSubagents(): SubagentManager {
     const manager = new SubagentManager(this.sessionIdValue, {
+      identity: () => this.identityValue,
       ...(this.deps.noHistory ? {} : { store: createSubagentStore() }),
       onOperationUsage: (snapshot, subagentId) => this.recordAuxiliaryOperation(snapshot, subagentId),
       authorize: (call, decision) => this.authorizeSubagentTool(call, decision.reason),
@@ -1010,8 +1041,9 @@ export class SessionController implements Disposable {
     this.subagentDelivery.bind(this.subagentsValue);
   }
 
-  reset(options: { mintNewId?: boolean } = {}): void {
+  reset(options: { mintNewId?: boolean; identity?: Identity } = {}): void {
     this.beginLifecycleGeneration();
+    if (options.identity !== undefined) this.identityValue = resolveIdentity(options.identity);
     this.sequencer.rebind(this.sessionIdValue);
     this.history = [];
     this.contentVersion = 0;
@@ -1040,7 +1072,7 @@ export class SessionController implements Disposable {
     this.resetPromptHistory();
     this.changeLedger.restore();
     this.lateWork.clear();
-    this.policy = createSessionPolicy(this.sessionIdValue);
+    this.policy = createSessionPolicy(this.sessionIdValue, this.identityValue);
     this.replaceSubagents();
     this.notifyState();
   }
@@ -1074,6 +1106,7 @@ export class SessionController implements Disposable {
     return {
       provider,
       model,
+      identity: this.identityValue,
       history: [...this.history],
       contextLimitTokens,
       requestTokensBefore: this.requestScopedContextTokens(),
@@ -1081,7 +1114,7 @@ export class SessionController implements Disposable {
       successfulRequest: this.lastMainRequestSnapshot,
       requestSettings: { provider, model, thinking },
       requestPrefix: this.deps.agent.requestPrefix?.(
-        { provider, model, mode: this.mode, contextLimitTokens, thinking },
+        { provider, model, mode: this.mode, contextLimitTokens, thinking, identity: this.identityValue },
         this.policy,
       ),
     };
@@ -1119,6 +1152,7 @@ export class SessionController implements Disposable {
       ? this.deps.agent.requestPrefix?.({
           provider: source.provider, model: source.model, mode: "agent",
           contextLimitTokens: source.contextLimitTokens, thinking: source.requestSettings.thinking,
+          identity: this.identityValue,
         }, this.policy)
       : undefined;
     return withSessionAffinity(this.sessionIdValue, () =>
@@ -1149,7 +1183,7 @@ export class SessionController implements Disposable {
         },
         persistNow: () => this.persistNow(),
       }),
-    );
+    this.identityValue);
   }
 
   async compact(
@@ -1300,6 +1334,7 @@ export class SessionController implements Disposable {
       ...(this.provider ? { provider: this.provider } : {}),
       ...(this.model ? { model: this.model } : {}),
       thinking: { ...this.thinkingValue },
+      identity: this.identityValue,
       location: {
         cwd: safeCwd(),
         ...(workspace ? { workspaceFolder: workspace.folderName, workspaceCode: workspace.code } : {}),
@@ -1437,6 +1472,7 @@ export class SessionController implements Disposable {
       prompt,
       thinking: this.thinkingValue,
       mode: this.mode,
+      identity: this.identityValue,
       provider,
       model,
       history: this.history,
@@ -1478,10 +1514,12 @@ export class SessionController implements Disposable {
 
   private captureTurnPrompt(input: TurnRequestInput, effort: SessionPromptInput["effort"], opts?: SessionTurnOptions): void {
     if (!this.isPromptHistoryEnabled() || opts?.displayPrompt === null || opts?.internal) return;
-    const content = opts?.displayPrompt ?? input.prompt;
-    if (!content.trim() || isInternalChatMessage({ role: "user", content })) return;
-    void this.appendCapturedPrompt({ content, timestamp: this.contextTimestamp(), provider: input.provider, model: input.model, effort })
-      .catch(() => undefined);
+    const prompts = opts?.historyPrompts ?? [opts?.displayPrompt ?? input.prompt];
+    for (const content of prompts) {
+      if (!content.trim() || isInternalChatMessage({ role: "user", content })) continue;
+      void this.appendCapturedPrompt({ content, timestamp: this.contextTimestamp(), provider: input.provider, model: input.model, effort })
+        .catch(() => undefined);
+    }
   }
 
   private turnOptions(input: TurnRequestInput, turnGeneration: number, opts?: SessionTurnOptions): TurnRunOptions {

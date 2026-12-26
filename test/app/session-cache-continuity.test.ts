@@ -199,7 +199,7 @@ describe("queued turn cache continuity", () => {
     session.enqueue("Explain the remaining implications without tools.");
     session.enqueue("Summarize the explanation without tools.");
     await session.drain();
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(3);
     const last = requests.at(-1)!;
     const requestTokens = accountAssembledRequest({
       provider,
@@ -213,17 +213,17 @@ describe("queued turn cache continuity", () => {
     if (compaction === "manual") {
       const compacted = await session.compact(undefined, 2, undefined, { persist: false });
       expect(compacted.summarized).toBe(true);
-      expect(requests).toHaveLength(5);
+      expect(requests).toHaveLength(4);
     } else {
       session.setContextLimitTokens(Math.ceil(requestTokens / 0.8));
       const continued = await session.submit("Explain the final implications without tools.");
       expect(continued.status).toBe("completed");
-      expect(requests).toHaveLength(6);
-      expect(JSON.stringify(requests[5]!.messages).length).toBeLessThan(JSON.stringify(last.messages).length);
+      expect(requests).toHaveLength(5);
+      expect(JSON.stringify(requests[4]!.messages).length).toBeLessThan(JSON.stringify(last.messages).length);
     }
-    expect(requests[4]!.purpose).toBe("compaction");
+    expect(requests[3]!.purpose).toBe("compaction");
     expect(new Set(affinities)).toEqual(new Set([`cache-${provider}-${dialect}`]));
-    expectWirePrefixes(requests.slice(0, 5), dialect);
+    expectWirePrefixes(requests.slice(0, 4), dialect);
   }, 60_000);
 });
 

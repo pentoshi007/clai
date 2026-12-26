@@ -53,6 +53,32 @@ describe("native prompts", () => {
     expect(p).not.toContain("```tool");
   });
 
+  it("keeps native slim and full prompts for both identities", () => {
+    for (const identity of ["developer", "hacker"] as const) {
+      const slim = renderAgentSystemPrompt("fs.read", { nativeTools: true, identity });
+      const full = renderAgentSystemPrompt("fs.read", { nativeTools: true, slimNative: false, identity });
+      const heading = identity === "hacker" ? "AUTONOMOUS HACKER" : "SOFTWARE ENGINEER & ARCHITECT";
+      expect(slim).toContain("platform tool interface");
+      expect(slim).not.toContain("```tool");
+      expect(slim).toContain(heading);
+      expect(full).toContain(heading);
+      expect(full.length).toBeGreaterThan(slim.length);
+    }
+    expect(renderAgentSystemPrompt("fs.read", { nativeTools: true, identity: "developer" }))
+      .not.toContain("PENTEST METHODOLOGY");
+    expect(renderAgentSystemPrompt("fs.read", { nativeTools: true, identity: "hacker" }))
+      .toContain("PENTEST METHODOLOGY");
+  });
+
+  it("keeps ask native prompts identity-specific", () => {
+    const developer = renderAskSystemPrompt({ nativeTools: true });
+    const hacker = renderAskSystemPrompt({ nativeTools: true, identity: "hacker" });
+    expect(developer).toContain("SOFTWARE ENGINEER & ARCHITECT");
+    expect(developer).not.toContain("OFFENSIVE SECURITY SPECIALIST");
+    expect(hacker).toContain("OFFENSIVE SECURITY SPECIALIST");
+    expect(hacker).not.toContain("SOFTWARE ENGINEER & ARCHITECT");
+  });
+
   it("delegates long finite work to Responder in every agent prompt variant", () => {
     const tools = "shell.exec, terminal.start, fs.edit";
     const prompts = [

@@ -13,7 +13,8 @@ import type {
 import { missingStableSystem, planCompactionReplay } from "../compaction-executor.js";
 import { projectToolHistory } from "../tool-history.js";
 import { canRetryWithExcerpt } from "./goal-failure.js";
-import { GOAL_EVALUATOR_SYSTEM_PROMPT, goalEvaluationPrompt } from "./goal-prompts.js";
+import { goalEvaluatorSystemPrompt, goalEvaluationPrompt } from "./goal-prompts.js";
+import type { Identity } from "../../identity.js";
 import { parseGoalVerdict, type GoalVerdict } from "./goal-verdict.js";
 
 const VERDICT_OUTPUT_TOKENS = 1024;
@@ -39,6 +40,7 @@ export interface GoalEvaluationInput {
   readonly thinking?: ReasoningPreference | undefined;
   readonly contextLimitTokens?: number | undefined;
   readonly signal: AbortSignal;
+  readonly identity?: Identity | undefined;
   readonly onUsage?: ((result: CompletionResult) => void) | undefined;
 }
 
@@ -136,23 +138,24 @@ export function buildGoalExcerpt(history: readonly ChatMessage[], budgetChars = 
   return [header, "", lines.join("\n\n")].join("\n");
 }
 
-function excerptBudgetChars(prompt: string, contextLimitTokens: number | undefined): number {
+function excerptBudgetChars(prompt: string, contextLimitTokens: number | undefined, systemPrompt: string): number {
   if (contextLimitTokens === undefined) return EXCERPT_BUDGET_CHARS;
   const available = (contextLimitTokens - EXCERPT_OUTPUT_TOKENS) * EXCERPT_CHARS_PER_TOKEN -
-    GOAL_EVALUATOR_SYSTEM_PROMPT.length - prompt.length;
+    systemPrompt.length - prompt.length;
   return Math.max(MIN_EXCERPT_BUDGET_CHARS, Math.min(EXCERPT_BUDGET_CHARS, available));
 }
 
 export function buildGoalExcerptRequest(input: GoalEvaluationInput): CompletionRequest {
   const history = projectToolHistory(input.history).messages;
   const prompt = goalEvaluationPrompt(input.objective);
-  const excerpt = buildGoalExcerpt(history, excerptBudgetChars(prompt, input.contextLimitTokens));
+  const systemPrompt = goalEvaluatorSystemPrompt(input.identity);
+  const excerpt = buildGoalExcerpt(history, excerptBudgetChars(prompt, input.contextLimitTokens, systemPrompt));
   return {
     provider: input.provider,
     model: input.model,
     purpose: "auxiliary",
     messages: [
-      { role: "system", content: GOAL_EVALUATOR_SYSTEM_PROMPT },
+      { role: "system", content: systemPrompt },
       { role: "user", content: `${excerpt}\n\n${prompt}` },
     ],
     temperature: 0.1,

@@ -3,6 +3,7 @@ import type { PromptMutex } from "./turn/tool-call-preparation.js";
 import type { PlanContextTracker } from "./plan/context-delta.js";
 import type { EngagementPolicyEngine } from "../safety/engagement-policy.js";
 import type { SecurityReminderState } from "./security-reminders.js";
+import type { Identity } from "../identity.js";
 
 export interface SessionPolicy {
   subagents?: SubagentManager;
@@ -14,12 +15,14 @@ export interface SessionPolicy {
   compactPromptModes?: Map<string, boolean>;
   planContextTracker?: PlanContextTracker;
   securityReminder?: SecurityReminderState | undefined;
+  identity?: Identity | undefined;
   planApproved: { value: boolean };
 }
 
-export function createSessionPolicy(sessionId?: string): SessionPolicy {
+export function createSessionPolicy(sessionId?: string, identity?: Identity): SessionPolicy {
   return {
     allow: new Set(),
+    ...(identity ? { identity } : {}),
     compactPromptModes: new Map(),
     pentestAuthorized: { value: false },
     sessionId:

@@ -29,7 +29,7 @@ interface SessionPromptQueueDeps {
   readonly notice: (text: string) => void;
   readonly runTurn: (
     prompt: string,
-    options?: TurnDisplayOptions & { readonly onSubmitted?: (() => void) | undefined },
+    options?: TurnDisplayOptions & { readonly onSubmitted?: () => void; readonly historyPrompts?: readonly string[] },
   ) => Promise<TurnResult>;
   readonly load?: (() => readonly PersistedQueuedPrompt[]) | undefined;
   readonly save?: ((prompts: readonly PersistedQueuedPrompt[]) => void) | undefined;
@@ -42,6 +42,18 @@ interface PromptEntry {
   readonly options?: TurnDisplayOptions | undefined;
   readonly preserveOnCancel: boolean;
   steer?: SteerScope | undefined;
+  requiresSetup?: boolean;
+}
+
+function queuedTurn(entries: readonly PromptEntry[]) {
+  const first = entries[0]!;
+  if (entries.length === 1) return { prompt: first.text, options: first.options };
+  const prompt = entries.map(entry => entry.text).join("\n\n");
+  const historyPrompts = entries.flatMap(({ text, options }) => {
+    const label = options?.displayPrompt;
+    return label === null || label === "" ? [] : [label ?? text];
+  });
+  return { prompt, options: { displayPrompt: historyPrompts.join("\n\n") || null, historyPrompts } };
 }
 
 function toSteerEntry(entry: PromptEntry): SteerEntry {
@@ -67,7 +79,7 @@ export class SessionPromptQueue {
   private priorityId: number | undefined;
   private nextId = 0;
   private activeDrain: Promise<TurnResult[]> | undefined;
-  private inFlight: PromptEntry | undefined;
+  private inFlight: readonly PromptEntry[] | undefined;
   private editing: PromptEntry | undefined;
   private generation = 0;
 
@@ -111,7 +123,7 @@ export class SessionPromptQueue {
   private changed(): void {
     const priority = this.items.find((entry) => entry.id === this.priorityId);
     const waiting = priority ? [priority, ...this.items.filter((entry) => entry !== priority)] : this.items;
-    const pending = [this.inFlight, this.editing, ...waiting];
+    const pending = [...(this.inFlight ?? []), this.editing, ...waiting];
     const records = pending.flatMap((entry): PersistedQueuedPrompt[] => {
       if (!entry?.preserveOnCancel || entry.options?.internal) return [];
       return [{ id: entry.id, text: entry.text,
@@ -156,9 +168,10 @@ export class SessionPromptQueue {
     this.steering = scope;
     this.reserved.clear();
     const eligible = (entry: PromptEntry): boolean => entry.steer === scope && !this.reserved.has(entry);
+    const ready = () => this.steering === scope && !this.items.some(entry => entry.steer === scope && entry.requiresSetup);
     return {
-      pending: () => this.steering === scope && this.items.some(eligible),
-      claim: () => this.steering === scope ? this.claimSteers(scope, this.items.filter(eligible), onAccepted) : undefined,
+      pending: () => ready() && this.items.some(eligible),
+      claim: () => ready() && !this.reserved.size ? this.claimSteers(scope, this.items.filter(eligible), onAccepted) : undefined,
       subscribe: (listener) => {
         if (this.steering === scope) scope.add(listener);
         return () => { scope.delete(listener); };
@@ -175,32 +188,27 @@ export class SessionPromptQueue {
 
   private claimSteers(scope: SteerScope, entries: PromptEntry[], onAccepted: (entry: SteerEntry) => void): SteerBatch | undefined {
     if (!entries.length) return undefined;
-    const claimed = new Map(entries.map((entry) => [entry.id, entry]));
     for (const entry of entries) this.reserved.add(entry);
     this.deps.notifyState();
+    let open = true;
     const finish = (submitted: boolean): void => {
-      if (scope !== this.steering || !claimed.size) return;
-      const remaining = [...claimed.values()];
-      claimed.clear();
-      for (const entry of remaining) this.reserved.delete(entry);
+      if (scope !== this.steering || !open) return;
+      open = false;
+      this.reserved.clear();
       if (!submitted) { this.deps.notifyState(); return; }
-      for (const entry of remaining) {
-        this.removeEntry(entry);
-        onAccepted(toSteerEntry(entry));
-      }
+      for (const entry of entries) this.removeEntry(entry);
       this.changed();
+      for (const entry of entries) onAccepted(toSteerEntry(entry));
     };
     return {
       entries: entries.map(toSteerEntry),
       settle: () => finish(true),
       release: () => finish(false),
       keepQueued: (id) => {
-        const entry = claimed.get(id);
-        if (!entry || scope !== this.steering) return;
-        entry.steer = undefined;
-        claimed.delete(id);
-        this.reserved.delete(entry);
-        this.deps.notifyState();
+        const entry = entries.find(candidate => candidate.id === id);
+        if (!entry || !open || scope !== this.steering) return;
+        entry.requiresSetup = true;
+        finish(false);
       },
     };
   }
@@ -215,6 +223,7 @@ export class SessionPromptQueue {
     if (!entry) return;
     this.removeEntry(entry);
     this.changed();
+    if (entry.requiresSetup) entry.steer?.forEach(notify => notify());
   }
 
   take(index: number): string | undefined {
@@ -224,6 +233,7 @@ export class SessionPromptQueue {
     if (this.editing) this.items.unshift(this.editing);
     this.editing = entry;
     this.changed();
+    if (entry.requiresSetup) entry.steer?.forEach(notify => notify());
     return entry.text;
   }
 
@@ -231,8 +241,9 @@ export class SessionPromptQueue {
     const entry = this.editableAt(index);
     if (!entry) return;
     if (!text.trim()) { this.remove(index); return; }
-    this.items[this.items.indexOf(entry)] = { ...entry, text, options: entry.options?.internal ? entry.options : undefined };
+    this.items[index] = { ...entry, text, requiresSetup: false, options: entry.options?.internal ? entry.options : undefined };
     this.changed();
+    if (entry.steer === this.steering) entry.steer?.forEach(notify => notify());
   }
 
   reorder(fromIndex: number, toIndex: number): void {
@@ -260,7 +271,7 @@ export class SessionPromptQueue {
       this.deps.notice("compaction in progress — prompt queued to run as soon as it finishes");
       return;
     }
-    void this.submitEntry(entry).catch((error) => this.deps.notice(error instanceof Error ? error.message : "could not submit queued prompt"));
+    void this.submitEntries([entry]).catch((error) => this.deps.notice(error instanceof Error ? error.message : "could not submit queued prompt"));
   }
 
   enqueuePriority(prompt: string, displayPrompt?: string | undefined): void {
@@ -337,7 +348,7 @@ export class SessionPromptQueue {
       throw new Error("compaction is in progress; enqueue() while busy");
     }
     const edited = this.editedEntry(prompt, options, undefined);
-    return edited ? this.submitEntry(edited) : this.deps.runTurn(prompt, options);
+    return edited ? this.submitEntries([edited]) : this.deps.runTurn(prompt, options);
   }
 
   async drain(bypassGate = false): Promise<TurnResult[]> {
@@ -352,18 +363,18 @@ export class SessionPromptQueue {
     }
   }
 
-  private nextDrainEntry(bypassGate: boolean): PromptEntry | undefined {
+  private nextDrainBatch(bypassGate: boolean): PromptEntry[] | undefined {
     const priority = this.takePriorityEntry();
-    if (priority) return priority;
-    if (this.items.length === 0) return undefined;
-    if (!bypassGate) {
-      const gate = this.continuationGate();
-      if (!gate.proceed) {
-        this.deps.notice(pausedQueueNotice(gate));
-        return undefined;
-      }
+    if (priority) return [priority];
+    if (!this.items.length) return;
+    const gate = this.continuationGate();
+    if (!bypassGate && !gate.proceed) {
+      this.deps.notice(pausedQueueNotice(gate));
+      return;
     }
-    return this.items[0];
+    const internal = this.items.findIndex(entry => entry.options?.internal);
+    if (internal < 0) return this.items.slice();
+    return this.items.slice(0, Math.max(1, internal));
   }
 
   private async drainPending(bypassGate = false): Promise<TurnResult[]> {
@@ -371,14 +382,14 @@ export class SessionPromptQueue {
     const generation = this.generation;
     let allowBypass = bypassGate;
     while (generation === this.generation && !this.isBusy()) {
-      const entry = this.nextDrainEntry(allowBypass);
+      const batch = this.nextDrainBatch(allowBypass);
       allowBypass = false;
-      if (!entry) break;
+      if (!batch) break;
 
-      const result = await this.submitEntry(entry);
+      const result = await this.submitEntries(batch);
       results.push(result);
       if (generation !== this.generation) break;
-      if (this.items.includes(entry)) {
+      if (this.items.includes(batch[0]!)) {
         this.deps.notice("queued prompts paused because the model request was not submitted. Send or edit them when ready.");
         break;
       }
@@ -400,23 +411,23 @@ export class SessionPromptQueue {
     return this.items[index];
   }
 
-  private async submitEntry(entry: PromptEntry): Promise<TurnResult> {
-    const generation = this.generation;
-    const index = this.items.indexOf(entry);
-    if (index >= 0) this.items.splice(index, 1);
-    this.inFlight = entry;
+  private async submitEntries(entries: readonly PromptEntry[]): Promise<TurnResult> {
+    const { prompt, options } = queuedTurn(entries);
+    const index = this.items.indexOf(entries[0]!);
+    if (index >= 0) this.items.splice(index, entries.length);
+    this.inFlight = entries;
     this.changed();
     const onSubmitted = (): void => {
-      if (generation !== this.generation || this.inFlight !== entry) return;
+      if (this.inFlight !== entries) return;
       this.inFlight = undefined;
       this.changed();
     };
     try {
-      return await this.deps.runTurn(entry.text, { ...entry.options, onSubmitted });
+      return await this.deps.runTurn(prompt, { ...options, onSubmitted });
     } finally {
-      if (generation === this.generation && this.inFlight === entry) {
+      if (this.inFlight === entries) {
         this.inFlight = undefined;
-        this.items.unshift(entry);
+        this.items.unshift(...entries);
         this.changed();
       }
     }
@@ -428,7 +439,7 @@ export class SessionPromptQueue {
     steer: SteerScope | undefined,
   ): PromptEntry | undefined {
     if (!this.editing || options?.internal || !prompt.trim()) return undefined;
-    const entry: PromptEntry = { ...this.editing, text: prompt.trim(), options, steer };
+    const entry: PromptEntry = { ...this.editing, text: prompt.trim(), options, steer, requiresSetup: false };
     this.editing = undefined;
     return entry;
   }

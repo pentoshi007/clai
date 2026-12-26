@@ -1,5 +1,5 @@
 import { routeCompletionBudget } from "./output-budget.js";
-import { canShareBatch } from "./call-scheduling.js";
+import { batchLane } from "./call-scheduling.js";
 import type { BoundCall } from "../contracts.js";
 import type { EmptyResponseState } from "./empty-response.js";
 import type { OutputBudgetState } from "./output-budget.js";
@@ -10,7 +10,6 @@ import { appendAssistantWithTools } from "../../tool-history.js";
 import { bindToolCalls } from "./call-binding.js";
 import { buildRichStopSummary } from "../../stop-summary.js";
 import { buildTurnHistory } from "../../tool-call-parser.js";
-import { classifyToolCall } from "../../../safety/classifier.js";
 import { closeOutRound } from "./round-closeout.js";
 import { codingSessionFromContext } from "../../progress-pause-policy.js";
 import { countToolFences } from "../../tool-call-parser.js";
@@ -19,7 +18,6 @@ import { createRoundState } from "./round-state.js";
 import { createToolResultRecorder } from "../tool-result-recorder.js";
 import { decidePlanCallDeferral } from "./plan-call-deferral.js";
 import { executeToolGroups } from "./group-execution.js";
-import { formatToolArgs } from "../../tool-call-parser.js";
 import { getActiveProjectRoot } from "../../project-root.js";
 import { safeCwd } from "../../../os/cwd.js";
 import { groupToolCallsForExecution } from "../../tool-call-parser.js";
@@ -47,7 +45,7 @@ import { jobManager } from "../../../tools/jobs.js";
 import { rememberThinking } from "../../../ui/thinking.js";
 import { collapseRepeatedText, looksLikePromptLeak, parseToolCall, textBeforeToolCall } from "../../tool-call-parser.js";
 import { accountCompletionUsage, interpretCompletion } from "./completion-interpretation.js";
-import { firstNativeToolCall, syncNativeToolCallCards } from "./native-tool-calls.js";
+import { firstNativeToolCall, publishToolCards, syncNativeToolCallCards } from "./native-tool-calls.js";
 import { canonicalizeTurnCall } from "./canonicalize-turn-call.js";
 import { hasTruncatedNativeWrite, salvageTruncatedNativeWrite } from "./native-write-salvage.js";
 import { requestRound } from "./round-request.js";
@@ -128,6 +126,7 @@ export const runTurnRounds = async (
         session: deps.session,
         isPlanMode: deps.isPlanMode,
         mode: deps.options.mode,
+        identity: deps.identity,
         idleOrSocialPrompt: deps.idleOrSocialPrompt,
         estimateTokens: deps.estimateNextRequestTokens,
         measureTokens: deps.measureRequestTokens,
@@ -567,10 +566,6 @@ export const runTurnRounds = async (
 
       const deferral = decidePlanCallDeferral(bound, deps.isPlanMode);
       let toRun = bound.slice(0, deferral.runCount);
-      let activeDeferredToolCalls = deferredToolCalls.slice(
-        0,
-        deferral.runCount,
-      );
       const deferReason = deferral.deferReason;
       if (deferral.notice) deps.writeNotice("info", deferral.notice);
       if (deferral.systemMessage) {
@@ -657,26 +652,7 @@ export const runTurnRounds = async (
         );
       }
 
-      const flushableDeferred = activeDeferredToolCalls.slice(
-        0,
-        allCalls.length,
-      );
-      for (let i = 0; i < flushableDeferred.length; i += 1) {
-        const deferred = flushableDeferred[i]!;
-        if (!deferred.call.name || deferred.call.name === "…") continue;
-        const finalCall = allCalls[i];
-        const stale =
-          finalCall !== undefined &&
-          (finalCall.name !== deferred.call.name ||
-            formatToolArgs(finalCall) !== formatToolArgs(deferred.call));
-        if (stale) {
-          deferred.call = finalCall!;
-        }
-        if (!deferred.shown || stale) {
-          deps.writeToolCall(deferred.eventId, deferred.call);
-          deferred.shown = true;
-        }
-      }
+      publishToolCards(deps, streamSession, allCalls);
 
       if (historyNativeCalls.length) {
         appendAssistantWithTools(
@@ -708,15 +684,11 @@ export const runTurnRounds = async (
         () => undefined,
       );
 
-      const isParallelSafe = (c: ToolCall): boolean => {
+      const permissions = getConfig().permissions;
+      const laneFor = (c: ToolCall) => {
         if (deps.mcpRuntime?.isParallelSafe(c.name)) return true;
         if (c.name === "subagent.start" || c.name === "shell.jobs" || c.name === "shell.tail") return true;
-        if (!canShareBatch(c, callToBound.get(c))) return false;
-        try {
-          return classifyToolCall(c, { scope: scopeForBatch }).level === "safe";
-        } catch {
-          return false;
-        }
+        return batchLane(c, callToBound.get(c), scopeForBatch, permissions);
       };
       const PARALLEL_LIMIT = 8;
 
@@ -734,6 +706,7 @@ export const runTurnRounds = async (
         sourceScope: getActiveProjectRoot() ?? safeCwd(),
         remindedAt: planRemindedAt,
         writeNotice: deps.writeNotice,
+        identity: deps.identity,
       });
 
       const record = createRoundRecorder({
@@ -741,7 +714,7 @@ export const runTurnRounds = async (
         counters: deps.counters,
         evidenceFlags: deps.evidenceFlags,
         isPlanMode: deps.isPlanMode,
-        pentestTurn: deps.pentestLike || deps.pentestSession,
+        pentestTurn: deps.identity === "hacker" && (deps.pentestLike || deps.pentestSession),
         planApproved: () => deps.session.planApproved.value,
         approvePlan: () => {
           deps.session.planApproved.value = true;
@@ -750,7 +723,7 @@ export const runTurnRounds = async (
           deps.loopGuard.getPriorObservation(priorCall.name, priorCall.args),
         projectRoot: getActiveProjectRoot,
         kindHint: () =>
-          deps.activePlan?.kind === "pentest" || deps.pentestLikeTurn
+          deps.identity === "hacker" && (deps.activePlan?.kind === "pentest" || deps.pentestLikeTurn)
             ? "pentest"
             : deps.activePlan?.kind === "coding"
               ? "coding"
@@ -762,7 +735,6 @@ export const runTurnRounds = async (
       });
       const recordResult = (boundCall: BoundCall, res: RecordedToolResult, uiId: string): void => {
         if (res.skipped) {
-          if (!deps.alreadyPrintedIds.has(uiId)) deps.writeToolCall(uiId, boundCall.call);
           deps.writeToolBlocked(uiId, boundCall.call.name, res.contextOutput);
           deps.emitToolResult(uiId, res.result, res.contextOutput);
         }
@@ -788,7 +760,7 @@ export const runTurnRounds = async (
 
       const groups = groupToolCallsForExecution(
         allCalls,
-        isParallelSafe,
+        laneFor,
         PARALLEL_LIMIT,
       );
       await executeToolGroups(
@@ -796,12 +768,7 @@ export const runTurnRounds = async (
           round,
           isCancelled: () => deps.options.signal?.aborted === true,
           boundFor: (groupCall) => callToBound.get(groupCall),
-          eventIdFor: (bound) => {
-            if (!callIds[bound.index]) {
-              callIds[bound.index] = deps.nextToolEventId();
-            }
-            return callIds[bound.index]!;
-          },
+          eventIdFor: (bound) => callIds[bound.index]!,
           replay: replayExecutedOccurrence,
           execute: (groupCall, uiId) =>
             deps.executeSingleTool(
@@ -821,12 +788,7 @@ export const runTurnRounds = async (
           round,
           messages: deps.messages,
           useNativeHistory: historyNativeCalls.length > 0,
-          eventIdFor: (index) => {
-            if (!callIds[index]) {
-              callIds[index] = deps.nextToolEventId();
-            }
-            return callIds[index]!;
-          },
+          eventIdFor: (index) => callIds[index]!,
           wasPrinted: (uiId) => deps.alreadyPrintedIds.has(uiId),
           emitToolResult: deps.emitToolResult,
         },

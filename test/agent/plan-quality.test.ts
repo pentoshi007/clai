@@ -109,6 +109,13 @@ describe("plan draft quality", () => {
     expect(stored.tasks[2]).toMatchObject({ id: "t3", dependencies: ["t1"], resourceLocks: ["metrics"] });
   });
 
+  it("uses the model-provided kind and defaults to general when omitted", async () => {
+    const chosen = await run("agent-kind", planCreate({ kind: "coding", tasks: completeTasks }), true, true);
+    expect(chosen.plan?.kind).toBe("coding");
+    const omitted = await run("agent-default-kind", planCreate({ tasks: completeTasks }), true, true);
+    expect(omitted.plan?.kind).toBe("general");
+  });
+
   it("keeps one evolving Agent goal across follow-ups without recreating the plan", async () => {
     const { plan } = await run("evolving", planCreate({ goal: "Retry webhooks", tasks: completeTasks }), true, true);
     plan!.status = "completed";

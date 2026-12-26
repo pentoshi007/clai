@@ -1,4 +1,5 @@
 import type { AgentEvent } from "../events.js";
+import type { Verification } from "./loop/verification-command.js";
 import type {
   NativeToolCall,
   ToolCall,
@@ -32,4 +33,5 @@ export interface BoundCall {
   native: NativeToolCall;
   wireId?: string | undefined;
   readonly prerequisites?: readonly number[] | "invalid" | undefined;
+  readonly verification?: Verification;
 }

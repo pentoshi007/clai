@@ -29,6 +29,7 @@ import {
   PLAN_IMPLEMENT_MEMORY_PREFIX,
 } from "../compaction/memory-sections.js";
 import type { ChatMessage } from "../../types.js";
+import type { Identity } from "../../identity.js";
 import { stripThinking } from "../../ui/thinking.js";
 import {
   assertUsableCompactionSummary,
@@ -40,7 +41,7 @@ import {
   COMPACTION_CHUNK_CHAR_BUDGET,
   COMPACTION_MAP_MAX_COMPLETION_TOKENS,
   COMPACTION_MAX_COMPLETION_TOKENS,
-  COMPACTION_SYSTEM_PROMPT,
+  compactionSystemPrompt,
   normalizeCompactionSummary,
 } from "../compaction-summary.js";
 import { DURABLE_ENVELOPE_PREFIX } from "../durable-envelope.js";
@@ -76,6 +77,7 @@ export interface CompactOptions {
   forceDirectSinglePass?: boolean | undefined;
   forcePrefixSlice?: boolean | undefined;
   preserveActiveTurn?: boolean | undefined;
+  identity?: Identity | undefined;
 }
 
 export type CompactionStrategy =
@@ -138,7 +140,7 @@ function summarySource(messages: ChatMessage[], options: CompactOptions, visual:
   const bounds = historyBounds(messages, options);
   const situation = compactionSituation(messages, { turnInProgress: !bounds.completed });
   const budget = Math.max(0, options.singlePassInputBudgetTokens ?? 0);
-  const prompt = { situation, durableState: options.durableEnvelope?.trim() || undefined, purpose: options.purpose };
+  const prompt = { situation, durableState: options.durableEnvelope?.trim() || undefined, purpose: options.purpose, identity: options.identity };
   return { ...bounds, messages, options, budget, prompt, visual };
 }
 
@@ -208,11 +210,11 @@ function serializedBudgets(source: Source, input: ReturnType<typeof serializedHi
   const { budget } = source;
   const { prefix, instruction } = input;
   const fixed = (content: string) => estimateMessagesTokens([
-    ...(prefix.sourceMessages ?? [{ role: "system" as const, content: COMPACTION_SYSTEM_PROMPT }]),
+    ...(prefix.sourceMessages ?? [{ role: "system" as const, content: compactionSystemPrompt(source.options.identity) }]),
     { role: "user", content },
   ]);
   const single = buildCompactionUserPrompt({ ...instruction, source: { kind: "transcript", text: "" }, partialSource: true });
-  const map = buildCompactionChunkPrompt({ chunk: "", index: 0, total: 1, purpose: instruction.purpose });
+  const map = buildCompactionChunkPrompt({ chunk: "", index: 0, total: 1, purpose: instruction.purpose, identity: source.options.identity });
   const mapBudget = budget - (COMPACTION_MAP_MAX_COMPLETION_TOKENS - COMPACTION_MAX_COMPLETION_TOKENS);
   const chunkChars = mapBudget > 0 ? Math.max(1, Math.floor((mapBudget - fixed(map) - 8) * 3.3)) : COMPACTION_CHUNK_CHAR_BUDGET;
   const fixedTokens = fixed(single) + 8;
@@ -275,7 +277,7 @@ async function summarizeTranscript(source: Source, summarize: Summarize): Promis
   }
   const total = chunks.length;
   const partials = await Promise.all(chunks.map((chunk, index) => {
-    const prompt = buildCompactionChunkPrompt({ chunk, index, total, purpose: instruction.purpose });
+    const prompt = buildCompactionChunkPrompt({ chunk, index, total, purpose: instruction.purpose, identity: source.options.identity });
     return summarize(prompt, { phase: "map", index, total, ...prefix });
   }));
   const prompt = buildCompactionReducePrompt({ ...instruction, partials });
@@ -294,7 +296,7 @@ function memoryMessage(source: Source, text: string, history: ReturnType<typeof 
   const prefix = compactionMemoryPrefixForPurpose(source.options.purpose);
   return {
     role: "system",
-    content: [prefix, summary, renderSkillRecovery(skills), renderRecentUserPrompts(prompts, live, retained)].filter(Boolean).join("\n\n"),
+    content: [prefix, summary, renderSkillRecovery(skills, source.options.identity), renderRecentUserPrompts(prompts, live, retained)].filter(Boolean).join("\n\n"),
     compaction: {
       recentUserPrompts: prompts.filter(prompt => !prompt.message || !retained.has(prompt.message))
         .map(({ content, truncated }) => ({ content, ...(truncated ? { truncated } : {}) })),
@@ -307,7 +309,7 @@ function memoryMessage(source: Source, text: string, history: ReturnType<typeof 
 
 function continuationHistory(source: Source, retainedStart: number) {
   const { messages, completed, tailStart } = source;
-  const skills = compactedSkills(messages);
+  const skills = compactedSkills(messages, source.options.identity);
   const live = completed ? undefined : latestUserMessage(messages);
   const protectedMessages = activeSkillMessages(messages, skills.length ? live : undefined);
   if (live) protectedMessages.add(live);

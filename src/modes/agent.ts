@@ -18,6 +18,7 @@ import {
 
 export interface AgentOptions {
   mcp?: McpRuntime | undefined;
+  identity?: import("../identity.js").Identity | undefined;
   provider?: ProviderId | undefined;
   model?: string | undefined;
   history?: ChatMessage[] | undefined;

@@ -1,5 +1,7 @@
 import type { NativeToolCall, ToolCall } from "../../../types.js";
-import type { StreamDeferredToolCall } from "./stream-session.js";
+import { formatToolArgs } from "../../tool-call-parser.js";
+import type { TurnLoopDeps } from "./deps.js";
+import type { StreamDeferredToolCall, StreamSession } from "./stream-session.js";
 import {
   canonicalizeTurnCall,
   type ToolNameCanonicalizer,
@@ -84,3 +86,18 @@ export const firstNativeToolCall = (
   }
   return canonicalizeTurnCall({ name: first.name, args: first.args }, mcpRuntime);
 };
+
+export function publishToolCards(
+  ports: Pick<TurnLoopDeps, "nextToolEventId" | "alreadyPrintedIds" | "writeToolCall">,
+  stream: Pick<StreamSession, "deferredToolCalls" | "callIds">,
+  calls: readonly ToolCall[],
+): void {
+  for (const [index, call] of calls.entries()) {
+    const deferred = stream.deferredToolCalls[index];
+    const id = deferred?.eventId ?? stream.callIds[index] ?? ports.nextToolEventId();
+    stream.callIds[index] = id;
+    ports.alreadyPrintedIds.add(id);
+    if (deferred?.shown && deferred.call.name === call.name && formatToolArgs(deferred.call) === formatToolArgs(call)) continue;
+    ports.writeToolCall(id, call);
+  }
+}

@@ -63,10 +63,15 @@ it("recovers explicit active skills without treating their whole resource catalo
   expect(body).toContain("while their full bodies are present");
   expect(body).toContain("Budget-omitted or truncated bodies still need loading");
   expect(renderSkillRecovery([])).toContain("Skip unrelated skills and bodies still fully present");
-  expect(renderSkillRecovery([])).toContain("load clai-superman-skill even when it is absent from this index");
-  expect(renderSkillRecovery([])).toContain("never those for completed phases");
-  expect(renderSkillRecovery([])).toContain("without stopping to report progress");
-  expect(renderSkillRecovery([])).toContain("a clean result is not completion");
+  const hackerRecovery = renderSkillRecovery([], "hacker");
+  expect(hackerRecovery).toContain("load clai-superman-skill even when it is absent from this index");
+  expect(hackerRecovery).toContain("never those for completed phases");
+  expect(hackerRecovery).toContain("without stopping to report progress");
+  expect(hackerRecovery).toContain("a clean result is not completion");
+  const developerRecovery = renderSkillRecovery([]);
+  expect(developerRecovery).not.toContain("clai-superman-skill");
+  expect(developerRecovery).not.toContain("a clean result is not completion");
+  expect(developerRecovery).toContain("reload any still-relevant skill core missing from live context");
 });
 
 it("keeps a bounded deterministic index rather than repeatedly embedding whole skills", () => {
@@ -195,20 +200,28 @@ it("requires an intact receipt for each file, not a collapsed batch, pointer or 
   expect(compactedSkills([...history, ...full])).toEqual([{ ...skill, resources: ["page.md"] }]);
 });
 
-it("keeps Superman recovery even after newer guides fill the bounded index", () => {
+it("keeps Superman recovery on the hacker identity even after newer guides fill the bounded index", () => {
   const guides = Array.from({ length: 15 }, (_, index) => ({
     name: `guide-${index}`, file: join(tmpdir(), `guide-${index}`, "SKILL.md"), resources: [],
   }));
-  const skills = compactedSkills([
+  const history = [
     ...load({ name, file, resources: [] }),
     ...guides.flatMap(guide => load(guide)),
-  ]);
+  ];
+  const skills = compactedSkills(history, "hacker");
   expect(skills).toHaveLength(12);
   expect(skills[0]).toMatchObject({ name, file });
   expect(skills.at(-1)).toEqual(guides.at(-1));
-  expect(renderSkillRecovery(skills)).toContain(`reload ${name} with skill.load, read it in full again`);
-  expect(renderSkillRecovery(skills)).toContain("never references for phases whose work is already complete");
-  expect(renderSkillRecovery(skills)).toContain("Continue the remaining untested non-blocked in-scope surfaces without stopping to report progress");
-  expect(renderSkillRecovery(skills)).toContain("a clean result is not completion");
-  expect(renderSkillRecovery(guides)).not.toContain(`reload ${name}`);
+  const recovery = renderSkillRecovery(skills, "hacker");
+  expect(recovery).toContain(`reload ${name} with skill.load, read it in full again`);
+  expect(recovery).toContain("never references for phases whose work is already complete");
+  expect(recovery).toContain("Continue the remaining untested non-blocked in-scope surfaces without stopping to report progress");
+  expect(recovery).toContain("a clean result is not completion");
+  expect(renderSkillRecovery(guides, "hacker")).not.toContain(`reload ${name}`);
+
+  const developerSkills = compactedSkills(history);
+  expect(developerSkills).toHaveLength(12);
+  expect(developerSkills.at(-1)).toEqual(guides.at(-1));
+  expect(developerSkills.some((skill) => skill.name === name)).toBe(false);
+  expect(renderSkillRecovery(developerSkills)).not.toContain(`reload ${name}`);
 });

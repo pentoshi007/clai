@@ -1,6 +1,7 @@
 import { defaultModels, sanitizeProviderModel } from "../../llm/provider.js";
 import type { ExaSearchType, SearchProviderId } from "../../tools/web/types.js";
 import type { ProviderId, ReasoningPreference } from "../../types.js";
+import { resolveIdentity, type Identity } from "../../identity.js";
 import { ClaiConfig, findCustomProviderDefSync, getConfig, store, updateConfig } from "./endpoints.js";
 import { readFileSync } from "node:fs";
 
@@ -55,6 +56,14 @@ export function setThinking(patch: Partial<ReasoningPreference>): ClaiConfig {
 
 export function setActiveSearchProvider(id: SearchProviderId): ClaiConfig {
   return updateConfig({ activeSearchProvider: id });
+}
+
+export function getDefaultIdentity(): Identity {
+  return resolveIdentity(getConfig().defaultIdentity);
+}
+
+export function setDefaultIdentity(identity: Identity): ClaiConfig {
+  return updateConfig({ defaultIdentity: identity });
 }
 
 export function setExaSearchType(type: ExaSearchType): ClaiConfig {

@@ -7,6 +7,7 @@ import { getActiveProjectRoot, setActiveProjectRoot } from "../src/agent/project
 import { buildCompactionUserPrompt } from "../src/agent/compaction-summary.js";
 import { invalidateInstructionCache, loadAgentInstructions } from "../src/instructions/load.js";
 import { RECORDED_INSTRUCTIONS_TEMPLATE } from "../src/instructions/record.js";
+import { renderAgentSystemPrompt } from "../src/prompts/index.js";
 import { TOOL_DEFINITIONS } from "../src/tools/definitions/aggregate.js";
 import { instructionsRecordTool } from "../src/tools/instructions.js";
 
@@ -135,9 +136,14 @@ describe("instruction scope contracts", () => {
   it("keeps task instructions in scoped memory rather than project files", () => {
     expect(buildCompactionUserPrompt({ source: { kind: "conversation" } })).toMatch(/never persist session or task rules into those files/);
     expect(RECORDED_INSTRUCTIONS_TEMPLATE).toMatch(/project-wide/i);
-    const prompt = readFileSync(new URL("../src/prompts/system.agent.md", import.meta.url), "utf8");
+    const prompt = readFileSync(new URL("../src/prompts/system.shared.md", import.meta.url), "utf8");
     expect(prompt.includes("# PERSISTENT PROJECT INSTRUCTIONS")).toBe(true);
     expect(prompt.includes("skip instructions.record")).toBe(true);
     expect(prompt.includes("Do not infer project-wide scope from imperative wording")).toBe(true);
+    for (const identity of ["developer", "hacker"] as const) {
+      const rendered = renderAgentSystemPrompt("instructions.record", { identity });
+      expect(rendered).toContain("# PERSISTENT PROJECT INSTRUCTIONS");
+      expect(rendered).toContain("skip instructions.record");
+    }
   });
 });

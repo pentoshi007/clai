@@ -40,6 +40,7 @@ import { handleSettings } from "./settings-commands.js";
 import { handleCreds } from "./credential-commands.js";
 import { handleChanges } from "./change-commands.js";
 import { handleGoal } from "./goal-commands.js";
+import { handleIdentity } from "./identity-commands.js";
 import { handleSubagents, handleOrchestration } from "./subagent-commands.js";
 import {
   handleHistory,
@@ -80,6 +81,7 @@ export function attachCommandHandlers(services: AppServices): void {
   const c = services.commands;
   c.setHandler("ask", () => handleMode(services, "ask"));
   c.setHandler("agent", () => handleMode(services, "agent"));
+  c.setHandler("identity", (i) => handleIdentity(services, i));
   c.setHandler("orchestration", (i) => handleOrchestration(services, i));
   c.setHandler("subagents", (i) => handleSubagents(services, i));
   c.setHandler("rtk", (i) => handleRtk(services, i));

@@ -51,20 +51,26 @@ function inlineLinks(text: string, spans: readonly LinkSpan[], fg: string): Reac
   return nodes;
 }
 
+function selectableStyle(rows: number | "auto"): { width: "100%"; height?: number } {
+  return rows === "auto"
+    ? { width: SELECTABLE_LINE_STYLE.width }
+    : { ...SELECTABLE_LINE_STYLE, height: rows };
+}
+
 export function LinkableText(props: {
   text: string;
   theme: Theme;
   fg?: string;
   linkFg?: string | undefined;
   selectable?: boolean;
-  rows?: number;
+  rows?: number | "auto";
   wrapMode?: "none" | "char" | "word" | undefined;
   clipTo?: number | undefined;
 }): ReactNode {
   const { text, theme, fg, linkFg = theme.accent, selectable = true, rows = 1, wrapMode, clipTo } = props;
   const style = {
     fg: fg ?? theme.foreground,
-    ...(selectable ? { ...SELECTABLE_LINE_STYLE, height: rows } : {}),
+    ...(selectable ? selectableStyle(rows) : {}),
   };
   const clipped = clipTo === undefined ? undefined : clippedWholeLink(text, clipTo);
   if (clipped) {

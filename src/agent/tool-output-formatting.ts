@@ -1,4 +1,5 @@
 
+import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
@@ -31,8 +32,8 @@ export async function saveToolOutput(
     await mkdir(dir, { recursive: true });
     await fixOwner(dir);
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const path = join(dir, `${stamp}-${safeArtifactName(call.name)}.txt`);
-    await writeFile(path, `${output}\n`, "utf8");
+    const path = join(dir, `${stamp}-${randomUUID().slice(0, 8)}-${safeArtifactName(call.name)}.txt`);
+    await writeFile(path, `${output}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
     await fixOwner(path);
     return path;
   } catch {
@@ -259,12 +260,10 @@ export function fetchesPage(call: ToolCall): boolean {
 }
 
 function pendingFetchCount(messages: readonly ChatMessage[]): number {
-  const delivered = new Set<string>();
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]!;
-    if (message.toolCallId) delivered.add(message.toolCallId);
     if (message.role !== "assistant") continue;
-    const pending = message.toolCalls?.filter(call => !delivered.has(call.id) && fetchesPage(call));
+    const pending = message.toolCalls?.filter(fetchesPage);
     return pending?.length || 1;
   }
   return 1;

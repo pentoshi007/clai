@@ -15,6 +15,7 @@ import { createInkTheme, type InkTheme } from "../render/ink-theme.js";
 import { effectiveThinkingEffort } from "../../llm/capabilities.js";
 import { TranscriptResources } from "../feed/transcript-resources.js";
 import { BackgroundLayout } from "../feed/background-layout.js";
+import { useSessionField } from "../../ui-core/react/use-transcript-meta.js";
 
 export interface FeedSnapshot {
   readonly ink: InkTheme;
@@ -41,14 +42,16 @@ export function introInputFor(services: AppServices): IntroBlockInput {
     workdir: displayWorkdir(safeCwd()),
     variant: effectiveThinkingEffort(provider, model, session.thinking) ?? "off",
     ultra: session.thinking.enabled && session.thinking.ultra === true,
+    identity: session.identity,
   };
 }
 
 export function useInkTheme(services: AppServices): InkTheme {
   const { colorMode, unicode, themeHint } = services.capabilities;
+  const identity = useSessionField(services.session, (state) => state.identity);
   return useMemo(
-    () => createInkTheme({ themeHint, colorMode, unicode }),
-    [themeHint, colorMode, unicode],
+    () => createInkTheme({ themeHint, colorMode, unicode, identity }),
+    [themeHint, colorMode, unicode, identity],
   );
 }
 
@@ -88,7 +91,12 @@ export function useFeed(input: UseFeedInput): FeedSnapshot {
   const state = input.state;
   const ink = useInkTheme(input.services);
   const cache = useRef<FeedBlockCache | undefined>(undefined);
+  const cacheIdentity = useRef(ink.theme);
   cache.current ??= new FeedBlockCache();
+  if (cacheIdentity.current !== ink.theme) {
+    cache.current.clear();
+    cacheIdentity.current = ink.theme;
+  }
   const viewport = useRef<TranscriptViewport | undefined>(undefined);
   viewport.current ??= new TranscriptViewport();
   const background = useRef<BackgroundLayout | undefined>(undefined);

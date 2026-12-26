@@ -17,6 +17,7 @@ import {
 } from "../plan-tool.js";
 import { buildTurnSessionStateSnapshot } from "./session-state-projection.js";
 import type { PlanContextTracker } from "../plan/context-delta.js";
+import type { Identity } from "../../identity.js";
 
 export type PlanMutator = (
   mutator: (draft: SessionPlan) => boolean | void,
@@ -73,6 +74,7 @@ export interface SessionStateRefreshPorts {
   readonly planApproved: () => boolean;
   readonly runningJobs: () => readonly unknown[];
   readonly projectRoot: () => string | undefined;
+  readonly identity?: Identity | undefined;
   readonly requiresState: () => boolean;
   readonly snapshotFlags: () => {
     featureAppRequired: boolean;
@@ -94,7 +96,7 @@ export const createSessionStateRefresher = (
       planContext.emit(target, live, ports.planApproved());
       return;
     }
-    upsertPlanContextMessage(target, planContextMessage(live, ports.planApproved()));
+    upsertPlanContextMessage(target, planContextMessage(live, ports.planApproved(), ports.identity));
   };
   return (plan, target = ports.messages): void => {
     ports.refreshInjectedBlocks(target);

@@ -21,6 +21,8 @@ Use when running a structured bug bounty engagement end to end, deciding what ph
 
 **Routing — read the workspace before choosing:** no recon → Recon; recon but no access contract → Access (even unauthenticated runs); access but no close-out → Sweep then Close-out; close-out exists → goal cycles (Browser walk, Critical hunt) in any order as often as useful; unprefixed reports anywhere under `reports/` (not inside a disproved folder) → Triage; dig folders with only `v1/` → Validate-escalate; a proven `v2/` or later → Verify-escalate, optionally Pre-gate, then Gate; a passed report plus earlier submissions to compare → Duplicate check; a single draft report and the question "is this worth submitting?" → Gate standalone.
 
+Persistent execution across phases uses the long-hunt control loop in [operations](operations.md#long-hunt-control-loop-planner-frontier-dead-ends-capabilities): task brief, coverage frontier, dead-end memory, capability ledger, and wrap-up checkpoint.
+
 ## Phase 0 — Recon
 
 Build the minimum unauthenticated map the later phases need. Do not hunt vulnerabilities, validate secrets, scan infrastructure broadly, or write reports. Prefer a small accurate map to an exhaustive wildcard inventory.

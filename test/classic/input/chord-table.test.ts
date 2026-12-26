@@ -4,6 +4,7 @@ import { defaultKeymap } from "../../../src/ui-core/actions/keymap.js";
 import { chordFromKey } from "../../../src/classic/input/chord-from-key.js";
 import type { KeyEvent } from "../../../src/classic/input/key-event.js";
 import { RawDecoder } from "../../../src/classic/input/raw-decoder.js";
+import { chordFromKeyEvent } from "../../../src/tui-v2/input/chord-from-opentui-key.js";
 
 const NAMED_SEQUENCES: Readonly<Record<string, string>> = {
   enter: "\r",
@@ -86,6 +87,7 @@ export function bytesForChord(chord: string): string {
     if (isLetter) return key.toUpperCase();
     return csiU(key, mods);
   }
+  if (chord === "ctrl+i") return "\x1b[105;5u";
   if (mods.size === 1 && mods.has("ctrl") && isLetter) {
     return String.fromCharCode((key.codePointAt(0) as number) - 0x60);
   }
@@ -136,6 +138,21 @@ describe("every (chord, context) binding resolves to its action", () => {
       expect(router.resolve(chord, binding.context)).toBe(binding.action);
     });
   }
+});
+
+describe("Ctrl+I identity toggle stays distinct from Tab", () => {
+  it("keeps legacy 0x09 and CSI-u Tab as tab, and CSI-u 105;5u as ctrl+i", () => {
+    expect(chordFromKey(decodeOne("\t"))).toBe("tab");
+    expect(chordFromKey(decodeOne("\x1b[9u"))).toBe("tab");
+    expect(chordFromKey(decodeOne("\x1b[105;5u"))).toBe("ctrl+i");
+    expect(chordFromKey(decodeOne("\x1b[17~"))).toBe("f6");
+  });
+
+  it("maps OpenTUI's disambiguated Ctrl+I and Tab events identically", () => {
+    expect(chordFromKeyEvent({ name: "i", ctrl: true, source: "kitty" })).toBe("ctrl+i");
+    expect(chordFromKeyEvent({ name: "tab", source: "kitty" })).toBe("tab");
+    expect(chordFromKeyEvent({ name: "f6" })).toBe("f6");
+  });
 });
 
 describe("chordFromKey normalisation", () => {

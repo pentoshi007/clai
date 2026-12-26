@@ -13,7 +13,10 @@ export interface AntigravityIneligibleTier {
 }
 
 export class AntigravityEligibilityError extends ProviderError {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly verificationUrl?: string | undefined,
+  ) {
     super(message, 403);
     this.name = "AntigravityEligibilityError";
   }
@@ -102,8 +105,7 @@ function tierMessage(tier: AntigravityIneligibleTier): string | undefined {
     : undefined;
 }
 
-function withVerificationLink(message: string, tier: AntigravityIneligibleTier): string {
-  const url = tier.validationUrl ?? tier.validationLearnMoreUrl;
+function withVerificationLink(message: string, url: string | undefined): string {
   if (!url || message.includes(url)) return message;
   return `${message}\nVerify account: ${url}`;
 }
@@ -117,12 +119,29 @@ function selectIneligibleTier(
   );
 }
 
-export function antigravityEligibilityMessage(payload: unknown): string | undefined {
+export interface AntigravityEligibility {
+  readonly message: string;
+  readonly verificationUrl?: string | undefined;
+}
+
+function eligibilityForTier(tier: AntigravityIneligibleTier): AntigravityEligibility | undefined {
+  const message = tierMessage(tier);
+  if (!message) return undefined;
+  const verificationUrl = tier.validationUrl ?? tier.validationLearnMoreUrl;
+  return {
+    message: withVerificationLink(message, verificationUrl),
+    ...(verificationUrl ? { verificationUrl } : {}),
+  };
+}
+
+export function antigravityEligibility(payload: unknown): AntigravityEligibility | undefined {
   const record = asRecord(payload);
   if (!record) return undefined;
   if (allowedTierIds(record).includes("free-tier")) return undefined;
   const tier = selectIneligibleTier(ineligibleTiers(record));
-  if (!tier) return undefined;
-  const message = tierMessage(tier);
-  return message ? withVerificationLink(message, tier) : undefined;
+  return tier ? eligibilityForTier(tier) : undefined;
+}
+
+export function antigravityEligibilityMessage(payload: unknown): string | undefined {
+  return antigravityEligibility(payload)?.message;
 }

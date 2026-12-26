@@ -1,6 +1,7 @@
 import type { ChatMessage } from "../../../types.js";
 import type { SessionPlan } from "../../../store/plan.js";
 import type { OutcomeEnvelope } from "../../outcomes.js";
+import type { Identity } from "../../../identity.js";
 import {
   inferOutcomeKind,
   openOutcomeState,
@@ -26,11 +27,12 @@ export const openTurnBudget = async (input: {
   readonly maxSteps: number;
   readonly buildLike: boolean;
   readonly pentestLike: boolean;
+  readonly identity?: Identity | undefined;
   readonly restoreCompletedOperations: (
     operations: OutcomeEnvelope["completedOperations"],
   ) => void;
 }): Promise<TurnBudget> => {
-  const analysis = analyzeTask(input.prompt);
+  const analysis = analyzeTask(input.prompt, { identity: input.identity });
   const outcomeState = await openOutcomeState({
     sessionId: input.sessionId,
     userIntent: input.prompt,

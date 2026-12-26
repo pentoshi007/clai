@@ -15,12 +15,14 @@ import type { QuestionPort } from "./question-port.js";
 import type { TurnOutcome } from "../../agent/turn-outcome.js";
 import type { SteerInbox } from "../../agent/turn/steering.js";
 import type { PreviousTurnSignal } from "../../agent/continue-orient.js";
+import type { Identity } from "../../identity.js";
 
 export interface RunTurnRequest {
   readonly prompt: string;
   readonly thinking?: ReasoningPreference | undefined;
   readonly displayPrompt?: string | null | undefined;
   readonly mode: Mode;
+  readonly identity?: Identity | undefined;
   readonly provider?: ProviderId | undefined;
   readonly model?: string | undefined;
   readonly history?: readonly ChatMessage[] | undefined;
@@ -63,7 +65,7 @@ export type AgentRequestPrefix = Pick<SuccessfulRequestSnapshot, "tools" | "thin
 export interface AgentPort {
   readonly reportsModelSubmission?: boolean;
   requestPrefix?(
-    target: Pick<RunTurnRequest, "mode" | "contextLimitTokens" | "thinking"> & { provider: ProviderId; model: string },
+    target: Pick<RunTurnRequest, "mode" | "contextLimitTokens" | "thinking" | "identity"> & { provider: ProviderId; model: string },
     session: SessionPolicy,
   ): AgentRequestPrefix;
   runTurn(request: RunTurnRequest, handlers: RunTurnHandlers): Promise<TurnOutcome>;

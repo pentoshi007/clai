@@ -1,4 +1,5 @@
 import type { TaskComplexity, TaskKind } from "./task-plan.js";
+import type { Identity } from "../identity.js";
 
 export type TaskDepth = "bounded" | "standard" | "deep";
 export type TaskCoordination = "direct" | "tracked";
@@ -93,17 +94,17 @@ function isInformational(prompt: string): boolean {
   return RESEARCH_RE.test(text) && !/\b(?:apply|fix|build|implement|change|run|execute|install|deploy)\b/i.test(text);
 }
 
-function classifyCategory(prompt: string): TaskKind {
-  if (PENTEST_RE.test(prompt)) {
+function classifyCategory(prompt: string, allowPentest: boolean): TaskKind {
+  if (allowPentest && PENTEST_RE.test(prompt)) {
     if (/\b(?:dns|whois|subdomain)\b/i.test(prompt)) return "dns";
     if (/\b(?:dir|fuzz|gobuster|ffuf|content\s*discover)\b/i.test(prompt)) {
       return "web-enum";
     }
     return "pentest-recon";
   }
-  if (/\bwhois\b/i.test(prompt)) return "whois";
-  if (/\b(?:dns|dig|nslookup|resolve)\b/i.test(prompt)) return "dns";
-  if (NETWORK_RE.test(prompt) && /\b(?:discover|sweep|live\s*hosts?)\b/i.test(prompt)) {
+  if (allowPentest && /\bwhois\b/i.test(prompt)) return "whois";
+  if (allowPentest && /\b(?:dns|dig|nslookup|resolve)\b/i.test(prompt)) return "dns";
+  if (allowPentest && NETWORK_RE.test(prompt) && /\b(?:discover|sweep|live\s*hosts?)\b/i.test(prompt)) {
     return "network-discovery";
   }
   if (/\b(?:pkg|package|brew\s+install|apt\s+install|install\s+\w+)\b/i.test(prompt)) {
@@ -121,10 +122,11 @@ function estimateComplexity(
   prompt: string,
   category: TaskKind,
   words: number,
+  allowPentest: boolean,
 ): TaskComplexity {
-  if (isNarrowExplicitNmapOperation(prompt)) return "standard";
+  if (allowPentest && isNarrowExplicitNmapOperation(prompt)) return "standard";
   if (DEEP_RE.test(prompt) || MULTI_SURFACE_RE.test(prompt)) return "complex";
-  if (PENTEST_RE.test(prompt)) return "complex";
+  if (allowPentest && PENTEST_RE.test(prompt)) return "complex";
   if (BUILD_RE.test(prompt) && APP_RE.test(prompt)) return "complex";
   if (FIX_RE.test(prompt)) return words > 40 ? "complex" : "standard";
   if (category === "answer" && words <= 20) return "simple";
@@ -137,24 +139,25 @@ function shouldTrack(
   prompt: string,
   complexity: TaskComplexity,
   category: TaskKind,
+  allowPentest: boolean,
 ): boolean {
   if (complexity === "simple" || category === "answer") return false;
-  if (isNarrowExplicitNmapOperation(prompt)) return false;
-  if (PENTEST_RE.test(prompt) || MULTI_SURFACE_RE.test(prompt)) return true;
+  if (allowPentest && isNarrowExplicitNmapOperation(prompt)) return false;
+  if ((allowPentest && PENTEST_RE.test(prompt)) || MULTI_SURFACE_RE.test(prompt)) return true;
   if (BUILD_RE.test(prompt) && APP_RE.test(prompt)) return true;
   return complexity === "complex" && wordCount(prompt) > 25;
 }
 
-function depthFor(prompt: string, complexity: TaskComplexity): TaskDepth {
-  if (isNarrowExplicitNmapOperation(prompt)) return "bounded";
+function depthFor(prompt: string, complexity: TaskComplexity, allowPentest: boolean): TaskDepth {
+  if (allowPentest && isNarrowExplicitNmapOperation(prompt)) return "bounded";
   if (DEEP_RE.test(prompt)) return "deep";
   if (BOUNDED_RE.test(prompt) && !MULTI_SURFACE_RE.test(prompt)) return "bounded";
   return complexity === "complex" ? "deep" : "standard";
 }
 
-function verificationFor(prompt: string, category: TaskKind): TaskVerification {
+function verificationFor(prompt: string, category: TaskKind, allowPentest: boolean): TaskVerification {
   if (FIX_RE.test(prompt)) return "root-cause-regression";
-  if (PENTEST_RE.test(prompt)) return "coverage-and-impact";
+  if (allowPentest && PENTEST_RE.test(prompt)) return "coverage-and-impact";
   if (BUILD_RE.test(prompt) || category === "filesystem") return "behavior-and-regression";
   if (category === "answer") return "source-synthesis";
   return "observable-outcome";
@@ -164,8 +167,9 @@ function completionStandardFor(
   prompt: string,
   category: TaskKind,
   verification: TaskVerification,
+  allowPentest: boolean,
 ): string {
-  if (isNarrowExplicitNmapOperation(prompt)) {
+  if (allowPentest && isNarrowExplicitNmapOperation(prompt)) {
     return "The requested bounded scan is evidenced and reported without expanding its scope.";
   }
   if (verification === "root-cause-regression") {
@@ -183,22 +187,26 @@ function completionStandardFor(
   return "The requested state is directly observed, side effects are checked, and material unresolved gaps are disclosed.";
 }
 
-export function analyzeTask(prompt: string): TaskAnalysis {
+export function analyzeTask(
+  prompt: string,
+  options?: { readonly identity?: Identity | undefined },
+): TaskAnalysis {
   const text = prompt.replace(/\s+/g, " ").trim();
   const words = wordCount(text);
-  const category = classifyCategory(text);
-  const complexity = estimateComplexity(text, category, words);
-  const shouldPlan = shouldTrack(text, complexity, category);
-  const verification = verificationFor(text, category);
+  const allowPentest = options?.identity !== "developer";
+  const category = classifyCategory(text, allowPentest);
+  const complexity = estimateComplexity(text, category, words, allowPentest);
+  const shouldPlan = shouldTrack(text, complexity, category, allowPentest);
+  const verification = verificationFor(text, category, allowPentest);
   return {
     complexity,
     shouldPlan,
     category,
     goal: text.slice(0, 100),
-    depth: depthFor(text, complexity),
+    depth: depthFor(text, complexity, allowPentest),
     coordination: shouldPlan ? "tracked" : "direct",
     verification,
-    completionStandard: completionStandardFor(text, category, verification),
+    completionStandard: completionStandardFor(text, category, verification, allowPentest),
   };
 }
 

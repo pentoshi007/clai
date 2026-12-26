@@ -47,7 +47,7 @@ it.each([true, false])("recovers loaded skills and references across repeated co
       expect(prompt).toContain("a clean result is not completion");
       return summary;
     });
-    const result = await compactMessagesWithSummary(messages, summarize, { budgetTokens: 0 });
+    const result = await compactMessagesWithSummary(messages, summarize, { budgetTokens: 0, identity: "hacker" });
     const memory = result.messages.find(isCompactionMemoryMessage)!;
     expect(result.summarized).toBe(true);
     expect(summarize).toHaveBeenCalledTimes(1);
@@ -71,11 +71,22 @@ it.each([true, false])("recovers loaded skills and references across repeated co
 
 it("preserves the same skill recovery in mechanical compaction", () => {
   const messages = history(true);
-  const result = compactMessages(messages, { budgetTokens: 0 });
+  const result = compactMessages(messages, { budgetTokens: 0, identity: "hacker" });
   const memory = result.find(isCompactionMemoryMessage)!;
   expect(memory.compaction).toMatchObject({ skills: [skill] });
   expect(memory.content).toContain("## Skill recovery after compaction");
   expect(memory.content).toContain("references/web-api.md");
+});
+
+it("uses identity-neutral skill recovery for developer compaction", async () => {
+  const messages = history(true);
+  const result = await compactMessagesWithSummary(messages, async () => summary, { budgetTokens: 0 });
+  const memory = result.messages.find(isCompactionMemoryMessage)!;
+  expect(memory.compaction).toMatchObject({ skills: [skill] });
+  expect(memory.content).toContain("## Skill recovery after compaction");
+  expect(memory.content).toContain("reload any still-relevant skill core missing from live context");
+  expect(memory.content).not.toContain("a clean result is not completion");
+  expect(memory.content).not.toContain("untested non-blocked in-scope surfaces");
 });
 
 it("allows reloading lost skill instructions instead of banning repeat loads for a session", () => {

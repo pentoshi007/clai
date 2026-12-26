@@ -1,4 +1,6 @@
 
+import type { Identity } from "../identity.js";
+
 export const PLAN_REMINDER_FIRST_STEP = 15;
 export const PLAN_REMINDER_STEP_INTERVAL = 10;
 
@@ -29,14 +31,16 @@ export function shouldAttachPlanModeReminder(opts: PlanReminderGate): boolean {
 export interface PlanReminderTextOpts {
   readonly step: number;
   readonly kindHint?: "pentest" | "coding" | "general" | undefined;
+  readonly identity?: Identity | undefined;
 }
 
 export function planModeResearchReminder(opts: PlanReminderTextOpts): string {
   const step = Math.max(0, Math.floor(opts.step));
+  const kindHint = opts.identity === "developer" ? undefined : opts.kindHint;
   const domain =
-    opts.kindHint === "pentest"
+    kindHint === "pentest"
       ? "context, attack surface, stack/fingerprint, and juicy findings"
-      : opts.kindHint === "coding"
+      : kindHint === "coding"
         ? "workspace/stack context, constraints, and architecture facts"
         : "context and discovery that will improve the plan";
 
@@ -60,6 +64,7 @@ export function maybeAppendPlanModeReminder(
   const note = planModeResearchReminder({
     step: opts.productiveStep,
     kindHint: opts.kindHint,
+    identity: opts.identity,
   });
   return { content: toolContent + note, reminded: true };
 }

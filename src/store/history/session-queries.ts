@@ -66,7 +66,7 @@ export async function listSessionSummaries(
       try {
         const sql =
           "SELECT id, name, created_at, updated_at, writer_generation, revision, cwd, " +
-          "message_count, item_count, has_images FROM sessions " +
+          "message_count, item_count, has_images, identity FROM sessions " +
           "ORDER BY updated_at DESC" +
           (requestedLimit > 0 ? " LIMIT ?" : "");
         const rows = requestedLimit > 0
@@ -130,7 +130,7 @@ export async function listSessions(
     try {
       const rows = db
         .prepare(
-          "SELECT id, name, created_at, updated_at, writer_generation, revision, cwd, messages_json FROM sessions ORDER BY updated_at DESC",
+          "SELECT id, name, created_at, updated_at, writer_generation, revision, cwd, identity, messages_json FROM sessions ORDER BY updated_at DESC",
         )
         .all();
       fromDb = rows.map(rowToSession);
@@ -181,7 +181,7 @@ export async function getSession(
     try {
       const row = db
         .prepare(
-          "SELECT id, name, created_at, updated_at, writer_generation, revision, cwd, messages_json FROM sessions WHERE id = ?",
+          "SELECT id, name, created_at, updated_at, writer_generation, revision, cwd, identity, messages_json FROM sessions WHERE id = ?",
         )
         .get(sessionId);
       if (row) return rowToSession(row);

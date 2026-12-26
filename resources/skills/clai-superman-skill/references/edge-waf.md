@@ -79,6 +79,18 @@ Rules are usually written against literal strings; origins interpret. These one-
 
 Management-plane paths are the classic payoff: Spring Actuator (`/actuator` and its `env`, `metrics`, `heapdump`, `mappings` children), framework debug consoles, metrics/health endpoints, and admin panels are often ruled by exact-path WAF rules while the origin normalizes. Treat `env`/`heapdump` as secret-bearing: prove reachability with the least sensitive child first and never dump production secrets to prove the point.
 
+## Deterministic parser-differential battery
+
+When a parser seam is suspected, run a fixed, bounded battery on pinned connections and record each exchange id; these variants are deterministic, not a spray:
+
+- Form charset: `ibm037`, `ibm500`, `utf-16be`, `utf-16le` on the same body.
+- JSON escapes: `\uXXXX` forms of protected characters and duplicate keys (first vs last wins).
+- Chunked framing: legal chunk splitting and chunk extensions on the same request.
+- Multipart: boundary changes and `Content-Disposition` parameter variations.
+- Parameter pollution: duplicate parameters in query, form, and JSON (first vs last wins).
+
+Compare each variant with a clean baseline on the same connection pattern; a difference is a bypass candidate, not a finding until the application effect is proven. Record what was not fuzzed when a front layer rejects an ambiguous shape with 400/422.
+
 ## Research shelf (open these when stuck)
 
 - [PortSwigger Research](https://portswigger.net/research) — request smuggling, cache, and parser-differential primary research.

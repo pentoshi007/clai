@@ -89,14 +89,15 @@ describe("scratch directory transparency", () => {
     );
   });
 
-  it("_AGENT_TEMPLATE stays byte-identical to src/prompts/system.agent.md", () => {
-    const md = readFileSync(
-      resolve(__dirname, "../src/prompts/system.agent.md"),
+  it("_AGENT_TEMPLATE stays byte-identical to system.shared.md + system.developer.md", () => {
+    const shared = readFileSync(
+      resolve(__dirname, "../src/prompts/system.shared.md"),
       "utf8",
-    )
-      .replace(/\r\n/g, "\n")
-      .trimEnd();
-    const inline = _AGENT_TEMPLATE.replace(/\r\n/g, "\n").trimEnd();
-    expect(md).toBe(inline);
+    ).replace(/\r\n/g, "\n");
+    const developer = readFileSync(
+      resolve(__dirname, "../src/prompts/system.developer.md"),
+      "utf8",
+    ).replace(/\r\n/g, "\n");
+    expect(shared + "\n\n" + developer).toBe(_AGENT_TEMPLATE.replace(/\r\n/g, "\n"));
   });
 });

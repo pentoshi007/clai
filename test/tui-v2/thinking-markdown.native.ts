@@ -15,6 +15,7 @@ interface View {
   focused: boolean;
   theme: "dark" | "light";
   colorMode: ColorMode;
+  identity: "developer" | "hacker";
 }
 
 let view: View = {
@@ -24,6 +25,7 @@ let view: View = {
   focused: true,
   theme: "dark",
   colorMode: "truecolor",
+  identity: "developer",
 };
 let updateView: (next: View) => void = () => { throw new Error("Reasoning view has not mounted"); };
 
@@ -34,7 +36,7 @@ function Harness() {
     value: { width: state.width, height: 32 },
     children: createElement(ThinkingBlock, {
       item: state.item,
-      theme: themeFor(state.theme),
+      theme: themeFor(state.theme, state.identity),
       colorMode: state.colorMode,
       contentWidth: state.width,
       expanded: state.expanded,
@@ -72,7 +74,7 @@ function assertStyle(text: string, attribute: number): void {
 }
 
 function assertPlainColor(): void {
-  const theme = themeFor(view.theme);
+  const theme = themeFor(view.theme, view.identity);
   const expected = RGBA.fromHex(view.focused ? theme.thinking : theme.thinkingDim).toInts();
   const span = setup.captureSpans().lines.flatMap((line) => line.spans).find((candidate) => candidate.text.includes("plain"));
   assert.ok(span, setup.captureCharFrame());
@@ -118,6 +120,15 @@ try {
   assertPlainColor();
   await render({ focused: true });
   assertPlainColor();
+
+  for (const identity of ["developer", "hacker"] as const) {
+    await render({ identity, expanded: true, item: { ...view.item, streaming: false } }, "highlight `code` now");
+    const spans = setup.captureSpans().lines.flatMap((line) => line.spans);
+    const code = spans.find((span) => span.text === "code") ?? spans.find((span) => span.text.includes("code"));
+    assert.ok(code, setup.captureCharFrame());
+    assert.deepEqual(code.fg.toInts(), RGBA.fromHex(themeFor("dark", identity).markdownHighlight).toInts());
+  }
+  await render({ identity: "developer", expanded: false });
 
   for (const streaming of [true, false]) {
     await render({ width: 120, expanded: true, item: { ...view.item, streaming } }, "opening **INLINE** FIRST_BODY **FIRST_TITLE** **SECOND_TITLE** SECOND_BODY");

@@ -10,7 +10,7 @@ import type { CompactionSummaryStage } from "../context-manager.js";
 import {
   COMPACTION_MAP_MAX_COMPLETION_TOKENS,
   COMPACTION_MAX_COMPLETION_TOKENS,
-  COMPACTION_SYSTEM_PROMPT,
+  compactionSystemPrompt,
 } from "../compaction-summary.js";
 import { executeCompactionSummary } from "../compaction-executor.js";
 
@@ -23,6 +23,7 @@ export interface CompactionExecutionState {
 export interface CompactionSummarizerPorts {
   readonly provider: ProviderId;
   readonly model: string;
+  readonly identity?: import("../../identity.js").Identity | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly history: ChatMessage[];
   readonly state: CompactionExecutionState;
@@ -56,7 +57,7 @@ const summarize = async (
   return execute({
     provider: ports.provider,
     model: ports.model,
-    systemContent: COMPACTION_SYSTEM_PROMPT,
+    systemContent: compactionSystemPrompt(ports.identity),
     prompt: summaryPrompt,
     maxTokens: map ? COMPACTION_MAP_MAX_COMPLETION_TOKENS : COMPACTION_MAX_COMPLETION_TOKENS,
     signal: ports.signal,

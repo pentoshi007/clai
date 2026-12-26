@@ -17,9 +17,12 @@ import { getReliabilityPolicy } from "../reliability-policy.js";
 import { withCallScheduling } from "./loop/call-scheduling.js";
 import { SUBAGENT_TOOL_NAMES } from "../../tools/definitions/subagents.js";
 import { mcpCodeEnabled } from "../../tools/definitions/mcp-code.js";
+import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
+import { applyIdentityToolDescriptions } from "../../tools/definitions/identity-descriptions.js";
 
 export interface ToolRoutingInput {
   readonly mode: Mode;
+  readonly identity?: Identity | undefined;
   readonly mcpPresent: boolean;
   readonly subagents: boolean;
   readonly toolCalling: ToolCallingMode | undefined;
@@ -78,6 +81,7 @@ function toolNames(input: ToolRoutingInput, provider: ProviderId, model: string)
 }
 
 export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
+  const identity = input.identity ?? DEFAULT_IDENTITY;
   const compactPromptModes = input.compactPromptModes ?? new Map<string, boolean>();
   const routeToolNames = (provider: ProviderId, model: string) => toolNames(input, provider, model);
 
@@ -99,11 +103,11 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
     const allow = new Set(routeToolNames(provider, model));
     const tools = getToolDefinitions().filter(definition => allow.has(definition.name)).map(withCallScheduling);
     if (input.mcpPresent && supportsMcpSearch(provider, model)) tools.push(mcpSearchDefinition);
-    return tools;
+    return applyIdentityToolDescriptions(tools, identity);
   };
 
   const compactPromptFor = (provider: ProviderId, model: string): boolean => {
-    const route = JSON.stringify([provider, model]);
+    const route = JSON.stringify([identity, provider, model]);
     const compact = compactPromptModes.get(route) ?? input.useCompactSystemPrompt();
     compactPromptModes.set(route, compact);
     return compact;
@@ -123,6 +127,7 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
       stableEnvironment: true,
       imageView: modelSupportsVision(provider, model),
       subagents: input.subagents,
+      identity,
       ...(native ? { slimNative: reliability.slimNativePrompt } : {}),
     });
   };

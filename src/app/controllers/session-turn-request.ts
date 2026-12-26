@@ -11,11 +11,13 @@ import { imageBudgetFor } from "../../attachments/image-content.js";
 import { imagePayloadBytes, imageRetentionLimits } from "../../attachments/image-retention.js";
 import type { PreviousTurnSignal, RunTurnRequest } from "../ports/agent-port.js";
 import type { SteerInbox } from "../../agent/turn/steering.js";
+import type { Identity } from "../../identity.js";
 
 export interface TurnRequestInput {
   readonly prompt: string;
   readonly thinking?: ReasoningPreference | undefined;
   readonly mode: Mode;
+  readonly identity?: Identity | undefined;
   readonly provider: ProviderId;
   readonly model: string;
   readonly history: readonly ChatMessage[];
@@ -60,6 +62,7 @@ export async function buildTurnRequest(input: TurnRequestInput): Promise<BuiltTu
     prompt: resolved.prompt,
     thinking: input.thinking,
     mode: resolved.mode,
+    ...(input.identity ? { identity: input.identity } : {}),
     provider: resolved.provider,
     model: resolved.model,
     history: input.materializeImages

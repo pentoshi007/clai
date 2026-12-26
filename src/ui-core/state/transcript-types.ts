@@ -87,7 +87,7 @@ export function compactionFailureDetail(message: string): string {
 }
 
 function tokenCount(value: number, measured: boolean): string {
-  return `${measured ? "" : "~"}${value.toLocaleString()}`;
+  return `${measured ? "" : "~"}${value.toLocaleString("en-US")}`;
 }
 
 export function compactionTokenLabel(

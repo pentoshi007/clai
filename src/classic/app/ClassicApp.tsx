@@ -6,6 +6,7 @@ import { getConfig } from "../../store/config.js";
 import { composerEffortLabel, formatComposerMeta } from "../../ui-core/composer/composer-meta.js";
 import { useServices } from "../../ui-core/react/providers.js";
 import { clipSegment, modeIndicatorPresentation } from "../../ui-core/rendering/status-segments.js";
+import { identitySwitchHintLabel } from "../../ui-core/rendering/identity-switcher.js";
 import { Chrome } from "../chrome/Chrome.js";
 import { Composer } from "../chrome/Composer.js";
 import { jumpToLatestOverlay } from "../chrome/jump-to-latest-row.js";
@@ -24,7 +25,7 @@ import { COMPOSER_TEXT_LEFT, composerFrame, composerTextRowsWanted } from "../ch
 import { responderVisible } from "../chrome/responder-row.js";
 import { subagentsVisible } from "../chrome/subagents-row.js";
 import { allocateChrome, type ChromeDemand } from "../chrome/row-budget.js";
-import { contextLimitChipColumns, relativizeHome, statusRowsWanted, type StatusViewInput } from "../chrome/status-rows.js";
+import { contextLimitChipColumns, identitySwitcherHitColumns, relativizeHome, statusRowsWanted, type StatusViewInput } from "../chrome/status-rows.js";
 import { innerShellWidth, horizontalPadding } from "../render/shell-width.js";
 import { LiveTail } from "../feed/LiveTail.js";
 import { CompletionPanel } from "../panels/CompletionPanel.js";
@@ -114,6 +115,7 @@ export function ClassicApp(
       services,
       snapshot.feedGeneration,
       session.mode,
+      session.identity,
       session.provider,
       session.model,
       cfg.defaultModel,
@@ -158,12 +160,6 @@ export function ClassicApp(
       session.thinking,
     ),
   );
-  const frame = useMemo(
-    () => composerFrame({ columns, allocatedRows: layout.composer, text: composer.state.text, mode: session.mode, followUpMode: session.followUpMode, phase, unicode: feed.ink.unicode, metaLabel, themeHint: services.capabilities.themeHint }),
-    [columns, layout.composer, composer.state.text, session.mode, session.followUpMode, phase, feed.ink.unicode, metaLabel, services.capabilities.themeHint],
-  );
-  const blinkOn = Math.floor(snapshot.animationTick / 2) % 2 === 0;
-  const frameWithBlink = useMemo(() => ({ ...frame, showCaret: frame.showCaret && blinkOn }), [frame, blinkOn]);
   const statusInput: StatusViewInput = {
     ink: feed.ink,
     // Full terminal width, like the composer above it and the OpenTUI status line.
@@ -188,7 +184,19 @@ export function ClassicApp(
     cwd: relativizeHome(snapshot.cwd, homedir()),
     branch: snapshot.branch,
     showLocation: footerShowsLocation(columns),
+    identity: session.identity,
+    historyLength: session.historyLength,
   };
+  const switcherColumns = expanded ? undefined : identitySwitcherHitColumns(statusInput);
+  const identitySwitchHint = switcherColumns === undefined
+    ? undefined
+    : identitySwitchHintLabel(session.identity, { kittyKeyboard: services.capabilities.kittyKeyboard });
+  const frame = useMemo(
+    () => composerFrame({ columns, allocatedRows: layout.composer, text: composer.state.text, mode: session.mode, followUpMode: session.followUpMode, phase, unicode: feed.ink.unicode, metaLabel, themeHint: services.capabilities.themeHint, identity: session.identity, identitySwitchHint }),
+    [columns, layout.composer, composer.state.text, session.mode, session.followUpMode, phase, feed.ink.unicode, metaLabel, services.capabilities.themeHint, session.identity, identitySwitchHint],
+  );
+  const blinkOn = Math.floor(snapshot.animationTick / 2) % 2 === 0;
+  const frameWithBlink = useMemo(() => ({ ...frame, showCaret: frame.showCaret && blinkOn }), [frame, blinkOn]);
   const chipColumns = expanded ? undefined : contextLimitChipColumns(statusInput);
   const chipLeft = chipColumns?.left;
   const chipWidth = chipColumns?.width ?? 0;
@@ -199,6 +207,22 @@ export function ClassicApp(
       : { left: chipLeft, top: statusTop, width: chipWidth };
     return () => { wiring.contextLimitHitRegion = undefined; };
   }, [wiring, chipLeft, statusTop, chipWidth]);
+  const developerLeft = switcherColumns?.developer?.left;
+  const developerWidth = switcherColumns?.developer?.width;
+  const hackerLeft = switcherColumns?.hacker?.left;
+  const hackerWidth = switcherColumns?.hacker?.width;
+  useEffect(() => {
+    if (developerLeft === undefined || developerWidth === undefined ||
+        hackerLeft === undefined || hackerWidth === undefined) {
+      wiring.identitySwitcherHitRegions = undefined;
+      return () => { wiring.identitySwitcherHitRegions = undefined; };
+    }
+    wiring.identitySwitcherHitRegions = {
+      developer: { left: developerLeft, top: statusTop, width: developerWidth },
+      hacker: { left: hackerLeft, top: statusTop, width: hackerWidth },
+    };
+    return () => { wiring.identitySwitcherHitRegions = undefined; };
+  }, [wiring, developerLeft, developerWidth, hackerLeft, hackerWidth, statusTop]);
 
   useEffect(() => wiring.observeFeed(feed, selectionDocument), [wiring, feed, selectionDocument]);
   useEffect(

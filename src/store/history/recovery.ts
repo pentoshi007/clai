@@ -5,6 +5,7 @@ import { canonicalizeChatMessageReasoningArtifacts } from "../../llm/reasoning-a
 import { restoreResponsesReplay } from "../../llm/responses-replay.js";
 import { fixOwner, handlePermissionError, safeExists } from "../../os/permissions.js";
 import type { ChatMessage, ProviderId, ReasoningPreference } from "../../types.js";
+import { resolveIdentity, type Identity } from "../../identity.js";
 import { historySummary, readValidatedHistoryIndex, rebuildHistoryIndexWithStatus, rewriteIndexedHistorySources, scanHistoryJsonl } from "../history-index.js";
 import type { HistorySourceEntry, HistorySummary } from "../history-index.js";
 import { acquireJsonlWriteLock, historyDirPath } from "./jsonl-lock.js";
@@ -58,6 +59,7 @@ export interface HistoryRecord {
   provider?: ProviderId | undefined;
   model?: string | undefined;
   thinking?: ReasoningPreference | undefined;
+  identity?: Identity | undefined;
   pendingMerge?: true | undefined;
   unsyncedItemIds?: readonly string[] | undefined;
 }
@@ -81,6 +83,7 @@ export function invalidateSessionListCache(): void {
 export function hydrateHistoryRecord(record: HistoryRecord): HistoryRecord {
   return {
     ...record,
+    identity: resolveIdentity(record.identity),
     ...(record.transcript ? { transcript: flattenTranscriptHistory(record.transcript) } : {}),
     messages: record.messages.map((message) => restoreResponsesReplay(canonicalizeChatMessageReasoningArtifacts(message))),
   };

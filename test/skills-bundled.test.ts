@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundledSkillMetas, bundledSkillRoot } from "../src/skills/bundled.js";
 import { BUNDLED_SKILLS } from "../src/skills/bundled-catalog.generated.js";
+import { BUNDLED_SKILL_FILES } from "../src/skills/bundled-content.generated.js";
 import { renderActiveSkills, renderSkillCatalog, rankSkills } from "../src/skills/catalog.js";
 import { dedupeSkills } from "../src/skills/discover.js";
 import { skillScopeLabel } from "../src/skills/format.js";
@@ -16,6 +17,7 @@ import { formatToolContext } from "../src/agent/tool-output-formatting.js";
 import type { SkillMeta } from "../src/skills/types.js";
 
 const name = "clai-superman-skill";
+const definition = BUNDLED_SKILLS.find(skill => skill.name === name)!;
 let root: string;
 
 beforeEach(async () => {
@@ -79,9 +81,29 @@ function expectCoreSections(output: string): void {
     "Never re-read references for phases whose work is already complete",
     "Do **not** re-read references for phases whose work is already complete",
     "Resuming means continuing the untested non-blocked surfaces in the same turn",
+    "Long-hunt control loop",
+    "frontier.jsonl",
+    "dead-ends.jsonl",
+    "capabilities.jsonl",
+    "checkpoint.md",
+    "negation audit",
+    "adversarial gate",
+    "clean-room retest",
   ];
   for (const section of sections) expect(output).toContain(section);
 }
+
+describe("bundled long-hunt control references", () => {
+  it("keeps the frontier, negation audit, harnesses, adversarial gate and parser battery", () => {
+    const files = BUNDLED_SKILL_FILES["clai-superman-skill"]!;
+    expect(files["references/coverage-accounting.md"]).toContain("Coverage frontier: open cells gate completion");
+    expect(files["references/evidence-reporting.md"]).toContain("Negation audit: before any negative verdict");
+    expect(files["references/evidence-reporting.md"]).toContain("Deterministic verification harnesses");
+    expect(files["references/evidence-reporting.md"]).toContain("Adversarial gate and clean-room retest");
+    expect(files["references/edge-waf.md"]).toContain("Deterministic parser-differential battery");
+    expect(files["references/operations.md"]).toContain("Long-hunt control loop: planner, frontier, dead ends, capabilities");
+  });
+});
 
 describe("bundled skill discovery and progressive loading", () => {
   it("discovers a fallback without materializing files or exposing instruction bodies", async () => {
@@ -93,12 +115,21 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(index.roots).toContainEqual(bundledSkillRoot());
     expect(existsSync(meta.dir)).toBe(false);
     expect(existsSync(meta.root)).toBe(false);
-    const catalog = renderSkillCatalog({ skills: index.skills, prompt: "Perform a security assessment" })!;
+    const catalog = renderSkillCatalog({
+      skills: index.skills,
+      prompt: "Perform a security assessment",
+      identity: "hacker",
+    })!;
     expect(catalog).toContain(`${name} [bundled]`);
     expect(catalog).toContain("skill.load");
     expect(catalog).not.toContain("The investigation loop");
     expect(catalog).not.toContain("references/novel-research.md");
-    expect(renderSkillCatalog({ skills: index.skills, prompt: "Perform a security assessment" })).toBe(catalog);
+    expect(
+      renderSkillCatalog({ skills: index.skills, prompt: "Perform a security assessment", identity: "hacker" }),
+    ).toBe(catalog);
+    const developer = renderSkillCatalog({ skills: index.skills, prompt: "Perform a security assessment" });
+    expect(developer).not.toContain(name);
+    expect(developer).toContain("agent-browser [bundled]");
   });
 
   it("keeps explicit named routing even when the description is omitted by the catalog budget", () => {
@@ -106,7 +137,12 @@ describe("bundled skill discovery and progressive loading", () => {
       ...bundled(), name: `worksheet-${index}`, description: "Format spreadsheet cells and build financial charts.", scope: "user",
     }));
     const prompt = "Format spreadsheet cells and build financial charts";
-    const catalog = renderSkillCatalog({ skills: [...other, bundled()], prompt, maxTokens: 40 })!;
+    const catalog = renderSkillCatalog({
+      skills: [...other, bundled()],
+      prompt,
+      maxTokens: 40,
+      identity: "hacker",
+    })!;
     expect(catalog).not.toContain(bundled().description);
     expect(catalog).toContain("load clai-superman-skill before investigating unless already loaded");
     expect(catalog).toContain("ANY domain");
@@ -115,7 +151,11 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(catalog).toContain("do not stop early to report progress");
     expect(catalog).toContain("closure gates");
     expect(catalog).not.toContain("The investigation loop");
-    expect(renderSkillCatalog({ skills: other, prompt })).not.toContain("clai-superman-skill");
+    expect(renderSkillCatalog({ skills: other, prompt, identity: "hacker" })).not.toContain("clai-superman-skill");
+    expect(renderSkillCatalog({ skills: [...other, bundled()], prompt, maxTokens: 40 })).not.toContain(name);
+    expect(
+      renderSkillCatalog({ skills: [...other, bundled()], prompt, maxTokens: 40, pinned: [name] }),
+    ).toContain(name);
     expect(existsSync(bundled().root)).toBe(false);
   });
 });
@@ -132,7 +172,7 @@ describe("bundled skill loading", () => {
     expect(delivered.includes(loaded.body)).toBe(true);
     expect(loaded.body).toContain("The investigation loop");
     expect(loaded.body).not.toContain("description:");
-    expect(loaded.resources).toEqual(BUNDLED_SKILLS[0]!.resources);
+    expect(loaded.resources).toEqual(definition.resources);
     for (const resource of loaded.resources) {
       const read = await fsRead(join(loaded.meta.dir, resource));
       expect(read.ok, resource).toBe(true);
@@ -179,7 +219,9 @@ describe("bundled skill relevance", () => {
     }));
     const ranked = rankSkills(prompt, [...unrelated, bundled()]);
     expect(ranked[0]!.name).toBe(name);
-    expect(renderSkillCatalog({ skills: ranked, prompt, maxTokens: 260 })).toContain(`${name} [bundled]`);
+    expect(
+      renderSkillCatalog({ skills: ranked, prompt, maxTokens: 260, identity: "hacker" }),
+    ).toContain(`${name} [bundled]`);
   });
 
   it("retains ordinary skill relevance for unrelated tasks without loading security instructions", async () => {
@@ -226,7 +268,8 @@ describe("bundle override and index contracts", () => {
     vi.stubEnv("CLAI_SKILLS_PATH", paths.join(delimiter));
     const index = await getSkillIndex({ cwd: root });
     expect(index.truncated).toBe(true);
-    expect(index.skills).toHaveLength(301);
+    expect(index.skills).toHaveLength(300 + BUNDLED_SKILLS.length);
+    expect(index.names.has("agent-browser")).toBe(true);
     expect(index.names.has(name)).toBe(true);
   });
 
@@ -253,7 +296,7 @@ describe("bundle materialization integrity and lifecycle", () => {
     const before = await stat(meta.file);
     await loadSkill(name, { cwd: root });
     expect((await stat(meta.file)).mtimeMs).toBe(before.mtimeMs);
-    expect(await readdir(join(meta.root, name))).toEqual([BUNDLED_SKILLS[0]!.digest]);
+    expect(await readdir(join(meta.root, name))).toEqual([definition.digest]);
   });
 
   it("does not silently accept a modified core or reference", async () => {

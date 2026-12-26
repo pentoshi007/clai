@@ -76,28 +76,21 @@ export function countToolFences(text: string): number {
 
 export function groupToolCallsForExecution(
   calls: readonly ToolCall[],
-  isParallelSafe: (call: ToolCall) => boolean,
+  laneFor: (call: ToolCall) => boolean | "verification",
   concurrency = 4,
 ) {
   const groups: ToolCall[][] = [];
-  let parallel: ToolCall[] | undefined;
+  let previous: ReturnType<typeof laneFor> = false;
   for (const call of calls) {
-    let shareable: boolean;
+    let lane: ReturnType<typeof laneFor>;
     try {
-      shareable = isParallelSafe(call);
+      lane = laneFor(call);
     } catch {
-      shareable = false;
+      lane = false;
     }
-    if (!shareable) {
-      parallel = undefined;
-      groups.push([call]);
-      continue;
-    }
-    if (!parallel) {
-      parallel = [];
-      groups.push(parallel);
-    }
-    parallel.push(call);
+    if (lane && lane === previous) groups.at(-1)!.push(call);
+    else groups.push([call]);
+    previous = lane;
   }
   const limit = Number.isFinite(concurrency) ? Math.floor(concurrency) : 1;
   return { groups, concurrency: Math.max(1, limit) };
@@ -156,7 +149,7 @@ const BUILD_STACK_RE =
   /\b(?:react|next\.?js|vue|svelte|angular|vite|webpack|express|fastify|nest(?:js)?|django|flask|fastapi|rails|laravel|spring|node(?:\.?js)?|typescript|tailwind|redux|prisma|mongoose|graphql|docker|kubernetes)\b/i;
 
 const PENTEST_TASK_RE =
-  /\b(?:pentest|pen[\s-]?test|penetration|security\s*(?:test|audit|scan|assess(?:ment)?)|csrf|xss|sqli|sql[\s-]?inject|rce|lfi|rfi|ssrf|idor|xxe|brute[\s-]?force|enumerat\w*|exploit\w*|vulnerabilit\w*|recon\w*|bug[\s-]?bounty|ctf|capture[\s-]?the[\s-]?flag|red[\s-]?team|offensive|nmap|nikto|nuclei|ffuf|gobuster|sqlmap|hydra|metasploit)\b/i;
+  /\b(?:pentest|pen[\s-]?test|penetration|security\s*(?:test|audit|scan|assess(?:ment)?)|csrf|xss|sqli|sql[\s-]?inject|rce|lfi|rfi|ssrf|idor|xxe|brute[\s-]?force|(?:subdomain|port|user|dir(?:ectory)?|endpoint|service|route)\s+enumerat\w*|enumerat(?:e|ing)\s+(?:subdomains?|ports?|users?|dirs?|directories|endpoints?|services?|hosts?|targets?)|exploit\w*|vulnerabilit\w*|recon(?:naissance)?|bug[\s-]?bounty|ctf|capture[\s-]?the[\s-]?flag|red[\s-]?team|offensive|nmap|nikto|nuclei|ffuf|gobuster|sqlmap|hydra|metasploit)\b/i;
 
 export function looksLikePentestTask(
   prompt: string,
@@ -414,6 +407,11 @@ const PROMPT_LEAK_MARKERS = [
   /# TOOL CALLS — HOW TO USE TOOLS/i,
   /# OPERATING RULES/i,
   /# PENTEST METHODOLOGY/i,
+  /# IDENTITY — (?:SOFTWARE ENGINEER|AUTONOMOUS HACKER|OFFENSIVE SECURITY)/i,
+  /# AUTHORIZATION, SCOPE/i,
+  /# AUTONOMOUS PERSISTENCE/i,
+  /# SKILL & RESOURCE-FIRST PROTOCOL/i,
+  /# TOOL & MCP SELECTION HIERARCHY/i,
   /# HOW TO ANSWER/i,
   /\bbuilt by Aniket Pandey\b/i,
   /\bpentoshi007 on GitHub\b/i,

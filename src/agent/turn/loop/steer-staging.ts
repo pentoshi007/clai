@@ -41,7 +41,6 @@ function prepareSteer(deps: SteeringDeps, entry: SteerEntry, preceding: readonly
 
 async function prepareBatch(deps: SteeringDeps, batch: SteerBatch) {
   const messages = deps.messages.slice();
-  const entries: SteerEntry[] = [];
   const tail: ChatMessage[] = [];
   for (const entry of batch.entries) {
     deps.options.signal?.throwIfAborted();
@@ -49,14 +48,13 @@ async function prepareBatch(deps: SteeringDeps, batch: SteerBatch) {
     deps.options.signal?.throwIfAborted();
     if (typeof message === "string") {
       batch.keepQueued(entry.id);
-      deps.writeNotice("info", `Follow-up queued for a separate turn: ${message}.`);
-      continue;
+      deps.writeNotice("info", `Follow-up batch queued for a separate turn: ${message}.`);
+      return undefined;
     }
-    entries.push(entry);
     tail.push(message);
     messages.push(message);
   }
-  return { messages, entries, tail };
+  return { messages, tail };
 }
 
 export async function withSteerRequest<T>(
@@ -68,22 +66,23 @@ export async function withSteerRequest<T>(
   if (!batch) return dispatch(deps.messages, submitted);
   let accepted = false;
   try {
-    const { messages, entries, tail } = await prepareBatch(deps, batch);
+    const staged = await prepareBatch(deps, batch);
     deps.options.signal?.throwIfAborted();
+    if (!staged) return dispatch(deps.messages, submitted);
+    const { messages, tail } = staged;
     return await dispatch(messages, () => {
       if (accepted) return;
       accepted = true;
       deps.messages.push(...tail);
       submitted();
       try {
-        for (const { text, displayPrompt } of entries) {
+        for (const { text, displayPrompt } of batch.entries) {
           const label = displayPrompt === null ? null : attachmentDisplayText(displayPrompt ?? text);
           deps.emit({ type: "user-steer", text, ...(label !== text || displayPrompt !== undefined ? { displayPrompt: label } : {}) });
         }
       } finally {
         batch.settle();
       }
-      if (!tail.length) return;
       deps.counters.consecutiveModelOnlyRounds = 0;
       deps.options.onMessages?.(buildTurnHistory(deps.messages, ""));
     });

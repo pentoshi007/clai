@@ -21,6 +21,17 @@ Endpoint-scoped verdicts attach to eligible shapes. Nine rows are target-scoped 
 
 Target-scoped status is `confirmed`, `dead`, `partial`, `not-applicable`, or `policy-excluded`; `reason` and `angle` are mandatory. `not-applicable` means no relevant target sink or state; missing mode, identity, object, or prerequisite is `partial`; `policy-excluded` requires the exact program exclusion source. Do not combine several target rows into one angle file — one-to-one records make missing infrastructure coverage visible.
 
+## Coverage frontier: open cells gate completion
+
+Coverage accounting proves what was tested; the frontier proves what is still open. Maintain `frontier.jsonl` (or the ledger's frontier table) with one cell per `(surface, class, vector, identity/state)`:
+
+`{"surface":"POST https://host/api/orders/{id}","class":"idor-x","vector":"GET|PUT|DELETE","identity":"A->B","status":"open|covered|partial|blocked|waived","evidence":"raw/...","reason":"..."}`
+
+- A cell is `covered` only when cited recorded proof (evidence path or exchange id) shows the test and its result; an assertion, a scanner run, or a clean response without a control does not close it.
+- `partial` and `blocked` remain visible and gate completion; `waived` requires an explicit operator waiver or a cited program-policy exclusion.
+- Each planner pass surfaces the top open blind spots (highest severity potential first) and dispatches intents against them. Completion requires zero open cells or an explicit waiver; late cells discovered after an epoch gate the next epoch, or are reported as untested at finish.
+- A frontier cell is not a finding: it is a test obligation. Findings and negatives both close cells only with their evidence envelope.
+
 ## Eligibility: what each class is allowed to test
 
 Build a per-class eligibility file from the union of: endpoint catalog and browser-observed traffic; authenticated and unauthenticated traffic capture; API documents and GraphQL operations; JS and source-map operation candidates; SPA route-manifest candidates. Then filter to canonical scope hosts and the class's required sink or state.

@@ -22,6 +22,7 @@ export const ACTION_IDS = [
   "app.toggle-plan",
   "app.jobs",
   "app.cycle-mode",
+  "app.cycle-identity",
   "app.redraw",
   "notice.view-full",
   "focus.next-region",

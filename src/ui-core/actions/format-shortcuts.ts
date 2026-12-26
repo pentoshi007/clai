@@ -48,6 +48,7 @@ const ACTION_LABELS: Partial<Record<ActionId, string>> = {
   "jobs.view-live": "View selected job output (follows while it runs)",
   "pager.toggle-follow": "Follow / pause live output",
   "app.cycle-mode": "Cycle mode (ask → agent → plan)",
+  "app.cycle-identity": "Switch identity (developer ↔ hacker · Ctrl+I requires Kitty/CSI-u · also /identity)",
   "app.redraw": "Redraw the screen (works from any focus)",
   "notice.view-full": "View the last message or selected menu item in full",
   "focus.next-region": "Cycle focus (composer → chat → plan)",

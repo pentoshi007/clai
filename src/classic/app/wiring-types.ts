@@ -22,8 +22,13 @@ import type { TranscriptPointerGeometry } from "../feed/transcript-selection.js"
 import type { PaintPacing } from "./paint-pacing.js";
 import type { WheelScroll } from "../../ui-core/motion/wheel-scroll.js";
 import type { ContextLimitHitRegion } from "../chrome/context-limit-editor.js";
+import type { Identity } from "../../identity.js";
 import type { ViewFullHitRegion } from "./view-full-buttons.js";
 import type { ComposerPointerView, ComposerPointerGeometry, ComposerPress } from "../chrome/composer-pointer.js";
+
+export type IdentitySwitcherHitRegions = Readonly<
+  Partial<Record<Identity, ContextLimitHitRegion>>
+>;
 
 export interface ResizeSource {
   readonly columns?: number | undefined;
@@ -108,6 +113,7 @@ export interface WiringHost {
   contextLimitEditingValue: boolean;
   contextLimitDraftValue: string;
   contextLimitHitRegion: ContextLimitHitRegion | undefined;
+  identitySwitcherHitRegions: IdentitySwitcherHitRegions | undefined;
   pagerContextHitRegion: ContextLimitHitRegion | undefined;
   composerPointerView: ComposerPointerView | undefined;
   composerPointerGeometry: ComposerPointerGeometry | undefined;

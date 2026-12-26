@@ -4,6 +4,7 @@ import { composerFrame } from "../../../src/classic/chrome/composer-frame.js";
 import { createInkTheme } from "../../../src/classic/render/ink-theme.js";
 import { buildIntroLines } from "../../../src/classic/blocks/intro-lines.js";
 import { blockContextFor } from "../../../src/classic/feed/feed-blocks.js";
+import { colorHex, themeFor } from "../../../src/ui-core/rendering/theme.js";
 import { EMPTY_TRANSCRIPT_STATE } from "../../../src/ui-core/state/transcript-types.js";
 
 const options = {
@@ -22,13 +23,22 @@ describe("classic composer card border", () => {
       const ink = createInkTheme({ themeHint, colorMode, unicode: true });
       const ctx = blockContextFor(EMPTY_TRANSCRIPT_STATE, { columns: 80, ink, now: 0, generation: 0 });
       const card = buildIntroLines(ctx, options).find((line) => line.includes("╭"))!;
-      const probe = ink.hex("#2EEBFF", "╭");
+      const expectedHex = colorHex(themeFor(themeHint).inputBorder);
+      const probe = ink.hex(expectedHex, "╭");
       const color = probe.slice(0, probe.indexOf("╭"));
       expect(card).toContain(`${color}╭`);
       for (const phase of ["idle", "running", "suspended"] as const) {
-        const frame = composerFrame({ columns: 78, allocatedRows: 3, text: "", mode: "agent", phase, unicode: true });
+        const frame = composerFrame({
+          columns: 78,
+          allocatedRows: 3,
+          text: "",
+          mode: "agent",
+          phase,
+          unicode: true,
+          themeHint,
+        });
         expect(composerTopBorder(ink, frame)).toContain(`${color}━`);
-        expect(frame.borderColor).toBe("#2EEBFF");
+        expect(frame.borderColor).toBe(expectedHex);
       }
     }
   });

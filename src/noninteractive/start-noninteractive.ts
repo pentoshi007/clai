@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { McpRuntime } from "../mcp/runtime.js";
 import type { ChatImage, Mode, ProviderId } from "../types.js";
+import type { Identity } from "../identity.js";
 import type { TurnOutcome } from "../agent/turn-outcome.js";
 import { CancelCoordinator } from "../app/controllers/cancel-coordinator.js";
 import { runAgent } from "../modes/agent.js";
@@ -27,6 +28,7 @@ export interface NoninteractiveOptions {
   readonly prompt: string;
   readonly historyPrompt?: string | undefined;
   readonly mode: Mode;
+  readonly identity?: Identity | undefined;
   readonly provider?: ProviderId | undefined;
   readonly model?: string | undefined;
   readonly yes?: boolean | undefined;
@@ -87,6 +89,7 @@ export async function startNoninteractive(
     unicode: options.unicode ?? (tty && !plain),
     verbosity: options.quiet ? "quiet" : options.verbose ? "verbose" : "normal",
     showThinking: options.showThinking ?? process.env.CLAI_SHOW_THINKING === "1",
+    identity: options.identity,
   });
   const controller = new AbortController();
   const forwardAbort = (): void => controller.abort(options.signal?.reason);
@@ -159,6 +162,7 @@ export async function startNoninteractive(
       model: options.model,
       autoConfirm: options.yes,
       mode: options.mode,
+      identity: options.identity,
       images: options.images,
       visionProven: options.visionProven,
       signal: controller.signal,
@@ -174,10 +178,22 @@ export async function startNoninteractive(
     turnRunning = false;
     renderer.finish(outcome);
     if (!options.noHistory) {
-      await saveSession([
-        { role: "user", content: options.historyPrompt ?? options.prompt },
-        { role: "assistant", content: answer },
-      ]);
+      await saveSession(
+        [
+          { role: "user", content: options.historyPrompt ?? options.prompt },
+          { role: "assistant", content: answer },
+        ],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        options.identity,
+      );
     }
     return {
       answer,

@@ -18,7 +18,6 @@ export interface ScopeModalProps {
   readonly docked?: boolean | undefined;
 }
 
-const ACCENT = "#2EEBFF";
 const targetLists = ["authorizedTargets", "excludedTargets"] as const;
 type ListName = typeof targetLists[number];
 type ScopeRow = { readonly id: number; readonly text: string };
@@ -134,7 +133,7 @@ function ScopeInputs({ state, theme }: { state: ScopeDraft; theme: Theme }): Rea
             textColor={theme.foreground}
             focusedBackgroundColor={bgColor(theme.background)}
             focusedTextColor={theme.foreground}
-            cursorColor={ACCENT}
+            cursorColor={colorHex(theme.aqua)}
             style={{ flexGrow: 1, minWidth: 0 }}
           />
           <text content=" × " style={{ fg: theme.white, bg: theme.failedBg, attributes: TextAttributes.BOLD }} onMouseDown={() => state.remove(index)} />
@@ -168,10 +167,10 @@ export function ScopeModal(props: ScopeModalProps): ReactNode {
   const empty = targetLists.every((list) => state.draft[list].every((row) => !row.text.trim()));
   return (
     <box border borderStyle="rounded" style={{
-      flexDirection: "column", width: docked ? "100%" : "80%", borderColor: ACCENT,
+      flexDirection: "column", width: docked ? "100%" : "80%", borderColor: colorHex(theme.aqua),
       backgroundColor: theme.statusBackground, paddingLeft: 1, paddingRight: 1,
     }}>
-      <text content=" ENGAGEMENT SCOPE " style={{ fg: colorHex(theme.background), bg: ACCENT, attributes: TextAttributes.BOLD }} />
+      <text content=" ENGAGEMENT SCOPE " style={{ fg: colorHex(theme.background), bg: colorHex(theme.aqua), attributes: TextAttributes.BOLD }} />
       <ScopeTabs state={state} theme={theme} />
       <ScopeInputs state={state} theme={theme} />
       <ScopeButtons state={state} theme={theme} />

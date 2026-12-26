@@ -58,10 +58,11 @@ export async function handleHistory(services: AppServices, invocation?: CommandI
       !(runtime.empty && !runtime.attached),
   );
   const liveVisualCount = conversationItemCount(services.transcript.getState());
+  const currentIdentity = services.session.getState().identity;
   const options: PickerOption[] = [
     {
       value: "__current__",
-      label: currentTitle?.trim() || "Current session",
+      label: `${currentTitle?.trim() || "Current session"}${currentIdentity === "hacker" ? " [HACK]" : ""}`,
       description: currentMessages.length
         ? `now  ·  ${liveVisualCount} items  ·  ${currentMessages.length} model msgs  ·  this window  ·  id ${currentId}`
         : `now  ·  empty session  ·  this window  ·  id ${currentId}`,
@@ -71,7 +72,7 @@ export async function handleHistory(services: AppServices, invocation?: CommandI
     },
     ...runtimeOnly.map((runtime) => ({
       value: runtime.sessionId,
-      label: runtime.title?.trim() || "Live session",
+      label: `${runtime.title?.trim() || "Live session"}${runtime.identity === "hacker" ? " [HACK]" : ""}`,
       description: [
         runtime.busy ? "agent running" : "live",
         runtime.attached ? "attached elsewhere" : "detached",
@@ -88,7 +89,7 @@ export async function handleHistory(services: AppServices, invocation?: CommandI
       const runtime = runtimeById.get(session.id);
       const count = session.itemCount;
       const date = session.updatedAt ?? session.createdAt;
-      const title = (session.name && session.name.trim()) || "Untitled chat";
+      const title = `${(session.name && session.name.trim()) || "Untitled chat"}${session.identity === "hacker" ? " [HACK]" : ""}`;
       const meta = [
         runtime
           ? runtime.busy

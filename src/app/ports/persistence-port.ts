@@ -1,4 +1,5 @@
 import type { ChatMessage, ProviderId, ReasoningPreference } from "../../types.js";
+import type { Identity } from "../../identity.js";
 import type { SessionPlan } from "../../store/plan.js";
 import type { HistorySessionLocation, PersistedContextUsage } from "../../store/history.js";
 import type { PreviousTurnSignal } from "../../agent/continue-orient.js";
@@ -17,6 +18,7 @@ export interface SaveSessionOptions {
   readonly provider?: ProviderId | undefined;
   readonly model?: string | undefined;
   readonly thinking?: ReasoningPreference | undefined;
+  readonly identity?: Identity | undefined;
   readonly location?: HistorySessionLocation | undefined;
   readonly unsyncedItemIds?: readonly string[] | undefined;
 }

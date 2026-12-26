@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ChatImage, ChatMessage, Mode } from "../../../types.js";
+import type { Identity } from "../../../identity.js";
 import type { SessionPlan } from "../../../store/plan.js";
 import type { AgentPromptSection } from "../../prompt-composer.js";
 import { buildPromptSections } from "../prompt-sections.js";
@@ -21,6 +22,7 @@ export interface TurnMessagesInput {
   readonly images: ChatImage[] | undefined;
   readonly history: ChatMessage[] | undefined;
   readonly mode: Mode;
+  readonly identity?: Identity | undefined;
   readonly systemSections: readonly string[];
   readonly selectedSkillNames: readonly string[];
   readonly nativeToolsActive: boolean;
@@ -117,6 +119,7 @@ export const composeTurnMessages = (input: TurnMessagesInput): TurnMessages => {
       selectedSkillNames: input.selectedSkillNames,
       prompt: input.prompt,
       mode: input.mode,
+      identity: input.identity,
     });
   const requestContext = renderRequestContext(input, promptSections(), input.history ?? []);
   const { messages, requestContextMessage } = assembleTurnMessages({
@@ -137,6 +140,6 @@ export const composeTurnMessages = (input: TurnMessagesInput): TurnMessages => {
   upsertActiveSkillsMessage(messages, input.skillsBlock);
   if (!input.plan) removePlanContextMessage(messages);
   else if (input.planContextTracker) input.planContextTracker.emit(messages, input.plan, input.planApproved);
-  else upsertPlanContextMessage(messages, planContextMessage(input.plan, input.planApproved));
+  else upsertPlanContextMessage(messages, planContextMessage(input.plan, input.planApproved, input.identity));
   return { messages, requestContextMessage, restoreRequestContext, promptSections };
 };

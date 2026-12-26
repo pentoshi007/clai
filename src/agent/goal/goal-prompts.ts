@@ -1,4 +1,5 @@
 import type { ChatMessage } from "../../types.js";
+import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 
 export const MAX_GOAL_OBJECTIVE_CHARS = 32_000;
 export const GOAL_REPEATED_CONDITION_CHARS = 4_000;
@@ -169,5 +170,11 @@ export function goalEvaluationPrompt(objective: string): string {
   ].join("\n");
 }
 
-export const GOAL_EVALUATOR_SYSTEM_PROMPT =
-  "You evaluate whether a coding assistant's session has met a goal condition. You read a transcript excerpt and reply with one line of JSON. You never perform the work yourself.";
+export function goalEvaluatorSystemPrompt(identity: Identity = DEFAULT_IDENTITY): string {
+  const subject = identity === "hacker"
+    ? "an autonomous security assessment session"
+    : "a software engineering session";
+  return `You evaluate whether ${subject} has met a goal condition. You read a transcript excerpt and reply with one line of JSON. You never perform the work yourself.`;
+}
+
+export const GOAL_EVALUATOR_SYSTEM_PROMPT = goalEvaluatorSystemPrompt();

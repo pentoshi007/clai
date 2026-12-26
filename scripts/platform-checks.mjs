@@ -58,6 +58,10 @@ const canonical = [
   "test/tool-output-saving.test.ts",
   "test/shell-handoff.test.ts",
   "test/agent/live-shell-responder.test.ts",
+  "test/agent/call-scheduling.test.ts",
+  "test/agent/verification-scheduling.test.ts",
+  "test/agent/parallel-calls.test.ts",
+  "test/classic/blocks/tool-status-ball.test.ts",
   "test/release-targets.test.ts",
   "test/ui-core/ui-selection.test.ts",
   "test/ui-core/rendering/reasoning-markdown.test.ts",
@@ -117,7 +121,7 @@ const windowsClassic = [
 
 const presentation = [
   "test/tui-v2/presentation-native.test.ts",
-  "--testNamePattern=composer-chip-colors|tool-output-preview|status-navigation|footer-layout|shell-handoff",
+  "--testNamePattern=composer-chip-colors|tool-output-preview|tool-status-ball|status-navigation|footer-layout|shell-handoff",
 ];
 
 export function platformSuites(platform) {

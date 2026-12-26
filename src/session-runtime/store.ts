@@ -6,6 +6,7 @@ import { processIdentityTracker } from "../os/process-identity.js";
 import { processAlive } from "../os/process-tree.js";
 import { fixOwner } from "../os/permissions.js";
 import { RUNTIME_PROTOCOL_VERSION, type RuntimeMetadata } from "./types.js";
+import { isIdentity } from "../identity.js";
 import {
   ensureRuntimeDirectories,
   getRuntimeDir,
@@ -45,6 +46,7 @@ function isRuntimeMetadata(value: unknown): value is RuntimeMetadata {
     typeof record.busy === "boolean" &&
     (record.active === undefined || typeof record.active === "boolean") &&
     (record.empty === undefined || typeof record.empty === "boolean") &&
+    (record.identity === undefined || isIdentity(record.identity)) &&
     (record.independentViews === undefined || typeof record.independentViews === "boolean") &&
     typeof record.attached === "boolean"
   );
