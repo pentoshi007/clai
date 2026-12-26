@@ -114,6 +114,10 @@ describe("looksLikePentestTask", () => {
   it("does not flag unrelated prompts", () => {
     expect(looksLikePentestTask("what is the latest iPhone price")).toBe(false);
     expect(looksLikePentestTask("build a react app now")).toBe(false);
+    expect(looksLikePentestTask("reconcile these two branches")).toBe(false);
+    expect(looksLikePentestTask("reconfigure webpack")).toBe(false);
+    expect(looksLikePentestTask("reconstruct the parser")).toBe(false);
+    expect(looksLikePentestTask("enumerate the fields in UserType")).toBe(false);
   });
 });
 

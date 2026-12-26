@@ -14,10 +14,9 @@ import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js
 import { renderColumns } from "../../ui-core/rendering/text-width.js";
 import { footerMetrics } from "../../ui-core/rendering/footer-metrics.js";
 import {
-  IDENTITY_SWITCHER_WIDE_COLUMNS,
   identitySwitchHintLabel,
-  identitySwitcherPills,
-  identitySwitcherTotalWidth,
+  identitySwitcherFits,
+  idleLeftSegmentsWidth,
   showIdentitySwitcher,
 } from "../../ui-core/rendering/identity-switcher.js";
 import type { ContextUsageSnapshot } from "../../llm/token-usage.js";
@@ -101,6 +100,10 @@ export interface ComposerEditorProps {
   readonly menuFloating?: boolean | undefined;
   readonly running?: boolean | undefined;
   readonly inputSuspended?: boolean | undefined;
+  readonly hasActivePlan?: boolean | undefined;
+  readonly planVisible?: boolean | undefined;
+  readonly hasDraft?: boolean | undefined;
+  readonly cancelArmed?: boolean | undefined;
   readonly focused: boolean;
   readonly onEscapeCancel?: (() => void) | undefined;
   readonly seedDraft?: { readonly token: number; readonly text: string } | undefined;
@@ -731,15 +734,27 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
   const chromeFg = shouldOwnKeyboard ? colorHex(theme[composerBorderToken(session.mode)]) : theme.muted;
   const contextUsage = session.contextUsage ?? EMPTY_CONTEXT_USAGE;
   const footer = footerMetrics(contextUsage, session.generation, props.width, services.capabilities.unicode);
-  const switcherPills = identitySwitcherPills(session.identity, {
-    compact: props.width < IDENTITY_SWITCHER_WIDE_COLUMNS,
-    unicode: services.capabilities.unicode,
-  });
   const rightMetrics = `${footer.rate ? (footer.context ? `${footer.rate} · ` : footer.rate) : ""}${footer.context ?? ""}`;
-  const switcherFits = identitySwitcherTotalWidth(switcherPills) + 1 <=
-    props.width - renderColumns(rightMetrics) - (footer.context || footer.rate ? 3 : 0);
+  const contextGap = footer.context || footer.rate ? 3 : 0;
+  const leftSegmentsWidth = idleLeftSegmentsWidth({
+    width: props.width,
+    hasDraft: props.hasDraft === true,
+    cancelArmed: props.cancelArmed === true,
+    runningSubagents: session.subagents.running,
+    hasActivePlan: props.hasActivePlan === true,
+    planVisible: props.planVisible === true,
+    queued: session.queued.length,
+  });
+  const switcherFits = identitySwitcherFits({
+    identity: session.identity,
+    width: props.width,
+    unicode: services.capabilities.unicode,
+    rightMetricsWidth: renderColumns(rightMetrics),
+    contextGap,
+    leftSegmentsWidth,
+  });
   const identitySwitchHint = !props.inputSuspended && showIdentitySwitcher(session) && switcherFits
-    ? identitySwitchHintLabel(session.identity)
+    ? identitySwitchHintLabel(session.identity, { kittyKeyboard: services.capabilities.kittyKeyboard })
     : undefined;
 
   function focusComposer(): boolean {

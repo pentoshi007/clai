@@ -70,7 +70,7 @@ export function resetSecurityReminderState(session: SessionPolicy, afterTokens: 
 }
 
 export function hasLoadedSupermanSkill(messages: readonly ChatMessage[]): boolean {
-  return compactedSkills(messages).some((skill) => skill.name === SUPERMAN_SKILL_NAME);
+  return compactedSkills(messages, "hacker").some((skill) => skill.name === SUPERMAN_SKILL_NAME);
 }
 
 export function securityWorkflowReminderText(bucket: number): string {

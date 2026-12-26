@@ -193,9 +193,11 @@ describe("session identity switch cache continuity", () => {
       const hackerPolicy = turns[0]!.session;
       expect(hackerPolicy?.identity).toBe("hacker");
       hackerPolicy!.securityReminder = { lastBucket: 1 };
+      hackerPolicy!.planContextTracker = { emit() {} };
 
       services.session.setIdentity("developer");
       expect(hackerPolicy!.securityReminder).toBeUndefined();
+      expect(hackerPolicy!.planContextTracker).toBeUndefined();
 
       await services.session.submit("fix the failing test");
       expect(turns).toHaveLength(2);

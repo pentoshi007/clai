@@ -742,6 +742,7 @@ export class SessionController implements Disposable {
     if (this.turn.running || this.compactingFlag || this.activeCompactions.size > 0) return false;
     this.identityValue = identity;
     this.policy.identity = identity;
+    delete this.policy.planContextTracker;
     this.lastMainRequestSnapshot = undefined;
     if (identity === "developer") this.policy.securityReminder = undefined;
     if (options?.persistDefault) setDefaultIdentity(identity);

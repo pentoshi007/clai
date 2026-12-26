@@ -46,9 +46,11 @@ function startNewDeveloperSession(
   persistDefault: boolean,
 ): void {
   if (services.session.canResumeFromHistory()) {
-    void services.session.persistNow().catch(() => undefined);
+    const previousId = services.session.sessionId;
+    void services.session.persistNow().catch(() => {
+      services.session.notice("warn", `could not save previous session ${previousId}`);
+    });
   }
-  services.session.subagents.purge();
   if (persistDefault) setDefaultIdentity("developer");
   void startFreshSession(services, "developer");
   announceSwitch(services, "developer", persistDefault);

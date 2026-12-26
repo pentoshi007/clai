@@ -21,8 +21,10 @@ import {
   IDENTITY_SWITCHER_WIDE_COLUMNS,
   identityStatusBadge,
   identitySwitchHintLabel,
+  identitySwitcherFits,
   identitySwitcherPills,
   identitySwitcherTotalWidth,
+  idleLeftSegmentsWidth,
   showIdentitySwitcher,
 } from "../../src/ui-core/rendering/identity-switcher.js";
 
@@ -108,9 +110,41 @@ describe("identity switcher pills and badges", () => {
     expect(identitySwitcherTotalWidth(pills)).toBe(23);
   });
 
-  it("names the next identity for the composer switch hint", () => {
-    expect(identitySwitchHintLabel("developer")).toBe("ctrl+I:Hacker");
-    expect(identitySwitchHintLabel("hacker")).toBe("ctrl+I:Developer");
+  it("names the next identity using F6 unless kitty keyboard is active", () => {
+    expect(identitySwitchHintLabel("developer")).toBe("F6:Hacker");
+    expect(identitySwitchHintLabel("hacker")).toBe("F6:Developer");
+    expect(identitySwitchHintLabel("developer", { kittyKeyboard: false })).toBe("F6:Hacker");
+    expect(identitySwitchHintLabel("developer", { kittyKeyboard: true })).toBe("ctrl+I:Hacker");
+    expect(identitySwitchHintLabel("hacker", { kittyKeyboard: true })).toBe("ctrl+I:Developer");
+  });
+
+  it("reserves left idle segment width when deciding whether the switcher fits", () => {
+    const crowded = idleLeftSegmentsWidth({
+      width: 68,
+      hasDraft: true,
+      cancelArmed: false,
+      runningSubagents: 0,
+      hasActivePlan: true,
+      planVisible: false,
+      queued: 2,
+    });
+    expect(crowded).toBe(51);
+    expect(identitySwitcherFits({
+      identity: "developer",
+      width: 68,
+      unicode: true,
+      rightMetricsWidth: 12,
+      contextGap: 3,
+      leftSegmentsWidth: crowded,
+    })).toBe(false);
+    expect(identitySwitcherFits({
+      identity: "developer",
+      width: 68,
+      unicode: true,
+      rightMetricsWidth: 12,
+      contextGap: 3,
+      leftSegmentsWidth: 0,
+    })).toBe(true);
   });
 
   it("derives the hacker status badge per density and keeps developer clean", () => {

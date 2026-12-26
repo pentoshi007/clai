@@ -311,7 +311,7 @@ async function prepareTurn(prompt: string, options: AgentRunOptions, output: Tur
   const configured = await configureSession(options, config);
   const { session, mode, identity } = configured;
   if (identity === "developer" && classification.pentestLikeTurn) {
-    output.writers.writeNotice("info", "This looks like security work — switch to the Hacker identity with /hacker for the offensive toolset.");
+    output.writers.writeNotice("info", "This looks like security work — switch to the Hacker identity with /identity hacker for the offensive toolset.");
   }
   const effectiveClassification = identity === "hacker"
     ? classification

@@ -164,6 +164,28 @@ describe("hasLoadedSupermanSkill", () => {
       ]),
     ).toBe(false);
   });
+
+  it("keeps detecting clai-superman-skill even after 12 other skills are loaded", () => {
+    const messages = supermanLoadMessages();
+    for (let i = 0; i < 13; i += 1) {
+      const name = `extra-skill-${i}`;
+      messages.push(
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: `extra-${i}`, name: "skill.load", args: { name } }],
+        },
+        {
+          role: "tool",
+          toolCallId: `extra-${i}`,
+          name: "skill.load",
+          ok: true,
+          content: `Tool skill.load result (exit=0, ok=true):\nskill: ${name} [user]\nfile: /tmp/skills/${name}/SKILL.md\n\n---\n\nBody.`,
+        },
+      );
+    }
+    expect(hasLoadedSupermanSkill(messages)).toBe(true);
+  });
 });
 
 describe("maybeAppendSecurityReminder", () => {

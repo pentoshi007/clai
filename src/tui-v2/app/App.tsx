@@ -780,6 +780,10 @@ export function App(): ReactNode {
           menuFloating={planRendered}
           running={sessionRunning}
           inputSuspended={contextLimitEditing}
+          hasActivePlan={hasPlan}
+          planVisible={planRendered}
+          hasDraft={hasDraft}
+          cancelArmed={escapeCancelArmed}
           onEscapeCancel={requestEscapeCancel}
           seedDraft={composerSeed}
         />

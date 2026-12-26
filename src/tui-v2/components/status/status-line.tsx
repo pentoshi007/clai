@@ -17,9 +17,8 @@ import type { Theme } from "../../../ui-core/rendering/theme.js";
 import { ContextLimitChip } from "./context-limit-chip.js";
 import { IdentityStatusChip, IdentitySwitcherChips } from "./identity-switcher-chips.js";
 import {
-  IDENTITY_SWITCHER_WIDE_COLUMNS,
-  identitySwitcherPills,
-  identitySwitcherTotalWidth,
+  identitySwitcherFits,
+  idleLeftSegmentsWidth,
   showIdentitySwitcher,
 } from "../../../ui-core/rendering/identity-switcher.js";
 import type { ContextUsageSnapshot } from "../../../llm/token-usage.js";
@@ -418,14 +417,26 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
   const contextUsage = state.contextUsage ?? EMPTY_USAGE;
   const { context: ctxChip, rate: rateLabel } = footerMetrics(contextUsage, state.generation, width, capabilities.unicode);
   const contextGap = ctxChip || rateLabel ? 3 : 0;
-  const switcherPills = identitySwitcherPills(state.identity, {
-    compact: width < IDENTITY_SWITCHER_WIDE_COLUMNS,
-    unicode: capabilities.unicode,
-  });
   const rightMetrics = `${rateLabel ? (ctxChip ? `${rateLabel} · ` : rateLabel) : ""}${ctxChip ?? ""}`;
+  const leftSegmentsWidth = idleLeftSegmentsWidth({
+    width,
+    hasDraft: props.hasDraft === true,
+    cancelArmed: props.cancelArmed === true,
+    runningSubagents: state.subagents.running,
+    hasActivePlan: props.hasActivePlan,
+    planVisible: props.planVisible,
+    queued: state.queued.length,
+  });
   const showSwitcher = props.contextLimitEditing !== true &&
     showIdentitySwitcher(state) &&
-    identitySwitcherTotalWidth(switcherPills) + 1 <= width - renderColumns(rightMetrics) - contextGap;
+    identitySwitcherFits({
+      identity: state.identity,
+      width,
+      unicode: capabilities.unicode,
+      rightMetricsWidth: renderColumns(rightMetrics),
+      contextGap,
+      leftSegmentsWidth,
+    });
   const identityNode = showSwitcher ? (
     <IdentitySwitcherChips identity={state.identity} theme={theme} width={width} />
   ) : state.identity === "hacker" ? (

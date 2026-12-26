@@ -19,7 +19,7 @@ import { getToolDefinitions } from "../src/tools/definitions.js";
 import { applyIdentityToolDescriptions } from "../src/tools/definitions/identity-descriptions.js";
 
 const FORBIDDEN =
-  /\b(pentest|penetration test|offensive-security|red[- ]team|vapt|bug bounty|exploit(?:s|ation|ing)?|shellcode|msfconsole|msfvenom|sqlmap|ffuf|gobuster|feroxbuster|nmap|masscan|nuclei|dalfox|caido|zap|clai-superman-skill|authorize-pentest|lateral movement|c2|hash cracking|attack[- ]surface)\b/i;
+  /\b(pentest|penetration test|offensive-security|red[- ]team|vapt|bug bounty|exploit(?:s|ation|ing)?|shellcode|msfconsole|msfvenom|sqlmap|ffuf|gobuster|feroxbuster|nmap|masscan|nuclei|dalfox|caido|zap|clai-superman-skill|authorize-pentest|lateral movement|c2|hash cracking|attack[- ]surface|wordlist(?:s)?|kali)\b|sweep\/enumeration/i;
 
 const TOOLS = "shell.exec, fs.read, fs.edit, fs.write";
 
@@ -212,7 +212,19 @@ describe("developer prompt size reduction", () => {
     const developer = renderCompactAgentSystemPrompt(TOOLS);
     const hacker = renderCompactAgentSystemPrompt(TOOLS, { identity: "hacker" });
     expect(developer.length).toBeLessThan(hacker.length);
-    expect(developer).not.toContain("HACKER MANDATE");
-    expect(hacker).toContain("HACKER MANDATE");
+    expect(developer).not.toContain("IDENTITY — HACKER");
+    expect(hacker).toContain("IDENTITY — HACKER");
+  });
+
+  it("shares a stable prefix across identities in compact prompts", () => {
+    for (const nativeTools of [false, true]) {
+      const developer = renderCompactAgentSystemPrompt(TOOLS, { nativeTools, stableEnvironment: true, identity: "developer" });
+      const hacker = renderCompactAgentSystemPrompt(TOOLS, { nativeTools, stableEnvironment: true, identity: "hacker" });
+      let shared = 0;
+      while (shared < developer.length && shared < hacker.length && developer[shared] === hacker[shared]) {
+        shared += 1;
+      }
+      expect(shared / Math.min(developer.length, hacker.length)).toBeGreaterThan(0.75);
+    }
   });
 });

@@ -186,7 +186,9 @@ describe("identity switch flow", () => {
     expect(overlay.request.options[1]?.label).toBe("Switch in this session");
 
     const oldSessionId = services.session.sessionId;
+    const purgeSpy = vi.spyOn(services.session.subagents, "purge");
     services.overlay.selectPicker("new-session");
+    expect(purgeSpy).not.toHaveBeenCalled();
     expect(services.overlay.getState().kind).toBe("none");
     expect(services.session.getState().identity).toBe("developer");
     expect(services.session.getState().historyLength).toBe(0);
