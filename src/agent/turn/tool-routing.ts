@@ -18,6 +18,7 @@ import { withCallScheduling } from "./loop/call-scheduling.js";
 import { SUBAGENT_TOOL_NAMES } from "../../tools/definitions/subagents.js";
 import { mcpCodeEnabled } from "../../tools/definitions/mcp-code.js";
 import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
+import { applyIdentityToolDescriptions } from "../../tools/definitions/identity-descriptions.js";
 
 export interface ToolRoutingInput {
   readonly mode: Mode;
@@ -102,7 +103,7 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
     const allow = new Set(routeToolNames(provider, model));
     const tools = getToolDefinitions().filter(definition => allow.has(definition.name)).map(withCallScheduling);
     if (input.mcpPresent && supportsMcpSearch(provider, model)) tools.push(mcpSearchDefinition);
-    return tools;
+    return applyIdentityToolDescriptions(tools, identity);
   };
 
   const compactPromptFor = (provider: ProviderId, model: string): boolean => {
