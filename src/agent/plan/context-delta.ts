@@ -2,6 +2,7 @@ import type { ChatMessage } from "../../types.js";
 import { isAgentTaskList, type PlanTask, type SessionPlan, type TaskState } from "../../store/plan.js";
 import { planContextMessage, planNextDirective, taskBlock } from "./context-message.js";
 import { PLAN_CONTEXT_PREFIX, upsertPlanContextMessage } from "../plan-tool.js";
+import type { Identity } from "../../identity.js";
 
 export const PLAN_UPDATE_PREFIX = `${PLAN_CONTEXT_PREFIX} UPDATE`;
 export const PLAN_UPDATE_RESNAPSHOT_LINES = 12;
@@ -94,11 +95,11 @@ const renderPlanUpdate = (
   ].join("\n");
 };
 
-export const createPlanContextTracker = (): PlanContextTracker => {
+export const createPlanContextTracker = (identity?: Identity): PlanContextTracker => {
   let emitted: EmittedPlanContext | undefined;
 
   const snapshot = (messages: ChatMessage[], plan: SessionPlan, approved: boolean, structure: string): void => {
-    upsertPlanContextMessage(messages, planContextMessage(plan, approved));
+    upsertPlanContextMessage(messages, planContextMessage(plan, approved, identity));
     const index = latestPlanBlockIndex(messages);
     const message = messages[index];
     emitted = message

@@ -37,6 +37,7 @@ import { buildSystemSections } from "./turn/system-sections.js";
 import { orchestrationContext } from "./subagents/tools.js";
 import { resolveSubagentStrategy } from "./subagents/strategy.js";
 import { createToolRouting, shouldUseCompactSystemPrompt } from "./turn/tool-routing.js";
+import { DEFAULT_IDENTITY, type Identity } from "../identity.js";
 import { runSingleTool } from "./turn/tool-execution/single-tool.js";
 import { runTurnRounds } from "./turn/loop/run-rounds.js";
 import type { TurnLoopDeps } from "./turn/loop/deps.js";
@@ -293,9 +294,11 @@ async function configureSession(options: AgentRunOptions, config: ReturnType<typ
     provider, model: options.model ?? getProviderModel(provider), previousSuccessfulRequest: options.previousSuccessfulRequest,
   });
   const session = options.session ?? createSessionPolicy();
+  const identity = options.identity ?? session.identity ?? DEFAULT_IDENTITY;
+  session.identity = identity;
   await ensureProviderConfigured(loop.provider);
   const route = turnRouting(options, mode, session, loop, options.toolCalling ?? config.toolCalling);
-  return { mode, loop, session, route, thinking: options.thinking ?? config.thinking, maxSteps: options.maxSteps ?? 70 };
+  return { mode, identity, loop, session, route, thinking: options.thinking ?? config.thinking, maxSteps: options.maxSteps ?? 70 };
 }
 
 async function prepareTurn(prompt: string, options: AgentRunOptions, output: TurnOutput, config: ReturnType<typeof getConfig>) {
@@ -305,7 +308,13 @@ async function prepareTurn(prompt: string, options: AgentRunOptions, output: Tur
   const classification = classifyTurnPrompt(prompt, options.history);
   output.state.diagnostics = !classification.suppressDiagnostics;
   const configured = await configureSession(options, config);
-  const { session, mode } = configured;
+  const { session, mode, identity } = configured;
+  if (identity === "developer" && classification.pentestLikeTurn) {
+    output.writers.writeNotice("info", "This looks like security work — switch to the Hacker identity with /hacker for the offensive toolset.");
+  }
+  const effectiveClassification = identity === "hacker"
+    ? classification
+    : { ...classification, pentestLikeTurn: false, narrowNmapOperation: false };
   if (!getActiveSessionWorkspace()) beginSessionWorkspace();
   const activePlan = await loadPlan(session.sessionId);
   const toolState = createToolExecutionState(activePlan, createGovernorState());
@@ -321,7 +330,7 @@ async function prepareTurn(prompt: string, options: AgentRunOptions, output: Tur
   });
   const { sessionId } = session;
   return {
-    ...configured, prompt, options, output, classification, config, workspace,
+    ...configured, prompt, options, output, classification: effectiveClassification, config, workspace,
     projectContext, skillIndex, skillsAvailable, activePlan, toolState, instructions,
     isPlanMode: mode === "plan", loopGuard: new LoopGuard(), workLedger: new WorkLedger(),
     runningJobs: () => jobManager.getRunningJobs(sessionId),
@@ -337,7 +346,7 @@ async function composeConversation(turn: Turn, reaContext: string | undefined) {
   const nativeToolsActive = route.nativeToolsActive();
   const mcp = createMcpTurnContext(options.mcp, mode, nativeToolsActive, prompt, route.effectiveLimit);
   const { sections, pentestSession } = await buildSystemSections({
-    ...turn.classification, prompt, mode, plan: activePlan, isPlanMode: turn.isPlanMode,
+    ...turn.classification, prompt, mode, identity: turn.identity, plan: activePlan, isPlanMode: turn.isPlanMode,
     history: options.history, previousTurn: options.previousTurn, sessionId: session.sessionId,
     projectContext: turn.projectContext, destinationHint: turn.workspace.destinationHint, workIntent: turn.workspace.workIntent,
     executionRulesInSystem: route.executionRulesInSystem, inputTokenBudget: route.inputTokenBudget,
@@ -350,11 +359,11 @@ async function composeConversation(turn: Turn, reaContext: string | undefined) {
   sections.push(orchestrationContext(orchestrating, strategy));
   if (reaContext) sections.push(reaContext);
   const planContextTracker = getReliabilityPolicy().planDeltas
-    ? (session.planContextTracker ??= createPlanContextTracker()) : undefined;
+    ? (session.planContextTracker ??= createPlanContextTracker(turn.identity)) : undefined;
   let block = instructions.block;
   const { messages, restoreRequestContext } = composeTurnMessages({
     prompt, displayPrompt: options.displayPrompt, images: options.images, history: options.history,
-    mode, systemSections: sections, selectedSkillNames: instructions.selectedSkillNames, nativeToolsActive,
+    mode, identity: turn.identity, systemSections: sections, selectedSkillNames: instructions.selectedSkillNames, nativeToolsActive,
     inputTokenBudget: route.inputTokenBudget, stableSystemContent: route.composeCurrentSystemPrompt,
     instructionsBlock: block, skillsBlock: instructions.skillsBlock, plan: activePlan,
     planApproved: session.planApproved.value, planContextTracker,
@@ -405,12 +414,13 @@ async function turnProgress(turn: Turn, conversation: Conversation) {
     featureAppAsk, pentestSession: conversation.pentestSession, evidenceFlags,
     activePlan: () => activePlan, planContextTracker: conversation.planContextTracker,
     planApproved: () => session.planApproved.value, runningJobs: turn.runningJobs, projectRoot: getActiveProjectRoot,
+    identity: turn.identity,
   });
   refreshSessionState(activePlan);
   turn.loop.codingSession = codingSessionFromContext({ buildLike: buildLikeTurn, planKind: activePlan?.kind });
   const { outcomeState, maxIterations } = await openTurnBudget({
     prompt, sessionId: session.sessionId, plan: activePlan, history: options.history, maxSteps: turn.maxSteps,
-    buildLike: buildLikeTurn, pentestLike: pentestLikeTurn,
+    buildLike: buildLikeTurn, pentestLike: pentestLikeTurn, identity: turn.identity,
     restoreCompletedOperations: operations => loopGuard.restoreCompletedOperations(operations ?? []),
   });
   return { evidenceFlags, featureAppAsk, refreshSessionState, outcomeState, maxIterations };
@@ -444,6 +454,7 @@ function turnCompaction(turn: Turn, conversation: Conversation, progress: Progre
   const readPlan = () => loadPlan(session.sessionId);
   const services = createCompactionServices({
     ...compactionEvents(turn.output),
+    identity: turn.identity,
     messages, provider: () => loop.provider, model: () => loop.model, dialect: route.dialect,
     signal: options.signal, keepRecent: 2, sessionId: session.sessionId,
     outcome: progress.outcomeState, ledger: turn.workLedger, attempts: new CompactionAttemptLedger(),
@@ -559,7 +570,7 @@ async function loopDependencies(turn: Turn, mcp: Awaited<ReturnType<typeof prepa
     ...turn.route, ...classification, ...history,
     evidenceFlags: progress.evidenceFlags, featureAppAsk: progress.featureAppAsk,
     refreshSessionState: progress.refreshSessionState, maxIterations: progress.maxIterations,
-    loop, steering: options.steering, counters: createTurnCounters(), outputState: output.outputState,
+    loop, identity: turn.identity, steering: options.steering, counters: createTurnCounters(), outputState: output.outputState,
     activePlan: turn.activePlan, buildLike: classification.buildLikeTurn, pentestLike: classification.pentestLikeTurn,
     thinking: turn.thinking, mcpLease: mcp.lease, recoveryState: createStreamRecoveryState(), toolResultHashes: new Map(),
     estimateNextRequestTokens: compaction.estimateNextRequestTokens, maybeAutoCompact: compaction.maybeAutoCompact,
@@ -585,7 +596,7 @@ export async function runAgentTurn(
     const deps = await loopDependencies(turn, mcp);
     return await withSessionAffinity(turn.session.sessionId, () =>
       runTurnRounds(deps, { delay: ms => delay(ms, options.signal) }),
-    );
+    turn.identity);
   } catch (error) {
     if (isAbortError(error, options.signal)) {
       output.writers.writeAbort();

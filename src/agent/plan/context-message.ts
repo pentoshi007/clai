@@ -1,5 +1,6 @@
 import { isAgentTaskList, readyPlanTasks } from "../../store/plan.js";
 import type { PlanTask, SessionPlan, TaskState } from "../../store/plan.js";
+import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 
 const STEP_STATES: ReadonlySet<TaskState> = new Set(["pending", "in_progress", "failed"]);
 
@@ -23,7 +24,7 @@ export function taskBlock(task: PlanTask, index: number): string[] {
   return [taskLine(task, index), ...steps.map((step) => `     - ${step}`)];
 }
 
-export function planContextMessage(plan: SessionPlan, approved: boolean): string {
+export function planContextMessage(plan: SessionPlan, approved: boolean, identity: Identity = DEFAULT_IDENTITY): string {
   const lines = [`ACTIVE PLAN for this session (goal: ${plan.goal}, status: ${plan.status}):`];
   if (plan.detail.trim()) lines.push(plan.detail.trim());
   lines.push("Tasks:", ...plan.tasks.flatMap(taskBlock));
@@ -38,9 +39,11 @@ export function planContextMessage(plan: SessionPlan, approved: boolean): string
   lines.push(
     "task.update taskId MUST be t1, t2, … from this list (or a listed alias). Use task.move with position/beforeTaskId/afterTaskId to rearrange work without changing ids or evidence. Responder-owned job tasks advance automatically; never task.update them. After analyzing a delivered Responder result, job.read its job or notification before finalizing.",
   );
-  if (approved) lines.push(...approvedPlanGuidance(plan));
+  if (approved) lines.push(...approvedPlanGuidance(plan, identity));
   else lines.push(
-    "This plan is NOT yet approved — do not execute tasks (no scaffold/write/install/exploit). " +
+    (identity === "hacker"
+      ? "This plan is NOT yet approved — do not execute tasks (no scaffold/write/install/exploit). "
+      : "This plan is NOT yet approved — do not execute tasks (no scaffold/write/install or mutating commands). ") +
       "User free-text is PLAN REVISION feedback, not approval — even if it sounds like an instruction. " +
       "On revision: call plan.create with the COMPLETE intended checklist (drop obsolete tasks; " +
       "matching titles keep stable ids). Be decisive — one coherent rewrite, then STOP. " +
@@ -67,7 +70,7 @@ export function planNextDirective(plan: SessionPlan): string | undefined {
   return firstPending ? `START WITH TASK ${firstPending.id} (${firstPending.title}).` : undefined;
 }
 
-function approvedPlanGuidance(plan: SessionPlan): string[] {
+function approvedPlanGuidance(plan: SessionPlan, identity: Identity): string[] {
   const lines = [
     "Capture unrelated or newly required discoveries with task.add only within the requested scope. Batch additions at any time, preserving completed work. Use plan.update if the title also changes.",
   ];
@@ -93,7 +96,9 @@ function approvedPlanGuidance(plan: SessionPlan): string[] {
       "If only Responder-owned child tasks remain, yield honestly; Responder will inject the durable completion. " +
       "Durable evidence beside a task survives resume; reuse it. Parallelize independent reads. If a tool fails, interpret why and change approach before retrying. " +
       "Before finalizing, reconcile every requested acceptance criterion, task, affected surface, and material residual uncertainty. " +
-      "For software, use applicable automated and runtime/integration proof. For security, use remote target evidence and explicit attack-surface residuals.",
+      identity === "hacker"
+        ? "For software, use applicable automated and runtime/integration proof. For security, use remote target evidence and explicit attack-surface residuals."
+        : "For software, use applicable automated and runtime/integration proof.",
   );
   return lines;
 }

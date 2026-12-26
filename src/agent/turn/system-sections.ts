@@ -33,10 +33,12 @@ import {
   type WorkspaceOrientationInput,
 } from "../workspace-orient.js";
 import { scopeContextMessage } from "../scope-context.js";
+import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 
 export interface SystemSectionInput {
   readonly prompt: string;
   readonly mode: Mode;
+  readonly identity?: Identity | undefined;
   readonly executionRulesInSystem?: boolean;
   readonly plan: SessionPlan | undefined;
   readonly history: readonly ChatMessage[] | undefined;
@@ -131,7 +133,8 @@ const continuationSection = (input: SystemSectionInput): string =>
   });
 
 const isPentestSession = (input: SystemSectionInput): boolean =>
-  input.pentestLikeTurn ||
+  (input.identity ?? DEFAULT_IDENTITY) === "hacker" &&
+  (input.pentestLikeTurn ||
   input.plan?.kind === "pentest" ||
   (input.plan?.kind !== "coding" &&
     Boolean(
@@ -139,20 +142,23 @@ const isPentestSession = (input: SystemSectionInput): boolean =>
         /pentest|vulnerab|recon|security assess|attack surface|red team/i.test(
           input.plan.goal,
         ),
-    ));
+    )));
 
 const workflowSections = (input: SystemSectionInput): string[] => {
+  const identity = input.identity ?? DEFAULT_IDENTITY;
+  const hacker = identity === "hacker";
   const sections: string[] = [];
   const workNotIdle =
     input.buildLikeTurn && !input.informationalQuery && !input.idleOrSocialPrompt;
   if (input.isPlanMode) {
-    sections.push(planModeDirective());
+    sections.push(planModeDirective({ identity }));
   } else if (input.mode === "agent") {
-    sections.push(agentModeDirective({ executionRulesInSystem: input.executionRulesInSystem === true }));
+    sections.push(agentModeDirective({ executionRulesInSystem: input.executionRulesInSystem === true, identity }));
   }
   if (workNotIdle && !input.isPlanMode) sections.push(buildWorkflowDirective());
   if (input.isPlanMode && workNotIdle) sections.push(buildWorkflowDirective());
   if (
+    hacker &&
     input.narrowNmapOperation &&
     !input.informationalQuery &&
     !input.idleOrSocialPrompt &&
@@ -161,6 +167,7 @@ const workflowSections = (input: SystemSectionInput): string[] => {
     sections.push(narrowNmapOperationDirective());
   }
   if (
+    hacker &&
     input.pentestLikeTurn &&
     !input.narrowNmapOperation &&
     !input.plan &&
@@ -173,12 +180,13 @@ const workflowSections = (input: SystemSectionInput): string[] => {
 };
 
 const taskAnalysisSection = (input: SystemSectionInput): string | undefined => {
-  const analysis = analyzeTask(input.prompt);
+  const identity = input.identity ?? DEFAULT_IDENTITY;
+  const analysis = analyzeTask(input.prompt, { identity });
   const wanted =
     analysis.shouldPlan ||
     analysis.complexity === "complex" ||
     input.buildLikeTurn ||
-    input.pentestLikeTurn;
+    (identity === "hacker" && input.pentestLikeTurn);
   return !input.idleOrSocialPrompt &&
     !input.informationalQuery &&
     !input.narrowNmapOperation &&
@@ -195,6 +203,7 @@ const skillCatalogSection = (
         skills: input.skillIndex.skills,
         prompt: input.prompt,
         pinned: input.selectedSkillNames,
+        identity: input.identity,
         truncatedScan: input.skillIndex.truncated,
         ...(input.inputTokenBudget ? { maxTokens: 260 } : {}),
       })

@@ -3,6 +3,7 @@ import type { SessionPolicy } from "./session-policy.js";
 import { isCompactionMemoryMessage } from "./compaction/memory-sections.js";
 import { compactedSkills } from "./context/compaction-skills.js";
 import { estimateMessageTokens } from "./request-accounting.js";
+import type { Identity } from "../identity.js";
 
 export const SECURITY_REMINDER_TOKEN_INTERVAL = 120_000;
 export const SECURITY_REMINDER_TOAST = "reminder sent · security workflow";
@@ -21,6 +22,7 @@ export interface SecurityReminderInput {
   readonly session: SessionPolicy;
   readonly isPlanMode: boolean;
   readonly mode?: Mode | undefined;
+  readonly identity?: Identity | undefined;
   readonly idleOrSocialPrompt: boolean;
   readonly estimateTokens: (messages: readonly ChatMessage[]) => number;
   readonly measureTokens?: ((estimatedTokens: number) => number | undefined) | undefined;
@@ -84,6 +86,7 @@ export function securityWorkflowReminderText(bucket: number): string {
 }
 
 function isEligibleTurn(input: SecurityReminderInput): boolean {
+  if (input.identity === "developer") return false;
   if (input.isPlanMode || input.mode === "ask" || input.idleOrSocialPrompt) return false;
   if (input.effectiveSafeTokens === undefined) return true;
   return input.effectiveSafeTokens >= SECURITY_REMINDER_TOKEN_INTERVAL;

@@ -29,6 +29,7 @@ import {
   type CompactionAuditPayload,
 } from "../compaction-coordinator.js";
 import type { CompactionMeasurement } from "../compaction-admission.js";
+import type { Identity } from "../../../identity.js";
 
 export type CompactionAuditSink = (
   event: string,
@@ -37,6 +38,7 @@ export type CompactionAuditSink = (
 
 export interface CompactionServicesInput {
   readonly messages: ChatMessage[];
+  readonly identity?: Identity | undefined;
   readonly provider: () => ProviderId;
   readonly model: () => string;
   readonly dialect: () => ToolDialect;
@@ -112,6 +114,7 @@ function automaticSummarizer(input: CompactionServicesInput) {
   return createCompactionSummarizer({
     provider: input.provider(),
     model: input.model(),
+    identity: input.identity,
     signal: input.signal,
     history: input.messages,
     state: input.executionState,
@@ -165,6 +168,7 @@ export const createCompactionServices = (
   });
   const maybeAutoCompact = createCompactionCoordinator({
     messages: input.messages,
+    identity: input.identity,
     provider: input.provider,
     model: input.model,
     dialect: input.dialect,

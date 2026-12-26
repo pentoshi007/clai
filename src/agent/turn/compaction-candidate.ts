@@ -1,5 +1,6 @@
 import type { ChatMessage } from "../../types.js";
 import type { SessionPlan } from "../../store/plan.js";
+import type { Identity } from "../../identity.js";
 import { isRequestContextSystemMessage, REQUEST_CONTEXT_PREFIX } from "../../llm/system-messages.js";
 import {
   ACTIVE_SKILLS_PREFIX,
@@ -19,6 +20,7 @@ export interface CompactionCandidateInput {
   readonly activeSkillsBlock: string | undefined;
   readonly livePlan: SessionPlan | undefined;
   readonly planApproved: boolean;
+  readonly identity?: Identity | undefined;
 }
 
 export const prepareCompactionCandidateMessages = (
@@ -34,7 +36,7 @@ export const prepareCompactionCandidateMessages = (
   if (input.livePlan) {
     upsertPlanContextMessage(
       messages,
-      planContextMessage(input.livePlan, input.planApproved),
+      planContextMessage(input.livePlan, input.planApproved, input.identity),
     );
   }
   return messages;

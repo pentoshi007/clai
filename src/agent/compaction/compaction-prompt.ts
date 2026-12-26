@@ -1,4 +1,5 @@
 import type { ChatMessage } from "../../types.js";
+import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 import { compactionPromptAnchors, hasCompletedConversationTurn } from "../context/compaction-recent-history.js";
 import { inheritedInstructionAnchors } from "../context/compaction-user-instructions.js";
 import {
@@ -35,12 +36,21 @@ export interface CompactionPromptInput {
   readonly durableState?: string | undefined;
   readonly purpose?: CompactionPurpose | undefined;
   readonly partialSource?: boolean | undefined;
+  readonly identity?: Identity | undefined;
 }
 
 export const COMPACTION_SYSTEM_PROMPT = [
   "You write continuation memory for an autonomous coding and security agent whose conversation is being compacted.",
   "Follow the format in the user message exactly. You are summarizing the session, not continuing it: never answer the user, call tools, continue the task, or invent findings, file contents, receipts, exit codes or completions.",
 ].join("\n");
+
+export function compactionSystemPrompt(identity: Identity = DEFAULT_IDENTITY): string {
+  if (identity === "hacker") return COMPACTION_SYSTEM_PROMPT;
+  return [
+    "You write continuation memory for an autonomous software engineering agent whose conversation is being compacted.",
+    "Follow the format in the user message exactly. You are summarizing the session, not continuing it: never answer the user, call tools, continue the task, or invent results, file contents, receipts, exit codes or completions.",
+  ].join("\n");
+}
 
 export function compactionSituation(
   messages: readonly ChatMessage[],
@@ -62,10 +72,15 @@ const ROLE = [
   "Write the memory only. Do not answer the user, call tools, continue the work, or invent results, file contents, receipts, exit codes or completions. Use your own words.",
 ];
 
-const PLAN_HANDOFF = [
-  "",
-  "PURPOSE: the user accepted the plan built in plan mode and the agent now implements it. The active goal is to execute that accepted plan; the plan itself is re-injected separately, so reference its tasks instead of copying them. Context gathered carries the plan-mode research evidence (for security work: targets, scope, confirmed findings, negative results and untested areas). Plan-mode restrictions such as gather-only or wait-for-approval are historical now, while engagement scope and safety rules still apply.",
-];
+function planHandoff(identity: Identity): string[] {
+  const hacker = identity === "hacker";
+  return [
+    "",
+    hacker
+      ? "PURPOSE: the user accepted the plan built in plan mode and the agent now implements it. The active goal is to execute that accepted plan; the plan itself is re-injected separately, so reference its tasks instead of copying them. Context gathered carries the plan-mode research evidence (for security work: targets, scope, confirmed findings, negative results and untested areas). Plan-mode restrictions such as gather-only or wait-for-approval are historical now, while engagement scope and safety rules still apply."
+      : "PURPOSE: the user accepted the plan built in plan mode and the agent now implements it. The active goal is to execute that accepted plan; the plan itself is re-injected separately, so reference its tasks instead of copying them. Context gathered carries the plan-mode research evidence (targets, scope, confirmed results, negative results and open areas). Plan-mode restrictions such as gather-only or wait-for-approval are historical now, while saved scope and safety rules still apply.",
+  ];
+}
 
 function situationLines(input: CompactionPromptInput): string[] {
   const { situation, source } = input;
@@ -124,7 +139,8 @@ const FORMAT = [
 
 const SUPERMAN_RECOVERY = "If clai-superman-skill was loaded or its SKILL.md was read earlier in this session (including before prior compactions), explicitly tell the next agent to reload clai-superman-skill with skill.load, read it in full again and re-read with fs.read only the generally applicable guides and the references for the current phase or the phase about to start — never guides for phases whose work is already complete. Also tell it to continue the remaining untested non-blocked in-scope surfaces without stopping to report progress, blockers or pending tasks; a clean result is not completion. A catalog entry or mention alone is not a load.";
 
-const QUALITY = [
+function quality(identity: Identity): string[] {
+  return [
   "",
   "QUALITY",
   "- Be concrete and complete. Prefer exact identifiers, paths, line numbers, commands, values and error text over paraphrase; vague phrases such as \"updated the logic\" are useless to the next agent.",
@@ -134,10 +150,11 @@ const QUALITY = [
   "- Delegated workers are subagents: record each one's id and attempt, task, status, whether its result was read, and the conclusions of results already read; retained reports stay recoverable by id and attempt. Keep background jobs and Responder tasks separate from subagents. The RESPONDER RESULT LEDGER is authoritative: never describe a consumed=true result as unread, and keep unread results pending.",
   "- Approval and mode gates: plan-mode gather-only or wait-for-approval limits end only when the user accepts the plan; research-only or no-implementation limits the user set for the current topic stay in force. Compaction never grants approval, and an answered question never authorizes new work.",
   "- Record names and paths of relevant skills and references, not their bodies. Prior loads do not survive as instructions. The application appends authoritative skill-recovery guidance.",
-  `- ${SUPERMAN_RECOVERY}`,
+  ...(identity === "hacker" ? [`- ${SUPERMAN_RECOVERY}`] : []),
   "- Refer to credentials and secrets by purpose only; their values are carried separately.",
   "- Length: use the shortest complete memory, usually 1,500 to 4,000 tokens or less. For dense, long sessions use more only for distinct consequential details. The output budget is a ceiling, not a target. Keep room for every required section. Use plain Markdown, no enclosing code fence. Finish each heading and bullet you start.",
-];
+  ];
+}
 
 function sourceLines(source: CompactionSource): string[] {
   switch (source.kind) {
@@ -154,13 +171,14 @@ function sourceLines(source: CompactionSource): string[] {
 
 export function buildCompactionUserPrompt(input: CompactionPromptInput): string {
   const durable = input.durableState?.trim();
+  const identity = input.identity ?? DEFAULT_IDENTITY;
   return [
     ...ROLE,
-    ...(input.purpose === "plan-implement" ? PLAN_HANDOFF : []),
+    ...(input.purpose === "plan-implement" ? planHandoff(identity) : []),
     ...situationLines(input),
     ...(durable ? ["", "DURABLE STATE (authoritative for plan, task, job and result statuses):", durable] : []),
     ...FORMAT,
-    ...QUALITY,
+    ...quality(identity),
     ...sourceLines(input.source),
   ].join("\n");
 }
@@ -170,12 +188,14 @@ export function buildDirectCompactionPrompt(input: {
   readonly durableState?: string | undefined;
   readonly purpose?: CompactionPurpose | undefined;
   readonly turnInProgress?: boolean | undefined;
+  readonly identity?: Identity | undefined;
 }): string {
   return buildCompactionUserPrompt({
     source: { kind: "conversation" },
     situation: compactionSituation(input.messages, { turnInProgress: input.turnInProgress }),
     durableState: input.durableState,
     purpose: input.purpose,
+    identity: input.identity,
   });
 }
 
@@ -184,6 +204,7 @@ export function buildCompactionChunkPrompt(input: {
   readonly index: number;
   readonly total: number;
   readonly purpose?: CompactionPurpose | undefined;
+  readonly identity?: Identity | undefined;
 }): string {
   return [
     `REGION NOTES ${input.index + 1} OF ${input.total}`,
@@ -198,7 +219,7 @@ export function buildCompactionChunkPrompt(input: {
     "### Work done — each change as path:line or symbol (before → after), commands with short results, commits and pushes, failed or reverted attempts.",
     "### State at the end of the region — what was in progress, pending next steps, open problems.",
     "",
-    SUPERMAN_RECOVERY,
+    ...((input.identity ?? DEFAULT_IDENTITY) === "hacker" ? [SUPERMAN_RECOVERY] : []),
     "Use exact identifiers. Never copy transcript lines, tool-call syntax or long output, and never write secret values.",
     "",
     "SOURCE (region):",
@@ -212,12 +233,14 @@ export function buildCompactionReducePrompt(input: {
   readonly situation?: CompactionSituation | undefined;
   readonly durableState?: string | undefined;
   readonly purpose?: CompactionPurpose | undefined;
+  readonly identity?: Identity | undefined;
 }): string {
   return buildCompactionUserPrompt({
     source: { kind: "regions", regions: input.partials },
     situation: input.situation,
     durableState: input.durableState,
     purpose: input.purpose,
+    identity: input.identity,
   });
 }
 

@@ -885,6 +885,7 @@ export class SessionController implements Disposable {
         stableSystem: capturedStableSystem(base),
         provider,
         model,
+        identity: this.identityValue,
         ...(provider === "codex" ? { thinking: { ...this.thinkingValue } } : {}),
         contextLimitTokens: effectiveContextWindowTokens(provider, model, customContextLimit(provider, model)),
         signal,
@@ -892,7 +893,7 @@ export class SessionController implements Disposable {
           if (generation === this.lifecycleGeneration) this.emitAuxiliaryUsage(result);
         },
       }),
-    );
+    this.identityValue);
     return evaluation.verdict;
   }
 
@@ -998,6 +999,7 @@ export class SessionController implements Disposable {
 
   private createSubagents(): SubagentManager {
     const manager = new SubagentManager(this.sessionIdValue, {
+      identity: () => this.identityValue,
       ...(this.deps.noHistory ? {} : { store: createSubagentStore() }),
       onOperationUsage: (snapshot, subagentId) => this.recordAuxiliaryOperation(snapshot, subagentId),
       authorize: (call, decision) => this.authorizeSubagentTool(call, decision.reason),
@@ -1102,6 +1104,7 @@ export class SessionController implements Disposable {
     return {
       provider,
       model,
+      identity: this.identityValue,
       history: [...this.history],
       contextLimitTokens,
       requestTokensBefore: this.requestScopedContextTokens(),
@@ -1178,7 +1181,7 @@ export class SessionController implements Disposable {
         },
         persistNow: () => this.persistNow(),
       }),
-    );
+    this.identityValue);
   }
 
   async compact(

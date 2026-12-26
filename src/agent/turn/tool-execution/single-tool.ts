@@ -321,6 +321,7 @@ export const runSingleTool = async (
     {
       isPlanMode: deps.isPlanMode,
       planApproved: () => deps.session.planApproved.value,
+      identity: deps.session.identity,
       scratchDir,
       mcpSafe: (gatedCall) =>
         deps.mcpRuntime?.classify(gatedCall.name)?.level === "safe",

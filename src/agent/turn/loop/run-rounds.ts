@@ -128,6 +128,7 @@ export const runTurnRounds = async (
         session: deps.session,
         isPlanMode: deps.isPlanMode,
         mode: deps.options.mode,
+        identity: deps.identity,
         idleOrSocialPrompt: deps.idleOrSocialPrompt,
         estimateTokens: deps.estimateNextRequestTokens,
         measureTokens: deps.measureRequestTokens,
@@ -734,6 +735,7 @@ export const runTurnRounds = async (
         sourceScope: getActiveProjectRoot() ?? safeCwd(),
         remindedAt: planRemindedAt,
         writeNotice: deps.writeNotice,
+        identity: deps.identity,
       });
 
       const record = createRoundRecorder({
@@ -741,7 +743,7 @@ export const runTurnRounds = async (
         counters: deps.counters,
         evidenceFlags: deps.evidenceFlags,
         isPlanMode: deps.isPlanMode,
-        pentestTurn: deps.pentestLike || deps.pentestSession,
+        pentestTurn: deps.identity === "hacker" && (deps.pentestLike || deps.pentestSession),
         planApproved: () => deps.session.planApproved.value,
         approvePlan: () => {
           deps.session.planApproved.value = true;
@@ -750,7 +752,7 @@ export const runTurnRounds = async (
           deps.loopGuard.getPriorObservation(priorCall.name, priorCall.args),
         projectRoot: getActiveProjectRoot,
         kindHint: () =>
-          deps.activePlan?.kind === "pentest" || deps.pentestLikeTurn
+          deps.identity === "hacker" && (deps.activePlan?.kind === "pentest" || deps.pentestLikeTurn)
             ? "pentest"
             : deps.activePlan?.kind === "coding"
               ? "coding"

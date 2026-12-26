@@ -2,6 +2,7 @@ import type { ChatMessage, ProviderId, ToolCall } from "../../types.js";
 import type { RiskDecision } from "../../safety/classifier.js";
 import type { SubagentModelRoute } from "./model-chain.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
+import type { Identity } from "../../identity.js";
 
 export type SubagentStatus = "running" | "stopping" | "paused" | "completed" | "partial" | "stopped" | "error";
 
@@ -120,6 +121,7 @@ export type SubagentLiveStep = "delta" | "commit" | "drop";
 
 export interface SubagentWorkerInput {
   readonly run: SubagentRun;
+  readonly identity?: Identity | undefined;
   readonly signal: AbortSignal;
   readonly followup?: SubagentFollowup | undefined;
   readonly checkpoint?: SubagentCheckpoint | undefined;

@@ -1,5 +1,6 @@
 import { estimateTextTokens } from "../agent/request-accounting.js";
 import type { LoadedSkill, SkillMeta } from "./types.js";
+import type { Identity } from "../identity.js";
 
 export const SKILLS_CATALOG_PREFIX = "AVAILABLE SKILLS";
 export const ACTIVE_SKILLS_PREFIX = "ACTIVE SKILLS";
@@ -72,12 +73,12 @@ function catalogFits(
 
 const SUPERMAN_GUIDANCE = "For substantive security operations, vulnerability analysis/research, pentesting, red teaming, bug bounty or security audits in ANY domain, load clai-superman-skill before investigating unless already loaded. Its investigation discipline applies across domain changes; keep testing every non-blocked in-scope surface until its closure gates pass and do not stop early to report progress — a clean result is not completion; read the matching bundled domain reference with fs.read each time a new surface or domain appears, and after compaction reload the core and re-read only the references for the current or next phase, never those for completed phases. Consult current primary sources and map applicable frameworks as evidence develops. Do not load it for routine development or simple definitions.";
 
-function catalogHeader(skills: readonly SkillMeta[]): string {
+function catalogHeader(skills: readonly SkillMeta[], includeSupermanGuidance: boolean): string {
   return [
     SKILLS_CATALOG_PREFIX,
     "Reusable expert procedures bundled with clai or found in this workspace and your config. Only metadata is listed here.",
     "Before starting work that one of these descriptions covers, call skill.load with its name and follow the loaded instructions. Never guess a skill body, and never load a skill unrelated to the task. Ignore this block entirely when no description matches.",
-    skills.some((skill) => skill.name === "clai-superman-skill") ? SUPERMAN_GUIDANCE : "",
+    includeSupermanGuidance && skills.some((skill) => skill.name === "clai-superman-skill") ? SUPERMAN_GUIDANCE : "",
   ].filter(Boolean).join("\n");
 }
 
@@ -93,16 +94,21 @@ export function renderSkillCatalog(input: {
   readonly skills: readonly SkillMeta[];
   readonly prompt: string;
   readonly pinned?: readonly string[] | undefined;
+  readonly identity?: Identity | undefined;
   readonly truncatedScan?: boolean | undefined;
   readonly maxTokens?: number | undefined;
 }): string | undefined {
-  if (input.skills.length === 0) return undefined;
   const pinned = input.pinned ?? [];
+  const hacker = input.identity === "hacker";
+  const skills = hacker
+    ? input.skills
+    : input.skills.filter((skill) => skill.name !== "clai-superman-skill" || pinned.includes(skill.name));
+  if (skills.length === 0) return undefined;
   const budget = input.maxTokens ?? CATALOG_TOKEN_BUDGET;
-  const header = catalogHeader(input.skills);
-  const ordered = catalogFits(input.skills, estimateTextTokens(header), budget)
-    ? [...input.skills].sort((a, b) => a.name.localeCompare(b.name))
-    : rankSkills(input.prompt, input.skills, pinned);
+  const header = catalogHeader(skills, hacker);
+  const ordered = catalogFits(skills, estimateTextTokens(header), budget)
+    ? [...skills].sort((a, b) => a.name.localeCompare(b.name))
+    : rankSkills(input.prompt, skills, pinned);
   const lines: string[] = [];
   let used = estimateTextTokens(header);
   let omitted = 0;

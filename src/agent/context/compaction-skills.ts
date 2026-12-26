@@ -7,6 +7,7 @@ import { parseFsReadSections } from "../../tools/fs/read-sections.js";
 import { completedToolGroups, parseCanonicalTextToolCalls } from "../tool-history-projection.js";
 import { latestKeyedBlock } from "../injected-blocks.js";
 import { withoutSection } from "../compaction/memory-sections.js";
+import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 
 const RECOVERY_HEADING = "## Skill recovery after compaction";
 const SUPERMAN = "clai-superman-skill";
@@ -198,8 +199,8 @@ function rememberTool(skills: Map<string, CompactedSkill>, message: ChatMessage,
   }
 }
 
-function boundedSkills(skills: Map<string, CompactedSkill>): CompactedSkill[] {
-  const priority = skills.get(SUPERMAN);
+function boundedSkills(skills: Map<string, CompactedSkill>, identity: Identity): CompactedSkill[] {
+  const priority = identity === "hacker" ? skills.get(SUPERMAN) : undefined;
   const recent = [...skills.values()].reverse();
   if (priority) recent.unshift(priority);
   const selected = new Set<CompactedSkill>();
@@ -215,7 +216,10 @@ function boundedSkills(skills: Map<string, CompactedSkill>): CompactedSkill[] {
   return [...skills.values()].filter(skill => selected.has(skill));
 }
 
-export function compactedSkills(messages: readonly ChatMessage[]): CompactedSkill[] {
+export function compactedSkills(
+  messages: readonly ChatMessage[],
+  identity: Identity = DEFAULT_IDENTITY,
+): CompactedSkill[] {
   const skills = new Map<string, CompactedSkill>();
   const calls = new Map<string, NativeToolCall>();
   let textCalls: NativeToolCall[] = [];
@@ -232,17 +236,22 @@ export function compactedSkills(messages: readonly ChatMessage[]): CompactedSkil
       rememberTool(skills, message, call);
     }
   }
-  return boundedSkills(skills);
+  return boundedSkills(skills, identity);
 }
 
 export function withoutSkillRecovery(text: string): string {
   return withoutSection(text, RECOVERY_HEADING);
 }
 
-export function renderSkillRecovery(skills: readonly CompactedSkill[]): string {
-  const security = skills.some(skill => skill.name === SUPERMAN)
-    ? `Before resuming that work, reload ${SUPERMAN} with skill.load, read it in full again and re-read with fs.read only the generally applicable guides and the references for the current phase or the phase about to start — never references for phases whose work is already complete. Continue the remaining untested non-blocked in-scope surfaces without stopping to report progress, blockers or pending tasks; a clean result is not completion.`
-    : `For any security engagement, load ${SUPERMAN} even when it is absent from this index, then read only the domain references the current phase needs — generally applicable guides and those for the phase in progress or about to start, never those for completed phases — and continue the remaining untested non-blocked in-scope surfaces without stopping to report progress, blockers or pending tasks; a clean result is not completion.`;
+export function renderSkillRecovery(
+  skills: readonly CompactedSkill[],
+  identity: Identity = DEFAULT_IDENTITY,
+): string {
+  const security = identity !== "hacker"
+    ? "Before resuming that work, reload any still-relevant skill core missing from live context with skill.load, then re-read with fs.read only the references the current stage needs — never those for completed work — and continue the remaining unfinished work without stopping to report progress, blockers or pending tasks."
+    : skills.some(skill => skill.name === SUPERMAN)
+      ? `Before resuming that work, reload ${SUPERMAN} with skill.load, read it in full again and re-read with fs.read only the generally applicable guides and the references for the current phase or the phase about to start — never references for phases whose work is already complete. Continue the remaining untested non-blocked in-scope surfaces without stopping to report progress, blockers or pending tasks; a clean result is not completion.`
+      : `For any security engagement, load ${SUPERMAN} even when it is absent from this index, then read only the domain references the current phase needs — generally applicable guides and those for the phase in progress or about to start, never those for completed phases — and continue the remaining untested non-blocked in-scope surfaces without stopping to report progress, blockers or pending tasks; a clean result is not completion.`;
   return [
     RECOVERY_HEADING,
     `A recorded skill load is not its instructions. Before continuing after this compaction, first use skill.load for any still-relevant core missing from live context. ${security} Re-establish your current stage from durable artifacts on disk (ledger, surface records, findings, plan/task state) rather than memory, and use fs.read only for the references required by the current stage and the next step. Recheck applicability when the step changes. Skip unrelated skills and bodies still fully present. Summaries, clipped results and 'loaded' markers do not count as full content.`,

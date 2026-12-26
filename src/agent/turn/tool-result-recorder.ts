@@ -5,6 +5,7 @@ import {
   PLAN_REMINDER_TOAST,
 } from "../plan-mode-reminders.js";
 import { appendToolResult } from "../tool-history.js";
+import type { Identity } from "../../identity.js";
 
 export interface ToolResultRecorderPorts {
   readonly messages: ChatMessage[];
@@ -14,6 +15,7 @@ export interface ToolResultRecorderPorts {
   readonly sourceScope?: string | undefined;
   readonly remindedAt: Set<number>;
   readonly writeNotice: (level: "info" | "warn", text: string) => void;
+  readonly identity?: Identity | undefined;
 }
 
 export interface ToolResultRecord {
@@ -73,7 +75,7 @@ function recordedResult(ports: ToolResultRecorderPorts, record: ToolResultRecord
   const reminder = maybeAppendPlanModeReminder(header + contextOutput, {
     isPlanMode: record.isPlanMode, planApproved: record.planApproved, hasDraftPlan: record.hasDraftPlan,
     productiveStep: record.productiveStep, alreadyRemindedAt: ports.remindedAt,
-    step: record.productiveStep, kindHint: record.kindHint,
+    step: record.productiveStep, kindHint: record.kindHint, identity: ports.identity,
   });
   if (reminder.reminded || !hasCompleteResult(result, contextOutput)) return { ...reminder, evidence: undefined };
   const deduped = dedupeToolContextOutput({

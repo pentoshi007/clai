@@ -14,6 +14,7 @@ export {
   buildCompactionUserPrompt,
   buildDirectCompactionPrompt,
   compactionSituation,
+  compactionSystemPrompt,
   COMPACTION_SYSTEM_PROMPT,
   type CompactionPromptInput,
   type CompactionPurpose,

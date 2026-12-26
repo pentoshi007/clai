@@ -6,6 +6,7 @@ import { subagentReportStatus } from "./report.js";
 import { acknowledgedDelivery, PAUSE_DECISION } from "./research-handoff.js";
 import { settlementNotice, workerSettlement } from "./settlement.js";
 import { resolveSubagentModelChain, subagentModelChainBlocked } from "./model-chain.js";
+import type { Identity } from "../../identity.js";
 import type { ResearchPause, SubagentAssignment, SubagentCheckpoint, SubagentEvent, SubagentFollowup, SubagentIntegration, SubagentRun, SubagentSibling, SubagentStore, SubagentToolAuthorizer, SubagentWorker, SubagentWorkspace } from "./types.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import { scopeContains, scopesOverlap, scopeWithin } from "./scope.js";
@@ -69,6 +70,7 @@ export class SubagentManager {
   private readonly workerContext = new AsyncLocalStorage<boolean>();
   private notificationTimer?: ReturnType<typeof setTimeout> | undefined;
   private readonly worker: SubagentWorker;
+  private readonly identity: (() => Identity | undefined) | undefined;
   private readonly store: SubagentStore | undefined;
   private readonly onOperationUsage: ((snapshot: OperationUsageSnapshot, subagentId: string) => void) | undefined;
   private readonly authorize: SubagentToolAuthorizer | undefined;
@@ -83,10 +85,12 @@ export class SubagentManager {
       onOperationUsage?: (snapshot: OperationUsageSnapshot, subagentId: string) => void;
       authorize?: SubagentToolAuthorizer;
       workspaces?: SubagentWorkspaceOps;
+      identity?: () => Identity | undefined;
     } = {},
   ) {
     if (!isValidSubagentParentId(parentSessionId)) throw new Error("Invalid parent session ID");
     this.worker = options.worker ?? defaultWorker;
+    this.identity = options.identity;
     this.store = options.store;
     this.onOperationUsage = options.onOperationUsage;
     this.authorize = options.authorize;
@@ -472,7 +476,7 @@ export class SubagentManager {
       const workspace = implement ? await this.ensureWorkspace(child, controller, hooks.emit) : undefined;
       controller.signal.throwIfAborted();
       return this.workerContext.run(true, () => this.worker({
-        ...hooks, run: this.snapshot(child.run), signal: controller.signal, followup, modelChain,
+        ...hooks, run: this.snapshot(child.run), identity: this.identity?.(), signal: controller.signal, followup, modelChain,
         contextLimitTokens: () => child.run.contextLimitTokens,
         ...(workspace ? { workspace, authorize: this.authorize, siblings: () => this.siblings(id),
           recordMutation: (path: string) => { if (child.controller === controller) (child.touched ??= new Set()).add(path); },

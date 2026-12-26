@@ -26,6 +26,7 @@ import type { TurnCounters } from "../turn-counters.js";
 import type { ToolExecutionState } from "../tool-execution/state.js";
 import type { ResponderClaimLedger } from "../responder-claims.js";
 import type { CompactionAdmissionOptions } from "../compaction-admission.js";
+import type { Identity } from "../../../identity.js";
 
 import type { WireOccurrenceLedger } from "./wire-occurrences.js";
 import type { StreamRecoveryState } from "../../stream-recovery.js";
@@ -52,6 +53,7 @@ export interface LoopOptions {
 
 export interface TurnLoopDeps extends TurnWriters {
   readonly loop: TurnLoopState;
+  readonly identity: Identity;
   readonly counters: TurnCounters;
   readonly toolState: ToolExecutionState;
   readonly evidenceFlags: TurnEvidenceFlags;

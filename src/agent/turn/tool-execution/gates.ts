@@ -6,11 +6,13 @@ import {
 } from "../../session-policy.js";
 import { isScratchOnlyWrite } from "../../scratch-write.js";
 import { decidePlanModeGate } from "../plan-mode-gate.js";
+import type { Identity } from "../../../identity.js";
 
 export interface ToolGateStagePorts {
   readonly isPlanMode: boolean;
   readonly planApproved: () => boolean;
   readonly scratchDir: string;
+  readonly identity?: Identity | undefined;
   readonly mcpSafe: (call: ToolCall) => boolean;
   readonly loadPlan: () => Promise<SessionPlan | undefined>;
   readonly notify: (level: "info" | "warn", message: string) => void;
@@ -34,6 +36,7 @@ export const runToolGates = async (
     isPlanMode: ports.isPlanMode,
     planApproved: ports.planApproved(),
     scratchDir: ports.scratchDir,
+    identity: ports.identity,
     mcpSafe: ports.mcpSafe(call),
   });
   if (planModeGate.blocked) {
