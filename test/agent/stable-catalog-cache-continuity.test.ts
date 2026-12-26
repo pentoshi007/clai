@@ -27,6 +27,7 @@ import type {
 } from "../../src/mcp/types.js";
 import type { SkillMeta } from "../../src/skills/types.js";
 import { bundledSkillMetas } from "../../src/skills/bundled.js";
+import { SKILLS_CATALOG_PREFIX } from "../../src/skills/catalog.js";
 import type { ChatMessage, CompletionRequest, CompletionResult } from "../../src/types.js";
 import { clearSessionScope, saveSessionScope } from "../../src/store/scope.js";
 import { isRequestContextSystemMessage } from "../../src/llm/system-messages.js";
@@ -419,7 +420,7 @@ it.each(["native", "text"] satisfies ToolCallingMode[])("preserves provider pref
     };
     return declaredAnswer(request, "Fixture evidence reviewed.", onToken);
   });
-  const session = createSessionPolicy(`bundled-skill-cache-${toolCalling}`);
+  const session = createSessionPolicy(`bundled-skill-cache-${toolCalling}`, "hacker");
   let history: CompletionRequest["messages"] = [];
   const run = (prompt: string) => runAgentTurn(prompt, {
     mcp: runtime, provider: "openai", model: "gpt-4o-mini", session, history,
@@ -443,7 +444,9 @@ it.each(["native", "text"] satisfies ToolCallingMode[])("preserves provider pref
   expect(requests).toHaveLength(5);
   expect(requests[4]!.messages.slice(1, retained.length + 1)).toEqual(retained);
   expect(requests[4]!.messages.filter((message) => message.role === "tool" && message.name === "skill.load")).toHaveLength(1);
-  expect(requests[0]!.messages[0]!.content).not.toContain(skill.name);
+  expect(requests[0]!.messages[0]!.content).not.toContain(skill.file);
+  expect(requests[0]!.messages[0]!.content).not.toContain(SKILLS_CATALOG_PREFIX);
+  expect(requests[1]!.messages.some((message) => message.content.includes(SKILLS_CATALOG_PREFIX))).toBe(true);
   expect(requests[1]!.messages[0]).toEqual(requests[0]!.messages[0]);
   expect(requests[1]!.messages.some((message) => message.content.includes(`load ${skill.name} before investigating`))).toBe(true);
   for (let index = 1; index < requests.length; index += 1) {
@@ -562,7 +565,7 @@ it.each(["native", "text"] as const)("sends current scope without changing the %
     requests.push(structuredClone({ messages: request.messages, tools: request.tools }));
     return declaredAnswer(request, "Public notice requested.", onToken);
   });
-  const session = createSessionPolicy(`scope-wire-${toolCalling}`);
+  const session = createSessionPolicy(`scope-wire-${toolCalling}`, "hacker");
   const policy = { authorizedTargets: ["ccrum.in"] };
   let history: ChatMessage[] = [];
   const revisions = [policy, { ...policy, excludedTargets: ["*.ccrum.in"] }, policy, undefined];

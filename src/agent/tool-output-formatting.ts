@@ -259,12 +259,10 @@ export function fetchesPage(call: ToolCall): boolean {
 }
 
 function pendingFetchCount(messages: readonly ChatMessage[]): number {
-  const delivered = new Set<string>();
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]!;
-    if (message.toolCallId) delivered.add(message.toolCallId);
     if (message.role !== "assistant") continue;
-    const pending = message.toolCalls?.filter(call => !delivered.has(call.id) && fetchesPage(call));
+    const pending = message.toolCalls?.filter(fetchesPage);
     return pending?.length || 1;
   }
   return 1;

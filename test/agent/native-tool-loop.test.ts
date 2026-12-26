@@ -247,6 +247,7 @@ describe("native tool loop integration", () => {
       model: "gpt-4o-mini",
       maxSteps: 5,
       confirm: autoConfirm as never,
+      identity: "hacker",
     });
 
     const written = await readFile(target, "utf8");

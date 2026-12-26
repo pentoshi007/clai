@@ -30,9 +30,14 @@ describe("plan mode gate", () => {
   });
 
   it("blocks project writes while a draft awaits approval", () => {
-    const decision = gate({ name: "fs.write", args: { path: "/app/a.ts" } });
+    const call: ToolCall = { name: "fs.write", args: { path: "/app/a.ts" } };
+    const decision = gate(call);
     expect(decision.blocked).toBe(true);
-    expect(decision).toMatchObject({
+    if (!decision.blocked) return;
+    expect(decision.reason).toContain("plan mode — fs.write is blocked (gather-only)");
+    expect(decision.reason).toContain("do not write project files or run mutating commands");
+    expect(gate(call, { identity: "hacker" })).toEqual({
+      blocked: true,
       reason: `plan mode — fs.write ${PLAN_MODE_BLOCK_SUFFIX}`,
     });
   });
@@ -41,7 +46,14 @@ describe("plan mode gate", () => {
     expect(gate({ name: "shell.exec", args: { command: "node -v; npm view vite version 2>/dev/null" } })).toEqual({
       blocked: false,
     });
-    expect(gate({ name: "shell.exec", args: { command: "echo x > src/a.ts" } })).toEqual({
+    const shellWrite: ToolCall = { name: "shell.exec", args: { command: "echo x > src/a.ts" } };
+    const developerDecision = gate(shellWrite);
+    expect(developerDecision.blocked).toBe(true);
+    if (developerDecision.blocked) {
+      expect(developerDecision.reason).toContain("mutates state");
+      expect(developerDecision.reason).toContain("Read-only shell commands stay available");
+    }
+    expect(gate(shellWrite, { identity: "hacker" })).toEqual({
       blocked: true,
       reason: PLAN_MODE_SHELL_BLOCK_REASON,
     });

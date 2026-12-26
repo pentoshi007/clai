@@ -96,9 +96,9 @@ function approvedPlanGuidance(plan: SessionPlan, identity: Identity): string[] {
       "If only Responder-owned child tasks remain, yield honestly; Responder will inject the durable completion. " +
       "Durable evidence beside a task survives resume; reuse it. Parallelize independent reads. If a tool fails, interpret why and change approach before retrying. " +
       "Before finalizing, reconcile every requested acceptance criterion, task, affected surface, and material residual uncertainty. " +
-      identity === "hacker"
+      (identity === "hacker"
         ? "For software, use applicable automated and runtime/integration proof. For security, use remote target evidence and explicit attack-surface residuals."
-        : "For software, use applicable automated and runtime/integration proof.",
+        : "For software, use applicable automated and runtime/integration proof."),
   );
   return lines;
 }

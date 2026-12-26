@@ -56,7 +56,6 @@ export class ClassicAppWiring implements WiringHost {
   readonly ladder: CancelLadder;
   readonly input: InputPipeline;
   readonly router: InputRouter;
-
   readonly services: AppServices;
   readonly now: () => number;
   readonly resizeSource: ResizeSource;

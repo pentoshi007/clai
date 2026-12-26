@@ -255,10 +255,14 @@ const EMPTY_IDENTITY_ROW: IdentityRowModel = { text: "", width: 0, regions: unde
 function identitySwitcherFit(
   input: StatusViewInput,
   right: string,
+  reservedWidth: number,
 ): IdentityRowModel | undefined {
   const columns = Math.max(1, Math.floor(input.columns));
   const contentWidth = Math.max(1, columns - STATUS_INSET_COLUMNS - STATUS_RIGHT_INSET_COLUMNS);
-  const budget = Math.max(0, contentWidth - (right === "" ? 0 : layoutWidth(right) + LEFT_RIGHT_GAP));
+  const budget = Math.max(
+    0,
+    contentWidth - (right === "" ? 0 : layoutWidth(right) + LEFT_RIGHT_GAP) - reservedWidth,
+  );
   const build = (compact: boolean): IdentityRowModel => {
     const pills = identitySwitcherPills(input.identity ?? "developer", {
       compact,
@@ -283,7 +287,7 @@ function identitySwitcherFit(
   return compact.width <= budget ? compact : undefined;
 }
 
-function identityRowModel(input: StatusViewInput, right: string): IdentityRowModel {
+function resolveIdentityRow(input: StatusViewInput): IdentityRowModel {
   if (input.identity === undefined || input.allocatedRows <= 0) return EMPTY_IDENTITY_ROW;
   if (
     input.contextLimitEditing !== true &&
@@ -294,7 +298,22 @@ function identityRowModel(input: StatusViewInput, right: string): IdentityRowMod
       compacting: input.compacting,
     })
   ) {
-    const fit = identitySwitcherFit(input, right);
+    const metrics = metricSegments(input);
+    const right = [metrics.rate, metrics.context].filter(Boolean).join(separator(input));
+    const columns = Math.max(1, Math.floor(input.columns));
+    const contentWidth = Math.max(1, columns - STATUS_INSET_COLUMNS - STATUS_RIGHT_INSET_COLUMNS);
+    const baseLeftBudget = Math.max(
+      0,
+      contentWidth - LEFT_INSET.length - (right === "" ? 0 : layoutWidth(right) + LEFT_RIGHT_GAP),
+    );
+    const sep = separator(input);
+    const baseHints = fitSegments(
+      idleSegments(input, statusDensityForWidth(input.columns)),
+      baseLeftBudget,
+      sep,
+    );
+    const reservedWidth = baseHints === "" ? 0 : layoutWidth(baseHints) + layoutWidth(sep);
+    const fit = identitySwitcherFit(input, right, reservedWidth);
     if (fit) return fit;
   }
   const badge = identityStatusBadge(
@@ -310,9 +329,7 @@ function identityRowModel(input: StatusViewInput, right: string): IdentityRowMod
 export function identitySwitcherHitColumns(
   input: StatusViewInput,
 ): IdentitySwitcherHitColumns | undefined {
-  const metrics = metricSegments(input);
-  const right = [metrics.rate, metrics.context].filter(Boolean).join(separator(input));
-  return identityRowModel(input, right).regions;
+  return resolveIdentityRow(input).regions;
 }
 
 /**
@@ -341,7 +358,7 @@ export function statusRows(input: StatusViewInput): readonly string[] {
   const rightWidth = layoutWidth(right);
   const sep = separator(input);
   const sepWidth = layoutWidth(sep);
-  const identity = identityRowModel(input, right);
+  const identity = resolveIdentityRow(input);
   const badgeCost = identity.width > 0 ? identity.width + sepWidth : 0;
   const leftBudget = Math.max(
     0,

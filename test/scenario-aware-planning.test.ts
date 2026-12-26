@@ -76,11 +76,12 @@ describe("renderAgentSystemPrompt — pentest planning guidance", () => {
 
   it("renders evidence-driven pentest guidance without a fixed tool sequence", () => {
     const prompt = renderAgentSystemPrompt(toolList, { pentest: true });
-    expect(prompt).toContain("Choose each next action by expected information or access gain");
-    expect(prompt).toContain("candidate dimensions—not a compulsory sequence");
-    expect(prompt).toContain("optional techniques");
-    expect(prompt).toContain("Use plan.create when a durable roadmap adds value");
-    expect(prompt).toContain("Continue while a realistic in-scope action can materially improve the result");
+    const flat = prompt.replace(/\s+/g, " ");
+    expect(flat).toContain("Choose each next action by expected information or access gain");
+    expect(flat).toContain("candidate dimensions—not a compulsory sequence");
+    expect(flat).toContain("optional techniques");
+    expect(flat).toContain("Use plan.create when a durable roadmap adds value");
+    expect(flat).toContain("Continue while a realistic in-scope action can materially improve the result");
   });
 
   it("keeps the methodology out of a non-pentest turn", () => {
