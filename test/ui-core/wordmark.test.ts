@@ -112,6 +112,24 @@ describe("wordmark", () => {
     expect(WORDMARK_TOP_HEX).toBe("#12D9B0");
   });
 
+  it("sweeps a crimson-terracotta ramp for the hacker identity", () => {
+    for (const size of ["compact", "large"] as const) {
+      const painted =
+        renderWordmark("clai", { indent: "", size, identity: "hacker" }).split("\n")[0] ?? "";
+      const codes = painted.match(/\x1b\[38;2;\d+;\d+;\d+m/g) ?? [];
+      expect(codes.length).toBeGreaterThan(3);
+      const rgb = codes.map((code) => {
+        const [, r, g, b] = code.match(/38;2;(\d+);(\d+);(\d+)/)!;
+        return { r: Number(r), g: Number(g), b: Number(b) };
+      });
+      for (const { r, g, b } of rgb) {
+        expect(r).toBeGreaterThan(g);
+        expect(r).toBeGreaterThan(b);
+      }
+      expect(codes.at(-1)).toBe("\x1b[38;2;242;148;133m");
+    }
+  });
+
   it("indents every row", () => {
     for (const row of renderWordmark("clai", { indent: "    " }).split("\n")) {
       expect(stripAnsi(row).startsWith("    ")).toBe(true);

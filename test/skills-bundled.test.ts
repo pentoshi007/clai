@@ -93,12 +93,21 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(index.roots).toContainEqual(bundledSkillRoot());
     expect(existsSync(meta.dir)).toBe(false);
     expect(existsSync(meta.root)).toBe(false);
-    const catalog = renderSkillCatalog({ skills: index.skills, prompt: "Perform a security assessment" })!;
+    const catalog = renderSkillCatalog({
+      skills: index.skills,
+      prompt: "Perform a security assessment",
+      identity: "hacker",
+    })!;
     expect(catalog).toContain(`${name} [bundled]`);
     expect(catalog).toContain("skill.load");
     expect(catalog).not.toContain("The investigation loop");
     expect(catalog).not.toContain("references/novel-research.md");
-    expect(renderSkillCatalog({ skills: index.skills, prompt: "Perform a security assessment" })).toBe(catalog);
+    expect(
+      renderSkillCatalog({ skills: index.skills, prompt: "Perform a security assessment", identity: "hacker" }),
+    ).toBe(catalog);
+    expect(
+      renderSkillCatalog({ skills: index.skills, prompt: "Perform a security assessment" }),
+    ).toBeUndefined();
   });
 
   it("keeps explicit named routing even when the description is omitted by the catalog budget", () => {
@@ -106,7 +115,12 @@ describe("bundled skill discovery and progressive loading", () => {
       ...bundled(), name: `worksheet-${index}`, description: "Format spreadsheet cells and build financial charts.", scope: "user",
     }));
     const prompt = "Format spreadsheet cells and build financial charts";
-    const catalog = renderSkillCatalog({ skills: [...other, bundled()], prompt, maxTokens: 40 })!;
+    const catalog = renderSkillCatalog({
+      skills: [...other, bundled()],
+      prompt,
+      maxTokens: 40,
+      identity: "hacker",
+    })!;
     expect(catalog).not.toContain(bundled().description);
     expect(catalog).toContain("load clai-superman-skill before investigating unless already loaded");
     expect(catalog).toContain("ANY domain");
@@ -115,7 +129,11 @@ describe("bundled skill discovery and progressive loading", () => {
     expect(catalog).toContain("do not stop early to report progress");
     expect(catalog).toContain("closure gates");
     expect(catalog).not.toContain("The investigation loop");
-    expect(renderSkillCatalog({ skills: other, prompt })).not.toContain("clai-superman-skill");
+    expect(renderSkillCatalog({ skills: other, prompt, identity: "hacker" })).not.toContain("clai-superman-skill");
+    expect(renderSkillCatalog({ skills: [...other, bundled()], prompt, maxTokens: 40 })).not.toContain(name);
+    expect(
+      renderSkillCatalog({ skills: [...other, bundled()], prompt, maxTokens: 40, pinned: [name] }),
+    ).toContain(name);
     expect(existsSync(bundled().root)).toBe(false);
   });
 });
@@ -179,7 +197,9 @@ describe("bundled skill relevance", () => {
     }));
     const ranked = rankSkills(prompt, [...unrelated, bundled()]);
     expect(ranked[0]!.name).toBe(name);
-    expect(renderSkillCatalog({ skills: ranked, prompt, maxTokens: 260 })).toContain(`${name} [bundled]`);
+    expect(
+      renderSkillCatalog({ skills: ranked, prompt, maxTokens: 260, identity: "hacker" }),
+    ).toContain(`${name} [bundled]`);
   });
 
   it("retains ordinary skill relevance for unrelated tasks without loading security instructions", async () => {

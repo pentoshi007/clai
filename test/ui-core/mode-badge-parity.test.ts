@@ -113,6 +113,47 @@ describe("mode badge colors", () => {
     expect(composerTopBorder(lightInk, frame)).toContain(`${foregroundSequence(expectedHex)}━`);
   });
 
+  it.each(["dark", "light"] as const)("assigns distinct hacker composer border colors for every mode in %s theme", (hint) => {
+    const palette = themeFor(hint, "hacker");
+    const colors = new Set(MODES.map((mode) => colorHex(palette[composerBorderToken(mode)])));
+    expect(colors.size).toBe(MODES.length);
+    expect(palette[composerBorderToken("agent")]).toBe(palette.inputBorder);
+    expect(colorHex(palette.inputBorder)).not.toBe(colorHex(themeFor(hint, "developer").inputBorder));
+  });
+
+  it.each(MODES)("paints the hacker composer border and intro badge with the crimson theme for %s", (mode) => {
+    const hackerTheme = themeFor("dark", "hacker");
+    const frame = composerFrame({
+      columns: 80,
+      allocatedRows: 3,
+      text: "",
+      mode,
+      phase: "idle",
+      unicode: true,
+      metaLabel: "openrouter · example/model · default",
+      themeHint: "dark",
+      identity: "hacker",
+    });
+    const borderHex = colorHex(hackerTheme[composerBorderToken(mode)]);
+    expect(frame.borderColor).toBe(borderHex);
+    const border = composerTopBorder(ink, frame);
+    expect(border).toContain(`${foregroundSequence(borderHex)}━`);
+    const lines = renderIntroHeaderLines({
+      width: 120,
+      version: "1.2.3",
+      mode,
+      provider: "openrouter",
+      model: "example/model",
+      permissions: "default",
+      workdir: "~/project",
+      variant: "high",
+      theme: hackerTheme,
+      identity: "hacker",
+    });
+    const badgeLine = lines.find((line) => line.includes(`${mode.toUpperCase()} MODE`))!;
+    expect(badgeLine).toContain(backgroundSequence(colorHex(hackerTheme[modeBadgeToken(mode)])));
+  });
+
   it("keeps exact top-border width across narrow and wide terminals", () => {
     const ascii = createInkTheme({ themeHint: "dark", colorMode: "none", unicode: false });
     for (const columns of [0, 5, 10, 14, 24, 40, 80, 120]) {

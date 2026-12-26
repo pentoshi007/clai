@@ -4,6 +4,7 @@ import {
   COMPACTION_MAP_MAX_COMPLETION_TOKENS,
   COMPACTION_MAX_COMPLETION_TOKENS,
   COMPACTION_SYSTEM_PROMPT,
+  compactionSystemPrompt,
 } from "../../src/agent/compaction-summary.js";
 import { executeCompactionSummary } from "../../src/agent/compaction-executor.js";
 import { createCompactionSummarizer } from "../../src/agent/turn/compaction-summarizer.js";
@@ -24,6 +25,13 @@ const tool: ToolDefinition = {
 const history: ChatMessage[] = [{ role: "user", content: "history" }];
 
 describe("createCompactionSummarizer", () => {
+  it("uses an identity-specific compaction system prompt", () => {
+    expect(compactionSystemPrompt()).toContain("software engineering agent");
+    expect(compactionSystemPrompt()).not.toContain("security agent");
+    expect(compactionSystemPrompt("hacker")).toBe(COMPACTION_SYSTEM_PROMPT);
+    expect(compactionSystemPrompt("hacker")).toContain("coding and security agent");
+  });
+
   it("uses source messages and tools for map stages without streaming deltas", async () => {
     const execute = vi.fn<typeof executeCompactionSummary>().mockResolvedValue("map summary");
     const writeDelta = vi.fn();
@@ -46,7 +54,7 @@ describe("createCompactionSummarizer", () => {
     expect(execute).toHaveBeenCalledWith({
       provider: "openai",
       model: "model",
-      systemContent: COMPACTION_SYSTEM_PROMPT,
+      systemContent: compactionSystemPrompt(),
       prompt: "map prompt",
       maxTokens: COMPACTION_MAP_MAX_COMPLETION_TOKENS,
       signal: undefined,
@@ -92,7 +100,7 @@ describe("createCompactionSummarizer", () => {
     expect(request).toMatchObject({
       provider: "openai",
       model: "model",
-      systemContent: COMPACTION_SYSTEM_PROMPT,
+      systemContent: compactionSystemPrompt(),
       prompt: "final prompt",
       maxTokens: COMPACTION_MAX_COMPLETION_TOKENS,
       baseRequest: replay,

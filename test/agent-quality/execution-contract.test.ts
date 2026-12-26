@@ -32,14 +32,23 @@ describe("execution contract", () => {
     expect(prompt).toContain("do not upgrade unrelated dependencies");
     expect(prompt).toContain("do not weaken checks");
     expect(prompt).toContain("negative controls");
-    expect(prompt).toContain("No finite assessment proves all vulnerabilities were found");
+    expect(prompt).toContain("No finite check proves all edge cases were covered");
+    expect(prompt).not.toContain("No finite assessment proves all vulnerabilities were found");
     expect(prompt).toContain("limits to disclose, not evidence of completion");
+
+    const hacker = renderCompactAgentSystemPrompt("fs.read, fs.edit", { nativeTools, identity: "hacker" });
+    expect(hacker).toMatch(/No finite assessment proves all\s+vulnerabilities were found/);
+    expect(hacker).toContain("limits to disclose, not evidence of completion");
+    expect(hacker).toContain("Load clai-superman-skill");
   });
 
   it.each([false, true])("keeps full prompts evidence-bound (native=%s)", (nativeTools) => {
-    const prompt = renderAgentSystemPrompt("fs.read, fs.edit", { nativeTools, pentest: true });
-    expect(prompt).toContain("preserve installed dependency versions");
-    expect(prompt).toContain("No finite assessment proves all vulnerabilities were found");
-    expect(prompt).toContain("coverage limit to report");
+    const developer = renderAgentSystemPrompt("fs.read, fs.edit", { nativeTools });
+    expect(developer).toContain("preserve installed dependency versions");
+    expect(developer).not.toContain("No finite assessment proves all vulnerabilities were found");
+    const hacker = renderAgentSystemPrompt("fs.read, fs.edit", { nativeTools, identity: "hacker" });
+    expect(hacker).toMatch(/No finite assessment proves all\s+vulnerabilities were found/);
+    expect(hacker).toMatch(/coverage\s+limit to report/);
+    expect(renderAgentSystemPrompt("fs.read, fs.edit", { nativeTools, pentest: true })).toBe(hacker);
   });
 });

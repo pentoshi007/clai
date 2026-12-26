@@ -6,7 +6,7 @@ import { createToolRouting } from "../src/agent/turn/tool-routing.js";
 import { composeTurnMessages } from "../src/agent/turn/setup/turn-messages.js";
 import { compileRequestPlan } from "../src/llm/request-plan.js";
 import type { ChatMessage } from "../src/types.js";
-import { COMPACTION_SYSTEM_PROMPT, buildCompactionUserPrompt } from "../src/agent/compaction-summary.js";
+import { COMPACTION_SYSTEM_PROMPT, buildCompactionUserPrompt, compactionSystemPrompt } from "../src/agent/compaction-summary.js";
 import { createPlan } from "../src/store/plan.js";
 import { planContextMessage } from "../src/agent/plan-tool.js";
 
@@ -66,19 +66,31 @@ describe("token overhead contracts", () => {
 
 describe("plan and compaction prompt contracts", () => {
   it("preserves full plan-mode and compaction requirements with current inspection guidance", () => {
-    expect(sha256(planModeDirective())).toBe("cc179aa1a3b1e89aba8e7f4869edbb73cafe0eda0215e0e76c4d2ed436113cff");
+    expect(sha256(planModeDirective())).toBe("70d72a53698dd0ea3e1231a7cb1b5c7d781ad43d0328a876ab04e46ed84c7a5e");
+    expect(sha256(planModeDirective({ identity: "hacker" }))).toBe("cc179aa1a3b1e89aba8e7f4869edbb73cafe0eda0215e0e76c4d2ed436113cff");
     expect(COMPACTION_SYSTEM_PROMPT).toContain("Follow the format in the user message exactly");
     expect(sha256(COMPACTION_SYSTEM_PROMPT)).toBe("1ceb421a40a1024a3eac51e8453740791403cd639064057ed97dc87a34c707cc");
-    const session = buildCompactionUserPrompt({
-      source: { kind: "transcript", text: "User asked to fix retry count. Read /project/state.mjs: retryLimit=2. fs.edit changed retryLimit to 3. node check.mjs exited 0." },
+    expect(sha256(compactionSystemPrompt())).toBe("7e6436c84fc6819382b59d4797de2678107c48df7ca7f2bffc93f4dac9dd008e");
+    const sessionInput = {
+      source: { kind: "transcript" as const, text: "User asked to fix retry count. Read /project/state.mjs: retryLimit=2. fs.edit changed retryLimit to 3. node check.mjs exited 0." },
       durableState: "ACTIVE PLAN: t1 done; t2 pending: set backoffMs=100 without changing CRLF.",
-    });
-    const handoff = buildCompactionUserPrompt({
-      source: { kind: "transcript", text: "Read /project/package.json: Vite installed. Existing source has a mock payment form. Verified webhook route requires signature validation." },
+    };
+    const handoffInput = {
+      source: { kind: "transcript" as const, text: "Read /project/package.json: Vite installed. Existing source has a mock payment form. Verified webhook route requires signature validation." },
       durableState: "ACTIVE PLAN: Implement signature validation; verify invalid signatures and replay protection.",
-      purpose: "plan-implement",
-    });
+      purpose: "plan-implement" as const,
+    };
+    const session = buildCompactionUserPrompt(sessionInput);
+    const handoff = buildCompactionUserPrompt(handoffInput);
     for (const prompt of [session, handoff]) {
+      expect(prompt).toContain("The output budget is a ceiling, not a target.");
+      expect(prompt).toContain("Record names and paths of relevant skills and references, not their bodies.");
+      expect(prompt).not.toContain("clai-superman-skill");
+      expect(prompt).not.toContain("a clean result is not completion");
+    }
+    const hackerSession = buildCompactionUserPrompt({ ...sessionInput, identity: "hacker" });
+    const hackerHandoff = buildCompactionUserPrompt({ ...handoffInput, identity: "hacker" });
+    for (const prompt of [hackerSession, hackerHandoff]) {
       expect(prompt).toContain("The output budget is a ceiling, not a target.");
       expect(prompt).toContain("reload clai-superman-skill with skill.load, read it in full again");
       expect(prompt).toContain("re-read with fs.read only the generally applicable guides and the references for the current phase or the phase about to start");
@@ -86,8 +98,10 @@ describe("plan and compaction prompt contracts", () => {
       expect(prompt).toContain("continue the remaining untested non-blocked in-scope surfaces without stopping to report progress");
       expect(prompt).toContain("a clean result is not completion");
     }
-    expect(sha256(session)).toBe("2c8cc42daab9b5775525410250b5b8b47e76c524785c082b360b1f11e89a6ee6");
-    expect(sha256(handoff)).toBe("1a87e6853c4fb966cf11ebb6ef452b78284a0a5b9547ede96fee1ced48a14f2a");
+    expect(sha256(session)).toBe("4cf8820d94b912a9e07644d89f04b31fa85c980ffeed52a3297b4761790bf9fc");
+    expect(sha256(handoff)).toBe("5570767f63835778444e4100b6e8ef0c9acf9de313dadfccce8937ff0f2268b2");
+    expect(sha256(hackerSession)).toBe("2c8cc42daab9b5775525410250b5b8b47e76c524785c082b360b1f11e89a6ee6");
+    expect(sha256(hackerHandoff)).toBe("1a87e6853c4fb966cf11ebb6ef452b78284a0a5b9547ede96fee1ced48a14f2a");
   });
 
   it("injects full plan detail and acceptance criteria even with a small request-context budget", () => {

@@ -14,6 +14,7 @@ import {
   renderCompactAgentSystemPrompt,
   renderRequestEnvironmentContext,
 } from "../src/prompts/index.js";
+import { buildPromptSections } from "../src/agent/turn/prompt-sections.js";
 import { hasOrphanToolMessages } from "../src/agent/tool-history.js";
 import type { ChatMessage } from "../src/types.js";
 
@@ -107,6 +108,34 @@ describe("prompt assembly contract", () => {
     expect(composed.included).toContain("scope");
     expect(composed.included).toContain("constitution");
     expect(composed.omitted).toContain("focus");
+  });
+
+  it("gates the empty security scope to the hacker identity", () => {
+    const developer = composeAgentSystemPrompt({
+      mode: "agent",
+      nativeToolsActive: true,
+      sections: buildPromptSections({
+        systemSections: [],
+        selectedSkillNames: [],
+        prompt: "ship it",
+        mode: "agent",
+      }),
+    });
+    expect(developer.content).not.toContain("ENGAGEMENT SCOPE");
+    expect(developer.content).toContain("OUTCOME CONTRACT");
+    const hacker = composeAgentSystemPrompt({
+      mode: "agent",
+      nativeToolsActive: true,
+      sections: buildPromptSections({
+        systemSections: [],
+        selectedSkillNames: [],
+        prompt: "ship it",
+        mode: "agent",
+        identity: "hacker",
+      }),
+    });
+    expect(hacker.content).toContain("ENGAGEMENT SCOPE");
+    expect(hacker.content).toContain("No active remote-security scope applies to this turn.");
   });
 
   it("agent system prompt has no unresolved templates", () => {

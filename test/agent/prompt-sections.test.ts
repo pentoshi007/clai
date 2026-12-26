@@ -44,7 +44,7 @@ describe("prompt sections", () => {
     expect(withSkill[0]).toMatchObject({ kind: "context", mandatory: true });
   });
 
-  it("appends outcome, plan, and scope defaults without repeating the user request", () => {
+  it("appends outcome and plan defaults for developer without a security scope section", () => {
     const sections = buildPromptSections({
       systemSections: [],
       selectedSkillNames: [],
@@ -52,18 +52,32 @@ describe("prompt sections", () => {
       mode: "ask",
     });
 
+    expect(sections.map((section) => section.kind)).toEqual(["outcome", "plan"]);
+    expect(sections[0]!.content).toContain("OUTCOME CONTRACT");
+    expect(sections[0]!.content).toContain("latest user task");
+    expect(sections.map((section) => section.content).join("\n")).not.toContain("explain this");
+    expect(sections[1]!.content).toContain("PLAN PROTOCOL");
+    expect(sections.every((section) => section.mandatory)).toBe(true);
+  });
+
+  it("appends the remote-security scope default for hacker without repeating the user request", () => {
+    const sections = buildPromptSections({
+      systemSections: [],
+      selectedSkillNames: [],
+      prompt: "explain this",
+      mode: "ask",
+      identity: "hacker",
+    });
+
     expect(sections.map((section) => section.kind)).toEqual([
       "outcome",
       "plan",
       "scope",
     ]);
-    expect(sections[0]!.content).toContain("OUTCOME CONTRACT");
-    expect(sections[0]!.content).toContain("latest user task");
-    expect(sections.map((section) => section.content).join("\n")).not.toContain("explain this");
-    expect(sections[1]!.content).toContain("PLAN PROTOCOL");
     expect(sections[2]!.content).toContain(
       "No active remote-security scope applies to this turn.",
     );
+    expect(sections.map((section) => section.content).join("\n")).not.toContain("explain this");
     expect(sections.every((section) => section.mandatory)).toBe(true);
   });
 

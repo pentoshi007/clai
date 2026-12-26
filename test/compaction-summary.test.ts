@@ -93,15 +93,24 @@ describe("compaction-summary prompts", () => {
   });
 
   it("plan-implement handoff makes executing the accepted plan the goal", () => {
-    const p = buildCompactionUserPrompt({
+    const hacker = buildCompactionUserPrompt({
       purpose: "plan-implement",
       source: { kind: "transcript", text: "USER: recon target\nTOOL: nmap open 443" },
       durableState: "ACTIVE PLAN: pentest",
+      identity: "hacker",
     });
-    expect(p).toContain("PURPOSE: the user accepted the plan built in plan mode");
-    expect(p).toMatch(/Plan-mode restrictions such as gather-only or wait-for-approval are historical now/);
-    expect(p).toMatch(/confirmed findings, negative results and untested areas/);
-    expect(p).toContain("## Active goal");
+    expect(hacker).toContain("PURPOSE: the user accepted the plan built in plan mode");
+    expect(hacker).toMatch(/Plan-mode restrictions such as gather-only or wait-for-approval are historical now/);
+    expect(hacker).toMatch(/confirmed findings, negative results and untested areas/);
+    expect(hacker).toContain("## Active goal");
+    const developer = buildCompactionUserPrompt({
+      purpose: "plan-implement",
+      source: { kind: "transcript", text: "USER: fix the failing test\nTOOL: shell.exec npm test" },
+      durableState: "ACTIVE PLAN: refactor",
+    });
+    expect(developer).toMatch(/confirmed results, negative results and open areas/);
+    expect(developer).not.toMatch(/confirmed findings/);
+    expect(developer).toContain("## Active goal");
   });
 
   it("keeps approval gates and responder ledger state authoritative", () => {

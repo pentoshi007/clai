@@ -59,8 +59,13 @@ describe("intro header layout", () => {
       expect(paletteCodes(joined)).toEqual([]);
       const workdir = lines.find((line) => stripAnsi(line).includes("~/project"))!;
       expect(workdir).toMatch(/\x1b\[38;2;[0-9;]+m~\/project/);
-      const tagline = lines.find((line) => stripAnsi(line).includes("AI coding & security agent"))!;
+      const tagline = lines.find((line) => stripAnsi(line).includes("AI coding agent for the terminal"))!;
       expect(tagline).toContain("\x1b[38;2;");
+      const hackerLines = renderIntroHeaderLines({ ...options, width: 120, identity: "hacker" });
+      const hackerTagline = hackerLines.find((line) =>
+        stripAnsi(line).includes("Autonomous security & pentest agent"),
+      )!;
+      expect(hackerTagline).toContain("\x1b[38;2;");
     } finally {
       chalk.level = previous;
     }

@@ -86,8 +86,13 @@ function assertSpacing(view: Awaited<ReturnType<typeof mountStatus>>, queued = t
   const beforeBranch = beforeMetrics.slice(0, Math.max(0, branchStart));
   const hasSegments = /│|ctrl\+|queued|esc/.test(beforeBranch) || /^\s*\d+q/.test(beforeBranch);
   const locationLeads = branchStart >= 0 && !hasSegments;
+  const identitySwitcherLeads = /^\s*● (?:Developer|DEV)\b/.test(row);
   if (locationLeads) {
-    assert.match(row.slice(composer.x, composer.x + 1), /^\S/, `an idle footer leads with the location flush left under the prompt mark: ${row}`);
+    if (identitySwitcherLeads) {
+      assert.match(row, /^\s*● (?:Developer|DEV)\b/, `a fresh idle footer leads with the identity switcher: ${row}`);
+    } else {
+      assert.match(row.slice(composer.x, composer.x + 1), /^\S/, `an idle footer leads with the location flush left under the prompt mark: ${row}`);
+    }
   } else if (branchStart >= 0 && beforeMetrics.slice(branchStart + 1).trim() !== "") {
     assert.match(beforeMetrics, /\S {3}$/, `location/branch and metrics have a three-column gap: ${row}`);
   }
@@ -122,11 +127,16 @@ async function verify(width: number, planVisible: boolean): Promise<void> {
     await settle();
     await branchMounted();
     await settle();
+    const composer = view.composerRef.current!;
+    const idleRow = setup.captureCharFrame().split("\n")[composer.y + composer.height]!;
+    assert.match(idleRow, /● (?:Developer|DEV)/, `a fresh idle footer shows the identity switcher: ${idleRow}`);
     assertSpacing(view, false);
     await settle(() => publishTranscriptScrollMetrics({ linesAbove: 0, linesBelow: 240 }));
     assertSpacing(view);
     await settle(() => { active = services.session.submit("Keep the spacing test running"); });
     assert.equal(services.session.getState().running, true);
+    const busyRow = setup.captureCharFrame().split("\n")[composer.y + composer.height]!;
+    assert.doesNotMatch(busyRow, /● (?:Developer|DEV)/, `the identity switcher hides while running: ${busyRow}`);
     assertSpacing(view);
     assert.deepEqual(services.session.getState().queued, queued);
   } finally {

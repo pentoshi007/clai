@@ -13,6 +13,7 @@ import {
   renderRequestEnvironmentContext,
   renderPentestMethodologyContext,
 } from "../src/prompts/index.js";
+import { EMBEDDED_PROMPTS } from "../src/prompts/embedded.js";
 import { createPlan } from "../src/store/plan.js";
 
 describe("prompt rendering", () => {
@@ -61,9 +62,11 @@ describe("prompt rendering", () => {
     expect(prompt).not.toContain("{{datetime}}");
   });
 
-  it("agent prompt contains pentesting authorization reminder", () => {
-    const prompt = renderAgentSystemPrompt("shell.exec");
-    expect(prompt).toContain("responsible for authorization");
+  it("keeps the pentesting authorization reminder on the hacker identity only", () => {
+    const developer = renderAgentSystemPrompt("shell.exec");
+    expect(developer).not.toContain("responsible for authorization");
+    const hacker = renderAgentSystemPrompt("shell.exec", { identity: "hacker" });
+    expect(hacker).toContain("responsible for authorization");
   });
 
   it("agent prompt enforces honesty and current-info behavior", () => {
@@ -188,9 +191,12 @@ describe("prompt rendering", () => {
     expect(d).toMatch(/cold-start agent/i);
     expect(d).toMatch(/SCOPE AND NON-GOALS/i);
     expect(d).toMatch(/Software\/build roadmap coverage/i);
-    expect(d).toMatch(/Pentest\/VAPT\/red-team roadmap coverage/i);
-    expect(d).toMatch(/attack-surface ledger/i);
-    expect(d).toMatch(/residual\/untested/i);
+    expect(d).not.toMatch(/Pentest\/VAPT\/red-team roadmap coverage/i);
+    expect(d).not.toMatch(/attack-surface ledger/i);
+    const hacker = planModeDirective({ identity: "hacker" });
+    expect(hacker).toMatch(/Pentest\/VAPT\/red-team roadmap coverage/i);
+    expect(hacker).toMatch(/attack-surface ledger/i);
+    expect(hacker).toMatch(/residual\/untested/i);
     expect(d).toMatch(/Every task is an object with title, steps, and acceptanceCriteria/);
     expect(d).toMatch(/Review questions before plan\.create/);
     expect(d).toMatch(/CONVENTIONS TO FOLLOW/);
@@ -227,38 +233,36 @@ describe("prompt rendering", () => {
 });
 
 describe("phase 11 — prompt template ↔ markdown drift", () => {
-  it("system.ask.md content matches the inline ask template", () => {
-    const md = readFileSync(
-      resolve(__dirname, "../src/prompts/system.ask.md"),
-      "utf8",
-    )
-      .replace(/\r\n/g, "\n")
-      .trimEnd();
-    const inline = _ASK_TEMPLATE.replace(/\r\n/g, "\n").trimEnd();
-    expect(md).toBe(inline);
-  });
+  const readPrompt = (name: string): string =>
+    readFileSync(resolve(__dirname, `../src/prompts/${name}`), "utf8").replace(/\r\n/g, "\n");
 
-  it("system.agent.md content matches the inline agent template", () => {
-    const md = readFileSync(
-      resolve(__dirname, "../src/prompts/system.agent.md"),
-      "utf8",
-    )
-      .replace(/\r\n/g, "\n")
-      .trimEnd();
-    const inline = _AGENT_TEMPLATE.replace(/\r\n/g, "\n").trimEnd();
-    expect(md).toBe(inline);
+  it("composed agent and ask markdown matches the inline templates", () => {
+    expect(
+      readPrompt("system.shared.md") + "\n\n" + readPrompt("system.developer.md"),
+    ).toBe(_AGENT_TEMPLATE);
+    expect(
+      readPrompt("system.ask.shared.md") + "\n\n" + readPrompt("system.ask.developer.md"),
+    ).toBe(_ASK_TEMPLATE);
+    expect(renderAskSystemPrompt({ identity: "hacker" })).toContain(
+      "# IDENTITY — OFFENSIVE SECURITY SPECIALIST",
+    );
+    expect(renderAskSystemPrompt()).not.toContain(
+      "# IDENTITY — OFFENSIVE SECURITY SPECIALIST",
+    );
   });
 
   it("embedded prompts match on-disk markdown (brew/bun binary source)", () => {
     // embed-prompts.mjs must be re-run whenever .md changes; this catches drift.
-    for (const name of ["system.ask.md", "system.agent.md"] as const) {
-      const md = readFileSync(
-        resolve(__dirname, `../src/prompts/${name}`),
-        "utf8",
-      ).replace(/\r\n/g, "\n");
-      const embedded =
-        name === "system.ask.md" ? _ASK_TEMPLATE : _AGENT_TEMPLATE;
-      expect(embedded.replace(/\r\n/g, "\n")).toBe(md);
+    const names = [
+      "system.shared.md",
+      "system.developer.md",
+      "system.hacker.md",
+      "system.ask.shared.md",
+      "system.ask.developer.md",
+      "system.ask.hacker.md",
+    ] as const;
+    for (const name of names) {
+      expect(EMBEDDED_PROMPTS[name]).toBe(readPrompt(name));
     }
   });
 });
@@ -267,9 +271,7 @@ describe("renderPentestMethodologyContext — dynamic request context", () => {
   it("renders the full methodology as a standalone request-context block", () => {
     const full = renderPentestMethodologyContext();
     expect(full).toContain("# PENTEST METHODOLOGY");
-    expect(full).toContain(
-      "Choose each next action by expected information or access gain",
-    );
+    expect(full).toMatch(/Choose each next action by\s+expected information or access gain/);
     expect(full).toContain("**Attack-surface ledger:**");
     expect(full).toContain("candidate dimensions—not a compulsory sequence");
     expect(full).toContain("REPORTING");
@@ -281,9 +283,7 @@ describe("renderPentestMethodologyContext — dynamic request context", () => {
     const sliced = renderPentestMethodologyContext({ full: false });
     const full = renderPentestMethodologyContext({ full: true });
     expect(sliced).toContain("# PENTEST METHODOLOGY");
-    expect(sliced).toContain(
-      "Continue while a realistic in-scope action can materially improve the result",
-    );
+    expect(sliced).toMatch(/Continue while a realistic in-scope action can\s+materially improve the result/);
     expect(sliced).toContain("**Attack-surface ledger:**");
     expect(sliced).not.toContain("**TECH STACK FINGERPRINTING:**");
     expect(sliced).not.toContain("candidate dimensions—not a compulsory sequence");

@@ -36,9 +36,8 @@ async function settle(action: () => void): Promise<void> {
   await act(async () => { action(); await new Promise(resolve => setTimeout(resolve, 30)); });
   await act(async () => { await setup.flush(); });
 }
-const theme = themeFor(services.capabilities.themeHint);
-
-function assertComposerModeColor(mode: "agent" | "plan" | "ask"): void {
+function assertComposerModeColor(mode: "agent" | "plan" | "ask", identity: "developer" | "hacker" = "developer"): void {
+  const theme = themeFor(services.capabilities.themeHint, identity);
   const expected = RGBA.fromHex(colorHex(theme[composerBorderToken(mode)]));
   const lines = setup.captureSpans().lines;
   const bottomIndex = lines.findLastIndex((line) => /^━+\s*$/.test(line.spans.map((span) => span.text).join("")));
@@ -75,6 +74,9 @@ try {
       signals.emit("SIGWINCH");
     });
     assertFooterLast(40);
+    const freshFooter = setup.captureCharFrame().split("\n")[39]!;
+    assert.match(freshFooter, /● Developer/);
+    assert.match(freshFooter, /Hacker/);
   } finally {
     dispose();
   }
@@ -166,7 +168,12 @@ try {
       assert.doesNotMatch(frame, /71\.4 tps/);
     }
   }
-  console.log("Native footer layout passed: resize, multiline drafts, live/exact/idle/new-turn throughput, aggregate TPS below composer only, compact labels, and Shift+Tab keyboard behavior");
+  await settle(() => services.session.loadHistory([{ role: "user", content: "hi" }], { identity: "hacker" }));
+  assert.match(setup.captureCharFrame(), /HACKER/);
+  assertComposerModeColor("agent", "hacker");
+  await settle(() => services.session.setIdentity("developer"));
+  assertComposerModeColor("agent", "developer");
+  console.log("Native footer layout passed: resize, multiline drafts, live/exact/idle/new-turn throughput, aggregate TPS below composer only, compact labels, Shift+Tab keyboard behavior, and identity theming");
 } finally {
   await act(async () => { services.dispose(); setup.renderer.destroy(); });
   await setup.renderer.idle();

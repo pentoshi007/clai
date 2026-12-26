@@ -427,12 +427,13 @@ describe("runAgentTurn integration and cache prefix stability", () => {
       ]);
     });
 
-    const session = createSessionPolicy("sec-reminder-live");
+    const session = createSessionPolicy("sec-reminder-live", "hacker");
     await runAgentTurn("continue the authorized pentest", {
       provider: "river",
       model: "deepseek-ai/DeepSeek-V4.1-Flash-1017",
       contextLimitTokens: 256_000,
       session,
+      identity: "hacker",
       toolCalling: "native",
       autoConfirm: true,
       maxSteps: 4,
