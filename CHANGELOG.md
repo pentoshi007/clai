@@ -1,5 +1,40 @@
 # Changelog
 
+## v6.0.0 — 2026-12-26
+
+### Dual identities: Developer and Hacker
+
+- Split clai into two user-selectable identities — **Developer** (default) and **Hacker** — across Classic, OpenTUI, non-interactive runs, and independent session runtime IPC. Persist `defaultIdentity` in config and per-session identity in both SQLite (auto-migrating `sessions.identity`) and JSONL history.
+- Select or switch identities with `--identity <developer|hacker>` (validated at startup and forwarded to interactive child processes), `/identity [developer|hacker|default <name>|status]`, clickable pre-session pills in the status bar, `F6` on all terminals, or `Ctrl+I` on Kitty/CSI-u terminals. Composer switch hints show `F6` when Kitty keyboard mode is unavailable and `ctrl+I` when it is active.
+- Keep Developer prompts and tool descriptions (`terminal.start`, `mcp.enable`, `http.fetch`) focused on software engineering by gating offensive-security instructions, `clai-superman-skill` catalog entries, security workflow reminders, and pentest task classification to Hacker. Neutralize remaining wordlist/Kali and scanner-tuning wording in `system.shared.md`.
+- Restructure full agent, compact, and ask prompts into shared prefixes plus identity-specific overlays, preserving byte-identical prefix sharing across identities (83.3%–88.3% full agent, 86.0%–88.4% compact, 86.3%–87.6% ask). Switching identities clears the cached request snapshot and `planContextTracker` so the next turn builds fresh identity-matched context.
+- Preserve safety parity across both identities: `authorize-pentest` acknowledgments, engagement scope, permission checks, and plan-mode gating apply identically under Developer and Hacker.
+- When leaving a Hacker session with history for Developer, offer a fresh Developer session (recommended) or an in-session switch with a one-time cache-miss note. Starting a fresh Developer session saves the previous Hacker session without purging its persisted subagent history.
+- Retain the AQUA brand palette for Developer and apply Claude Code's terracotta accent (`#D77757`) across Hacker brand colors, wordmark ramps, borders, highlights, badges, and reactive repaint in both UIs. Unify toast plates with higher-contrast identity backgrounds, center the identity switcher pills, reserve left status-segment width before showing the switcher in both Classic and OpenTUI, and render `HACKER`/`HACK` status badges when active.
+
+### Long-hunt control loop and false-negative defenses
+
+- Add the persistent long-hunt control loop (`task-brief.md`, `frontier.jsonl`, `dead-ends.jsonl`, `capabilities.jsonl`, `checkpoint.md`), negation audit before negative verdicts, deterministic verification harnesses, parser-differential WAF battery, adversarial gate, and clean-room retest workflow to Hacker prompts, security reminders, and `clai-superman-skill` references.
+- Pin `clai-superman-skill` when checking `hasLoadedSupermanSkill` so 120k-token security workflow reminders keep firing in long Hacker sessions with more than 12 loaded skills.
+
+### Agent Browser skill
+
+- Bundle the `agent-browser` skill with checksum-pinned, npm-free per-user installers for macOS, Linux, and Windows (`install-agent-browser.sh` and `install-agent-browser.ps1`).
+- Prioritize `agent-browser` in Agent mode for interactive browsing and live UI checks across both identities, loading it on demand while keeping ordinary web reading on fetch tools and honoring normal permission gates.
+
+### Parallel command scheduling and prompt batching
+
+- Run safe independent foreground commands (including recognized builds, type checks, lint, and source tests) concurrently with up to eight slots adjusted for CPU and memory, returning results in request order while serializing repeated builds, overlapping test suites, and shared logs and honoring `after:[]` / `after:[1]` prerequisites.
+- Deliver eligible queued prompts together in one turn in queue order, keeping steer setup gating and durable restore intact.
+- Let the model choose `plan.create` kind directly instead of inferring it, and drop the redundant `command:` prefix from tool-output pager headers.
+
+### Fixes
+
+- Fix the Developer security-work notice to reference `/identity hacker` instead of the non-existent `/hacker` command, and tighten `PENTEST_TASK_RE` so engineering prompts such as `reconcile`, `reconfigure`, `reconstruct`, and `enumerate the fields` no longer trigger security notices.
+- Keep link styling intact across wrapped notice lines in OpenTUI.
+- Show a friendly Antigravity account verification message with a direct verification link when eligibility verification is required.
+- Update the prompt embedding pipeline, bundled-skill verification, and build scripts for the split system prompts and `agent-browser` skill.
+
 ## v5.20.0 — 2026-12-25
 
 ### Shell handoff to Responder
