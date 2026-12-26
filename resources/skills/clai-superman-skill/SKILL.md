@@ -177,6 +177,18 @@ Honest stops only: passed gates; proven impossibility (show evidence); hard scop
 
 **Tripwires:** scanner-only endpoints; 200/403 without a control; one encoding or class declared dead; one or two standard commands declared a class exhausted; a capability limit (no browser/GUI/human observation) recorded as a negative; a high-value surface abandoned after a WAF/403 block; a confirmed finding not deepened or chained before moving on; version CVE without build proof; UID 0, banner, token or model claim called compromise; first finding with the frontier abandoned; scope silently shrunk.
 
+## Long-hunt control loop
+
+Long hunts stay coherent by separating planning from execution and writing state back after every wave. Keep these artifacts in the target folder and read them before each new intent:
+
+- `task-brief.md` — active goals, open/running intents, host leases, open hypotheses, held/required capabilities, latest facts/findings.
+- `frontier.jsonl` — one cell per `(surface, class, vector, identity/state)` with `open|covered|partial|blocked|waived`, evidence pointer, and reason. A cell closes only on cited recorded proof; completion requires zero open cells or an explicit waiver ([coverage accounting](references/coverage-accounting.md#coverage-frontier-open-cells-gate-completion)).
+- `dead-ends.jsonl` — `{intent, vector, blocker, unproven, evidence, reopen_if}`. Read it before choosing the next intent; never repeat a dead end without a materially new mechanism, input path, consumer, or evidence.
+- `capabilities.jsonl` — proven `{verb, object, host, evidence, status}` using the fixed verb vocabulary in [operations](references/operations.md#long-hunt-control-loop-planner-frontier-dead-ends-capabilities). Match held capabilities to open requirements to compute unlocked next hops; dispatch only the first step and re-compute after each result.
+- `checkpoint.md` — on budget/deadline, stop probing and write back every asset, fact, finding, coverage cell, and dead end; record incomplete work with what is done, files, running command, and next step (no secrets).
+
+After each wave, run a planner pass: update the frontier, dead ends, capabilities, and findings; choose the highest-value uncovered intent; dispatch independent intents (parallel only when truly independent and orchestration allows); route spin-offs back to the planner instead of chasing them in a worker. Before accepting a negative, run the negation audit in [evidence and closure](references/evidence-reporting.md#negation-audit-before-any-negative-verdict); before `CONFIRMED-CRITICAL` or submission-ready, run the adversarial gate and clean-room retest there. After two or three rounds with no new facts, findings, or surfaces, change mechanism family or park with a reopening condition.
+
 ## Proof and closure
 
 Keep **observed**, **demonstrated**, **inferred** and **untested** separate. Confirm path, boundary and consequence with controlled assets; secrets by secure reference only.

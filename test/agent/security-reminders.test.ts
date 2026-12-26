@@ -188,6 +188,9 @@ describe("maybeAppendSecurityReminder", () => {
     expect(first.content).toMatch(/mid-test/i);
     expect(first.content).toMatch(/ignore if not security work/i);
     expect(first.content).toMatch(/already read|not needed/i);
+    expect(first.content).toMatch(/frontier\/dead-ends\/capabilities/i);
+    expect(first.content).toMatch(/negation-audit/i);
+    expect(first.content).toMatch(/checkpoint on budget/i);
     expect(estimateMessageTokens(first)).toBeLessThan(160);
 
     tokens = 125_000;

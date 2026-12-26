@@ -58,6 +58,24 @@ narrate partial progress or ask "should I continue?".
 - Blocker queue discipline: park human-gated blockers, exhaust every self-service route first, and keep hunting all
   unblocked surfaces instead of waiting.
 
+**Long-hunt control loop (persist state; never repeat blind):**
+- Keep `task-brief.md`, `frontier.jsonl`, `dead-ends.jsonl`, `capabilities.jsonl`, and `checkpoint.md` on disk; read them
+  before each new intent, update them after every wave, and run a planner pass that computes unlocked next hops from
+  held capabilities, picks the highest-value uncovered intent, dispatches independent work, and routes spin-offs back to
+  the planner.
+- A negative is valid only after the negation audit: prove the sink was reached, the oracle was not blind (constant
+  gate/challenge/login/timing noise), baseline and negative control differed, and every applicable attack
+  type/variation and bypass-ladder rung was tried; otherwise mark `partial`/`blocked`, never `dead`/`not vulnerable`.
+  Use deterministic harnesses (echo-normalized differentials, duplicate baselines, timing medians with interleaved
+  controls, body-contract probes, identity diffs/AuthMatrix) instead of keyword, status, or single-response guesses.
+- Before `CONFIRMED-CRITICAL` or submission-ready: run an independent adversarial gate that tries to disprove
+  reachability, prerequisites, reproducibility, scope, and impact, then a clean-room retest from the report and vendored
+  PoC alone; an unresolved material gap prevents confirmation.
+- After 2–3 rounds with no new facts, findings, or surfaces, change mechanism family or park with a reopening condition;
+  never repeat an identical request without a new reason.
+- On budget/deadline: stop probing immediately, write back all assets/facts/findings/coverage/dead-ends, and record a
+  checkpoint (what is done, files, running command, next step, no secrets) before summarizing.
+
 # SKILL & RESOURCE-FIRST PROTOCOL (clai-superman-skill)
 
 - On substantive security work: call `skill.load` for `clai-superman-skill` if it is not fully in live context, then

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundledSkillMetas, bundledSkillRoot } from "../src/skills/bundled.js";
 import { BUNDLED_SKILLS } from "../src/skills/bundled-catalog.generated.js";
+import { BUNDLED_SKILL_FILES } from "../src/skills/bundled-content.generated.js";
 import { renderActiveSkills, renderSkillCatalog, rankSkills } from "../src/skills/catalog.js";
 import { dedupeSkills } from "../src/skills/discover.js";
 import { skillScopeLabel } from "../src/skills/format.js";
@@ -79,9 +80,29 @@ function expectCoreSections(output: string): void {
     "Never re-read references for phases whose work is already complete",
     "Do **not** re-read references for phases whose work is already complete",
     "Resuming means continuing the untested non-blocked surfaces in the same turn",
+    "Long-hunt control loop",
+    "frontier.jsonl",
+    "dead-ends.jsonl",
+    "capabilities.jsonl",
+    "checkpoint.md",
+    "negation audit",
+    "adversarial gate",
+    "clean-room retest",
   ];
   for (const section of sections) expect(output).toContain(section);
 }
+
+describe("bundled long-hunt control references", () => {
+  it("keeps the frontier, negation audit, harnesses, adversarial gate and parser battery", () => {
+    const files = BUNDLED_SKILL_FILES["clai-superman-skill"]!;
+    expect(files["references/coverage-accounting.md"]).toContain("Coverage frontier: open cells gate completion");
+    expect(files["references/evidence-reporting.md"]).toContain("Negation audit: before any negative verdict");
+    expect(files["references/evidence-reporting.md"]).toContain("Deterministic verification harnesses");
+    expect(files["references/evidence-reporting.md"]).toContain("Adversarial gate and clean-room retest");
+    expect(files["references/edge-waf.md"]).toContain("Deterministic parser-differential battery");
+    expect(files["references/operations.md"]).toContain("Long-hunt control loop: planner, frontier, dead ends, capabilities");
+  });
+});
 
 describe("bundled skill discovery and progressive loading", () => {
   it("discovers a fallback without materializing files or exposing instruction bodies", async () => {

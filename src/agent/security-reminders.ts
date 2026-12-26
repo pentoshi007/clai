@@ -77,11 +77,12 @@ export function securityWorkflowReminderText(bucket: number): string {
   const label = `${bucket * INTERVAL_K}k`;
   return (
     `${SECURITY_REMINDER_PREFIX}${label} context] ` +
-    `Reminder if ${SUPERMAN_SKILL_NAME} applies (ignore if not security work or not applicable): ` +
-    `finish recon to saturation first — start testing only once all in-scope items are properly reconned and nothing is left. ` +
-    `Before testing any new surface or bug type, search references/ and fs.read all relevant resources covering it first ` +
-    `(if already mid-test without them, read them now) to raise work quality. ` +
-    `If already read in live context or not needed here, ignore this.`
+    `If ${SUPERMAN_SKILL_NAME} applies (ignore if not security work): ` +
+    `finish recon to saturation first — test only after all in-scope items are reconned. ` +
+    `Before testing any new surface or bug type, search references/ and fs.read all relevant resources first ` +
+    `(if mid-test without them, read them now). ` +
+    `Check frontier/dead-ends/capabilities; negation-audit negatives; checkpoint on budget. ` +
+    `Ignore if already read or not needed.`
   );
 }
 

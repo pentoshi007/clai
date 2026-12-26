@@ -170,6 +170,25 @@ describe("hacker identity completeness", () => {
     expect(flat).toContain("Debugging loop: reproduce → localize → hypothesize one cause");
     expect(flat).toContain("Verification ladder: run applicable typecheck, build, and tests");
   });
+
+  it("keeps the long-hunt control loop and false-negative defenses", () => {
+    expect(flat).toContain("Long-hunt control loop");
+    expect(flat).toContain("frontier.jsonl");
+    expect(flat).toContain("dead-ends.jsonl");
+    expect(flat).toContain("capabilities.jsonl");
+    expect(flat).toContain("checkpoint.md");
+    expect(flat).toContain("negation audit");
+    expect(flat).toContain("adversarial gate");
+    expect(flat).toContain("clean-room retest");
+    expect(flat).toContain("deterministic harnesses");
+  });
+
+  it("keeps the compact hacker mandate aligned with the control loop", () => {
+    const compact = renderCompactAgentSystemPrompt(TOOLS, { identity: "hacker" });
+    expect(compact).toContain("frontier");
+    expect(compact).toContain("negation-audit");
+    expect(compact).toContain("clean-room retest");
+  });
 });
 
 describe("developer prompt size reduction", () => {
