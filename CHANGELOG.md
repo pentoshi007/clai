@@ -15,6 +15,7 @@
 ### Long-hunt control loop and false-negative defenses
 
 - Add the persistent long-hunt control loop (`task-brief.md`, `frontier.jsonl`, `dead-ends.jsonl`, `capabilities.jsonl`, `checkpoint.md`), negation audit before negative verdicts, deterministic verification harnesses, parser-differential WAF battery, adversarial gate, and clean-room retest workflow to Hacker prompts, security reminders, and `clai-superman-skill` references.
+- Clarify in both full and compact Hacker system prompts that returning clean findings ("no findings" / "everything is secure") after testing in-scope targets and methods is not a success — it is a failure to uncover relevant issues — while keeping the strict ban on fabricating findings.
 - Pin `clai-superman-skill` when checking `hasLoadedSupermanSkill` so 120k-token security workflow reminders keep firing in long Hacker sessions with more than 12 loaded skills.
 
 ### Agent Browser skill

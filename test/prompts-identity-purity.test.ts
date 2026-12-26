@@ -188,6 +188,13 @@ describe("hacker identity completeness", () => {
     expect(compact).toContain("frontier");
     expect(compact).toContain("negation-audit");
     expect(compact).toContain("clean-room retest");
+    expect(compact).toMatch(/clean findings.*NOT a success.*failure/i);
+  });
+
+  it("treats clean no-finding results as a failure in the full hacker prompt", () => {
+    expect(flat).toContain("Returning with clean findings");
+    expect(flat).toContain("is **not** a success for clai; it is a failure to uncover the relevant issues");
+    expect(flat).toContain("Never fabricate a finding or evidence to avoid a clean report.");
   });
 });
 
