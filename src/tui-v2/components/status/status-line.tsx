@@ -15,6 +15,13 @@ import type { SessionController, SessionState } from "../../../app/controllers/s
 import { useServices } from "../../../ui-core/react/providers.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import { ContextLimitChip } from "./context-limit-chip.js";
+import { IdentityStatusChip, IdentitySwitcherChips } from "./identity-switcher-chips.js";
+import {
+  IDENTITY_SWITCHER_WIDE_COLUMNS,
+  identitySwitcherPills,
+  identitySwitcherTotalWidth,
+  showIdentitySwitcher,
+} from "../../../ui-core/rendering/identity-switcher.js";
 import type { ContextUsageSnapshot } from "../../../llm/token-usage.js";
 import { footerMetrics } from "../../../ui-core/rendering/footer-metrics.js";
 
@@ -56,6 +63,7 @@ export interface StatusLineProps {
   readonly onStopSubagents?: (() => void) | undefined;
   readonly onContextLimitEditingStart?: (() => void) | undefined;
   readonly onFocusComposer?: (() => void) | undefined;
+  readonly contextLimitEditing?: boolean | undefined;
 }
 
 const HIDDEN_SCROLLBARS = {
@@ -406,6 +414,14 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
   const contextUsage = state.contextUsage ?? EMPTY_USAGE;
   const { context: ctxChip, rate: rateLabel } = footerMetrics(contextUsage, state.generation, width, capabilities.unicode);
   const contextGap = ctxChip || rateLabel ? 3 : 0;
+  const switcherPills = identitySwitcherPills(state.identity, {
+    compact: width < IDENTITY_SWITCHER_WIDE_COLUMNS,
+    unicode: capabilities.unicode,
+  });
+  const rightMetrics = `${rateLabel ? (ctxChip ? `${rateLabel} · ` : rateLabel) : ""}${ctxChip ?? ""}`;
+  const showSwitcher = props.contextLimitEditing !== true &&
+    showIdentitySwitcher(state) &&
+    identitySwitcherTotalWidth(switcherPills) + 1 <= width - renderColumns(rightMetrics) - contextGap;
 
   return (
     <box style={{
@@ -413,6 +429,11 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
       justifyContent: "space-between", backgroundColor: bgColor(theme.background), paddingLeft: 0, paddingRight: 0,
     }}>
       <box style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0, overflow: "hidden" }}>
+        {showSwitcher ? (
+          <IdentitySwitcherChips identity={state.identity} theme={theme} width={width} />
+        ) : state.identity === "hacker" ? (
+          <IdentityStatusChip identity={state.identity} theme={theme} width={width} />
+        ) : null}
         {locationLeads ? location : <SegmentRow segments={segments} theme={theme} />}
       </box>
       <box style={{

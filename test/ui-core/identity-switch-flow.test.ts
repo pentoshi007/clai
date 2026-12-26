@@ -1,0 +1,224 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getConfig, updateConfig } from "../../src/store/config.js";
+import {
+  createCompositionRoot,
+  type AppServices,
+} from "../../src/ui-core/bootstrap/composition-root.js";
+import { attachCommandHandlers } from "../../src/ui-core/commands/command-handlers.js";
+import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
+import type { PersistencePort } from "../../src/app/ports/persistence-port.js";
+
+function fakePersistence(): PersistencePort {
+  return {
+    async saveSession() {},
+    async loadPlan() {
+      return undefined;
+    },
+    async savePlan() {},
+    async deletePlan() {},
+  };
+}
+
+function buildServices(): AppServices {
+  const services = createCompositionRoot({
+    persistence: fakePersistence(),
+    capabilities: detectCapabilities({
+      env: {},
+      stdoutIsTTY: true,
+      stdinIsTTY: true,
+      columns: 120,
+      rows: 40,
+    }),
+  });
+  attachCommandHandlers(services);
+  return services;
+}
+
+function toastMessages(services: AppServices): readonly string[] {
+  return services.toast.getToasts().map((toast) => toast.message);
+}
+
+function hasToast(services: AppServices, fragment: string): boolean {
+  return toastMessages(services).some((message) => message.includes(fragment));
+}
+
+const HISTORY = [
+  { role: "user" as const, content: "fix the failing test" },
+  { role: "assistant" as const, content: "done" },
+];
+
+describe("identity switch flow", () => {
+  beforeEach(() => {
+    updateConfig({ disableKeychain: true, defaultIdentity: "developer" });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    updateConfig({ defaultIdentity: "developer" });
+  });
+
+  it("/identity opens a 2-option picker with the active identity marked", async () => {
+    const services = buildServices();
+    await services.commands.dispatch({ name: "identity", args: "" });
+    const overlay = services.overlay.getState();
+    expect(overlay.kind).toBe("picker");
+    if (overlay.kind !== "picker") return;
+    expect(overlay.request.options.map((option) => option.value)).toEqual([
+      "developer",
+      "hacker",
+    ]);
+    expect(overlay.request.options[0]?.active).toBe(true);
+    expect(overlay.request.options[0]?.label).toBe("Developer · Aqua");
+    expect(overlay.request.options[1]?.label).toBe("Hacker · Crimson-Terracotta");
+    services.overlay.selectPicker("hacker");
+    expect(services.overlay.getState().kind).toBe("none");
+    expect(services.session.getState().identity).toBe("hacker");
+    expect(hasToast(services, "Identity · Hacker (Crimson-Terracotta)")).toBe(true);
+    expect(getConfig().defaultIdentity).toBe("developer");
+  });
+
+  it("/identity <name> normalizes aliases without persisting the default", async () => {
+    const services = buildServices();
+    for (const [alias, expected] of [
+      ["hack", "hacker"],
+      ["operator", "hacker"],
+      ["sec", "hacker"],
+      ["redteam", "hacker"],
+      ["pentest", "hacker"],
+      ["hunter", "hacker"],
+      ["dev", "developer"],
+      ["code", "developer"],
+      ["coding", "developer"],
+    ] as const) {
+      await services.commands.dispatch({ name: "identity", args: alias });
+      expect(services.session.getState().identity, alias).toBe(expected);
+    }
+    expect(getConfig().defaultIdentity).toBe("developer");
+  });
+
+  it("/identity default <name> switches and persists config", async () => {
+    const services = buildServices();
+    await services.commands.dispatch({ name: "identity", args: "default hacker" });
+    expect(services.session.getState().identity).toBe("hacker");
+    expect(getConfig().defaultIdentity).toBe("hacker");
+    expect(hasToast(services, "saved as default")).toBe(true);
+    await services.commands.dispatch({ name: "identity", args: "default dev" });
+    expect(services.session.getState().identity).toBe("developer");
+    expect(getConfig().defaultIdentity).toBe("developer");
+  });
+
+  it("/identity status reports active identity, theme, saved default, and cache note", async () => {
+    const services = buildServices();
+    updateConfig({ defaultIdentity: "hacker" });
+    await services.commands.dispatch({ name: "identity", args: "status" });
+    expect(hasToast(services, "identity: Developer")).toBe(true);
+    expect(hasToast(services, "theme: Aqua")).toBe(true);
+    expect(hasToast(services, "default: Hacker")).toBe(true);
+    expect(hasToast(services, "cache: fresh session")).toBe(true);
+  });
+
+  it("rejects unknown identities and invalid defaults", async () => {
+    const services = buildServices();
+    await services.commands.dispatch({ name: "identity", args: "nope" });
+    expect(services.session.getState().identity).toBe("developer");
+    expect(hasToast(services, "unknown identity: nope")).toBe(true);
+    await services.commands.dispatch({ name: "identity", args: "default nope" });
+    expect(getConfig().defaultIdentity).toBe("developer");
+    expect(hasToast(services, "unknown identity: nope")).toBe(true);
+  });
+
+  it("blocks switching while a turn or compaction is running", async () => {
+    const services = buildServices();
+    const base = services.session.getState();
+    const spy = vi.spyOn(services.session, "getState");
+    spy.mockReturnValue({ ...base, running: true });
+    await services.commands.dispatch({ name: "identity", args: "hacker" });
+    expect(services.session.identity).toBe("developer");
+    expect(hasToast(services, "Wait for the current turn/compaction to finish")).toBe(true);
+    spy.mockReturnValue({ ...base, compacting: true });
+    await services.commands.dispatch({ name: "identity", args: "hacker" });
+    expect(services.session.identity).toBe("developer");
+  });
+
+  it("switches instantly on a fresh session and via the alias commands", async () => {
+    const services = buildServices();
+    await services.commands.dispatch({ name: "hacker", args: "" });
+    expect(services.session.getState().identity).toBe("hacker");
+    expect(hasToast(services, "Switched to")).toBe(false);
+    await services.commands.dispatch({ name: "dev", args: "" });
+    expect(services.session.getState().identity).toBe("developer");
+    await services.commands.dispatch({ name: "identity", args: "developer" });
+    expect(services.session.getState().identity).toBe("developer");
+    expect(hasToast(services, "already active")).toBe(true);
+  });
+
+  it("developer -> hacker with history switches immediately with a cache-miss notice", async () => {
+    const services = buildServices();
+    services.session.loadHistory(HISTORY, { identity: "developer" });
+    expect(services.session.getState().historyLength).toBe(2);
+    await services.commands.dispatch({ name: "identity", args: "hacker" });
+    expect(services.session.getState().identity).toBe("hacker");
+    expect(hasToast(services, "Switched to Hacker")).toBe(true);
+    expect(hasToast(services, "one-time cache miss")).toBe(true);
+    expect(services.overlay.getState().kind).toBe("none");
+  });
+
+  it("hacker -> developer with history offers a 2-option clean-session confirmation", async () => {
+    const services = buildServices();
+    services.session.loadHistory(HISTORY, { identity: "hacker" });
+    await services.commands.dispatch({ name: "identity", args: "developer" });
+    expect(services.session.getState().identity).toBe("hacker");
+    const overlay = services.overlay.getState();
+    expect(overlay.kind).toBe("picker");
+    if (overlay.kind !== "picker") return;
+    expect(overlay.request.title).toBe("Switch to Developer");
+    expect(overlay.request.options.map((option) => option.value)).toEqual([
+      "new-session",
+      "same-session",
+    ]);
+    expect(overlay.request.options[0]?.label).toBe(
+      "Start new Developer session (Recommended)",
+    );
+    expect(overlay.request.options[0]?.active).toBe(true);
+    expect(overlay.request.options[1]?.label).toBe("Switch in this session");
+
+    const oldSessionId = services.session.sessionId;
+    services.overlay.selectPicker("new-session");
+    expect(services.overlay.getState().kind).toBe("none");
+    expect(services.session.getState().identity).toBe("developer");
+    expect(services.session.getState().historyLength).toBe(0);
+    expect(services.session.sessionId).not.toBe(oldSessionId);
+    await vi.waitFor(() => {
+      expect(hasToast(services, "Fresh Developer session")).toBe(true);
+    });
+  });
+
+  it("hacker -> developer 'Switch in this session' keeps history and warns about the cache", async () => {
+    const services = buildServices();
+    services.session.loadHistory(HISTORY, { identity: "hacker" });
+    await services.commands.dispatch({ name: "identity", args: "developer" });
+    const overlay = services.overlay.getState();
+    if (overlay.kind !== "picker") throw new Error("expected picker");
+    services.overlay.selectPicker("same-session");
+    expect(services.session.getState().identity).toBe("developer");
+    expect(services.session.getState().historyLength).toBe(2);
+    expect(hasToast(services, "prior history stays in context")).toBe(true);
+    expect(hasToast(services, "one-time cache miss")).toBe(true);
+  });
+
+  it("hacker -> developer on a fresh session switches without the confirmation picker", async () => {
+    const services = buildServices();
+    services.session.setIdentity("hacker");
+    await services.commands.dispatch({ name: "identity", args: "developer" });
+    expect(services.overlay.getState().kind).toBe("none");
+    expect(services.session.getState().identity).toBe("developer");
+  });
+
+  it("f6 and ctrl+i resolve to the identity cycle action and leave Tab untouched", () => {
+    const services = buildServices();
+    expect(services.router.resolve("f6", "global")).toBe("app.cycle-identity");
+    expect(services.router.resolve("ctrl+i", "global")).toBe("app.cycle-identity");
+    expect(services.router.resolve("ctrl+i", "composer")).toBe("app.cycle-identity");
+    expect(services.router.resolve("tab", "global")).toBe("focus.next-region");
+  });
+});

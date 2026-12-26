@@ -3,6 +3,8 @@ import { notify } from "../../ui-core/notify.js";
 import { backgroundShell } from "../../ui-core/actions/background-shell.js";
 import { draftAfterDeletion } from "../../ui-core/input/draft-deletion.js";
 import { contextLimitChipPressed, contextLimitInput } from "../chrome/context-limit-editor.js";
+import { switchIdentity } from "../../ui-core/commands/identity-commands.js";
+import type { Identity } from "../../identity.js";
 import { planPagerContent } from "../../ui-core/rendering/plan-view.js";
 import { openToolOutputPager } from "../../ui-core/rendering/open-tool-output.js";
 import { hasAnimatedTools } from "../../ui-core/rendering/tool-status-ball.js";
@@ -22,7 +24,11 @@ import { handlePanelSelectionMouse } from "./wiring-panel-selection.js";
 import { handleJumpToLatestMouse } from "./wiring-jump-to-latest.js";
 import { handleStickyPromptMouse } from "./wiring-sticky-prompt.js";
 import { pressViewFullButton } from "./view-full-buttons.js";
-import type { AnimationDemand, WiringHost } from "./wiring-types.js";
+import type {
+  AnimationDemand,
+  IdentitySwitcherHitRegions,
+  WiringHost,
+} from "./wiring-types.js";
 import { sessionSnapshot } from "./wiring-lifecycle.js";
 
 export function observeFeed(host: WiringHost, feed: FeedSnapshot): void {
@@ -204,6 +210,16 @@ export function editsDraft(host: WiringHost): boolean {
   return pager.finding || pager.contextEditing === true;
 }
 
+function identitySwitcherPressed(
+  regions: IdentitySwitcherHitRegions | undefined,
+  event: MouseEvent,
+): Identity | undefined {
+  if (!regions) return undefined;
+  if (contextLimitChipPressed(regions.developer, event)) return "developer";
+  if (contextLimitChipPressed(regions.hacker, event)) return "hacker";
+  return undefined;
+}
+
 export function handleMouse(host: WiringHost, event: MouseEvent): void {
   const transcriptOwnsGesture = host.selectionPointerCell && (event.drag || event.release);
   if (transcriptOwnsGesture) {
@@ -217,6 +233,13 @@ export function handleMouse(host: WiringHost, event: MouseEvent): void {
   if (!host.panels.isOpen() && contextLimitChipPressed(host.contextLimitHitRegion, event)) {
     host.startContextLimitEditing();
     return;
+  }
+  if (!host.panels.isOpen()) {
+    const clickedIdentity = identitySwitcherPressed(host.identitySwitcherHitRegions, event);
+    if (clickedIdentity) {
+      switchIdentity(host.services, clickedIdentity);
+      return;
+    }
   }
   if (host.panels.isOpen() && contextLimitChipPressed(host.pagerContextHitRegion, event)) {
     host.panels.handleKey("ctrl+l");

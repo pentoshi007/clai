@@ -35,6 +35,8 @@ export const defaultKeymap: readonly KeyBinding[] = [
   binding("ctrl+t", "transcript.toggle-thinking", "global"),
   binding("ctrl+o", "transcript.toggle-output", "global"),
   binding("shift+tab", "app.cycle-mode", "global"),
+  binding("f6", "app.cycle-identity", "global"),
+  binding("ctrl+i", "app.cycle-identity", "global"),
   binding("f5", "app.redraw", "global"),
   binding(VIEW_FULL_CHORD, "notice.view-full", "global"),
   binding("ctrl+d", "transcript.bottom", "global"),

@@ -12,6 +12,18 @@ export interface SlashCommand {
 export const slashCommands: SlashCommand[] = [
   { command: "/ask", description: "switch to ask mode" },
   { command: "/agent", description: "switch to agent mode" },
+  {
+    command: "/identity",
+    usage: "[developer|hacker|default <name>|status]",
+    description: "switch between Developer (coding) and Hacker (security) identities",
+  },
+  { command: "/dev", description: "switch to the Developer identity" },
+  { command: "/developer", description: "alias for /dev" },
+  { command: "/hacker", description: "switch to the Hacker identity" },
+  { command: "/hack", description: "alias for /hacker" },
+  { command: "/operator", description: "alias for /hacker" },
+  { command: "/sec", description: "alias for /hacker" },
+  { command: "/redteam", description: "alias for /hacker" },
   { command: "/settings", description: "configure preferences, including automatic tool-output saving" },
   {
     command: "/orchestrator",

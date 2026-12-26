@@ -1,5 +1,14 @@
 import type { ContextUsageSnapshot } from "../../llm/token-usage.js";
+import type { Identity } from "../../identity.js";
 import type { StatusDensity } from "../../ui-core/rendering/context-limit.js";
+import {
+  IDENTITY_SWITCHER_WIDE_COLUMNS,
+  identityStatusBadge,
+  identitySwitcherPills,
+  showIdentitySwitcher,
+  type IdentityStatusBadge,
+  type IdentitySwitcherPill,
+} from "../../ui-core/rendering/identity-switcher.js";
 import type { GenerationProgress } from "../../llm/generation-metrics.js";
 import { footerMetrics } from "../../ui-core/rendering/footer-metrics.js";
 import {
@@ -73,6 +82,18 @@ export interface StatusViewInput {
   readonly branch?: string | undefined;
   /** Whether a wide terminal keeps the location on the right once hints fill the left. */
   readonly showLocation?: boolean | undefined;
+  readonly identity?: Identity | undefined;
+  readonly historyLength?: number | undefined;
+}
+
+export interface IdentitySwitcherColumnRegion {
+  readonly left: number;
+  readonly width: number;
+}
+
+export interface IdentitySwitcherHitColumns {
+  readonly developer?: IdentitySwitcherColumnRegion | undefined;
+  readonly hacker?: IdentitySwitcherColumnRegion | undefined;
 }
 
 export function formatElapsed(seconds: number): string {
@@ -211,6 +232,89 @@ export function statusRowsWanted(): StatusRowsWanted {
   return 1;
 }
 
+function paintIdentityPill(ink: InkTheme, pill: IdentitySwitcherPill): string {
+  const text = ` ${pill.text} `;
+  return pill.active
+    ? ink.style(text, { bg: "chipTeal", fg: "white", bold: true })
+    : ink.fg("muted", text);
+}
+
+function paintIdentityStatusBadge(ink: InkTheme, badge: IdentityStatusBadge): string {
+  if (!badge.solid) return ink.style(badge.text, { fg: "aqua", bold: true });
+  return ink.style(` ${badge.text} `, { fg: "white", bg: "chipTeal", bold: true });
+}
+
+interface IdentityRowModel {
+  readonly text: string;
+  readonly width: number;
+  readonly regions: IdentitySwitcherHitColumns | undefined;
+}
+
+const EMPTY_IDENTITY_ROW: IdentityRowModel = { text: "", width: 0, regions: undefined };
+
+function identitySwitcherFit(
+  input: StatusViewInput,
+  right: string,
+): IdentityRowModel | undefined {
+  const columns = Math.max(1, Math.floor(input.columns));
+  const contentWidth = Math.max(1, columns - STATUS_INSET_COLUMNS - STATUS_RIGHT_INSET_COLUMNS);
+  const budget = Math.max(0, contentWidth - (right === "" ? 0 : layoutWidth(right) + LEFT_RIGHT_GAP));
+  const build = (compact: boolean): IdentityRowModel => {
+    const pills = identitySwitcherPills(input.identity ?? "developer", {
+      compact,
+      unicode: input.ink.unicode,
+    });
+    const parts: string[] = [];
+    const regions: { developer?: IdentitySwitcherColumnRegion; hacker?: IdentitySwitcherColumnRegion } = {};
+    let column = STATUS_INSET_COLUMNS;
+    for (const pill of pills) {
+      const painted = paintIdentityPill(input.ink, pill);
+      const width = layoutWidth(painted);
+      regions[pill.identity] = { left: column, width };
+      parts.push(painted);
+      column += width;
+    }
+    const text = parts.join("");
+    return { text, width: layoutWidth(text), regions };
+  };
+  const preferred = build(columns < IDENTITY_SWITCHER_WIDE_COLUMNS);
+  if (preferred.width <= budget) return preferred;
+  const compact = build(true);
+  return compact.width <= budget ? compact : undefined;
+}
+
+function identityRowModel(input: StatusViewInput, right: string): IdentityRowModel {
+  if (input.identity === undefined || input.allocatedRows <= 0) return EMPTY_IDENTITY_ROW;
+  if (
+    input.contextLimitEditing !== true &&
+    input.historyLength !== undefined &&
+    showIdentitySwitcher({
+      historyLength: input.historyLength,
+      running: input.running,
+      compacting: input.compacting,
+    })
+  ) {
+    const fit = identitySwitcherFit(input, right);
+    if (fit) return fit;
+  }
+  const badge = identityStatusBadge(
+    input.identity,
+    statusDensityForWidth(input.columns),
+    input.ink.unicode,
+  );
+  if (!badge) return EMPTY_IDENTITY_ROW;
+  const text = paintIdentityStatusBadge(input.ink, badge);
+  return { text, width: layoutWidth(text), regions: undefined };
+}
+
+export function identitySwitcherHitColumns(
+  input: StatusViewInput,
+): IdentitySwitcherHitColumns | undefined {
+  const metrics = metricSegments(input);
+  const right = [metrics.rate, metrics.context].filter(Boolean).join(separator(input));
+  return identityRowModel(input, right).regions;
+}
+
 /**
  * The footer under the composer, laid out like the OpenTUI status line:
  * activity and key hints on the left, then cwd + branch, then rate and the
@@ -235,8 +339,14 @@ export function statusRows(input: StatusViewInput): readonly string[] {
   const metrics = metricSegments(input);
   const right = [metrics.rate, metrics.context].filter(Boolean).join(separator(input));
   const rightWidth = layoutWidth(right);
-  const leftBudget = Math.max(0, width - LEFT_INSET.length - (right === "" ? 0 : rightWidth + LEFT_RIGHT_GAP));
   const sep = separator(input);
+  const sepWidth = layoutWidth(sep);
+  const identity = identityRowModel(input, right);
+  const badgeCost = identity.width > 0 ? identity.width + sepWidth : 0;
+  const leftBudget = Math.max(
+    0,
+    width - LEFT_INSET.length - badgeCost - (right === "" ? 0 : rightWidth + LEFT_RIGHT_GAP),
+  );
   const rest = busy ? busySegments(input, density, leftBudget) : idleSegments(input, density);
   const hints = fitSegments(rest, leftBudget, sep);
 
@@ -247,11 +357,11 @@ export function statusRows(input: StatusViewInput): readonly string[] {
   const hasLocation = input.cwd !== undefined && (locationLeads || input.showLocation === true);
   const locationBudget = locationLeads
     ? leftBudget
-    : width - LEFT_INSET.length - layoutWidth(hints) - LEFT_RIGHT_GAP - (right === "" ? 0 : rightWidth + LOCATION_METRICS_GAP);
+    : width - LEFT_INSET.length - badgeCost - layoutWidth(hints) - LEFT_RIGHT_GAP - (right === "" ? 0 : rightWidth + LOCATION_METRICS_GAP);
   const location = hasLocation
     ? footerLocation({ ink, columns: input.columns, budget: locationBudget, path: input.cwd!, branch: input.branch })
     : "";
-  const lead = locationLeads ? location : hints;
+  const lead = [identity.text, locationLeads ? location : hints].filter((part) => part !== "").join(sep);
   const left = lead === "" ? "" : `${LEFT_INSET}${lead}`;
   const trailing =
     locationLeads || location === ""

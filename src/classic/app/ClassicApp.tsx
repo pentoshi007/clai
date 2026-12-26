@@ -24,7 +24,7 @@ import { COMPOSER_TEXT_LEFT, composerFrame, composerTextRowsWanted } from "../ch
 import { responderVisible } from "../chrome/responder-row.js";
 import { subagentsVisible } from "../chrome/subagents-row.js";
 import { allocateChrome, type ChromeDemand } from "../chrome/row-budget.js";
-import { contextLimitChipColumns, relativizeHome, statusRowsWanted, type StatusViewInput } from "../chrome/status-rows.js";
+import { contextLimitChipColumns, identitySwitcherHitColumns, relativizeHome, statusRowsWanted, type StatusViewInput } from "../chrome/status-rows.js";
 import { innerShellWidth, horizontalPadding } from "../render/shell-width.js";
 import { LiveTail } from "../feed/LiveTail.js";
 import { CompletionPanel } from "../panels/CompletionPanel.js";
@@ -189,6 +189,8 @@ export function ClassicApp(
     cwd: relativizeHome(snapshot.cwd, homedir()),
     branch: snapshot.branch,
     showLocation: footerShowsLocation(columns),
+    identity: session.identity,
+    historyLength: session.historyLength,
   };
   const chipColumns = expanded ? undefined : contextLimitChipColumns(statusInput);
   const chipLeft = chipColumns?.left;
@@ -200,6 +202,23 @@ export function ClassicApp(
       : { left: chipLeft, top: statusTop, width: chipWidth };
     return () => { wiring.contextLimitHitRegion = undefined; };
   }, [wiring, chipLeft, statusTop, chipWidth]);
+  const switcherColumns = expanded ? undefined : identitySwitcherHitColumns(statusInput);
+  const developerLeft = switcherColumns?.developer?.left;
+  const developerWidth = switcherColumns?.developer?.width;
+  const hackerLeft = switcherColumns?.hacker?.left;
+  const hackerWidth = switcherColumns?.hacker?.width;
+  useEffect(() => {
+    if (developerLeft === undefined || developerWidth === undefined ||
+        hackerLeft === undefined || hackerWidth === undefined) {
+      wiring.identitySwitcherHitRegions = undefined;
+      return () => { wiring.identitySwitcherHitRegions = undefined; };
+    }
+    wiring.identitySwitcherHitRegions = {
+      developer: { left: developerLeft, top: statusTop, width: developerWidth },
+      hacker: { left: hackerLeft, top: statusTop, width: hackerWidth },
+    };
+    return () => { wiring.identitySwitcherHitRegions = undefined; };
+  }, [wiring, developerLeft, developerWidth, hackerLeft, hackerWidth, statusTop]);
 
   useEffect(() => wiring.observeFeed(feed, selectionDocument), [wiring, feed, selectionDocument]);
   useEffect(

@@ -63,6 +63,7 @@ import {
 import { notify, notifyWarn, viewFullToast } from "../../ui-core/notify.js";
 import { maybeShowUpdateToast } from "../../ui-core/commands/startup-update.js";
 import { modeSwitchSummary, nextMode } from "../../ui-core/actions/mode-cycle.js";
+import { cycleIdentity } from "../../ui-core/commands/identity-commands.js";
 import {
   appWidthBudget,
   focusAfterPlanSuppression,
@@ -316,6 +317,12 @@ export function App(): ReactNode {
       case "app.cycle-mode": {
         key.preventDefault();
         cycleMode();
+        break;
+      }
+      case "app.cycle-identity": {
+        if (chord === "ctrl+i" && !services.capabilities.kittyKeyboard) break;
+        key.preventDefault();
+        cycleIdentity(services);
         break;
       }
       case "app.help":
@@ -799,6 +806,7 @@ export function App(): ReactNode {
           onStopSubagents={stopSubagents}
           onContextLimitEditingStart={startContextLimitEditing}
           onFocusComposer={focusComposer}
+          contextLimitEditing={contextLimitEditing}
         />
       </box>
 

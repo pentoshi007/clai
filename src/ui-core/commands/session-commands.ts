@@ -18,6 +18,7 @@ import { safeCwd } from "../../os/cwd.js";
 import { clearActiveProjectRoot } from "../../agent/project-root.js";
 import { mintSessionId } from "../../app/controllers/session-persistence.js";
 import type { CommandInvocation } from "../../app/commands/command.js";
+import { identityMeta, type Identity } from "../../identity.js";
 import type { Mode } from "../../types.js";
 import type { ContextLimitSource } from "../../llm/context-snapshot.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
@@ -166,12 +167,18 @@ async function inheritLastUsedModel(services: AppServices): Promise<void> {
   services.session.setModel(seeded.model ?? getProviderModel(seeded.provider));
 }
 
-async function resetToFreshSession(services: AppServices): Promise<void> {
+async function resetToFreshSession(
+  services: AppServices,
+  identity?: Identity,
+): Promise<void> {
   const beforeProvider = services.session.getState().provider;
   const beforeModel = services.session.getState().model;
   clearActiveProjectRoot();
   services.plan.clear();
-  services.session.reset({ mintNewId: true });
+  services.session.reset({
+    mintNewId: true,
+    ...(identity !== undefined ? { identity } : {}),
+  });
   resetResponsesWireStatesForTesting();
   if (beforeProvider) {
     services.session.setProvider(beforeProvider);
@@ -180,10 +187,23 @@ async function resetToFreshSession(services: AppServices): Promise<void> {
   services.transcript.reset();
   await services.plan.load(services.session.sessionId).catch(() => undefined);
   services.session.setPlanApproved(false);
-  flash(services, "Fresh session", { key: "session", level: "success" });
+  flash(
+    services,
+    identity === undefined
+      ? "Fresh session"
+      : `Fresh ${identityMeta(identity).label} session`,
+    { key: "session", level: "success" },
+  );
   if (!beforeProvider) {
     await inheritLastUsedModel(services);
   }
+}
+
+export async function startFreshSession(
+  services: AppServices,
+  identity?: Identity,
+): Promise<void> {
+  await resetToFreshSession(services, identity);
 }
 
 export async function handleNew(services: AppServices): Promise<void> {

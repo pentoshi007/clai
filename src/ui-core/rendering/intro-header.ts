@@ -130,11 +130,23 @@ function permissionBadge(card: CardModel, withLabel: boolean): string {
   return withLabel ? chalk.bgHex(CHIP_BG).hex(CHIP_TEXT)(" PERMS ") + value : value;
 }
 
+function identityBadge(card: CardModel): string {
+  if (card.identity !== "hacker") return "";
+  return chalk.bgHex(colorHex(card.theme.chipTeal)).hex(CHIP_TEXT).bold(" HACKER ");
+}
+
 function badgeRows(card: CardModel, width: number): string[] {
   const mode = modeBadge(card);
+  const identity = identityBadge(card);
   const labelled = permissionBadge(card, true);
-  if (visibleWidth(mode) + 2 + visibleWidth(labelled) <= width) return [`${mode}  ${labelled}`];
-  const perm = visibleWidth(labelled) <= width ? labelled : permissionBadge(card, false);
+  const compact = permissionBadge(card, false);
+  const inline = [mode, identity, labelled].filter(Boolean).join("  ");
+  if (visibleWidth(inline) <= width) return [inline];
+  const perm = visibleWidth(labelled) <= width ? labelled : compact;
+  if (identity) {
+    const pair = `${mode}  ${identity}`;
+    return visibleWidth(pair) <= width ? [pair, perm] : [mode, identity, perm];
+  }
   return [mode, perm];
 }
 

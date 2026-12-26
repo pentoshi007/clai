@@ -94,6 +94,7 @@ export class ClassicAppWiring implements WiringHost {
   contextLimitEditingValue = false;
   contextLimitDraftValue = "";
   contextLimitHitRegion: WiringHost["contextLimitHitRegion"] = undefined;
+  identitySwitcherHitRegions: WiringHost["identitySwitcherHitRegions"] = undefined;
   pagerContextHitRegion: WiringHost["pagerContextHitRegion"] = undefined;
   composerPointerView: WiringHost["composerPointerView"] = undefined;
   composerPointerGeometry: WiringHost["composerPointerGeometry"] = undefined;
