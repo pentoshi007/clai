@@ -5,8 +5,10 @@ import {
 } from "../src/llm/antigravity/antigravity.js";
 import {
   AntigravityEligibilityError,
+  antigravityEligibility,
   antigravityEligibilityMessage,
 } from "../src/llm/antigravity/antigravity-eligibility.js";
+import { formatProviderFailureForUser, streamWithProvider } from "../src/llm/router.js";
 import { isAntigravityAuthFailure } from "../src/llm/antigravity/antigravity-auth.js";
 import { resetAntigravityRequestIdentities } from "../src/llm/antigravity/antigravity-wire.js";
 import { resetAntigravityModelCatalog } from "../src/llm/antigravity/antigravity-models.js";
@@ -138,6 +140,52 @@ describe("antigravity eligibility message", () => {
 
   it("is not treated as an authentication failure that triggers a token refresh", () => {
     expect(isAntigravityAuthFailure(new AntigravityEligibilityError(VERIFICATION_MESSAGE))).toBe(false);
+  });
+
+  it("exposes the verification URL alongside the message", () => {
+    expect(antigravityEligibility(INELIGIBLE_ACCOUNT)).toEqual({
+      message: VERIFICATION_MESSAGE,
+      verificationUrl: VERIFICATION_URL,
+    });
+  });
+});
+
+describe("antigravity verification error messaging", () => {
+  it("formats the eligibility error as a friendly verification notice with the link", () => {
+    const message = formatProviderFailureForUser(
+      new AntigravityEligibilityError(VERIFICATION_MESSAGE, VERIFICATION_URL),
+    );
+    expect(message).toBe(
+      `Antigravity account verification required. Verify your account: ${VERIFICATION_URL}`,
+    );
+    expect(message).not.toMatch(/Authentication\/authorization failed|API key|Exact provider error/);
+  });
+
+  it("extracts the verification link from the message when no URL is attached", () => {
+    const message = formatProviderFailureForUser(
+      new AntigravityEligibilityError(VERIFICATION_MESSAGE),
+    );
+    expect(message).toBe(
+      `Antigravity account verification required. Verify your account: ${VERIFICATION_URL}`,
+    );
+    expect(message).not.toMatch(/Authentication\/authorization failed|API key/);
+  });
+
+  it("streams the friendly verification notice without the aggregate failure wrapper", async () => {
+    vi.stubEnv("ANTIGRAVITY_API_KEY", "ya29.antigravity-eligibility-token-5");
+    stubEligibilityFetch();
+    await expect(
+      streamWithProvider(
+        {
+          provider: "antigravity",
+          model: "gemini-4-carbon",
+          messages: [{ role: "user", content: "hi" }],
+        },
+        () => undefined,
+      ),
+    ).rejects.toThrow(
+      `Antigravity account verification required. Verify your account: ${VERIFICATION_URL}`,
+    );
   });
 });
 

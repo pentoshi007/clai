@@ -1,4 +1,5 @@
 import type { ProviderId } from "../../types.js";
+import { AntigravityEligibilityError } from "../antigravity/antigravity-eligibility.js";
 import {
   bodyAddsInformation,
   collapseWhitespace,
@@ -30,7 +31,21 @@ function appendFullProviderBody(text: string, error: unknown): string {
   return `${text}\nFull response from provider: ${capped}`;
 }
 
+function verificationUrlFromMessage(message: string): string | undefined {
+  return message.match(/https?:\/\/\S+/)?.[0].replace(/[),.;]+$/, "");
+}
+
+function antigravityVerificationGuidance(error: AntigravityEligibilityError): string {
+  const url = error.verificationUrl ?? verificationUrlFromMessage(error.message);
+  return url
+    ? `Antigravity account verification required. Verify your account: ${url}`
+    : error.message;
+}
+
 export function formatProviderFailureForUser(error: unknown): string {
+  if (error instanceof AntigravityEligibilityError) {
+    return antigravityVerificationGuidance(error);
+  }
   if (error instanceof ProviderError) {
     const exactError = error.message.replace(/\s+/g, " ").trim();
     const withExactError = (guidance: string): string =>
@@ -254,6 +269,15 @@ export function formatFailures(failures: ProviderFailure[]): string {
       (failure) => `${failure.provider}: ${escapeTableCell(failure.message)}`,
     )
     .join("; ")}`;
+}
+
+export function aggregateFailureMessage(
+  failures: ProviderFailure[],
+  action: "complete" | "stream",
+): string {
+  const only = failures.length === 1 ? failures[0] : undefined;
+  if (only?.error instanceof AntigravityEligibilityError) return only.message;
+  return `No provider could ${action} the request.${formatFailures(failures)}`;
 }
 
 export function shouldStopProviderFallback(error: unknown): boolean {

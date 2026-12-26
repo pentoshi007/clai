@@ -33,9 +33,9 @@ import {
 import { effortCandidatesFor } from "./routing/error-classification.js";
 import {
   ProviderFailure,
+  aggregateFailureMessage,
   aggregateProviderError,
   failureMessageFor,
-  formatFailures,
   shouldStopProviderFallback,
 } from "./routing/failure-report.js";
 import {
@@ -185,7 +185,7 @@ async function completeWithProviderOperation(
       if (isOperationPolicyError(error)) {
         if (failures.length === 0) throw error;
         throw aggregateProviderError(
-          `No provider could complete the request.${formatFailures(failures)}`,
+          aggregateFailureMessage(failures, "complete"),
           failures,
         );
       }
@@ -196,17 +196,14 @@ async function completeWithProviderOperation(
       });
       if (isKeyCircleStopError(error) || shouldStopProviderFallback(error)) {
         throw aggregateProviderError(
-          `No provider could complete the request.${formatFailures(failures)}`,
+          aggregateFailureMessage(failures, "complete"),
           failures,
         );
       }
     }
   }
 
-  throw aggregateProviderError(
-    `No provider could complete the request.${formatFailures(failures)}`,
-    failures,
-  );
+  throw aggregateProviderError(aggregateFailureMessage(failures, "complete"), failures);
 }
 
 function attachOperationUsageToError(
@@ -365,7 +362,7 @@ async function streamWithProviderOperation(
       if (isOperationPolicyError(error)) {
         if (failures.length === 0) throw error;
         throw aggregateProviderError(
-          `No provider could stream the request.${formatFailures(failures)}`,
+          aggregateFailureMessage(failures, "stream"),
           failures,
           streamEmittedBytes(error),
         );
@@ -381,7 +378,7 @@ async function streamWithProviderOperation(
         streamAlreadyEmitted(error)
       ) {
         throw aggregateProviderError(
-          `No provider could stream the request.${formatFailures(failures)}`,
+          aggregateFailureMessage(failures, "stream"),
           failures,
           streamEmittedBytes(error),
         );
@@ -389,10 +386,7 @@ async function streamWithProviderOperation(
     }
   }
 
-  throw aggregateProviderError(
-    `No provider could stream the request.${formatFailures(failures)}`,
-    failures,
-  );
+  throw aggregateProviderError(aggregateFailureMessage(failures, "stream"), failures);
 }
 
 export async function streamWithProvider(
