@@ -1,3 +1,4 @@
+import type { Identity } from "../identity.js";
 export const RUNTIME_PROTOCOL_VERSION = 1 as const;
 
 export type RuntimePhase = "starting" | "running" | "stopping" | "failed";
@@ -13,6 +14,7 @@ export interface RuntimeMetadata {
   readonly token: string;
   readonly cwd: string;
   readonly title?: string | undefined;
+  readonly identity?: Identity | undefined;
   readonly startedAt: string;
   readonly updatedAt: string;
   readonly phase: RuntimePhase;
@@ -28,6 +30,7 @@ export interface RuntimeView {
   readonly sessionId: string;
   readonly cwd: string;
   readonly title?: string | undefined;
+  readonly identity?: Identity | undefined;
   readonly startedAt: string;
   readonly updatedAt: string;
   readonly phase: RuntimePhase;
@@ -111,6 +114,7 @@ export type RuntimeChildFrame =
       readonly active?: boolean | undefined;
       readonly empty?: boolean | undefined;
       readonly title?: string | undefined;
+      readonly identity?: Identity | undefined;
     }
   | { readonly type: "minimise"; readonly clientId?: string | undefined }
   | { readonly type: "view-output"; readonly clientId: string; readonly data: string }

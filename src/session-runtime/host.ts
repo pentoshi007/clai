@@ -1,6 +1,7 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { chmod, rm } from "node:fs/promises";
 import { fixOwner } from "../os/permissions.js";
+import { isIdentity, type Identity } from "../identity.js";
 import { createServer, type Server, type Socket } from "node:net";
 import { processIdentityTracker } from "../os/process-identity.js";
 import { startPtyProcess } from "../interactive-session/transport-node-pty.js";
@@ -209,6 +210,7 @@ function childFrame(value: unknown): RuntimeChildFrame | undefined {
     typeof frame.busy === "boolean" &&
     (frame.active === undefined || typeof frame.active === "boolean") &&
     (frame.empty === undefined || typeof frame.empty === "boolean") &&
+    (frame.identity === undefined || isIdentity(frame.identity)) &&
     (frame.title === undefined ||
       (typeof frame.title === "string" && frame.title.length <= 256))
   ) {
@@ -258,6 +260,7 @@ export class SessionRuntimeHost {
   private cwd: string;
   private socketPath: string;
   private title: string | undefined;
+  private identity: Identity | undefined;
   private busy = true;
   private active = true;
   private attached = false;
@@ -728,15 +731,18 @@ export class SessionRuntimeHost {
     const nextTitle = frame.title?.trim() || undefined;
     const nextActive = frame.active ?? frame.busy;
     const nextEmpty = frame.empty === true;
+    const nextIdentity = frame.identity;
     changed ||=
       nextCwd !== this.cwd ||
       nextTitle !== this.title ||
+      nextIdentity !== this.identity ||
       frame.busy !== this.busy ||
       nextActive !== this.active ||
       nextEmpty !== this.empty;
     if (!changed) return;
     this.cwd = nextCwd;
     this.title = nextTitle;
+    this.identity = nextIdentity;
     this.busy = frame.busy;
     this.active = nextActive;
     this.empty = nextEmpty;
@@ -1061,6 +1067,7 @@ export class SessionRuntimeHost {
       token: this.token,
       cwd: this.cwd,
       ...(this.title ? { title: this.title } : {}),
+      ...(this.identity ? { identity: this.identity } : {}),
       startedAt: this.startedAt,
       updatedAt: now,
       phase: this.phase,

@@ -123,6 +123,7 @@ export async function listLiveSessionRuntimes(): Promise<RuntimeView[]> {
     sessionId: record.sessionId,
     cwd: record.cwd,
     ...(record.title ? { title: record.title } : {}),
+    ...(record.identity ? { identity: record.identity } : {}),
     startedAt: record.startedAt,
     updatedAt: record.updatedAt,
     phase: record.phase,

@@ -43,6 +43,7 @@ import { isSuppressedConsoleMessage } from "../../ui-core/bootstrap/console-supp
 import { createRuntimeChildBridge } from "../../session-runtime/child-bridge.js";
 import { bindRuntimeChildBridge } from "../../session-runtime/binding.js";
 import { seedSessionModel } from "../../store/session-model.js";
+import type { Identity } from "../../identity.js";
 import { runFreebuffSessionShutdownCleanup } from "../../llm/freebuff-session.js";
 import { createOpenTuiRendererHandle } from "./renderer-handle.js";
 import { repaintAttachedScreen } from "./resize-repaint.js";
@@ -51,6 +52,7 @@ import { installPasteBurstGuard } from "../input/paste-burst-guard.js";
 
 export interface StartTuiV2Options {
   readonly mode?: Mode | undefined;
+  readonly identity?: Identity | undefined;
   readonly provider?: ProviderId | undefined;
   readonly model?: string | undefined;
   readonly modelExplicit?: boolean | undefined;
@@ -159,6 +161,7 @@ export async function startTuiV2(
   const services = createCompositionRoot({
     ...seeded,
     mode: options.mode,
+    identity: options.identity,
     noHistory: options.noHistory,
     sessionId: options.sessionId,
     capabilities,
@@ -184,7 +187,7 @@ export async function startTuiV2(
     columns: () => process.stdout.columns,
     write: (text) => writeTerminalAndWait(`${EXIT_SUMMARY_RESET}${text}`),
   });
-  await applyResumeResolution(services, pendingResume);
+  await applyResumeResolution(services, pendingResume, options.identity);
 
   const { handle, done } = createOpenTuiRendererHandle({
     mount: () => {

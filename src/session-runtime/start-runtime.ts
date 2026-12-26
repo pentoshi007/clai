@@ -1,4 +1,5 @@
 import type { Mode, ProviderId } from "../types.js";
+import type { Identity } from "../identity.js";
 import { createCompositionRoot } from "../ui-core/bootstrap/composition-root.js";
 import { RendererLifecycle } from "../ui-core/bootstrap/lifecycle.js";
 import { shutdownServices } from "../ui-core/bootstrap/shutdown-services.js";
@@ -15,6 +16,7 @@ import { runFreebuffSessionShutdownCleanup } from "../llm/freebuff-session.js";
 
 export interface IndependentRuntimeOptions {
   readonly mode?: Mode | undefined;
+  readonly identity?: Identity | undefined;
   readonly provider?: ProviderId | undefined;
   readonly model?: string | undefined;
   readonly modelExplicit?: boolean | undefined;
@@ -35,7 +37,7 @@ export async function startIndependentRuntime(options: IndependentRuntimeOptions
     inheritLastUsed: options.resume === undefined, freeCatalogFallback: options.resume === undefined,
   });
   const services = createCompositionRoot({
-    ...seeded, mode: options.mode, noHistory: options.noHistory, sessionId: options.sessionId,
+    ...seeded, mode: options.mode, identity: options.identity, noHistory: options.noHistory, sessionId: options.sessionId,
     confirm: manager.confirm, requestSecret: manager.requestSecret, askUser: manager.askUser,
     interactiveOverlay: () => manager.current()?.overlay,
     requestOAuthConsent: (info) => manager.ask((view) => view.overlay.openConfirm({
@@ -69,7 +71,7 @@ export async function startIndependentRuntime(options: IndependentRuntimeOptions
     onError: (error) => { console.error(error instanceof Error ? error.message : String(error)); },
   });
   try {
-    await applyResumeResolution(services, await pendingResume);
+    await applyResumeResolution(services, await pendingResume, options.identity);
     await lifecycle.start();
     unbind = bindRuntimeChildBridge(bridge, services, () => { void lifecycle?.shutdownAndExit(0); });
     if (!await bridge.connect()) throw new Error("could not connect independent session runtime");

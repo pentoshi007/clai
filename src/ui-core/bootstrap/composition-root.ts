@@ -18,6 +18,7 @@ import type { InteractiveSessionsPort } from "../../app/ports/interactive-sessio
 import { createCurrentUpdatesPort } from "../../app/adapters/current-updates-adapter.js";
 import { createSystemClipboardPort } from "../../app/adapters/in-memory-clipboard-adapter.js";
 import { SessionController } from "../../app/controllers/session-controller.js";
+import type { Identity } from "../../identity.js";
 import { CancelCoordinator } from "../../app/controllers/cancel-coordinator.js";
 import {
   buildDefaultCommandRegistry,
@@ -95,6 +96,7 @@ export interface CompositionOptions {
   readonly model?: string | undefined;
   readonly thinking?: ReasoningPreference | undefined;
   readonly mode?: Mode | undefined;
+  readonly identity?: Identity | undefined;
   readonly noHistory?: boolean | undefined;
   readonly sessionId?: string | undefined;
   readonly idFactory?: IdFactory | undefined;
@@ -348,6 +350,7 @@ export function createCompositionRoot(
     model: options.model,
     thinking: options.thinking,
     mode: options.mode,
+    identity: options.identity,
     sessionId: options.sessionId,
     idFactory: options.idFactory,
     clock: options.clock,
