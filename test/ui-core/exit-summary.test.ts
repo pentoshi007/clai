@@ -147,11 +147,11 @@ describe("exit summary", () => {
     expect(text).toMatch(/\x1b\[/);
   });
 
-  it("uses crimson-terracotta instead of aqua for the hacker identity", () => {
+  it("uses the orange palette instead of aqua for the hacker identity", () => {
     const developer = renderExitSummary(input({ color: true, identity: "developer" }));
     const hacker = renderExitSummary(input({ color: true, identity: "hacker" }));
     expect(developer).toContain("\x1b[38;2;46;235;255m");
-    expect(hacker).toContain("\x1b[38;2;224;90;71m");
+    expect(hacker).toContain("\x1b[38;2;215;119;87m");
     expect(hacker).not.toContain("\x1b[38;2;46;235;255m");
   });
 

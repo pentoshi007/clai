@@ -24,25 +24,12 @@ describe("identity registry", () => {
     expect(isIdentity(42)).toBe(false);
   });
 
-  it("normalizeIdentity resolves canonical ids and aliases", () => {
-    const aliases = [
-      ["dev", "developer"],
-      ["developer", "developer"],
-      ["CODE", "developer"],
-      [" coding ", "developer"],
-      ["hacker", "hacker"],
-      ["hack", "hacker"],
-      ["operator", "hacker"],
-      ["op", "hacker"],
-      ["sec", "hacker"],
-      ["security", "hacker"],
-      ["red", "hacker"],
-      ["redteam", "hacker"],
-      ["pentest", "hacker"],
-      ["hunter", "hacker"],
-    ] as const;
-    for (const [input, expected] of aliases) {
-      expect(normalizeIdentity(input)).toBe(expected);
+  it("normalizeIdentity accepts only canonical ids", () => {
+    expect(normalizeIdentity("developer")).toBe("developer");
+    expect(normalizeIdentity("CODE")).toBeUndefined();
+    expect(normalizeIdentity(" hacker ")).toBe("hacker");
+    for (const alias of ["dev", "code", "coding", "hack", "operator", "op", "sec", "security", "red", "redteam", "pentest", "hunter"]) {
+      expect(normalizeIdentity(alias), alias).toBeUndefined();
     }
   });
 
@@ -59,7 +46,7 @@ describe("identity registry", () => {
     expect(resolveIdentity(null)).toBe("developer");
     expect(resolveIdentity("bogus")).toBe("developer");
     expect(resolveIdentity("hacker")).toBe("hacker");
-    expect(resolveIdentity("redteam")).toBe("hacker");
+    expect(resolveIdentity("redteam")).toBe("developer");
     expect(resolveIdentity("dev")).toBe("developer");
   });
 
@@ -68,14 +55,11 @@ describe("identity registry", () => {
     expect(nextIdentity("hacker")).toBe("developer");
   });
 
-  it("identity metadata carries labels, taglines, and aliases", () => {
+  it("identity metadata carries labels and taglines", () => {
     expect(identityMeta("developer")).toBe(IDENTITY_META.developer);
     expect(identityMeta("hacker").label).toBe("Hacker");
     expect(identityMeta("hacker").shortLabel).toBe("HACK");
     expect(identityMeta("developer").taglineWide).toContain("coding");
     expect(identityMeta("hacker").taglineWide).toContain("security");
-    for (const identity of IDENTITIES) {
-      expect(IDENTITY_META[identity].aliases).toContain(identity);
-    }
   });
 });

@@ -9,7 +9,7 @@ import type {
   ToastLevel,
 } from "../../../ui-core/controllers/toast-controller.js";
 import { TOAST_ENTER_MS, toastTruncated } from "../../../ui-core/controllers/toast-controller.js";
-import type { Theme } from "../../../ui-core/rendering/theme.js";
+import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
 import { useToastState } from "../../../ui-core/react/use-toast.js";
 import { centerChromeRow, fitOneLine, wrapPagerLine } from "../../../ui-core/rendering/pager-chrome.js";
 import { renderColumns } from "../../../ui-core/rendering/text-width.js";
@@ -52,17 +52,6 @@ function levelGlyph(level: ToastLevel): string {
       return "✗";
     default:
       return "·";
-  }
-}
-
-function levelPlate(level: ToastLevel, theme: Theme): string {
-  switch (level) {
-    case "success":
-      return theme.successBg;
-    case "error":
-      return theme.failedBg;
-    default:
-      return theme.mode;
   }
 }
 
@@ -127,8 +116,8 @@ function ToastPill(props: {
   const { item, theme, top, left, width, bodyLines, visibility, onViewFull } = props;
   if (visibility <= 0.02) return null;
 
-  const plate = levelPlate(item.level, theme);
-  const textFg = theme.white;
+  const plate = theme.aqua;
+  const textFg = colorHex(theme.background);
   const dim = visibility < 0.85;
   const attrs = dim
     ? TextAttributes.BOLD | TextAttributes.DIM
@@ -215,7 +204,7 @@ function ToastHostImpl(props: ToastHostProps): ReactNode {
         content={centerChromeRow(content, size.width)}
         style={{
           position: "absolute", top: 0, left: size.marginX, width: size.width, height: 1,
-          zIndex: 1000, fg: theme.white, bg: levelPlate(item.level, theme),
+          zIndex: 1000, fg: colorHex(theme.background), bg: theme.aqua,
         }}
       />
     );

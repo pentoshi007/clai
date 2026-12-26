@@ -20,6 +20,7 @@ import { renderIntroHeaderLines } from "../../src/ui-core/rendering/intro-header
 import {
   IDENTITY_SWITCHER_WIDE_COLUMNS,
   identityStatusBadge,
+  identitySwitchHintLabel,
   identitySwitcherPills,
   identitySwitcherTotalWidth,
   showIdentitySwitcher,
@@ -89,22 +90,27 @@ describe("showIdentitySwitcher", () => {
 });
 
 describe("identity switcher pills and badges", () => {
-  it("uses full labels at md/lg widths and compact labels below", () => {
+  it("uses full labels at md/lg widths with a filled active and empty inactive circle", () => {
     const wide = identitySwitcherPills("developer", { compact: false, unicode: true });
-    expect(wide.map((pill) => pill.text)).toEqual(["● Developer", "Hacker"]);
+    expect(wide.map((pill) => pill.text)).toEqual(["● Developer", "○ Hacker"]);
     const compact = identitySwitcherPills("hacker", { compact: true, unicode: true });
-    expect(compact.map((pill) => pill.text)).toEqual(["DEV", "● HACK"]);
+    expect(compact.map((pill) => pill.text)).toEqual(["○ DEV", "● HACK"]);
     expect(IDENTITY_SWITCHER_WIDE_COLUMNS).toBe(68);
   });
 
-  it("falls back to an ASCII asterisk marker when unicode is unavailable", () => {
+  it("falls back to ASCII circle markers when unicode is unavailable", () => {
     const pills = identitySwitcherPills("developer", { compact: true, unicode: false });
-    expect(pills.map((pill) => pill.text)).toEqual(["* DEV", "HACK"]);
+    expect(pills.map((pill) => pill.text)).toEqual(["* DEV", "o HACK"]);
   });
 
   it("reports identical total widths for both UIs", () => {
     const pills = identitySwitcherPills("developer", { compact: false, unicode: true });
-    expect(identitySwitcherTotalWidth(pills)).toBe(21);
+    expect(identitySwitcherTotalWidth(pills)).toBe(23);
+  });
+
+  it("names the next identity for the composer switch hint", () => {
+    expect(identitySwitchHintLabel("developer")).toBe("ctrl+I:Hacker");
+    expect(identitySwitchHintLabel("hacker")).toBe("ctrl+I:Developer");
   });
 
   it("derives the hacker status badge per density and keeps developer clean", () => {
@@ -118,22 +124,73 @@ describe("identity switcher pills and badges", () => {
 });
 
 describe("classic status row identity surfaces", () => {
-  it("renders clickable pills flush left on a fresh session and reports matching hit columns", () => {
-    const row = plainText(statusRows(statusInput(120))[0]!);
-    expect(row.startsWith(" ● Developer  Hacker")).toBe(true);
-    const columns = identitySwitcherHitColumns(statusInput(120));
-    expect(columns?.developer).toEqual({ left: 0, width: 13 });
-    expect(columns?.hacker).toEqual({ left: 13, width: 8 });
-    expect(row.slice(0, 13)).toBe(" ● Developer ");
-    expect(row.slice(13, 21)).toBe(" Hacker ");
+  it("renders clickable pills between location and metrics with matching hit columns", () => {
+    const input = statusInput(120, { cwd: "~/repo/clai", branch: "main", showLocation: true });
+    const row = plainText(statusRows(input)[0]!);
+    const columns = identitySwitcherHitColumns(input);
+    const locationAt = row.indexOf("~/repo/clai");
+    const developerAt = row.indexOf(" ● Developer");
+    const hackerAt = row.indexOf(" ○ Hacker");
+    const metricsAt = row.indexOf("-- tps");
+    expect(locationAt).toBeGreaterThanOrEqual(0);
+    expect(locationAt).toBeLessThan(developerAt);
+    expect(developerAt).toBeLessThan(hackerAt);
+    expect(hackerAt).toBeLessThan(metricsAt);
+    expect(hackerAt - developerAt).toBe(13);
+    expect(columns?.developer).toEqual({ left: developerAt, width: 13 });
+    expect(columns?.hacker).toEqual({ left: hackerAt, width: 10 });
+    expect(row.slice(developerAt, developerAt + 13)).toBe(" ● Developer ");
+    expect(row.slice(hackerAt, hackerAt + 10)).toBe(" ○ Hacker ");
     expect(statusRowsWanted()).toBe(1);
   });
 
   it("marks the active hacker pill and supports ASCII markers", () => {
-    const hacker = plainText(statusRows(statusInput(120, { identity: "hacker" }))[0]!);
-    expect(hacker.startsWith(" Developer  ● Hacker")).toBe(true);
-    const ascii = plainText(statusRows(statusInput(120, { ink: asciiInk }))[0]!);
-    expect(ascii.startsWith(" * Developer  Hacker")).toBe(true);
+    const located = { cwd: "~/repo/clai", branch: "main", showLocation: true };
+    const hacker = plainText(statusRows(statusInput(120, { ...located, identity: "hacker" }))[0]!);
+    expect(hacker).toContain(" ○ Developer  ● Hacker ");
+    const ascii = plainText(statusRows(statusInput(120, { ...located, ink: asciiInk }))[0]!);
+    expect(ascii).toContain(" * Developer  o Hacker ");
+  });
+
+  it("puts pills before location and metrics when hints are present", () => {
+    const input = statusInput(120, {
+      cwd: "~/repo/clai",
+      branch: "main",
+      showLocation: true,
+      hasActivePlan: true,
+    });
+    const row = plainText(statusRows(input)[0]!);
+    expect(row).toContain("ctrl+H:tasks");
+    const developerAt = row.indexOf(" ● Developer");
+    const hackerAt = row.indexOf(" ○ Hacker");
+    const locationAt = row.indexOf("~/repo/clai");
+    const metricsAt = row.indexOf("-- tps");
+    expect(developerAt).toBeGreaterThanOrEqual(0);
+    expect(developerAt).toBeLessThan(locationAt);
+    expect(locationAt).toBeLessThan(metricsAt);
+    const hintsEnd = row.indexOf("ctrl+H:tasks") + "ctrl+H:tasks".length;
+    const pillsEnd = hackerAt + " ○ Hacker ".length;
+    expect(Math.abs((developerAt - hintsEnd) - (locationAt - pillsEnd))).toBeLessThanOrEqual(1);
+    expect(identitySwitcherHitColumns(input)?.developer?.left).toBe(developerAt);
+  });
+
+  it("puts pills before location when the composer has a draft", () => {
+    const input = statusInput(120, {
+      cwd: "~/repo/clai",
+      branch: "main",
+      showLocation: true,
+      hasDraft: true,
+    });
+    const row = plainText(statusRows(input)[0]!);
+    const developerAt = row.indexOf(" ● Developer");
+    const hackerAt = row.indexOf(" ○ Hacker");
+    const locationAt = row.indexOf("~/repo/clai");
+    expect(developerAt).toBeGreaterThanOrEqual(0);
+    expect(developerAt).toBeLessThan(locationAt);
+    const hintsEnd = row.indexOf("ctrl+Q:clear") + "ctrl+Q:clear".length;
+    const pillsEnd = hackerAt + " ○ Hacker ".length;
+    expect(Math.abs((developerAt - hintsEnd) - (locationAt - pillsEnd))).toBeLessThanOrEqual(1);
+    expect(identitySwitcherHitColumns(input)?.developer?.left).toBe(developerAt);
   });
 
   it("hides the switcher while running or compacting and once history exists", () => {
@@ -174,10 +231,10 @@ describe("classic status row identity surfaces", () => {
 
   it("keeps the switcher alongside location and context metrics without overflow", () => {
     const input = statusInput(140, { cwd: "~/repo/clai", branch: "main", showLocation: true });
-    const row = statusRows(input)[0]!;
-    expect(plainText(row)).toContain("● Developer");
-    expect(plainText(row)).toContain("~/repo/clai");
-    expect(identitySwitcherHitColumns(input)?.developer?.left).toBe(0);
+    const row = plainText(statusRows(input)[0]!);
+    expect(row).toContain("● Developer");
+    expect(row).toContain("~/repo/clai");
+    expect(identitySwitcherHitColumns(input)?.developer?.left).toBe(row.indexOf(" ● Developer"));
   });
 });
 

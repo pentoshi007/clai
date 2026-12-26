@@ -77,11 +77,22 @@ describe("toast rows", () => {
     expect(row.indexOf(body)).toBe(expected);
   });
 
-  it("plates each level differently", () => {
-    const painted = (level: ToastLevel) =>
-      toastRows({ ink: colored, columns: 40, allocatedRows: 2, toasts: [toast("msg", level)] })[0]!;
-    const seen = new Set(["success", "warn", "error", "info"].map((level) => painted(level as ToastLevel)));
-    expect(seen.size).toBe(4);
+  it("uses one identity accent color for every toast level", () => {
+    const painted = (level: ToastLevel, ink = colored) =>
+      toastRows({ ink, columns: 40, allocatedRows: 2, toasts: [toast("msg", level)] })[0]!;
+    const developerPlate = "\x1b[48;2;46;235;255m";
+    for (const level of ["success", "warn", "error", "info"] as const) {
+      const row = painted(level);
+      expect(row).toContain(developerPlate);
+      expect(row).not.toContain("\x1b[48;2;22;101;52m");
+      expect(row).not.toContain("\x1b[48;2;153;27;27m");
+    }
+    const hackerInk = createInkTheme({ themeHint: "dark", colorMode: "truecolor", unicode: true, identity: "hacker" });
+    for (const level of ["success", "warn", "error", "info"] as const) {
+      const row = painted(level, hackerInk);
+      expect(row).toContain("\x1b[48;2;215;119;87m");
+      expect(row).not.toContain(developerPlate);
+    }
   });
 
   it("never exceeds the rows the allocator granted", () => {

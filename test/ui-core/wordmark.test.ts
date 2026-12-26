@@ -112,7 +112,7 @@ describe("wordmark", () => {
     expect(WORDMARK_TOP_HEX).toBe("#12D9B0");
   });
 
-  it("sweeps a crimson-terracotta ramp for the hacker identity", () => {
+  it("sweeps the orange palette ramp for the hacker identity", () => {
     for (const size of ["compact", "large"] as const) {
       const painted =
         renderWordmark("clai", { indent: "", size, identity: "hacker" }).split("\n")[0] ?? "";
@@ -124,9 +124,9 @@ describe("wordmark", () => {
       });
       for (const { r, g, b } of rgb) {
         expect(r).toBeGreaterThan(g);
-        expect(r).toBeGreaterThan(b);
+        expect(g).toBeGreaterThan(b);
       }
-      expect(codes.at(-1)).toBe("\x1b[38;2;242;148;133m");
+      expect(codes.at(-1)).toBe("\x1b[38;2;245;149;117m");
     }
   });
 

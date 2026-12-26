@@ -121,7 +121,7 @@ describe("mode badge colors", () => {
     expect(colorHex(palette.inputBorder)).not.toBe(colorHex(themeFor(hint, "developer").inputBorder));
   });
 
-  it.each(MODES)("paints the hacker composer border and intro badge with the crimson theme for %s", (mode) => {
+  it.each(MODES)("paints the hacker composer border and intro badge with the orange palette for %s", (mode) => {
     const hackerTheme = themeFor("dark", "hacker");
     const frame = composerFrame({
       columns: 80,

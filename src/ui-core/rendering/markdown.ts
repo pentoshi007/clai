@@ -24,7 +24,7 @@ import { wrapPagerLine } from "./pager-chrome.js";
 import { paintLineChangeCounts } from "./line-change-labels.js";
 import { diffMarkdownRows, emptyDiffRowState } from "./markdown-diff-rows.js";
 import { detectThemeHint } from "../bootstrap/capabilities.js";
-import { themeFor } from "./theme.js";
+import { themeFor, type Theme } from "./theme.js";
 export { renderInlineMarkdown };
 export { terminalWidth as visibleWidth } from "./text-width.js";
 
@@ -48,6 +48,7 @@ type BlockAppearance = MarkdownAppearance & { readonly separateTables?: boolean 
 interface RenderContext {
   readonly appearance: BlockAppearance | undefined;
   readonly paint: ChalkInstance;
+  readonly theme: Theme | undefined;
 }
 
 function renderContext(appearance?: BlockAppearance): RenderContext {
@@ -57,6 +58,7 @@ function renderContext(appearance?: BlockAppearance): RenderContext {
       appearance?.colorMode === undefined
         ? chalk
         : new Chalk({ level: CHALK_LEVEL[appearance.colorMode] }),
+    theme: appearance?.theme,
   };
 }
 
@@ -169,7 +171,7 @@ function wrapInlineMarkdown(
   dim = false,
 ): string[] {
   return splitMarkdownBreaks(text, "\n").flatMap((line) => markdownSegments(line, context).flatMap((segment) => {
-    const rendered = renderInlineMarkdown(segment, context.paint);
+    const rendered = renderInlineMarkdown(segment, context.paint, context.theme);
     return wrapAnsiLine(dim ? context.paint.dim(rendered) : rendered, width);
   }));
 }
@@ -204,8 +206,8 @@ function wrapMarkdownLine(
     const task = marker.length === 1 ? /^\[([ xX])\](?:[ \t]+(.*)|$)/.exec(list[3]!) : null;
     const checked = task?.[1]?.toLowerCase() === "x";
     const bullet = task
-      ? (checked ? tone(paint, "green")("☑") : paint.dim("☐"))
-      : tone(paint, "cyan")(marker.length === 1 ? "•" : marker);
+      ? (checked ? tone(paint, "green", context.theme)("☑") : paint.dim("☐"))
+      : tone(paint, "cyan", context.theme)(marker.length === 1 ? "•" : marker);
     const indent = list[1]!.replaceAll("\t", "    ").slice(0, Math.max(0, wrapWidth - marker.length - 3));
     const prefix = `${indent}${bullet} `;
     const prefixLength = terminalWidth(prefix);
@@ -223,12 +225,12 @@ function wrapMarkdownLine(
   if (heading) {
     const level = heading[1]!.length;
     const body = (heading[2] ?? "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").trim();
-    const style = level <= 2 ? tone(paint, "magenta").bold : level === 3 ? tone(paint, "cyan").bold : paint.bold;
-    return wrapAnsiLine(paintChangeCounts(style(renderInlineMarkdown(body, paint)), context), wrapWidth);
+    const style = level <= 2 ? tone(paint, "magenta", context.theme).bold : level === 3 ? tone(paint, "cyan", context.theme).bold : paint.bold;
+    return wrapAnsiLine(paintChangeCounts(style(renderInlineMarkdown(body, paint, context.theme)), context), wrapWidth);
   }
 
   return markdownSegments(text, context).flatMap((segment) =>
-    wrapAnsiLine(paintChangeCounts(renderInlineMarkdown(segment, paint), context), wrapWidth),
+    wrapAnsiLine(paintChangeCounts(renderInlineMarkdown(segment, paint, context.theme), context), wrapWidth),
   );
 }
 
@@ -246,7 +248,7 @@ function* tableBlock(lines: string[], start: number, header: TableHeader, width:
     if (!row) break;
     rows.push(row);
   }
-  yield* layoutTableBlock(header, rows, width, context.paint, wrapAnsiLine);
+  yield* layoutTableBlock(header, rows, width, context.paint, wrapAnsiLine, context.theme);
   if (context.appearance?.separateTables && lines[next]?.trim()) yield "";
   return next;
 }
@@ -322,7 +324,7 @@ export function createMarkdownStreamWriter(
 
   const flushTable = (): void => {
     if (!table) return;
-    emitRows(renderTableBlock(table.header, table.rows, wrapWidth, context.paint, wrapAnsiLine), table.withNewline);
+    emitRows(renderTableBlock(table.header, table.rows, wrapWidth, context.paint, wrapAnsiLine, context.theme), table.withNewline);
     table = undefined;
   };
 

@@ -119,19 +119,19 @@ describe("classic command parity (W12)", () => {
   });
 
   spec(
-    ["identity", "dev", "developer", "hacker", "hack", "operator", "sec", "redteam"],
-    "/identity and aliases switch identity and persist defaults",
+    ["identity"],
+    "/identity switches identity and persists defaults",
     async () => {
       const { services } = open();
       updateConfig({ defaultIdentity: "developer" });
-      await run(services, "hacker");
+      await run(services, "identity", "hacker");
       expect(services.session.getState().identity).toBe("hacker");
       expect(getConfig().defaultIdentity).toBe("developer");
-      await run(services, "identity", "default developer");
+      await run(services, "identity", "developer");
       expect(services.session.getState().identity).toBe("developer");
-      expect(getConfig().defaultIdentity).toBe("developer");
       await run(services, "identity", "status");
       expect(noticed(services, "identity: Developer")).toBe(true);
+      expect(noticed(services, "theme:")).toBe(false);
       await run(services, "identity");
       const picker = services.overlay.getState();
       expect(picker.kind).toBe("picker");
@@ -140,22 +140,13 @@ describe("classic command parity (W12)", () => {
         services.overlay.selectPicker("hacker");
       }
       expect(services.session.getState().identity).toBe("hacker");
-      await run(services, "dev");
-      expect(services.session.getState().identity).toBe("developer");
-      await run(services, "hack");
-      expect(services.session.getState().identity).toBe("hacker");
-      await run(services, "operator");
-      expect(services.session.getState().identity).toBe("hacker");
-      await run(services, "sec");
-      expect(services.session.getState().identity).toBe("hacker");
-      await run(services, "redteam");
-      expect(services.session.getState().identity).toBe("hacker");
-      await run(services, "developer");
+      await run(services, "identity", "developer");
       expect(services.session.getState().identity).toBe("developer");
       await run(services, "identity", "default hacker");
       expect(services.session.getState().identity).toBe("hacker");
       expect(getConfig().defaultIdentity).toBe("hacker");
       await run(services, "identity", "default developer");
+      expect(services.session.getState().identity).toBe("developer");
       expect(getConfig().defaultIdentity).toBe("developer");
       await run(services, "identity", "nope");
       expect(noticed(services, "unknown identity: nope")).toBe(true);

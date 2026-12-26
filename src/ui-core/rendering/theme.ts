@@ -13,6 +13,15 @@ export const colorHex = (color: ThemeColor): string => typeof color === "string"
 
 const terminalBackground = (hex: string): TerminalColor => Object.freeze({ hex, role: "background" });
 
+export const ORANGE_PALETTE = Object.freeze({
+  orange: "#D77757",
+  orangeMid: "#E2886C",
+  orangeLight: "#EB9F7F",
+  orangePale: "#F59575",
+  orangeDeep: "#B85532",
+  orangeCream: "#FFE7DD",
+} as const);
+
 export interface Theme {
   readonly background: TerminalColor;
   readonly foreground: string;
@@ -31,6 +40,7 @@ export interface Theme {
   readonly failedBg: string;
   readonly magenta: string;
   readonly cyan: string;
+  readonly markdownHighlight: string;
   readonly aqua: string;
   readonly aquaLight: string;
   readonly white: string;
@@ -97,26 +107,27 @@ const DARK_DEV_THEME: Theme = Object.freeze({
   success: "#5FD75F",
   successBg: "#166534",
   failedBg: "#991B1B",
-  magenta: "#FF55FF",
+  magenta: ORANGE_PALETTE.orange,
   cyan: "#67E8F9",
+  markdownHighlight: "#11A8CD",
   aqua: "#2EEBFF",
   aquaLight: "#67E8F9",
   white: "#FFFFFF",
   response: "#5FD75F",
   activity: "#FACC15",
   activityBg: "#854D0E",
-  spinner: "#E879F9",
+  spinner: ORANGE_PALETTE.orangeLight,
   queued: "#854D0E",
   chipTeal: "#0E7490",
-  chipIndigo: "#3730A3",
+  chipIndigo: ORANGE_PALETTE.orangeDeep,
   prompt: "#B45309",
   thinking: "#A78BFA",
-  current: "#FF55FF",
-  currentSelected: "#FFC2FF",
+  current: ORANGE_PALETTE.orange,
+  currentSelected: ORANGE_PALETTE.orangeCream,
   thinkingDim: "#8B79C4",
   thinkingBg: "#140F1C",
   inputBorder: "#2EEBFF",
-  askBorder: "#818CF8",
+  askBorder: ORANGE_PALETTE.orangeLight,
   planBorder: "#F59E0B",
   userBorder: "#f5b351",
   toolBorder: "#3B82F6",
@@ -163,26 +174,27 @@ const LIGHT_DEV_THEME: Theme = Object.freeze({
   success: "#16A34A",
   successBg: "#14532d",
   failedBg: "#7f1d1d",
-  magenta: "#D946EF",
+  magenta: ORANGE_PALETTE.orange,
   cyan: "#0891b2",
+  markdownHighlight: "#11A8CD",
   aqua: "#0891B2",
   aquaLight: "#22D3EE",
   white: "#FFFFFF",
   response: "#15803d",
   activity: "#a16207",
   activityBg: "#92400E",
-  spinner: "#a21caf",
+  spinner: ORANGE_PALETTE.orangeDeep,
   queued: "#854D0E",
   chipTeal: "#0e7490",
-  chipIndigo: "#4338ca",
+  chipIndigo: ORANGE_PALETTE.orangeDeep,
   prompt: "#b45309",
   thinking: "#7c3aed",
-  current: "#D946EF",
-  currentSelected: "#FFD6FF",
+  current: ORANGE_PALETTE.orange,
+  currentSelected: ORANGE_PALETTE.orangeCream,
   thinkingDim: "#9a72e0",
   thinkingBg: "#F5F0FF",
   inputBorder: "#06B6D4",
-  askBorder: "#4F46E5",
+  askBorder: ORANGE_PALETTE.orangePale,
   planBorder: "#B45309",
   userBorder: "#f5b351",
   toolBorder: "#2563eb",
@@ -214,27 +226,29 @@ const LIGHT_DEV_THEME: Theme = Object.freeze({
 });
 
 const HACKER_DARK_OVERRIDES = {
-  aqua: "#E05A47",
-  aquaLight: "#EF7B6A",
-  border: "#D95240",
-  modalBorder: "#D95240",
-  inputBorder: "#E05A47",
-  cyan: "#EF7B6A",
-  chipTeal: "#9B2C22",
-  accent: "#E86F5C",
-  toolOutput: "#F29485",
+  aqua: ORANGE_PALETTE.orange,
+  aquaLight: ORANGE_PALETTE.orangeLight,
+  border: ORANGE_PALETTE.orange,
+  modalBorder: ORANGE_PALETTE.orange,
+  inputBorder: ORANGE_PALETTE.orange,
+  cyan: ORANGE_PALETTE.orangeLight,
+  markdownHighlight: ORANGE_PALETTE.orange,
+  chipTeal: ORANGE_PALETTE.orangeDeep,
+  accent: ORANGE_PALETTE.orange,
+  toolOutput: ORANGE_PALETTE.orangeLight,
 } as const satisfies Partial<Theme>;
 
 const HACKER_LIGHT_OVERRIDES = {
-  aqua: "#B83B2E",
-  aquaLight: "#E05A47",
-  border: "#B83B2E",
-  modalBorder: "#B83B2E",
-  inputBorder: "#C94635",
-  cyan: "#B83B2E",
-  chipTeal: "#9B2C22",
-  accent: "#A63226",
-  toolOutput: "#962D22",
+  aqua: ORANGE_PALETTE.orange,
+  aquaLight: ORANGE_PALETTE.orangePale,
+  border: ORANGE_PALETTE.orange,
+  modalBorder: ORANGE_PALETTE.orange,
+  inputBorder: ORANGE_PALETTE.orange,
+  cyan: ORANGE_PALETTE.orange,
+  markdownHighlight: ORANGE_PALETTE.orange,
+  chipTeal: ORANGE_PALETTE.orangeDeep,
+  accent: ORANGE_PALETTE.orange,
+  toolOutput: ORANGE_PALETTE.orange,
 } as const satisfies Partial<Theme>;
 
 const DARK_HACKER_THEME: Theme = Object.freeze({ ...DARK_DEV_THEME, ...HACKER_DARK_OVERRIDES });

@@ -13,8 +13,8 @@ import { useClickWithoutDrag } from "./use-click-without-drag.js";
 const BADGE_WIDTH = 6;
 const BODY_PADDING = 1;
 
-function badge(item: NoticeItem): { label: string; fg: string; bg: string } {
-  if (item.tone === "goal") return { label: " GOAL ", fg: "#FFFFFF", bg: item.level === "info" ? "#7C3AED" : item.level === "warn" ? "#D97706" : "#B91C1C" };
+function badge(item: NoticeItem, theme: Theme): { label: string; fg: string; bg: string } {
+  if (item.tone === "goal") return { label: " GOAL ", fg: "#FFFFFF", bg: item.level === "info" ? theme.chipIndigo : item.level === "warn" ? "#D97706" : "#B91C1C" };
   if (item.level === "warn") return { label: " WARN ", fg: "#FFFFFF", bg: "#D97706" };
   if (item.level === "error") return { label: " ERR  ", fg: "#FFFFFF", bg: "#B91C1C" };
   return { label: " INFO ", fg: "#FFFFFF", bg: "#3F3F46" };
@@ -37,7 +37,7 @@ export function NoticeRow(props: {
   const click = useClickWithoutDrag(() => {
     if (item.fullText !== undefined) onViewFull?.(item.fullText);
   });
-  const b = badge(item);
+  const b = badge(item, theme);
   const fg = bodyColor(item, theme);
 
   const wrapWidth = Math.max(

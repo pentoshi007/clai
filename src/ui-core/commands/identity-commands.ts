@@ -10,25 +10,12 @@ import type { AppServices } from "../bootstrap/composition-root.js";
 import type { PickerOption } from "../rendering/picker-filter.js";
 import { startFreshSession } from "./session-commands.js";
 
-const THEME_LABELS: Readonly<Record<Identity, string>> = {
-  developer: "Aqua",
-  hacker: "Crimson-Terracotta",
-};
-
 const IDENTITY_USAGE =
-  "usage: /identity [developer|hacker|default <name>|status] · /dev · /hacker";
-
-export function identityThemeLabel(identity: Identity): string {
-  return THEME_LABELS[identity];
-}
-
-export function identityDisplayLabel(identity: Identity): string {
-  return `${identityMeta(identity).label} (${identityThemeLabel(identity)})`;
-}
+  "usage: /identity [developer|hacker|default <name>|status]";
 
 function identityToastText(identity: Identity, persistDefault: boolean): string {
   const suffix = persistDefault ? " · saved as default" : "";
-  return `Identity · ${identityDisplayLabel(identity)}${suffix}`;
+  return `Identity · ${identityMeta(identity).label}${suffix}`;
 }
 
 function isBusy(services: AppServices): boolean {
@@ -145,7 +132,7 @@ export function switchIdentity(
       announceSwitch(services, target, true);
       return true;
     }
-    services.toast.info(`Identity · ${identityDisplayLabel(target)} · already active`, {
+    services.toast.info(`Identity · ${identityMeta(target).label} · already active`, {
       key: "identity",
       durationMs: 1400,
     });
@@ -173,7 +160,7 @@ function openIdentityPicker(services: AppServices): void {
     const active = state.identity === identity;
     return {
       value: identity,
-      label: `${meta.label} · ${identityThemeLabel(identity)}`,
+      label: meta.label,
       description: meta.description,
       active,
       icon: active ? "●" : "○",
@@ -202,7 +189,7 @@ function showIdentityStatus(services: AppServices): void {
       : `${state.historyLength} message${state.historyLength === 1 ? "" : "s"} in history — switching identity causes a one-time prompt-cache miss`;
   services.session.notice(
     "info",
-    `identity: ${identityMeta(state.identity).label} · theme: ${identityThemeLabel(state.identity)} · default: ${identityMeta(saved).label} · cache: ${cacheNote}`,
+    `identity: ${identityMeta(state.identity).label} · default: ${identityMeta(saved).label} · cache: ${cacheNote}`,
   );
 }
 
@@ -247,11 +234,4 @@ export function handleIdentity(
     return;
   }
   switchIdentity(services, target);
-}
-
-export function handleIdentityAlias(
-  services: AppServices,
-  identity: Identity,
-): void {
-  switchIdentity(services, identity);
 }

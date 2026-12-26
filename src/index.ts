@@ -260,7 +260,7 @@ function registerGlobalOptions(program: Command): void {
     )
     .version(getCurrentVersion())
     .addOption(modeOption())
-    .option("--identity <identity>", "agent identity: developer (default) or hacker (aliases: dev, code, hack, sec, red, redteam, pentest, hunter)")
+    .option("--identity <identity>", "agent identity: developer (default) or hacker")
     .option("--provider <provider>", "LLM provider to use")
     .option("--model <model>", "model to use")
     .option("-y, --yes", "auto-confirm tool execution for one-shot agent mode")

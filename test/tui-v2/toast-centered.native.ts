@@ -27,7 +27,7 @@ for (const width of [16, 40, 80, 120]) {
           await new Promise<void>(resolve => setTimeout(resolve, 260));
           await setup.flush();
         });
-        const plate = RGBA.fromHex(item.level === "success" ? theme.successBg : item.level === "error" ? theme.failedBg : theme.mode);
+        const plate = RGBA.fromHex(theme.aqua);
         const plateRows = setup.captureSpans().lines.filter(line =>
           line.spans.some(span => span.bg.equals(plate) && span.width > 0),
         ).length;
@@ -81,17 +81,20 @@ for (const width of [16, 40, 80, 120]) {
               });
             }
             const lines = setup.captureSpans().lines;
-            const plates = count === 3
-              ? [theme.failedBg, theme.successBg, theme.mode]
-              : [theme.successBg, theme.mode];
+            const plate = RGBA.fromHex(theme.aqua);
+            const rows = lines.flatMap((line, index) =>
+              line.spans.some(span => span.bg.equals(plate) && span.width > 0) ? [index] : []);
+            const groups: number[][] = [];
+            for (const row of rows) {
+              const last = groups.at(-1);
+              if (last && row === last.at(-1)! + 1) last.push(row);
+              else groups.push([row]);
+            }
+            assert.equal(groups.length, count, `${count}-toast stack must show every toast at ${width} columns`);
             let nextRow = 0;
-            for (const color of plates) {
-              const plate = RGBA.fromHex(color);
-              const rows = lines.flatMap((line, index) =>
-                line.spans.some(span => span.bg.equals(plate) && span.width > 0) ? [index] : []);
-              assert.ok(rows.length > 0, `${count}-toast stack must show every toast at ${width} columns`);
-              assert.equal(rows[0], nextRow, "toasts must start at the top with one blank row between their bodies");
-              nextRow = rows.at(-1)! + 2;
+            for (const group of groups) {
+              assert.equal(group[0], nextRow, "toasts must start at the top with one blank row between their bodies");
+              nextRow = group.at(-1)! + 2;
             }
           }
         }
@@ -104,4 +107,4 @@ for (const width of [16, 40, 80, 120]) {
     }
   }
 }
-console.log(`Native centered toasts passed: ${checkedRows} severity, wrapped and CJK rows in normal/compact modes at 16/40/80/120 columns`);
+console.log(`Native centered toasts passed: ${checkedRows} level, wrapped and CJK rows in normal/compact modes at 16/40/80/120 columns`);

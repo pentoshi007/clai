@@ -162,7 +162,7 @@ exports[`golden fixtures > renders the scripted turn at 40c truecolor ascii 1`] 
 ── thinking closed
 [38;2;167;139;250m[1m* Reason[0m...[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -230,7 +230,7 @@ exports[`golden fixtures > renders the scripted turn at 40c truecolor unicode 1`
 ── thinking closed
 [38;2;167;139;250m[1m• Reasonin[0m…[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -429,7 +429,7 @@ exports[`golden fixtures > renders the scripted turn at 48c truecolor ascii 1`] 
 ── thinking closed
 [38;2;167;139;250m[1m* Reasoning[22m[39m[38;2;113;113;122m - 0.[0m...[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -495,7 +495,7 @@ exports[`golden fixtures > renders the scripted turn at 48c truecolor unicode 1`
 ── thinking closed
 [38;2;167;139;250m[1m• Reasoning[22m[39m[38;2;113;113;122m · 0.4s[0m…[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -685,7 +685,7 @@ exports[`golden fixtures > renders the scripted turn at 68c truecolor ascii 1`] 
 ── thinking closed
 [38;2;167;139;250m[1m* Reasoning[22m[39m[38;2;113;113;122m - 0.4s - ~18 tokens[39m[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -748,7 +748,7 @@ exports[`golden fixtures > renders the scripted turn at 68c truecolor unicode 1`
 ── thinking closed
 [38;2;167;139;250m[1m• Reasoning[22m[39m[38;2;113;113;122m · 0.4s · ~18 tokens[39m[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -934,7 +934,7 @@ exports[`golden fixtures > renders the scripted turn at 80c truecolor ascii 1`] 
 ── thinking closed
 [38;2;167;139;250m[1m* Reasoning[22m[39m[38;2;113;113;122m - 0.4s - ~18 tokens[39m[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -996,7 +996,7 @@ exports[`golden fixtures > renders the scripted turn at 80c truecolor unicode 1`
 ── thinking closed
 [38;2;167;139;250m[1m• Reasoning[22m[39m[38;2;113;113;122m · 0.4s · ~18 tokens[39m[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -1179,7 +1179,7 @@ exports[`golden fixtures > renders the scripted turn at 96c truecolor ascii 1`] 
 ── thinking closed
 [38;2;167;139;250m[1m* Reasoning[22m[39m[38;2;113;113;122m - 0.4s - ~18 tokens[39m[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -1240,7 +1240,7 @@ exports[`golden fixtures > renders the scripted turn at 96c truecolor unicode 1`
 ── thinking closed
 [38;2;167;139;250m[1m• Reasoning[22m[39m[38;2;113;113;122m · 0.4s · ~18 tokens[39m[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -1423,7 +1423,7 @@ exports[`golden fixtures > renders the scripted turn at 120c truecolor ascii 1`]
 ── thinking closed
 [38;2;167;139;250m[1m* Reasoning[22m[39m[38;2;113;113;122m - 0.4s - ~18 tokens[39m[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -1484,7 +1484,7 @@ exports[`golden fixtures > renders the scripted turn at 120c truecolor unicode 1
 ── thinking closed
 [38;2;167;139;250m[1m• Reasoning[22m[39m[38;2;113;113;122m · 0.4s · ~18 tokens[39m[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -1667,7 +1667,7 @@ exports[`golden fixtures > renders the scripted turn at 200c truecolor ascii 1`]
 ── thinking closed
 [38;2;167;139;250m[1m* Reasoning[22m[39m[38;2;113;113;122m - 0.4s - ~18 tokens[39m[38;2;113;113;122m - [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m - ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m* [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 
@@ -1728,7 +1728,7 @@ exports[`golden fixtures > renders the scripted turn at 200c truecolor unicode 1
 ── thinking closed
 [38;2;167;139;250m[1m• Reasoning[22m[39m[38;2;113;113;122m · 0.4s · ~18 tokens[39m[38;2;113;113;122m · [39m[38;2;113;113;122m+ click to expand[39m[38;2;113;113;122m · ctrl+T[39m
 ── assistant closed
-[38;2;255;85;255m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
+[38;2;215;119;87m• [39m[38;2;95;215;95mI'll read the route handler first.[39m
 
   [38;2;95;215;95mThe change touches three files:[39m
 

@@ -54,11 +54,12 @@ describe("Classic identity switcher", () => {
     const row = statusLine();
     expect(row).toContain("● Developer");
     expect(row).toContain("Hacker");
-    expect(row.slice(regions.hacker!.left, regions.hacker!.left + regions.hacker!.width)).toBe(" Hacker ");
+    expect(row.slice(regions.hacker!.left, regions.hacker!.left + regions.hacker!.width)).toBe(" ○ Hacker ");
 
     h.wiring.handleMouse(mouse(regions.hacker!.left + 1, regions.hacker!.top));
     expect(h.services.session.getState().identity).toBe("hacker");
-    expect(h.toastTexts().some((text) => text.includes("Identity · Hacker (Crimson-Terracotta)"))).toBe(true);
+    expect(h.toastTexts().filter((text) => text.includes("Identity"))).toEqual(["Identity · Hacker"]);
+    expect(h.toastTexts().join(" ")).not.toMatch(/Aqua|Orange|theme:/);
     await expect.poll(() => statusLine()).toContain("● Hacker");
     expect(statusLine()).toContain("Developer");
     expect(h.wiring.identitySwitcherHitRegions).toBeDefined();

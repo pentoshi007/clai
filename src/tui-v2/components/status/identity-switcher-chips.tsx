@@ -74,7 +74,6 @@ export function IdentitySwitcherChips(props: {
         alignItems: "center",
         flexShrink: 0,
         backgroundColor: bgColor(props.theme.background),
-        paddingRight: 1,
       }}
     >
       {pills.map((pill) => (

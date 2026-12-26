@@ -3,16 +3,9 @@ import { clipToWidth } from "../render/ansi-text.js";
 import { centerChromeRow } from "../../ui-core/rendering/pager-chrome.js";
 import { viewFullLabel } from "../../ui-core/rendering/view-full.js";
 import { layoutWidth } from "../render/measure.js";
-import type { InkTheme, ThemeToken } from "../render/ink-theme.js";
+import type { InkTheme } from "../render/ink-theme.js";
 import { MAX_TOAST_ROWS } from "./row-budget.js";
 import { wrapAnsiLine } from "../render/wrap.js";
-
-const PLATE: Readonly<Record<ToastLevel, ThemeToken>> = {
-  success: "successBg",
-  warn: "mode",
-  error: "failedBg",
-  info: "mode",
-};
 
 const H_PAD = 2;
 const MIN_CLIPPED_TEXT = 8;
@@ -129,7 +122,11 @@ export function toastLayout(input: ToastViewInput): ToastLayout {
       const body = counted === line && !buttonHere ? line : clipToWidth(counted, buttonHere ? textWidth : inner, ink.glyphs.ellipsis);
       const text = buttonHere ? `${body.trim()} ${button}` : body;
       const pillWidth = Math.min(maxPill, Math.max(16, layoutWidth(text) + H_PAD * 2));
-      const pill = ink.plate(PLATE[toast.level], centerChromeRow(text.trim(), pillWidth));
+      const pill = ink.style(centerChromeRow(text.trim(), pillWidth), {
+        bg: "aqua",
+        fg: "background",
+        bold: true,
+      });
       const leftPad = Math.max(0, Math.floor((width - pillWidth) / 2));
       const rightPad = Math.max(0, width - pillWidth - leftPad);
       if (buttonHere) {

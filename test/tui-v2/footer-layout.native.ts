@@ -75,8 +75,7 @@ try {
     });
     assertFooterLast(40);
     const freshFooter = setup.captureCharFrame().split("\n")[39]!;
-    assert.match(freshFooter, /● Developer/);
-    assert.match(freshFooter, /Hacker/);
+    assert.match(freshFooter, /● Developer +○ Hacker/);
   } finally {
     dispose();
   }

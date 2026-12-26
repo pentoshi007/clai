@@ -68,7 +68,11 @@ async function mountStatus(services: AppServices, width: number, planVisible: bo
   return { setup, composerRef, settle, branchMounted, planVisible, width };
 }
 
-function assertSpacing(view: Awaited<ReturnType<typeof mountStatus>>, queued = true): void {
+function assertSpacing(
+  view: Awaited<ReturnType<typeof mountStatus>>,
+  queued = true,
+  expectIdentity = true,
+): void {
   const { setup, composerRef, planVisible, width } = view;
   const composer = composerRef.current;
   assert.ok(composer, "the composer is mounted");
@@ -84,17 +88,41 @@ function assertSpacing(view: Awaited<ReturnType<typeof mountStatus>>, queued = t
   const beforeMetrics = row.slice(0, context.index - rate.length);
   const branchStart = beforeMetrics.indexOf("\ue0a0");
   const beforeBranch = beforeMetrics.slice(0, Math.max(0, branchStart));
-  const hasSegments = /│|ctrl\+|queued|esc/.test(beforeBranch) || /^\s*\d+q/.test(beforeBranch);
+  const identityMatch = beforeMetrics.match(/(?:\*|●) (?:Developer|DEV)\b/);
+  const identityAt = identityMatch?.index ?? -1;
+  const hasSegments = identityAt >= 0
+    ? !beforeMetrics.slice(0, identityAt).includes("\ue0a0")
+    : /│|ctrl\+|queued|esc/.test(beforeBranch) || /^\s*\d+q/.test(beforeBranch);
   const locationLeads = branchStart >= 0 && !hasSegments;
-  const identitySwitcherLeads = /^\s*● (?:Developer|DEV)\b/.test(row);
+  const pillsMatch = beforeMetrics.match(/(?:\*|●) (?:Developer|DEV) {2,}(?:○|o) (?:Hacker|HACK)/);
+  const assertCenteredPills = (): void => {
+    assert.ok(pillsMatch, `identity pills keep a gap: ${row}`);
+    const pillsStart = pillsMatch.index!;
+    const pillsEnd = pillsStart + pillsMatch[0].length;
+    const leftEnd = beforeMetrics.slice(0, pillsStart).trimEnd().length;
+    const afterPills = beforeMetrics.slice(pillsEnd);
+    const rightOffset = afterPills.search(/\S/);
+    const rightStart = rightOffset >= 0 ? pillsEnd + rightOffset : beforeMetrics.length;
+    const leftGap = pillsStart - leftEnd;
+    const rightGap = rightStart - pillsEnd;
+    assert.ok(
+      Math.abs(leftGap - rightGap) <= 1,
+      `identity pills must be centered in the remaining space (left=${leftGap}, right=${rightGap}): ${row}`,
+    );
+  };
   if (locationLeads) {
-    if (identitySwitcherLeads) {
-      assert.match(row, /^\s*● (?:Developer|DEV)\b/, `a fresh idle footer leads with the identity switcher: ${row}`);
-    } else {
-      assert.match(row.slice(composer.x, composer.x + 1), /^\S/, `an idle footer leads with the location flush left under the prompt mark: ${row}`);
+    assert.match(row.slice(composer.x, composer.x + 1), /^\S/, `an idle footer leads with the location flush left under the prompt mark: ${row}`);
+    if (expectIdentity) {
+      assert.ok(identityAt >= 0, `a fresh idle footer shows the identity switcher after location: ${row}`);
+      assert.ok(branchStart >= 0 && branchStart < identityAt, `location precedes the identity switcher: ${row}`);
+      assertCenteredPills();
     }
+  } else if (identityAt >= 0) {
+    assert.ok(branchStart < 0 || identityAt < branchStart, `identity switcher precedes location: ${row}`);
+    assertCenteredPills();
+    assert.match(beforeMetrics, /\S {3,}$/, `location and metrics have a gap: ${row}`);
   } else if (branchStart >= 0 && beforeMetrics.slice(branchStart + 1).trim() !== "") {
-    assert.match(beforeMetrics, /\S {3}$/, `location/branch and metrics have a three-column gap: ${row}`);
+    assert.match(beforeMetrics, /\S {3,}$/, `location/branch and metrics have a three-column gap: ${row}`);
   }
   assert.equal(setup.renderer.root.findDescendantById("jump-to-latest"), undefined, `the status line never hosts the jump control: ${row}`);
   assert.doesNotMatch(row, /\[↓ (?:Latest|Jump to latest)\]/, row);
@@ -129,7 +157,15 @@ async function verify(width: number, planVisible: boolean): Promise<void> {
     await settle();
     const composer = view.composerRef.current!;
     const idleRow = setup.captureCharFrame().split("\n")[composer.y + composer.height]!;
-    assert.match(idleRow, /● (?:Developer|DEV)/, `a fresh idle footer shows the identity switcher: ${idleRow}`);
+    const idleIdentityAt = idleRow.search(/● (?:Developer|DEV)/);
+    const idleBranchAt = idleRow.indexOf("\ue0a0");
+    assert.ok(idleIdentityAt >= 0, `a fresh idle footer shows the identity switcher: ${idleRow}`);
+    const idleHasSegments = width >= 48;
+    if (idleHasSegments) {
+      assert.ok(idleBranchAt < 0 || idleIdentityAt < idleBranchAt, `footer with hints puts the identity switcher before location: ${idleRow}`);
+    } else {
+      assert.ok(idleBranchAt < 0 || idleBranchAt < idleIdentityAt, `fresh idle footer puts location before the identity switcher: ${idleRow}`);
+    }
     assertSpacing(view, false);
     await settle(() => publishTranscriptScrollMetrics({ linesAbove: 0, linesBelow: 240 }));
     assertSpacing(view);
@@ -137,7 +173,7 @@ async function verify(width: number, planVisible: boolean): Promise<void> {
     assert.equal(services.session.getState().running, true);
     const busyRow = setup.captureCharFrame().split("\n")[composer.y + composer.height]!;
     assert.doesNotMatch(busyRow, /● (?:Developer|DEV)/, `the identity switcher hides while running: ${busyRow}`);
-    assertSpacing(view);
+    assertSpacing(view, true, false);
     assert.deepEqual(services.session.getState().queued, queued);
   } finally {
     await act(async () => {

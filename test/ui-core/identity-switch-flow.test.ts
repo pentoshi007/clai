@@ -74,30 +74,25 @@ describe("identity switch flow", () => {
       "hacker",
     ]);
     expect(overlay.request.options[0]?.active).toBe(true);
-    expect(overlay.request.options[0]?.label).toBe("Developer · Aqua");
-    expect(overlay.request.options[1]?.label).toBe("Hacker · Crimson-Terracotta");
+    expect(overlay.request.options[0]?.label).toBe("Developer");
+    expect(overlay.request.options[1]?.label).toBe("Hacker");
     services.overlay.selectPicker("hacker");
     expect(services.overlay.getState().kind).toBe("none");
     expect(services.session.getState().identity).toBe("hacker");
-    expect(hasToast(services, "Identity · Hacker (Crimson-Terracotta)")).toBe(true);
+    expect(toastMessages(services).filter((message) => message.startsWith("Identity"))).toEqual(["Identity · Hacker"]);
+    expect(toastMessages(services).join(" ")).not.toMatch(/Aqua|Orange|theme:/);
     expect(getConfig().defaultIdentity).toBe("developer");
   });
 
-  it("/identity <name> normalizes aliases without persisting the default", async () => {
+  it("/identity accepts only canonical developer and hacker names", async () => {
     const services = buildServices();
-    for (const [alias, expected] of [
-      ["hack", "hacker"],
-      ["operator", "hacker"],
-      ["sec", "hacker"],
-      ["redteam", "hacker"],
-      ["pentest", "hacker"],
-      ["hunter", "hacker"],
-      ["dev", "developer"],
-      ["code", "developer"],
-      ["coding", "developer"],
-    ] as const) {
+    await services.commands.dispatch({ name: "identity", args: "hacker" });
+    expect(services.session.getState().identity).toBe("hacker");
+    await services.commands.dispatch({ name: "identity", args: "developer" });
+    expect(services.session.getState().identity).toBe("developer");
+    for (const alias of ["hack", "operator", "sec", "redteam", "pentest", "hunter", "dev", "code", "coding"]) {
       await services.commands.dispatch({ name: "identity", args: alias });
-      expect(services.session.getState().identity, alias).toBe(expected);
+      expect(hasToast(services, `unknown identity: ${alias}`), alias).toBe(true);
     }
     expect(getConfig().defaultIdentity).toBe("developer");
   });
@@ -108,19 +103,19 @@ describe("identity switch flow", () => {
     expect(services.session.getState().identity).toBe("hacker");
     expect(getConfig().defaultIdentity).toBe("hacker");
     expect(hasToast(services, "saved as default")).toBe(true);
-    await services.commands.dispatch({ name: "identity", args: "default dev" });
+    await services.commands.dispatch({ name: "identity", args: "default developer" });
     expect(services.session.getState().identity).toBe("developer");
     expect(getConfig().defaultIdentity).toBe("developer");
   });
 
-  it("/identity status reports active identity, theme, saved default, and cache note", async () => {
+  it("/identity status reports active identity, saved default, and cache note", async () => {
     const services = buildServices();
     updateConfig({ defaultIdentity: "hacker" });
     await services.commands.dispatch({ name: "identity", args: "status" });
     expect(hasToast(services, "identity: Developer")).toBe(true);
-    expect(hasToast(services, "theme: Aqua")).toBe(true);
     expect(hasToast(services, "default: Hacker")).toBe(true);
     expect(hasToast(services, "cache: fresh session")).toBe(true);
+    expect(toastMessages(services).join(" ")).not.toMatch(/theme:|Aqua|Orange/);
   });
 
   it("rejects unknown identities and invalid defaults", async () => {
@@ -146,12 +141,14 @@ describe("identity switch flow", () => {
     expect(services.session.identity).toBe("developer");
   });
 
-  it("switches instantly on a fresh session and via the alias commands", async () => {
+  it("switches instantly on a fresh session only through /identity", async () => {
     const services = buildServices();
-    await services.commands.dispatch({ name: "hacker", args: "" });
+    expect(await services.commands.dispatch({ name: "hacker", args: "" })).toBe(false);
+    expect(await services.commands.dispatch({ name: "dev", args: "" })).toBe(false);
+    expect(await services.commands.dispatch({ name: "identity", args: "hacker" })).toBe(true);
     expect(services.session.getState().identity).toBe("hacker");
     expect(hasToast(services, "Switched to")).toBe(false);
-    await services.commands.dispatch({ name: "dev", args: "" });
+    await services.commands.dispatch({ name: "identity", args: "developer" });
     expect(services.session.getState().identity).toBe("developer");
     await services.commands.dispatch({ name: "identity", args: "developer" });
     expect(services.session.getState().identity).toBe("developer");

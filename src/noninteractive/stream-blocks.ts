@@ -105,6 +105,7 @@ export function renderAnswerLines(ctx: StreamContext, text: string): readonly st
     renderMarkdownLines(source, {
       width: Math.max(20, ctx.width - 2),
       stripOuterIndent: true,
+      theme: ctx.ink.theme,
     }),
   );
   const body = rendered.length > 0 ? rendered : [source];

@@ -16,9 +16,11 @@ import {
   type AnsiColorName,
 } from "../../src/ui-core/rendering/ansi-palette.js";
 import { renderExitSummary } from "../../src/ui-core/rendering/exit-summary.js";
+import { renderMarkdownLines } from "../../src/ui-core/rendering/render-markdown-lines.js";
 import { renderIntroHeaderLines } from "../../src/ui-core/rendering/intro-header.js";
 import {
   brandHex,
+  ORANGE_PALETTE,
   colorHex,
   themeFor,
   type ThemeColorToken,
@@ -36,10 +38,54 @@ const BRAND_TOKENS = [
   "modalBorder",
   "inputBorder",
   "cyan",
+  "markdownHighlight",
   "chipTeal",
   "accent",
   "toolOutput",
 ] as const satisfies readonly ThemeColorToken[];
+
+const ACCENT_TOKENS = [
+  "magenta",
+  "spinner",
+  "current",
+  "currentSelected",
+  "chipIndigo",
+  "askBorder",
+] as const satisfies readonly ThemeColorToken[];
+
+const ACCENT_COLORS: Readonly<Record<"dark" | "light", Readonly<Record<(typeof ACCENT_TOKENS)[number], string>>>> = {
+  dark: {
+    magenta: ORANGE_PALETTE.orange,
+    spinner: ORANGE_PALETTE.orangeLight,
+    current: ORANGE_PALETTE.orange,
+    currentSelected: ORANGE_PALETTE.orangeCream,
+    chipIndigo: ORANGE_PALETTE.orangeDeep,
+    askBorder: ORANGE_PALETTE.orangeLight,
+  },
+  light: {
+    magenta: ORANGE_PALETTE.orange,
+    spinner: ORANGE_PALETTE.orangeDeep,
+    current: ORANGE_PALETTE.orange,
+    currentSelected: ORANGE_PALETTE.orangeCream,
+    chipIndigo: ORANGE_PALETTE.orangeDeep,
+    askBorder: ORANGE_PALETTE.orangePale,
+  },
+};
+
+const THINKING_TOKENS = ["thinking", "thinkingDim", "thinkingBg"] as const satisfies readonly ThemeColorToken[];
+
+const THINKING_COLORS: Readonly<Record<"dark" | "light", Readonly<Record<(typeof THINKING_TOKENS)[number], string>>>> = {
+  dark: {
+    thinking: "#A78BFA",
+    thinkingDim: "#8B79C4",
+    thinkingBg: "#140F1C",
+  },
+  light: {
+    thinking: "#7c3aed",
+    thinkingDim: "#9a72e0",
+    thinkingBg: "#F5F0FF",
+  },
+};
 
 const DEVELOPER_BRAND: Readonly<Record<"dark" | "light", Readonly<Record<(typeof BRAND_TOKENS)[number], string>>>> = {
   dark: {
@@ -49,6 +95,7 @@ const DEVELOPER_BRAND: Readonly<Record<"dark" | "light", Readonly<Record<(typeof
     modalBorder: "#22D3EE",
     inputBorder: "#2EEBFF",
     cyan: "#67E8F9",
+    markdownHighlight: "#11A8CD",
     chipTeal: "#0E7490",
     accent: "#5cc8ff",
     toolOutput: "#7DD3FC",
@@ -60,6 +107,7 @@ const DEVELOPER_BRAND: Readonly<Record<"dark" | "light", Readonly<Record<(typeof
     modalBorder: "#0891B2",
     inputBorder: "#06B6D4",
     cyan: "#0891b2",
+    markdownHighlight: "#11A8CD",
     chipTeal: "#0e7490",
     accent: "#0969da",
     toolOutput: "#0369a1",
@@ -68,26 +116,28 @@ const DEVELOPER_BRAND: Readonly<Record<"dark" | "light", Readonly<Record<(typeof
 
 const HACKER_BRAND: Readonly<Record<"dark" | "light", Readonly<Record<(typeof BRAND_TOKENS)[number], string>>>> = {
   dark: {
-    aqua: "#E05A47",
-    aquaLight: "#EF7B6A",
-    border: "#D95240",
-    modalBorder: "#D95240",
-    inputBorder: "#E05A47",
-    cyan: "#EF7B6A",
-    chipTeal: "#9B2C22",
-    accent: "#E86F5C",
-    toolOutput: "#F29485",
+    aqua: ORANGE_PALETTE.orange,
+    aquaLight: ORANGE_PALETTE.orangeLight,
+    border: ORANGE_PALETTE.orange,
+    modalBorder: ORANGE_PALETTE.orange,
+    inputBorder: ORANGE_PALETTE.orange,
+    cyan: ORANGE_PALETTE.orangeLight,
+    markdownHighlight: ORANGE_PALETTE.orange,
+    chipTeal: ORANGE_PALETTE.orangeDeep,
+    accent: ORANGE_PALETTE.orange,
+    toolOutput: ORANGE_PALETTE.orangeLight,
   },
   light: {
-    aqua: "#B83B2E",
-    aquaLight: "#E05A47",
-    border: "#B83B2E",
-    modalBorder: "#B83B2E",
-    inputBorder: "#C94635",
-    cyan: "#B83B2E",
-    chipTeal: "#9B2C22",
-    accent: "#A63226",
-    toolOutput: "#962D22",
+    aqua: ORANGE_PALETTE.orange,
+    aquaLight: ORANGE_PALETTE.orangePale,
+    border: ORANGE_PALETTE.orange,
+    modalBorder: ORANGE_PALETTE.orange,
+    inputBorder: ORANGE_PALETTE.orange,
+    cyan: ORANGE_PALETTE.orange,
+    markdownHighlight: ORANGE_PALETTE.orange,
+    chipTeal: ORANGE_PALETTE.orangeDeep,
+    accent: ORANGE_PALETTE.orange,
+    toolOutput: ORANGE_PALETTE.orange,
   },
 };
 
@@ -200,6 +250,17 @@ describe("identity theme parity", () => {
     chalk.level = previousLevel;
   });
 
+  it("pins the shared orange palette hexes", () => {
+    expect(ORANGE_PALETTE).toEqual({
+      orange: "#D77757",
+      orangeMid: "#E2886C",
+      orangeLight: "#EB9F7F",
+      orangePale: "#F59575",
+      orangeDeep: "#B85532",
+      orangeCream: "#FFE7DD",
+    });
+  });
+
   it.each(HINTS)("developer %s theme keeps the exact Aqua brand hexes", (hint) => {
     const theme = themeFor(hint, "developer");
     for (const token of BRAND_TOKENS) {
@@ -208,12 +269,63 @@ describe("identity theme parity", () => {
     expect(brandHex(hint, "developer")).toBe(DEVELOPER_BRAND[hint].aqua);
   });
 
-  it.each(HINTS)("hacker %s theme swaps every brand token to Crimson-Terracotta", (hint) => {
+  it.each(HINTS)("hacker %s theme swaps every brand token to the orange palette", (hint) => {
     const theme = themeFor(hint, "hacker");
     for (const token of BRAND_TOKENS) {
       expect(theme[token], `${hint} hacker ${token}`).toBe(HACKER_BRAND[hint][token]);
     }
     expect(brandHex(hint, "hacker")).toBe(HACKER_BRAND[hint].aqua);
+  });
+
+  it.each(HINTS)("paints every purple-family accent in both identities with the orange palette for %s", (hint) => {
+    for (const identity of ["developer", "hacker"] as const) {
+      const theme = themeFor(hint, identity);
+      for (const token of ACCENT_TOKENS) {
+        expect(theme[token], `${hint} ${identity} ${token}`).toBe(ACCENT_COLORS[hint][token]);
+      }
+    }
+  });
+
+  it.each(HINTS)("keeps the thinking block palette unchanged in both identities for %s", (hint) => {
+    for (const identity of ["developer", "hacker"] as const) {
+      const theme = themeFor(hint, identity);
+      for (const token of THINKING_TOKENS) {
+        expect(theme[token], `${hint} ${identity} ${token}`).toBe(THINKING_COLORS[hint][token]);
+      }
+    }
+  });
+
+  it.each(HINTS)("paints markdown highlights with the identity palette for %s", (hint) => {
+    const source = "`code` [link](https://example.test) - item\n\n## Heading";
+    for (const identity of ["developer", "hacker"] as const) {
+      const theme = themeFor(hint, identity);
+      const rendered = renderMarkdownLines(source, {
+        width: 80,
+        stripOuterIndent: true,
+        theme,
+        colorMode: "truecolor",
+      }).join("\n");
+      const highlight = identity === "developer" ? "#11A8CD" : ORANGE_PALETTE.orange;
+      expect(theme.markdownHighlight, `${hint} ${identity}`).toBe(highlight);
+      expect(rendered, `${hint} ${identity} highlight`).toContain(foregroundSequence(highlight));
+      expect(rendered, `${hint} ${identity} heading`).toContain(foregroundSequence(colorHex(theme.magenta)));
+    }
+  });
+
+  it.each(HINTS)("keeps hacker %s chip backgrounds readable with white text", (hint) => {
+    const theme = themeFor(hint, "hacker");
+    const luminance = (hex: string): number => {
+      const [r, g, b] = [1, 3, 5]
+        .map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255)
+        .map((value) => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const ratio = (a: string, b: string): number => {
+      const first = luminance(colorHex(a));
+      const second = luminance(colorHex(b));
+      return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+    };
+    expect(ratio(theme.chipTeal, theme.white)).toBeGreaterThanOrEqual(4.5);
   });
 
   it.each(HINTS)("hacker %s theme leaves every non-brand token identical to developer", (hint) => {
@@ -245,7 +357,7 @@ describe("identity theme parity", () => {
   it.each(HINTS)("hacker %s ANSI fallbacks stay warm in 256-color and 16-color modes", (hint) => {
     const hacker = themeFor(hint, "hacker");
     const developer = themeFor(hint, "developer");
-    for (const token of BRAND_TOKENS) {
+    for (const token of [...BRAND_TOKENS, ...ACCENT_TOKENS]) {
       const hex = colorHex(hacker[token]);
       const index = nearestAnsi256(hex);
       expect(index, `${hint} ${token} ansi256`).toBeGreaterThanOrEqual(16);
@@ -264,18 +376,44 @@ describe("identity theme parity", () => {
   it("locks the exact hacker ANSI fallback indices", () => {
     const dark = themeFor("dark", "hacker");
     const light = themeFor("light", "hacker");
-    expect(nearestAnsi256(colorHex(dark.aqua))).toBe(167);
-    expect(nearestAnsi256(colorHex(dark.aquaLight))).toBe(209);
-    expect(nearestAnsi256(colorHex(dark.chipTeal))).toBe(124);
-    expect(nearestAnsi256(colorHex(dark.toolOutput))).toBe(210);
+    expect(nearestAnsi256(colorHex(dark.aqua))).toBe(173);
+    expect(nearestAnsi256(colorHex(dark.aquaLight))).toBe(180);
+    expect(nearestAnsi256(colorHex(dark.chipTeal))).toBe(131);
+    expect(nearestAnsi256(colorHex(dark.toolOutput))).toBe(180);
     expect(nearestAnsi16(colorHex(dark.aqua))).toBe("redBright");
     expect(nearestAnsi16(colorHex(dark.chipTeal))).toBe("red");
-    expect(nearestAnsi256(colorHex(light.aqua))).toBe(130);
-    expect(nearestAnsi256(colorHex(light.aquaLight))).toBe(167);
-    expect(nearestAnsi256(colorHex(light.chipTeal))).toBe(124);
-    expect(nearestAnsi256(colorHex(light.toolOutput))).toBe(88);
-    expect(nearestAnsi16(colorHex(light.aqua))).toBe("red");
+    expect(nearestAnsi256(colorHex(dark.magenta))).toBe(173);
+    expect(nearestAnsi256(colorHex(dark.spinner))).toBe(180);
+    expect(nearestAnsi256(colorHex(dark.thinking))).toBe(141);
+    expect(nearestAnsi256(colorHex(dark.thinkingDim))).toBe(104);
+    expect(nearestAnsi256(colorHex(dark.current))).toBe(173);
+    expect(nearestAnsi256(colorHex(dark.currentSelected))).toBe(224);
+    expect(nearestAnsi256(colorHex(dark.chipIndigo))).toBe(131);
+    expect(nearestAnsi256(colorHex(dark.askBorder))).toBe(180);
+    expect(nearestAnsi16(colorHex(dark.chipIndigo))).toBe("red");
+    expect(nearestAnsi256(colorHex(light.aqua))).toBe(173);
+    expect(nearestAnsi256(colorHex(light.aquaLight))).toBe(210);
+    expect(nearestAnsi256(colorHex(light.chipTeal))).toBe(131);
+    expect(nearestAnsi256(colorHex(light.toolOutput))).toBe(173);
+    expect(nearestAnsi256(colorHex(light.magenta))).toBe(173);
+    expect(nearestAnsi256(colorHex(light.spinner))).toBe(131);
+    expect(nearestAnsi256(colorHex(light.thinking))).toBe(99);
+    expect(nearestAnsi256(colorHex(light.thinkingDim))).toBe(98);
+    expect(nearestAnsi256(colorHex(light.current))).toBe(173);
+    expect(nearestAnsi256(colorHex(light.currentSelected))).toBe(224);
+    expect(nearestAnsi256(colorHex(light.chipIndigo))).toBe(131);
+    expect(nearestAnsi256(colorHex(light.askBorder))).toBe(210);
+    expect(nearestAnsi16(colorHex(light.aqua))).toBe("redBright");
     expect(nearestAnsi16(colorHex(light.aquaLight))).toBe("redBright");
+  });
+
+  it.each(["developer", "hacker"] as const)("paints %s intro accents with the shared orange palette", (identity) => {
+    for (const hint of HINTS) {
+      const theme = themeFor(hint, identity);
+      const intro = introHeader(identity, hint);
+      expect(intro).toContain(foregroundSequence(colorHex(theme.magenta)));
+      expect(intro).toContain(backgroundSequence(colorHex(theme.chipTeal)));
+    }
   });
 
   it.each(HINTS)("renders every branded surface in the hacker %s palette without developer Aqua codes", (hint) => {

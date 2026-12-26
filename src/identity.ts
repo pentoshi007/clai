@@ -11,7 +11,6 @@ export interface IdentityMeta {
   readonly description: string;
   readonly taglineWide: string;
   readonly taglineNarrow: string;
-  readonly aliases: readonly string[];
 }
 
 export const IDENTITY_META: Readonly<Record<Identity, IdentityMeta>> = {
@@ -22,7 +21,6 @@ export const IDENTITY_META: Readonly<Record<Identity, IdentityMeta>> = {
     description: "Software engineering, debugging, architecture, and builds",
     taglineWide: "AI coding agent for the terminal · ask, plan & agent modes",
     taglineNarrow: "AI coding agent",
-    aliases: ["dev", "developer", "code", "coding"],
   },
   hacker: {
     id: "hacker",
@@ -31,7 +29,6 @@ export const IDENTITY_META: Readonly<Record<Identity, IdentityMeta>> = {
     description: "Autonomous security assessment, bug bounty, VAPT, and red team",
     taglineWide: "Autonomous security & pentest agent · ask, plan & agent modes",
     taglineNarrow: "Autonomous security agent",
-    aliases: ["hacker", "hack", "operator", "op", "sec", "security", "red", "redteam", "pentest", "hunter"],
   },
 };
 
@@ -42,11 +39,7 @@ export function isIdentity(value: unknown): value is Identity {
 export function normalizeIdentity(input: string | undefined): Identity | undefined {
   if (input === undefined) return undefined;
   const normalized = input.trim().toLowerCase();
-  if (!normalized) return undefined;
-  for (const identity of IDENTITIES) {
-    if (identity === normalized || IDENTITY_META[identity].aliases.includes(normalized)) return identity;
-  }
-  return undefined;
+  return isIdentity(normalized) ? normalized : undefined;
 }
 
 export function resolveIdentity(input: unknown): Identity {

@@ -6,6 +6,7 @@ import { getConfig } from "../../store/config.js";
 import { composerEffortLabel, formatComposerMeta } from "../../ui-core/composer/composer-meta.js";
 import { useServices } from "../../ui-core/react/providers.js";
 import { clipSegment, modeIndicatorPresentation } from "../../ui-core/rendering/status-segments.js";
+import { identitySwitchHintLabel } from "../../ui-core/rendering/identity-switcher.js";
 import { Chrome } from "../chrome/Chrome.js";
 import { Composer } from "../chrome/Composer.js";
 import { jumpToLatestOverlay } from "../chrome/jump-to-latest-row.js";
@@ -159,12 +160,6 @@ export function ClassicApp(
       session.thinking,
     ),
   );
-  const frame = useMemo(
-    () => composerFrame({ columns, allocatedRows: layout.composer, text: composer.state.text, mode: session.mode, followUpMode: session.followUpMode, phase, unicode: feed.ink.unicode, metaLabel, themeHint: services.capabilities.themeHint, identity: session.identity }),
-    [columns, layout.composer, composer.state.text, session.mode, session.followUpMode, phase, feed.ink.unicode, metaLabel, services.capabilities.themeHint, session.identity],
-  );
-  const blinkOn = Math.floor(snapshot.animationTick / 2) % 2 === 0;
-  const frameWithBlink = useMemo(() => ({ ...frame, showCaret: frame.showCaret && blinkOn }), [frame, blinkOn]);
   const statusInput: StatusViewInput = {
     ink: feed.ink,
     // Full terminal width, like the composer above it and the OpenTUI status line.
@@ -192,6 +187,14 @@ export function ClassicApp(
     identity: session.identity,
     historyLength: session.historyLength,
   };
+  const switcherColumns = expanded ? undefined : identitySwitcherHitColumns(statusInput);
+  const identitySwitchHint = switcherColumns === undefined ? undefined : identitySwitchHintLabel(session.identity);
+  const frame = useMemo(
+    () => composerFrame({ columns, allocatedRows: layout.composer, text: composer.state.text, mode: session.mode, followUpMode: session.followUpMode, phase, unicode: feed.ink.unicode, metaLabel, themeHint: services.capabilities.themeHint, identity: session.identity, identitySwitchHint }),
+    [columns, layout.composer, composer.state.text, session.mode, session.followUpMode, phase, feed.ink.unicode, metaLabel, services.capabilities.themeHint, session.identity, identitySwitchHint],
+  );
+  const blinkOn = Math.floor(snapshot.animationTick / 2) % 2 === 0;
+  const frameWithBlink = useMemo(() => ({ ...frame, showCaret: frame.showCaret && blinkOn }), [frame, blinkOn]);
   const chipColumns = expanded ? undefined : contextLimitChipColumns(statusInput);
   const chipLeft = chipColumns?.left;
   const chipWidth = chipColumns?.width ?? 0;
@@ -202,7 +205,6 @@ export function ClassicApp(
       : { left: chipLeft, top: statusTop, width: chipWidth };
     return () => { wiring.contextLimitHitRegion = undefined; };
   }, [wiring, chipLeft, statusTop, chipWidth]);
-  const switcherColumns = expanded ? undefined : identitySwitcherHitColumns(statusInput);
   const developerLeft = switcherColumns?.developer?.left;
   const developerWidth = switcherColumns?.developer?.width;
   const hackerLeft = switcherColumns?.hacker?.left;

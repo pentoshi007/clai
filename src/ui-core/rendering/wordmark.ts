@@ -1,5 +1,6 @@
 import chalk from "chalk";
 import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
+import { ORANGE_PALETTE } from "./theme.js";
 
 const COMPACT_I: readonly string[] = [
   "##",
@@ -127,7 +128,7 @@ export const WORDMARK_TOP_HEX = "#12D9B0";
 
 export const WORDMARK_RAMPS: Readonly<Record<Identity, readonly string[]>> = {
   developer: [WORDMARK_TOP_HEX, "#1FE4DA", "#2EEBFF", "#8FEFFF"],
-  hacker: ["#B83B2E", "#CE4B3B", "#E05A47", "#F29485"],
+  hacker: [ORANGE_PALETTE.orange, ORANGE_PALETTE.orangeMid, ORANGE_PALETTE.orangeLight, ORANGE_PALETTE.orangePale],
 };
 
 const RAMP_STEPS = 12;
