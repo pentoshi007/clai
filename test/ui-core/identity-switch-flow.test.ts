@@ -7,6 +7,12 @@ import {
 import { attachCommandHandlers } from "../../src/ui-core/commands/command-handlers.js";
 import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
 import type { PersistencePort } from "../../src/app/ports/persistence-port.js";
+import { chordFromKey } from "../../src/classic/input/chord-from-key.js";
+import { RawDecoder } from "../../src/classic/input/raw-decoder.js";
+import { FeedBlockCache, buildFeedBlocks } from "../../src/classic/feed/feed-blocks.js";
+import { createInkTheme } from "../../src/classic/render/ink-theme.js";
+import type { Identity } from "../../src/identity.js";
+import { feedView, scriptedTurn } from "../classic/feed/fixture.js";
 
 function fakePersistence(): PersistencePort {
   return {
@@ -220,5 +226,51 @@ describe("identity switch flow", () => {
     expect(services.router.resolve("ctrl+i", "global")).toBe("app.cycle-identity");
     expect(services.router.resolve("ctrl+i", "composer")).toBe("app.cycle-identity");
     expect(services.router.resolve("tab", "global")).toBe("focus.next-region");
+  });
+
+  it("keeps 0x09 as Tab and routes CSI-u Ctrl+I and F6 to the identity cycle", () => {
+    const services = buildServices();
+    const decode = (bytes: string): string => {
+      const decoder = new RawDecoder();
+      const key = [...decoder.push(bytes), ...decoder.flush()]
+        .flatMap((event) => (event.type === "key" ? [event.key] : []))
+        .at(0);
+      if (!key) throw new Error(`no key event for ${JSON.stringify(bytes)}`);
+      return chordFromKey(key);
+    };
+
+    const tab = decode("\t");
+    expect(tab).toBe("tab");
+    expect(services.router.resolve(tab, "global")).toBe("focus.next-region");
+    const ctrlI = decode("\x1b[105;5u");
+    expect(ctrlI).toBe("ctrl+i");
+    expect(services.router.resolve(ctrlI, "global")).toBe("app.cycle-identity");
+    const f6 = decode("\x1b[17~");
+    expect(f6).toBe("f6");
+    expect(services.router.resolve(f6, "global")).toBe("app.cycle-identity");
+  });
+
+  it("invalidates cached Classic feed blocks when the identity switches", async () => {
+    const services = buildServices();
+    const turn = scriptedTurn();
+    const cache = new FeedBlockCache();
+    const viewFor = (identity: Identity) => ({
+      ...feedView(turn, { columns: 80 }),
+      ink: createInkTheme({ themeHint: "dark", colorMode: "truecolor", unicode: true, identity }),
+    });
+
+    const developer = buildFeedBlocks(turn.state, viewFor(services.session.getState().identity), cache);
+    const closedDeveloper = developer.filter((block) => !block.open);
+    expect(closedDeveloper.length).toBeGreaterThan(0);
+
+    await services.commands.dispatch({ name: "identity", args: "hacker" });
+    const identity = services.session.getState().identity;
+    expect(identity).toBe("hacker");
+    const hacker = buildFeedBlocks(turn.state, viewFor(identity), cache);
+    for (const block of closedDeveloper) {
+      const repainted = hacker.find((candidate) => candidate.itemId === block.itemId);
+      expect(repainted, block.itemId).toBeDefined();
+      expect(repainted, block.itemId).not.toBe(block);
+    }
   });
 });
