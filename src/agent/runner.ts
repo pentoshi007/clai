@@ -184,6 +184,7 @@ export interface AgentRunOptions {
   askUser?: QuestionPort["ask"] | undefined;
   session?: SessionPolicy | undefined;
   mode?: Mode | undefined;
+  identity?: import("../identity.js").Identity | undefined;
   displayPrompt?: string | null | undefined;
   previousTurn?: PreviousTurnSignal | undefined;
   steering?: SteerInbox | undefined;
@@ -262,7 +263,8 @@ function turnRouting(
   const effectiveLimit = effectiveContextWindowTokens(loop.provider, loop.model, currentContextLimitTokens());
   const useCompactSystemPrompt = shouldUseCompactSystemPrompt(inputTokenBudget, effectiveLimit);
   const routing = createToolRouting({
-    mode, mcpPresent: Boolean(options.mcp), subagents: session.subagents?.enabled ?? false,
+    mode, identity: options.identity ?? session.identity,
+    mcpPresent: Boolean(options.mcp), subagents: session.subagents?.enabled ?? false,
     toolCalling, useCompactSystemPrompt: () => useCompactSystemPrompt,
     compactPromptModes: session.compactPromptModes ??= new Map(),
   });

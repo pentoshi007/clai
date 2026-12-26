@@ -18,6 +18,7 @@ import {
   renderRequestEnvironmentContext,
 } from "../prompts/index.js";
 import { getConfig, getProviderModel } from "../store/config.js";
+import type { Identity } from "../identity.js";
 import { ensureProviderConfigured } from "../commands/providers.js";
 import { loadProjectContext } from "../store/project.js";
 import { loadAgentInstructions } from "../instructions/load.js";
@@ -45,6 +46,7 @@ export interface AskActionRequired {
 export interface AskOptions {
   provider?: ProviderId | undefined;
   model?: string | undefined;
+  identity?: Identity | undefined;
   history?: ChatMessage[] | undefined;
   signal?: AbortSignal | undefined;
   images?: ChatImage[] | undefined;
@@ -164,6 +166,7 @@ async function buildAskMessages(
     nativeTools: native,
     stableEnvironment: true,
     imageView: modelSupportsVision(provider, model),
+    identity: options.identity,
   });
   const userMessage: ChatMessage = { role: "user", content: prompt };
   if (options.images && options.images.length > 0) {
@@ -349,6 +352,7 @@ async function resolveAskAnswer(
         nativeTools: native,
         stableEnvironment: true,
         imageView: modelSupportsVision(routeProvider, routeModel),
+        identity: options.identity,
       }),
     };
   };

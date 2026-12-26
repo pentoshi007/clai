@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { detectSystem } from "../os/detect.js";
 import { EMBEDDED_PROMPTS } from "./embedded.js";
 import { getActiveSessionScratchDir } from "../store/session-workspace.js";
+import type { Identity } from "../identity.js";
 
 
 export function scratchDirFor(cwd: string): string {
@@ -427,6 +428,7 @@ export function renderAskSystemPrompt(options?: {
   nativeTools?: boolean;
   stableEnvironment?: boolean;
   imageView?: boolean;
+  identity?: Identity | undefined;
 }): string {
   const stableEnvironment = Boolean(options?.stableEnvironment);
   const rendered = renderPromptTemplate(
@@ -446,6 +448,7 @@ export function renderAgentSystemPrompt(
     imageView?: boolean;
     subagents?: boolean;
     pentest?: boolean;
+    identity?: Identity | undefined;
   },
 ): string {
   let template = agentPrompt;
@@ -484,6 +487,7 @@ export function renderCompactAgentSystemPrompt(
     stableEnvironment?: boolean;
     imageView?: boolean;
     subagents?: boolean;
+    identity?: Identity | undefined;
   },
 ): string {
   const stableEnvironment = Boolean(options?.stableEnvironment);
