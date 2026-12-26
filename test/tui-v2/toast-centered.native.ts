@@ -27,7 +27,7 @@ for (const width of [16, 40, 80, 120]) {
           await new Promise<void>(resolve => setTimeout(resolve, 260));
           await setup.flush();
         });
-        const plate = RGBA.fromHex(theme.aqua);
+        const plate = RGBA.fromHex(theme.toastBg);
         const plateRows = setup.captureSpans().lines.filter(line =>
           line.spans.some(span => span.bg.equals(plate) && span.width > 0),
         ).length;
@@ -81,7 +81,7 @@ for (const width of [16, 40, 80, 120]) {
               });
             }
             const lines = setup.captureSpans().lines;
-            const plate = RGBA.fromHex(theme.aqua);
+            const plate = RGBA.fromHex(theme.toastBg);
             const rows = lines.flatMap((line, index) =>
               line.spans.some(span => span.bg.equals(plate) && span.width > 0) ? [index] : []);
             const groups: number[][] = [];

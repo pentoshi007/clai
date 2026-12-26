@@ -116,8 +116,8 @@ function ToastPill(props: {
   const { item, theme, top, left, width, bodyLines, visibility, onViewFull } = props;
   if (visibility <= 0.02) return null;
 
-  const plate = theme.aqua;
-  const textFg = colorHex(theme.background);
+  const plate = colorHex(theme.toastBg);
+  const textFg = colorHex(theme.white);
   const dim = visibility < 0.85;
   const attrs = dim
     ? TextAttributes.BOLD | TextAttributes.DIM
@@ -204,7 +204,7 @@ function ToastHostImpl(props: ToastHostProps): ReactNode {
         content={centerChromeRow(content, size.width)}
         style={{
           position: "absolute", top: 0, left: size.marginX, width: size.width, height: 1,
-          zIndex: 1000, fg: colorHex(theme.background), bg: theme.aqua,
+          zIndex: 1000, fg: colorHex(theme.white), bg: colorHex(theme.toastBg),
         }}
       />
     );

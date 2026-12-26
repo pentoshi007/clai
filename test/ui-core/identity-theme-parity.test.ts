@@ -40,6 +40,7 @@ const BRAND_TOKENS = [
   "cyan",
   "markdownHighlight",
   "chipTeal",
+  "toastBg",
   "accent",
   "toolOutput",
 ] as const satisfies readonly ThemeColorToken[];
@@ -97,6 +98,7 @@ const DEVELOPER_BRAND: Readonly<Record<"dark" | "light", Readonly<Record<(typeof
     cyan: "#67E8F9",
     markdownHighlight: "#11A8CD",
     chipTeal: "#0E7490",
+    toastBg: "#155E75",
     accent: "#5cc8ff",
     toolOutput: "#7DD3FC",
   },
@@ -109,6 +111,7 @@ const DEVELOPER_BRAND: Readonly<Record<"dark" | "light", Readonly<Record<(typeof
     cyan: "#0891b2",
     markdownHighlight: "#11A8CD",
     chipTeal: "#0e7490",
+    toastBg: "#155E75",
     accent: "#0969da",
     toolOutput: "#0369a1",
   },
@@ -124,6 +127,7 @@ const HACKER_BRAND: Readonly<Record<"dark" | "light", Readonly<Record<(typeof BR
     cyan: ORANGE_PALETTE.orangeLight,
     markdownHighlight: ORANGE_PALETTE.orange,
     chipTeal: ORANGE_PALETTE.orangeDeep,
+    toastBg: ORANGE_PALETTE.orangeDark,
     accent: ORANGE_PALETTE.orange,
     toolOutput: ORANGE_PALETTE.orangeLight,
   },
@@ -136,6 +140,7 @@ const HACKER_BRAND: Readonly<Record<"dark" | "light", Readonly<Record<(typeof BR
     cyan: ORANGE_PALETTE.orange,
     markdownHighlight: ORANGE_PALETTE.orange,
     chipTeal: ORANGE_PALETTE.orangeDeep,
+    toastBg: ORANGE_PALETTE.orangeDark,
     accent: ORANGE_PALETTE.orange,
     toolOutput: ORANGE_PALETTE.orange,
   },
@@ -167,6 +172,19 @@ function ansi256Rgb(index: number): readonly [number, number, number] {
 
 function isWarm(rgb: readonly [number, number, number]): boolean {
   return rgb[0] > rgb[1] && rgb[0] > rgb[2];
+}
+
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5]
+    .map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255)
+    .map((value) => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+function contrastRatio(a: string, b: string): number {
+  const first = luminance(colorHex(a));
+  const second = luminance(colorHex(b));
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 }
 
 const SGR_BY_COLOR: Readonly<Record<"red" | "redBright" | "cyan" | "cyanBright", number>> = {
@@ -257,6 +275,7 @@ describe("identity theme parity", () => {
       orangeLight: "#EB9F7F",
       orangePale: "#F59575",
       orangeDeep: "#B85532",
+      orangeDark: "#8F3F22",
       orangeCream: "#FFE7DD",
     });
   });
@@ -314,18 +333,14 @@ describe("identity theme parity", () => {
 
   it.each(HINTS)("keeps hacker %s chip backgrounds readable with white text", (hint) => {
     const theme = themeFor(hint, "hacker");
-    const luminance = (hex: string): number => {
-      const [r, g, b] = [1, 3, 5]
-        .map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255)
-        .map((value) => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
-      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
-    };
-    const ratio = (a: string, b: string): number => {
-      const first = luminance(colorHex(a));
-      const second = luminance(colorHex(b));
-      return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
-    };
-    expect(ratio(theme.chipTeal, theme.white)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(theme.chipTeal, theme.white)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(HINTS)("keeps %s toast backgrounds readable with white text in both identities", (hint) => {
+    for (const identity of ["developer", "hacker"] as const) {
+      const theme = themeFor(hint, identity);
+      expect(contrastRatio(theme.toastBg, theme.white), `${hint} ${identity} toastBg`).toBeGreaterThanOrEqual(7);
+    }
   });
 
   it.each(HINTS)("hacker %s theme leaves every non-brand token identical to developer", (hint) => {

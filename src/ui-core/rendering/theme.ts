@@ -19,6 +19,7 @@ export const ORANGE_PALETTE = Object.freeze({
   orangeLight: "#EB9F7F",
   orangePale: "#F59575",
   orangeDeep: "#B85532",
+  orangeDark: "#8F3F22",
   orangeCream: "#FFE7DD",
 } as const);
 
@@ -50,6 +51,7 @@ export interface Theme {
   readonly spinner: string;
   readonly queued: string;
   readonly chipTeal: string;
+  readonly toastBg: string;
   readonly chipIndigo: string;
   readonly prompt: string;
   readonly thinking: string;
@@ -119,6 +121,7 @@ const DARK_DEV_THEME: Theme = Object.freeze({
   spinner: ORANGE_PALETTE.orangeLight,
   queued: "#854D0E",
   chipTeal: "#0E7490",
+  toastBg: "#155E75",
   chipIndigo: ORANGE_PALETTE.orangeDeep,
   prompt: "#B45309",
   thinking: "#A78BFA",
@@ -186,6 +189,7 @@ const LIGHT_DEV_THEME: Theme = Object.freeze({
   spinner: ORANGE_PALETTE.orangeDeep,
   queued: "#854D0E",
   chipTeal: "#0e7490",
+  toastBg: "#155E75",
   chipIndigo: ORANGE_PALETTE.orangeDeep,
   prompt: "#b45309",
   thinking: "#7c3aed",
@@ -234,6 +238,7 @@ const HACKER_DARK_OVERRIDES = {
   cyan: ORANGE_PALETTE.orangeLight,
   markdownHighlight: ORANGE_PALETTE.orange,
   chipTeal: ORANGE_PALETTE.orangeDeep,
+  toastBg: ORANGE_PALETTE.orangeDark,
   accent: ORANGE_PALETTE.orange,
   toolOutput: ORANGE_PALETTE.orangeLight,
 } as const satisfies Partial<Theme>;
@@ -247,6 +252,7 @@ const HACKER_LIGHT_OVERRIDES = {
   cyan: ORANGE_PALETTE.orange,
   markdownHighlight: ORANGE_PALETTE.orange,
   chipTeal: ORANGE_PALETTE.orangeDeep,
+  toastBg: ORANGE_PALETTE.orangeDark,
   accent: ORANGE_PALETTE.orange,
   toolOutput: ORANGE_PALETTE.orange,
 } as const satisfies Partial<Theme>;

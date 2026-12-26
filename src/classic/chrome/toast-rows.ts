@@ -123,8 +123,8 @@ export function toastLayout(input: ToastViewInput): ToastLayout {
       const text = buttonHere ? `${body.trim()} ${button}` : body;
       const pillWidth = Math.min(maxPill, Math.max(16, layoutWidth(text) + H_PAD * 2));
       const pill = ink.style(centerChromeRow(text.trim(), pillWidth), {
-        bg: "aqua",
-        fg: "background",
+        bg: "toastBg",
+        fg: "white",
         bold: true,
       });
       const leftPad = Math.max(0, Math.floor((width - pillWidth) / 2));

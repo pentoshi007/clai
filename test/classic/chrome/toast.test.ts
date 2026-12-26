@@ -80,17 +80,21 @@ describe("toast rows", () => {
   it("uses one identity accent color for every toast level", () => {
     const painted = (level: ToastLevel, ink = colored) =>
       toastRows({ ink, columns: 40, allocatedRows: 2, toasts: [toast("msg", level)] })[0]!;
-    const developerPlate = "\x1b[48;2;46;235;255m";
+    const developerPlate = "\x1b[48;2;21;94;117m";
+    const whiteText = "\x1b[38;2;255;255;255m";
     for (const level of ["success", "warn", "error", "info"] as const) {
       const row = painted(level);
       expect(row).toContain(developerPlate);
+      expect(row).toContain(whiteText);
+      expect(row).not.toContain("\x1b[38;2;0;0;0m");
       expect(row).not.toContain("\x1b[48;2;22;101;52m");
       expect(row).not.toContain("\x1b[48;2;153;27;27m");
     }
     const hackerInk = createInkTheme({ themeHint: "dark", colorMode: "truecolor", unicode: true, identity: "hacker" });
     for (const level of ["success", "warn", "error", "info"] as const) {
       const row = painted(level, hackerInk);
-      expect(row).toContain("\x1b[48;2;215;119;87m");
+      expect(row).toContain("\x1b[48;2;143;63;34m");
+      expect(row).toContain(whiteText);
       expect(row).not.toContain(developerPlate);
     }
   });
