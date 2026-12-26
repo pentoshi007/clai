@@ -357,7 +357,7 @@ Use 1–8 sequential reads on one active server, followed by a single return. JS
 
 Long descriptions are shortened for inline context. With **Save command outputs** enabled in `/settings`, large results can use output artifacts. Normal MCP calls preserve structured results, images and resource links. Use the normal call path for media. Only use trusted servers: descriptions and results remain external data, and read-only labels come from the server.
 
-See [MCP utilization measurements](docs/mcp-utilization.md) for reproducible offline scores and paired live runs, including provider cache counters, latency and argument failures.
+Run `npm run bench:mcp` to reproduce offline MCP utilization scores and paired measurements.
 
 ## Troubleshooting
 

@@ -172,41 +172,39 @@
 <text x="646 654.4 662.8 671.2 679.6" y="131" fill="#5fd75f">Token</text>
 <text x="696.4 704.8 713.2 721.6 730 738.4 746.8" y="131" fill="#5fd75f">Factory</text>
 <text x="503.2 511.6 520 528.4 536.8 545.2" y="149" fill="#ffffff" font-weight="700">effort</text>
-<text x="587.2 595.6 604" y="149" fill="#ff55ff">max</text>
+<text x="587.2 595.6 604" y="149" fill="#d77757">max</text>
 <text x="503.2 511.6 520 528.4 536.8 545.2 553.6" y="167" fill="#ffffff" font-weight="700">version</text>
-<text x="587.2 595.6 604 612.4 620.8 629.2" y="167" fill="#f4f4f5">5.20.0</text>
+<text x="587.2 595.6 604 612.4 620.8" y="167" fill="#f4f4f5">6.0.0</text>
 <text x="503.2 511.6 520 528.4 536.8" y="203" fill="#ffffff" font-weight="700">AGENT</text>
 <text x="553.6 562 570.4 578.8" y="203" fill="#ffffff" font-weight="700">MODE</text>
 <text x="620.8 629.2 637.6 646 654.4" y="203" fill="#ffffff">PERMS</text>
 <text x="679.6 688 696.4 704.8 713.2 721.6 730 738.4 746.8 755.2 763.6" y="203" fill="#ffffff" font-weight="700">FULL-ACCESS</text>
-<text x="192.4 200.8" y="275" fill="#f4f4f5">AI</text>
-<text x="217.6 226 234.4 242.8 251.2 259.6" y="275" fill="#f4f4f5">coding</text>
-<text x="276.4" y="275" fill="#f4f4f5">&amp;</text>
-<text x="293.2 301.6 310 318.4 326.8 335.2 343.6 352" y="275" fill="#f4f4f5">security</text>
-<text x="368.8 377.2 385.6 394 402.4" y="275" fill="#f4f4f5">agent</text>
-<text x="419.2 427.6 436" y="275" fill="#f4f4f5">for</text>
-<text x="452.8 461.2 469.6" y="275" fill="#f4f4f5">the</text>
-<text x="486.4 494.8 503.2 511.6 520 528.4 536.8 545.2" y="275" fill="#f4f4f5">terminal</text>
-<text x="562" y="275" fill="#f4f4f5">·</text>
-<text x="578.8 587.2 595.6 604" y="275" fill="#f4f4f5">ask,</text>
-<text x="620.8 629.2 637.6 646" y="275" fill="#f4f4f5">plan</text>
-<text x="662.8" y="275" fill="#f4f4f5">&amp;</text>
-<text x="679.6 688 696.4 704.8 713.2" y="275" fill="#f4f4f5">agent</text>
-<text x="730 738.4 746.8 755.2 763.6" y="275" fill="#f4f4f5">modes</text>
+<text x="242.8 251.2" y="275" fill="#f4f4f5">AI</text>
+<text x="268 276.4 284.8 293.2 301.6 310" y="275" fill="#f4f4f5">coding</text>
+<text x="326.8 335.2 343.6 352 360.4" y="275" fill="#f4f4f5">agent</text>
+<text x="377.2 385.6 394" y="275" fill="#f4f4f5">for</text>
+<text x="410.8 419.2 427.6" y="275" fill="#f4f4f5">the</text>
+<text x="444.4 452.8 461.2 469.6 478 486.4 494.8 503.2" y="275" fill="#f4f4f5">terminal</text>
+<text x="520" y="275" fill="#f4f4f5">·</text>
+<text x="536.8 545.2 553.6 562" y="275" fill="#f4f4f5">ask,</text>
+<text x="578.8 587.2 595.6 604" y="275" fill="#f4f4f5">plan</text>
+<text x="620.8" y="275" fill="#f4f4f5">&amp;</text>
+<text x="637.6 646 654.4 662.8 671.2" y="275" fill="#f4f4f5">agent</text>
+<text x="688 696.4 704.8 713.2 721.6" y="275" fill="#f4f4f5">modes</text>
 <text x="125.2 133.6 142 150.4 158.8 167.2 175.6" y="293" fill="#5fd75f" font-weight="700">Welcome</text>
 <text x="192.4 200.8" y="293" fill="#5fd75f" font-weight="700">to</text>
 <text x="217.6 226 234.4 242.8" y="293" fill="#5fd75f" font-weight="700">clai</text>
-<text x="259.6 268 276.4 284.8 293.2 301.6 310 318.4" y="293" fill="#5fd75f" font-weight="700">v5.20.0!</text>
-<text x="343.6 352 360.4 368.8 377.2" y="293" fill="#67e8f9">/help</text>
-<text x="394 402.4 410.8 419.2 427.6 436 444.4 452.8" y="293" fill="#a1a1aa">commands</text>
-<text x="469.6" y="293" fill="#71717a">·</text>
-<text x="486.4 494.8 503.2 511.6 520 528.4 536.8 545.2" y="293" fill="#67e8f9">/history</text>
-<text x="562 570.4 578.8 587.2" y="293" fill="#a1a1aa">past</text>
-<text x="604 612.4 620.8 629.2 637.6" y="293" fill="#a1a1aa">chats</text>
-<text x="654.4" y="293" fill="#71717a">·</text>
-<text x="671.2 679.6 688 696.4 704.8 713.2 721.6 730 738.4" y="293" fill="#67e8f9">shift+tab</text>
-<text x="755.2 763.6 772 780.4 788.8 797.2" y="293" fill="#a1a1aa">switch</text>
-<text x="814 822.4 830.8 839.2" y="293" fill="#a1a1aa">mode</text>
+<text x="259.6 268 276.4 284.8 293.2 301.6 310" y="293" fill="#5fd75f" font-weight="700">v6.0.0!</text>
+<text x="335.2 343.6 352 360.4 368.8" y="293" fill="#67e8f9">/help</text>
+<text x="385.6 394 402.4 410.8 419.2 427.6 436 444.4" y="293" fill="#a1a1aa">commands</text>
+<text x="461.2" y="293" fill="#71717a">·</text>
+<text x="478 486.4 494.8 503.2 511.6 520 528.4 536.8" y="293" fill="#67e8f9">/history</text>
+<text x="553.6 562 570.4 578.8" y="293" fill="#a1a1aa">past</text>
+<text x="595.6 604 612.4 620.8 629.2" y="293" fill="#a1a1aa">chats</text>
+<text x="646" y="293" fill="#71717a">·</text>
+<text x="662.8 671.2 679.6 688 696.4 704.8 713.2 721.6 730" y="293" fill="#67e8f9">shift+tab</text>
+<text x="746.8 755.2 763.6 772 780.4 788.8" y="293" fill="#a1a1aa">switch</text>
+<text x="805.6 814 822.4 830.8" y="293" fill="#a1a1aa">mode</text>
 <text x="24.4" y="329" fill="#f5b351">›</text>
 <text x="41.2 49.6 58" y="329" fill="#f4f4f5">Add</text>
 <text x="74.8" y="329" fill="#f4f4f5">a</text>
@@ -315,8 +313,8 @@
 <text x="192.4 200.8 209.2 217.6 226 234.4" y="815" fill="#67e8f9">ctrl+O</text>
 <text x="251.2 259.6" y="815" fill="#67e8f9">to</text>
 <text x="276.4 284.8 293.2 301.6 310 318.4" y="815" fill="#67e8f9">expand</text>
-<text x="16" y="869" fill="#ff55ff" font-weight="700">◆</text>
-<text x="32.8 41.2 49.6 58 66.4 74.8 83.2 91.6" y="869" fill="#ff55ff" font-weight="700">Response</text>
+<text x="16" y="869" fill="#d77757" font-weight="700">◆</text>
+<text x="32.8 41.2 49.6 58 66.4 74.8 83.2 91.6" y="869" fill="#d77757" font-weight="700">Response</text>
 <text x="32.8 41.2 49.6 58 66.4" y="905" fill="#5fd75f">Added</text>
 <text x="83.2 91.6 100" y="905" fill="#11a8cd">GET</text>
 <text x="116.8 125.2 133.6 142 150.4 158.8 167.2" y="905" fill="#11a8cd">/health</text>
