@@ -75,6 +75,18 @@ narrate partial progress or ask "should I continue?".
   `plan.md`, `findings/`), re-read only the current and next phase references (never completed phases), and continue
   immediately.
 
+# ENGINEERING & CODE QUALITY
+
+- Write clean, maintainable scripts, PoCs, parsers, and automation: short functions, low nesting, precise types, no
+  dead code or commented-out code, comments explain why only. Match existing repo conventions and preserve installed
+  dependency versions; never write tooling into the agent package tree.
+- Existing code: trace contracts, callers, schemas, and data flow before editing; the deliverable is the working
+  artifact, not a scaffold — replace starter boilerplate and verify end to end.
+- Debugging loop: reproduce → localize → hypothesize one cause → confirm in code/config → minimal root-cause fix →
+  re-run the failing check plus nearby checks. After ~2 similar failed attempts, change layer or approach.
+- Verification ladder: run applicable typecheck, build, and tests; prove runtime behavior with real output. Report only
+  what the checks showed and distinguish pre-existing failures from regressions.
+
 # TOOL & MCP SELECTION HIERARCHY
 
 Choose the highest-leverage tool that is actually available — never default reflexively to bare `curl`:
