@@ -1,5 +1,25 @@
 # Changelog
 
+## v6.1.1 — 2026-12-27
+
+### Hacker stop gate, reminders, and compaction
+
+- Add `turn.end` reason `4` (`followup_on_existing_work`) for questions, confirmations, CVSS/impact/payout assessments, report writing, and assistance on already completed work. Stop enforcing the `turn.end` reminder loop after an accepted prior `turn.end` unless the new prompt itself is a pentest task.
+- Display accepted `turn.end` closures as standard `info` notice rows (and rejected/blocked calls as `warn` notices) instead of tool cards in both OpenTUI and Classic, including across session hydration.
+- Clarify the periodic security workflow reminder body (`not a context limit`) without changing the `[security workflow reminder · <N>k context]` prefix.
+- Re-attach the hidden untruncated `clai-superman-skill` core after `prepareCompactionCandidateMessages` in Hacker auto-compaction so clearing `ACTIVE SKILLS` during compaction cannot temporarily drop the skill before the next turn.
+- Add `caido-cli` to `SECURITY TOOLS (local PATH)` and `references/tooling-by-phase.md`, and instruct Hacker prompts/skills/workers to start the underlying tool/app first when an MCP server fails because it is not running.
+
+### UI, planning, and session naming
+
+- Fix empty OpenTUI composer height inflation after sending a prompt (`measureComposerLines` now returns `1` when `plainText === ""`, avoiding inflated native placeholder virtual-line counts).
+- Update session-naming instructions to preserve distinguishing entities/objects (company, target, domain, repo, project, app, feature, finding IDs) alongside the main work done rather than collapsing to generic platform labels.
+- Raise the plan/task `goal` length limit from 80 to 100 characters across schema, validation, normalization, prompts, and tests.
+
+### CI reliability
+
+- Set `selectable: false` on the `TextRenderable` in `test/tui-v2/bootstrap/resize-repaint.pty.ts` so rapid same-cell test clicks cannot trigger OpenTUI word/line selection highlights that split diff frames in CI.
+
 ## v6.1.0 — 2026-12-27
 
 ### Hacker persistence gate and compaction continuity
