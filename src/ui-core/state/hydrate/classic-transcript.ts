@@ -7,7 +7,8 @@ import { EMPTY_TRANSCRIPT_STATE } from "../transcript-types.js";
 import { flattenTranscriptHistory } from "../transcript-history.js";
 import { validLineChangeTotals } from "../../../app/controllers/session-changes.js";
 import { validGenerationMetrics } from "../../../llm/generation-metrics.js";
-import type { CompactedItem, ThinkingItem, ToolItem, ToolStatus, TranscriptItem, TranscriptState, TurnSummaryItem } from "../transcript-types.js";
+import { formatTurnEndNotice, parseTurnEndFromSummary, TURN_END_TOOL_NAME } from "../../../agent/turn-end.js";
+import type { CompactedItem, NoticeItem, ThinkingItem, ToolItem, ToolStatus, TranscriptItem, TranscriptState, TurnSummaryItem } from "../transcript-types.js";
 
 export interface HydrateResult {
   readonly state: TranscriptState;
@@ -47,10 +48,16 @@ function restoredThinking(base: Base, raw: Saved<"thinking">): ThinkingItem | un
   };
 }
 
-function restoredTool(base: Base, raw: Saved<"tool">, toolOutputs: Map<ToolCallId, string>): ToolItem | undefined {
+function restoredTool(base: Base, raw: Saved<"tool">, toolOutputs: Map<ToolCallId, string>): ToolItem | NoticeItem | undefined {
   const toolCallId = asToolCallId(base.id);
   const chatStatus = mapToolStatus(raw.status);
   const name = raw.name ?? "tool";
+  if (name === TURN_END_TOOL_NAME) {
+    if (chatStatus !== "ok") return undefined;
+    const parsed = parseTurnEndFromSummary(raw.summary ?? raw.output ?? "");
+    const text = parsed ? formatTurnEndNotice(parsed) : (raw.summary ?? raw.output ?? "turn.end").split("\n")[0]!.trim();
+    return { ...base, kind: "notice", level: "info", text, tone: "turn-end" };
+  }
   if (shouldHideQuietMetaToolInChat(name, chatStatus)) return undefined;
   const output = typeof raw.output === "string" ? raw.output : "";
   if (output) toolOutputs.set(toolCallId, output);
@@ -102,6 +109,9 @@ function restoredItem(base: Base, raw: ClassicTranscriptItem, toolOutputs: Map<T
     case "tool": return restoredTool(base, raw, toolOutputs);
     case "compacted": return restoredCompaction(base, raw);
     case "turn-summary": return restoredSummary(base, raw);
+    case "notice":
+      if (raw.tone !== "turn-end") return undefined;
+      return { ...base, kind: "notice", level: raw.level, text: raw.text, tone: "turn-end" };
     default: return undefined;
   }
 }

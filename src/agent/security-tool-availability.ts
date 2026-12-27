@@ -10,7 +10,7 @@ const RECOGNIZED_SECURITY_TOOLS = [
   "nuclei", "dalfox", "sqlmap", "jwt_tool",
   "hashcat", "john", "hydra", "medusa",
   "semgrep", "gitleaks", "trufflehog",
-  "jadx", "apktool", "ghidra", "radare2", "tshark", "mitmproxy", "interactsh-client",
+  "jadx", "apktool", "ghidra", "radare2", "tshark", "mitmproxy", "caido-cli", "interactsh-client",
   "aws", "az", "gcloud", "kubectl", "trivy", "syft", "grype", "checkov", "jq",
   "nikto", "binwalk", "exiftool", "frida", "objection", "adb", "ghidriff",
   "bandit", "gosec", "tfsec", "codeql", "garak", "netexec",
@@ -92,7 +92,7 @@ export function renderSecurityToolsBlock(present: ReadonlySet<string>): string {
     SECURITY_TOOLS_PREFIX,
     `Installed: ${installed.length ? installed.join(", ") : "none"}.`,
     ...(missing.length ? [`Missing: ${missing.join(", ")}.`] : []),
-    "Check mcp.list for connected/configured MCPs (e.g. caido/burp/zap, gmail/mail, chrome/firefox, clai-rea) before CLIs or custom scripts.",
+    "Check mcp.list for connected/configured MCPs (e.g. caido/burp/zap, gmail/mail, chrome/firefox, clai-rea) before CLIs or custom scripts; if an MCP fails because its tool/app is not running, start the tool first (e.g. Caido/caido-cli, Burp, ZAP) then connect/use the MCP.",
   ].join("\n");
 }
 

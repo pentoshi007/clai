@@ -144,6 +144,9 @@ function serializeTranscriptItem(
         changes: item.changes, generation: item.generation, tokens: item.tokens,
       };
     case "compacted": return serializeCompaction(item);
+    case "notice":
+      if (item.tone !== "turn-end" || item.level === "error") return undefined;
+      return { ...base, kind: "notice", level: item.level, text: item.text, tone: "turn-end" };
     default: return undefined;
   }
 }

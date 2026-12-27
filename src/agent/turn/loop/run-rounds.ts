@@ -891,10 +891,10 @@ export const runTurnRounds = async (
         if (!round.siblingFailed) {
           const emittedText = beforeTool.trim();
           const finalText = emittedText || turnEndFallbackText(round.turnEnd);
-          deps.writeNotice("info", `turn.end accepted (${round.turnEnd.reason})`);
           return finishWithAnswer(deps, {
             answer: finalText,
             displayAnswer: finalText,
+            turnEnd: round.turnEnd,
             ...(emittedText ? { alreadyEmitted: true } : {}),
           });
         }

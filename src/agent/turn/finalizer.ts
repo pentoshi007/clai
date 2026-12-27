@@ -7,6 +7,7 @@ import {
   renderTurnOutcome,
 } from "../turn-outcome.js";
 import { buildTurnHistory } from "../tool-call-parser.js";
+import type { TurnEndSummary } from "../turn-end.js";
 
 export interface TurnFinalizerPorts {
   readonly settleResponderClaims: () => void;
@@ -19,6 +20,7 @@ export interface TurnFinalizerPorts {
     outcome: TurnOutcome;
     finalAnswer: string;
     steps: number;
+    turnEnd?: TurnEndSummary | undefined;
   }) => void;
   readonly onMessages: ((messages: ChatMessage[]) => void) | undefined;
   readonly onOutcome: ((outcome: TurnOutcome) => void) | undefined;
@@ -33,6 +35,7 @@ export interface TurnFinalizerInput {
   readonly displayAnswer: string | undefined;
   readonly loopGuardStop: LoopGuardStopInfo | undefined;
   readonly answerAlreadyEmitted?: boolean | undefined;
+  readonly turnEnd?: TurnEndSummary | undefined;
 }
 
 export const finalizeTurn = (
@@ -74,7 +77,7 @@ export const finalizeTurn = (
     }
   }
   ports.onOutcome?.(outcome);
-  ports.emitTurnEnd({ outcome, finalAnswer: rendered, steps: input.steps });
+  ports.emitTurnEnd({ outcome, finalAnswer: rendered, steps: input.steps, ...(input.turnEnd ? { turnEnd: input.turnEnd } : {}) });
   return outcome;
 };
 
@@ -89,6 +92,7 @@ export const createTurnFinisher =
     displayAnswer?: string,
     loopGuardStop?: LoopGuardStopInfo,
     answerAlreadyEmitted?: boolean,
+    turnEnd?: TurnEndSummary,
   ): TurnOutcome =>
     finalizeTurn(ports, {
       answer,
@@ -99,4 +103,5 @@ export const createTurnFinisher =
       displayAnswer,
       loopGuardStop,
       ...(answerAlreadyEmitted ? { answerAlreadyEmitted } : {}),
+      ...(turnEnd ? { turnEnd } : {}),
     });

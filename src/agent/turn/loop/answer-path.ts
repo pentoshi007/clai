@@ -3,7 +3,7 @@ import { loadPlan } from "../../../store/plan.js";
 import { saveOutcomeState } from "../../outcomes.js";
 import { collapseRepeatedText, stripSentinelTokens } from "../../tool-call-parser.js";
 import { resolveFinalOutcome } from "../../turn/loop/final-outcome.js";
-import { requiresHackerTurnEnd } from "../../turn-end.js";
+import { requiresHackerTurnEnd, type TurnEndSummary } from "../../turn-end.js";
 import { handleModelOnlyRound, type ModelOnlyRoundDecision } from "./model-only-rounds.js";
 import { recoverMissingToolCall } from "../../turn/loop/tool-call-recovery.js";
 import type { TurnOutcome } from "../../turn-outcome.js";
@@ -57,6 +57,7 @@ async function checkTurnIntent(deps: TurnLoopDeps, input: AnswerPathInput, visib
     narrowNmapOperation: deps.narrowNmapOperation,
     pentestLikeTurn: deps.pentestLikeTurn,
     pentestSession: deps.pentestSession,
+    prompt: deps.prompt,
     messages: deps.messages,
   });
   return handleModelOnlyRound(
@@ -122,6 +123,7 @@ export const finishWithAnswer = async (
     readonly answer: string;
     readonly displayAnswer: string;
     readonly alreadyEmitted?: boolean | undefined;
+    readonly turnEnd?: TurnEndSummary | undefined;
   },
 ): Promise<TurnOutcome> => {
   const finalOutcome = await resolveFinalOutcome(
@@ -155,5 +157,6 @@ export const finishWithAnswer = async (
     input.displayAnswer,
     undefined,
     input.alreadyEmitted,
+    input.turnEnd,
   );
 };

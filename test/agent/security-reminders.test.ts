@@ -209,6 +209,7 @@ describe("maybeAppendSecurityReminder", () => {
     expect(first.content).toMatch(/references\/\*\.md/i);
     expect(first.content).toMatch(/mid-testing/i);
     expect(first.content).toMatch(/already done or not applicable/i);
+    expect(first.content).toMatch(/not a context limit/i);
     expect(first.content).toMatch(/full relevant\/related/i);
     expect(first.content).toMatch(/frontier\/dead-ends\/capabilities/i);
     expect(first.content).toMatch(/active-surface references again/i);

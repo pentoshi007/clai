@@ -40,7 +40,7 @@ Single-source-of-truth rules (prevent bloat and drift):
 - Never write the same finding report three times (`findings/.../README.md`, `reports/F-01.md`, `submission/.../README.md` + `SUBMISSION.md` + `DESCRIPTION-*.md`). Technical truth lives in `findings/F-01-<slug>.md`; `reports/assessment-report.md` links to it; `submission/F-01-<slug>/report.md` is the single reviewer-facing copy.
 - Keep `submission/` synced with confirmed `findings/` (list every confirmed finding or note why not ready in `ledger.md`).
 - Never save repeated copies of identical soft-404/challenge responses or raw downloaded JS bundles — store one file with a URL list, and keep throwaway probes in session scratch.
-- Never write custom stdio/HTTP MCP clients or read `~/.clai/mcp-oauth/` directly — check `mcp.list` and use `mcp.enable`/`mcp.call`.
+- Never write custom stdio/HTTP MCP clients or read `~/.clai/mcp-oauth/` directly — check `mcp.list` and use `mcp.enable`/`mcp.call` (if an MCP fails because its underlying tool/app is not running, start the tool/app or `caido-cli` first, then reconnect/use the MCP).
 
 `submission/` is a sealed box: the reviewer has no access to the rest of the workspace. Every script, report and evidence file inside it must reference only files inside that folder using relative paths — never `evidence/`, `findings/`, notes, absolute local paths or private links. Copy ONLY the minimal sanitized attachments referenced by `report.md` (once, into `attachments/`) and rerun any PoC from a clean copy of `submission/` alone.
 

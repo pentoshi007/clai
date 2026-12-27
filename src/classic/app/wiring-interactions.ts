@@ -395,7 +395,7 @@ export function itemTitle(item: TranscriptItem): string {
       return `${item.name} · output`;
     case "compacted":
       return "Compacted context";
-    case "notice": return item.tone === "goal" ? "Goal" : "Notice";
+    case "notice": return item.tone === "goal" ? "Goal" : item.tone === "turn-end" ? "Turn ended" : "Notice";
     case "turn-summary": return "Turn summary";
   }
 }

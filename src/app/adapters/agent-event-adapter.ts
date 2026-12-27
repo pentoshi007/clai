@@ -12,6 +12,7 @@ import type { OutputSpool } from "../events/event-buffer.js";
 import { readArtifactTail } from "../events/artifact-output.js";
 import type { EventSequencer } from "../events/sequencer.js";
 import { isQuietMetaTool, shouldHideQuietMetaToolInChat } from "./quiet-meta-tools.js";
+import { TURN_END_TOOL_NAME } from "../../agent/turn-end.js";
 
 const STEP_STATUS = /^step (\d+)$/;
 
@@ -29,6 +30,7 @@ export class AgentEventAdapter {
   private deferredReasoningText: string | undefined;
   private generation: GenerationMetrics | null | undefined;
   private readonly bufferedMetaTools = new Map<string, BufferedMetaTool>();
+  private readonly bufferedTurnEnds = new Set<string>();
 
   constructor(
     private readonly sequencer: EventSequencer,
@@ -40,6 +42,7 @@ export class AgentEventAdapter {
   setTurn(turnId: TurnId | undefined): void {
     if (this.turnId !== turnId) {
       this.bufferedMetaTools.clear();
+      this.bufferedTurnEnds.clear();
       this.reasoningSpan = 0;
       this.reasoningSpanOpen = false;
       this.generationStartSequence = undefined;
@@ -64,7 +67,7 @@ export class AgentEventAdapter {
   private ingestPendingTool(event: Extract<AgentEvent, { type: "tool-call-pending" }>): void {
     const reasoningId = this.reasoningSpanOpen ? this.currentReasoningId() : undefined;
     this.closeReasoningSpan();
-    if (isQuietMetaTool(event.name)) {
+    if (isQuietMetaTool(event.name) || event.name === TURN_END_TOOL_NAME) {
       if (reasoningId) {
         this.push("thinking-block", { messageId: this.sequencer.ids.message(), reasoningId, content: "" });
       }
@@ -193,6 +196,10 @@ export class AgentEventAdapter {
       case "tool-call": {
         this.closeReasoningSpan();
         const toolCallId = this.toolCallId(event.id);
+        if (event.name === TURN_END_TOOL_NAME) {
+          this.bufferedTurnEnds.add(toolCallId);
+          return;
+        }
         if (isQuietMetaTool(event.name)) {
           this.bufferedMetaTools.set(toolCallId, {
             name: event.name,
@@ -209,7 +216,7 @@ export class AgentEventAdapter {
       }
       case "tool-start": {
         const toolCallId = this.toolCallId(event.id);
-        if (this.bufferedMetaTools.has(toolCallId)) return;
+        if (this.bufferedTurnEnds.has(toolCallId) || this.bufferedMetaTools.has(toolCallId)) return;
         this.push("tool-started", {
           toolCallId,
         });
@@ -220,6 +227,7 @@ export class AgentEventAdapter {
         const ref = event.replace
           ? this.spool.replace(id, event.chunk)
           : this.spool.append(id, event.chunk);
+        if (this.bufferedTurnEnds.has(id)) return;
         const buffered = this.bufferedMetaTools.get(id);
         if (buffered) {
           buffered.outputRef = ref;
@@ -233,6 +241,15 @@ export class AgentEventAdapter {
         if (event.artifactPath) {
           const path = event.artifactPath;
           this.spool.retainArtifact(toolCallId, () => readArtifactTail(path));
+        }
+        if (this.bufferedTurnEnds.delete(toolCallId)) {
+          if (!event.ok) {
+            this.push("notice", {
+              level: "warn",
+              text: event.summary.split("\n")[0]?.trim() || "turn.end rejected",
+            });
+          }
+          return;
         }
         const buffered = this.bufferedMetaTools.get(toolCallId);
         if (buffered) {
@@ -258,6 +275,10 @@ export class AgentEventAdapter {
       }
       case "tool-blocked": {
         const toolCallId = this.toolCallId(event.id);
+        if (this.bufferedTurnEnds.delete(toolCallId)) {
+          this.push("notice", { level: "warn", text: event.reason });
+          return;
+        }
         const buffered = this.bufferedMetaTools.get(toolCallId);
         if (buffered) {
           if (shouldHideQuietMetaToolInChat(buffered.name, "blocked")) {
@@ -342,6 +363,7 @@ export class AgentEventAdapter {
           finalAnswer: event.finalAnswer,
           steps: event.steps,
           ...(this.generation ? { generation: this.generation } : {}),
+          ...(event.turnEnd ? { turnEnd: event.turnEnd } : {}),
         });
         return;
       case "turn-aborted": {

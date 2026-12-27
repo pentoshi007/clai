@@ -5,6 +5,7 @@ import { isProviderFailureStatus } from "../../../llm/key-rotation.js";
 import { isProviderMeasuredPrompt } from "../../../llm/provider-context-usage.js";
 import { stripToolCallSurfaces } from "../../rendering/strip-tool-surfaces.js";
 import { formatGoalUpdate } from "../../rendering/goal-format.js";
+import { formatTurnEndNotice } from "../../../agent/turn-end.js";
 import { appendItem, moveItemBefore, removeItem, updateItem } from "../transcript-struct.js";
 import { compactionFailureDetail } from "../transcript-types.js";
 import type { AssistantItem, CompactedItem, NoticeItem, NoticeLevel, ThinkingItem, TranscriptState, TurnSummaryItem } from "../transcript-types.js";
@@ -241,7 +242,11 @@ function applyCompacted(state: TranscriptState, event: EventFor<"compacted">): T
 }
 
 function applyTurnEnded(state: TranscriptState, event: EventFor<"turn-ended">): TranscriptState {
-  return appendTurnSummary(closePending(state, event), event, "completed");
+  const closed = closePending(state, event);
+  const next = event.payload.turnEnd
+    ? pushNotice(closed, event, "info", formatTurnEndNotice(event.payload.turnEnd), { tone: "turn-end" })
+    : closed;
+  return appendTurnSummary(next, event, "completed");
 }
 
 function applyTurnAborted(state: TranscriptState, event: EventFor<"turn-aborted">): TranscriptState {

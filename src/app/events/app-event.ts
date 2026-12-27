@@ -2,6 +2,7 @@ import type { ContextAttemptReference, ContextSnapshotScope } from "../../llm/co
 import type { GenerationMetrics } from "../../llm/generation-metrics.js";
 import type { SessionPlan } from "../../store/plan.js";
 import type { ProviderId, UsageCharge } from "../../types.js";
+import type { TurnEndSummary } from "../../agent/turn-end.js";
 import type { GoalUpdate } from "../controllers/goal-types.js";
 
 
@@ -157,7 +158,7 @@ export interface AppEventPayloads {
     readonly attempt?: ContextAttemptReference | undefined;
     readonly auxiliary?: true | undefined;
   };
-  "turn-ended": { readonly finalAnswer: string; readonly steps: number; readonly generation?: GenerationMetrics | undefined; readonly tokens?: number | undefined };
+  "turn-ended": { readonly finalAnswer: string; readonly steps: number; readonly generation?: GenerationMetrics | undefined; readonly tokens?: number | undefined; readonly turnEnd?: TurnEndSummary | undefined };
   "turn-aborted": { readonly reason?: string | undefined; readonly generation?: GenerationMetrics | undefined; readonly tokens?: number | undefined };
   "turn-error": { readonly message: string; readonly generation?: GenerationMetrics | undefined; readonly tokens?: number | undefined };
   "goal-updated": GoalUpdate;

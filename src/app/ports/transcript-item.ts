@@ -52,6 +52,7 @@ export interface NoticeItem {
   id: string;
   level: "info" | "warn";
   text: string;
+  tone?: "turn-end" | undefined;
   done: boolean;
 }
 

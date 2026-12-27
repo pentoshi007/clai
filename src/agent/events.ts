@@ -4,6 +4,7 @@ import type { DeferredReasoning } from "../llm/stream-events.js";
 import type { SessionPlan } from "../store/plan.js";
 import type { ProviderId, TokenUsage } from "../types.js";
 import type { TurnOutcome } from "./turn-outcome.js";
+import type { TurnEndSummary } from "./turn-end.js";
 
 export type AgentEvent =
   | {
@@ -44,7 +45,7 @@ export type AgentEvent =
     }
   | { type: "generation-progress"; metrics: GenerationProgress }
   | ({ type: "generation-completed" } & GenerationMeasurement)
-  | { type: "turn-end"; outcome: TurnOutcome; finalAnswer: string; steps: number }
+  | { type: "turn-end"; outcome: TurnOutcome; finalAnswer: string; steps: number; turnEnd?: TurnEndSummary | undefined }
   | { type: "turn-aborted" }
   | { type: "turn-error"; message: string }
   | {

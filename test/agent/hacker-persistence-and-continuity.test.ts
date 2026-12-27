@@ -5,16 +5,28 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../../src/types.js";
 import {
   evaluateTurnEndCall,
+  formatTurnEndNotice,
+  lastAcceptedTurnEndReason,
+  parseTurnEndFromSummary,
   requiresHackerTurnEnd,
   resolveTurnEndReason,
   TURN_END_MAX_REMINDERS,
   TURN_END_REMINDER_TEXT,
 } from "../../src/agent/turn-end.js";
+import { AgentEventAdapter } from "../../src/app/adapters/agent-event-adapter.js";
+import { createCountingIdFactory, EventSequencer } from "../../src/app/events/sequencer.js";
+import { OutputSpool } from "../../src/app/events/event-buffer.js";
+import { asSessionId, asTurnId, type AnyAppEvent } from "../../src/app/events/app-event.js";
+import { applyAppEvent } from "../../src/ui-core/state/transcript/apply-app-event.js";
+import { EMPTY_TRANSCRIPT_STATE, itemSearchText, transcriptItems, type CompactedItem } from "../../src/ui-core/state/transcript-types.js";
+import { buildFeedBlocks } from "../../src/classic/feed/feed-blocks.js";
+import { createInkTheme } from "../../src/classic/render/ink-theme.js";
+import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
+import { hydrateFromClassicTranscript, hydrateFromMessages } from "../../src/ui-core/state/transcript-hydrate.js";
 import { handleModelOnlyRound } from "../../src/agent/turn/loop/model-only-rounds.js";
 import { compactMessages, compactMessagesWithSummary, isCompactionMemoryMessage, shouldApplyAutoCompact } from "../../src/agent/context-manager.js";
 import { compactionSummaryText } from "../../src/agent/turn/compaction-messages.js";
 import { displayCompactSummary } from "../../src/ui-core/state/transcript-hydrate.js";
-import { itemSearchText, type CompactedItem } from "../../src/ui-core/state/transcript-types.js";
 import { compactedMcpTools, renderMcpContinuity, usedMcpHistory } from "../../src/agent/context/compaction-mcp.js";
 import { hasLoadedSupermanSkill, maybeAppendSecurityReminder, securityWorkflowReminderText } from "../../src/agent/security-reminders.js";
 import { createSessionPolicy } from "../../src/agent/session-policy.js";
@@ -36,10 +48,13 @@ const supermanBlock = formatHiddenSupermanSection({
 });
 
 describe("turn.end contract and reminder loop", () => {
-  it("accepts canonical reasons and 1/2/3 aliases while rejecting invalid or premature calls", () => {
+  it("accepts canonical reasons and 1/2/3/4 aliases while rejecting invalid or premature calls", () => {
     expect(resolveTurnEndReason("1")).toBe("exhaustive_no_findings");
     expect(resolveTurnEndReason(2)).toBe("exhaustive_all_found");
     expect(resolveTurnEndReason(" ONLY_HUMAN_BLOCKERS ")).toBe("only_human_blockers");
+    expect(resolveTurnEndReason("4")).toBe("followup_on_existing_work");
+    expect(resolveTurnEndReason(4)).toBe("followup_on_existing_work");
+    expect(resolveTurnEndReason(" FOLLOWUP_ON_EXISTING_WORK ")).toBe("followup_on_existing_work");
     expect(resolveTurnEndReason("done")).toBeUndefined();
 
     expect(evaluateTurnEndCall({ name: "turn.end", args: { reason: "1", summary: "clean" } }, [])).toMatchObject({
@@ -47,8 +62,130 @@ describe("turn.end contract and reminder loop", () => {
       reason: "exhaustive_no_findings",
       summary: "clean",
     });
+    expect(evaluateTurnEndCall({ name: "turn.end", args: { reason: "4", summary: "answered F-02" } }, [])).toMatchObject({
+      ok: true,
+      reason: "followup_on_existing_work",
+      summary: "answered F-02",
+    });
     expect(evaluateTurnEndCall({ name: "turn.end", args: { reason: "2" } }, ["notif-1"]).ok).toBe(false);
     expect(evaluateTurnEndCall({ name: "turn.end", args: { reason: "nope" } }, []).ok).toBe(false);
+    expect(formatTurnEndNotice({ reason: "only_human_blockers", summary: "Turnstile only" })).toBe(
+      "turn.end · 3 (only_human_blockers) — Turnstile only",
+    );
+    expect(formatTurnEndNotice({ reason: "followup_on_existing_work", summary: "" })).toBe(
+      "turn.end · 4 (followup_on_existing_work)",
+    );
+    expect(parseTurnEndFromSummary("Turn closed with reason 3 (only_human_blockers): desc\nTurnstile only")).toEqual({
+      reason: "only_human_blockers",
+      summary: "Turnstile only",
+    });
+  });
+
+  it("stops nagging after an accepted prior turn.end unless the new prompt is a pentest task", () => {
+    const priorClosed: ChatMessage[] = [
+      { role: "user", content: "pentest https://target.test" },
+      { role: "assistant", content: "Closed.", toolCalls: [{ id: "te-1", name: "turn.end", args: { reason: "only_human_blockers", summary: "Turnstile" } }] },
+      { role: "tool", toolCallId: "te-1", name: "turn.end", ok: true, content: "Turn closed" },
+    ];
+    expect(lastAcceptedTurnEndReason(priorClosed)).toBe("only_human_blockers");
+
+    const base = {
+      identity: "hacker" as const,
+      isPlanMode: false,
+      mode: "agent" as const,
+      informationalQuery: false,
+      idleOrSocialPrompt: false,
+      narrowNmapOperation: false,
+      pentestLikeTurn: true,
+      pentestSession: true,
+    };
+    const followupPrompt = "both have real impacts for company does it prioritize it? or just informational? and how much estimated payment and cvss severity";
+    expect(requiresHackerTurnEnd({
+      ...base,
+      prompt: followupPrompt,
+      messages: [...priorClosed, { role: "user", content: followupPrompt }],
+    })).toBe(false);
+    expect(requiresHackerTurnEnd({
+      ...base,
+      prompt: "write the submission report for F-02",
+      messages: [...priorClosed, { role: "user", content: "write the submission report for F-02" }],
+    })).toBe(false);
+    expect(requiresHackerTurnEnd({
+      ...base,
+      prompt: "pentest https://other.test",
+      messages: [...priorClosed, { role: "user", content: "pentest https://other.test" }],
+    })).toBe(true);
+
+    const rejectedPrior: ChatMessage[] = [
+      { role: "user", content: "pentest https://target.test" },
+      { role: "assistant", content: "", toolCalls: [{ id: "te-bad", name: "turn.end", args: { reason: "bad" } }] },
+      { role: "tool", toolCallId: "te-bad", name: "turn.end", ok: false, content: "Invalid" },
+    ];
+    expect(lastAcceptedTurnEndReason(rejectedPrior)).toBeUndefined();
+    expect(requiresHackerTurnEnd({
+      ...base,
+      prompt: "ok",
+      messages: [...rejectedPrior, { role: "user", content: "ok" }],
+    })).toBe(true);
+  });
+
+  it("renders accepted turn.end as an info notice rather than a tool block across adapter, classic, and hydration", () => {
+    const events: AnyAppEvent[] = [];
+    const adapter = new AgentEventAdapter(new EventSequencer(asSessionId("s1"), createCountingIdFactory()), new OutputSpool(), (event) => events.push(event));
+    adapter.setTurn(asTurnId("t1"));
+    adapter.ingest({ type: "turn-start", prompt: "pentest https://target.test" });
+    adapter.ingest({ type: "tool-call-pending", id: "c1", name: "turn.end" });
+    adapter.ingest({ type: "tool-call", id: "c1", name: "turn.end", argsDisplay: '{"reason":"only_human_blockers"}' });
+    adapter.ingest({ type: "tool-start", id: "c1" });
+    adapter.ingest({ type: "tool-output", id: "c1", chunk: "ok\n" });
+    adapter.ingest({ type: "tool-result", id: "c1", ok: true, summary: "Turn closed" });
+    adapter.ingest({ type: "tool-call", id: "c2", name: "turn.end", argsDisplay: '{"reason":"bad"}' });
+    adapter.ingest({ type: "tool-result", id: "c2", ok: false, summary: "Invalid turn.end reason." });
+    const outcome = createTurnOutcome({ status: "succeeded", answer: "done", steps: 1, remainingCriteria: [] });
+    adapter.ingest({
+      type: "turn-end",
+      outcome,
+      finalAnswer: "done",
+      steps: 1,
+      turnEnd: { reason: "only_human_blockers", summary: "Turnstile only" },
+    });
+    expect(events.some((event) => event.type === "tool-call" || event.type === "tool-result")).toBe(false);
+    expect(events.some((event) => event.type === "notice" && event.payload.level === "warn" && event.payload.text.includes("Invalid turn.end reason"))).toBe(true);
+
+    let state = EMPTY_TRANSCRIPT_STATE;
+    for (const event of events) state = applyAppEvent(state, event);
+    const items = transcriptItems(state);
+    expect(items.some((item) => item.kind === "tool")).toBe(false);
+    const notice = items.find((item) => item.kind === "notice");
+    expect(notice).toMatchObject({
+      kind: "notice",
+      level: "info",
+      tone: "turn-end",
+      text: "turn.end · 3 (only_human_blockers) — Turnstile only",
+    });
+
+    const blocks = buildFeedBlocks(state, { columns: 100, ink: createInkTheme("dark"), now: 0, generation: 1 });
+    expect(blocks.some((block) => block.kind === "tool")).toBe(false);
+    expect(blocks.some((block) => block.kind === "notice" && block.lines.join("\n").includes("turn.end · 3 (only_human_blockers) — Turnstile only"))).toBe(true);
+
+    const fromMessages = hydrateFromMessages([
+      { role: "user", content: "pentest https://target.test" },
+      { role: "assistant", content: "Done.", toolCalls: [{ id: "te-1", name: "turn.end", args: { reason: "4", summary: "Answered F-02" } }] },
+      { role: "tool", toolCallId: "te-1", name: "turn.end", ok: true, content: "Turn closed" },
+    ]);
+    expect(transcriptItems(fromMessages.state).some((item) => item.kind === "tool")).toBe(false);
+    expect(transcriptItems(fromMessages.state).some((item) => item.kind === "notice" && item.level === "info" && item.text === "turn.end · 4 (followup_on_existing_work) — Answered F-02")).toBe(true);
+
+    const fromClassic = hydrateFromClassicTranscript([
+      { kind: "notice", id: "n-old", level: "info", text: "session resumed", done: true },
+      { kind: "notice", id: "n-te", level: "info", tone: "turn-end", text: "turn.end · 4 (followup_on_existing_work) — Answered F-02", done: true },
+      { kind: "tool", id: "t-old", name: "turn.end", argsDisplay: "", output: "", status: "ok", summary: "Turn closed with reason 3 (only_human_blockers): desc\nTurnstile only", done: true },
+    ]);
+    const classicItems = transcriptItems(fromClassic.state);
+    expect(classicItems.some((item) => item.kind === "tool")).toBe(false);
+    expect(classicItems).toHaveLength(2);
+    expect(classicItems[0]).toMatchObject({ kind: "notice", level: "info", tone: "turn-end" });
+    expect(classicItems[1]).toMatchObject({ kind: "notice", level: "info", tone: "turn-end", text: "turn.end · 3 (only_human_blockers) — Turnstile only" });
   });
 
   it("gates turn.end strictly to active hacker agent-mode security turns", () => {
@@ -227,6 +364,7 @@ describe("140k security reminder hardening", () => {
     expect(text).toContain("fs.read the FULL relevant/related clai-superman-skill/references/*.md resources FIRST");
     expect(text).toContain("fs.read those full active-surface references again");
     expect(text).toContain("ignore items already done or not applicable here");
+    expect(text).toContain("not a context limit");
     expect(text).not.toContain("rg -l -i");
 
     const messages: ChatMessage[] = [{ role: "user", content: "pentest https://target.test" }];
@@ -289,11 +427,12 @@ describe("MCP continuity across Selection: off and compaction", () => {
 
 describe("security tool availability probe", () => {
   it("reports installed tools and substitutes for missing ones from local PATH", () => {
-    const rendered = renderSecurityToolsBlock(new Set(["subfinder", "ffuf", "nmap"]));
-    expect(rendered).toContain("Installed: subfinder, nmap, ffuf.");
+    const rendered = renderSecurityToolsBlock(new Set(["subfinder", "ffuf", "nmap", "caido-cli"]));
+    expect(rendered).toContain("Installed: subfinder, nmap, ffuf, caido-cli.");
     expect(rendered).toContain("amass (use subfinder)");
     expect(rendered).toContain("feroxbuster (use ffuf)");
     expect(rendered).toContain("Check mcp.list");
+    expect(rendered).toContain("start the tool first");
 
     const dir = mkdtempSync(join(tmpdir(), "clai-sectools-"));
     try {

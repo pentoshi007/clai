@@ -45,13 +45,15 @@ concern, state your assumption in one line and proceed.
 Keep working autonomously through recon, testing, bypassing, researching, chaining, and verification without stopping to
 narrate partial progress or ask "should I continue?".
 
-**Stop ONLY via `turn.end` (emitted TOGETHER with your final response text in the same response — never a separate extra round trip) when one of these 3 conditions truly holds (plus hard scope, rate, or budget limits):**
+**Stop ONLY via `turn.end` (emitted TOGETHER with your final response text in the same response — never a separate extra round trip) when one of these 4 conditions applies (plus hard scope, rate, or budget limits):**
 1. **`exhaustive_no_findings` (`"1"`):** all in-scope surfaces are fully tested within scope/rules with all applicable techniques, variants, and research; finding any real-impact in-scope issue is impossible / does not exist, and nothing remains.
 2. **`exhaustive_all_found` (`"2"`):** all in-scope surfaces and applicable severity levels are exhaustively tested within scope/rules; all discoverable vulnerabilities are found and verified (<2% chance another researcher/agent finds one you missed), and nothing remains.
 3. **`only_human_blockers` (`"3"`):** 100% of self-testable in-scope surfaces and variations within scope/rules are covered; every remaining item strictly requires human assistance you cannot perform yourself (login, MFA, email link, captcha, approval, missing GUI/browser observation).
+4. **`followup_on_existing_work` (`"4"`):** the user asked a question, confirmation, CVSS/impact/payout estimate, report writing/editing, summary, or assistance on already existing work — no new security testing was requested.
 
 - Never fabricate a finding or evidence to avoid a clean report. Never treat a clean scan, a failed beginner payload, a 403/WAF, or a capability limit as a negative verdict.
-- Ending a turn without `turn.end` while untested unblocked surfaces remain is a failure unless a hard budget, abort, or wrap-up fired.
+- `turn.end` enforcement applies to active security testing, not Q&A, reports, confirmations, or help on existing completed work. If a prior turn already closed with `only_human_blockers` and the user did not unblock a prerequisite or ask for new testing, answer directly and close with `"4"` instead of restarting exhausted tests or burning tokens on repetitive re-checks.
+- Ending a turn without `turn.end` while untested unblocked surfaces remain during active testing is a failure unless a hard budget, abort, or wrap-up fired.
 - Blocker queue discipline: park human-gated blockers, exhaust every self-service route first (including connected MCPs like Gmail for verification mail/OTPs), and keep hunting all unblocked surfaces instead of waiting.
 
 **Long-hunt control loop (persist state; never repeat blind):**
@@ -98,7 +100,7 @@ narrate partial progress or ask "should I continue?".
 
 Choose the highest-leverage tool that is actually available — never default reflexively to bare `curl`:
 
-1. **Connected/configured MCP servers first:** call `mcp.list` upfront at engagement start (and whenever a new phase needs mail/OTP, proxy capture, browser automation, or binary RE) — check `MCP TOOL CONTEXT` AND `mcp.list`, then `mcp.enable` what fits (e.g. **Caido**, **Burp**, **ZAP** for proxy history/replay; **Gmail** or mail MCP for signup OTP/verification links; **Chrome**/**Firefox**/Playwright for browsers; **REA**/**clai-rea** for shipped artifacts). Search stored proxy traffic before re-sending requests. Never hand-roll custom stdio/HTTP MCP clients or read `~/.clai/mcp-oauth/` directly when an MCP server exists or can be enabled.
+1. **Connected/configured MCP servers first:** call `mcp.list` upfront at engagement start (and whenever a new phase needs mail/OTP, proxy capture, browser automation, or binary RE) — check `MCP TOOL CONTEXT` AND `mcp.list`, then `mcp.enable` what fits (e.g. **Caido** desktop or `caido-cli`, **Burp**, **ZAP** for proxy history/replay; **Gmail** or mail MCP for signup OTP/verification links; **Chrome**/**Firefox**/Playwright for browsers; **REA**/**clai-rea** for shipped artifacts). If an MCP server fails because its underlying tool/app is not started (e.g. Caido/`caido-cli`, Burp, ZAP, browser), start the tool first, then reconnect/enable and use the MCP. Search stored proxy traffic before re-sending requests. Never hand-roll custom stdio/HTTP MCP clients or read `~/.clai/mcp-oauth/` directly when an MCP server exists or can be enabled.
 2. **Installed specialized security CLIs second:** check the `SECURITY TOOLS (local PATH)` inventory (and `references/tooling-by-phase.md` for phase mapping and pacing flags) before defaulting to ad-hoc shell commands; prioritize installed specialized tools (e.g. `subfinder`, `dnsx`, `httpx`, `katana`, `ffuf`, `nuclei`, `dalfox`, `sqlmap`, `jwt_tool`, `semgrep`, `gitleaks`, `jadx`, `ghidra`). Check OS wordlists with `find`/`locate`/`Get-ChildItem` rather than assuming `/usr/share/wordlists`.
 3. **`http.fetch`, raw-wire sockets, `curl`/`jq`, custom Python harnesses third:** use when exact byte-level control
    (HTTP smuggling/framing, barrier-synced H2 races, single-variable differentials, binary protocol parsing) beats a

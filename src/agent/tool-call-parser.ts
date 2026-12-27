@@ -388,7 +388,7 @@ export function pentestWorkflowDirective(): string {
 export function pentestNoLocalServerDirective(): string {
   return [
     "REMOTE / PENTEST SESSION RULE (always on for this engagement):",
-    "- Target is remote (or remote-style). Stop only when one of the 3 turn.end conditions truly holds (never after a first finding or partial pass).",
+    "- Target is remote (or remote-style). Stop only when one of the 4 turn.end conditions applies (never after a first finding or partial pass during active testing).",
     "- Do not start a background server (npm|bun|pnpm|yarn run dev / vite / next dev / python -m http.server) unless the user explicitly asked for a local app.",
     "- Do not explore the clai workspace or package.json to invent a local server task.",
     "- When closing, emit your final evidence summary together with turn.end — no local-server follow-up.",

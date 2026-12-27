@@ -84,7 +84,7 @@ const requestTurnEndOrContinue = (
     return {
       kind: "stop",
       answer: input.assistantVisible,
-      remainingCriteria: ["Call turn.end with reason 1/2/3 only when truly satisfied, or continue remaining in-scope work."],
+      remainingCriteria: ["Call turn.end with reason 1/2/3/4 when applicable, or continue remaining in-scope work."],
       reason: "Stopped without calling turn.end after repeated reminders.",
     };
   }

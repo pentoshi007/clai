@@ -9,8 +9,9 @@ import { buildFileChange, isFileMutationTool } from "../../../tools/file-diff.js
 import type { FileChange } from "../../../tools/file-diff.js";
 import { isInternalChatMessage } from "../../../types.js";
 import type { ChatMessage } from "../../../types.js";
+import { formatTurnEndNotice, readAcceptedTurnEnd, TURN_END_TOOL_NAME } from "../../../agent/turn-end.js";
 import { EMPTY_TRANSCRIPT_STATE } from "../transcript-types.js";
-import type { AssistantItem, ToolItem, ToolStatus, TranscriptItem, UserItem } from "../transcript-types.js";
+import type { AssistantItem, NoticeItem, ToolItem, ToolStatus, TranscriptItem, UserItem } from "../transcript-types.js";
 import { HydrateResult } from "./classic-transcript.js";
 
 function argsDisplayFromToolCall(
@@ -212,6 +213,24 @@ export function hydrateFromMessages(messages: readonly ChatMessage[]): HydrateRe
       const ok = result?.ok !== false;
       const toolName = call.name || result?.name || "tool";
       const status: ToolStatus = result ? (ok ? "ok" : "failed") : "ok";
+      if (toolName === TURN_END_TOOL_NAME) {
+        const accepted = readAcceptedTurnEnd(call, ok);
+        if (!accepted) continue;
+        const id = `notice-${String(toolCallId)}`;
+        const notice: NoticeItem = {
+          id,
+          sequence,
+          turnId: undefined,
+          timestamp: sequence,
+          kind: "notice",
+          level: "info",
+          tone: "turn-end",
+          text: formatTurnEndNotice(accepted),
+        };
+        byId.set(id, notice);
+        order.push(id);
+        continue;
+      }
       if (shouldHideQuietMetaToolInChat(toolName, status)) continue;
       const callArgs = (call.args ?? {}) as Record<string, unknown>;
       const fileChanges = fileChangesFromToolArgs(toolName, callArgs);

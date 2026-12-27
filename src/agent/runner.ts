@@ -237,7 +237,7 @@ function turnOutput(options: AgentRunOptions) {
     diagnostics: () => state.diagnostics,
     writeAssistantMessage: writers.writeAssistantMessage,
     emitEmptyAssistantMessage: () => emit({ type: "assistant-message", text: "" }),
-    emitTurnEnd: ({ outcome, finalAnswer, steps }) => emit({ type: "turn-end", outcome, finalAnswer, steps }),
+    emitTurnEnd: ({ outcome, finalAnswer, steps, turnEnd }) => emit({ type: "turn-end", outcome, finalAnswer, steps, ...(turnEnd ? { turnEnd } : {}) }),
     onMessages: options.onMessages,
     onOutcome: options.onOutcome,
   });

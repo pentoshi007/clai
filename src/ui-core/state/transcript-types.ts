@@ -63,7 +63,7 @@ export interface NoticeItem extends ItemBase {
   readonly level: NoticeLevel;
   readonly text: string;
   readonly fullText?: string | undefined;
-  readonly tone?: "goal" | undefined;
+  readonly tone?: "goal" | "turn-end" | undefined;
 }
 
 export interface CompactedItem extends ItemBase {

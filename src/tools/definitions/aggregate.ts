@@ -370,14 +370,14 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   ),
   def(
     "turn.end",
-    'Hacker agent-mode stop gate. When ending a security engagement, emit this TOGETHER with your final response text in the same response (no extra round trip). Only call when one of the 3 reasons truly holds: exhaustive_no_findings ("1"), exhaustive_all_found ("2"), or only_human_blockers ("3").',
+    'Hacker agent-mode stop gate. Emit this TOGETHER with your final response text in the same response (no extra round trip). Applies to active security testing, not Q&A/report/assistance on existing work. Reasons: exhaustive_no_findings ("1"), exhaustive_all_found ("2"), only_human_blockers ("3"), or followup_on_existing_work ("4").',
     {
       type: "object",
       properties: {
         reason: {
           type: "string",
-          enum: ["exhaustive_no_findings", "exhaustive_all_found", "only_human_blockers"],
-          description: '1/exhaustive_no_findings: all in-scope surfaces tested with all techniques/research, no real-impact in-scope issue exists; 2/exhaustive_all_found: all in-scope surfaces/severities exhaustively tested, all discoverable vulns found (<2% chance missed); 3/only_human_blockers: 100% of self-testable in-scope surfaces/variations covered, only human-assistance blockers remain.',
+          enum: ["exhaustive_no_findings", "exhaustive_all_found", "only_human_blockers", "followup_on_existing_work"],
+          description: '1/exhaustive_no_findings: all in-scope surfaces tested with all techniques/research, no real-impact in-scope issue exists; 2/exhaustive_all_found: all in-scope surfaces/severities exhaustively tested, all discoverable vulns found (<2% chance missed); 3/only_human_blockers: 100% of self-testable in-scope surfaces/variations covered, only human-assistance blockers remain; 4/followup_on_existing_work: answered a question, report, confirmation, or assistance request on existing work with no new security testing requested.',
         },
         summary: {
           type: "string",
