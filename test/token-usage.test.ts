@@ -33,6 +33,14 @@ describe("token-usage parsers", () => {
     ).toMatchObject({ promptTokens: 10, completionTokens: 5, totalTokens: 15 });
   });
 
+  it("retains a reported total and unknown input when only cache counters follow", () => {
+    const previous = parseOpenAiUsage({ total_tokens: 1200, completion_tokens: 80 });
+    expect(parseOpenAiUsage({ cached_tokens: 1000 }, undefined, previous)).toMatchObject({
+      promptTokensKnown: false, cachedPromptTokens: 1000, completionTokens: 80, totalTokens: 1200,
+    });
+    expect(parseOpenAiUsage({}, undefined, previous)).toBeUndefined();
+  });
+
   it("parses Anthropic / Gemini / Ollama usage", () => {
     expect(
       parseAnthropicUsage({ input_tokens: 100, output_tokens: 20 }),
@@ -69,6 +77,19 @@ describe("token-usage parsers", () => {
       exact: true,
       cachedPromptTokens: 48_000,
       cacheCreationTokens: 2_000,
+    });
+  });
+
+  it("recomputes Anthropic input from the latest reported buckets, including explicit zeros", () => {
+    const started = parseAnthropicUsage({ input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 90 });
+    const update = { cache_read_input_tokens: 80, cache_creation_input_tokens: 0, output_tokens: 4 };
+    const merged = mergeAnthropicStreamUsage(started, parseAnthropicUsage(update)!, update);
+    expect(merged).toMatchObject({
+      promptTokens: 90, cachedPromptTokens: 80, cacheCreationTokens: 0, completionTokens: 4, totalTokens: 94,
+    });
+    const next = { input_tokens: 20 };
+    expect(mergeAnthropicStreamUsage(merged, parseAnthropicUsage(next)!, next)).toMatchObject({
+      promptTokens: 100, cachedPromptTokens: 80, cacheCreationTokens: 0, completionTokens: 4, totalTokens: 104,
     });
   });
 

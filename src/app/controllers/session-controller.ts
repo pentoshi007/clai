@@ -35,6 +35,7 @@ import {
 } from "./session-context-usage.js";
 import { createSessionPolicy, isAbortError, type SessionPolicy } from "../../agent/session-policy.js";
 import { resetSecurityReminderState } from "../../agent/security-reminders.js";
+import { promptCacheReading } from "../../llm/prompt-cache-observation.js";
 import { SubagentManager } from "../../agent/subagents/manager.js";
 import { claimDiscardedAttemptUsage, knownAttemptUsage, type OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import { getActiveProjectRoot } from "../../agent/project-root.js";
@@ -647,7 +648,7 @@ export class SessionController implements Disposable {
   }
 
   usageReport(): SessionUsageReport {
-    return this.usageLedger.report();
+    return this.usageLedger.report(promptCacheReading(this.lastMainRequestSnapshot));
   }
 
   noteContextCompacted(

@@ -193,3 +193,36 @@ describe("OpenCode Go output limits", () => {
     ]);
   });
 });
+
+describe("OpenCode Go subscription check", () => {
+  it.each([401, 403])("rejects HTTP %i even with a warm public model list", async (status) => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json(catalogPayload()))
+      .mockResolvedValueOnce(Response.json({ error: { type: "AuthError" } }, { status }));
+    vi.stubGlobal("fetch", fetch);
+    await listOpenCodeGoModels(auth);
+    await expect(opencodeGoProvider.ping(auth)).rejects.toMatchObject({ status });
+    expect(fetch).toHaveBeenLastCalledWith("https://opencode.ai/inference/go/v1/usage", expect.objectContaining({
+      headers: expect.objectContaining({ authorization: `Bearer ${auth.apiKey}` }), redirect: "error",
+    }));
+  });
+
+  it("accepts a rate-limited subscriber, but not a catalog in place of usage", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ usage: { weekly: { status: "rate-limited", percent: 100 } } }))
+      .mockResolvedValueOnce(Response.json(catalogPayload()))
+      .mockResolvedValueOnce(Response.json(catalogPayload()));
+    vi.stubGlobal("fetch", fetch);
+    await expect(opencodeGoProvider.ping(auth)).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenLastCalledWith("https://opencode.ai/inference/go/v1/models", expect.anything());
+    await expect(opencodeGoProvider.ping(auth)).rejects.toThrow("invalid usage response");
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not assume custom gateways implement subscriber usage", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(catalogPayload()));
+    vi.stubGlobal("fetch", fetch);
+    await opencodeGoProvider.ping({ ...auth, baseUrl: "https://proxy.invalid/go" });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("https://proxy.invalid/go/v1/models", expect.anything());
+  });
+});

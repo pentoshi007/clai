@@ -280,6 +280,7 @@ export async function openAiCompatibleStream(request: {
         status?: string;
         usage?: unknown;
         choices?: Array<{
+          usage?: unknown;
           finish_reason?: string;
           message?: {
             content?: string | unknown[] | null;
@@ -317,7 +318,7 @@ export async function openAiCompatibleStream(request: {
               (data as { perf_metrics?: unknown }).perf_metrics,
               response.headers,
             )
-          : parseOpenAiUsage(data.usage, options.usageAliases);
+          : parseOpenAiUsage(data.usage, options.usageAliases) ?? parseOpenAiUsage(choice?.usage, options.usageAliases);
       const reasoning = nativeContent?.reasoning || openAiReasoningText(message);
       const detailsRaw = artifactRaw(message?.reasoning_details);
       const thoughtSignature =
@@ -703,6 +704,7 @@ export async function openAiCompatibleStream(request: {
           error?: { message?: string; type?: string } | string;
           usage?: unknown;
           choices?: Array<{
+            usage?: unknown;
             finish_reason?: string;
             delta?: {
               content?: string | unknown[];
@@ -755,7 +757,8 @@ export async function openAiCompatibleStream(request: {
                   (parsed as { perf_metrics?: unknown }).perf_metrics,
                   response.headers,
                 )
-              : parseOpenAiUsage(parsed.usage, options.usageAliases);
+              : parseOpenAiUsage(parsed.usage, options.usageAliases, streamUsage) ??
+                parseOpenAiUsage(parsed.choices?.[0]?.usage, options.usageAliases, streamUsage);
           if (chunkUsage) streamUsage = chunkUsage;
           const finalUsageFrame = isFinalUsageFrame(parsed);
           const choice = parsed.choices?.[0];

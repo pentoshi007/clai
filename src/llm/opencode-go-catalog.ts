@@ -9,6 +9,7 @@ import {
   type CatalogFacts,
 } from "./catalog-facts.js";
 import { modelCatalogFacts, registerModelCatalog } from "./capabilities.js";
+import { unrecordedTransportStorage } from "./generation-context.js";
 import { ProviderError } from "./http.js";
 import { modelListCache, onModelListInvalidated } from "./model-list-cache.js";
 import type { ProviderAuth } from "./provider.js";
@@ -87,8 +88,13 @@ export function opencodeGoApiBase(
   return url.href.replace(/\/+$/, "");
 }
 
+export function opencodeGoCacheSession(): string | undefined {
+  const session = currentSessionAffinity();
+  return session && unrecordedTransportStorage.getStore() ? `${session}:preflight` : session;
+}
+
 export function opencodeGoSessionId(seed?: string): string {
-  const affinity = currentSessionAffinity();
+  const affinity = opencodeGoCacheSession();
   const source = affinity ?? seed ?? (fallbackSession ??= randomBytes(32).toString("hex"));
   return `ses_${createHash("sha256").update(`clai-opencode-go\0${source}`).digest("hex")}`;
 }
@@ -129,9 +135,9 @@ export function parseOpenCodeGoCatalog(payload: unknown): OpenCodeGoCatalog {
   return { models: [...models.values()], ids: [...models.keys()].sort() };
 }
 
-async function fetchCatalog(connection: OpenCodeGoConnection): Promise<OpenCodeGoCatalog> {
+async function fetchGoMetadata(connection: OpenCodeGoConnection, resource: "models" | "usage"): Promise<unknown> {
   const signal = AbortSignal.timeout(CATALOG_TIMEOUT_MS);
-  const response = await fetch(`${connection.root}/v1/models`, {
+  const response = await fetch(`${connection.root}/v1/${resource}`, {
     headers: {
       accept: "application/json",
       "user-agent": `clai/${VERSION}`,
@@ -143,13 +149,25 @@ async function fetchCatalog(connection: OpenCodeGoConnection): Promise<OpenCodeG
   if (!response.ok) {
     const body = await readBodyCapped(response, MAX_CATALOG_BYTES, signal).catch(() => "");
     throw new ProviderError(
-      `OpenCode Go model catalog failed with HTTP ${response.status}`,
+      `OpenCode Go ${resource === "models" ? "model catalog" : "subscription check"} failed with HTTP ${response.status}`,
       response.status,
       body,
     );
   }
-  const payload = JSON.parse(await readBodyCapped(response, MAX_CATALOG_BYTES, signal)) as unknown;
-  return parseOpenCodeGoCatalog(payload);
+  return JSON.parse(await readBodyCapped(response, MAX_CATALOG_BYTES, signal));
+}
+
+async function fetchCatalog(connection: OpenCodeGoConnection): Promise<OpenCodeGoCatalog> {
+  return parseOpenCodeGoCatalog(await fetchGoMetadata(connection, "models"));
+}
+
+export async function pingOpenCodeGo(auth: ProviderAuth): Promise<void> {
+  const connection = opencodeGoConnection(auth);
+  if (connection.root === OPENCODE_GO_ROOT) {
+    const payload = asRecord(await fetchGoMetadata(connection, "usage"));
+    if (!asRecord(payload?.usage)) throw new ProviderError("OpenCode Go returned an invalid usage response.");
+  }
+  await listOpenCodeGoModels(auth);
 }
 
 function loadCatalog(connection: OpenCodeGoConnection, key: string): Promise<OpenCodeGoCatalog> {

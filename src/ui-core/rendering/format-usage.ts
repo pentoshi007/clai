@@ -149,6 +149,13 @@ function telemetry(route: SessionUsageRoute): string | undefined {
   return `- ${code(routeLabel(route))} — ${parts.join(" · ")}`;
 }
 
+export function latestMainCacheLabel({ latestMainCache }: SessionUsageReport): string | undefined {
+  if (!latestMainCache) return;
+  const { cachedPromptTokens, promptTokens } = latestMainCache;
+  const rate = percent(cachedPromptTokens / promptTokens);
+  return `Latest main request: ${rate} cache hit (${count(cachedPromptTokens)} of ${count(promptTokens)} input tokens)`;
+}
+
 export function formatSessionUsage(
   report: SessionUsageReport,
   context: SessionUsageContext,
@@ -176,11 +183,13 @@ export function formatSessionUsage(
     bold(`${count(totals.totalTokens)} tokens`),
   ].join(" · ");
 
+  const latest = latestMainCacheLabel(report);
   const lines = [
     "# Session usage",
     "",
     `${subject} · ${summary}`,
     "",
+    ...(latest ? [latest, ""] : []),
     row(HEADERS),
     row(ALIGNS),
     ...[...report.routes]
@@ -199,7 +208,7 @@ export function formatSessionUsage(
   lines.push(
     "",
     `> ${code(MISSING)} = not reported by the provider`,
-    "> cache hit = cached input ÷ measured input, counted only over requests that reported caching",
+    "> cache hit = cached input ÷ measured input, counted only over requests that reported caching; table rates are token-weighted across the session",
     "> every number is scoped to this session and comes from provider usage reports",
   );
   if (report.routes.some((route) => route.source)) {

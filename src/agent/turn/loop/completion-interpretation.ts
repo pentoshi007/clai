@@ -1,4 +1,5 @@
-import type { CompletionResult, ProviderId, TokenUsage } from "../../../types.js";
+import type { CompletionResult, ProviderId, SuccessfulRequestSnapshot, TokenUsage } from "../../../types.js";
+import { observePromptCache } from "../../../llm/prompt-cache-observation.js";
 import { stripThinking } from "../../../ui/thinking.js";
 import { resumedText } from "../continuation-overlap.js";
 import { recordRequestTokenObservation } from "../../../llm/token-estimate-calibration.js";
@@ -10,6 +11,8 @@ import {
 } from "../../../llm/operation-usage.js";
 
 export interface CompletionUsagePorts {
+  readonly previousRequest?: SuccessfulRequestSnapshot | undefined;
+  readonly currentRequest?: SuccessfulRequestSnapshot | undefined;
   readonly dispatchedRawRequestTokens: number;
   readonly dispatchedRequestRoute:
     | { provider: ProviderId; model: string }
@@ -35,6 +38,7 @@ export const accountCompletionUsage = async (
   for (const discarded of claimDiscardedAttemptUsage(completion.operationUsage)) {
     ports.emitDiscardedUsage(discarded);
   }
+  const cache = observePromptCache(completion, ports.previousRequest, ports.currentRequest);
   const usage = completion.usage;
   if (!usage) return;
   const requestRouteMatched =
@@ -58,20 +62,7 @@ export const accountCompletionUsage = async (
     ...(attempt.kind === "generation" ? { attempt } : {}),
   });
 
-  const cacheRead = usage.cachedPromptTokens ?? 0;
-  const cacheCreated = usage.cacheCreationTokens ?? 0;
-  if (cacheRead === 0 && cacheCreated === 0) return;
-  await ports.audit("agent.prompt.cache", {
-    provider: completion.provider,
-    model: completion.model,
-    promptTokens: usage.promptTokens,
-    cacheReadTokens: cacheRead,
-    cacheCreationTokens: cacheCreated,
-    hitRatio:
-      usage.promptTokens > 0
-        ? Number((cacheRead / usage.promptTokens).toFixed(3))
-        : 0,
-  });
+  if (cache) await ports.audit("agent.prompt.cache", cache);
 };
 
 export interface AssistantTextParts {

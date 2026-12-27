@@ -128,6 +128,7 @@ export async function openAiCompatibleComplete(options: {
   }
   let data: {
     choices?: Array<{
+      usage?: unknown;
       finish_reason?: string;
       message?: {
         content?: string | unknown[] | null;
@@ -189,7 +190,7 @@ export async function openAiCompatibleComplete(options: {
           (data as { perf_metrics?: unknown }).perf_metrics,
           response.headers,
         )
-      : parseOpenAiUsage(data.usage, options.usageAliases);
+      : parseOpenAiUsage(data.usage, options.usageAliases) ?? parseOpenAiUsage(choice?.usage, options.usageAliases);
   const reasoning = nativeContent?.reasoning || openAiReasoningText(message);
   const detailsRaw = artifactRaw(message?.reasoning_details);
   const thoughtSignature = message?.extra_content?.google?.thought_signature;

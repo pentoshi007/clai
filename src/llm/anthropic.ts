@@ -430,7 +430,7 @@ export async function executeAnthropicStream(
           if (parsed.usage) {
             const out = parseAnthropicUsage(parsed.usage);
             if (out) {
-              streamUsage = mergeAnthropicStreamUsage(streamUsage, out);
+              streamUsage = mergeAnthropicStreamUsage(streamUsage, out, parsed.usage);
               observeStreamUsage(streamUsage);
             }
           }

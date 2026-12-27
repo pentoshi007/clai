@@ -142,7 +142,8 @@ export const runTurnRounds = async (
         deps.loop.step === 0 ? "waiting" : `step ${deps.loop.step + 1}`;
       deps.emit({ type: "status", text: streamLabel });
       let toolsAttached = false;
-      let submittedMessages: readonly import("../../../types.js").ChatMessage[] | undefined;
+      const previousRequest = deps.loop.lastSuccessfulRequestSnapshot;
+      let currentRequest: typeof previousRequest;
       const streamSession = createStreamSession({
         emitStatus: (text) => deps.emit({ type: "status", text }),
         emitAssistantDelta: (text) => deps.emit({ type: "assistant-delta", text }),
@@ -157,7 +158,7 @@ export const runTurnRounds = async (
         nativeToolsAttached: () => toolsAttached,
         mcpRuntime: deps.mcpRuntime,
         onSuccessfulRequest: (snapshot) => {
-          submittedMessages = snapshot.messages;
+          currentRequest = snapshot;
           if (snapshot.forceReasoningReplay === false) retireRejectedReasoningReplay(deps.messages, snapshot.provider, snapshot.model);
           deps.loop.lastSuccessfulRequestSnapshot = snapshot;
           deps.options.onSuccessfulRequest?.(snapshot);
@@ -177,7 +178,7 @@ export const runTurnRounds = async (
       if (requested.kind === "continue") continue;
       const completion = requested.completion;
       deps.options.signal?.throwIfAborted();
-      subagentInbox.acknowledge(subagentDeliveries, submittedMessages ?? deps.messages);
+      subagentInbox.acknowledge(subagentDeliveries, currentRequest?.messages ?? deps.messages);
       toolsAttached = requested.toolsAttached;
       if (responderDelivery) {
         if (!jobManager.markDelivered(responderDelivery.id, deps.session.sessionId)) {
@@ -192,6 +193,8 @@ export const runTurnRounds = async (
       if (routeChanged) deps.loop.providerMeasurement = undefined;
       await accountCompletionUsage(
         {
+          previousRequest,
+          currentRequest,
           dispatchedRawRequestTokens: deps.loop.dispatchedRawRequestTokens,
           dispatchedRequestRoute: deps.loop.dispatchedRequestRoute,
           emitTokenUsage: ({ usage, provider: usageProvider, model: usageModel, api, attempt }) => {

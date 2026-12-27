@@ -14,6 +14,7 @@ import {
   opencodeGoApiBase,
   opencodeGoConnection,
   opencodeGoHeaders,
+  pingOpenCodeGo,
   withOpenCodeGoModelMetadata,
   type OpenCodeGoConnection,
 } from "./opencode-go-catalog.js";
@@ -183,9 +184,7 @@ export const opencodeGoProvider: LlmProvider = {
   async listModels(auth: ProviderAuth): Promise<string[]> {
     return listOpenCodeGoModels(auth);
   },
-  async ping(auth: ProviderAuth): Promise<void> {
-    await listOpenCodeGoModels(auth);
-  },
+  ping: pingOpenCodeGo,
   withModelMetadata: withOpenCodeGoModelMetadata,
   isKeyScopedError(error: unknown): boolean {
     if (!(error instanceof ProviderError)) return false;

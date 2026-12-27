@@ -26,6 +26,7 @@ import type { RequestPlanV1 } from "./request-plan.js";
 import type { ResponsesDialectConfig } from "./responses-config.js";
 import { stripImagesFromMessages } from "./wire/capability-errors.js";
 import { responsesReplayItems } from "./responses-replay.js";
+import { markSystemTurn } from "./system-messages.js";
 import {
   invalidNativeToolHistoryIndexes,
   portableToolCallContent,
@@ -258,13 +259,14 @@ function toResponsesInput(
     ? messages
     : stripImagesFromMessages(messages);
   const invalidHistory = invalidNativeToolHistoryIndexes(visibleMessages);
-  const skipSystemInInput = config?.instructionsField === "instructions";
   const systemRole = config?.systemRole ?? "system";
   for (const [index, message] of visibleMessages.entries()) {
     const portable = invalidHistory.has(index) ||
       (!supportsTools && (message.role === "tool" || Boolean(message.toolCalls?.length)));
     if (message.role === "system") {
-      if (!skipSystemInInput && !(config?.instructionsField === "leading-instructions" && index === 0)) {
+      if (config?.instructionsField === "instructions") {
+        appendUserInput(input, { ...message, role: "user", content: markSystemTurn(message.content) }, supportsVision);
+      } else {
         input.push(systemInputItem(message, systemRole));
       }
     } else if (message.role === "user") {
@@ -360,19 +362,22 @@ function responsesReasoning(config: ResponsesDialectConfig, plan: RequestPlanV1,
 function responsesTimeline(config: ResponsesDialectConfig, options: BuildResponsesBodyOptions, plan: RequestPlanV1) {
   const supportsTools = (config.providerId !== "sarvam" && !isGrokProvider(config.providerId)) ||
     (modelCatalogFacts(config.providerId, options.model)?.tools !== false && !isTextOnlyModel(config.providerId, options.model));
+  const { messages } = plan.timeline;
+  const boundary = instructionCount(config, plan);
+  const instructions = messages.slice(0, boundary).map(({ content }) => content).filter(Boolean).join("\n\n");
   const input = toResponsesInput(
-    [...plan.timeline.messages], plan.images.visionAccepted,
+    messages.slice(boundary), plan.images.visionAccepted,
     { target: plan.replay.target, observe: options.reasoningArtifactReplayObserver }, config, supportsTools,
   );
   const tools = toResponsesTools(supportsTools ? [...plan.tools.definitions] : undefined, config.toolStrict);
   if (config.providerId === "openai" && supportsMcpSearch(config.providerId, options.model)) applyResponsesSearch(input, tools);
-  return { input, tools };
+  return { input, tools, instructions };
 }
 
-function responsesInstructions(config: ResponsesDialectConfig, plan: RequestPlanV1) {
-  if (config.instructionsField !== "instructions" && config.instructionsField !== "leading-instructions") return;
-  const messages = config.instructionsField === "leading-instructions" ? plan.timeline.messages.slice(0, 1) : plan.timeline.messages;
-  return messages.filter(m => m.role === "system").map(m => m.content).filter(Boolean).join("\n\n");
+function instructionCount(config: ResponsesDialectConfig, plan: RequestPlanV1): number {
+  if (config.instructionsField === "leading-instructions") return plan.timeline.messages[0]?.role === "system" ? 1 : 0;
+  if (config.instructionsField !== "instructions") return 0;
+  return plan.timeline.sections.find(({ kind }) => kind === "instructions")?.messageEnd ?? 0;
 }
 
 function applyOutputControls(body: Record<string, unknown>, config: ResponsesDialectConfig, plan: RequestPlanV1) {
@@ -397,9 +402,8 @@ export function buildResponsesBody(config: ResponsesDialectConfig, options: Buil
     temperature: options.temperature,
     maxTokens: options.maxTokens,
   });
-  const { input, tools } = responsesTimeline(config, options, plan);
+  const { input, tools, instructions } = responsesTimeline(config, options, plan);
   const body: Record<string, unknown> = { model: options.model, input };
-  const instructions = responsesInstructions(config, plan);
   if (instructions) body.instructions = instructions;
   const context = {
     model: options.model,

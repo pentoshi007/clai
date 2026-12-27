@@ -172,54 +172,33 @@ const anthropicShapedUsage = (
 export function parseOpenAiUsage(
   raw: unknown,
   aliases?: CompatibleUsageAliases | undefined,
+  previous?: TokenUsage,
 ): TokenUsage | undefined {
   if (!isRecord(raw)) return undefined;
   if (anthropicShapedUsage(raw, aliases)) return parseAnthropicUsage(raw);
-  return normalizeTokenUsage({
-    promptTokens: counterFromPaths(
-      raw,
-      "promptTokens",
-      OPENAI_USAGE_PATHS,
-      aliases,
-    ),
-    completionTokens: counterFromPaths(
-      raw,
-      "completionTokens",
-      OPENAI_USAGE_PATHS,
-      aliases,
-    ),
-    totalTokens: counterFromPaths(
-      raw,
-      "totalTokens",
-      OPENAI_USAGE_PATHS,
-      aliases,
-    ),
-    cachedPromptTokens: counterFromPaths(
-      raw,
-      "cachedPromptTokens",
-      OPENAI_USAGE_PATHS,
-      aliases,
-    ),
-    cacheCreationTokens: counterFromPaths(
-      raw,
-      "cacheCreationTokens",
-      OPENAI_USAGE_PATHS,
-      aliases,
-    ),
-    uncachedPromptTokens: counterFromPaths(
-      raw,
-      "uncachedPromptTokens",
-      OPENAI_USAGE_PATHS,
-      aliases,
-    ),
-    reasoningTokens: counterFromPaths(
-      raw,
-      "reasoningTokens",
-      OPENAI_USAGE_PATHS,
-      aliases,
-    ),
-    exact: true,
-  });
+  const read = (key: UsageCounter) => counterFromPaths(raw, key, OPENAI_USAGE_PATHS, aliases);
+  const counters = {
+    promptTokens: read("promptTokens"),
+    completionTokens: read("completionTokens"),
+    totalTokens: read("totalTokens"),
+    cachedPromptTokens: read("cachedPromptTokens"),
+    cacheCreationTokens: read("cacheCreationTokens"),
+    uncachedPromptTokens: read("uncachedPromptTokens"),
+    reasoningTokens: read("reasoningTokens"),
+  };
+  if (previous) {
+    if (Object.values(counters).every((count) => count === undefined)) return undefined;
+    if (counters.promptTokens === undefined && counters.completionTokens === undefined) {
+      counters.totalTokens ??= previous.totalTokens;
+    }
+    if (knownPrompt(previous)) counters.promptTokens ??= previous.promptTokens;
+    counters.completionTokens ??= previous.completionTokens;
+    counters.cachedPromptTokens ??= previous.cachedPromptTokens;
+    counters.cacheCreationTokens ??= previous.cacheCreationTokens;
+    counters.uncachedPromptTokens ??= previous.uncachedPromptTokens;
+    counters.reasoningTokens ??= previous.reasoningTokens;
+  }
+  return normalizeTokenUsage(counters);
 }
 
 function headerCounter(
@@ -288,34 +267,29 @@ export function parseAnthropicUsage(raw: unknown): TokenUsage | undefined {
   });
 }
 
+function anthropicInput(usage: TokenUsage | undefined): number | undefined {
+  if (!knownPrompt(usage)) return undefined;
+  return Math.max(0, usage.promptTokens - (usage.cachedPromptTokens ?? 0) - (usage.cacheCreationTokens ?? 0));
+}
+
 export function mergeAnthropicStreamUsage(
   previous: TokenUsage | undefined,
   current: TokenUsage,
+  delta?: unknown,
 ): TokenUsage {
-  const promptSource = knownPrompt(current)
-    ? current
-    : knownPrompt(previous)
-      ? previous
-      : undefined;
-  const promptTokens = promptSource?.promptTokens;
-  const completionTokens =
-    current.completionTokens || previous?.completionTokens || 0;
-  const cachedPromptTokens =
-    previous?.cachedPromptTokens ?? current.cachedPromptTokens;
-  const cacheCreationTokens =
-    previous?.cacheCreationTokens ?? current.cacheCreationTokens;
-  const uncachedPromptTokens =
-    previous?.uncachedPromptTokens ?? current.uncachedPromptTokens;
-  const reasoningTokens = current.reasoningTokens ?? previous?.reasoningTokens;
+  const input = isRecord(delta) ? nonNegInt(delta.input_tokens) : anthropicInput(current);
+  const output = isRecord(delta) ? nonNegInt(delta.output_tokens) : current.completionTokens;
+  const fresh = input ?? anthropicInput(previous);
+  const cachedPromptTokens = current.cachedPromptTokens ?? previous?.cachedPromptTokens;
+  const cacheCreationTokens = current.cacheCreationTokens ?? previous?.cacheCreationTokens;
+  const promptKnown = fresh !== undefined || cachedPromptTokens !== undefined || cacheCreationTokens !== undefined;
   return normalizeTokenUsage({
-    ...(promptTokens !== undefined ? { promptTokens } : {}),
-    completionTokens,
-    totalTokens: (promptTokens ?? 0) + completionTokens,
-    exact: true,
-    ...(cachedPromptTokens !== undefined ? { cachedPromptTokens } : {}),
-    ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
-    ...(uncachedPromptTokens !== undefined ? { uncachedPromptTokens } : {}),
-    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+    promptTokens: promptKnown ? (fresh ?? 0) + (cachedPromptTokens ?? 0) + (cacheCreationTokens ?? 0) : undefined,
+    completionTokens: output ?? previous?.completionTokens ?? 0,
+    cachedPromptTokens,
+    cacheCreationTokens,
+    uncachedPromptTokens: current.uncachedPromptTokens ?? previous?.uncachedPromptTokens,
+    reasoningTokens: current.reasoningTokens ?? previous?.reasoningTokens,
   })!;
 }
 
