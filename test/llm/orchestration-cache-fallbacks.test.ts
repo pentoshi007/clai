@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { buildCustomProvider } from "../../src/llm/custom-providers.js";
+import { addCustomProvider, removeCustomProvider } from "../../src/store/config.js";
 import { zenClientHeaders } from "../../src/llm/free-client.js";
 import { withSessionAffinity } from "../../src/llm/session-affinity.js";
 import {
@@ -70,10 +71,12 @@ describe("cache-affecting fallbacks", () => {
   });
 
   it("does not disable custom stream usage for other models or agents", async () => {
-    const provider = buildCustomProvider({
-      id: "fixture-strict", displayName: "Fixture", defaultModel: "one",
+    const definition = addCustomProvider({
+      id: "custom:fixture-strict", displayName: "Fixture", defaultModel: "one",
       baseUrl: "https://fixture.invalid/v1", api: "chat-completions",
     });
+    onTestFinished(() => { removeCustomProvider(definition.id); });
+    const provider = buildCustomProvider(definition);
     const usageRequests: boolean[] = [];
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
       const body: { stream_options?: { include_usage: boolean } } = JSON.parse(String(init.body));

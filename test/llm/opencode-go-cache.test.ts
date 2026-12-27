@@ -49,8 +49,16 @@ describe.each(IDENTITIES)("OpenCode Go %s cache continuity", (identity) => {
       expect(after.instructions).toEqual(before.instructions);
       expect(after.system).toEqual(before.system);
       expect(after.systemInstruction).toEqual(before.systemInstruction);
-      const oldItems = before.input ?? before.messages ?? before.contents;
-      const newItems = after.input ?? after.messages ?? after.contents;
+      expect(matching[0]!.headers["x-clai-session"]).toBeUndefined();
+      if (model === "gemini-4-argon") {
+        const initial = { text: messages[1]!.content };
+        const revision = { text: "[SYSTEM]\nREQUEST CONTEXT\nNew plan revision" };
+        expect(before.contents).toEqual([{ role: "user", parts: [initial] }]);
+        expect(after.contents).toEqual([{ role: "user", parts: [initial, revision] }]);
+        continue;
+      }
+      const oldItems = before.input ?? before.messages;
+      const newItems = after.input ?? after.messages;
       if (!Array.isArray(oldItems) || !Array.isArray(newItems)) throw new Error("Missing request history");
       expect(oldItems.length).toBeGreaterThan(0);
       expect(newItems.slice(0, oldItems.length)).toEqual(oldItems);
@@ -61,7 +69,6 @@ describe.each(IDENTITIES)("OpenCode Go %s cache continuity", (identity) => {
         expect(updates).toMatchObject([{ role: "user", content: [{ text: "[SYSTEM]\nREQUEST CONTEXT\nNew plan revision" }] }]);
       }
       if (model === "gpt-6-luna") expect(updates).toMatchObject([{ role: "developer" }]);
-      expect(matching[0]!.headers["x-clai-session"]).toBeUndefined();
       if (before.input) {
         expect(typeof before.prompt_cache_key).toBe("string");
         expect(after.prompt_cache_key).toBe(before.prompt_cache_key);
