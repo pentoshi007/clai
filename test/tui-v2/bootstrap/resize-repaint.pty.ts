@@ -42,6 +42,7 @@ async function repaint(): Promise<void> {
 try {
   renderer.root.add(new TextRenderable(renderer, {
     content: "PTY repaint continuity",
+    selectable: false,
     onMouseDown: () => report({ event: "mouse", count: ++clicks }),
   }));
   renderer.setFrameCallback(async () => { await delay(8); });

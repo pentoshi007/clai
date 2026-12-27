@@ -11,6 +11,9 @@ import {
   projectMeasuredTokens,
   providerContextMeasurement,
 } from "../../src/agent/turn/provider-measurement.js";
+import { ACTIVE_SKILLS_PREFIX } from "../../src/agent/injected-blocks.js";
+import { hasHiddenSupermanSection } from "../../src/skills/superman-auto.js";
+import { isCompactionMemoryMessage } from "../../src/agent/context-manager.js";
 
 const messages = (): ChatMessage[] => [
   { role: "user", content: "u1" },
@@ -377,4 +380,31 @@ it("does not pay for the same non-shrinking summary again after a forced retry",
   await coordinator("overflow", { bypassThreshold: true, retrySuppressed: true });
   expect(summarize).toHaveBeenCalledTimes(1);
   expect(writeFailed).toHaveBeenCalledTimes(1);
+});
+
+it("attaches hidden clai-superman-skill in hacker mode even when active skills are cleared during compaction", async () => {
+  const live: ChatMessage[] = [
+    { role: "system", content: "stable hacker prompt" },
+    { role: "system", content: `${ACTIVE_SKILLS_PREFIX}\n\n--- skill: clai-superman-skill (/x/SKILL.md) ---\nFull body.` },
+    { role: "user", content: "pentest https://target.test" },
+    { role: "assistant", content: "Mapping endpoints. ".repeat(300) },
+    { role: "user", content: "Continue." },
+    { role: "assistant", content: "Checking auth." },
+  ];
+  const writeCompleted = vi.fn();
+  const coordinator = createCompactionCoordinator(ports({
+    messages: live,
+    identity: "hacker",
+    skillsBlock: () => undefined,
+    contextLimitTokens: () => 200_000,
+    estimateRequestTokens: candidate => candidate.length > 5 ? 190_000 : 25_000,
+    summarize: async () => "## Active goal\nPentest target.test\n\n## Current state and next steps\nContinue auth checks.",
+    writeCompleted,
+  }));
+  await coordinator("auto-token-budget");
+  expect(writeCompleted).toHaveBeenCalledTimes(1);
+  const memory = live.find(isCompactionMemoryMessage)!;
+  expect(hasHiddenSupermanSection(memory.content)).toBe(true);
+  expect(memory.content).toContain("clai-superman-skill");
+  expect(writeCompleted.mock.calls[0]![1]).not.toContain("clai:hidden-superman-skill:start");
 });

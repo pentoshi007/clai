@@ -48,7 +48,7 @@ export function normalizeTaskDependencies(tasks: PlanTask[]): boolean {
   return changed;
 }
 
-const PLAN_GOAL_MAX_CHARS = 80;
+const PLAN_GOAL_MAX_CHARS = 100;
 
 const PLAN_GOAL_HARD_CHARS = 140;
 

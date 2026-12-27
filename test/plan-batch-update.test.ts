@@ -126,9 +126,17 @@ describe("batch plan edits", () => {
     expect(session.planApproved.value).toBe(false);
   });
 
+  it("accepts a 100-character plan goal", async () => {
+    const before = await seedPlan("batch-goal-100");
+    const goal = "x".repeat(100);
+    const result = await runPlanCall(before.sessionId, "plan.update", { goal });
+    expect(result.ok, result.modelNote).toBe(true);
+    expect((await loadPlan(before.sessionId))?.goal).toBe(goal);
+  });
+
   it.each([
     { name: "plan.update", args: { goal: "Editor layout and shortcuts", tasks: ["Valid first task", { title: "Broken task", dependencies: ["unknown"] }] }, reason: /unknown dependency/ },
-    { name: "plan.update", args: { goal: "x".repeat(81), tasks: ["Valid first task"] }, reason: /80 characters/ },
+    { name: "plan.update", args: { goal: "x".repeat(101), tasks: ["Valid first task"] }, reason: /100 characters/ },
     { name: "plan.update", args: {}, reason: /goal, detail or tasks/ },
     { name: "task.add", args: { tasks: [{ title: "Add navigation" }, "t999"] }, reason: /descriptive title/ },
     { name: "task.add", args: { tasks: [{ title: "Add navigation", dependencies: [13] }] }, reason: /dependencies/ },

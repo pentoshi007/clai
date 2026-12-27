@@ -185,7 +185,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
         goal: {
           type: "string",
           description: "Task list title, about eight words.",
-          maxLength: 80,
+          maxLength: 100,
         },
         detail: {
           type: "string",
@@ -252,7 +252,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       properties: {
         goal: {
           type: "string",
-          maxLength: 80,
+          maxLength: 100,
           description: "Short title covering old and new scope (about eight words), not a list.",
         },
         detail: { type: "string", description: "Plan mode only. Keep constraints still in force." },

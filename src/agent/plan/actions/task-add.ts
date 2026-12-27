@@ -108,7 +108,7 @@ function readTaskBatch(value: unknown): TaskArgs[] | string {
 
 function readPlanMetadata({ goal: rawGoal, detail }: TaskArgs): Omit<PlanEdit, "tasks"> | string {
   const goal = typeof rawGoal === "string" ? rawGoal.trim().replace(/\s+/g, " ") : undefined;
-  if (rawGoal !== undefined && (!goal || goal.length > 80)) return "goal must be a short title, at most 80 characters.";
+  if (rawGoal !== undefined && (!goal || goal.length > 100)) return "goal must be a short title, at most 100 characters.";
   if (!optionalText(detail)) return "detail must be a string.";
   return { goal, detail: detail?.trim() };
 }

@@ -36,7 +36,7 @@ import { repairToolProtocol } from "../tool-history.js";
 import type { CompactionExecutionState } from "./compaction-summarizer.js";
 import type { Identity } from "../../identity.js";
 import type { SkillScanInput } from "../../skills/registry.js";
-import { loadSupermanSkillContextBlock } from "../../skills/superman-auto.js";
+import { attachSupermanSkillToMemory, loadSupermanSkillContextBlock } from "../../skills/superman-auto.js";
 
 export type CompactionAuditPayload = Readonly<
   Record<string, string | number | boolean | undefined>
@@ -126,10 +126,12 @@ interface AdmittedCompaction {
   readonly ledger: OperationLedger;
 }
 
-async function summarizeAdmitted(ports: CompactionCoordinatorPorts, reason: string, admitted: AdmittedCompaction) {
-  const supermanSkillBlock = ports.identity === "hacker"
-    ? await loadSupermanSkillContextBlock(ports.skillScanInput)
-    : undefined;
+async function summarizeAdmitted(
+  ports: CompactionCoordinatorPorts,
+  reason: string,
+  admitted: AdmittedCompaction,
+  supermanSkillBlock: string | undefined,
+) {
   const execute = (forcePrefixSlice: boolean) => executeAutomaticCompaction({
     messages: admitted.source,
     summarize: ports.summarize,
@@ -220,7 +222,10 @@ function commitCompaction(
 async function runAdmittedCompaction(
   ports: CompactionCoordinatorPorts, reason: string, force: boolean, admitted: AdmittedCompaction,
 ): Promise<void> {
-  const result = await summarizeAdmitted(ports, reason, admitted);
+  const supermanSkillBlock = ports.identity === "hacker"
+    ? await loadSupermanSkillContextBlock(ports.skillScanInput)
+    : undefined;
+  const result = await summarizeAdmitted(ports, reason, admitted, supermanSkillBlock);
   ports.signal?.throwIfAborted();
   if (!shouldApplyAutoCompact({ ...result, summaryBody: summaryBodyOf(result.messages), afterMessages: result.messages })) {
     rejectCandidate(ports, admitted, "The generated summary was not accepted; the original context was retained.");
@@ -236,6 +241,9 @@ async function runAdmittedCompaction(
     planApproved: ports.planApproved(),
     identity: ports.identity,
   });
+  if (ports.identity === "hacker") {
+    attachSupermanSkillToMemory(candidate, supermanSkillBlock);
+  }
   ports.refreshSessionState(livePlan, candidate);
   repairToolProtocol(candidate);
   const afterTokens = acceptedCandidateTokens(ports, admitted, candidate, reason, force);
