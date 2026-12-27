@@ -6,6 +6,7 @@ import {
 } from "../../types.js";
 
 import { isProviderMeasuredPrompt } from "../../llm/provider-context-usage.js";
+import type { PromptCacheReading } from "../../llm/prompt-cache-observation.js";
 import { normalizeUsageSource, SessionUsageSources, type SubagentUsageSource } from "./session-usage-source.js";
 
 export interface SessionUsageRoute {
@@ -54,6 +55,7 @@ export interface SessionUsageTotals {
 }
 
 export interface SessionUsageReport {
+  readonly latestMainCache?: PromptCacheReading | undefined;
   readonly routes: readonly SessionUsageRoute[];
   readonly totals: SessionUsageTotals;
 }
@@ -367,7 +369,7 @@ export class SessionUsageLedger {
     this.sequence = 0;
   }
 
-  report(): SessionUsageReport {
+  report(latestMainCache?: PromptCacheReading): SessionUsageReport {
     const routes = [...this.entries.values()]
       .sort(
         (left, right) =>
@@ -422,6 +424,7 @@ export class SessionUsageLedger {
     }
 
     return Object.freeze({
+      ...(latestMainCache ? { latestMainCache } : {}),
       routes,
       totals: Object.freeze({
         routes: routes.length,

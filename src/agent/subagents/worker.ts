@@ -488,7 +488,8 @@ async function runAttempt(input: SubagentWorkerInput): ReturnType<SubagentWorker
 
 export const runSubagent: SubagentWorker = async (input) => {
   try {
-    return await withSessionAffinity(`${input.run.parentSessionId}:subagent:${input.run.id}`, () => runAttempt(input));
+    const session = `${input.run.parentSessionId}:subagent:${input.run.id}`;
+    return await withSessionAffinity(session, () => runAttempt(input), input.identity);
   } catch (error) {
     input.emit({ kind: "notice", text: boundedOutput(`Subagent did not complete: ${error instanceof Error ? error.message : String(error)}`) });
     throw error;

@@ -24,6 +24,7 @@ import { CHAT_COMPLETIONS_STREAM_TERMINAL } from "./stream-terminal.js";
 import { anthropicProvider } from "./anthropic.js";
 import type { CompatibleUsageAliases } from "./token-usage.js";
 import { cachePolicyFields } from "./cache-policy-fields.js";
+import { sessionFallbacks } from "./session-affinity.js";
 import {
   customReasoningStyle,
   endpointPrivacyHash,
@@ -137,7 +138,7 @@ export function buildCustomProvider(
     def.profile?.authType === "none-keyless" ||
     def.profile?.authType === "custom-headers";
   const declaredStreamOptions = def.profile?.streamOptions;
-  let includeStreamUsage = declaredStreamOptions !== "unsupported";
+  const rejectedStreamOptions = sessionFallbacks(() => new Set<string>());
   const reasoningStyle = customReasoningStyle(def.profile);
 
   const requireKey = (auth: ProviderAuth): string | undefined => {
@@ -278,6 +279,9 @@ export function buildCustomProvider(
             ? { ...CHAT_COMPLETIONS_STREAM_TERMINAL, naturalEofAccepted: true }
             : undefined,
       });
+      const rejected = rejectedStreamOptions();
+      const route = `${baseUrl}\0${model}`;
+      const includeStreamUsage = declaredStreamOptions !== "unsupported" && !rejected.has(route);
       let payload;
       try {
         payload = await stream(includeStreamUsage);
@@ -292,7 +296,7 @@ export function buildCustomProvider(
           });
           throw error;
         }
-        includeStreamUsage = false;
+        rejected.add(route);
         payload = await stream(false);
       }
       return toCompletionResult(providerId, model, payload);

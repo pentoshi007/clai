@@ -33,7 +33,7 @@ import {
   type BalanceSnapshot,
   type ProviderBalance,
 } from "../../llm/provider-balance.js";
-import { formatSessionUsage } from "../rendering/format-usage.js";
+import { formatSessionUsage, latestMainCacheLabel } from "../rendering/format-usage.js";
 import { createUsagePagerSource } from "../rendering/usage-pager-source.js";
 import { serializeTranscriptForCompaction } from "../state/transcript-compaction.js";
 import { compactionFailureDetail, compactionTokenLabel, conversationItemCount } from "../state/transcript-types.js";
@@ -459,10 +459,12 @@ export function handleUsage(services: AppServices): void {
     return;
   }
   const rate = usageCacheHitRate(totals);
+  const latest = latestMainCacheLabel(report);
+  const cache = rate === undefined ? "" : ` · cache ${(rate * 100).toFixed(1)}%`;
   notice(
     services,
     "info",
-    `usage: ${totals.routes} route${totals.routes === 1 ? "" : "s"} · ${totals.requests} request${totals.requests === 1 ? "" : "s"} · in ${totals.promptTokens.toLocaleString()} / out ${totals.completionTokens.toLocaleString()} · total ${totals.totalTokens.toLocaleString()}${rate === undefined ? "" : ` · cache ${(rate * 100).toFixed(1)}%`}`,
+    `usage: ${totals.routes} route${totals.routes === 1 ? "" : "s"} · ${totals.requests} request${totals.requests === 1 ? "" : "s"} · in ${totals.promptTokens.toLocaleString()} / out ${totals.completionTokens.toLocaleString()} · total ${totals.totalTokens.toLocaleString()}${cache}${latest ? ` · ${latest}` : ""}`,
   );
 }
 

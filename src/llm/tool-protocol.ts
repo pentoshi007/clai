@@ -1,4 +1,5 @@
 import { observeToolArguments } from "./generation-context.js";
+import { sessionFallbacks } from "./session-affinity.js";
 import type {
   NativeToolCall,
   ProviderId,
@@ -263,36 +264,40 @@ export function mapToolChoiceToGemini(choice: ToolChoice | undefined): {
   return { mode: "AUTO" };
 }
 
-const textOnlyModels = new Set<string>();
-const degradedToolModels = new Set<string>();
+const toolFallbacks = sessionFallbacks(() => ({
+  textOnly: new Set<string>(),
+  degraded: new Set<string>(),
+}));
 
 export function textOnlyKey(provider: ProviderId, model: string): string {
   return `${provider}::${model}`;
 }
 
 export function markTextOnlyModel(provider: ProviderId, model: string): void {
-  textOnlyModels.add(textOnlyKey(provider, model));
+  toolFallbacks().textOnly.add(textOnlyKey(provider, model));
 }
 
 export function markDegradedToolModel(
   provider: ProviderId,
   model: string,
 ): void {
-  degradedToolModels.add(textOnlyKey(provider, model));
+  toolFallbacks().degraded.add(textOnlyKey(provider, model));
 }
 
 export function isTextOnlyModel(provider: ProviderId, model: string): boolean {
+  const { textOnly, degraded } = toolFallbacks();
   const key = textOnlyKey(provider, model);
-  return textOnlyModels.has(key) || degradedToolModels.has(key);
+  return textOnly.has(key) || degraded.has(key);
 }
 
 export function clearDegradedToolModels(): void {
-  degradedToolModels.clear();
+  toolFallbacks().degraded.clear();
 }
 
 export function clearTextOnlyModels(): void {
-  textOnlyModels.clear();
-  degradedToolModels.clear();
+  const { textOnly, degraded } = toolFallbacks();
+  textOnly.clear();
+  degraded.clear();
 }
 
 export interface OpenAiToolCallAccumulator {

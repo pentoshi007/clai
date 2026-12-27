@@ -8,6 +8,7 @@ import { cacheAffinityKey, sessionCacheAffinityKey } from "./cache-affinity.js";
 import type { CatalogFacts } from "./catalog-facts.js";
 import {
   opencodeGoApiBase,
+  opencodeGoCacheSession,
   opencodeGoHeaders,
   type OpenCodeGoConnection,
 } from "./opencode-go-catalog.js";
@@ -19,7 +20,6 @@ import {
 } from "./opencode-go-profile.js";
 import { compileRequestPlan, type RequestPlanV1 } from "./request-plan.js";
 import type { ResponsesDialectConfig } from "./responses-config.js";
-import { currentSessionAffinity } from "./session-affinity.js";
 import { META_STREAM_TERMINAL } from "./stream-terminal.js";
 import { firstSystemPrompt } from "./system-messages.js";
 import { imageCapableMessages } from "./wire/capability-errors.js";
@@ -73,7 +73,7 @@ export function opencodeGoResponsesConfig(
     }),
     reasoningPayload: (reasoning) => opencodeGoResponsesReasoning(reasoning, model, facts),
     bodyExtras: ({ messages }) => {
-      const session = currentSessionAffinity();
+      const session = opencodeGoCacheSession();
       return {
         store: false,
         include: ["reasoning.encrypted_content"],

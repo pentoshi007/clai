@@ -1,4 +1,6 @@
 import { streamWithProvider } from "../../llm/router.js";
+import { observePromptCache } from "../../llm/prompt-cache-observation.js";
+import { auditLog } from "../../store/logs.js";
 import { retireRejectedReasoningReplay } from "../../llm/routing/attempt-request.js";
 import { markStreamEmittedBytes } from "../../llm/stream-progress.js";
 import { SUBAGENT_LIMITS } from "../../store/subagents.js";
@@ -67,6 +69,8 @@ export async function streamSubagentReply(
       ...(input.recordOperationUsage ? { onOperationUsage: input.recordOperationUsage } : {}),
     }), deadline);
     checkResponse(value, request);
+    const cache = observePromptCache(value, history, history);
+    if (cache) void auditLog("subagent.prompt.cache", cache).catch(() => {});
     return { value, streamedBytes };
   } catch (error) {
     live.drop();

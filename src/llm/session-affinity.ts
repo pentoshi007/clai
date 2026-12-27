@@ -30,5 +30,21 @@ export function sessionAffinityIdentity(): string | undefined {
 
 export function currentIsolatedSessionAffinity(): string | undefined {
   const session = currentSessionAffinity();
-  return session && (session.includes(":subagent:") || session.endsWith(":auxiliary")) ? session : undefined;
+  if (!session) return undefined;
+  const isolated = session.includes(":subagent:") || session.endsWith(":auxiliary") || session.startsWith("preflight-");
+  return isolated ? session : undefined;
+}
+
+export function sessionFallbacks<T extends object>(create: () => T): () => T {
+  const main = create();
+  const isolated = new Map<string, T>();
+  return () => {
+    const scope = currentIsolatedSessionAffinity();
+    if (!scope) return main;
+    const state = isolated.get(scope) ?? create();
+    isolated.delete(scope);
+    isolated.set(scope, state);
+    if (isolated.size > 512) isolated.delete(isolated.keys().next().value!);
+    return state;
+  };
 }
