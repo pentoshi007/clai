@@ -60,6 +60,7 @@ export function measureComposerLines(
   contentLinesFallback: number,
 ): number {
   if (!editor) return Math.max(1, contentLinesFallback);
+  if (editor.plainText === "") return 1;
   const fromView =
     editor.editorView.getTotalVirtualLineCount?.() ??
     editor.virtualLineCount ??

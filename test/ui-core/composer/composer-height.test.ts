@@ -138,6 +138,30 @@ describe("composer wheel / draft scroll", () => {
     expect(measureComposerLines(editor, 1)).toBe(5);
   });
 
+  it("returns 1 when plainText is empty even if native placeholder view reports extra virtual lines", () => {
+    const emptyWithInflatedPlaceholder = {
+      lineCount: 1,
+      virtualLineCount: 5,
+      plainText: "",
+      editorView: {
+        getViewport: () => ({ offsetY: 0, offsetX: 0, height: 1, width: 77 }),
+        getTotalVirtualLineCount: () => 5,
+        setViewport: () => {},
+      },
+      moveCursorUp: () => {},
+      moveCursorDown: () => {},
+    };
+    expect(measureComposerLines(emptyWithInflatedPlaceholder, 1)).toBe(1);
+    expect(
+      resolveComposerWheelTarget({
+        composerFocused: true,
+        editor: emptyWithInflatedPlaceholder,
+        contentLines: 1,
+        visibleRows: 1,
+      }),
+    ).toBe("chat");
+  });
+
   it("routes wheel by focus: unfocused never owns draft", () => {
     const multi = {
       lineCount: 10,
