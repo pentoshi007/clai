@@ -76,6 +76,8 @@ describe("SessionNamer", () => {
     expect(text).toContain("Previous summary: user is fixing the router bug");
     expect(calls[1]![0]!.content).toContain("not just the latest task");
     expect(calls[1]![0]!.content).toContain("Only user prompts are supplied");
+    expect(calls[1]![0]!.content).toContain("distinguishing entity/object");
+    expect(calls[1]![0]!.content).toContain("Never replace a specific company, target, domain, repo, product, or feature name");
     expect(text).not.toContain("Assistant context");
   });
 
