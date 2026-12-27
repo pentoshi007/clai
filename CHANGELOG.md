@@ -1,5 +1,39 @@
 # Changelog
 
+## v6.1.0 — 2026-12-27
+
+### Hacker persistence gate and compaction continuity
+
+- Add the `turn.end` tool as the Hacker stop gate in active agent-mode security sessions. Close a security turn by emitting `turn.end` together with the final response text and an accepted reason — `exhaustive_no_findings` (`"1"`), `exhaustive_all_found` (`"2"`), or `only_human_blockers` (`"3"`). A model-only final answer gets a reminder and continues for up to eight attempts; an invalid reason or unread delivered Responder result is rejected, and a `turn.end` call whose sibling tool call failed or was skipped is deferred.
+- Auto-attach the full `clai-superman-skill` `SKILL.md` to compacted memory in Hacker sessions so the core instructions survive compaction without a `skill.load` round trip. Strip the hidden section from transcripts, compaction summaries, and continuation history, and update skill recovery so Hacker sessions re-read active-surface references instead of reloading the core.
+- Preserve previously used MCP servers and tools across compaction for both identities. Compaction records tool usage (including `mcp.enable`, `mcp.connect`, `mcp.login`, `mcp.call`, and `rea.manage` control calls), renders a `Previously used MCP tools` section, and restores the MCP catalog with pointers to `mcp.enable` when a server is inactive.
+- Add a `SECURITY TOOLS (local PATH)` inventory to Hacker context showing installed tools, missing tools with substitute suggestions, and a reminder to check connected MCP servers before CLIs or custom scripts.
+- Move security workflow reminders to 140k-token intervals, fire them for active pentest sessions even before `clai-superman-skill` is loaded, and rewrite them around recon saturation, surface classification, full active-surface reference reads, and ledger/frontier checks. Sync the Hacker prompt, compact prompt, and `clai-superman-skill` guidance for the `turn.end` gate, single-source workspace layout, finding escalation, and MCP-first tool order.
+- Fix the compaction-completed summary prefix and stop emitting the final response twice when a turn closes through `turn.end`.
+
+### Cache continuity and usage reporting
+
+- Isolate agent cache state so a tool rejection or degradation in one worker, auxiliary request, or custom-gateway route no longer changes schemas or serialized history for unrelated concurrent agents. A custom stream-option rejection is scoped to that agent and route, Zen registration stays shared while isolated workers get their own affinity key, and OpenCode Go reasoning probes no longer share active cache keys.
+- Preserve OpenCode Go request prefixes: keep leading compatible Responses `instructions` byte-stable, send later system updates as marked input turns, and retain native developer messages, tools, and reasoning replay. Check the official OpenCode Go subscription endpoint alongside the model catalog without running inference, while keeping proxy catalog checks compatible.
+- Merge partial Chat and Messages usage counters across stream deltas, honor explicit zero counters instead of falling back to stale values, and fall back to choice-level Chat usage when the top-level usage frame is missing. `/usage` now shows the latest main request's cache hit reading separately from the token-weighted session table.
+- Extend the `agent.prompt.cache` and `subagent.prompt.cache` audit events to compare each conversation's accepted request with its previous accepted request, reporting scalar prefix classifications and counters (no prompt content, identifiers, or digests) and starting a new `unknown` baseline after compaction. Document the baseline and retry/compaction rules in `PROVIDERS.md` and `guides/usage.md`.
+
+### Multilingual text and shell output
+
+- Preserve grapheme clusters across OpenTUI and Classic: wrap ANSI and markdown text on grapheme boundaries with grapheme-aware widths, clip and pad without splitting clusters, align OpenTUI styled-text spans with sanitized clusters, and keep cursor movement, word jumps, deletions, and paste offsets on grapheme boundaries for CJK, Indic, Arabic, emoji, and combining-mark text.
+- Install an OpenTUI repaint pass that invalidates rows when Unicode widths change, refresh the renderer width method on capability changes, and prefer `unicode-wide` on iTerm2 unless explicitly overridden, keeping task pane borders and transcript rows aligned after redraws. Add native coverage for multilingual input, task-pane redraw, and selection snapping.
+- Keep shell output previews byte-accurate for UTF-8: decode stdout and stderr independently, count and trim capture limits and previews in UTF-8 bytes instead of UTF-16 code units, and show the partial or full artifact path when a truncated shell preview omits output so the model can `fs.read` the omitted body.
+
+### Commands, dependencies, and docs
+
+- Restore `/developer` and `/hacker` as slash commands and autocomplete entries alongside `/identity`, sharing the same switch flow.
+- Upgrade bundled `@opentui/core`, `@opentui/react`, and OpenTUI platform packages from 0.4.5 to 0.5.10 for the multilingual and repaint fixes.
+- Remove the unpublished `docs/` folder (including `docs/mcp-utilization.md`) from package files, point `MCP.md` at `npm run bench:mcp`, and refresh the README OpenTUI preview SVG.
+
+### Tests
+
+- Add and extend regression coverage for the `turn.end` gate, Hacker persistence and compaction continuity, MCP continuity, security reminders, cache isolation and fallbacks, OpenCode Go cache and catalog continuity, prompt-cache observation, usage parsing, shell UTF-8 previews, and multilingual grapheme layout, input, and repaint behavior.
+
 ## v6.0.0 — 2026-12-26
 
 ### Dual identities: Developer and Hacker
