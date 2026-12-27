@@ -53,7 +53,7 @@ function expectCoreSections(output: string): void {
     "Make that read the next step if the guide is not already in context",
     "Check the effect, not the exit status",
     "After each compaction",
-    "Skip unrelated guides and content still fully present",
+    "Skip unrelated guides and completed phases",
     "When work reveals a new domain",
     "before testing it",
     "blocked means research, never surrender",
@@ -71,16 +71,15 @@ function expectCoreSections(output: string): void {
     "Blockers never stop the hunt",
     "No testing before recon saturates",
     "The reviewer sees only `submission/`",
-    "reload it immediately after compaction",
+    "do not call `skill.load` for it",
     "Big targets get a phase plan before testing",
     "Big targets get a written phase plan",
     "write `plan.md` in the target folder root",
     "Never stop with untested unblocked surfaces",
     "no finding is a failure for clai",
-    "After compaction, re-read the starting kit only if you are back at recon",
-    "Never re-read references for phases whose work is already complete",
-    "Do **not** re-read references for phases whose work is already complete",
-    "Resuming means continuing the untested non-blocked surfaces in the same turn",
+    "After compaction, this core stays auto-attached in hacker identity",
+    "Do **not** re-read guides for completed, dispositioned surfaces",
+    "continue untested non-blocked surfaces immediately in the same turn",
     "Long-hunt control loop",
     "frontier.jsonl",
     "dead-ends.jsonl",
@@ -144,11 +143,10 @@ describe("bundled skill discovery and progressive loading", () => {
       identity: "hacker",
     })!;
     expect(catalog).not.toContain(bundled().description);
-    expect(catalog).toContain("load clai-superman-skill before investigating unless already loaded");
+    expect(catalog).toContain("load clai-superman-skill before investigating unless already in context");
     expect(catalog).toContain("ANY domain");
-    expect(catalog).toContain("read the matching bundled domain reference with fs.read each time a new surface or domain appears");
-    expect(catalog).toContain("after compaction reload the core and re-read only the references for the current or next phase");
-    expect(catalog).toContain("do not stop early to report progress");
+    expect(catalog).toContain("read each matching bundled domain reference with fs.read as new surfaces or domains appear");
+    expect(catalog).not.toContain("after compaction reload the core");
     expect(catalog).toContain("closure gates");
     expect(catalog).not.toContain("The investigation loop");
     expect(renderSkillCatalog({ skills: other, prompt, identity: "hacker" })).not.toContain("clai-superman-skill");

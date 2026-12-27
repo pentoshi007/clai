@@ -247,14 +247,25 @@ export function renderSkillRecovery(
   skills: readonly CompactedSkill[],
   identity: Identity = DEFAULT_IDENTITY,
 ): string {
-  const security = identity !== "hacker"
-    ? "Before resuming that work, reload any still-relevant skill core missing from live context with skill.load, then re-read with fs.read only the references the current stage needs — never those for completed work — and continue the remaining unfinished work without stopping to report progress, blockers or pending tasks."
-    : skills.some(skill => skill.name === SUPERMAN)
-      ? `Before resuming that work, reload ${SUPERMAN} with skill.load, read it in full again and re-read with fs.read only the generally applicable guides and the references for the current phase or the phase about to start — never references for phases whose work is already complete. Continue the remaining untested non-blocked in-scope surfaces without stopping to report progress, blockers or pending tasks; a clean result is not completion.`
-      : `For any security engagement, load ${SUPERMAN} even when it is absent from this index, then read only the domain references the current phase needs — generally applicable guides and those for the phase in progress or about to start, never those for completed phases — and continue the remaining untested non-blocked in-scope surfaces without stopping to report progress, blockers or pending tasks; a clean result is not completion.`;
+  if (identity === "hacker") {
+    const listed = skills.filter(skill => skill.name !== SUPERMAN || skill.resources.length > 0);
+    if (!listed.length) return "";
+    return [
+      RECOVERY_HEADING,
+      "A recorded skill load is not its instructions: reload any still-relevant non-auto-attached skill core missing from live context with skill.load before resuming.",
+      "Re-establish your stage from disk (ledger.md, surfaces/index.md, findings/, plan.md). If you are still working on a surface or about to start one and its matching references/*.md content is no longer in live context, fs.read those active-surface references again before probing — never re-read guides for completed surfaces.",
+      ...listed.map(skill => [
+        skill.name === SUPERMAN
+          ? `- ${skill.name}: ${JSON.stringify(skill.file)} (core auto-attached)`
+          : `- ${skill.name}: ${JSON.stringify(skill.file)}${skill.incomplete ? " (incomplete core)" : ""}`,
+        ...(skill.resources.length ? [`  Previously read resources, relative to that skill directory: ${skill.resources.map(resource => JSON.stringify(resource)).join(", ")}`] : []),
+      ].join("\n")),
+    ].join("\n");
+  }
+  const guidance = "Before resuming that work, reload any still-relevant skill core missing from live context with skill.load, then re-read with fs.read only the references the current stage needs — never those for completed work — and continue the remaining unfinished work without stopping to report progress, blockers or pending tasks.";
   return [
     RECOVERY_HEADING,
-    `A recorded skill load is not its instructions. Before continuing after this compaction, first use skill.load for any still-relevant core missing from live context. ${security} Re-establish your current stage from durable artifacts on disk (ledger, surface records, findings, plan/task state) rather than memory, and use fs.read only for the references required by the current stage and the next step. Recheck applicability when the step changes. Skip unrelated skills and bodies still fully present. Summaries, clipped results and 'loaded' markers do not count as full content.`,
+    `A recorded skill load is not its instructions. Before continuing after this compaction, first use skill.load for any still-relevant core missing from live context. ${guidance} Re-establish your current stage from durable artifacts on disk (ledger, surface records, findings, plan/task state) rather than memory, and use fs.read only for the references required by the current stage and the next step. Recheck applicability when the step changes. Skip unrelated skills and bodies still fully present. Summaries, clipped results and 'loaded' markers do not count as full content.`,
     ...skills.map(skill => [
       `- ${skill.name}: ${JSON.stringify(skill.file)}${skill.incomplete ? " (incomplete core)" : ""}`,
       ...(skill.resources.length ? [`  Previously read resources, relative to that skill directory: ${skill.resources.map(resource => JSON.stringify(resource)).join(", ")}`] : []),

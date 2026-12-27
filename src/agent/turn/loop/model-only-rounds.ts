@@ -3,6 +3,7 @@ import type { SessionPlan } from "../../../store/plan.js";
 import { foregroundRemaining } from "../../../store/plan.js";
 import { markDegradedToolModel } from "../../../llm/tool-protocol.js";
 import { MODEL_ONLY_REPAIR_LIMIT } from "../turn-counters.js";
+import { TURN_END_MAX_REMINDERS, TURN_END_REMINDER_TEXT } from "../../turn-end.js";
 
 export interface ModelOnlyRoundPorts {
   readonly messages: ChatMessage[];
@@ -19,6 +20,9 @@ export interface ModelOnlyRoundInput {
   readonly assistantVisible: string;
   readonly consecutiveModelOnlyRounds: number;
   readonly plan: SessionPlan | undefined;
+  readonly requireTurnEnd?: boolean | undefined;
+  readonly turnEndReminders?: number | undefined;
+  readonly onTurnEndReminder?: (() => void) | undefined;
 }
 
 export interface ModelOnlyStop {
@@ -71,11 +75,31 @@ const requestResponderReview = (
   return { kind: "continue-round" };
 };
 
+const requestTurnEndOrContinue = (
+  ports: ModelOnlyRoundPorts,
+  input: ModelOnlyRoundInput,
+): ModelOnlyRoundDecision => {
+  const reminders = input.turnEndReminders ?? 0;
+  if (reminders >= TURN_END_MAX_REMINDERS) {
+    return {
+      kind: "stop",
+      answer: input.assistantVisible,
+      remainingCriteria: ["Call turn.end with reason 1/2/3 only when truly satisfied, or continue remaining in-scope work."],
+      reason: "Stopped without calling turn.end after repeated reminders.",
+    };
+  }
+  ports.commitAssistantRetry(input.assistantVisible);
+  input.onTurnEndReminder?.();
+  ports.messages.push(ports.recoveryUserMessage(TURN_END_REMINDER_TEXT));
+  return { kind: "continue-round" };
+};
+
 export const handleModelOnlyRound = (
   ports: ModelOnlyRoundPorts,
   input: ModelOnlyRoundInput,
 ): ModelOnlyRoundDecision => {
   const unread = ports.unreadResponderIds();
   if (unread.length) return requestResponderReview(ports, input, unread);
+  if (input.requireTurnEnd) return requestTurnEndOrContinue(ports, input);
   return { kind: "proceed" };
 };

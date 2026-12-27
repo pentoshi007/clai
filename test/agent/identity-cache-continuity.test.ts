@@ -133,7 +133,9 @@ describe("tool routing identity cache invariants", () => {
     const developer = prefixFor("developer");
     const hacker = prefixFor("hacker");
     expect(developer.systemPrompt).not.toBe(hacker.systemPrompt);
-    expect(developer.toolNames).toEqual(hacker.toolNames);
+    expect(developer.toolNames).not.toContain("turn.end");
+    expect(hacker.toolNames).toContain("turn.end");
+    expect(hacker.toolNames.filter((name) => name !== "turn.end")).toEqual(developer.toolNames);
     expect(developer.toolsJson).not.toBe(hacker.toolsJson);
     expect(developer.toolsJson).toContain("Owned SSH/Python/interactive REPL");
     expect(developer.toolsJson).not.toContain("msfconsole");

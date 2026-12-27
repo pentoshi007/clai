@@ -64,10 +64,7 @@ it("recovers explicit active skills without treating their whole resource catalo
   expect(body).toContain("Budget-omitted or truncated bodies still need loading");
   expect(renderSkillRecovery([])).toContain("Skip unrelated skills and bodies still fully present");
   const hackerRecovery = renderSkillRecovery([], "hacker");
-  expect(hackerRecovery).toContain("load clai-superman-skill even when it is absent from this index");
-  expect(hackerRecovery).toContain("never those for completed phases");
-  expect(hackerRecovery).toContain("without stopping to report progress");
-  expect(hackerRecovery).toContain("a clean result is not completion");
+  expect(hackerRecovery).toBe("");
   const developerRecovery = renderSkillRecovery([]);
   expect(developerRecovery).not.toContain("clai-superman-skill");
   expect(developerRecovery).not.toContain("a clean result is not completion");
@@ -213,11 +210,12 @@ it("keeps Superman recovery on the hacker identity even after newer guides fill 
   expect(skills[0]).toMatchObject({ name, file });
   expect(skills.at(-1)).toEqual(guides.at(-1));
   const recovery = renderSkillRecovery(skills, "hacker");
-  expect(recovery).toContain(`reload ${name} with skill.load, read it in full again`);
-  expect(recovery).toContain("never references for phases whose work is already complete");
-  expect(recovery).toContain("Continue the remaining untested non-blocked in-scope surfaces without stopping to report progress");
-  expect(recovery).toContain("a clean result is not completion");
-  expect(renderSkillRecovery(guides, "hacker")).not.toContain(`reload ${name}`);
+  expect(recovery).not.toContain(`reload ${name}`);
+  expect(recovery).not.toContain(name);
+  const withRefs = renderSkillRecovery([{ ...skills[0]!, resources: ["references/web-api.md"] }, ...skills.slice(1)], "hacker");
+  expect(withRefs).toContain("core auto-attached");
+  expect(withRefs).toContain("references/web-api.md");
+  expect(withRefs).not.toContain(`reload ${name}`);
 
   const developerSkills = compactedSkills(history);
   expect(developerSkills).toHaveLength(12);

@@ -40,8 +40,8 @@ export function classifyToolCall(
     return { level: "confirm", reason: "Discloses a private credential to the configured model provider" };
   }
 
-  if (call.name === "skill.load" || call.name === "skill.list") {
-    return { level: "safe", reason: "Read-only Agent Skill lookup" };
+  if (call.name === "skill.load" || call.name === "skill.list" || call.name === "turn.end") {
+    return { level: "safe", reason: "Read-only Agent Skill lookup or turn closure" };
   }
 
   if (call.name === "instructions.record") {

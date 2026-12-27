@@ -1155,6 +1155,7 @@ export class SessionController implements Disposable {
           identity: this.identityValue,
         }, this.policy)
       : undefined;
+    const projectRoot = getActiveProjectRoot();
     return withSessionAffinity(this.sessionIdValue, () =>
       runSessionCompaction({
         ...source,
@@ -1165,6 +1166,7 @@ export class SessionController implements Disposable {
         purpose: options.purpose,
         continuationPrefix,
         durableEnvelope,
+        skillScanInput: { cwd: safeCwd(), ...(projectRoot ? { projectRoot } : {}) },
         persist: options.persist !== false,
         compactionId,
         sequencer: this.sequencer,

@@ -30,6 +30,7 @@ import {
 } from "../compaction-coordinator.js";
 import type { CompactionMeasurement } from "../compaction-admission.js";
 import type { Identity } from "../../../identity.js";
+import type { SkillScanInput } from "../../../skills/registry.js";
 
 export type CompactionAuditSink = (
   event: string,
@@ -39,6 +40,7 @@ export type CompactionAuditSink = (
 export interface CompactionServicesInput {
   readonly messages: ChatMessage[];
   readonly identity?: Identity | undefined;
+  readonly skillScanInput?: SkillScanInput | undefined;
   readonly provider: () => ProviderId;
   readonly model: () => string;
   readonly dialect: () => ToolDialect;
@@ -169,6 +171,7 @@ export const createCompactionServices = (
   const maybeAutoCompact = createCompactionCoordinator({
     messages: input.messages,
     identity: input.identity,
+    skillScanInput: input.skillScanInput,
     provider: input.provider,
     model: input.model,
     dialect: input.dialect,

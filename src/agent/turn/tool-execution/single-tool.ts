@@ -240,6 +240,10 @@ export const runSingleTool = async (
         jobManager.getPendingNotifications(deps.session.sessionId),
       matchesWakeRevision: deps.matchesWakeRevision,
       isClaimed: (id) => deps.responderClaims.has(id),
+      unreadResponderIds: () => deps.responderClaims.ids(),
+      isPlanMode: deps.isPlanMode,
+      identity: deps.session.identity,
+      mode: deps.options.mode,
       markRead: (id) => jobManager.markRead(id, deps.session.sessionId),
       releaseClaim: (id) => deps.responderClaims.delete(id),
       queueResponderLedger: (notification) =>

@@ -5,6 +5,7 @@ import type { RoundState } from "./round-state.js";
 import { completedOperationObservationDigest } from "../../outcomes.js";
 import { applyToolEvidenceSignals } from "../evidence-flags.js";
 import { readToolEvidenceSignals } from "../tool-evidence-signals.js";
+import { readAcceptedTurnEnd, TURN_END_TOOL_NAME } from "../../turn-end.js";
 import { resetToolRetryCounters } from "../turn-counters.js";
 
 export interface RecordedToolResult {
@@ -109,6 +110,13 @@ export const createRoundRecorder =
     round.recordedNativeIds.add(id);
     if (res.skipped) round.actionSequenceEligible = false;
     else recordAction(ports, id, res);
+    if (res.call.name === TURN_END_TOOL_NAME) {
+      const accepted = readAcceptedTurnEnd(res.call, res.ok && !res.skipped);
+      if (accepted) round.turnEnd = accepted;
+    } else {
+      counters.turnEndReminders = 0;
+      if (!res.ok || res.skipped || res.aborted) round.siblingFailed = true;
+    }
     ports.recordHistory({
       id,
       call: res.call,

@@ -7,6 +7,7 @@ export interface TurnCounters {
   malformedFenceRetries: number;
   bareToolJsonRetries: number;
   sentinelToolRetries: number;
+  turnEndReminders: number;
 }
 
 export const createTurnCounters = (): TurnCounters => ({
@@ -16,6 +17,7 @@ export const createTurnCounters = (): TurnCounters => ({
   malformedFenceRetries: 0,
   bareToolJsonRetries: 0,
   sentinelToolRetries: 0,
+  turnEndReminders: 0,
 });
 
 export const resetToolRetryCounters = (counters: TurnCounters): void => {

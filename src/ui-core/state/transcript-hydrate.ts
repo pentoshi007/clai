@@ -1,5 +1,6 @@
 
 import { type ChatMessage } from "../../types.js";
+import { stripHiddenSupermanSection } from "../../skills/superman-auto.js";
 import type { TranscriptItem as ClassicTranscriptItem } from "../../app/ports/transcript-item.js";
 import { type ToolCallId } from "../../app/events/app-event.js";
 import { type TranscriptState } from "./transcript-types.js";
@@ -222,7 +223,7 @@ export function displayCompactSummary(summary: string): string {
     "Session memory from compacted earlier turns:",
     "Session memory\n\n",
   ];
-  let text = summary;
+  let text = stripHiddenSupermanSection(summary);
   for (const prefix of prefixes) {
     if (text.startsWith(prefix)) {
       text = text.slice(prefix.length);

@@ -8,6 +8,7 @@ import {
   getToolDefinitions,
   mcpAgentToolNames,
   RUNNER_META_TOOL_NAMES,
+  TURN_END_TOOL_NAME,
 } from "../../tools/definitions.js";
 import {
   renderAgentSystemPrompt,
@@ -73,6 +74,9 @@ export const shouldUseCompactSystemPrompt = (
 
 function toolNames(input: ToolRoutingInput, provider: ProviderId, model: string): string[] {
   const names = [...availableToolNames(), ...RUNNER_META_TOOL_NAMES];
+  if ((input.identity ?? DEFAULT_IDENTITY) === "hacker" && input.mode !== "ask") {
+    names.push(TURN_END_TOOL_NAME);
+  }
   if (input.mcpPresent) {
     names.push(...mcpAgentToolNames(input.mode === "ask"));
     if (input.mode === "agent" && mcpCodeEnabled()) names.push("mcp.execute");

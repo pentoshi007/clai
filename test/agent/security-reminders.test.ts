@@ -54,7 +54,7 @@ function makeInput(overrides: Partial<Parameters<typeof maybeAppendSecurityRemin
     isPlanMode: false,
     mode: "agent" as const,
     idleOrSocialPrompt: false,
-    estimateTokens: () => 125_000,
+    estimateTokens: () => 145_000,
     ...overrides,
   };
 }
@@ -81,18 +81,18 @@ afterEach(() => {
 });
 
 describe("securityReminderBucket", () => {
-  it("buckets context fill at 120k multiples and handles invalid values", () => {
-    expect(SECURITY_REMINDER_TOKEN_INTERVAL).toBe(120_000);
+  it("buckets context fill at 140k multiples and handles invalid values", () => {
+    expect(SECURITY_REMINDER_TOKEN_INTERVAL).toBe(140_000);
     expect(securityReminderBucket(Number.NaN)).toBe(0);
     expect(securityReminderBucket(-1)).toBe(0);
     expect(securityReminderBucket(Number.POSITIVE_INFINITY)).toBe(0);
     expect(securityReminderBucket(0)).toBe(0);
     expect(securityReminderBucket(35_000)).toBe(0);
-    expect(securityReminderBucket(119_999)).toBe(0);
-    expect(securityReminderBucket(120_000)).toBe(1);
-    expect(securityReminderBucket(239_999)).toBe(1);
-    expect(securityReminderBucket(240_000)).toBe(2);
-    expect(securityReminderBucket(360_000)).toBe(3);
+    expect(securityReminderBucket(139_999)).toBe(0);
+    expect(securityReminderBucket(140_000)).toBe(1);
+    expect(securityReminderBucket(279_999)).toBe(1);
+    expect(securityReminderBucket(280_000)).toBe(2);
+    expect(securityReminderBucket(420_000)).toBe(3);
   });
 });
 
@@ -189,53 +189,53 @@ describe("hasLoadedSupermanSkill", () => {
 });
 
 describe("maybeAppendSecurityReminder", () => {
-  it("appends concise guidance at 120k, 240k, and 360k without mutating earlier messages", () => {
-    let tokens = 119_999;
+  it("appends concise guidance at 140k, 280k, and 420k without mutating earlier messages", () => {
+    let tokens = 139_999;
     const input = makeInput({ estimateTokens: () => tokens });
     const initialCount = input.messages.length;
 
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: false });
     expect(input.messages).toHaveLength(initialCount);
 
-    tokens = 120_000;
+    tokens = 140_000;
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: true, bucket: 1 });
     expect(input.messages).toHaveLength(initialCount + 1);
     const first = input.messages.at(-1)!;
     expect(first.role).toBe("user");
     expect(first.internal).toBe(true);
-    expect(first.content).toContain("[security workflow reminder · 120k context]");
+    expect(first.content).toContain("[security workflow reminder · 140k context]");
     expect(first.content).toMatch(/recon to saturation/i);
-    expect(first.content).toMatch(/all in-scope items/i);
-    expect(first.content).toMatch(/references\//i);
-    expect(first.content).toMatch(/mid-test/i);
-    expect(first.content).toMatch(/ignore if not security work/i);
-    expect(first.content).toMatch(/already read|not needed/i);
+    expect(first.content).toMatch(/every in-scope target\/surface/i);
+    expect(first.content).toMatch(/references\/\*\.md/i);
+    expect(first.content).toMatch(/mid-testing/i);
+    expect(first.content).toMatch(/already done or not applicable/i);
+    expect(first.content).toMatch(/full relevant\/related/i);
     expect(first.content).toMatch(/frontier\/dead-ends\/capabilities/i);
-    expect(first.content).toMatch(/negation-audit/i);
-    expect(first.content).toMatch(/checkpoint on budget/i);
-    expect(estimateMessageTokens(first)).toBeLessThan(160);
+    expect(first.content).toMatch(/active-surface references again/i);
+    expect(first.content).not.toContain("rg -l -i");
+    expect(estimateMessageTokens(first)).toBeLessThan(320);
 
-    tokens = 125_000;
+    tokens = 145_000;
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: false });
-    tokens = 119_000;
+    tokens = 139_000;
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: false });
-    tokens = 121_000;
+    tokens = 141_000;
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: false });
 
-    tokens = 240_000;
+    tokens = 280_000;
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: true, bucket: 2 });
-    expect(input.messages.at(-1)?.content).toContain("[security workflow reminder · 240k context]");
+    expect(input.messages.at(-1)?.content).toContain("[security workflow reminder · 280k context]");
 
-    tokens = 360_000;
+    tokens = 420_000;
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: true, bucket: 3 });
-    expect(input.messages.at(-1)?.content).toContain("[security workflow reminder · 360k context]");
+    expect(input.messages.at(-1)?.content).toContain("[security workflow reminder · 420k context]");
     expect(input.messages.slice(0, initialCount)).toEqual(supermanLoadMessages());
   });
 
   it("fires once at the highest bucket when jumping across multiple intervals", () => {
-    const input = makeInput({ estimateTokens: () => 255_000 });
+    const input = makeInput({ estimateTokens: () => 295_000 });
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: true, bucket: 2 });
-    expect(input.messages.at(-1)?.content).toContain("240k context");
+    expect(input.messages.at(-1)?.content).toContain("280k context");
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: false });
   });
 
@@ -244,13 +244,13 @@ describe("maybeAppendSecurityReminder", () => {
     expect(maybeAppendSecurityReminder(makeInput({ mode: "ask" }))).toEqual({ reminded: false });
     expect(maybeAppendSecurityReminder(makeInput({ idleOrSocialPrompt: true }))).toEqual({ reminded: false });
     expect(maybeAppendSecurityReminder(makeInput({ messages: [{ role: "user", content: "build app" }] }))).toEqual({ reminded: false });
-    expect(maybeAppendSecurityReminder(makeInput({ effectiveSafeTokens: 110_000 }))).toEqual({ reminded: false });
-    expect(maybeAppendSecurityReminder(makeInput({ effectiveSafeTokens: 125_050, estimateTokens: () => 125_000 }))).toEqual({ reminded: false });
+    expect(maybeAppendSecurityReminder(makeInput({ effectiveSafeTokens: 130_000 }))).toEqual({ reminded: false });
+    expect(maybeAppendSecurityReminder(makeInput({ effectiveSafeTokens: 145_050, estimateTokens: () => 145_000 }))).toEqual({ reminded: false });
     expect(
       maybeAppendSecurityReminder(
         makeInput({
-          effectiveSafeTokens: 125_500,
-          estimateTokens: () => 120_000,
+          effectiveSafeTokens: 145_500,
+          estimateTokens: () => 140_000,
           measureTokens: (est) => Math.round(est * 1.05),
         }),
       ),
@@ -260,7 +260,7 @@ describe("maybeAppendSecurityReminder", () => {
   it("uses provider-measured tokens and avoids re-sending on resumed sessions", () => {
     const input = makeInput({
       estimateTokens: () => 80_000,
-      measureTokens: () => 122_000,
+      measureTokens: () => 142_000,
     });
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: true, bucket: 1 });
 
@@ -290,21 +290,21 @@ describe("maybeAppendSecurityReminder", () => {
     expect(maybeAppendSecurityReminder(makeInput({ messages }))).toEqual({ reminded: true, bucket: 1 });
   });
 
-  it("resets after compaction to 35k and respects a post-compaction 130k bucket", () => {
-    let tokens = 250_000;
+  it("resets after compaction to 35k and respects a post-compaction 150k bucket", () => {
+    let tokens = 290_000;
     const input = makeInput({ estimateTokens: () => tokens });
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: true, bucket: 2 });
 
     resetSecurityReminderState(input.session, 35_000);
     tokens = 35_000;
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: false });
-    tokens = 120_000;
+    tokens = 140_000;
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: true, bucket: 1 });
 
-    resetSecurityReminderState(input.session, 130_000);
-    tokens = 130_000;
+    resetSecurityReminderState(input.session, 150_000);
+    tokens = 150_000;
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: false });
-    tokens = 240_000;
+    tokens = 280_000;
     expect(maybeAppendSecurityReminder(input)).toEqual({ reminded: true, bucket: 2 });
   });
 
@@ -402,7 +402,7 @@ describe("compaction integration", () => {
 });
 
 describe("runAgentTurn integration and cache prefix stability", () => {
-  it("appends the reminder only at the tail after clai-superman-skill load crosses 120k", async () => {
+  it("appends the reminder only at the tail after clai-superman-skill load crosses 140k", async () => {
     updateConfig({ disableKeychain: true });
     await setProviderSecret("river", "rv_test_sec_reminder");
     const bodies: Array<Record<string, unknown>> = [];
@@ -417,9 +417,9 @@ describe("runAgentTurn integration and cache prefix stability", () => {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       bodies.push(body);
       const usage = {
-        prompt_tokens: callIndex === 0 ? 122_000 : 124_000,
+        prompt_tokens: callIndex === 0 ? 142_000 : 144_000,
         completion_tokens: 10,
-        total_tokens: 122_010,
+        total_tokens: 142_010,
         prompt_tokens_details: { cached_tokens: 0 },
       };
       const step = callIndex;
@@ -476,7 +476,7 @@ describe("runAgentTurn integration and cache prefix stability", () => {
     const toolMsg = rawSecond.find((m) => m.role === "tool");
     expect(toolMsg?.content).not.toContain("[security workflow reminder");
     expect(rawSecond.at(-1)?.role).toBe("user");
-    expect(rawSecond.at(-1)?.content).toContain("[security workflow reminder · 120k context]");
+    expect(rawSecond.at(-1)?.content).toContain("[security workflow reminder · 140k context]");
     expect(notices).toContain(SECURITY_REMINDER_TOAST);
     expect(session.securityReminder?.lastBucket).toBe(1);
   }, 30_000);

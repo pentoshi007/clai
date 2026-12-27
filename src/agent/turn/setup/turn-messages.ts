@@ -15,6 +15,8 @@ import {
   upsertKeyed,
 } from "../../injected-blocks.js";
 import { isRequestContextSystemMessage, REQUEST_CONTEXT_PREFIX, upsertRequestContextMessage } from "../../../llm/system-messages.js";
+import { attachSupermanSkillToMemory } from "../../../skills/superman-auto.js";
+import { SECURITY_TOOLS_PREFIX } from "../../security-tool-availability.js";
 
 export interface TurnMessagesInput {
   readonly prompt: string;
@@ -30,6 +32,7 @@ export interface TurnMessagesInput {
   readonly stableSystemContent: (native: boolean) => string;
   readonly instructionsBlock: string | undefined;
   readonly skillsBlock: string | undefined;
+  readonly supermanSkillBlock?: string | undefined;
   readonly plan: SessionPlan | undefined;
   readonly planApproved: boolean;
   readonly planContextTracker?: PlanContextTracker | undefined;
@@ -44,6 +47,7 @@ export interface TurnMessages {
 
 const REVISIONED_SECTIONS = [
   { id: "environment", prefixes: ["REQUEST ENVIRONMENT"] },
+  { id: "security-tools", prefixes: [SECURITY_TOOLS_PREFIX] },
   { id: "mode-guidance", prefixes: ["AGENT MODE", "PLAN MODE"] },
   { id: "plan-protocol", prefixes: ["PLAN PROTOCOL"] },
   { id: "task-protocol", prefixes: ["TASK UPDATES"] },
@@ -138,6 +142,9 @@ export const composeTurnMessages = (input: TurnMessagesInput): TurnMessages => {
   upsertKeyed(messages, MCP_CONTEXT_PREFIX, mcpContext);
   upsertAgentInstructionsMessage(messages, input.instructionsBlock);
   upsertActiveSkillsMessage(messages, input.skillsBlock);
+  if (input.identity === "hacker") {
+    attachSupermanSkillToMemory(messages, input.supermanSkillBlock);
+  }
   if (!input.plan) removePlanContextMessage(messages);
   else if (input.planContextTracker) input.planContextTracker.emit(messages, input.plan, input.planApproved);
   else upsertPlanContextMessage(messages, planContextMessage(input.plan, input.planApproved, input.identity));

@@ -130,10 +130,10 @@ describe("hacker identity completeness", () => {
   const flat = hacker.replace(/\s+/g, " ");
 
   it("keeps all three stop conditions and the blocker queue rule", () => {
-    expect(flat).toContain("Stop ONLY when one of these three conditions holds");
-    expect(flat).toContain("Exhaustive coverage reached:");
-    expect(flat).toContain("Only human-gated blockers remain:");
-    expect(flat).toContain("Objective fully achieved / all discoverable vulnerabilities proven:");
+    expect(flat).toContain("Stop ONLY via `turn.end`");
+    expect(flat).toContain("exhaustive_no_findings");
+    expect(flat).toContain("exhaustive_all_found");
+    expect(flat).toContain("only_human_blockers");
     expect(flat).toContain("Blocker queue discipline:");
     expect(flat).toContain("park human-gated blockers, exhaust every self-service route first");
   });
@@ -149,8 +149,9 @@ describe("hacker identity completeness", () => {
   });
 
   it("keeps resource-first superman loading, falsification caps, and constant-gate stops", () => {
-    expect(flat).toContain("search `<skillDir>/references/` with `rg -l -i '<class|tech>'`");
-    expect(flat).toContain("`fs.read` EVERY matching reference before the first probe");
+    expect(flat).toContain("Using the `SKILL.md` routing table and `<skillDir>/references/` listing");
+    expect(flat).toContain("`fs.read` the **FULL** contents of **every** relevant/related");
+    expect(flat).not.toContain("rg -l -i");
     expect(flat).toContain("After 3 consecutive mutations on one axis with no observable delta");
     expect(flat).toContain("constant gate — stop value-sweeping");
     expect(flat).toContain("Identical status + body hash across inputs is a constant gate");

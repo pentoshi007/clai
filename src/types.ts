@@ -221,6 +221,7 @@ export interface ChatMessage {
     readonly userInstructions?: readonly CompactedUserInstruction[] | undefined;
     readonly skills?: readonly CompactedSkill[] | undefined;
     readonly mcpTools?: readonly string[] | undefined;
+    readonly mcpServers?: readonly string[] | undefined;
   } | undefined;
 }
 

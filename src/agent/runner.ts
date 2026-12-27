@@ -116,6 +116,8 @@ import {
   type SessionPolicy,
 } from "./session-policy.js";
 import { resetSecurityReminderState } from "./security-reminders.js";
+import { isCompactionMemoryMessage } from "./compaction/memory-sections.js";
+import { hasSupermanInMemory, loadSupermanSkillContextBlock } from "../skills/superman-auto.js";
 import { codingSessionFromContext } from "./progress-pause-policy.js";
 import { userAskedForFeatureApp } from "./task-evidence.js";
 import type { PreviousTurnSignal } from "./continue-orient.js";
@@ -363,11 +365,20 @@ async function composeConversation(turn: Turn, reaContext: string | undefined) {
   const planContextTracker = getReliabilityPolicy().planDeltas
     ? (session.planContextTracker ??= createPlanContextTracker(turn.identity)) : undefined;
   let block = instructions.block;
+  const needsSupermanAttach =
+    turn.identity === "hacker" &&
+    Boolean(options.history?.some(isCompactionMemoryMessage)) &&
+    !hasSupermanInMemory(options.history ?? []);
+  const supermanSkillBlock = needsSupermanAttach
+    ? await loadSupermanSkillContextBlock(turn.workspace.instructionScanInput)
+    : undefined;
   const { messages, restoreRequestContext } = composeTurnMessages({
     prompt, displayPrompt: options.displayPrompt, images: options.images, history: options.history,
     mode, identity: turn.identity, systemSections: sections, selectedSkillNames: instructions.selectedSkillNames, nativeToolsActive,
     inputTokenBudget: route.inputTokenBudget, stableSystemContent: route.composeCurrentSystemPrompt,
-    instructionsBlock: block, skillsBlock: instructions.skillsBlock, plan: activePlan,
+    instructionsBlock: block, skillsBlock: instructions.skillsBlock,
+    ...(supermanSkillBlock ? { supermanSkillBlock } : {}),
+    plan: activePlan,
     planApproved: session.planApproved.value, planContextTracker,
   });
   turn.output.state.messages = messages;
@@ -457,6 +468,7 @@ function turnCompaction(turn: Turn, conversation: Conversation, progress: Progre
   const services = createCompactionServices({
     ...compactionEvents(turn.output),
     identity: turn.identity,
+    skillScanInput: turn.workspace.instructionScanInput,
     messages, provider: () => loop.provider, model: () => loop.model, dialect: route.dialect,
     signal: options.signal, keepRecent: 2, sessionId: session.sessionId,
     outcome: progress.outcomeState, ledger: turn.workLedger, attempts: new CompactionAttemptLedger(),

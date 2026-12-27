@@ -24,18 +24,25 @@ The core skill mandates one folder per target. Use this layout unless the user o
 <target>/
   scope.md          # program rules verbatim, in/out scope, reward/impact rules, rate limits
   instructions.md   # accounts and constraints; credentials by secure reference only
-  ledger.md         # the working ledger below, kept live
-  plan.md           # big/significant targets: phase-wise testing plan written after recon, before testing
-  surfaces/         # index + one record per surface/family, written as each surface is found, status updated as tested
-  notes/            # dated working notes (one note per target, updated as you learn)
-  evidence/         # raw captures, responses, logs; redacted copies feed reports
-  scripts/          # PoCs and harnesses — runnable, short human comments
-  findings/         # one folder per confirmed finding (F-01-…) with evidence + reproduction
-  reports/          # drafts and final assessment reports
-  submission/       # per-finding, self-contained, only when ready to submit
+  ledger.md         # live working ledger AND checkpoints (no separate checkpoint.md)
+  plan.md           # big/significant targets only: phase-wise plan after recon, before testing
+  surfaces/         # index.md (never root surfaces_index.md) + one S-*.md per surface/family
+  notes/            # dated working notes; large raw JS/scan dumps stay in session scratch unless cited
+  evidence/         # ONE canonical copy per artifact; hash/dedup identical responses
+  scripts/          # reusable parameterized harnesses (no step1/step1b/step2 sprawl, no custom MCP clients)
+  findings/         # ONE F-01-<slug>.md per confirmed finding referencing ../evidence/... (do NOT copy blobs)
+  reports/          # assessment-report.md summary index linking ../findings/... (no duplicated finding prose)
+  submission/       # F-01-<slug>/ sealed box ONLY when ready: ONE report.md + minimal sanitized attachments/
 ```
 
-`submission/` is a sealed box: the reviewer has no access to the rest of the workspace. Every script, report and evidence file inside it must reference only files inside that folder using relative paths — never `evidence/`, `findings/`, notes, absolute local paths or private links. Vendor what a PoC needs and rerun it from a clean copy of `submission/` alone.
+Single-source-of-truth rules (prevent bloat and drift):
+- Never copy evidence files into `findings/` or duplicate files across `submission/<F-01>/`, `poc/`, and `attachments/`.
+- Never write the same finding report three times (`findings/.../README.md`, `reports/F-01.md`, `submission/.../README.md` + `SUBMISSION.md` + `DESCRIPTION-*.md`). Technical truth lives in `findings/F-01-<slug>.md`; `reports/assessment-report.md` links to it; `submission/F-01-<slug>/report.md` is the single reviewer-facing copy.
+- Keep `submission/` synced with confirmed `findings/` (list every confirmed finding or note why not ready in `ledger.md`).
+- Never save repeated copies of identical soft-404/challenge responses or raw downloaded JS bundles — store one file with a URL list, and keep throwaway probes in session scratch.
+- Never write custom stdio/HTTP MCP clients or read `~/.clai/mcp-oauth/` directly — check `mcp.list` and use `mcp.enable`/`mcp.call`.
+
+`submission/` is a sealed box: the reviewer has no access to the rest of the workspace. Every script, report and evidence file inside it must reference only files inside that folder using relative paths — never `evidence/`, `findings/`, notes, absolute local paths or private links. Copy ONLY the minimal sanitized attachments referenced by `report.md` (once, into `attachments/`) and rerun any PoC from a clean copy of `submission/` alone.
 
 Everything for the target lives here. Tool output dumped elsewhere gets copied in or referenced by path in the ledger the same session, or it effectively does not exist after compaction.
 
@@ -169,7 +176,7 @@ Reconcile differences: documented but unexposed, deployed but undocumented, UI-h
 
 **The four inventories that must agree.** Documented (docs/schemas), deployed (reachable behavior), client-called (JS/mobile/desktop code), and server-enforced (observed authorization). Any disagreement is a lead: documented-but-undeployed wastes no test time; deployed-but-undocumented is a prime target; client-called-but-server-unenforced is a finding waiting for its control test.
 
-**Read the references before the surface.** Before the first probe on any surface, search the skill's `references/` for its class and technology keywords (e.g., `rg -l -i 'xss' references/` for XSS) and read every matching reference that applies — class guides, stack playbook, edge guide when a WAF is present, auth/session when identity is involved — not just the one obvious guide, and record which were read in the surface record. Resource-first is a critical priority: testing from memory or one guide is how variations get missed.
+**Read the references before the surface.** Before the first probe on any surface, enumerate every applicable reference from the routing table and `references/` listing (paths are known from the skill) and read each one in full — class guides, stack playbook, edge guide when a WAF is present, auth/session when identity is involved — not just the one obvious guide, and record which were read in the surface record. Resource-first is a critical priority: testing from memory or one guide is how variations get missed.
 
 **Technique sweep per surface.** For each surface, list every applicable technique from the loaded domain guides plus current research — new tricks, bypasses and variants from vendor research, PortSwigger, HackTricks, disclosed reports, conference work and practitioner threads on X/Twitter and blogs — critical/high-impact first, and record tried, refuted, not-applicable or blocked for each. On high-value classes — any class generally considered critical/high or high-impact for this domain and program, with SQLi, XSS, SSTI, RCE, SQLi-to-RCE, auth bypass, SSRF, deserialization and file read/write as examples rather than a fixed list — try very hard: enumerate every attack type and multiple variations of each, and keep going through the bypass ladder when the normal attempt is blocked. Safe means every applicable technique was attempted and refuted within scope and rules, never merely that the first probes were clean.
 
@@ -179,7 +186,7 @@ Reconcile differences: documented but unexposed, deployed but undocumented, UI-h
 
 High-value classes — whatever is generally considered critical/high or high-impact for the target's domain and program, with SQLi, XSS, SSTI, RCE, SQLi-to-RCE, auth/object-control bypass, SSRF, deserialization and file read/write as common examples rather than a fixed list — get maximum priority (test them first); every class gets maximum effort when its turn comes. Enumerate every attack type and variation from the loaded guides and current research, try multiple variations of each, and treat a WAF block, 403/4xx, filter or failed beginner payload as the start of the bypass ladder ([edge and WAF](edge-waf.md)), not a verdict. One or two standard commands never exhaust a class.
 
-A confirmed finding is a checkpoint, not the finish line. Document it, then push for deeper impact, related privileges, sibling surfaces and escalation chains (SQLi → file read/write → RCE, XSS → account takeover, SSRF → metadata → cloud credentials) before moving on — a more in-depth, convincing report comes from the chain you proved. Then continue to the next untested surface with the same intensity.
+A confirmed finding is a checkpoint, not the finish line. Document it, then actively try to escalate/chain it to higher real-impact severity within scope/rules (SQLi → file read/write → RCE, PII/exposed token → account takeover/priv-esc, SSRF → metadata → cloud credentials/RCE, XSS → account takeover, file read → signing key/source/creds) and sibling-check the same pattern on other surfaces. If escalation is impossible or exhausted after distinct attempts, evaluate honestly, record it, leave it, and move on to the next surface/task/target.
 
 Severity order is strict: critical/high/excellent classes first, then medium, then low — priority is descending by severity, effort is equal for every class. A low-severity issue obvious by inspection can be documented immediately and queued; a low-severity lead that needs heavy testing is recorded in the surface ledger and tested after the high-priority work. Low is never skipped — only ordered, and low/medium classes get the same maximum effort when their turn comes. A clean report after exhaustive testing is a failed hunt.
 

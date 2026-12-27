@@ -1,11 +1,13 @@
-import type { ToolCall, ToolResult } from "../../../types.js";
+import type { Mode, ToolCall, ToolResult } from "../../../types.js";
+import type { Identity } from "../../../identity.js";
 import type { SessionPlan } from "../../../store/plan.js";
 import type { ResponderNotification } from "../../../tools/jobs.js";
 import type { TaskUpdateWork } from "../../plan/actions/task-update.js";
 import type { PlanToolResult } from "../../plan-tool.js";
 import type { SingleToolResult } from "../contracts.js";
-import { RUNNER_META_TOOL_NAMES } from "../../../tools/definitions.js";
+import { RUNNER_META_TOOL_NAMES, TURN_END_TOOL_NAME } from "../../../tools/definitions.js";
 import { USER_ASK_TOOL_NAME } from "../../../tools/user-ask.js";
+import { evaluateTurnEndCall } from "../../turn-end.js";
 import type { UserQuestionResult } from "./user-questions.js";
 import {
   decideResponderRead,
@@ -18,6 +20,10 @@ export interface MetaToolPorts {
   readonly pendingNotifications: () => readonly ResponderNotification[];
   readonly matchesWakeRevision: (notification: ResponderNotification) => boolean;
   readonly isClaimed: (notificationId: string) => boolean;
+  readonly unreadResponderIds?: () => readonly string[];
+  readonly isPlanMode?: boolean;
+  readonly identity?: Identity | undefined;
+  readonly mode?: Mode | undefined;
   readonly markRead: (notificationId: string) => boolean;
   readonly releaseClaim: (notificationId: string) => void;
   readonly queueResponderLedger: (notification: ResponderNotification) => void;
@@ -40,7 +46,34 @@ export type MetaToolOutcome =
   | { readonly kind: "handled"; readonly result: SingleToolResult };
 
 export const isRunnerMetaTool = (name: string): boolean =>
-  RUNNER_META_TOOL_NAMES.has(name);
+  RUNNER_META_TOOL_NAMES.has(name) || name === TURN_END_TOOL_NAME;
+
+const turnEndRejection = (ports: MetaToolPorts): string | undefined => {
+  if (ports.identity !== "hacker") return `${TURN_END_TOOL_NAME} is only available in the hacker identity.`;
+  if (ports.mode === "ask") return `${TURN_END_TOOL_NAME} is only available in agent mode.`;
+  if (ports.isPlanMode) return "turn.end is only used in hacker agent mode; in plan mode finish with plan.create.";
+  return undefined;
+};
+
+const handleTurnEnd = (
+  ports: MetaToolPorts,
+  call: ToolCall,
+): MetaToolOutcome => {
+  const rejection = turnEndRejection(ports);
+  const verdict = rejection
+    ? { ok: false, output: rejection }
+    : evaluateTurnEndCall(call, ports.unreadResponderIds?.() ?? []);
+  ports.showCall(call);
+  const result: ToolResult = {
+    ok: verdict.ok,
+    output: verdict.output,
+    ...(verdict.ok ? {} : { exitCode: 1 }),
+  };
+  ports.recordAttempt(call, verdict.ok);
+  ports.emitToolResult(result, verdict.output);
+  ports.writeToolOutput(verdict.ok ? "ok\n" : "failed\n");
+  return { kind: "handled", result: { ok: verdict.ok, call, result, contextOutput: verdict.output } };
+};
 
 const handleUserAsk = async (
   ports: MetaToolPorts,
@@ -137,6 +170,9 @@ export const runMetaTool = async (
   if (!isRunnerMetaTool(call.name)) return { kind: "not-meta" };
   if (call.name === "job.read") {
     return handleResponderRead(ports, call);
+  }
+  if (call.name === TURN_END_TOOL_NAME) {
+    return handleTurnEnd(ports, call);
   }
   if (call.name === USER_ASK_TOOL_NAME) {
     return handleUserAsk(ports, call);

@@ -1,3 +1,4 @@
+import { displayCompactSummary } from "../../ui-core/state/transcript-hydrate.js";
 import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js";
 import { compactionElapsedLabel } from "../../ui-core/rendering/duration.js";
 import { liveCompactionHeadTail } from "../../ui-core/rendering/thinking-tail.js";
@@ -15,7 +16,7 @@ export function buildCompactedLines(ctx: BlockContext, item: CompactedItem): str
   const head = joinMeta(ctx, [item.error ? "Compaction failed" : "Compacted context", elapsed, label || undefined]);
   const lines = wrapWithPrefixes(head, { width: ctx.width, firstPrefix: `${mark} `, nextPrefix: "  " })
     .map((row) => ctx.ink.style(row, { fg: "activity", bold: true }));
-  const summary = item.error ?? (item.streaming && !expanded ? liveCompactionHeadTail(item.summary) : item.summary);
+  const summary = item.error ?? (item.streaming && !expanded ? liveCompactionHeadTail(displayCompactSummary(item.summary)) : displayCompactSummary(item.summary));
   const source = logicalOutputLines(sanitizeDisplayText(summary));
   lines.push(...outputBodyRows(ctx, source, expanded, { token: item.error ? "diffDel" : "muted" }));
   appendDisclosure(ctx, lines, expanded, { hidden: Math.max(0, source.length - OUTPUT_PREVIEW_LINES) });

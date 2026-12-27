@@ -71,6 +71,7 @@ export interface TurnLoopDeps extends TurnWriters {
   readonly buildLikeTurn: boolean;
   readonly pentestLike: boolean;
   readonly pentestLikeTurn: boolean;
+  readonly narrowNmapOperation: boolean;
   readonly pentestSession: boolean;
   readonly featureAppAsk: boolean;
   readonly informationalQuery: boolean;

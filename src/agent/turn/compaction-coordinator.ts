@@ -35,6 +35,8 @@ import { selectCompactionReplaySnapshot } from "./compaction-replay-selection.js
 import { repairToolProtocol } from "../tool-history.js";
 import type { CompactionExecutionState } from "./compaction-summarizer.js";
 import type { Identity } from "../../identity.js";
+import type { SkillScanInput } from "../../skills/registry.js";
+import { loadSupermanSkillContextBlock } from "../../skills/superman-auto.js";
 
 export type CompactionAuditPayload = Readonly<
   Record<string, string | number | boolean | undefined>
@@ -50,6 +52,7 @@ export interface CompactionAttemptLedger {
 export interface CompactionCoordinatorPorts {
   readonly messages: ChatMessage[];
   readonly identity?: Identity | undefined;
+  readonly skillScanInput?: SkillScanInput | undefined;
   readonly provider: () => ProviderId;
   readonly model: () => string;
   readonly dialect: () => ReturnType<typeof resolveToolDialect>;
@@ -124,6 +127,9 @@ interface AdmittedCompaction {
 }
 
 async function summarizeAdmitted(ports: CompactionCoordinatorPorts, reason: string, admitted: AdmittedCompaction) {
+  const supermanSkillBlock = ports.identity === "hacker"
+    ? await loadSupermanSkillContextBlock(ports.skillScanInput)
+    : undefined;
   const execute = (forcePrefixSlice: boolean) => executeAutomaticCompaction({
     messages: admitted.source,
     summarize: ports.summarize,
@@ -135,6 +141,8 @@ async function summarizeAdmitted(ports: CompactionCoordinatorPorts, reason: stri
     forceDirectSinglePass: !forcePrefixSlice && Boolean(ports.executionState.replaySnapshot),
     forcePrefixSlice,
     durableEnvelope: admitted.durableEnvelope,
+    identity: ports.identity,
+    ...(supermanSkillBlock ? { supermanSkillBlock } : {}),
   });
   try {
     return await execute(false);

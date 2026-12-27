@@ -15,7 +15,7 @@ const sha256 = (value: string): string => createHash("sha256").update(value).dig
 describe("token overhead contracts", () => {
   it("locks the retained tool catalog, arguments, flags and validation constraints", () => {
     expect(sha256(JSON.stringify(getToolDefinitions())))
-      .toBe("62c711b18b460ee684b5fed611275b870183187c32f45d2f5090d088c2fa335b");
+      .toBe("ecdbe35b5cabfd2d0a461e21965c81dec4e25a610a7e703c4cb1cdc28fd5f86f");
   });
 
   it("keeps the complete catalog when compact mode is requested", () => {
@@ -84,6 +84,7 @@ describe("plan and compaction prompt contracts", () => {
     const handoff = buildCompactionUserPrompt(handoffInput);
     for (const prompt of [session, handoff]) {
       expect(prompt).toContain("The output budget is a ceiling, not a target.");
+      expect(prompt).toContain("Record which MCP servers and tools were used");
       expect(prompt).toContain("Record names and paths of relevant skills and references, not their bodies.");
       expect(prompt).not.toContain("clai-superman-skill");
       expect(prompt).not.toContain("a clean result is not completion");
@@ -92,16 +93,13 @@ describe("plan and compaction prompt contracts", () => {
     const hackerHandoff = buildCompactionUserPrompt({ ...handoffInput, identity: "hacker" });
     for (const prompt of [hackerSession, hackerHandoff]) {
       expect(prompt).toContain("The output budget is a ceiling, not a target.");
-      expect(prompt).toContain("reload clai-superman-skill with skill.load, read it in full again");
-      expect(prompt).toContain("re-read with fs.read only the generally applicable guides and the references for the current phase or the phase about to start");
-      expect(prompt).toContain("never guides for phases whose work is already complete");
-      expect(prompt).toContain("continue the remaining untested non-blocked in-scope surfaces without stopping to report progress");
-      expect(prompt).toContain("a clean result is not completion");
+      expect(prompt).toContain("Record which MCP servers and tools were used");
+      expect(prompt).not.toContain("reload clai-superman-skill");
     }
-    expect(sha256(session)).toBe("4cf8820d94b912a9e07644d89f04b31fa85c980ffeed52a3297b4761790bf9fc");
-    expect(sha256(handoff)).toBe("5570767f63835778444e4100b6e8ef0c9acf9de313dadfccce8937ff0f2268b2");
-    expect(sha256(hackerSession)).toBe("2c8cc42daab9b5775525410250b5b8b47e76c524785c082b360b1f11e89a6ee6");
-    expect(sha256(hackerHandoff)).toBe("1a87e6853c4fb966cf11ebb6ef452b78284a0a5b9547ede96fee1ced48a14f2a");
+    expect(sha256(session)).toBe("935986bfbcf91b003d4c157375b0e63a9d30f54bd4ed77bf526a0d3975fba34f");
+    expect(sha256(handoff)).toBe("34f823352df5ef1a2fd3585991b6d7d5d95eefa388db38147017963cfedb216d");
+    expect(sha256(hackerSession)).toBe("935986bfbcf91b003d4c157375b0e63a9d30f54bd4ed77bf526a0d3975fba34f");
+    expect(sha256(hackerHandoff)).toBe("0dbeefcf0e80977a91d6df1fe7aec31bec2f73c239e944c1a42d1682e1f54d66");
   });
 
   it("injects full plan detail and acceptance criteria even with a small request-context budget", () => {

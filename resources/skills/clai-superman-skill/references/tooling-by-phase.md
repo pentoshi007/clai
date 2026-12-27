@@ -11,6 +11,7 @@ This is the equipment map for an engagement: which tool class belongs to which p
 - **Keep output out of context.** Write scanner output to a file in the target folder (`-jsonl -o out.jsonl`), then read counts and top rows. Never cat a result file or a >100 KB JS bundle into context: grep with `-m`/`| head -20`, verify with `wc -l`, and batch-process large files with a script.
 - **Rate discipline.** One host at a time; never run two scanners against the same host in parallel; stop and back off on 429/503; never raise the rate to meet a deadline.
 - **An environmental failure is not a target signal** (missing binary or key, blocked egress, TLS interception, denied permission). Fix, install or hand off; do not retry the same command with other flags or hunt for a bypass.
+- **Check MCPs before CLIs or scripts.** Run `mcp.list` upfront (and when a phase needs proxy history, mail/OTP like Gmail, browser automation, or binary RE) and use `mcp.enable`/`mcp.call`. Never hand-roll custom stdio/HTTP MCP clients or read `~/.clai/mcp-oauth/` directly when an MCP server exists or can be enabled.
 
 ## Phase 0 — setup
 

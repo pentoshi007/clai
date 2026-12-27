@@ -33,6 +33,7 @@ import {
   type WorkspaceOrientationInput,
 } from "../workspace-orient.js";
 import { scopeContextMessage } from "../scope-context.js";
+import { localSecurityToolsBlock } from "../security-tool-availability.js";
 import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 
 export interface SystemSectionInput {
@@ -222,6 +223,14 @@ export const buildSystemSections = async (
     if (section) sections.push(section);
   };
   push(input.getMcpContext());
+  if (
+    input.identity === "hacker" &&
+    !input.idleOrSocialPrompt &&
+    !input.informationalQuery &&
+    !input.narrowNmapOperation
+  ) {
+    push(localSecurityToolsBlock());
+  }
   if (input.projectContext) {
     push(`Project context from .clai/context.md:\n${input.projectContext}`);
   }

@@ -6,6 +6,7 @@ import type { FileChange } from "../../tools/file-diff.js";
 import type { LineChangeTotals } from "../../app/controllers/session-changes.js";
 import type { GenerationMetrics } from "../../llm/generation-metrics.js";
 import type { StripStream } from "../rendering/incremental-strip.js";
+import { stripHiddenSupermanSection } from "../../skills/superman-auto.js";
 
 interface ItemBase {
   readonly id: string;
@@ -224,7 +225,7 @@ export function itemSearchText(item: TranscriptItem): string {
     case "turn-summary":
       return "";
     case "compacted":
-      return item.summary;
+      return stripHiddenSupermanSection(item.summary);
     default: {
       const unreachable: never = item;
       throw new Error(`unhandled transcript item: ${JSON.stringify(unreachable)}`);

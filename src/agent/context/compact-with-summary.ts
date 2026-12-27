@@ -10,7 +10,8 @@ import {
   trimContinuation,
 } from "./compaction-continuation.js";
 import { latestUserMessage } from "./latest-user-message.js";
-import { compactedMcpTools, restoreMcpCatalog } from "./compaction-mcp.js";
+import { attachSupermanSkillToMemory, stripHiddenSupermanSection } from "../../skills/superman-auto.js";
+import { compactedMcpTools, renderMcpContinuity, restoreMcpCatalog, usedMcpHistory } from "./compaction-mcp.js";
 import {
   hasCompletedConversationTurn,
   recentUserPrompts,
@@ -78,6 +79,7 @@ export interface CompactOptions {
   forcePrefixSlice?: boolean | undefined;
   preserveActiveTurn?: boolean | undefined;
   identity?: Identity | undefined;
+  supermanSkillBlock?: string | undefined;
 }
 
 export type CompactionStrategy =
@@ -173,7 +175,8 @@ async function summarizeConversation(source: Source, summarize: Summarize): Prom
 }
 
 function transcriptRecord(message: ChatMessage) {
-  const content = redactSecrets(message.content);
+  const raw = isCompactionMemoryMessage(message) ? stripHiddenSupermanSection(message.content) : message.content;
+  const content = redactSecrets(raw);
   const visible = message.role === "assistant" ? stripThinking(content).visible : content;
   const tools = message.toolCalls?.length ? `\n[tools: ${message.toolCalls.map(call => call.name).join(", ")}]` : "";
   return { source: visible.trim(), rendered: `${message.role.toUpperCase()}: ${visible}${tools}` };
@@ -289,14 +292,15 @@ function memoryMessage(source: Source, text: string, history: ReturnType<typeof 
   const { retained, live, skills } = history;
   const cleaned = redactSecrets(redactUserCredentialsFromMemory(text.trim()));
   const normalized = normalizeCompactionSummary(stripThinking(cleaned).visible);
-  const reconciled = reconcileCompactionUserInstructions(withoutRecentUserPrompts(normalized), source.messages);
+  const reconciled = reconcileCompactionUserInstructions(withoutRecentUserPrompts(stripHiddenSupermanSection(normalized)), source.messages);
   const summary = canonicalMemoryLayout(withoutSkillRecovery(reconciled.summary));
   assertUsableCompactionSummary(summary);
   const prompts = recentUserPrompts(source.messages);
+  const mcpContinuity = renderMcpContinuity(usedMcpHistory(source.messages));
   const prefix = compactionMemoryPrefixForPurpose(source.options.purpose);
   return {
     role: "system",
-    content: [prefix, summary, renderSkillRecovery(skills, source.options.identity), renderRecentUserPrompts(prompts, live, retained)].filter(Boolean).join("\n\n"),
+    content: [prefix, summary, mcpContinuity, renderSkillRecovery(skills, source.options.identity), renderRecentUserPrompts(prompts, live, retained)].filter(Boolean).join("\n\n"),
     compaction: {
       recentUserPrompts: prompts.filter(prompt => !prompt.message || !retained.has(prompt.message))
         .map(({ content, truncated }) => ({ content, ...(truncated ? { truncated } : {}) })),
@@ -342,6 +346,9 @@ function continuation(source: Source, summary: Summary): ChatMessage[] {
   }
   collapseOversizedToolHistory(compacted);
   restoreToolResultReferences(messages, compacted);
+  if (source.options.identity === "hacker") {
+    attachSupermanSkillToMemory(compacted, source.options.supermanSkillBlock);
+  }
   if (hasOrphanToolMessages(compacted)) throw new Error("compaction failed: would produce orphan tool messages — keeping full history");
   return compacted;
 }

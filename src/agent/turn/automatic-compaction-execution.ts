@@ -1,4 +1,5 @@
 import type { ChatMessage, ProviderId, ToolDefinition } from "../../types.js";
+import type { Identity } from "../../identity.js";
 import { effectiveContextWindowTokens } from "../../llm/context-windows.js";
 import { REQUEST_CONTEXT_PREFIX, upsertRequestContextMessage } from "../../llm/system-messages.js";
 import {
@@ -25,6 +26,8 @@ export interface AutomaticCompactionExecutionInput {
   readonly forceDirectSinglePass: boolean;
   readonly forcePrefixSlice?: boolean | undefined;
   readonly durableEnvelope: string | undefined;
+  readonly identity?: Identity | undefined;
+  readonly supermanSkillBlock?: string | undefined;
 }
 
 function scopeFromRequestContext(messages: readonly ChatMessage[]): string | undefined {
@@ -65,6 +68,8 @@ export const executeAutomaticCompaction = async (
     ...(input.durableEnvelope
       ? { durableEnvelope: input.durableEnvelope }
       : {}),
+    ...(input.identity ? { identity: input.identity } : {}),
+    ...(input.supermanSkillBlock ? { supermanSkillBlock: input.supermanSkillBlock } : {}),
   });
   if (!result.summarized || !scope) return result;
   upsertRequestContextMessage(result.messages, `${REQUEST_CONTEXT_PREFIX}\n${scope}`);

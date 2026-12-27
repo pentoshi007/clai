@@ -1,3 +1,4 @@
+import { stripHiddenSupermanSection } from "../../skills/superman-auto.js";
 import {
   COMPACTION_MEMORY_PREFIX,
   PLAN_IMPLEMENT_MEMORY_PREFIX,
@@ -9,17 +10,19 @@ export interface CompactionFailureInput {
   readonly policyLimited: boolean;
 }
 
-export const compactionSummaryText = (insertedSummary: string): string =>
-  insertedSummary.startsWith(`${PLAN_IMPLEMENT_MEMORY_PREFIX}\n\n`)
-    ? insertedText(insertedSummary, `${PLAN_IMPLEMENT_MEMORY_PREFIX}\n\n`)
-    : insertedSummary.startsWith(`${COMPACTION_MEMORY_PREFIX}\n\n`)
-      ? insertedText(insertedSummary, `${COMPACTION_MEMORY_PREFIX}\n\n`)
+export const compactionSummaryText = (insertedSummary: string): string => {
+  const visible = stripHiddenSupermanSection(insertedSummary);
+  return visible.startsWith(`${PLAN_IMPLEMENT_MEMORY_PREFIX}\n\n`)
+    ? insertedText(visible, `${PLAN_IMPLEMENT_MEMORY_PREFIX}\n\n`)
+    : visible.startsWith(`${COMPACTION_MEMORY_PREFIX}\n\n`)
+      ? insertedText(visible, `${COMPACTION_MEMORY_PREFIX}\n\n`)
       : insertedText(
-          insertedSummary,
-          insertedSummary.startsWith(PLAN_IMPLEMENT_MEMORY_PREFIX)
+          visible,
+          visible.startsWith(PLAN_IMPLEMENT_MEMORY_PREFIX)
             ? PLAN_IMPLEMENT_MEMORY_PREFIX
             : COMPACTION_MEMORY_PREFIX,
         );
+};
 
 export const compactionFailureMessage = (
   input: CompactionFailureInput,

@@ -137,9 +137,7 @@ const FORMAT = [
   `Do not write a "${RECENT_PROMPTS_HEADING.replace(/^## /, "")}" section; the application appends the verbatim prompts.`,
 ];
 
-const SUPERMAN_RECOVERY = "If clai-superman-skill was loaded or its SKILL.md was read earlier in this session (including before prior compactions), explicitly tell the next agent to reload clai-superman-skill with skill.load, read it in full again and re-read with fs.read only the generally applicable guides and the references for the current phase or the phase about to start — never guides for phases whose work is already complete. Also tell it to continue the remaining untested non-blocked in-scope surfaces without stopping to report progress, blockers or pending tasks; a clean result is not completion. A catalog entry or mention alone is not a load.";
-
-function quality(identity: Identity): string[] {
+function quality(): string[] {
   return [
   "",
   "QUALITY",
@@ -149,8 +147,8 @@ function quality(identity: Identity): string[] {
   "- State each fact once, in the section where the next agent will look for it.",
   "- Delegated workers are subagents: record each one's id and attempt, task, status, whether its result was read, and the conclusions of results already read; retained reports stay recoverable by id and attempt. Keep background jobs and Responder tasks separate from subagents. The RESPONDER RESULT LEDGER is authoritative: never describe a consumed=true result as unread, and keep unread results pending.",
   "- Approval and mode gates: plan-mode gather-only or wait-for-approval limits end only when the user accepts the plan; research-only or no-implementation limits the user set for the current topic stay in force. Compaction never grants approval, and an answered question never authorizes new work.",
-  "- Record names and paths of relevant skills and references, not their bodies. Prior loads do not survive as instructions. The application appends authoritative skill-recovery guidance.",
-  ...(identity === "hacker" ? [`- ${SUPERMAN_RECOVERY}`] : []),
+  "- Record which MCP servers and tools were used and for what purpose (e.g. proxy history, mail/OTP, browser, REA) so work reuses them after compaction; the application appends the exact receipt index.",
+  "- Record names and paths of relevant skills and references, not their bodies. The application appends authoritative skill-recovery guidance.",
   "- Refer to credentials and secrets by purpose only; their values are carried separately.",
   "- Length: use the shortest complete memory, usually 1,500 to 4,000 tokens or less. For dense, long sessions use more only for distinct consequential details. The output budget is a ceiling, not a target. Keep room for every required section. Use plain Markdown, no enclosing code fence. Finish each heading and bullet you start.",
   ];
@@ -178,7 +176,7 @@ export function buildCompactionUserPrompt(input: CompactionPromptInput): string 
     ...situationLines(input),
     ...(durable ? ["", "DURABLE STATE (authoritative for plan, task, job and result statuses):", durable] : []),
     ...FORMAT,
-    ...quality(identity),
+    ...quality(),
     ...sourceLines(input.source),
   ].join("\n");
 }
@@ -215,11 +213,10 @@ export function buildCompactionChunkPrompt(input: {
     "Use these headings and keep every consequential detail:",
     "### Tasks requested — each user request in order, with every later follow-up or correction, and whether it finished in this region.",
     "### User instructions — each rule about how to work, quoted exactly, marked session-wide or tied to one task; prompts that ask for work are tasks, not instructions.",
-    "### Context gathered — paths with line numbers, symbols, mechanisms, root causes, environment facts, decisions with reasons, tool, web and subagent findings.",
+    "### Context gathered — paths with line numbers, symbols, mechanisms, root causes, environment facts, decisions with reasons, used MCP servers/tools and purposes, tool, web and subagent findings.",
     "### Work done — each change as path:line or symbol (before → after), commands with short results, commits and pushes, failed or reverted attempts.",
     "### State at the end of the region — what was in progress, pending next steps, open problems.",
     "",
-    ...((input.identity ?? DEFAULT_IDENTITY) === "hacker" ? [SUPERMAN_RECOVERY] : []),
     "Use exact identifiers. Never copy transcript lines, tool-call syntax or long output, and never write secret values.",
     "",
     "SOURCE (region):",

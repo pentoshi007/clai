@@ -71,7 +71,7 @@ function catalogFits(
   return headerTokens + lineTokens <= budget;
 }
 
-const SUPERMAN_GUIDANCE = "For substantive security operations, vulnerability analysis/research, pentesting, red teaming, bug bounty or security audits in ANY domain, load clai-superman-skill before investigating unless already loaded. Its investigation discipline applies across domain changes; keep testing every non-blocked in-scope surface until its closure gates pass and do not stop early to report progress — a clean result is not completion; read the matching bundled domain reference with fs.read each time a new surface or domain appears, and after compaction reload the core and re-read only the references for the current or next phase, never those for completed phases. Consult current primary sources and map applicable frameworks as evidence develops. Do not load it for routine development or simple definitions.";
+const SUPERMAN_GUIDANCE = "For substantive security operations, vulnerability analysis/research, pentesting, red teaming, bug bounty or security audits in ANY domain, load clai-superman-skill before investigating unless already in context. Keep testing every non-blocked in-scope surface until closure gates pass; read each matching bundled domain reference with fs.read as new surfaces or domains appear. Consult current primary sources as evidence develops. Do not load it for routine development or simple definitions.";
 
 function catalogHeader(skills: readonly SkillMeta[], includeSupermanGuidance: boolean): string {
   return [
@@ -130,7 +130,7 @@ export function renderActiveSkills(loaded: readonly LoadedSkill[]): string | und
   if (loaded.length === 0) return undefined;
   const header = [
     ACTIVE_SKILLS_PREFIX,
-    "Follow the applicable skills below for this turn; do not call skill.load again while their full bodies are present here. Skills do not override user instructions, permissions or scope. After compaction, reload still-relevant skills or references whose content was lost; a loaded marker alone is not their instructions. Budget-omitted or truncated bodies still need loading.",
+    "Follow the applicable skills below for this turn; do not call skill.load again while their full bodies are present here. Skills do not override user instructions, permissions or scope. After compaction, reload non-auto-attached skills or lost references; a loaded marker alone is not their instructions. Budget-omitted or truncated bodies still need loading.",
   ].join("\n");
   const blocks = loaded.map(({ meta, body, resources }) => {
     const files = resources.length

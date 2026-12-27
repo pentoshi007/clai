@@ -13,7 +13,8 @@ import { isResponderResultLedgerMessage } from "./responder-context.js";
 import { restoreToolResultReferences } from "./reliability-policy.js";
 import { AGENT_INSTRUCTIONS_PREFIX, latestKeyedBlock, upsertAgentInstructionsMessage } from "./injected-blocks.js";
 import { latestUserMessage } from "./context/latest-user-message.js";
-import { compactedMcpTools, restoreMcpCatalog } from "./context/compaction-mcp.js";
+import { attachSupermanSkillToMemory, stripHiddenSupermanSection } from "../skills/superman-auto.js";
+import { compactedMcpTools, renderMcpContinuity, restoreMcpCatalog, usedMcpHistory } from "./context/compaction-mcp.js";
 import { compactionHistoryStart, retainedContinuation, trimContinuation } from "./context/compaction-continuation.js";
 import { hasCompletedConversationTurn, recentUserPrompts, renderRecentUserPrompts, withoutRecentUserPrompts } from "./context/compaction-recent-history.js";
 import { carriedUserInstructions, renderUserInstructions, withoutUserInstructionSection } from "./context/compaction-user-instructions.js";
@@ -77,7 +78,7 @@ function mechanicalMemory(messages: ChatMessage[], middle: ChatMessage[], retain
   const live = hasCompletedConversationTurn(messages) ? undefined : latestUserMessage(messages);
   const quoted = new Set(prompts.map(prompt => prompt.message));
   const notes = earlierTurnNotes(middle.filter(message => !quoted.has(message)));
-  const sections = [renderUserInstructions(userInstructions), notes, renderSkillRecovery(skills, identity), renderRecentUserPrompts(prompts, live, retained)];
+  const sections = [renderUserInstructions(userInstructions), notes, renderMcpContinuity(usedMcpHistory(messages)), renderSkillRecovery(skills, identity), renderRecentUserPrompts(prompts, live, retained)];
   return {
     role: "system",
     content: `${MECHANICAL_MEMORY_PREFIX} to fit the context budget. Full artifacts (when produced) are saved on disk and can be expanded with /output.\n\n${sections.filter(Boolean).join("\n\n")}`,
@@ -112,6 +113,9 @@ export function compactMessages(messages: ChatMessage[], options: CompactOptions
   restoreToolResultReferences(messages, compacted);
   restoreMcpCatalog(messages, compacted);
   upsertAgentInstructionsMessage(compacted, latestKeyedBlock(messages, AGENT_INSTRUCTIONS_PREFIX));
+  if (options.identity === "hacker") {
+    attachSupermanSkillToMemory(compacted, options.supermanSkillBlock);
+  }
   return compacted;
 }
 
@@ -125,7 +129,7 @@ export function shouldApplyAutoCompact(input: {
   if (!input.summarized) return false;
   if (input.afterTokens >= input.beforeTokens) return false;
   if (hasOrphanToolMessages([...input.afterMessages])) return false;
-  const body = withoutSkillRecovery(withoutRecentUserPrompts(input.summaryBody));
+  const body = withoutSkillRecovery(withoutRecentUserPrompts(stripHiddenSupermanSection(input.summaryBody)));
   if (!body) return false;
   if (
     input.beforeTokens >= AUTO_COMPACT_STUB_BEFORE_TOKENS &&
@@ -139,7 +143,7 @@ export function shouldApplyAutoCompact(input: {
 const EARLIER_MEMORY_CHAR_BUDGET = 12_000;
 
 function earlierMemoryBody(content: string): string {
-  const body = withoutSkillRecovery(withoutUserInstructionSection(withoutRecentUserPrompts(content.replace(/^[^\n]*\n+/, "")))).trim();
+  const body = withoutSkillRecovery(withoutUserInstructionSection(withoutRecentUserPrompts(stripHiddenSupermanSection(content).replace(/^[^\n]*\n+/, "")))).trim();
   if (body.length <= EARLIER_MEMORY_CHAR_BUDGET) return body;
   return `${body.slice(0, EARLIER_MEMORY_CHAR_BUDGET - 1)}…`;
 }

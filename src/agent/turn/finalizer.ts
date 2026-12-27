@@ -32,6 +32,7 @@ export interface TurnFinalizerInput {
   readonly reason: string | undefined;
   readonly displayAnswer: string | undefined;
   readonly loopGuardStop: LoopGuardStopInfo | undefined;
+  readonly answerAlreadyEmitted?: boolean | undefined;
 }
 
 export const finalizeTurn = (
@@ -59,14 +60,16 @@ export const finalizeTurn = (
           { ...outcome, answer: input.displayAnswer },
           renderOptions,
         );
-  if (displayRendered.trim()) {
-    ports.writeAssistantMessage(displayRendered);
-  } else {
-    ports.emitEmptyAssistantMessage();
+  if (!input.answerAlreadyEmitted) {
+    if (displayRendered.trim()) {
+      ports.writeAssistantMessage(displayRendered);
+    } else {
+      ports.emitEmptyAssistantMessage();
+    }
   }
   if (ports.onMessages) {
     try {
-      ports.onMessages(buildTurnHistory(ports.liveMessages(), displayRendered));
+      ports.onMessages(buildTurnHistory(ports.liveMessages(), input.answerAlreadyEmitted ? "" : displayRendered));
     } catch {
     }
   }
@@ -85,6 +88,7 @@ export const createTurnFinisher =
     reason?: string,
     displayAnswer?: string,
     loopGuardStop?: LoopGuardStopInfo,
+    answerAlreadyEmitted?: boolean,
   ): TurnOutcome =>
     finalizeTurn(ports, {
       answer,
@@ -94,4 +98,5 @@ export const createTurnFinisher =
       reason,
       displayAnswer,
       loopGuardStop,
+      ...(answerAlreadyEmitted ? { answerAlreadyEmitted } : {}),
     });

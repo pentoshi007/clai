@@ -3,6 +3,7 @@ import { loadPlan } from "../../../store/plan.js";
 import { saveOutcomeState } from "../../outcomes.js";
 import { collapseRepeatedText, stripSentinelTokens } from "../../tool-call-parser.js";
 import { resolveFinalOutcome } from "../../turn/loop/final-outcome.js";
+import { requiresHackerTurnEnd } from "../../turn-end.js";
 import { handleModelOnlyRound, type ModelOnlyRoundDecision } from "./model-only-rounds.js";
 import { recoverMissingToolCall } from "../../turn/loop/tool-call-recovery.js";
 import type { TurnOutcome } from "../../turn-outcome.js";
@@ -46,7 +47,18 @@ function recoverToolCall(deps: TurnLoopDeps, input: AnswerPathInput, visible: st
 }
 
 async function checkTurnIntent(deps: TurnLoopDeps, input: AnswerPathInput, visible: string) {
-  const { consecutiveModelOnlyRounds } = deps.counters;
+  const { consecutiveModelOnlyRounds, turnEndReminders } = deps.counters;
+  const requireTurnEnd = requiresHackerTurnEnd({
+    identity: deps.identity,
+    isPlanMode: deps.isPlanMode,
+    mode: deps.options.mode,
+    informationalQuery: deps.informationalQuery,
+    idleOrSocialPrompt: deps.idleOrSocialPrompt,
+    narrowNmapOperation: deps.narrowNmapOperation,
+    pentestLikeTurn: deps.pentestLikeTurn,
+    pentestSession: deps.pentestSession,
+    messages: deps.messages,
+  });
   return handleModelOnlyRound(
     {
       messages: deps.messages,
@@ -62,6 +74,11 @@ async function checkTurnIntent(deps: TurnLoopDeps, input: AnswerPathInput, visib
       assistantVisible: visible,
       consecutiveModelOnlyRounds,
       plan: deps.responderClaims.size ? await loadPlan(deps.session.sessionId) : undefined,
+      requireTurnEnd,
+      turnEndReminders,
+      onTurnEndReminder: () => {
+        deps.counters.turnEndReminders += 1;
+      },
     },
   );
 }
@@ -104,6 +121,7 @@ export const finishWithAnswer = async (
   input: {
     readonly answer: string;
     readonly displayAnswer: string;
+    readonly alreadyEmitted?: boolean | undefined;
   },
 ): Promise<TurnOutcome> => {
   const finalOutcome = await resolveFinalOutcome(
@@ -135,5 +153,7 @@ export const finishWithAnswer = async (
     remainingCriteria,
     finalOutcome.reason,
     input.displayAnswer,
+    undefined,
+    input.alreadyEmitted,
   );
 };

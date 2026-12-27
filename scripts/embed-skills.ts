@@ -31,7 +31,7 @@ async function collectFiles(dir: string, prefix = ""): Promise<Record<string, st
     }
     if (!entry.isFile()) throw new Error(`Bundled resources must be regular files within two levels: ${name}`);
     const text = (await readFile(join(dir, entry.name), "utf8")).replace(/\r\n?/g, "\n");
-    if (text.includes("\u0000") || Buffer.byteLength(text) > 48 * 1024) {
+    if (text.includes("\u0000") || Buffer.byteLength(text) > 128 * 1024) {
       throw new Error(`Bundled resource must be bounded text: ${name}`);
     }
     files[name] = text;

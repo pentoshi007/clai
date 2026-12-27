@@ -13,6 +13,8 @@ import {
   compactionSystemPrompt,
 } from "../../agent/compaction-summary.js";
 import type { Identity } from "../../identity.js";
+import { loadSupermanSkillContextBlock, stripHiddenSupermanSection } from "../../skills/superman-auto.js";
+import type { SkillScanInput } from "../../skills/registry.js";
 import {
   capturedStableSystem,
   executeCompactionSummary,
@@ -92,6 +94,7 @@ interface RunSessionCompactionOptions {
   readonly provider: ProviderId | undefined;
   readonly model: string | undefined;
   readonly identity?: Identity | undefined;
+  readonly skillScanInput?: SkillScanInput | undefined;
   readonly successfulRequest?: SuccessfulRequestSnapshot | undefined;
   readonly requestSettings?: Omit<SuccessfulRequestSnapshot, "messages"> | undefined;
   readonly requestPrefix?: AgentRequestPrefix | undefined;
@@ -301,6 +304,9 @@ function sessionSummary(
 
 async function compactSessionSource(options: RunSessionCompactionOptions, source: ReturnType<typeof sessionSource>) {
   const operation = new OperationLedger(singleAdmissionOperationPolicy("compaction", 2));
+  const supermanSkillBlock = options.identity === "hacker"
+    ? await loadSupermanSkillContextBlock(options.skillScanInput)
+    : undefined;
   const execute = (forcePrefixSlice: boolean) => {
     const replay = forcePrefixSlice ? undefined : source.replayRequest;
     return compactMessagesWithSummary(source.history, sessionSummary(options, source, operation, replay), {
@@ -313,6 +319,7 @@ async function compactSessionSource(options: RunSessionCompactionOptions, source
       forcePrefixSlice,
       singlePassInputBudgetTokens: source.singlePassInputBudgetTokens,
       identity: options.identity,
+      ...(supermanSkillBlock ? { supermanSkillBlock } : {}),
     });
   };
   try {
@@ -336,7 +343,7 @@ function emitCompactionResult(
     });
     return;
   }
-  const summary = [...result.messages].reverse().find(isCompactionMemoryMessage)?.content ?? "Compacted context";
+  const summary = stripHiddenSupermanSection([...result.messages].reverse().find(isCompactionMemoryMessage)?.content ?? "Compacted context");
   emit(options, "compaction-completed", { ...event, beforeTokens, summary, afterTokens, contextScope: scope });
 }
 

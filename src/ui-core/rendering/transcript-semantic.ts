@@ -9,6 +9,7 @@ import type { SemanticBlock, SemanticDocument } from "../state/semantic-document
 import { SEMANTIC_BLOCK_SEPARATOR } from "../state/semantic-document.js";
 import { presentTool } from "./tool-presenter.js";
 import { terminalOutputLines } from "./terminal-output.js";
+import { stripHiddenSupermanSection } from "../../skills/superman-auto.js";
 
 export type ThinkingInclusion = "none" | "visible" | "all";
 
@@ -105,7 +106,7 @@ function semanticTextForItem(
     case "notice":
       return "";
     case "compacted":
-      return `[compacted context: ~${item.beforeTokens} -> ~${item.afterTokens} tokens]\n${item.summary}`;
+      return `[compacted context: ~${item.beforeTokens} -> ~${item.afterTokens} tokens]\n${stripHiddenSupermanSection(item.summary)}`;
     case "turn-summary":
       return "";
     default: {

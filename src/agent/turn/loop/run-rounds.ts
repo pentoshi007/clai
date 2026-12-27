@@ -52,7 +52,8 @@ import { requestRound } from "./round-request.js";
 import { createStreamSession } from "./stream-session.js";
 import type { TurnOutcome } from "../../turn-outcome.js";
 import type { TurnLoopDeps } from "./deps.js";
-import { resolveAnswerPath } from "./answer-path.js";
+import { resolveAnswerPath, finishWithAnswer } from "./answer-path.js";
+import { TURN_END_TOOL_NAME, turnEndFallbackText } from "../../turn-end.js";
 import { SubagentInbox, SubagentInboxCapacityError } from "../subagent-inbox.js";
 import { retireRejectedReasoningReplay } from "../../../llm/routing/attempt-request.js";
 import { resolveEffectiveContextLimit } from "../../request-accounting.js";
@@ -127,6 +128,7 @@ export const runTurnRounds = async (
         isPlanMode: deps.isPlanMode,
         mode: deps.options.mode,
         identity: deps.identity,
+        pentestActive: deps.pentestLikeTurn || deps.pentestSession,
         idleOrSocialPrompt: deps.idleOrSocialPrompt,
         estimateTokens: deps.estimateNextRequestTokens,
         measureTokens: deps.measureRequestTokens,
@@ -686,6 +688,7 @@ export const runTurnRounds = async (
 
       const permissions = getConfig().permissions;
       const laneFor = (c: ToolCall) => {
+        if (c.name === TURN_END_TOOL_NAME) return false;
         if (deps.mcpRuntime?.isParallelSafe(c.name)) return true;
         if (c.name === "subagent.start" || c.name === "shell.jobs" || c.name === "shell.tail") return true;
         return batchLane(c, callToBound.get(c), scopeForBatch, permissions);
@@ -879,6 +882,24 @@ export const runTurnRounds = async (
         deps.moveTurn("aborted", "turn aborted");
         deps.writeAbort();
         return deps.finishTurn(deps.loop.lastAnswer, deps.counters.productiveSteps, "aborted");
+      }
+
+      if (round.turnEnd) {
+        if (!round.siblingFailed) {
+          const emittedText = beforeTool.trim();
+          const finalText = emittedText || turnEndFallbackText(round.turnEnd);
+          deps.writeNotice("info", `turn.end accepted (${round.turnEnd.reason})`);
+          return finishWithAnswer(deps, {
+            answer: finalText,
+            displayAnswer: finalText,
+            ...(emittedText ? { alreadyEmitted: true } : {}),
+          });
+        }
+        deps.messages.push(
+          deps.recoveryUserMessage(
+            `${TURN_END_TOOL_NAME} was deferred because a sibling tool call in the same response failed or was skipped. Resolve that failure and continue, or retry ${TURN_END_TOOL_NAME} once clean.`,
+          ),
+        );
       }
 
       await deps.maybeAutoCompact("post-tool-token-budget");
