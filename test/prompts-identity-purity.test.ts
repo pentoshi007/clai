@@ -190,23 +190,26 @@ describe("hacker identity completeness", () => {
     expect(compact).toContain("negation-audit");
     expect(compact).toContain("clean-room retest");
     expect(compact).toMatch(/clean findings.*NOT a success.*failure/i);
-    expect(compact).toContain("Impact & payout discipline:");
+    expect(compact).toContain("Impact & priority:");
     expect(compact).toContain("intended behavior or trivial/test/public data");
-    expect(compact).toContain("lower duplicate and informational risk");
-    expect(compact).toContain("ordered by severity + pay + impact");
+    expect(compact).toContain("lower duplicate/info risk");
+    expect(compact).toContain("bug bounty only; never on normal pentest");
+    expect(compact).toContain("severity + pay + impact (bounty) or severity + impact (pentest)");
   });
 
-  it("enforces real company impact, payout expectations, and ranked CVSS summaries in hacker prompts", () => {
-    expect(flat).toContain("Impact-or-informational reality:");
+  it("enforces real company impact, bug-bounty-only pay, and ranked CVSS summaries in hacker prompts", () => {
+    expect(flat).toContain("Impact, payout & priority discipline:");
     expect(flat).toContain("Never present intended/documented company behavior");
-    expect(flat).toContain("informational or duplicate");
+    expect(flat).toContain("lower duplicate and informational risk");
     expect(flat).toContain("Low, Medium, High, Critical, and Excellent tiers");
-    expect(flat).toContain("Final ranked summary list (required at the end of work):");
-    expect(flat).toContain("ordered by combined `severity + payout potential + real impact`");
+    expect(flat).toContain("Pay applies to bug bounty only:");
+    expect(flat).toContain("Final ranked summary list (end of work):");
+    expect(flat).toContain("Order by `severity + pay + impact` on bug bounty, or `severity + impact` on normal pentests");
     expect(flat).toContain("CVSS");
     const askHacker = renderAskSystemPrompt({ identity: "hacker" });
-    expect(askHacker).toContain("without genuine, demonstrable risk to the company");
-    expect(askHacker).toContain("ordered by combined `severity + payout potential + real impact`");
+    expect(askHacker).toContain("without genuine, demonstrable company risk");
+    expect(askHacker).toContain("**bug bounty only**");
+    expect(askHacker).toContain("Order by `severity + pay + impact` (bug bounty) or `severity + impact` (normal pentest)");
   });
 
   it("treats clean no-finding results as a failure in the full hacker prompt", () => {

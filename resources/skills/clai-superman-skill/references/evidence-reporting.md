@@ -205,7 +205,7 @@ Group manifestations by root cause and remediation while preserving materially d
 
 ## Report contract
 
-At engagement level provide objective/scope, assessment period/vantages, tested identities and material surfaces, sampling rationale, findings, control observations, limitations, unresolved leads and next actions. End with a ranked summary list/table of all discovered issues showing **Severity**, **Estimated payout / eligibility** (from the program's published reward table only; mark `unverified` or `N/A` if unpublished — never invent payout numbers), **CVSS** (version, score, and vector when applicable; never guess), and **Real impact** (explicitly noting intentional behavior, trivial/test-data limits, or duplicate/informational risk), ordered by combined `severity + payout potential + real impact` so the highest-value genuine issues appear first and low/no-impact/informational items appear last. A truthful negative assessment says "no issue demonstrated within these tests," not "no vulnerabilities exist."
+At engagement level provide objective/scope, assessment period/vantages, tested identities and material surfaces, sampling rationale, findings, control observations, limitations, unresolved leads and next actions. End with all issues ranked by severity + real impact (+ published-table pay on bug bounty only; include CVSS when applicable). A truthful negative assessment says "no issue demonstrated within these tests," not "no vulnerabilities exist."
 
 ## Cleanup and retest
 

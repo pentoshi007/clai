@@ -88,10 +88,8 @@ function expectCoreSections(output: string): void {
     "negation audit",
     "adversarial gate",
     "clean-room retest",
-    "without genuine, demonstrable risk to the company",
-    "lower duplicate and informational risk",
-    "Low, Medium, High, Critical and Excellent tiers",
-    "ordered by combined `severity + payout potential + real impact`",
+    "Prioritize real company impact matching program expectations",
+    "pay only in bug bounty",
   ];
   for (const section of sections) expect(output).toContain(section);
 }
@@ -103,10 +101,10 @@ describe("bundled long-hunt control references", () => {
     expect(files["references/evidence-reporting.md"]).toContain("Negation audit: before any negative verdict");
     expect(files["references/evidence-reporting.md"]).toContain("Deterministic verification harnesses");
     expect(files["references/evidence-reporting.md"]).toContain("Adversarial gate and clean-room retest");
-    expect(files["references/evidence-reporting.md"]).toContain("ordered by combined `severity + payout potential + real impact`");
-    expect(files["references/bug-bounty.md"]).toContain("lower duplicate and informational risk");
-    expect(files["references/bug-bounty.md"]).toContain("ordered by combined `severity + payout potential + real impact`");
-    expect(files["references/sweep-methodology.md"]).toContain("lower duplicate and informational risk");
+    expect(files["references/evidence-reporting.md"]).toContain("pay on bug bounty only");
+    expect(files["references/bug-bounty.md"]).toContain("even medium/high issues without genuine company risk");
+    expect(files["references/bug-bounty.md"]).toContain("ranked by severity + published-table pay + real impact");
+    expect(files["references/sweep-methodology.md"]).toContain("outside accepted classes or real company impact");
     expect(files["references/edge-waf.md"]).toContain("Deterministic parser-differential battery");
     expect(files["references/operations.md"]).toContain("Long-hunt control loop: planner, frontier, dead ends, capabilities");
   });
