@@ -1,5 +1,28 @@
 # Changelog
 
+## v6.2.0 — 2026-12-28
+
+### Bounded and steerable orchestration
+
+- Add a per-session concurrent worker limit via `/orchestrator limit [1-6]` (default 3) and the `/orchestrator` picker. Lowering the limit prevents new starts until capacity frees up without cancelling running work.
+- Add live worker steering with `/subagents steer <id> <direction>` and directed restarts with `/subagents restart <id> [direction]`, and make `subagent.wait` event-driven and interruptible by steering.
+- Replace the default 10-minute research elapsed-time cutoff with a 30-minute inactivity fallback (`WORKER_IDLE_MS`) while keeping per-attempt call guards (150 research, 300 implement) and optional explicit `maxToolCalls` and `maxRuntimeMs` bounds that do not reset across steering or compaction.
+- Tighten worker safety and efficiency: keep bounded private checkpoints across compatible workspace/identity resumes, add incremental `HistoryTokenMeter` context estimation, coalesce in-flight Git snapshots, enforce read-only inspection and dependency/git mutation guards in worker checkouts, and validate symlink/junction and hard-link write boundaries.
+- Preserve stable model request prefixes in delegation guidance, keep critical-path work local, and fix Windows ignored-link `git add`, catalog/overlay checks, and lifecycle edge cases. Add the `test:orchestration` npm script and run it in Windows CI.
+
+### Unified `/mcp` commands and credential clearing
+
+- Unify `/mcp` server resolution in `src/ui-core/commands/mcp-resolve.ts` with invisible-character and quote normalization, `@mcp:` prefix stripping, Burp DAST aliases, catalog ID/title matching, shadowed alias resolution, and actionable ambiguous, missing, and needs-setup notices.
+- Add `/mcp logout` (`signout`), `/mcp remove` (`delete`, `rm`, `uninstall`), and `/mcp reset` (alias for `clear`), plus `install` (alias for `add`) and `configure`/`config`/`creds` (aliases for `setup`). `/mcp remove` protects built-in servers, stops session-only servers, points to external unmanaged config paths, and confirms deletion for managed servers.
+- Update `/mcp clear` to also clear saved OAuth tokens (`OAuthTokenStore.removeForResource`), reset provider auth state, and build auth providers lazily in `McpManager.signOut`, with clear next-step messages for session-only, managed, and unmanaged servers.
+- Accept `client_secret_basic` in the Gmail OAuth credential recovery test.
+
+### Hacker impact, payout priority, and ranked CVSS summary
+
+- Enforce real, demonstrable company risk across Hacker agent, compact, and ask prompts, security workflow reminders, and `clai-superman-skill` references (`SKILL.md`, `bug-bounty.md`, `evidence-reporting.md`, `sweep-methodology.md`). Check program/engagement rules, exclusions, known issues, severity taxonomy, and (bug bounty only) reward tables before testing; do not treat intended behavior or trivial/test/public data as genuine risk.
+- Prioritize Critical/High and high-impact Medium issues first while still sweeping all valid severities, and keep payout estimates strictly scoped to bug bounty (never invented or applied to normal pentests/VAPT).
+- Require a final ranked summary list ordering findings by `severity + pay + impact` on bug bounty or `severity + impact` on normal pentests, with CVSS version/score/vector when applicable.
+
 ## v6.1.1 — 2026-12-27
 
 ### Hacker stop gate, reminders, and compaction
