@@ -205,7 +205,7 @@ describe("stable tool prefixes", () => {
     { native: false, compact: false },
     { native: false, compact: true },
   ])("updates cached schemas and stable prompts when learned vision support changes (%o)", ({ native, compact }) => {
-    const model = `vision-cache-probe-${native}-${compact}`;
+    const model = `routing-cache-probe-${native}-${compact}`;
     registerModelVisionCapability({ provider: "openai", model, vision: false });
     try {
       const route = routing({
