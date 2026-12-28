@@ -184,6 +184,38 @@ export const defaultOAuthTokenStore: OAuthTokenStore = {
     await withMcpStorageLock(`store:${key}`, () => writeTokenRecord({ key }));
     await withKeytar((keytar) => keytar.deletePassword(SERVICE, account));
   },
+  async removeForResource(resource: string, clientId?: string): Promise<void> {
+    const prefix = `${resource}|`;
+    const entries = await readdir(tokensDirectory()).catch(() => [] as string[]);
+    const keys = new Set<string>();
+    const matchesClient = (key: string, tokens: OAuthTokenSet): boolean => {
+      const base = unscopedKey(key);
+      if (!clientId) return key === base;
+      const scoped = `${base}${clientSuffix(clientId)}`;
+      return key === scoped || (key === base && tokens.clientId === clientId);
+    };
+    for (const name of entries) {
+      if (!name.endsWith(".json")) continue;
+      const record = await readFile(join(tokensDirectory(), name), "utf8")
+        .then((raw) => JSON.parse(raw) as TokenRecord)
+        .catch(() => undefined);
+      if (!record || typeof record.key !== "string" || !record.key.startsWith(prefix)) continue;
+      const tokens = decode(record.tokens ? JSON.stringify(record.tokens) : undefined);
+      if (tokens && matchesClient(record.key, tokens)) keys.add(record.key);
+    }
+    const fallback = await readFallback();
+    for (const [account, raw] of Object.entries(fallback)) {
+      if (!account.startsWith(`${ACCOUNT_PREFIX}${prefix}`)) continue;
+      const key = account.slice(ACCOUNT_PREFIX.length);
+      const tokens = decode(raw);
+      if (tokens && matchesClient(key, tokens)) keys.add(key);
+    }
+    for (const key of keys) {
+      const account = accountFor(key);
+      await withMcpStorageLock(`store:${key}`, () => writeTokenRecord({ key }));
+      await withKeytar((keytar) => keytar.deletePassword(SERVICE, account));
+    }
+  },
   async loadForResource(resource: string, clientId?: string): Promise<OAuthTokenSet | undefined> {
     const prefix = `${resource}|`;
     const entries = await readdir(tokensDirectory()).catch(() => [] as string[]);

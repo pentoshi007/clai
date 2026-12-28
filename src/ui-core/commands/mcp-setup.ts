@@ -4,12 +4,13 @@ import { DEFAULT_ZAP_URL, zapHttpOrigin } from "../../mcp/builtins/zap.js";
 import { isBurpDastServer } from "../../mcp/burp-dast.js";
 import { serverChoices } from "../../mcp/format.js";
 import type { McpInputValues } from "../../mcp/input-vault.js";
-import type { McpInvalidServer, McpServerStatus } from "../../mcp/types.js";
+import type { McpServerStatus } from "../../mcp/types.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import { setupBurpDast } from "./burp-dast-setup.js";
 import { chooseMcpOption, configureMcpFields, publicMcpField } from "./mcp-inputs.js";
 
-export type SetupServer = McpServerStatus | McpInvalidServer;
+import { formatAmbiguousMatches, isManagedSource, matchMcpServer, type SetupServer } from "./mcp-resolve.js";
+export type { SetupServer };
 
 export function setupServers(services: AppServices): SetupServer[] {
   const { snapshot } = services.mcp.getState();
@@ -18,8 +19,8 @@ export function setupServers(services: AppServices): SetupServer[] {
 }
 
 export function findSetupServer(services: AppServices, name: string): SetupServer | undefined {
-  const matches = setupServers(services).filter((entry) => entry.name.toLowerCase() === name.toLowerCase());
-  return matches.length === 1 ? matches[0] : undefined;
+  const match = matchMcpServer(services, name, { includeSession: false });
+  return match.kind === "found" ? match.server : undefined;
 }
 
 function builtinSettings(services: AppServices, name: string) {
@@ -135,17 +136,49 @@ export async function setupMcp(services: AppServices, server: SetupServer): Prom
   }
 }
 
-export async function clearMcpInputs(services: AppServices, name: string): Promise<void> {
-  const server = findSetupServer(services, name);
-  if (!server) return services.session.notice("warn", "Usage: /mcp clear <server> · choose a unique configured name");
-  const { inputs } = services.mcp;
-  const id = server.source.kind === "clai-builtin" ? `builtin:${server.name}` : inputs.find(server.name, server.source.path)?.id;
-  if (!id || !Object.keys(inputs.vault.get(id)).length) {
-    services.session.notice("info", `No saved MCP inputs for ${server.name}.`);
+export async function clearServerInputs(services: AppServices, server: SetupServer): Promise<void> {
+  if (server.source.kind === "clai-session") {
+    services.session.notice("info", `Session-only server ${server.name} has no saved inputs · use /mcp stop ${server.name} to disconnect it`);
     return;
   }
-  await inputs.vault.save(id, {});
-  await services.mcp.stopServer(server.name);
+  const { inputs } = services.mcp;
+  const id = server.source.kind === "clai-builtin" ? `builtin:${server.name}` : inputs.find(server.name, server.source.path)?.id;
+  const hadInputs = Boolean(id && Object.keys(inputs.vault.get(id)).length);
+  const canSignOut = !("errors" in server) && services.mcp.canLogin(server.name);
+  const managed = isManagedSource(services, server.source);
+  const nextStep = managed
+    ? `use /mcp setup ${server.name} to re-enter values or /mcp remove ${server.name} to delete it`
+    : "environment and source configuration unchanged";
+  if (!hadInputs && !canSignOut) {
+    services.session.notice("info", `No saved MCP inputs for ${server.name} · ${managed ? `use /mcp remove ${server.name} to delete its configuration` : "environment and source configuration unchanged"}`);
+    return;
+  }
+  if (hadInputs && id) await inputs.vault.save(id, {});
+  if (canSignOut) await services.mcp.signOut(server.name, { reconnect: false });
+  const active = !("errors" in server) && server.status !== "available" && server.status !== "stopped" && server.status !== "disabled";
+  if (active) await services.mcp.stopServer(server.name);
   await services.mcp.refresh();
-  services.session.notice("info", `Cleared saved inputs for ${server.name} · environment and source configuration unchanged`);
+  const message = hadInputs && canSignOut
+    ? `Cleared saved inputs and sign-in for ${server.name} · ${nextStep}`
+    : hadInputs
+      ? `Cleared saved inputs for ${server.name} · ${nextStep}`
+      : `Cleared any saved sign-in for ${server.name}; no saved key inputs were present · ${managed ? `use /mcp remove ${server.name} to delete its configuration` : "environment and source configuration unchanged"}`;
+  services.session.notice("info", message);
+}
+
+export async function clearMcpInputs(services: AppServices, name: string): Promise<void> {
+  const match = matchMcpServer(services, name, { includeSession: true });
+  if (match.kind === "empty") {
+    services.session.notice("warn", "usage: /mcp clear <server>");
+    return;
+  }
+  if (match.kind === "ambiguous") {
+    services.session.notice("warn", formatAmbiguousMatches(services, name.trim(), match.matches));
+    return;
+  }
+  if (match.kind === "missing") {
+    services.session.notice("warn", `no MCP server matching "${match.query}" · use /mcp status or /mcp list`);
+    return;
+  }
+  await clearServerInputs(services, match.server);
 }

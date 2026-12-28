@@ -135,7 +135,7 @@ clai ships [`clai-superman-skill`](security-skill.md), an on-demand security inv
 
 MCP servers can expose local or remote tools. Tools are disabled by default; activate a server with an `@mcp:<server>` prompt mention or enable all configured servers with `/mcp all`. Submitted selections remain available for follow-up prompts until changed or disabled with `/mcp off`. `/mcp` also supports configuration, connection status, authentication, and tool discovery.
 
-Use the picker to add a catalog server or paste its JSON configuration. API keys, OAuth browser sign-in, device codes, and pasted callbacks over SSH are supported. Large tool catalogs are searched on demand, keeping schemas out of repeated model requests. See the [MCP guide](../MCP.md) for setup, authentication, configuration compatibility, and troubleshooting.
+Use the picker to add a catalog server or paste its JSON configuration. `/mcp` commands accept server names, `@mcp:<server>` mentions, quoted values, and catalog titles consistently; use `/mcp setup <server>` to update saved values, `/mcp clear <server>` (or `reset`) to forget saved keys and sign-in, `/mcp logout <server>` to clear OAuth tokens, and `/mcp remove <server>` (or `delete`/`rm`) to delete a clai-managed server definition. API keys, OAuth browser sign-in, device codes, and pasted callbacks over SSH are supported. Large tool catalogs are searched on demand, keeping schemas out of repeated model requests. See the [MCP guide](../MCP.md) for setup, authentication, configuration compatibility, and troubleshooting.
 
 Example `.clai/mcp.json`:
 

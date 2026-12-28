@@ -276,3 +276,48 @@ it("sends mail only after the user answers Google's approval form", async () => 
   expect((await denied).ok).toBe(false);
   expect(google.sent).toBe(1);
 });
+
+it("clears wrong Gmail credentials, trims re-entered values, and removes the saved entry via /mcp commands", async () => {
+  const realFetch = google.fetch;
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.href === "https://oauth2.googleapis.com/token") {
+      const body = new URLSearchParams(String(init?.body));
+      if (body.get("client_id") !== clientId || body.get("client_secret") !== CLIENT_SECRET) {
+        return Response.json({ error: "invalid_client", error_description: "Bad client credentials" }, { status: 401 });
+      }
+    }
+    return realFetch(input, init);
+  });
+
+  const wrong = app.commands.dispatch({ name: "mcp", args: "add gmail" });
+  await chooseOption("Read only");
+  await answerSecret("GOOGLE_OAUTH_CLIENT_ID", "wrong-client-id", true);
+  await answerSecret("GOOGLE_OAUTH_CLIENT_SECRET", "wrong-client-secret", false);
+  await wrong;
+  const failedToast = app.toast.getToasts().at(-1)?.message ?? "";
+  expect(failedToast).toContain("/mcp setup gmail");
+  expect(failedToast).toContain("/mcp remove gmail");
+
+  await app.commands.dispatch({ name: "mcp", args: "clear @mcp:gmail" });
+  const clearedToast = app.toast.getToasts().at(-1)?.message ?? "";
+  expect(clearedToast).not.toMatch(/^usage:/i);
+  expect(clearedToast).toContain("Cleared saved inputs");
+  expect(clearedToast).toContain("/mcp remove gmail");
+  expect(app.mcp.getState().snapshot.invalid.some((entry) => entry.name === "gmail")).toBe(true);
+
+  const reenter = app.commands.dispatch({ name: "mcp", args: 'setup "Gmail"' });
+  await answerSecret("GOOGLE_OAUTH_CLIENT_ID", `  ${clientId}  `, false);
+  await answerSecret("GOOGLE_OAUTH_CLIENT_SECRET", `  ${CLIENT_SECRET}  `, false);
+  await reenter;
+  await app.commands.dispatch({ name: "mcp", args: "auth @mcp:gmail" });
+  expect(authorizationUrl!.searchParams.get("client_id")).toBe(clientId);
+  expect(app.mcp.needsSignIn("gmail")).toBe(false);
+
+  const removing = app.commands.dispatch({ name: "mcp", args: 'remove "Gmail"' });
+  await chooseOption("Remove");
+  await removing;
+  expect(app.mcp.getState().snapshot.statuses).toEqual([]);
+  expect(app.mcp.getState().snapshot.invalid).toEqual([]);
+  expect(JSON.parse(readFileSync(userMcpConfigPath(home), "utf8"))).toEqual({ servers: {} });
+});

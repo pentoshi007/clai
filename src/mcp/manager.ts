@@ -252,7 +252,14 @@ export class McpManager {
 
   async signOut(serverName: string): Promise<void> {
     const name = this.resolveServerName(serverName);
-    if (name) await this.authProviders.get(name)?.signOut?.();
+    if (!name) return;
+    const definition = this.findDefinition(name);
+    const provider = this.authProviders.get(name) ?? (
+      definition && this.canLogin(name) && definition.config.transport !== "stdio"
+        ? this.buildAuthProvider(definition, definition.config)
+        : undefined
+    );
+    await provider?.signOut?.();
   }
 
   resolveServerName(serverName: string): string | undefined {

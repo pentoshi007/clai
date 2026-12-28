@@ -5,7 +5,7 @@ import { MCP_SOURCE_LABELS, type McpConfigSource, type McpInvalidServer, type Mc
 import type { AppServices } from "../bootstrap/composition-root.js";
 import type { PickerOption } from "../rendering/picker-filter.js";
 import { canSignIn, countLabel } from "./mcp-connect.js";
-import { isManagedSource } from "./mcp-reconfigure.js";
+import { isManagedSource } from "./mcp-resolve.js";
 
 export const ADD_VALUE = "__mcp_add__";
 export const GUIDED_VALUE = "__mcp_guided__";
