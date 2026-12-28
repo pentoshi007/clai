@@ -279,11 +279,16 @@ it("sends mail only after the user answers Google's approval form", async () => 
 
 it("clears wrong Gmail credentials, trims re-entered values, and removes the saved entry via /mcp commands", async () => {
   const realFetch = google.fetch;
+  const formEncode = (value: string): string => new URLSearchParams([["", value]]).toString().slice(1);
+  const expectedBasic = `Basic ${Buffer.from(`${formEncode(clientId)}:${formEncode(CLIENT_SECRET)}`).toString("base64")}`;
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
     if (url.href === "https://oauth2.googleapis.com/token") {
       const body = new URLSearchParams(String(init?.body));
-      if (body.get("client_id") !== clientId || body.get("client_secret") !== CLIENT_SECRET) {
+      const authorization = new Headers(init?.headers).get("authorization");
+      const validBasic = authorization === expectedBasic && body.get("client_id") === clientId;
+      const validPost = body.get("client_id") === clientId && body.get("client_secret") === CLIENT_SECRET;
+      if (!validBasic && !validPost) {
         return Response.json({ error: "invalid_client", error_description: "Bad client credentials" }, { status: 401 });
       }
     }
