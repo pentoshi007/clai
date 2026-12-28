@@ -190,6 +190,23 @@ describe("hacker identity completeness", () => {
     expect(compact).toContain("negation-audit");
     expect(compact).toContain("clean-room retest");
     expect(compact).toMatch(/clean findings.*NOT a success.*failure/i);
+    expect(compact).toContain("Impact & payout discipline:");
+    expect(compact).toContain("intended behavior or trivial/test/public data");
+    expect(compact).toContain("lower duplicate and informational risk");
+    expect(compact).toContain("ordered by severity + pay + impact");
+  });
+
+  it("enforces real company impact, payout expectations, and ranked CVSS summaries in hacker prompts", () => {
+    expect(flat).toContain("Impact-or-informational reality:");
+    expect(flat).toContain("Never present intended/documented company behavior");
+    expect(flat).toContain("informational or duplicate");
+    expect(flat).toContain("Low, Medium, High, Critical, and Excellent tiers");
+    expect(flat).toContain("Final ranked summary list (required at the end of work):");
+    expect(flat).toContain("ordered by combined `severity + payout potential + real impact`");
+    expect(flat).toContain("CVSS");
+    const askHacker = renderAskSystemPrompt({ identity: "hacker" });
+    expect(askHacker).toContain("without genuine, demonstrable risk to the company");
+    expect(askHacker).toContain("ordered by combined `severity + payout potential + real impact`");
   });
 
   it("treats clean no-finding results as a failure in the full hacker prompt", () => {

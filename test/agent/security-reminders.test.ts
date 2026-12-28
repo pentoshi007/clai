@@ -213,6 +213,8 @@ describe("maybeAppendSecurityReminder", () => {
     expect(first.content).toMatch(/full relevant\/related/i);
     expect(first.content).toMatch(/frontier\/dead-ends\/capabilities/i);
     expect(first.content).toMatch(/active-surface references again/i);
+    expect(first.content).toMatch(/real company impact/i);
+    expect(first.content).toMatch(/severity\+pay\+impact/i);
     expect(first.content).not.toContain("rg -l -i");
     expect(estimateMessageTokens(first)).toBeLessThan(320);
 
