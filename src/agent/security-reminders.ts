@@ -83,10 +83,10 @@ export function securityWorkflowReminderText(bucket: number): string {
   return (
     `${SECURITY_REMINDER_PREFIX}${label} context] ` +
     `Periodic security workflow check (not a context limit; ignore items already done or not applicable here): ` +
-    `(1) Recon to saturation FIRST — enumerate every in-scope target/surface within scope/rules into surfaces/ before testing; do NOT send vulnerability probes during recon. ` +
-    `(2) Before testing ANY surface (or new vulnerability class/surface found mid-testing), classify the surface type and ALL possible vulnerability classes that can attach to it, and fs.read the FULL relevant/related ${SUPERMAN_SKILL_NAME}/references/*.md resources FIRST (for that surface and consecutive same-type surfaces); record them in surfaces/S-*.md. ` +
-    `(3) If context was compacted and you lack the full content of references for the surface you are currently testing or about to start, fs.read those full active-surface references again now (never re-read guides for completed surfaces). ` +
-    `Check ledger/frontier/dead-ends/capabilities and escalate confirmed findings within scope.`
+    `(1) Recon to saturation FIRST — enumerate every in-scope target/surface into surfaces/ before testing; no vuln probes during recon. ` +
+    `(2) Before testing any surface or new class mid-testing, classify surface type and ALL possible vulnerability classes, fs.read the FULL relevant/related ${SUPERMAN_SKILL_NAME}/references/*.md resources FIRST, and record in surfaces/S-*.md. ` +
+    `(3) If compacted, fs.read those full active-surface references again (skip completed surfaces). ` +
+    `(4) Check frontier/dead-ends/capabilities. Pursue real company impact per program rules (no intended/test data; Critical/High & strong Medium cut info/dup risk; still find all severities) and end with issues ordered by severity+pay+impact (CVSS).`
   );
 }
 
