@@ -86,7 +86,7 @@ export function securityWorkflowReminderText(bucket: number): string {
     `(1) Recon to saturation FIRST — enumerate every in-scope target/surface into surfaces/ before testing; no vuln probes during recon. ` +
     `(2) Before testing any surface or new class mid-testing, classify surface type and ALL possible vulnerability classes, fs.read the FULL relevant/related ${SUPERMAN_SKILL_NAME}/references/*.md resources FIRST, and record in surfaces/S-*.md. ` +
     `(3) If compacted, fs.read those full active-surface references again (skip completed surfaces). ` +
-    `(4) Check frontier/dead-ends/capabilities. Pursue real company impact per program rules (no intended/test data; Critical/High & strong Medium cut info/dup risk; still find all severities) and end with issues ordered by severity+pay+impact (CVSS).`
+    `(4) Check frontier/dead-ends/capabilities; pursue real company impact per scope rules (pay: bug bounty only) and end with the ranked summary list.`
   );
 }
 
