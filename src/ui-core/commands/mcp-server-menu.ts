@@ -9,8 +9,9 @@ import {
   activateServer, canSignIn, completeSetup, configureServer, countLabel, reportMcpError, selectServer, serverStatus, signInServer,
 } from "./mcp-connect.js";
 import { chooseMcpOption } from "./mcp-inputs.js";
-import { changeAccess, changeAuthentication, isManagedSource, removeServer } from "./mcp-reconfigure.js";
-import { clearMcpInputs, findSetupServer, type SetupServer } from "./mcp-setup.js";
+import { changeAccess, changeAuthentication, removeServer } from "./mcp-reconfigure.js";
+import { isManagedSource } from "./mcp-resolve.js";
+import { clearServerInputs, findSetupServer, type SetupServer } from "./mcp-setup.js";
 import { openToolBrowser } from "./mcp-tools-view.js";
 
 interface ServerAction extends PickerOption {
@@ -82,7 +83,7 @@ function settingsActions(services: AppServices, server: SetupServer, status: Mcp
   return actions;
 }
 
-async function confirmRemoval(services: AppServices, server: SetupServer): Promise<void> {
+export async function confirmRemoval(services: AppServices, server: SetupServer): Promise<void> {
   const place = displayMcpConfigPath(server.source.path, services.mcp.inputs.workspaceFolder);
   const choice = await chooseMcpOption(services, `Remove ${server.name}?`, [
     { label: "Remove", description: `Deletes it from ${place} with its saved keys and sign-in on this machine` },
@@ -118,7 +119,7 @@ function maintenanceActions(services: AppServices, server: SetupServer, status: 
   const saved = server.source.kind === "clai-builtin" ? `builtin:${name}` : inputs.find(name, server.source.path)?.id;
   if (saved && Object.keys(inputs.vault.get(saved)).length) {
     actions.push({ value: "clear", label: "Forget saved keys", description: "Deletes saved values and stops the server",
-      icon: "✗", tone: "error", group, run: () => clearMcpInputs(services, name) });
+      icon: "✗", tone: "error", group, run: () => clearServerInputs(services, server) });
   }
   if (isManagedSource(services, server.source)) {
     actions.push({ value: "remove", label: "Remove server", description: "Deletes its definition, saved keys and sign-in",
@@ -134,8 +135,10 @@ function serverDetails(server: SetupServer): string {
   return formatStatusLine(server);
 }
 
-export function openServerMenu(services: AppServices, name: string): boolean {
-  const server: SetupServer | undefined = findSetupServer(services, name) ?? serverStatus(services, name);
+export function openServerMenu(services: AppServices, target: string | SetupServer): boolean {
+  const server: SetupServer | undefined = typeof target === "string"
+    ? findSetupServer(services, target) ?? serverStatus(services, target)
+    : target;
   if (!server) return false;
   const status = "errors" in server ? undefined : server;
   const actions = [

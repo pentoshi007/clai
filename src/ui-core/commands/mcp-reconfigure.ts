@@ -1,4 +1,4 @@
-import { projectMcpConfigPath, removeMcpServer, userMcpConfigPath, type McpServerSnippet } from "../../mcp/config-file.js";
+import { projectMcpConfigPath, removeMcpServer, type McpServerSnippet } from "../../mcp/config-file.js";
 import { separateMcpInputs } from "../../mcp/import-inputs.js";
 import type { McpInputValues } from "../../mcp/input-vault.js";
 import type { KnownMcpServer } from "../../mcp/known-servers.js";
@@ -7,14 +7,11 @@ import type { McpConfigSource, McpServerStatus } from "../../mcp/types.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import { chooseAccessLevel, installMcpServer } from "./mcp-add.js";
 import { asEntry, chooseAuthentication, ownOAuthClient, withAuthentication, type AuthenticationPlan } from "./mcp-auth.js";
+import { isManagedSource } from "./mcp-resolve.js";
 
 type Entry = McpServerSnippet["entry"];
 export type McpServerRef = { readonly name: string; readonly source: McpConfigSource };
-
-export function isManagedSource(services: AppServices, source: McpConfigSource): boolean {
-  const { workspaceFolder, homeDir } = services.mcp.inputs;
-  return source.path === userMcpConfigPath(homeDir) || source.path === projectMcpConfigPath(workspaceFolder);
-}
+export { isManagedSource };
 
 function reusableValues(values: McpInputValues, renewed: unknown): McpInputValues {
   const asked = JSON.stringify(renewed) ?? "";

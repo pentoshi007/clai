@@ -83,6 +83,10 @@ export async function signInServer(services: AppServices, status: McpServerStatu
     services.session.notice("info", `${status.name} ${reason}`);
     return completeSetup(services, await changeAuthentication(services, status, result.signInNeed), true);
   }
+  if (!result.ok && !result.signInNeed && status.source.kind !== "clai-builtin" && status.source.kind !== "clai-session" && !result.output.includes("/mcp")) {
+    services.session.notice("warn", `${result.output} · use /mcp setup ${status.name} to update credentials or /mcp remove ${status.name}`);
+    return;
+  }
   services.session.notice(result.ok ? "info" : "warn", result.output);
   const next = result.ok ? serverStatus(services, status.name) : undefined;
   if (next?.status === "ready") selectServer(services, next);

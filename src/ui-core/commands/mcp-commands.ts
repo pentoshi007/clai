@@ -1,5 +1,5 @@
+import { stripInvisibleFormat } from "../../app/commands/command-input.js";
 import type { CommandInvocation } from "../../app/commands/command.js";
-import { isBurpDastServer } from "../../mcp/burp-dast.js";
 import { displayMcpConfigPath, projectMcpConfigPath } from "../../mcp/config-file.js";
 import { formatCatalog, formatStatuses, formatToolLine, serverChoices } from "../../mcp/format.js";
 import { KNOWN_MCP_SERVERS, knownMcpServer } from "../../mcp/known-servers.js";
@@ -18,7 +18,8 @@ import {
   ADD_VALUE, ALL_VALUE, BURP_DAST_VALUE, FIX_PREFIX, GUIDED_VALUE, KNOWN_PREFIX, LOGIN_PREFIX, OFF_VALUE, REPAIR_PREFIX, SETUP_VALUE,
   mcpPickerOptions, mcpPickerTitle, pickerServerName,
 } from "./mcp-picker.js";
-import { openServerMenu } from "./mcp-server-menu.js";
+import { allMcpServers, formatAmbiguousMatches, isBurpDastAlias, isManagedSource, matchMcpServer, normalizeMcpQuery } from "./mcp-resolve.js";
+import { confirmRemoval, openServerMenu } from "./mcp-server-menu.js";
 import { clearMcpInputs, findSetupServer, needsBuiltinSetup, setupServers } from "./mcp-setup.js";
 import { openToolBrowser } from "./mcp-tools-view.js";
 
@@ -28,29 +29,25 @@ function selectionText(services: AppServices): string {
   return mcpSelectionLabel(services.mcp.getState().selection);
 }
 
-function resolveServer(statuses: readonly McpServerStatus[], query: string): McpServerStatus | undefined {
-  const needle = query.trim().toLowerCase();
-  const exact = statuses.find((status) => status.name.toLowerCase() === needle);
-  if (exact) return exact;
-  const partial = statuses.filter((status) => status.name.toLowerCase().includes(needle));
-  return partial.length === 1 ? partial[0] : undefined;
-}
-
-function resolveConfiguredServer(services: AppServices, query: string): McpServerStatus | undefined {
-  const { snapshot } = services.mcp.getState();
-  const direct = resolveServer(serverChoices(snapshot), query);
-  if (direct) return direct;
-  const needle = query.trim().toLowerCase();
-  const alias = snapshot.shadowed.find((entry) => entry.name.toLowerCase() === needle);
-  return alias && snapshot.statuses.find((status) => status.name === alias.shadowedByName);
-}
-
 function requireServer(services: AppServices, query: string, command: string): McpServerStatus | undefined {
-  const status = resolveConfiguredServer(services, query);
-  if (!status) {
-    services.session.notice("warn", query ? `no unique MCP server matching "${query}"` : `usage: /mcp ${command} <server>`);
+  const match = matchMcpServer(services, query);
+  if (match.kind === "empty") {
+    services.session.notice("warn", `usage: /mcp ${command} <server>`);
+    return undefined;
   }
-  return status;
+  if (match.kind === "ambiguous") {
+    services.session.notice("warn", formatAmbiguousMatches(services, normalizeMcpQuery(query), match.matches));
+    return undefined;
+  }
+  if (match.kind === "missing") {
+    services.session.notice("warn", `no MCP server matching "${match.query}" · use /mcp status or /mcp list`);
+    return undefined;
+  }
+  if ("errors" in match.server) {
+    services.session.notice("warn", `MCP server ${match.server.name} needs setup before /mcp ${command} · use /mcp setup ${match.server.name} or /mcp remove ${match.server.name}`);
+    return undefined;
+  }
+  return match.server;
 }
 
 function locationLines(services: AppServices): string[] {
@@ -130,9 +127,17 @@ function refreshOpenPicker(services: AppServices): void {
 }
 
 function manageCommand(services: AppServices, tail: string): void {
-  const name = resolveConfiguredServer(services, tail)?.name ?? findSetupServer(services, tail)?.name;
-  if (name && openServerMenu(services, name)) return;
-  services.session.notice("warn", tail ? `no unique MCP server matching "${tail}"` : "usage: /mcp manage <server>");
+  const match = matchMcpServer(services, tail);
+  if (match.kind === "empty") {
+    services.session.notice("warn", "usage: /mcp manage <server>");
+    return;
+  }
+  if (match.kind === "ambiguous") {
+    services.session.notice("warn", formatAmbiguousMatches(services, normalizeMcpQuery(tail), match.matches));
+    return;
+  }
+  if (match.kind === "found" && openServerMenu(services, match.server)) return;
+  services.session.notice("warn", `no MCP server matching "${normalizeMcpQuery(tail)}" · use /mcp status or /mcp list`);
 }
 
 async function reconnect(services: AppServices, query: string): Promise<void> {
@@ -173,34 +178,93 @@ async function loginCommand(services: AppServices, tail: string): Promise<void> 
   if (status) await signInServer(services, status);
 }
 
+async function logoutCommand(services: AppServices, tail: string): Promise<void> {
+  const status = requireServer(services, tail, "logout");
+  if (!status) return;
+  if (!services.mcp.canLogin(status.name)) {
+    services.session.notice("warn", `MCP server ${status.name} does not use OAuth login · use /mcp clear ${status.name} to clear saved keys`);
+    return;
+  }
+  await services.mcp.signOut(status.name);
+  services.session.notice("info", `signed out of ${status.name}`);
+}
+
+async function removeCommand(services: AppServices, tail: string): Promise<void> {
+  const match = matchMcpServer(services, tail);
+  if (match.kind === "empty") {
+    services.session.notice("warn", "usage: /mcp remove <server>");
+    return;
+  }
+  if (match.kind === "ambiguous") {
+    services.session.notice("warn", formatAmbiguousMatches(services, normalizeMcpQuery(tail), match.matches));
+    return;
+  }
+  if (match.kind === "missing") {
+    services.session.notice("warn", `no MCP server matching "${match.query}" · use /mcp status or /mcp list`);
+    return;
+  }
+  const { server } = match;
+  if (server.source.kind === "clai-builtin") {
+    services.session.notice("warn", `Built-in MCP server ${server.name} cannot be deleted · use /mcp clear ${server.name} or /mcp stop ${server.name}`);
+    return;
+  }
+  if (server.source.kind === "clai-session") {
+    await services.mcp.stopServer(server.name);
+    services.session.notice("info", `stopped session-only MCP server ${server.name}`);
+    return;
+  }
+  if (!isManagedSource(services, server.source)) {
+    services.session.notice("warn", `${server.name} is defined in ${server.source.path}, which clai does not edit · remove it there`);
+    return;
+  }
+  await confirmRemoval(services, server);
+}
+
 async function addBurpDast(services: AppServices): Promise<void> {
   const status = await setupBurpDast(services);
   if (status) selectServer(services, status);
 }
 
 async function addCommand(services: AppServices, tail: string): Promise<void> {
-  if (isBurpDastServer(tail)) return addBurpDast(services);
-  if (tail === "guided") return completeSetup(services, await guidedMcpServer(services), true);
   if (!tail || looksLikePastedServer(tail)) return completeSetup(services, await addPastedServer(services, tail));
-  const existing = findSetupServer(services, tail);
-  if (existing && "errors" in existing) return setupCommand(services, tail);
+  const query = normalizeMcpQuery(tail);
+  if (isBurpDastAlias(query)) return addBurpDast(services);
+  if (query.toLowerCase() === "guided") return completeSetup(services, await guidedMcpServer(services), true);
+  const exact = allMcpServers(services, { includeSession: false }).filter((entry) => entry.name.toLowerCase() === query.toLowerCase());
+  if (exact.length > 1) {
+    services.session.notice("warn", formatAmbiguousMatches(services, query, exact));
+    return;
+  }
+  const existing = exact[0];
+  if (existing && "errors" in existing) return configureServer(services, existing);
   if (existing?.source.kind === "clai-builtin") return activateServer(services, existing);
-  await addKnownServer(services, tail);
+  await addKnownServer(services, query);
 }
 
 async function setupCommand(services: AppServices, name: string): Promise<void> {
-  if (!name) return openSetupPicker(services);
-  if (isBurpDastServer(name)) return addBurpDast(services);
-  const server = findSetupServer(services, name);
-  if (!server) {
-    services.session.notice("warn", `No unique configuration for ${name}. Use /mcp setup to choose the source or /mcp add to add it.`);
+  const query = normalizeMcpQuery(name);
+  if (!query) return openSetupPicker(services);
+  if (isBurpDastAlias(query)) return addBurpDast(services);
+  const match = matchMcpServer(services, query, { includeSession: false });
+  if (match.kind === "ambiguous") {
+    services.session.notice("warn", formatAmbiguousMatches(services, query, match.matches));
     return;
   }
-  await configureServer(services, server);
+  if (match.kind !== "found") {
+    const known = knownMcpServer(query);
+    const hint = known ? `use /mcp add ${known.id} to add it` : "use /mcp setup to choose a source or /mcp add to add it";
+    services.session.notice("warn", `no MCP server matching "${query}" · ${hint}`);
+    return;
+  }
+  await configureServer(services, match.server);
 }
 
 function openSetupPicker(services: AppServices): void {
   const servers = setupServers(services);
+  if (!servers.length) {
+    services.session.notice("info", "No configurable MCP servers yet · use /mcp add to add one");
+    return;
+  }
   services.overlay.openPicker({
     title: "MCP setup · credentials and inputs",
     twoLine: true,
@@ -282,11 +346,22 @@ const MCP_SUBCOMMANDS = new Map<string, McpSubcommandHandler>([
   ["login", loginCommand],
   ["auth", loginCommand],
   ["signin", loginCommand],
+  ["logout", logoutCommand],
+  ["signout", logoutCommand],
   ["add", addCommand],
   ["new", addCommand],
+  ["install", addCommand],
   ["setup", setupCommand],
+  ["configure", setupCommand],
+  ["config", setupCommand],
+  ["creds", setupCommand],
   ["manage", manageCommand],
   ["clear", clearMcpInputs],
+  ["reset", clearMcpInputs],
+  ["remove", removeCommand],
+  ["delete", removeCommand],
+  ["rm", removeCommand],
+  ["uninstall", removeCommand],
   ["locations", locationsCommand],
   ["location", locationsCommand],
   ["paths", locationsCommand],
@@ -307,7 +382,8 @@ const MCP_SUBCOMMANDS = new Map<string, McpSubcommandHandler>([
   ["disconnect", stopCommand],
 ]);
 
-async function runMcpCommand(services: AppServices, args: string): Promise<void> {
+async function runMcpCommand(services: AppServices, rawArgs: string): Promise<void> {
+  const args = stripInvisibleFormat(rawArgs).trim();
   const command = args.split(/\s+/, 1)[0]!.toLowerCase();
   const tail = args.slice(command.length).trim();
   if (!command) {
@@ -319,14 +395,17 @@ async function runMcpCommand(services: AppServices, args: string): Promise<void>
   await services.mcp.ensureReady();
   const handler = MCP_SUBCOMMANDS.get(command);
   if (handler) return handler(services, tail);
-  const exact = findSetupServer(services, args);
-  if (exact && "errors" in exact) return setupCommand(services, args);
-  const status = resolveConfiguredServer(services, args);
-  if (!status) {
-    services.session.notice("warn", `no unique MCP server matching "${args}" · use /mcp to browse or /mcp list for details`);
+  const match = matchMcpServer(services, args);
+  if (match.kind === "ambiguous") {
+    services.session.notice("warn", formatAmbiguousMatches(services, normalizeMcpQuery(args), match.matches));
     return;
   }
-  await activateServer(services, status);
+  if (match.kind !== "found") {
+    services.session.notice("warn", `no unique MCP server matching "${normalizeMcpQuery(args)}" · use /mcp to browse or /mcp list for details`);
+    return;
+  }
+  if ("errors" in match.server) return configureServer(services, match.server);
+  await activateServer(services, match.server);
 }
 
 export async function handleMcp(services: AppServices, invocation: CommandInvocation): Promise<void> {

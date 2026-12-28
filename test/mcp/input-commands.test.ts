@@ -352,3 +352,39 @@ it.each([
   await command("zap");
   expect(zapWarning()).toMatch(expected);
 });
+
+it("keeps an available built-in available after /mcp clear and reports actionable messages for session, title and ambiguous names", async () => {
+  await app.mcp.inputs.vault.save("builtin:zap", { ZAP_MCP_URL: "https://localhost:8282", ZAP_MCP_KEY: key });
+  await app.mcp.refresh();
+  await command("clear zap");
+  expect(app.mcp.inputs.vault.get("builtin:zap")).toEqual({});
+  expect(app.mcp.getState().snapshot.available?.find((entry) => entry.name === "zap")?.status).toBe("available");
+
+  await app.mcp.registerSessionServer({
+    name: "burp-dast",
+    config: { transport: "http", url: "https://dast.example.com/mcp/v1", headers: {}, auth: { kind: "bearer", token: key } },
+    disabled: false,
+    toolSelection: "all",
+    source: { kind: "clai-session", path: "https://dast.example.com/mcp/v1", rank: 0 },
+    signature: "session-burp",
+    secretValues: [key],
+  });
+  await command('clear "Burp Suite DAST"');
+  expect(app.toast.getToasts().at(-1)?.message).toContain("Session-only server burp-dast");
+
+  mkdirSync(join(home, ".clai"), { recursive: true });
+  writeFileSync(config, JSON.stringify({ servers: { "sequential-thinking": { command: "seq" }, gmail: { url: "https://gmail.example/mcp", auth: { kind: "bearer", token: "${env:MISSING_KEY}" } } } }));
+  writeFileSync(join(home, ".clai", "mcp.json"), JSON.stringify({ servers: { gmail: { url: "https://gmail.example/mcp" } } }));
+  await app.mcp.refresh({ force: true });
+
+  await command('clear "Sequential Thinking"');
+  const seqToast = app.toast.getToasts().at(-1)?.message ?? "";
+  expect(seqToast).not.toMatch(/^usage:/i);
+  expect(seqToast).toContain("sequential-thinking");
+
+  await command("clear gmail");
+  const ambToast = app.toast.getToasts().at(-1)?.message ?? "";
+  expect(ambToast).not.toMatch(/^usage:/i);
+  expect(ambToast).toContain("multiple MCP servers match");
+  expect(ambToast).toContain(".clai/mcp.json");
+});

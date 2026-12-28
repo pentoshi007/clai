@@ -59,6 +59,7 @@ export interface OAuthTokenStore {
   load(key: string): Promise<OAuthTokenSet | undefined>;
   save(key: string, tokens: OAuthTokenSet): Promise<void>;
   remove(key: string): Promise<void>;
+  removeForResource?(resource: string, clientId?: string): Promise<void>;
   loadForResource?(resource: string, clientId?: string): Promise<OAuthTokenSet | undefined>;
   withRefreshLock?<T>(key: string, operation: () => Promise<T>, signal?: AbortSignal): Promise<T>;
 }

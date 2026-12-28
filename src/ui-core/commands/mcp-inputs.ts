@@ -31,8 +31,9 @@ async function requestField(services: AppServices, target: McpInputTarget, field
     return chooseMcpOption(services, prompt, field.options);
   }
   const value = await services.overlay.openSecret({ title, prompt, reveal: field.password === false });
-  if (!value?.trim()) return undefined;
-  return value;
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  return trimmed;
 }
 
 export async function collectMcpFields(

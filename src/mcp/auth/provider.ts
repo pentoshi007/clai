@@ -210,12 +210,16 @@ class OAuthProvider implements McpAuthProvider {
   async signOut(): Promise<void> {
     const issuer = this.cached?.issuer ?? this.issuer ?? this.config.authorizationServer;
     if (issuer) await this.store.remove(this.tokenKey(issuer));
+    if (this.store.removeForResource) await this.store.removeForResource(this.resource, this.config.clientId);
     this.cached = undefined;
     this.warmed = true;
     this.clientId = this.config.clientId;
     this.clientSecret = this.config.clientSecret;
     this.scope = this.config.scopes?.join(" ");
     this.redirectUri = undefined;
+    this.rejectedAccessToken = undefined;
+    this.challenge = undefined;
+    this.refreshFailed = false;
   }
 
   needsSignIn(): boolean {

@@ -504,3 +504,41 @@ it("/mcp offers the four defaults and starts a named built-in without editing pr
     app.dispose();
   }
 });
+
+it("handles invalid servers, logout, reset, remove, and non-colliding catalog adds consistently", async () => {
+  const configPath = join(workspace, ".clai", "mcp.json");
+  writeFileSync(configPath, JSON.stringify({
+    servers: {
+      docs: { command: "docs-server" },
+      "fet-docs": { command: "fet-docs-server" },
+      broken: { url: "https://broken.example/mcp", auth: { kind: "bearer", token: "${env:MISSING_BROKEN_TOKEN}" } },
+    },
+  }));
+  await runtime.refresh({ force: true });
+  const app = services();
+  try {
+    await app.commands.dispatch({ name: "mcp", args: "login broken" });
+    expect(app.toast.getToasts().at(-1)?.message).toContain("/mcp setup broken");
+
+    await app.commands.dispatch({ name: "mcp", args: "logout docs" });
+    expect(app.toast.getToasts().at(-1)?.message).toContain("does not use OAuth login");
+
+    await app.commands.dispatch({ name: "mcp", args: "reset docs" });
+    expect(app.toast.getToasts().at(-1)?.message).toContain("No saved MCP inputs for docs");
+
+    const removing = app.commands.dispatch({ name: "mcp", args: "remove @mcp:broken" });
+    await vi.waitFor(() => expect(app.overlay.getState().kind).toBe("question"));
+    app.overlay.answerQuestions([{ selected: ["Remove"] }]);
+    await removing;
+    expect(runtime.getState().snapshot.invalid).toEqual([]);
+    const saved = JSON.parse(readFileSync(configPath, "utf8")) as { servers: Record<string, unknown> };
+    expect(saved.servers.broken).toBeUndefined();
+
+    await app.commands.dispatch({ name: "mcp", args: "add fet" });
+    const afterAdd = JSON.parse(readFileSync(configPath, "utf8")) as { servers: Record<string, unknown> };
+    expect(afterAdd.servers.fetch).toBeDefined();
+    expect(afterAdd.servers["fet-docs"]).toBeDefined();
+  } finally {
+    app.dispose();
+  }
+});

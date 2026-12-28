@@ -763,6 +763,26 @@ describe("defaultOAuthTokenStore fallback file", () => {
     expect(await defaultOAuthTokenStore.load(key)).toBeUndefined();
     expect(await defaultOAuthTokenStore.loadForResource?.(SERVER_URL)).toBeUndefined();
   });
+
+  it("removes persisted tokens on signOut even when issuer metadata is not cached", async () => {
+    const unscoped = oauthTokenKey(SERVER_URL, ISSUER);
+    const first = oauthTokenKey(SERVER_URL, ISSUER, "first-client");
+    const second = oauthTokenKey(SERVER_URL, ISSUER, "second-client");
+    await defaultOAuthTokenStore.save(unscoped, { accessToken: "unscoped-access", tokenType: "Bearer" });
+    await defaultOAuthTokenStore.save(first, { accessToken: "first-access", tokenType: "Bearer", clientId: "first-client" });
+    await defaultOAuthTokenStore.save(second, { accessToken: "second-access", tokenType: "Bearer", clientId: "second-client" });
+
+    const firstProvider = createAuthProvider({ kind: "oauth", clientId: "first-client" }, { serverUrl: SERVER_URL });
+    await firstProvider.signOut?.();
+    expect(await defaultOAuthTokenStore.loadForResource?.(SERVER_URL, "first-client")).toBeUndefined();
+    expect((await defaultOAuthTokenStore.loadForResource?.(SERVER_URL, "second-client"))?.accessToken).toBe("second-access");
+    expect((await defaultOAuthTokenStore.loadForResource?.(SERVER_URL))?.accessToken).toBe("unscoped-access");
+
+    const unscopedProvider = createAuthProvider({ kind: "oauth" }, { serverUrl: SERVER_URL });
+    await unscopedProvider.signOut?.();
+    expect(await defaultOAuthTokenStore.loadForResource?.(SERVER_URL)).toBeUndefined();
+    expect((await defaultOAuthTokenStore.loadForResource?.(SERVER_URL, "second-client"))?.accessToken).toBe("second-access");
+  });
   let dataDir: string;
   const prevDataDir = process.env.CLAI_DATA_DIR;
   const prevDisable = process.env.CLAI_DISABLE_KEYCHAIN;
