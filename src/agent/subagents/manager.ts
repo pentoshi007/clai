@@ -3,13 +3,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { relative, sep } from "node:path";
 import { isValidSubagentParentId, restoreSubagentRun, sanitizeSubagentRun, sanitizeSubagentText, SUBAGENT_LIMITS } from "../../store/subagents.js";
 import { subagentReportStatus } from "./report.js";
-import { acknowledgedDelivery, PAUSE_DECISION } from "./research-handoff.js";
+import { acknowledgedDelivery, PAUSE_DECISION } from "./handoff.js";
 import { settlementNotice, workerSettlement } from "./settlement.js";
 import { resolveSubagentModelChain, subagentModelChainBlocked } from "./model-chain.js";
-import type { Identity } from "../../identity.js";
-import type { ResearchPause, SubagentAssignment, SubagentCheckpoint, SubagentEvent, SubagentFollowup, SubagentIntegration, SubagentRun, SubagentSibling, SubagentStore, SubagentToolAuthorizer, SubagentWorker, SubagentWorkspace } from "./types.js";
+import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
+import type { SubagentPause, SubagentAssignment, SubagentCheckpoint, SubagentEvent, SubagentFollowup, SubagentIntegration, SubagentRun, SubagentSibling, SubagentStore, SubagentToolAuthorizer, SubagentWorker, SubagentWorkspace } from "./types.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import { scopeContains, scopesOverlap, scopeWithin } from "./scope.js";
+import { subagentAwaitsIntegration } from "./attention.js";
+import { toolCallLimit } from "./worker-budget.js";
 import { isSubagentContextLimit } from "./context-limit.js";
 import { excerpt, TOOL_ACTIVITY_CHARS, TOOL_ACTIVITY_LIMIT } from "./diagnostics.js";
 import {
@@ -37,7 +39,7 @@ const DEFAULT_WORKSPACE_OPS: SubagentWorkspaceOps = {
 };
 
 const FINAL_INTEGRATIONS: ReadonlySet<SubagentIntegration["status"]> = new Set(["applied", "none", "discarded", "direct"]);
-const PENDING_INTEGRATIONS: ReadonlySet<SubagentIntegration["status"]> = new Set(["held", "conflict"]);
+const MAX_CONCURRENT_CHILDREN = 3;
 const modeOf = (run: Pick<SubagentAssignment, "mode">): "research" | "implement" => run.mode ?? "research";
 
 type Child = {
@@ -46,6 +48,7 @@ type Child = {
   liveSequence?: number | undefined;
   controller?: AbortController | undefined;
   integrating?: boolean;
+  direction?: string | undefined;
   persistenceTimer?: ReturnType<typeof setTimeout> | undefined;
   checkpoint?: SubagentCheckpoint | undefined;
   activity: SubagentEvent[];
@@ -62,6 +65,8 @@ export class SubagentManager {
   private active = false;
   private disposed = false;
   private readonly children = new Map<string, Child>();
+  private readonly live = new Set<Child>();
+  private readonly idleCheckpoints = new Set<Child>();
   private readonly listeners = new Set<() => void>();
   private readonly snapshots = new WeakMap<SubagentRun, SubagentRun>();
   private readonly waiters = new Set<Waiter>();
@@ -156,8 +161,10 @@ export class SubagentManager {
       if (name === "context" && (text === undefined || text === "")) continue;
       if (typeof text !== "string" || (name !== "context" && !sanitizeSubagentText(text).trim()) || text.length > maximum) throw new Error(`${name} must be a non-empty string of at most ${maximum} characters`);
     }
+    toolCallLimit(value);
     return Object.freeze({
       title: value.title, prompt: value.prompt, context: value.context, cwd: value.cwd, provider: value.provider, model: value.model,
+      ...(value.maxToolCalls !== undefined ? { maxToolCalls: value.maxToolCalls } : {}),
       ...(mode === "implement" ? { mode, scope: Object.freeze([...scope!]) } : {}),
     });
   }
@@ -171,19 +178,32 @@ export class SubagentManager {
     if ([...inFlight.values()].includes(fingerprint(this.parentSessionId, assignment))) throw new Error("Duplicate active subagent assignment");
   }
 
-  private activeCount(): number {
-    return [...this.children.values()].filter((child) => child.controller !== undefined).length;
+  private retainCheckpoint(child: Child): void {
+    if (!child.checkpoint) return;
+    this.idleCheckpoints.add(child);
+    if (this.idleCheckpoints.size <= MAX_CONCURRENT_CHILDREN) return;
+    const oldest = this.idleCheckpoints.values().next().value!;
+    this.idleCheckpoints.delete(oldest);
+    oldest.checkpoint = undefined;
+    const run = oldest.run;
+    const recovery = run.events.length || run.lastKnownSummary ? "history" : "fresh";
+    oldest.run = this.snapshot({ ...run, recovery });
+    const key = `${run.id}:${run.attempt}`;
+    this.settledAttempts.set(key, oldest.run);
+    if (this.results.has(key)) this.results.set(key, oldest.run);
+  }
+
+  get hasActiveWriters(): boolean {
+    for (const child of this.live) if (child.run.mode === "implement") return true;
+    return false;
   }
 
   private assertCapacity(additional: number): void {
-    if (this.activeCount() + additional > 3) throw new Error("At most three subagents may run concurrently");
+    if (this.live.size + additional > MAX_CONCURRENT_CHILDREN) throw new Error("At most three subagents may run concurrently. Wait for capacity instead of retrying.");
   }
 
   private holdsScope(child: Child): boolean {
-    if (modeOf(child.run) !== "implement") return false;
-    if (child.controller) return true;
-    const integration = child.run.integration;
-    return Boolean(child.run.workspace?.isolation === "worktree" && (!integration || PENDING_INTEGRATIONS.has(integration.status)));
+    return child.run.mode === "implement" && (Boolean(child.controller) || subagentAwaitsIntegration(child.run));
   }
 
   private assertScopeAvailable(assignment: SubagentAssignment, self?: string): void {
@@ -198,16 +218,18 @@ export class SubagentManager {
     }
   }
 
-  ownerOf(path: string): SubagentRun | undefined {
-    for (const child of this.children.values()) {
-      if (child.controller && modeOf(child.run) === "implement" && scopeContains(child.run.scope ?? [], path)) return this.snapshot(child.run);
+  ownerOf(path: string, includeDescendants = false): SubagentRun | undefined {
+    for (const child of this.live) {
+      if (child.run.mode !== "implement") continue;
+      const scope = child.run.scope ?? [];
+      if (scopeContains(scope, path) || (includeDescendants && scopesOverlap(scope, [path], true))) return this.snapshot(child.run);
     }
     return undefined;
   }
 
   private siblings(self: string): readonly SubagentSibling[] {
-    return [...this.children.values()]
-      .filter((child) => child.run.id !== self && child.controller)
+    return [...this.live]
+      .filter((child) => child.run.id !== self)
       .map((child) => ({ id: child.run.id, title: child.run.title, mode: modeOf(child.run), scope: child.run.scope ?? [] }));
   }
 
@@ -317,6 +339,19 @@ export class SubagentManager {
     return child.run;
   }
 
+  steer(id: string, attempt: number, prompt: string): SubagentRun {
+    this.assertAvailable();
+    const child = this.child(id, attempt);
+    if (!child.controller || child.run.status !== "running" || child.integrating || child.checkpoint?.finished) {
+      throw new Error("Only a running attempt can be steered. Use a follow-up after settlement.");
+    }
+    if (child.direction) throw new Error("A direction is already queued for this attempt.");
+    const clean = sanitizeSubagentText(prompt).trim();
+    if (!clean || clean.length > 2000) throw new Error("Direction must contain 1 to 2000 characters.");
+    child.direction = clean;
+    return this.snapshot(child.run);
+  }
+
   stop(id: string, attempt?: number): void {
     const child = this.child(id, attempt);
     if (child.run.status === "paused") {
@@ -359,7 +394,12 @@ export class SubagentManager {
 
   private startNextAttempt(child: Child, workspace: SubagentWorkspace | undefined, fresh: boolean, followup?: SubagentFollowup): SubagentRun {
     const previous = this.archiveAttempt(child.run);
-    if (fresh || (previous.status !== "paused" && followup) || child.checkpoint?.finished || workspace !== previous.workspace) child.checkpoint = undefined;
+    const saved = child.checkpoint;
+    const sameWorkspace = workspace?.checkout === previous.workspace?.checkout && workspace?.base === previous.workspace?.base;
+    const sameIdentity = !saved?.identity || saved.identity === (this.identity?.() ?? DEFAULT_IDENTITY);
+    const reusableReport = saved?.finished && saved.route && !saved.pending && saved.messages[0]?.role === "system" && saved.messages.at(-1)?.role === "assistant";
+    const needsHistory = (saved?.finished || (followup && previous.status !== "paused")) && !reusableReport;
+    if (fresh || !sameWorkspace || !sameIdentity || needsHistory) child.checkpoint = undefined;
     child.touched = undefined;
     const now = Date.now();
     const history = fresh ? { events: [], followup: undefined, lastKnownSummary: undefined }
@@ -413,7 +453,8 @@ export class SubagentManager {
     const retained = events.slice(-SUBAGENT_LIMITS.events);
     let total = retained.reduce((sum, event) => sum + event.text.length, 0);
     while (total > SUBAGENT_LIMITS.chars && retained.length > 1) total -= retained.shift()!.text.length;
-    return retained.map((event) => ({ ...event, text: event.text.slice(0, SUBAGENT_LIMITS.chars) }));
+    if (total <= SUBAGENT_LIMITS.chars) return retained;
+    return [{ ...retained[0]!, text: retained[0]!.text.slice(0, SUBAGENT_LIMITS.chars) }];
   }
 
   private isCurrent(child: Child, controller: AbortController): boolean {
@@ -452,7 +493,7 @@ export class SubagentManager {
       },
       saveCheckpoint: (checkpoint) => {
         if (!this.isCurrent(child, controller)) return;
-        child.checkpoint = structuredClone(checkpoint);
+        child.checkpoint = this.worker === defaultWorker ? checkpoint : structuredClone(checkpoint);
         if (child.run.recovery === "exact") return;
         child.run = { ...child.run, recovery: "exact" };
         this.changed(child);
@@ -465,6 +506,8 @@ export class SubagentManager {
     child.liveSequence = undefined;
     child.liveActivity = undefined;
     child.controller = controller;
+    this.idleCheckpoints.delete(child);
+    this.live.add(child);
     const id = child.run.id;
     const modelChain = resolveSubagentModelChain();
     const hooks = this.workerHooks(child, controller);
@@ -478,11 +521,17 @@ export class SubagentManager {
       return this.workerContext.run(true, () => this.worker({
         ...hooks, run: this.snapshot(child.run), identity: this.identity?.(), signal: controller.signal, followup, modelChain,
         contextLimitTokens: () => child.run.contextLimitTokens,
+        takeDirection: () => {
+          if (!this.isCurrent(child, controller)) return;
+          const direction = child.direction;
+          child.direction = undefined;
+          return direction;
+        },
         ...(workspace ? { workspace, authorize: this.authorize, siblings: () => this.siblings(id),
           recordMutation: (path: string) => { if (child.controller === controller) (child.touched ??= new Set()).add(path); },
         } : {}),
         recordOperationUsage: (snapshot) => { if (!this.disposed) this.onOperationUsage?.(snapshot, id); },
-        checkpoint: child.checkpoint ? structuredClone(child.checkpoint) : undefined,
+        checkpoint: this.worker === defaultWorker ? child.checkpoint : structuredClone(child.checkpoint),
       }));
     }).then(
       async (outcome) => this.settle(child, controller, outcome, undefined, implement ? await this.finishWorkspace(child, controller, outcome) : undefined),
@@ -522,7 +571,7 @@ export class SubagentManager {
     return workspace;
   }
 
-  private async finishWorkspace(child: Child, controller: AbortController, report?: string | ResearchPause): Promise<SubagentIntegration | undefined> {
+  private async finishWorkspace(child: Child, controller: AbortController, report?: string | SubagentPause): Promise<SubagentIntegration | undefined> {
     const workspace = child.run.workspace;
     if (!workspace) return undefined;
     if (workspace.isolation === "shared") {
@@ -536,7 +585,7 @@ export class SubagentManager {
       const apply = completed && this.isCurrent(child, controller);
       child.integrating = apply;
       try {
-        const integration = await this.workspaces.integrate(workspace, { label: `subagent:${child.run.title}`, hold: !apply });
+        const integration = await this.workspaces.integrate(workspace, { label: `subagent:${child.run.title}`, scope: child.run.scope, hold: !apply });
         await this.cleanupIntegratedWorkspace(workspace, integration);
         return integration;
       } catch (error) {
@@ -550,9 +599,9 @@ export class SubagentManager {
     if (integration.status === "applied" || integration.status === "none") await this.workspaces.remove(workspace).catch(() => undefined);
   }
 
-  async integrate(id: string, action: "apply" | "discard"): Promise<SubagentRun> {
+  async integrate(id: string, action: "apply" | "discard", attempt?: number): Promise<SubagentRun> {
     if (this.disposed) throw new Error("Subagent manager is disposed");
-    const child = this.child(id);
+    const child = this.child(id, attempt);
     if (child.controller || child.integrating) throw new Error("Wait for the subagent and any integration to settle before integrating its changes");
     const workspace = child.run.workspace;
     if (!workspace || workspace.isolation !== "worktree") throw new Error("This subagent has no isolated changes to integrate");
@@ -560,6 +609,7 @@ export class SubagentManager {
     if (previous && FINAL_INTEGRATIONS.has(previous.status)) throw new Error(`Its changes were already ${previous.status}`);
     const run = child.run;
     child.integrating = true;
+    this.live.add(child);
     try {
       return await this.serialize(async () => {
         if (this.disposed || this.children.get(id) !== child) throw new Error("Subagent changed before integration");
@@ -574,6 +624,7 @@ export class SubagentManager {
       });
     } finally {
       child.integrating = false;
+      this.live.delete(child);
     }
   }
 
@@ -582,14 +633,16 @@ export class SubagentManager {
       await this.workspaces.remove(workspace);
       return Object.freeze({ status: "discarded", files: run.integration?.files ?? [] });
     }
-    const result = await this.workspaces.integrate(workspace, { label: `subagent:${run.title}`, force: true });
+    const result = await this.workspaces.integrate(workspace, { label: `subagent:${run.title}`, scope: run.scope, force: true });
     await this.cleanupIntegratedWorkspace(workspace, result);
     return result;
   }
 
-  private settle(child: Child, controller: AbortController, outcome?: string | ResearchPause, error?: unknown, integration?: SubagentIntegration): void {
+  private settle(child: Child, controller: AbortController, outcome?: string | SubagentPause, error?: unknown, integration?: SubagentIntegration): void {
     inFlight.delete(controller);
     if (child.controller !== controller) return;
+    this.live.delete(child);
+    child.direction = undefined;
     child.controller = undefined;
     child.integrating = false;
     if (this.children.get(child.run.id) !== child) return;
@@ -604,9 +657,11 @@ export class SubagentManager {
       });
     }
     if (!this.disposed) {
-      child.activity.push({ sequence: (child.run.events.at(-1)?.sequence ?? 0) + 1, kind: "notice", timestamp: Date.now(), text: settlementNotice(child.run) });
+      this.retainCheckpoint(child);
+      if (this.store?.appendActivity) child.activity.push({ sequence: (child.run.events.at(-1)?.sequence ?? 0) + 1, kind: "notice", timestamp: Date.now(), text: settlementNotice(child.run) });
       this.settledAttempts.set(`${child.run.id}:${child.run.attempt}`, this.snapshot(child.run));
       this.results.set(`${child.run.id}:${child.run.attempt}`, this.snapshot(child.run));
+      this.checkWaiters();
       this.changed(child, true);
     }
   }
@@ -618,7 +673,7 @@ export class SubagentManager {
   async waitAny(ids?: readonly string[], timeoutMs?: number, signal?: AbortSignal): Promise<SubagentRun | undefined> {
     this.assertWait(timeoutMs, signal);
     if (!ids && this.results.size) return this.results.values().next().value;
-    return this.waitFor(ids ?? [...this.children.values()].filter((child) => !terminal(child.run.status)).map((child) => child.run.id), timeoutMs, signal);
+    return this.waitFor(ids ?? [...this.live].filter(child => child.controller).map(child => child.run.id), timeoutMs, signal);
   }
 
   private assertWait(timeoutMs?: number, signal?: AbortSignal): void {
@@ -682,7 +737,6 @@ export class SubagentManager {
   }
 
   private changed(child: Child, immediate = false): void {
-    this.checkWaiters();
     if (immediate) this.flush(child);
     else if (this.store && !child.persistenceTimer) {
       child.persistenceTimer = setTimeout(() => this.flush(child), 400);
@@ -710,7 +764,7 @@ export class SubagentManager {
   }
 
   private settleLive(child: Child): void {
-    if (child.liveActivity) child.activity.push(child.liveActivity);
+    if (this.store?.appendActivity && child.liveActivity) child.activity.push(child.liveActivity);
     child.liveActivity = undefined;
     child.liveSequence = undefined;
   }
@@ -739,7 +793,7 @@ export class SubagentManager {
       child.liveSequence = undefined;
       child.liveActivity = undefined;
     }
-    child.activity.push({ ...entry, text: event.text });
+    if (this.store?.appendActivity) child.activity.push({ ...entry, text: event.text });
     return events;
   }
 
@@ -752,6 +806,7 @@ export class SubagentManager {
       this.flush(child);
     }
     this.disposed = true;
+    this.idleCheckpoints.clear();
     for (const child of this.children.values()) child.checkpoint = undefined;
     clearTimeout(this.notificationTimer);
     this.listeners.clear();
@@ -768,6 +823,8 @@ export class SubagentManager {
       clearTimeout(child.persistenceTimer);
     }
     this.children.clear();
+    this.live.clear();
+    this.idleCheckpoints.clear();
     this.results.clear();
     this.settledAttempts.clear();
     this.checkWaiters();

@@ -29,6 +29,7 @@ export type TurnWriters = ReturnType<typeof createTurnEventEmitter>;
 
 export interface SingleToolOptions {
   readonly mode?: Mode | undefined;
+  readonly steering?: import("../steering.js").SteerInbox | undefined;
   readonly askUser?: QuestionPort["ask"] | undefined;
   readonly autoConfirm?: boolean | undefined;
   readonly requestSecret?:

@@ -36,8 +36,8 @@ const orchestrationNotice = (enabled: boolean): string =>
 
 const STRATEGY_DESCRIPTION: Record<SubagentStrategySetting, string> = {
   auto: "peer when subagents run your model, tiered when they run a different one",
-  peer: "children research, fix and verify whole tasks; the main agent takes one task itself",
-  tiered: "children research, the main agent specifies fixes, children implement them",
+  peer: "children own independent tasks while the main agent handles the critical path",
+  tiered: "the main agent directs focused research or precisely scoped changes",
 };
 
 const STRATEGY_REASON = {
@@ -189,9 +189,32 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
   );
 }
 
+const SUBAGENT_USAGE = "usage: /subagents [id|steer id <direction>|stop id|restart id [direction]|apply id|discard id]";
+
+function controlSubagent(services: AppServices, action: "stop" | "restart" | "steer", id: string | undefined, direction: string): void {
+  const { session } = services;
+  const manager = session.subagents;
+  if (!id || (action === "stop" && direction) || (action === "steer" && !direction)) {
+    session.notice("warn", SUBAGENT_USAGE);
+    return;
+  }
+  try {
+    if (action !== "stop" && !manager.enabled) throw new Error("Orchestration is off. Use /orchestrator on first.");
+    const run = manager.get(id);
+    if (!run) throw new Error(`Unknown subagent: ${id}`);
+    if (action === "stop") manager.stop(id, run.attempt);
+    else if (action === "steer") session.steerSubagent(id, direction);
+    else if (direction) session.restartSubagent(id, direction);
+    else session.restartSubagent(id);
+    session.notice("info", `${action === "steer" ? "Direction queued" : `${action} requested`} · ${id}`);
+  } catch (error) {
+    session.notice("warn", error instanceof Error ? error.message : String(error));
+  }
+}
+
 export function handleSubagents(services: AppServices, invocation: CommandInvocation): void {
   const manager = services.session.subagents;
-  const args = invocation.args.trim().split(/\s+/).filter(Boolean);
+  const args = invocation.args.trim().split(/\s+/, 3).filter(Boolean);
   if (args[0] === "apply" || args[0] === "discard") {
     const action = args[0];
     const id = args[1];
@@ -206,27 +229,12 @@ export function handleSubagents(services: AppServices, invocation: CommandInvoca
     );
     return;
   }
-  if (args[0] === "stop" || args[0] === "restart") {
-    if (args.length !== 2) {
-      services.session.notice("warn", "usage: /subagents [id|stop id|restart id|apply id|discard id]");
-      return;
-    }
-    try {
-      if (args[0] === "restart" && !manager.enabled) {
-        services.session.notice("warn", "Orchestration is off. Use /orchestrator on before restarting an agent.");
-        return;
-      }
-      if (!manager.get(args[1]!)) throw new Error(`Unknown subagent: ${args[1]}`);
-      if (args[0] === "stop") manager.stop(args[1]!);
-      else services.session.restartSubagent(args[1]!);
-      services.session.notice("info", `${args[0]} requested · ${args[1]}`);
-    } catch (error) {
-      services.session.notice("warn", error instanceof Error ? error.message : String(error));
-    }
+  if (args[0] === "stop" || args[0] === "restart" || args[0] === "steer") {
+    controlSubagent(services, args[0], args[1], invocation.args.trim().replace(/^\S+\s+\S+\s*/, ""));
     return;
   }
   if (args.length > 1) {
-    services.session.notice("warn", "usage: /subagents [id|stop id|restart id|apply id|discard id]");
+    services.session.notice("warn", SUBAGENT_USAGE);
     return;
   }
 

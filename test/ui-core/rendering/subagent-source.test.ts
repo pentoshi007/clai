@@ -115,6 +115,18 @@ describe("subagent presentation", () => {
     expect(text).not.toContain("In progress");
   });
 
+  it("shows the budget, pause decision and retained integration failure in the shared inspector", () => {
+    expect(formatSubagentRun(run([], { maxToolCalls: 8 }))).toContain("8 tool calls per attempt");
+    const text = formatSubagentRun(run([], {
+      mode: "implement", status: "paused", pause: { status: "paused", reason: "tool_calls", elapsedMs: 1200, toolCalls: 8, recentCalls: [] },
+      integration: { status: "failed", detail: "Outside scope", files: [] },
+    }));
+    expect(text).toContain("8 tool calls this slice");
+    expect(text).toContain("/subagents restart inspector <direction>");
+    expect(text).toContain("/subagents stop inspector");
+    expect(text).toContain("integration failed · Outside scope");
+  });
+
   it("distinguishes partial work and evidence-only recovery from exact continuation", () => {
     const text = formatSubagentRun(run([
       { kind: "assistant", text: "Status: complete\nMore evidence is needed." },

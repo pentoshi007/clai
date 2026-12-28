@@ -195,20 +195,17 @@ describe("SubagentInbox", () => {
     expect(manager.pendingResults()).toHaveLength(1);
   });
 
-  it("nudges the parent to launch siblings before waiting on a lone gatherer", async () => {
+  it("joins a lone independent worker without a model round or pressure to launch siblings", async () => {
     const { manager, work, messages, inbox, start } = setup();
     start();
     await tick();
     const onWaiting = vi.fn();
-    expect(await inbox.beforeFinal(undefined, onWaiting)).toBe(true);
-    expect(onWaiting).not.toHaveBeenCalled();
-    expect(messages.at(-1)?.content).toContain("one subagent is active");
-    expect(messages.at(-1)?.content).toContain("launch every other independent subagent assignment");
-
+    const previous = structuredClone(messages);
     let finished = false;
     const waiting = inbox.beforeFinal(undefined, onWaiting).then((result) => { finished = true; return result; });
     await tick();
     expect(finished).toBe(false);
+    expect(messages).toEqual(previous);
     expect(onWaiting).toHaveBeenCalledOnce();
     work[0]!.resolve("Evidence");
     expect(await waiting).toBe(true);

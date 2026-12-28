@@ -6,6 +6,8 @@ import type { ToolCall, ToolDefinition, ToolResult } from "../../types.js";
 import { parseFsReadInput } from "../../tools/fs/read-input.js";
 import { prepareReadOnlyCall, READ_ONLY_TOOLS, workerToolResult, type ReadOnlyRegistry } from "./read-only-tools.js";
 import { displayScope, scopeContains } from "./scope.js";
+import { checkWorkspaceTarget, shellWrites } from "./write-boundary.js";
+import { isWorkerInspection } from "./inspection.js";
 import type { SubagentSibling, SubagentToolAuthorizer, SubagentWorkspace } from "./types.js";
 import { isLinkedPath, rewriteWorkspaceCommand, sourcePath, sourceWorkspaceCommand, workspacePath } from "./workspace.js";
 
@@ -87,14 +89,19 @@ function prepareShell(context: ImplementCallContext, call: ToolCall): ToolCall {
   if (!command) throw new Error("Invalid command");
   const { workspace } = context;
   const cwd = typeof args.cwd === "string" && args.cwd.trim() ? workspacePath(workspace, args.cwd.trim()) : workspace.cwd;
-  if (workspace.isolation === "worktree" && sourcePath(workspace, cwd) === undefined) {
+  if (sourcePath(workspace, cwd) === undefined || isLinkedPath(workspace, cwd)) {
     throw new Error(`Command denied: cwd ${args.cwd} is outside your workspace ${workspace.cwd}.`);
   }
   const requested = typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs) && args.timeoutMs > 0 ? args.timeoutMs : SHELL_DEFAULT_TIMEOUT_MS;
-  return { name: call.name, args: {
+  const prepared = { name: call.name, args: {
     command: rewriteWorkspaceCommand(workspace, command), cwd,
     timeoutMs: Math.min(Math.max(1000, Math.trunc(requested)), SHELL_MAX_TIMEOUT_MS), background: "never",
   } };
+  if (workspace.isolation === "shared" && !isWorkerInspection(prepared)) {
+    throw new Error("Shared workspace: use inspection commands only. Hand off executable checks to the parent.");
+  }
+  if (shellWrites(prepared, cwd).length) throw new Error("Use scoped filesystem tools for edits, not shell writes.");
+  return prepared;
 }
 
 async function prepareRead(context: ImplementCallContext, call: ToolCall): Promise<ToolCall> {
@@ -160,13 +167,18 @@ export async function executeImplementCall(
   options.signal?.throwIfAborted();
   if (!IMPLEMENT_TOOL_NAMES.has(call.name)) throw new Error(`Tool denied: ${call.name}`);
   await authorize(context, call);
+  const args = record(call.args);
+  const targets = call.name === "fs.writeMany" && Array.isArray(args.files) ? args.files.map((file) => record(file).path) : [args.path];
+  if (MUTATIONS.has(call.name)) {
+    for (const target of targets) await checkWorkspaceTarget(context.workspace.checkout, writablePath(context, target));
+  } else if (call.name === "shell.exec" && typeof args.cwd === "string" && args.cwd !== context.workspace.checkout) {
+    await checkWorkspaceTarget(context.workspace.checkout, args.cwd);
+  }
   options.signal?.throwIfAborted();
   const confirmed = !MUTATIONS.has(call.name) && call.name !== "shell.exec" && readsInsideWorkspace(context, call);
   const result = await execute(call, { ...options, ...(confirmed ? { confirmed: true } : {}) });
   options.signal?.throwIfAborted();
   if (result.ok && MUTATIONS.has(call.name)) {
-    const args = record(call.args);
-    const targets = call.name === "fs.writeMany" && Array.isArray(args.files) ? args.files.map((file) => record(file).path) : [args.path];
     for (const target of targets) {
       if (typeof target !== "string") continue;
       const original = context.workspace.isolation === "shared" ? target : sourcePath(context.workspace, target);

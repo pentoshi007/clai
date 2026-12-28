@@ -12,6 +12,7 @@ import {
   workspacePath,
 } from "../../src/agent/subagents/workspace.js";
 import type { SubagentWorkspace } from "../../src/agent/subagents/types.js";
+import { sharedWorkspaceBase } from "../../src/agent/subagents/workspace-git.js";
 
 const hasGit = (() => {
   try {
@@ -63,6 +64,33 @@ describe.skipIf(!hasGit)("subagent git workspaces", () => {
     created.push(workspace);
     return workspace;
   };
+
+  it("shares only in-flight snapshots and isolates cancellation between simultaneous consumers", async () => {
+    const controller = new AbortController();
+    const cancelled = sharedWorkspaceBase(repo, controller.signal);
+    const first = sharedWorkspaceBase(repo);
+    const sibling = sharedWorkspaceBase(repo);
+    controller.abort();
+    const [base, same] = await Promise.all([first, sibling, expect(cancelled).rejects.toMatchObject({ name: "AbortError" })]);
+    expect(same).toBe(base);
+    expect(git(repo, "show", `${base}:b.txt`)).toBe("uncommitted");
+    writeFileSync(join(repo, "b.txt"), "updated\n");
+    const next = await sharedWorkspaceBase(repo);
+    expect(git(repo, "show", `${next}:b.txt`)).toBe("updated");
+  });
+
+  it("bounds a large patch preview and never applies an out-of-scope change, even on forced apply", async () => {
+    const workspace = await prepare("scope");
+    writeFileSync(join(workspace.checkout, "a.txt"), "large\n".repeat(65_536));
+    writeFileSync(join(workspace.checkout, "b.txt"), "outside\n");
+    for (const force of [false, true]) {
+      const result = await integrateSubagentWorkspace(workspace, { label: "worker", scope: [join(repo, "a.txt")], force });
+      expect(result).toMatchObject({ status: "held", patchTruncated: true, detail: expect.stringContaining("b.txt") });
+      expect(result.patch?.length).toBeLessThanOrEqual(16_000);
+      expect(readFileSync(join(repo, "b.txt"), "utf8")).toBe("uncommitted\n");
+      expect(readFileSync(join(repo, "a.txt"), "utf8")).toMatch(/^one/);
+    }
+  });
 
   it("snapshots the working tree, links dependencies, and leaves the user's index untouched", async () => {
     const stagedBefore = git(repo, "diff", "--cached", "--name-only");

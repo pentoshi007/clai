@@ -76,6 +76,27 @@ describe("parent subagent lifecycle tools", () => {
     }
   });
 
+  it.each(["developer", "hacker"] as const)("reuses a complete private prefix only for the same identity (%s)", async identity => {
+    const { manager, attempts } = controlled();
+    const { id } = manager.start(assignment);
+    try {
+      await waitForWorker(attempts, 1);
+      const route = { provider: assignment.provider, model: assignment.model };
+      const messages = [{ role: "system", content: "stable" }, { role: "user", content: "assignment" }, { role: "assistant", content: "report" }] as const;
+      attempts[0]!.input.saveCheckpoint!({ identity, route, messages, finished: true });
+      attempts[0]!.settle("Report");
+      await manager.wait(id);
+      const followup = { prompt: "Confirm only the owner" };
+      const next = manager.restart(id, followup, { attempt: 1 });
+      await waitForWorker(attempts, 2);
+      expect(next.recovery).toBe(identity === "developer" ? "exact" : "history");
+      expect(attempts[1]!.input.checkpoint?.messages).toEqual(identity === "developer" ? messages : undefined);
+      expect(attempts[1]!.input.followup).toEqual(followup);
+    } finally {
+      archive(manager, id, attempts);
+    }
+  });
+
   it("uses bounded retained history for related follow-ups and clears it for a fresh restart", async () => {
     const { manager, attempts } = controlled();
     const { id } = manager.start(assignment);

@@ -22,7 +22,7 @@ import { customContextLimit } from "../../src/store/context-limits.js";
 import { currentSessionAffinity, withSessionAffinity } from "../../src/llm/session-affinity.js";
 import { createReasoningArtifact } from "../../src/llm/reasoning-artifacts.js";
 import { runSubagent } from "../../src/agent/subagents/worker.js";
-import { RESEARCH_SLICE_MS } from "../../src/agent/subagents/research-budget.js";
+import { RESEARCH_SLICE_MS } from "../../src/agent/subagents/worker-budget.js";
 import { estimateMessagesTokens, estimateToolSchemaTokens } from "../../src/agent/request-accounting.js";
 import { cachePolicyFields } from "../../src/llm/cache-policy-fields.js";
 

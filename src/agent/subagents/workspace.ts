@@ -1,9 +1,11 @@
-import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { getDataDir } from "../../store/paths.js";
+import { exists, git, gitToplevel, patchPreview, runGit, sharedWorkspaceBase, snapshotTree, subagentWorktreeRoot } from "./workspace-git.js";
+export { subagentWorktreeRoot };
+import { scopeContains } from "./scope.js";
+import { checkWorkspaceTarget } from "./write-boundary.js";
 import type { SubagentFileChange, SubagentIntegration, SubagentWorkspace } from "./types.js";
 
 const LINKED_DIRECTORIES = new Set(["node_modules", ".venv", "venv", "vendor", "bower_components", ".bundle", "Pods"]);
@@ -11,99 +13,6 @@ const COPIED_FILE = /^\.env(?:\.[\w.-]+)?$/;
 const MAX_LINKS = 256;
 const MAX_COPIED_BYTES = 1024 * 1024;
 const PATCH_LIMIT = 16_000;
-const GIT_IDENTITY = {
-  GIT_AUTHOR_NAME: "clai", GIT_AUTHOR_EMAIL: "clai@localhost",
-  GIT_COMMITTER_NAME: "clai", GIT_COMMITTER_EMAIL: "clai@localhost",
-};
-
-interface GitResult { readonly stdout: Buffer; readonly code: number }
-
-interface GitOptions {
-  readonly cwd: string;
-  readonly env?: NodeJS.ProcessEnv | undefined;
-  readonly signal?: AbortSignal | undefined;
-  readonly allowCodes?: readonly number[] | undefined;
-  readonly input?: Buffer | undefined;
-}
-
-const PLATFORM_ARGS: readonly string[] = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
-
-function runGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
-  return new Promise((resolvePromise, reject) => {
-    const child = execFile("git", [...PLATFORM_ARGS, ...args], {
-      cwd: options.cwd,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...options.env },
-      encoding: "buffer",
-      maxBuffer: 256 * 1024 * 1024,
-      windowsHide: true,
-      ...(options.signal ? { signal: options.signal } : {}),
-    }, (error, stdout, stderr) => {
-      const code = error && typeof (error as { code?: unknown }).code === "number" ? (error as { code: number }).code : error ? -1 : 0;
-      if (!error || options.allowCodes?.includes(code)) {
-        resolvePromise({ stdout, code });
-        return;
-      }
-      const detail = Buffer.isBuffer(stderr) ? stderr.toString("utf8").trim() : "";
-      reject(options.signal?.aborted ? options.signal.reason : new Error(`git ${args[0]} failed${detail ? `: ${detail.slice(0, 600)}` : ""}`));
-    });
-    child.stdin?.on("error", () => undefined);
-    child.stdin?.end(options.input);
-  });
-}
-
-const git = async (args: readonly string[], options: GitOptions): Promise<string> =>
-  (await runGit(args, options)).stdout.toString("utf8").trim();
-
-export function subagentWorktreeRoot(): string {
-  return join(getDataDir(), "worktrees");
-}
-
-async function gitToplevel(cwd: string, signal?: AbortSignal): Promise<string | undefined> {
-  try {
-    const top = await git(["rev-parse", "--show-toplevel"], { cwd, signal });
-    if (!top) return undefined;
-    const bare = await git(["rev-parse", "--is-bare-repository"], { cwd, signal });
-    return bare === "true" ? undefined : await realpath(top);
-  } catch (error) {
-    signal?.throwIfAborted();
-    void error;
-    return undefined;
-  }
-}
-
-async function indexPath(top: string, signal?: AbortSignal): Promise<string> {
-  const path = await git(["rev-parse", "--git-path", "index"], { cwd: top, signal });
-  return isAbsolute(path) ? path : resolve(top, path);
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function snapshotTree(top: string, excludes: readonly string[], signal?: AbortSignal): Promise<string> {
-  const scratch = join(subagentWorktreeRoot(), ".index");
-  await mkdir(scratch, { recursive: true });
-  const index = join(scratch, randomUUID());
-  try {
-    const seed = await indexPath(top, signal);
-    if (await exists(seed)) {
-      const seedTimeSeconds = Number((await stat(seed, { bigint: true })).mtimeNs / 1_000_000_000n);
-      await copyFile(seed, index);
-      await utimes(index, seedTimeSeconds, seedTimeSeconds);
-    }
-    const env = { GIT_INDEX_FILE: index };
-    await git(["add", "-A", "--", ".", ...excludes.map((path) => `:(exclude,literal)${path}`)], { cwd: top, env, signal });
-    return await git(["write-tree"], { cwd: top, env, signal });
-  } finally {
-    await rm(index, { force: true }).catch(() => undefined);
-  }
-}
-
 async function linkDependencies(top: string, checkout: string, signal?: AbortSignal): Promise<string[]> {
   const listed = (await runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { cwd: top, signal }))
     .stdout.toString("utf8").split("\0").filter(Boolean);
@@ -141,19 +50,15 @@ export async function prepareSubagentWorkspace(input: {
   const cwd = await realpath(input.cwd);
   const top = await gitToplevel(cwd, input.signal);
   if (!top) return Object.freeze({ isolation: "shared", source: cwd, checkout: cwd, cwd });
-  const dataRel = relative(top, getDataDir());
-  const excludes = dataRel && !dataRel.startsWith("..") && !isAbsolute(dataRel) ? [dataRel.split(sep).join("/")] : [];
-  const tree = await snapshotTree(top, excludes, input.signal);
-  const head = await git(["rev-parse", "--verify", "--quiet", "HEAD"], { cwd: top, signal: input.signal, allowCodes: [1] });
-  const base = await git(["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", `clai subagent ${input.id} base`], {
-    cwd: top, env: GIT_IDENTITY, signal: input.signal,
-  });
+  const base = await sharedWorkspaceBase(top, input.signal);
+  input.signal?.throwIfAborted();
   const checkout = join(subagentWorktreeRoot(), createHash("sha256").update(top).digest("hex").slice(0, 12), input.id.replace(/-/g, "").slice(0, 12));
   await rm(checkout, { recursive: true, force: true });
   await mkdir(dirname(checkout), { recursive: true });
-  await git(["worktree", "add", "--detach", "--quiet", checkout, base], { cwd: top, signal: input.signal });
   try {
+    await git(["worktree", "add", "--detach", "--quiet", checkout, base], { cwd: top, signal: input.signal });
     const linked = await linkDependencies(top, checkout, input.signal);
+    input.signal?.throwIfAborted();
     const rel = relative(top, cwd);
     return Object.freeze({
       isolation: "worktree", source: top, checkout, base,
@@ -247,6 +152,7 @@ async function captureChanges(workspace: SubagentWorkspace, signal?: AbortSignal
   const tree = await snapshotTree(workspace.checkout, workspace.linked ?? [], signal);
   const range = [workspace.base, tree];
   const raw = parseRaw((await runGit(["diff-tree", "-r", "-z", "--no-renames", "--raw", ...range], { cwd: workspace.checkout, signal })).stdout);
+  if (!raw.length) return { tree, raw, files: [], patch: "", patchTruncated: false };
   const counts = new Map<string, { additions?: number; deletions?: number }>();
   for (const line of (await runGit(["diff-tree", "-r", "-z", "--no-renames", "--numstat", ...range], { cwd: workspace.checkout, signal })).stdout.toString("utf8").split("\0")) {
     const match = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(line);
@@ -257,9 +163,7 @@ async function captureChanges(workspace: SubagentWorkspace, signal?: AbortSignal
     change: change.status === "A" ? "added" as const : change.status === "D" ? "deleted" as const : "modified" as const,
     ...counts.get(change.path),
   }));
-  const fullPatch = raw.length
-    ? (await runGit(["diff-tree", "-r", "-p", "--no-renames", "--no-color", "--no-ext-diff", ...range], { cwd: workspace.checkout, signal })).stdout.toString("utf8")
-    : "";
+  const fullPatch = await patchPreview(workspace.checkout, range, PATCH_LIMIT, signal);
   const patchTruncated = fullPatch.length > PATCH_LIMIT;
   return { tree, raw, files, patch: patchTruncated ? fullPatch.slice(0, PATCH_LIMIT) : fullPatch, patchTruncated };
 }
@@ -344,6 +248,7 @@ async function applyWrite(plan: PlannedWrite): Promise<void> {
 
 export async function integrateSubagentWorkspace(workspace: SubagentWorkspace, options: {
   readonly label: string;
+  readonly scope?: readonly string[] | undefined;
   readonly force?: boolean | undefined;
   readonly hold?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -355,6 +260,10 @@ export async function integrateSubagentWorkspace(workspace: SubagentWorkspace, o
   const captured = await captureChanges(workspace, options.signal);
   const summary = { files: Object.freeze(captured.files), patch: captured.patch || undefined, patchTruncated: captured.patchTruncated || undefined };
   if (!captured.raw.length) return Object.freeze({ status: "none", ...summary });
+  const scope = options.scope;
+  const outside = scope && captured.raw.find(change => !scopeContains(scope, join(workspace.source, change.path)));
+  if (outside) return Object.freeze({ status: "held", ...summary,
+    detail: `Not merged: ${outside.path} is outside the assigned scope. Review and remove out-of-scope changes before applying, or discard.` });
   if (options.hold) return Object.freeze({ status: "held", ...summary });
   const plans: PlannedWrite[] = [];
   const conflicts: string[] = [];
@@ -367,6 +276,7 @@ export async function integrateSubagentWorkspace(workspace: SubagentWorkspace, o
       continue;
     }
     const target = join(workspace.source, change.path);
+    await checkWorkspaceTarget(workspace.source, target, true);
     const baseSha = change.status === "A" ? undefined : change.oldSha;
     const childSha = change.status === "D" ? undefined : change.newSha;
     const symlinkChange = change.newMode === "120000" || change.oldMode === "120000";
@@ -405,18 +315,20 @@ export async function integrateSubagentWorkspace(workspace: SubagentWorkspace, o
     }
     conflicts.push(change.path);
   }
-  const detail = skipped.length ? `Submodule pointer changes were not integrated: ${skipped.join(", ")}` : undefined;
-  if (conflicts.length && !options.force) {
-    return Object.freeze({ status: "conflict", ...summary, conflicts: Object.freeze(conflicts), ...(detail ? { detail } : {}) });
+  const unresolved = conflicts.filter(path => !markers.includes(path));
+  if (unresolved.length || skipped.length) {
+    const detail = skipped.length ? `Submodule pointer changes require manual review: ${skipped.join(", ")}`
+      : options.force ? "Binary or structural conflicts require manual resolution. No changes were applied." : undefined;
+    return Object.freeze({ status: "conflict", ...summary, conflicts: Object.freeze([...conflicts, ...skipped]), detail });
   }
-  for (const write of plans) await applyWrite(write);
-  const unresolved = conflicts.filter((path) => !markers.includes(path));
-  const notes = [detail, unresolved.length ? `Kept the main version of binary or structural conflicts: ${unresolved.join(", ")}` : undefined].filter(Boolean).join(" ");
+  for (const write of plans) {
+    await checkWorkspaceTarget(workspace.source, write.path, write.content !== undefined);
+    await applyWrite(write);
+  }
   return Object.freeze({
     status: "applied", ...summary,
     ...(conflicts.length ? { conflicts: Object.freeze(conflicts) } : {}),
     ...(markers.length ? { markers: Object.freeze(markers) } : {}),
-    ...(notes ? { detail: notes } : {}),
   });
 }
 

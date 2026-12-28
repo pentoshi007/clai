@@ -93,6 +93,47 @@ describe("implementation subagent worker", () => {
     );
   });
 
+  it("honors a smaller implementation budget, closes pending tool ids and never replays the remaining edit", async () => {
+    const writes = ["first", "second"].map(id => ({ id, name: "fs.write", args: { path: "src/example.ts", content: id } }));
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", writes)).mockResolvedValueOnce(completion(REPORT));
+    const saveCheckpoint = vi.fn<NonNullable<SubagentWorkerInput["saveCheckpoint"]>>();
+    const run = { ...input.run, maxToolCalls: 1 };
+    await expect(runSubagent({ ...input, run, saveCheckpoint })).resolves.toMatchObject({ status: "paused", reason: "tool_calls", toolCalls: 1 });
+    const checkpoint = saveCheckpoint.mock.calls.at(-1)![0];
+    expect(checkpoint.pending).toBeUndefined();
+    expect(checkpoint.messages.at(-1)).toMatchObject({ role: "tool", toolCallId: "second", ok: false });
+    await runSubagent({ ...input, run: { ...run, attempt: 2 }, checkpoint, followup: { prompt: "Report current progress only" } });
+    expect(runToolCall).toHaveBeenCalledOnce();
+    const request = vi.mocked(streamWithProvider).mock.calls.at(-1)![0];
+    expect(request.messages.slice(0, checkpoint.messages.length)).toEqual(checkpoint.messages);
+    expect(request.messages.at(-1)?.content).toContain("Report current progress only");
+  });
+
+  it("supersedes pending writes at a tool boundary and keeps the sent prefix", async () => {
+    const direction = "Inspect the first change only";
+    const writes = ["first", "second"].map(id => ({ id, name: "fs.write", args: { path: "src/example.ts", content: id } }));
+    const takeDirection = vi.fn<() => string | undefined>(() => undefined);
+    vi.mocked(runToolCall).mockImplementationOnce(async () => {
+      takeDirection.mockReturnValueOnce(direction);
+      return { ok: true, output: "Wrote file" };
+    });
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", writes)).mockResolvedValueOnce(completion(REPORT));
+    await expect(runSubagent({ ...input, takeDirection })).resolves.toBe(REPORT);
+    expect(runToolCall).toHaveBeenCalledOnce();
+    const [first, next] = vi.mocked(streamWithProvider).mock.calls;
+    const messages = next![0].messages;
+    expect(messages.slice(0, first![0].messages.length)).toEqual(first![0].messages);
+    expect(messages.at(-2)).toMatchObject({ role: "tool", toolCallId: "second", ok: false });
+    expect(messages.at(-1)?.content).toContain(direction);
+  });
+
+  it("hands a concrete blocker back as partial without another provider call", async () => {
+    const partial = REPORT.replace("Status: complete", "Status: partial").replace("None.", "Needs permission to run the integration check.");
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion(partial));
+    await expect(runSubagent(input)).resolves.toBe(partial);
+    expect(streamWithProvider).toHaveBeenCalledOnce();
+  });
+
   it("rejects writes outside the owned scope without executing them", async () => {
     const requests: CompletionRequest[] = [];
     vi.mocked(streamWithProvider).mockImplementation(async (request) => {

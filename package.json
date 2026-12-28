@@ -66,6 +66,7 @@
     "test:macos": "node scripts/platform-checks.mjs macos",
     "pretest:deterministic": "node scripts/sync-version.mjs",
     "test:deterministic": "node scripts/run-tests.mjs",
+    "test:orchestration": "npm run test:deterministic -- test/agent/subagent-boundaries.test.ts test/agent/subagent-resources.test.ts test/agent/subagent-scope.test.ts test/agent/subagent-workspace.test.ts test/agent/subagent-implement-worker.test.ts test/agent/subagent-controls.test.ts test/ui-core/subagent-commands.test.ts test/ui-core/rendering/subagent-source.test.ts --reporter=dot",
     "pretest:host": "node scripts/sync-version.mjs",
     "test:host": "node scripts/run-tests.mjs --host",
     "test:conformance": "vitest run test/conformance",

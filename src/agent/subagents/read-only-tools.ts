@@ -1,5 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import { isSkillDocumentPath } from "../../skills/registry.js";
+import { isWorkerInspection } from "./inspection.js";
 import { TOOL_DEFINITIONS } from "../../tools/definitions.js";
 import type { ToolRunOptions } from "../../tools/tool-types.js";
 import type { ToolCall, ToolDefinition, ToolResult } from "../../types.js";
@@ -33,7 +34,7 @@ const descriptions: Record<string, string> = {
   "image.ocr": "OCR text from an image file.",
   "skill.load": "Read one skill's instructions.",
   "skill.list": "List installed skills.",
-  "shell.exec": "Shell command execution for search and inspection.",
+  "shell.exec": "Foreground inspection only: rg, grep, ls, file reads, read-only git and simple pipelines. Use cwd and quote globs. No scripts, mutations or dynamic commands.",
 };
 
 export const READ_ONLY_TOOL_NAMES = new Set(Object.keys(fields));
@@ -130,7 +131,8 @@ export async function prepareReadOnlyCall(root: string, call: ToolCall): Promise
   if (!READ_ONLY_TOOL_NAMES.has(call.name)) {
     throw new Error(`Tool denied: ${call.name}`);
   }
-  const args = call.args && typeof call.args === "object" && !Array.isArray(call.args) ? { ...call.args } : {};
+  const allowed = fields[call.name]!;
+  const args = Object.fromEntries(Object.entries(call.args ?? {}).filter(([key]) => allowed.includes(key)));
   switch (call.name) {
     case "fs.read": return { name: call.name, args: prepareFsRead(root, args) };
     case "shell.exec": return { name: call.name, args: prepareShellExec(root, args) };
@@ -150,23 +152,9 @@ export type ReadOnlyRegistry = (call: ToolCall, options: ToolRunOptions) => Prom
 
 export async function executeReadOnlyCall(root: string, call: ToolCall, execute: ReadOnlyRegistry, options: ToolRunOptions): Promise<ToolResult> {
   options.signal?.throwIfAborted();
-  if (!READ_ONLY_TOOL_NAMES.has(call.name)) {
-    throw new Error(`Tool denied: ${call.name}`);
-  }
-  let safe = call;
-  if (call.args && typeof call.args === "object" && !Array.isArray(call.args)) {
-    const args = { ...call.args };
-    if (call.name === "fs.read") {
-      safe = { ...call, args: prepareFsRead(root, args) };
-    } else {
-      if (typeof args.path === "string" && args.path.trim()) {
-        args.path = isAbsolute(args.path) ? resolve(args.path) : resolve(root, args.path);
-      }
-      if (Array.isArray(args.paths)) {
-        args.paths = args.paths.map((p) => typeof p === "string" && p.trim() ? (isAbsolute(p) ? resolve(p) : resolve(root, p)) : p);
-      }
-      safe = { ...call, args };
-    }
+  const safe = await prepareReadOnlyCall(root, call);
+  if (safe.name === "shell.exec" && !isWorkerInspection(safe)) {
+    throw new Error("Research is read-only. Use a simple inspection command with quoted globs or fs.read; no scripts or writes.");
   }
   options.signal?.throwIfAborted();
   const result = await execute(safe, options);

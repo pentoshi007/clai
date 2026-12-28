@@ -87,6 +87,8 @@ function toolNames(input: ToolRoutingInput, provider: ProviderId, model: string)
 export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
   const identity = input.identity ?? DEFAULT_IDENTITY;
   const compactPromptModes = input.compactPromptModes ?? new Map<string, boolean>();
+  const systems = new Map<string, string>();
+  const schemas = new Map<string, ToolDefinition[]>();
   const routeToolNames = (provider: ProviderId, model: string) => toolNames(input, provider, model);
 
   const resolveNativeTools = (
@@ -104,10 +106,15 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
     model: string,
   ): ToolDefinition[] | undefined => {
     if (!native) return undefined;
+    const key = JSON.stringify([provider, model]);
+    const cached = schemas.get(key);
+    if (cached) return cached.slice();
     const allow = new Set(routeToolNames(provider, model));
     const tools = getToolDefinitions().filter(definition => allow.has(definition.name)).map(withCallScheduling);
     if (input.mcpPresent && supportsMcpSearch(provider, model)) tools.push(mcpSearchDefinition);
-    return applyIdentityToolDescriptions(tools, identity);
+    const definitions = applyIdentityToolDescriptions(tools, identity);
+    schemas.set(key, definitions);
+    return definitions.slice();
   };
 
   const compactPromptFor = (provider: ProviderId, model: string): boolean => {
@@ -122,18 +129,22 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
     provider: ProviderId,
     model: string,
   ): string => {
-    const reliability = getReliabilityPolicy();
+    const key = JSON.stringify([provider, model, native]);
+    const cached = systems.get(key);
+    if (cached !== undefined) return cached;
     const render = compactPromptFor(provider, model)
       ? renderCompactAgentSystemPrompt
       : renderAgentSystemPrompt;
-    return render(routeToolNames(provider, model).join(", "), {
+    const system = render(routeToolNames(provider, model).join(", "), {
       nativeTools: native,
       stableEnvironment: true,
       imageView: modelSupportsVision(provider, model),
       subagents: input.subagents,
       identity,
-      ...(native ? { slimNative: reliability.slimNativePrompt } : {}),
+      ...(native ? { slimNative: getReliabilityPolicy().slimNativePrompt } : {}),
     });
+    systems.set(key, system);
+    return system;
   };
 
   return {

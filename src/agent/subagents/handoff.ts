@@ -1,15 +1,15 @@
-import type { ResearchPause, SubagentRun } from "./types.js";
+import type { SubagentPause, SubagentRun } from "./types.js";
 
-export const PAUSE_DECISION = "Decide now: subagent.stop with id and attempt if no more work is needed, or subagent.restart with id, attempt, action=followup and a short prompt naming only the remaining in-scope question. Ask for a prompt report; do not poll or resend prior evidence.";
+export const PAUSE_DECISION = "Decide now: subagent.stop with id and attempt if no more work is needed, or subagent.restart with id, attempt, action=followup and a short prompt naming only the remaining in-scope work. Do not poll or resend prior evidence.";
 
-const causes: Record<ResearchPause["reason"], string> = {
+const causes: Record<SubagentPause["reason"], string> = {
   time: "time checkpoint",
   tool_calls: "tool-call checkpoint",
-  duplicate_reads: "only repeated reads after reuse guidance",
+  duplicate_reads: "repeated or failed reads without progress",
   invalid_replies: "no usable report or tool call after repair guidance",
 };
 
-export function pauseDescription(pause: ResearchPause): string {
+export function pauseDescription(pause: SubagentPause): string {
   return `${causes[pause.reason]} · ${Math.floor(pause.elapsedMs / 1000)}s · ${pause.toolCalls} tool calls this slice`;
 }
 

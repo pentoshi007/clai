@@ -48,6 +48,7 @@ export async function streamSubagentReply(
   history: ChatMessage[],
   reporting: boolean,
   deadline?: AbortSignal,
+  historyChanged?: () => void,
 ): Promise<{ value: CompletionResult; streamedBytes: number }> {
   const { signal } = request;
   let streamedBytes = 0;
@@ -64,7 +65,10 @@ export async function streamSubagentReply(
       allowProviderFallback: false, adoptFallback: false, maxRetries: 0, retryRateLimits: false,
       onStatus: (text) => { if (active()) input.emit({ kind: "notice", text: boundedOutput(text) }); },
       onSuccessfulRequest: (snapshot) => {
-        if (active() && snapshot.forceReasoningReplay === false) retireRejectedReasoningReplay(history, snapshot.provider, snapshot.model);
+        if (active() && snapshot.forceReasoningReplay === false) {
+          retireRejectedReasoningReplay(history, snapshot.provider, snapshot.model);
+          historyChanged?.();
+        }
       },
       ...(input.recordOperationUsage ? { onOperationUsage: input.recordOperationUsage } : {}),
     }), deadline);

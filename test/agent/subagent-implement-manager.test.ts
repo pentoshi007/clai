@@ -88,6 +88,21 @@ describe("implementation subagents in the manager", () => {
     expect(ops.remove).toHaveBeenCalledTimes(1);
   });
 
+  it("retains the failed integration and its ownership after report delivery until an explicit decision", async () => {
+    const { manager, work, ops } = harness();
+    const run = manager.start(implement("auth", "src/auth"));
+    await settle();
+    ops.integrate.mockRejectedValueOnce(new Error("Integration unavailable"));
+    work[0]!.resolve(REPORT);
+    expect(await manager.wait(run.id)).toMatchObject({ status: "completed", integration: { status: "failed" } });
+    manager.acknowledgeResult(run.id, run.attempt);
+    expect(() => manager.start(implement("again", "src/auth/session.ts"))).toThrow(/await integration/);
+    await expect(manager.integrate(run.id, "discard", 2)).rejects.toThrow(/Stale attempt/);
+    expect(ops.remove).not.toHaveBeenCalled();
+    await manager.integrate(run.id, "discard", 1);
+    expect(ops.remove).toHaveBeenCalledOnce();
+  });
+
   it("holds changes from failed children until the parent applies or discards them", async () => {
     const { manager, work, ops } = harness();
     const run = manager.start(implement("auth", "src/auth"));

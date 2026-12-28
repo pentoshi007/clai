@@ -2,7 +2,7 @@ import type { ChatMessage } from "../../types.js";
 import type { OutcomeEnvelope } from "../outcomes.js";
 import type { SessionPlan } from "../../store/plan.js";
 import type { SubagentRun } from "../subagents/types.js";
-import { deliveryEvidence, pauseDescription } from "../subagents/research-handoff.js";
+import { deliveryEvidence, pauseDescription } from "../subagents/handoff.js";
 import {
   buildDurableEnvelope,
   isDurableEnvelopeContent,
@@ -126,8 +126,8 @@ const subagentChanges = (run: SubagentRun): string | undefined => {
   if (run.mode !== "implement" || run.status === "running" || run.status === "stopping") return undefined;
   const integration = run.integration;
   if (!integration) return run.workspace?.isolation === "worktree" ? "changes held; resolve with subagent.integrate" : undefined;
-  const files = integration.files.length ? ` (${integration.files.map((file) => file.path).slice(0, 4).join(", ")}${integration.files.length > 4 ? ", …" : ""})` : "";
-  if (integration.status === "held" || integration.status === "conflict") return `changes ${integration.status}${files}; resolve with subagent.integrate`;
+  const files = integration.files.length ? ` (${integration.files.slice(0, 4).map(file => file.path).join(", ")}${integration.files.length > 4 ? ", …" : ""})` : "";
+  if (["held", "conflict", "failed"].includes(integration.status)) return `changes ${integration.status}${files}; resolve with subagent.integrate`;
   if (integration.status === "applied" && integration.markers?.length) return `changes applied with conflict markers in ${integration.markers.join(", ")}`;
   return `changes ${integration.status}${files}`;
 };

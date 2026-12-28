@@ -3,9 +3,11 @@ import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openS
 import { join } from "node:path";
 import { escapeSubagentActivityText, formatSubagentActivityHeader } from "../agent/subagents/activity-framing.js";
 import { isSubagentContextLimit } from "../agent/subagents/context-limit.js";
+import { needsSubagentAttention } from "../agent/subagents/attention.js";
 import { excerpt, TOOL_ACTIVITY_CHARS, TOOL_ACTIVITY_LIMIT } from "../agent/subagents/diagnostics.js";
-import { deliveryEvidence } from "../agent/subagents/research-handoff.js";
-import type { ResearchPause, SubagentEvent, SubagentIntegration, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
+import { deliveryEvidence } from "../agent/subagents/handoff.js";
+import { SUBAGENT_CALL_LIMITS } from "../agent/subagents/types.js";
+import type { SubagentPause, SubagentEvent, SubagentIntegration, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
 import { redactSecrets } from "../llm/provider.js";
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
 import { getHistoryDir } from "./paths.js";
@@ -130,6 +132,7 @@ export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
     id: run.id, parentSessionId: run.parentSessionId, attempt: run.attempt,
     status: run.status, createdAt: run.createdAt, startedAt: run.startedAt, updatedAt: run.updatedAt,
     recovery: run.recovery,
+    ...(run.maxToolCalls !== undefined ? { maxToolCalls: run.maxToolCalls } : {}),
     ...cleanDelivery(run),
     title: clean(run.title, SUBAGENT_LIMITS.title),
     prompt: clean(run.prompt, SUBAGENT_LIMITS.prompt),
@@ -169,19 +172,19 @@ function validTokenCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function validPause(pause: ResearchPause): boolean {
+function validPause(pause: SubagentPause): boolean {
   return pause?.status === "paused" && ["time", "tool_calls", "duplicate_reads", "invalid_replies"].includes(pause.reason)
     && validTokenCount(pause.elapsedMs) && validTokenCount(pause.toolCalls) && Array.isArray(pause.recentCalls)
     && pause.recentCalls.length <= 2 && pause.recentCalls.every((text) => typeof text === "string" && text.length <= 160);
 }
 
 function validRunStatus(run: SubagentRun): boolean {
-  if (run.pause !== undefined) return run.mode !== "implement" && ["paused", "stopped"].includes(run.status) && validPause(run.pause);
+  if (run.pause !== undefined) return ["paused", "stopped"].includes(run.status) && validPause(run.pause);
   return ["running", "stopping", "completed", "partial", "stopped", "error"].includes(run.status);
 }
 
 function needsRetention(run: SubagentRun): boolean {
-  return run.status === "paused" || run.status === "running" || run.status === "stopping" || !run.resultAcknowledged;
+  return needsSubagentAttention(run);
 }
 
 const bounded = (value: unknown, maximum: number): value is string => typeof value === "string" && value.length <= maximum;
@@ -203,6 +206,7 @@ function validFollowup(followup: NonNullable<SubagentRun["followup"]>): boolean 
 
 function validAssignment(run: SubagentRun): boolean {
   return nonblank(run.title, SUBAGENT_LIMITS.title) && nonblank(run.prompt, SUBAGENT_LIMITS.prompt) && nonblank(run.cwd, 4096)
+    && optional(run.maxToolCalls, calls => Number.isSafeInteger(calls) && calls > 0 && calls <= SUBAGENT_CALL_LIMITS[run.mode ?? "research"])
     && optional(run.context, (text) => bounded(text, SUBAGENT_LIMITS.context)) && optional(run.followup, validFollowup);
 }
 

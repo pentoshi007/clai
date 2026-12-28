@@ -1,0 +1,118 @@
+import { link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { executeImplementCall, prepareImplementCall } from "../../src/agent/subagents/implement-tools.js";
+import { SubagentManager } from "../../src/agent/subagents/manager.js";
+import { executeReadOnlyCall } from "../../src/agent/subagents/read-only-tools.js";
+import { runSubagentTool } from "../../src/agent/subagents/tools.js";
+import type { SubagentWorkerInput } from "../../src/agent/subagents/types.js";
+import { SubagentInbox } from "../../src/agent/turn/subagent-inbox.js";
+import type { SteerInbox } from "../../src/agent/turn/steering.js";
+
+const assignment = { title: "Inspect", prompt: "Find the caller", cwd: process.cwd(), provider: "openai" as const, model: "test" };
+const signal = new AbortController().signal;
+const shell = (command: string) => ({ name: "shell.exec", args: { command } });
+
+describe("worker tool boundaries", () => {
+  it.each(["git tag v2", "git diff --output=patch.txt", "git reset --hard", "sort -o file", "find . -delete", "cat input > result", "rg --pre=tool term", "ls && npm test", "cat $(pwd)/file"])("does not dispatch %s as inspection", async command => {
+    const execute = vi.fn();
+    await expect(executeReadOnlyCall(assignment.cwd, shell(command), execute, {})).rejects.toThrow(/read-only/);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it.each(["git status --short", "git tag --sort=-version:refname | head -10", "grep -rn answer src 2>/dev/null | head -20"])("allows bounded inspection: %s", async command => {
+    const execute = vi.fn(async () => ({ ok: true, output: "result" }));
+    await executeReadOnlyCall(assignment.cwd, shell(command), execute, {});
+    expect(execute).toHaveBeenCalledWith({ name: "shell.exec", args: expect.objectContaining({ command, background: "never" }) }, {});
+  });
+
+  it("does not forward undeclared HTTP capabilities", async () => {
+    const execute = vi.fn(async () => ({ ok: true, output: "result" }));
+    const url = "https://example.com/";
+    await executeReadOnlyCall(assignment.cwd, { name: "http.fetch", args: { url, method: "POST", own: true, headers: { test: "test" }, body: "text" } }, execute, {});
+    expect(execute).toHaveBeenCalledWith({ name: "http.fetch", args: { url } }, {});
+  });
+
+  it("rechecks all targets after authorization and rejects link aliases to other files", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "clai-boundary-")));
+    const workspace = { isolation: "shared" as const, source: root, checkout: root, cwd: root };
+    const ctx = { workspace, scope: [root], authorize: async () => true };
+    const execute = vi.fn();
+    try {
+      const original = join(root, "unowned");
+      await mkdir(original);
+      await writeFile(join(original, "target"), "original");
+      await symlink(original, join(root, "alias"), process.platform === "win32" ? "junction" : "dir");
+      await link(join(original, "target"), join(root, "another"));
+      for (const path of ["alias/target", "another", ".git/index"]) {
+        const files = [{ path: "owned", content: "new" }, { path, content: "change" }];
+        const call = await prepareImplementCall(ctx, { name: "fs.writeMany", args: { files } });
+        await expect(executeImplementCall(ctx, call, execute, {})).rejects.toThrow(/denied|blocked/i);
+      }
+      await expect(prepareImplementCall(ctx, shell("npm run build"))).rejects.toThrow(/inspection/);
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+function setup() {
+  let accept!: (input: SubagentWorkerInput) => void;
+  const started = new Promise<SubagentWorkerInput>(resolve => { accept = resolve; });
+  const manager = new SubagentManager("directed", { worker: input => new Promise<string>(resolve => {
+    accept(input);
+    input.signal.addEventListener("abort", () => resolve("stopped"), { once: true });
+  }) });
+  manager.setEnabled(true);
+  const { id } = manager.start(assignment);
+  const listeners = new Set<() => void>();
+  let pending = false;
+  const steering: SteerInbox = {
+    pending: () => pending,
+    subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
+    claim: () => undefined,
+  };
+  const interrupt = () => { pending = true; for (const listener of listeners) listener(); };
+  return { started, manager, id, listeners, interrupt, steering };
+}
+
+describe("directed work and joins", () => {
+  it.each(["any", "specific", "final"])("wakes a %s wait on user input and leaves the worker running", async kind => {
+    const { manager, id, started, listeners, interrupt, steering } = setup();
+    try {
+      const input = await started;
+      const inbox = new SubagentInbox(manager, manager.parentSessionId, []);
+      const waiting = kind === "final" ? inbox.beforeFinal(signal, undefined, steering)
+        : runSubagentTool({ name: "subagent.wait", args: kind === "any" ? {} : { id } }, { ...assignment, manager, steering }, signal);
+      expect(listeners.size).toBe(1);
+      interrupt();
+      const result = await waiting;
+      if (kind === "final") expect(result).toBe(true);
+      else expect(result).toMatchObject({ ok: true, output: expect.stringContaining("interrupted") });
+      expect(listeners.size).toBe(0);
+      expect(input.signal.aborted).toBe(false);
+      expect(manager.get(id)?.status).toBe("running");
+    } finally {
+      manager.dispose();
+    }
+  });
+
+  it("checks the current attempt and accepts one bounded correction at a time", async () => {
+    const { manager, id, started } = setup();
+    try {
+      const input = await started;
+      const direct = (attempt: number, prompt: string) => runSubagentTool({ name: "subagent.steer", args: { id, attempt, prompt } }, { ...assignment, manager }, signal);
+      expect((await direct(2, "stale")).ok).toBe(false);
+      expect((await direct(1, "a".repeat(2001))).ok).toBe(false);
+      expect((await direct(1, "Check only the caller")).ok).toBe(true);
+      expect((await direct(1, "wrong direction")).ok).toBe(false);
+      expect(input.takeDirection?.()).toBe("Check only the caller");
+      expect(input.takeDirection?.()).toBeUndefined();
+      expect(() => manager.start({ ...assignment, maxToolCalls: 151 })).toThrow(/150/);
+    } finally {
+      manager.dispose();
+    }
+  });
+});

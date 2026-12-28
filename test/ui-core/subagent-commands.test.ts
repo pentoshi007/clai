@@ -38,11 +38,12 @@ function fixture() {
   const commands = buildDefaultCommandRegistry();
   const lifecycle = {
     setOrchestrationEnabled: vi.fn((enabled: boolean) => current.setEnabled(enabled)),
-    restartSubagent: vi.fn((id: string) => { current.restart(id); }),
+    restartSubagent: vi.fn((id: string, prompt?: string) => { current.restart(id, prompt ? { prompt } : undefined); }),
+    steerSubagent: vi.fn((id: string, prompt: string) => { current.steer(id, current.get(id)!.attempt, prompt); }),
     integrateSubagent: vi.fn(async (id: string, action: "apply" | "discard") => ({
       ...current.get(id)!, status: "completed" as const, mode: "implement" as const, integration: { status: action === "apply" ? "applied" as const : "discarded" as const, files: [] },
     })),
-  } satisfies Pick<AppServices["session"], "setOrchestrationEnabled" | "restartSubagent" | "integrateSubagent">;
+  } satisfies Pick<AppServices["session"], "setOrchestrationEnabled" | "restartSubagent" | "steerSubagent" | "integrateSubagent">;
   const services = {
     commands,
     overlay: harness.overlay,
@@ -224,6 +225,26 @@ describe("shared orchestration commands", () => {
     await f.dispatch("/subagents stop");
     expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("usage:"));
     expect(f.cancel).not.toHaveBeenCalled();
+  });
+
+  it("steers once without restarting and passes a directed follow-up after stopping", async () => {
+    const f = fixture();
+    const { id } = f.manager.start(assignment);
+    await flush();
+    await f.dispatch(`/subagents steer ${id}`);
+    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("steer id"));
+    const direction = "Inspect only the public route";
+    await f.dispatch(`/subagents steer ${id} ${direction}`);
+    expect(f.notice).toHaveBeenLastCalledWith("info", expect.stringContaining("Direction queued"));
+    expect(f.workers.get(id)?.takeDirection?.()).toBe(direction);
+    expect(f.workers.get(id)?.takeDirection?.()).toBeUndefined();
+    expect(f.manager.get(id)?.attempt).toBe(1);
+    await f.dispatch(`/subagents stop ${id}`);
+    await flush();
+    await f.dispatch(`/subagents restart ${id} Report only the missing evidence`);
+    await flush();
+    expect(f.workers.get(id)?.followup).toMatchObject({ prompt: "Report only the missing evidence" });
+    expect(f.manager.get(id)?.attempt).toBe(2);
   });
 
   it("switches live children through a retained picker and returns to main without cancellation", async () => {
