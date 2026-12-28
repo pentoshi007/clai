@@ -13,6 +13,7 @@ import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
 import { getHistoryDir } from "./paths.js";
 
 export const SUBAGENT_LIMITS = Object.freeze({ records: 24, events: 96, chars: 128_000, report: 4 * 1024 * 1024, title: 120, prompt: 12_000, context: 24_000 });
+const MAX_ARCHIVED_ATTEMPTS = SUBAGENT_LIMITS.records * 2;
 const MAX_FILE_BYTES = 6 * (2 * SUBAGENT_LIMITS.report + SUBAGENT_LIMITS.chars) + 65_536;
 const FILE_NAME = /^[a-f0-9]{64}\.json$/;
 const ATTEMPT_FILE_NAME = /^attempt-[a-f0-9]{64}\.json$/;
@@ -145,6 +146,7 @@ export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
     title: clean(run.title, SUBAGENT_LIMITS.title),
     prompt: clean(run.prompt, SUBAGENT_LIMITS.prompt),
     context: cleanOptional(run.context, SUBAGENT_LIMITS.context),
+    ...(run.queuedDirection ? { queuedDirection: clean(run.queuedDirection, 2000) } : {}),
     followup: run.followup && Object.freeze({
       prompt: cleanOptional(run.followup.prompt, SUBAGENT_LIMITS.prompt), context: cleanOptional(run.followup.context, SUBAGENT_LIMITS.context),
     }),
@@ -224,7 +226,7 @@ function validFollowup(followup: NonNullable<SubagentRun["followup"]>): boolean 
 function validAssignment(run: SubagentRun): boolean {
   return nonblank(run.title, SUBAGENT_LIMITS.title) && nonblank(run.prompt, SUBAGENT_LIMITS.prompt) && nonblank(run.cwd, 4096)
     && optional(run.maxToolCalls, calls => Number.isSafeInteger(calls) && calls > 0 && calls <= SUBAGENT_CALL_LIMITS[run.mode ?? "research"])
-    && optional(run.maxRuntimeMs, validWorkerRuntime)
+    && optional(run.maxRuntimeMs, validWorkerRuntime) && optional(run.queuedDirection, text => nonblank(text, 2000))
     && optional(run.context, (text) => bounded(text, SUBAGENT_LIMITS.context)) && optional(run.followup, validFollowup);
 }
 
@@ -377,7 +379,10 @@ export class FileSubagentStore implements SubagentStore {
       return { name, active: !!record && needsRetention(record), updatedAt: record?.updatedAt ?? -Infinity, createdAt: record?.createdAt ?? -Infinity, id: record?.id ?? "" };
     });
     files.sort((a, b) => Number(b.active) - Number(a.active) || Number(b.name === `${hash(run.id)}.json`) - Number(a.name === `${hash(run.id)}.json`) || b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || b.id.localeCompare(a.id));
-    for (const file of files.filter((file) => !file.active).slice(SUBAGENT_LIMITS.records)) rmSync(join(directory, file.name), { force: true });
+    for (const file of files.filter((file) => !file.active).slice(SUBAGENT_LIMITS.records)) {
+      rmSync(join(directory, file.name), { force: true });
+      rmSync(join(directory, file.name.replace(/\.json$/, ".activity.txt")), { force: true });
+    }
   }
 
   loadAttempts(parentSessionId: string): readonly SubagentRun[] {
@@ -392,13 +397,23 @@ export class FileSubagentStore implements SubagentStore {
   saveAttempt(run: SubagentRun): void {
     if (!validRun(run, run.parentSessionId)) throw new Error("Invalid subagent attempt");
     const directory = this.directory(run.parentSessionId, true)!;
+    const savedName = `attempt-${hash(`${run.id}:${run.attempt}`)}.json`;
     const temporary = join(directory, `.${randomUUID()}.tmp`);
     try {
       writeFileSync(temporary, serializeRun(run), { encoding: "utf8", mode: 0o600, flag: "wx" });
-      renameSync(temporary, join(directory, `attempt-${hash(`${run.id}:${run.attempt}`)}.json`));
+      renameSync(temporary, join(directory, savedName));
     } finally {
       rmSync(temporary, { force: true });
     }
+    if (!run.resultAcknowledged) return;
+    const names = this.files(directory, true);
+    if (names.length <= MAX_ARCHIVED_ATTEMPTS) return;
+    const files = names.map((name) => {
+      const record = this.read(directory, name, run.parentSessionId);
+      return { name, retained: !!record && !record.resultAcknowledged, updatedAt: record?.updatedAt ?? -Infinity, attempt: record?.attempt ?? -Infinity, id: record?.id ?? "" };
+    });
+    files.sort((a, b) => Number(b.retained) - Number(a.retained) || Number(b.name === savedName) - Number(a.name === savedName) || b.updatedAt - a.updatedAt || b.attempt - a.attempt || b.id.localeCompare(a.id));
+    for (const file of files.filter((file) => !file.retained).slice(MAX_ARCHIVED_ATTEMPTS)) rmSync(join(directory, file.name), { force: true });
   }
 
   activityPath(parentSessionId: string, id: string): string | undefined {

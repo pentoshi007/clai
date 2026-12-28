@@ -15,7 +15,10 @@ const signal = new AbortController().signal;
 const shell = (command: string) => ({ name: "shell.exec", args: { command } });
 
 describe("worker tool boundaries", () => {
-  it.each(["git tag v2", "git diff --output=patch.txt", "git reset --hard", "sort -o file", "find . -delete", "cat input > result", "rg --pre=tool term", "ls && npm test", "cat $(pwd)/file"])("does not dispatch %s as inspection", async command => {
+  it.each([
+    "git tag v2", "git diff --output=patch.txt", "git reset --hard", "git grep --open=viewer text", "git grep --open-files text",
+    "sort -o file", "find . -delete", "cat input > result", "rg --pre=tool term", "ls && npm test", "cat $(pwd)/file",
+  ])("does not dispatch %s as inspection", async command => {
     const execute = vi.fn();
     await expect(executeReadOnlyCall(assignment.cwd, shell(command), execute, {})).rejects.toThrow(/read-only/);
     expect(execute).not.toHaveBeenCalled();

@@ -106,7 +106,7 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
     model: string,
   ): ToolDefinition[] | undefined => {
     if (!native) return undefined;
-    const key = JSON.stringify([provider, model]);
+    const key = JSON.stringify([provider, model, modelSupportsVision(provider, model)]);
     const cached = schemas.get(key);
     if (cached) return cached.slice();
     const allow = new Set(routeToolNames(provider, model));
@@ -129,7 +129,8 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
     provider: ProviderId,
     model: string,
   ): string => {
-    const key = JSON.stringify([provider, model, native]);
+    const imageView = modelSupportsVision(provider, model);
+    const key = JSON.stringify([provider, model, native, imageView]);
     const cached = systems.get(key);
     if (cached !== undefined) return cached;
     const render = compactPromptFor(provider, model)
@@ -138,7 +139,7 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
     const system = render(routeToolNames(provider, model).join(", "), {
       nativeTools: native,
       stableEnvironment: true,
-      imageView: modelSupportsVision(provider, model),
+      imageView,
       subagents: input.subagents,
       identity,
       ...(native ? { slimNative: getReliabilityPolicy().slimNativePrompt } : {}),

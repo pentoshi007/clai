@@ -42,6 +42,21 @@ describe("implementation tool confinement", () => {
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({ args: { path: join(checkout, "src/auth/old.ts") } }), expect.anything());
   });
 
+  it("records a committed shared mutation even when cancellation arrives mid-write", async () => {
+    const stop = new AbortController();
+    const onMutation = vi.fn();
+    const ctx: ImplementCallContext = {
+      ...context(), workspace: { isolation: "shared", source, checkout: source, cwd: source }, onMutation,
+    };
+    const prepared = await prepareImplementCall(ctx, { name: "fs.write", args: { path: "src/auth/a.ts", content: "change" } });
+    const execute = async () => {
+      stop.abort(new Error("stopped"));
+      return { ok: true, output: "written" };
+    };
+    await expect(executeImplementCall(ctx, prepared, execute, { signal: stop.signal })).rejects.toThrow("stopped");
+    expect(onMutation).toHaveBeenCalledWith(join(source, "src/auth/a.ts"));
+  });
+
   it("exposes only coding tools", () => {
     expect(IMPLEMENT_TOOLS.map((tool) => tool.name).sort()).toEqual([
       "fs.append", "fs.delete", "fs.edit", "fs.read", "fs.replaceLines", "fs.write", "fs.writeMany",

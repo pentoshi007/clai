@@ -41,6 +41,7 @@ function summary(run: SubagentRun) {
     ...(run.maxToolCalls !== undefined ? { maxToolCalls: run.maxToolCalls } : {}),
     ...(run.maxRuntimeMs !== undefined ? { maxRuntimeMs: run.maxRuntimeMs } : {}),
     lastKnownSummaryAttempt: run.lastKnownSummary?.attempt,
+    ...(run.queuedDirection ? { queuedDirection: excerpt(run.queuedDirection, 320) } : {}),
     ...(run.status === "paused" && run.pause ? { checkpoint: pauseDescription(run.pause) } : {}),
     ...(run.scope?.length && run.status === "running" ? { scope: displayScope(run.scope, run.workspace?.source ?? run.cwd) } : {}),
     ...(run.integration ? { integration: run.integration.status } : {}),

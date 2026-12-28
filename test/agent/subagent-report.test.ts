@@ -58,4 +58,18 @@ describe("subagent report citations", () => {
     expect(subagentReportStatus(findings)).toBe("completed");
     expect(subagentReportStatus(`${findings}x`)).toBeUndefined();
   });
+
+  it("accepts harmless markdown headings and status emphasis while rejecting missing sections", () => {
+    const formatted = `**Status:** complete\n### **Findings:**\nPort 80.\n## Evidence\nconfig.ts:4\n## **Next steps**\nNone.\n## Coverage gaps\nNone.`;
+    expect(subagentReportStatus(formatted)).toBe("completed");
+    expect(subagentReportStatus(formatted.replace("## Coverage gaps", "## Notes"))).toBeUndefined();
+  });
+
+  it("accepts extensionless and directory-qualified implementation changes while rejecting vague ones", () => {
+    const implementReport = (changes: string) => `Status: complete\n## Summary\nUpdated config.\n## Changes\n${changes}\n## Verification\nCI pending.\n## Handoff\nNone.`;
+    expect(subagentReportStatus(implementReport("- Updated Dockerfile"), "implement")).toBe("completed");
+    expect(subagentReportStatus(implementReport("- bin/clai"), "implement")).toBe("completed");
+    expect(subagentReportStatus(implementReport("- No file changes."), "implement")).toBe("completed");
+    expect(subagentReportStatus(implementReport("- Updated build setup"), "implement")).toBeUndefined();
+  });
 });

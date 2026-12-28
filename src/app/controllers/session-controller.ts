@@ -1007,8 +1007,8 @@ export class SessionController implements Disposable {
   }
 
   restartSubagent(id: string, prompt?: string): void {
-    const { status, attempt } = this.actionableSubagent(id);
-    if (status === "paused" && !prompt) throw new Error(`Name the remaining work: /subagents restart ${id} <direction>`);
+    const { status, attempt, queuedDirection } = this.actionableSubagent(id);
+    if (status === "paused" && !prompt && !queuedDirection) throw new Error(`Name the remaining work: /subagents restart ${id} <direction>`);
     this.subagentsValue.restart(id, prompt ? { prompt } : undefined, { attempt });
     this.subagentDelivery.activate();
   }

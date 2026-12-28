@@ -2,12 +2,18 @@ import { foregroundShellSegments, isReadOnlyInspection } from "../../tools/read-
 import type { ToolCall } from "../../types.js";
 
 const GIT_READS = new Set(["status", "diff", "show", "log", "ls-files", "ls-tree", "grep", "rev-parse", "describe", "blame", "shortlog", "rev-list"]);
-const GIT_EFFECT = /^--(?:output|ext-diff|textconv|open-files-in-pager|paginate|exec|filters|recurse-submodules)(?:=|$)/;
+const GIT_EFFECTS = ["--output", "--ext-diff", "--textconv", "--open-files-in-pager", "--paginate", "--exec", "--filters", "--recurse-submodules"];
+
+function gitEffect(arg: string): boolean {
+  if (!arg.startsWith("--") || arg === "--") return false;
+  const flag = arg.split("=", 1)[0]!;
+  return GIT_EFFECTS.some(option => option.startsWith(flag));
+}
 
 function gitInspection([subcommand, ...args]: string[]): boolean {
   if (subcommand === "tag") return args.every(arg => /^(?:-l|--list|--sort=[\w.:-]+)$/.test(arg));
   if (!subcommand || !GIT_READS.has(subcommand)) return false;
-  return !args.some(arg => GIT_EFFECT.test(arg) || (subcommand === "grep" && /^-[^-]*O/.test(arg)));
+  return !args.some(arg => gitEffect(arg) || (subcommand === "grep" && /^-[^-]*O/.test(arg)));
 }
 
 function workerSegments(call: ToolCall) {

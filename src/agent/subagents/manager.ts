@@ -48,7 +48,6 @@ type Child = {
   liveSequence?: number | undefined;
   controller?: AbortController | undefined;
   integrating?: boolean;
-  direction?: string | undefined;
   persistenceTimer?: ReturnType<typeof setTimeout> | undefined;
   checkpoint?: SubagentCheckpoint | undefined;
   activity: SubagentEvent[];
@@ -387,10 +386,11 @@ export class SubagentManager {
     if (!child.controller || child.run.status !== "running" || child.integrating || child.checkpoint?.finished) {
       throw new Error("Only a running attempt can be steered. Use a follow-up after settlement.");
     }
-    if (child.direction) throw new Error("A direction is already queued for this attempt.");
+    if (child.run.queuedDirection) throw new Error("A direction is already queued for this attempt.");
     const clean = sanitizeSubagentText(prompt).trim();
     if (!clean || clean.length > 2000) throw new Error("Direction must contain 1 to 2000 characters.");
-    child.direction = clean;
+    child.run = { ...child.run, queuedDirection: clean, updatedAt: Date.now() };
+    this.changed(child, true);
     return this.snapshot(child.run);
   }
 
@@ -398,14 +398,14 @@ export class SubagentManager {
     const child = this.child(id, attempt);
     if (child.run.status === "paused") {
       const key = `${id}:${child.run.attempt}`;
-      child.run = this.snapshot({ ...child.run, status: "stopped", updatedAt: Date.now(), resultAcknowledged: true, deliveredReportChars: 0, error: "Stopped by parent" });
+      child.run = this.snapshot({ ...child.run, status: "stopped", updatedAt: Date.now(), queuedDirection: undefined, resultAcknowledged: true, deliveredReportChars: 0, error: "Stopped by parent" });
       this.settledAttempts.set(key, child.run);
       this.results.delete(key);
       this.changed(child, true);
       return;
     }
     if (!child.controller || child.run.status !== "running" || child.integrating) return;
-    child.run = { ...child.run, status: "stopping", updatedAt: Date.now(), report: undefined, error: "Stopped by parent" };
+    child.run = { ...child.run, status: "stopping", updatedAt: Date.now(), queuedDirection: undefined, report: undefined, error: "Stopped by parent" };
     child.controller.abort(new Error("Stopped by parent"));
     this.changed(child, true);
   }
@@ -414,7 +414,8 @@ export class SubagentManager {
     this.assertAvailable();
     const child = this.child(id, options.attempt);
     if (child.controller || child.integrating) throw new Error("Wait for the previous attempt and any integration to settle before restarting");
-    const followup = this.followup(value);
+    const queued = options.fresh ? undefined : child.run.queuedDirection;
+    const followup = this.followup(queued && !value?.prompt ? { ...value, prompt: queued } : value);
     if (child.run.status === "paused" && !followup?.prompt) throw new Error(PAUSE_DECISION);
     if (options.fresh && followup) throw new Error("A fresh restart cannot include a follow-up.");
     this.assertUnique(child.assignment);
@@ -448,7 +449,7 @@ export class SubagentManager {
       : { events: this.restartEvents(previous, now, followup), followup: this.nextFollowup(previous, followup), lastKnownSummary: previous.lastKnownSummary };
     const recovery = child.checkpoint ? "exact" : history.events.length ? "history" : "fresh";
     child.run = { ...previous, ...child.assignment, ...history, attempt: previous.attempt + 1, status: "running", recovery, workspace, pause: undefined,
-      startedAt: now, updatedAt: now, toolActivity: [], report: undefined, integration: undefined, error: undefined,
+      startedAt: now, updatedAt: now, toolActivity: [], report: undefined, integration: undefined, error: undefined, queuedDirection: undefined,
       resultAcknowledged: false, deliveredReportChars: 0, contextTokens: undefined, activeProvider: undefined, activeModel: undefined };
     this.launch(child, followup);
     return this.snapshot(child.run);
@@ -565,8 +566,10 @@ export class SubagentManager {
         contextLimitTokens: () => child.run.contextLimitTokens,
         takeDirection: () => {
           if (!this.isCurrent(child, controller)) return;
-          const direction = child.direction;
-          child.direction = undefined;
+          const direction = child.run.queuedDirection;
+          if (!direction) return;
+          child.run = { ...child.run, queuedDirection: undefined };
+          this.changed(child);
           return direction;
         },
         ...(workspace ? { workspace, authorize: this.authorize, siblings: () => this.siblings(id),
@@ -690,7 +693,6 @@ export class SubagentManager {
     inFlight.delete(controller);
     if (child.controller !== controller) return;
     this.live.delete(child);
-    child.direction = undefined;
     child.controller = undefined;
     child.integrating = false;
     if (this.children.get(child.run.id) !== child) return;

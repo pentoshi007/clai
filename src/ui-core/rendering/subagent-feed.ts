@@ -280,7 +280,7 @@ function integrationLabel(run: SubagentRun): string | undefined {
   const files = integration.files.length ? ` · ${integration.files.length} file${integration.files.length === 1 ? "" : "s"}` : "";
   const conflicts = integration.conflicts?.length ? ` · conflicts: ${integration.conflicts.join(", ")}` : "";
   const markers = integration.markers?.length ? ` · markers in ${integration.markers.join(", ")}` : "";
-  const detail = integration.status === "failed" && integration.detail ? ` · ${integration.detail}` : "";
+  const detail = integration.detail ? ` · ${integration.detail}` : "";
   return `${INTEGRATION_LABEL[integration.status]}${files}${conflicts}${markers}${detail}`;
 }
 
@@ -298,11 +298,11 @@ export function buildSubagentFeed(run: SubagentRun, entries: readonly SubagentFe
     recovery: run.recovery ? RECOVERY_LABEL[run.recovery] : undefined,
     mode: run.mode === "implement" ? `implement · scope ${displayScope(run.scope ?? [], run.workspace?.source ?? run.cwd).join(", ")}` : undefined,
     checkpoint: run.status === "paused" && run.pause
-      ? `${pauseDescription(run.pause)} · /subagents restart ${run.id} <direction> or /subagents stop ${run.id}`
+      ? `${pauseDescription(run.pause)} · /subagents restart ${run.id}${run.queuedDirection ? " (use queued direction)" : " <direction>"} or /subagents stop ${run.id}`
       : limits.length ? `Limit: ${limits.join(" or ")} per attempt` : undefined,
     integration: integrationLabel(run),
     prompt: run.prompt,
-    context: run.context || undefined,
+    context: [run.context, run.queuedDirection && `Queued direction: ${run.queuedDirection}`].filter(Boolean).join("\n\n") || undefined,
     entries,
     report: run.report ? { heading: run.status === "partial" ? "Partial report · investigation unfinished" : "Report", text: run.report } : undefined,
     error: run.error ? { heading: run.status === "stopped" ? "Stopped" : "Error", text: run.error } : undefined,

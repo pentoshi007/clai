@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { clearModelVisionCapabilities, registerModelVisionCapability } from "../../src/llm/capabilities.js";
 import { availableToolNames } from "../../src/tools/registry.js";
 import { getToolDefinitions, RUNNER_META_TOOL_NAMES } from "../../src/tools/definitions.js";
 import {
@@ -196,5 +197,38 @@ describe("stable tool prefixes", () => {
     const system = route.buildStableSystemContent(native, "nvidia", "test-model");
     expect(route.stableSystemIncludesExecutionRules("nvidia", "test-model")).toBe(!compact);
     expect(system.includes("Professional execution method — applies to every domain")).toBe(!compact);
+  });
+
+  it.each([
+    { native: true, compact: false },
+    { native: true, compact: true },
+    { native: false, compact: false },
+    { native: false, compact: true },
+  ])("updates cached schemas and stable prompts when learned vision support changes (%o)", ({ native, compact }) => {
+    const model = `vision-cache-probe-${native}-${compact}`;
+    registerModelVisionCapability({ provider: "openai", model, vision: false });
+    try {
+      const route = routing({
+        subagents: true,
+        toolCalling: native ? "native" : "text",
+        useCompactSystemPrompt: () => compact,
+      });
+      expect(route.buildStableSystemContent(native, "openai", model)).not.toContain("image.view");
+      if (native) {
+        expect(route.selectToolDefs(true, compact, "openai", model)?.some((tool) => tool.name === "image.view")).toBe(false);
+      }
+      registerModelVisionCapability({ provider: "openai", model, vision: true });
+      const updated = route.buildStableSystemContent(native, "openai", model);
+      if (native && compact) {
+        expect(updated).not.toContain("image.view");
+      } else {
+        expect(updated).toContain("image.view");
+      }
+      if (native) {
+        expect(route.selectToolDefs(true, compact, "openai", model)?.some((tool) => tool.name === "image.view")).toBe(true);
+      }
+    } finally {
+      clearModelVisionCapabilities();
+    }
   });
 });

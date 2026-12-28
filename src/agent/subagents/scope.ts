@@ -73,7 +73,7 @@ export function scopesOverlap(left: readonly string[], right: readonly string[],
       const [glob, literal] = GLOB.test(a) ? [a, b] : [b, a];
       const path = comparable(literal);
       const prefix = literalPrefix(glob);
-      const possibleDirectory = includeDescendants || !/\.[^./]+$/.test(path);
+      const possibleDirectory = includeDescendants || !/[^./]\.[a-z][a-z0-9]*$/i.test(path);
       if (globPattern(glob).test(path) || within(path, prefix) || (possibleDirectory && within(prefix, path))) return `${a} ↔ ${b}`;
     }
   }

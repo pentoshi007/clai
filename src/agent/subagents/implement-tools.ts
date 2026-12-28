@@ -178,7 +178,6 @@ export async function executeImplementCall(
   options.signal?.throwIfAborted();
   const confirmed = !MUTATIONS.has(call.name) && call.name !== "shell.exec" && readsInsideWorkspace(context, call);
   const result = await execute(call, { ...options, ...(confirmed ? { confirmed: true } : {}) });
-  options.signal?.throwIfAborted();
   if (result.ok && MUTATIONS.has(call.name)) {
     for (const target of targets) {
       if (typeof target !== "string") continue;
@@ -186,6 +185,7 @@ export async function executeImplementCall(
       if (original) context.onMutation?.(original);
     }
   }
+  options.signal?.throwIfAborted();
   return workerToolResult(call.name, result);
 }
 

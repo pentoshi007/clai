@@ -76,6 +76,7 @@ export interface SubagentAssignment {
 }
 
 export interface SubagentRun extends SubagentAssignment {
+  readonly queuedDirection?: string | undefined;
   readonly activeProvider?: ProviderId | undefined;
   readonly activeModel?: string | undefined;
   readonly contextLimitTokens?: number | undefined;

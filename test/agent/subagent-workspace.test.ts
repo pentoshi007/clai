@@ -71,7 +71,12 @@ describe.skipIf(!hasGit)("subagent git workspaces", () => {
     const first = sharedWorkspaceBase(repo);
     const sibling = sharedWorkspaceBase(repo);
     controller.abort();
-    const [base, same] = await Promise.all([first, sibling, expect(cancelled).rejects.toMatchObject({ name: "AbortError" })]);
+    const order: string[] = [];
+    const live = first.then(base => { order.push("live"); return base; });
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    order.push("cancelled");
+    const [base, same] = await Promise.all([live, sibling]);
+    expect(order).toEqual(["cancelled", "live"]);
     expect(same).toBe(base);
     expect(git(repo, "show", `${base}:b.txt`)).toBe("uncommitted");
     writeFileSync(join(repo, "b.txt"), "updated\n");
@@ -178,6 +183,18 @@ describe.skipIf(!hasGit)("subagent git workspaces", () => {
     await removeSubagentWorkspace(workspace);
     expect(existsSync(workspace.checkout)).toBe(false);
     expect(git(repo, "worktree", "list")).not.toContain(workspace.checkout);
+    expect(existsSync(join(repo, "node_modules", "dep", "index.js"))).toBe(true);
+  });
+
+  it("captures changes when .gitignore ignores linked dependencies without a trailing slash", async () => {
+    writeFileSync(join(repo, ".gitignore"), "node_modules\n");
+    git(repo, "add", ".gitignore");
+    git(repo, "commit", "-q", "-m", "ignore node_modules");
+    const workspace = await prepare("ignore-noslash");
+    writeFileSync(join(workspace.checkout, "e.txt"), "added\n");
+    const result = await integrateSubagentWorkspace(workspace, { label: "worker" });
+    expect(result).toMatchObject({ status: "applied", files: [{ path: "e.txt", change: "added" }] });
+    expect(readFileSync(join(repo, "e.txt"), "utf8")).toBe("added\n");
     expect(existsSync(join(repo, "node_modules", "dep", "index.js"))).toBe(true);
   });
 

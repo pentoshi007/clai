@@ -1,8 +1,12 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { estimateMessagesTokens } from "../../src/agent/request-accounting.js";
 import { SubagentManager } from "../../src/agent/subagents/manager.js";
-import type { SubagentAssignment, SubagentWorkerInput } from "../../src/agent/subagents/types.js";
+import type { SubagentAssignment, SubagentRun, SubagentWorkerInput } from "../../src/agent/subagents/types.js";
 import { HistoryTokenMeter } from "../../src/agent/subagents/worker-history.js";
+import { FileSubagentStore, SUBAGENT_LIMITS } from "../../src/store/subagents.js";
 import type { ChatMessage } from "../../src/types.js";
 
 const assignment: SubagentAssignment = { title: "Inspect", prompt: "Read a module", cwd: process.cwd(), provider: "openai", model: "test" };
@@ -86,6 +90,40 @@ describe("subagent resource bounds", () => {
       expect(manager.get(first.id, 1)?.report).toBe("Retained result");
     } finally {
       manager.dispose();
+    }
+  });
+
+  it("bounds acknowledged attempt archives without dropping unacknowledged results or active logs", () => {
+    const root = mkdtempSync(join(tmpdir(), "subagent-archive-bound-"));
+    try {
+      const store = new FileSubagentStore(root);
+      const makeRun = (id: string, attempt: number, updatedAt: number, resultAcknowledged: boolean): SubagentRun => ({
+        ...assignment, id, attempt, parentSessionId: "sess-bound", status: "completed", recovery: "history",
+        createdAt: updatedAt, startedAt: updatedAt, updatedAt, events: [], report: `Report ${id}:${attempt}`,
+        resultAcknowledged, deliveredReportChars: resultAcknowledged ? 12 : 0,
+      });
+      store.saveAttempt(makeRun("undelivered", 1, 1, false));
+      const total = SUBAGENT_LIMITS.records * 2 + 4;
+      for (let i = 1; i <= total; i++) {
+        store.saveAttempt(makeRun("acked", i, i + 10, true));
+      }
+      const attempts = store.loadAttempts("sess-bound");
+      expect(attempts.some(run => run.id === "undelivered" && run.attempt === 1)).toBe(true);
+      expect(attempts.filter(run => run.resultAcknowledged)).toHaveLength(SUBAGENT_LIMITS.records * 2);
+      expect(attempts.some(run => run.id === "acked" && run.attempt === 1)).toBe(false);
+      expect(attempts.some(run => run.id === "acked" && run.attempt === total)).toBe(true);
+
+      const oldest = makeRun("child-0", 1, 1, true);
+      store.save(oldest);
+      store.appendActivity(oldest, [{ sequence: 1, kind: "notice", text: "log", timestamp: 1 }]);
+      const oldestLog = store.activityPath("sess-bound", oldest.id)!;
+      expect(existsSync(oldestLog)).toBe(true);
+      for (let i = 1; i <= SUBAGENT_LIMITS.records; i++) {
+        store.save(makeRun(`child-${i}`, 1, i + 10, true));
+      }
+      expect(existsSync(oldestLog)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

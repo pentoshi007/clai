@@ -78,6 +78,15 @@ export async function exists(path: string): Promise<boolean> {
   }
 }
 
+async function unignoredPaths(top: string, excludes: readonly string[], env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<readonly string[]> {
+  if (!excludes.length) return [];
+  const normalize = (path: string): string => process.platform === "win32" ? path.toLowerCase() : path;
+  const input = Buffer.from(`${excludes.join("\0")}\0`);
+  const result = await runGit(["check-ignore", "-z", "--stdin"], { cwd: top, env, signal, allowCodes: [1], input });
+  const ignored = new Set(result.stdout.toString("utf8").split("\0").filter(Boolean).map(normalize));
+  return excludes.filter(path => !ignored.has(normalize(path)));
+}
+
 export async function snapshotTree(top: string, excludes: readonly string[], signal?: AbortSignal): Promise<string> {
   const scratch = join(subagentWorktreeRoot(), ".index");
   await mkdir(scratch, { recursive: true });
@@ -90,10 +99,8 @@ export async function snapshotTree(top: string, excludes: readonly string[], sig
       await utimes(index, seedTimeSeconds, seedTimeSeconds);
     }
     const env = { GIT_INDEX_FILE: index };
-    const excludedDirectories = excludes.map(path => process.platform === "win32"
-      ? `:(exclude,glob)${path.replace(/[\[\]*?]/g, char => `\\${char}`)}/**`
-      : `:(exclude,literal)${path}`);
-    await git(["add", "-A", "--", ".", ...excludedDirectories], { cwd: top, env, signal });
+    const excluded = (await unignoredPaths(top, excludes, env, signal)).map(path => `:(exclude,literal)${path}`);
+    await git(["add", "-A", "--", ".", ...excluded], { cwd: top, env, signal });
     return await git(["write-tree"], { cwd: top, env, signal });
   } finally {
     await rm(index, { force: true }).catch(() => undefined);
@@ -132,18 +139,17 @@ export async function sharedWorkspaceBase(top: string, signal?: AbortSignal): Pr
   signal?.throwIfAborted();
   const capture = preparing.get(top) ?? startCapture(top);
   capture.consumers++;
-  const cancel = () => {
-    if (--capture.consumers) return;
-    if (preparing.get(top) === capture) preparing.delete(top);
-    capture.controller.abort();
-  };
-  signal?.addEventListener("abort", cancel, { once: true });
-  try {
-    return await capture.promise;
-  } finally {
-    signal?.removeEventListener("abort", cancel);
-    signal?.throwIfAborted();
-  }
+  if (!signal) return capture.promise;
+  return new Promise<string>((resolveBase, reject) => {
+    const cancel = () => {
+      reject(signal.reason);
+      if (--capture.consumers) return;
+      if (preparing.get(top) === capture) preparing.delete(top);
+      capture.controller.abort();
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    void capture.promise.then(resolveBase, reject).finally(() => signal.removeEventListener("abort", cancel));
+  });
 }
 
 export function patchPreview(cwd: string, range: readonly string[], limit: number, signal?: AbortSignal): Promise<string> {

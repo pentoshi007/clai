@@ -98,6 +98,30 @@ describe("research decision handoff", () => {
     expect(inbox.prepare(budget).map((page) => page.attempt)).toEqual([3]);
   });
 
+  it("keeps an unconsumed correction across a pause and reload until a directed resume", async () => {
+    const root = await mkdtemp(join(tmpdir(), "queued-direction-"));
+    try {
+      const store = new FileSubagentStore(root);
+      const first = setup(async () => pause, store);
+      const { id } = first.start(assignment);
+      const prompt = "Check the export only.";
+      first.steer(id, 1, prompt);
+      expect(await first.wait(id)).toMatchObject({ queuedDirection: prompt, status: "paused" });
+      first.dispose();
+      const worker = vi.fn<SubagentWorker>(async () => "Checked export");
+      const restored = setup(worker, store);
+      expect(restored.get(id)?.queuedDirection).toBe(prompt);
+      expect(worker).not.toHaveBeenCalled();
+      expect((await control(restored, "restart", { id, attempt: 1, action: "resume" })).ok).toBe(true);
+      expect((await restored.wait(id)).queuedDirection).toBeUndefined();
+      expect(worker.mock.calls[0]![0].followup).toEqual({ prompt });
+      expect(worker.mock.calls[0]![0].takeDirection?.()).toBeUndefined();
+      restored.dispose();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("restores paused evidence without executing work or persisting the raw checkpoint", async () => {
     const root = await mkdtemp(join(tmpdir(), "research-decision-"));
     try {

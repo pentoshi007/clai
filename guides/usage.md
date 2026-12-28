@@ -57,7 +57,7 @@ Productive work has **no default elapsed-time cutoff**. A fallback pauses a work
 
 A pause releases the worker slot and reports elapsed time, tool count and recent calls. Use the inspector in either UI to decide what to do next:
 
-- `/subagents steer <id> <direction>` queues one correction for the next safe boundary. It does not reset the budget, interrupt an active edit or expand the scope.
+- `/subagents steer <id> <direction>` queues one correction for the next safe boundary. It does not reset the budget, interrupt an active edit or expand the scope. An unconsumed direction survives a pause and reload; `/subagents restart <id>` (or `subagent.restart` with `action: "resume"`) consumes it, a newer direction replaces it, and stop or fresh restart clears it.
 - `/subagents stop <id>` stops a running child or closes a pause. Stopping is not a rollback.
 - `/subagents restart <id> [direction]` starts another attempt. For a pause, name the remaining work, e.g. `Check the caller in router.ts, then report`. Don't repeat the original assignment.
 
