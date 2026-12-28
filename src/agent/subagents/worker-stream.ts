@@ -47,8 +47,7 @@ export async function streamSubagentReply(
   input: SubagentWorkerInput,
   history: ChatMessage[],
   reporting: boolean,
-  deadline?: AbortSignal,
-  historyChanged?: () => void,
+  hooks: { deadline: AbortSignal; onHistoryChange: () => void; onOutput: () => void },
 ): Promise<{ value: CompletionResult; streamedBytes: number }> {
   const { signal } = request;
   let streamedBytes = 0;
@@ -57,7 +56,8 @@ export async function streamSubagentReply(
   const live = liveReply((event) => { if (active() || event.live === "drop") input.emit(event); }, reporting);
   try {
     const value = await settleOperation(signal, () => streamWithProvider(request, (text) => {
-      if (!active()) return;
+      if (!active() || !text) return;
+      hooks.onOutput();
       streamedBytes += Buffer.byteLength(text);
       if (streamedBytes > SUBAGENT_LIMITS.report) throw new Error("Incomplete report: response exceeds the transport safety limit");
       live.push(text);
@@ -67,11 +67,11 @@ export async function streamSubagentReply(
       onSuccessfulRequest: (snapshot) => {
         if (active() && snapshot.forceReasoningReplay === false) {
           retireRejectedReasoningReplay(history, snapshot.provider, snapshot.model);
-          historyChanged?.();
+          hooks.onHistoryChange();
         }
       },
       ...(input.recordOperationUsage ? { onOperationUsage: input.recordOperationUsage } : {}),
-    }), deadline);
+    }), hooks.deadline);
     checkResponse(value, request);
     const cache = observePromptCache(value, history, history);
     if (cache) void auditLog("subagent.prompt.cache", cache).catch(() => {});

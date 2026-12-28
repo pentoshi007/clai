@@ -4,6 +4,7 @@ export const PAUSE_DECISION = "Decide now: subagent.stop with id and attempt if 
 
 const causes: Record<SubagentPause["reason"], string> = {
   time: "time checkpoint",
+  idle: "no worker output or progress for 30 minutes",
   tool_calls: "tool-call checkpoint",
   duplicate_reads: "repeated or failed reads without progress",
   invalid_replies: "no usable report or tool call after repair guidance",

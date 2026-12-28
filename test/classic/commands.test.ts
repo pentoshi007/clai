@@ -677,7 +677,7 @@ describe("classic command parity (W12)", () => {
     expect(opened.kind).toBe("picker");
     if (opened.kind === "picker") {
       expect(opened.request.title).toBe("Orchestration · off");
-      expect(opened.request.options.map((option) => option.value)).toEqual(["on", "off", "models", "strategy"]);
+      expect(opened.request.options.map((option) => option.value)).toEqual(["on", "off", "models", "strategy", "limit"]);
     }
     services.overlay.selectPicker("on");
     expect(services.overlay.getState().kind).toBe("none");

@@ -14,7 +14,7 @@ Run `clai --help` for CLI flags and `clai <command> --help` for a subcommand. In
 | `/creds` | Manage encrypted freeform credentials and this machine's sudo password. |
 | `/effort [level]`, `/reasoning [level]` | Set reasoning effort or open its picker. |
 | `/fallback [on\|off]`, `/freeonly [on\|off]` | Configure fallback. |
-| `/orchestrator`, `/subagents` | Manage delegation, models and strategy. Inspect with `/subagents <id>`, steer with `/subagents steer <id> <direction>`, stop, restart with a direction, or apply/discard held changes. |
+| `/orchestrator`, `/subagents` | Manage delegation, models, strategy and worker count (`/orchestrator limit 1-6`). Inspect with `/subagents <id>`, steer with `/subagents steer <id> <direction>`, stop, restart with a direction, or apply/discard held changes. |
 | `/rtk [on\|off\|status\|install\|update]` | Manage shell output compression. |
 | `/rea [install\|setup\|update\|use\|on\|off\|status\|reconnect\|guide\|engines\|<task>]` | Install, update and use [Reverse Engineer Anything](../REA.md); attach it to a prompt with `@rea`. `/rea engines` shows the analysis engines (Ghidra, Hopper, IDA, Kuna) and installs Ghidra or a private JDK on request. |
 | `/setup` | Send a normal prompt that checks, installs and updates the security tools listed in the [superman skill's tooling reference](../resources/skills/clai-superman-skill/references/tooling-by-phase.md#tool-inventory-the-setup-list) for this machine; tools unavailable on the OS/architecture are skipped. |

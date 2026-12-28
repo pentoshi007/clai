@@ -3,6 +3,7 @@ import type { AppServices } from "../bootstrap/composition-root.js";
 import { getConfig, getSubagentModelChain, updateConfig } from "../../store/config.js";
 import { resolveSubagentStrategy, subagentStrategySetting, type SubagentStrategySetting } from "../../agent/subagents/strategy.js";
 import { openSubagentModelEditor } from "./subagent-models-editor.js";
+import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY } from "../../agent/subagents/types.js";
 import type { PickerOption, PickerOptionTone } from "../rendering/picker-filter.js";
 import {
   createSubagentPagerSource,
@@ -114,8 +115,41 @@ const orchestrationOptions = (enabled: boolean, services: AppServices): PickerOp
       tone: "accent",
       description: strategySummary(services),
     },
+    {
+      value: "limit",
+      label: "Worker limit…",
+      icon: "◇",
+      tone: "accent",
+      description: `${services.session.subagents.capacity} concurrent · this session only`,
+    },
   ];
 };
+
+function workerLimit(services: AppServices, value?: string): void {
+  const { session, overlay } = services;
+  const manager = session.subagents;
+  if (value !== undefined) {
+    const limit = Number(value);
+    if (!/^\d+$/.test(value) || limit < 1 || limit > MAX_SUBAGENT_CAPACITY) {
+      session.notice("warn", `Choose a worker limit from 1 to ${MAX_SUBAGENT_CAPACITY}: /orchestrator limit <number>`);
+      return;
+    }
+    manager.setCapacity(limit);
+    session.notice("info", `Worker limit: ${limit} concurrent this session. Existing work continues.`);
+    return;
+  }
+  overlay.openPicker({
+    title: "Concurrent workers · this session",
+    options: Array.from({ length: MAX_SUBAGENT_CAPACITY }, (_, index) => {
+      const count = index + 1;
+      const hint = count === DEFAULT_SUBAGENT_CAPACITY ? " · default" : "";
+      return { value: String(count), active: count === manager.capacity, label: `${count} worker${count === 1 ? "" : "s"}${hint}` };
+    }),
+  }, selected => {
+    overlay.close();
+    if (session.subagents === manager) workerLimit(services, selected);
+  });
+}
 
 function applyOrchestration(
   services: AppServices,
@@ -154,9 +188,11 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
     return;
   }
   if (action === "status") {
-    services.session.notice("info", `${orchestrationNotice(manager.enabled)} · strategy ${strategySummary(services)}`);
+    services.session.notice("info", `${orchestrationNotice(manager.enabled)} · worker limit ${manager.capacity} · strategy ${strategySummary(services)}`);
     return;
   }
+  const limit = /^limit(?:\s+(.+))?$/.exec(action);
+  if (limit) return workerLimit(services, limit[1]);
   const strategy = /^strategy(?:\s+(\S+))?$/.exec(action);
   if (strategy) {
     const value = strategy[1];
@@ -170,7 +206,7 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
     return;
   }
   if (action !== "") {
-    services.session.notice("warn", "usage: /orchestrator [on|off|status|models|strategy [auto|peer|tiered]]");
+    services.session.notice("warn", "usage: /orchestrator [on|off|status|models|limit [1-6]|strategy [auto|peer|tiered]]");
     return;
   }
   services.overlay.openPicker(
@@ -184,6 +220,7 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
       services.overlay.close();
       if (value === "models") void openSubagentModelEditor(services);
       else if (value === "strategy") openStrategyPicker(services);
+      else if (value === "limit" && services.session.subagents === manager) workerLimit(services);
       else applyOrchestration(services, manager, value === "on");
     },
   );

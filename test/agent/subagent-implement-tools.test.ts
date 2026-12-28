@@ -29,6 +29,10 @@ describe("implementation tool confinement", () => {
     expect(call.args).toEqual({ command: `cd ${checkout} && npm test`, cwd: checkout, timeoutMs: 600_000, background: "never" });
   });
 
+  it.each(["git commit -am change", "git status && git push", "npm install", "pnpm add package", "echo value > file", "rm -f src/db.ts"])("rejects direct repository changes from shell: %s", async command => {
+    await expect(prepareImplementCall(context(), { name: "shell.exec", args: { command } })).rejects.toThrow();
+  });
+
   it("asks for approval with project-equivalent paths", async () => {
     const ctx = context();
     const execute = vi.fn(async () => ({ ok: true, output: "deleted" }));

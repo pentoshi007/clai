@@ -1,16 +1,18 @@
 import type { ToolCall } from "../../types.js";
 import { sanitizeSubagentText } from "../../store/subagents.js";
 import { excerpt } from "./diagnostics.js";
-import { SUBAGENT_CALL_LIMITS, type SubagentAssignment, type SubagentPause } from "./types.js";
+import { MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, validWorkerRuntime, type SubagentAssignment, type SubagentPause } from "./types.js";
 
-export const RESEARCH_SLICE_MS = 10 * 60_000;
-export const IMPLEMENT_SLICE_MS = 30 * 60_000;
+export const WORKER_IDLE_MS = 30 * 60_000;
 
-export function toolCallLimit(run: Pick<SubagentAssignment, "mode" | "maxToolCalls">): number {
+export function workerLimits(run: Pick<SubagentAssignment, "mode" | "maxToolCalls" | "maxRuntimeMs">) {
   const limit = SUBAGENT_CALL_LIMITS[run.mode ?? "research"];
-  const requested = run.maxToolCalls ?? limit;
-  if (!Number.isSafeInteger(requested) || requested < 1 || requested > limit) throw new Error(`maxToolCalls must be an integer from 1 to ${limit}.`);
-  return requested;
+  const calls = run.maxToolCalls ?? limit;
+  if (!Number.isSafeInteger(calls) || calls < 1 || calls > limit) throw new Error(`maxToolCalls must be an integer from 1 to ${limit}.`);
+  if (run.maxRuntimeMs !== undefined && !validWorkerRuntime(run.maxRuntimeMs)) {
+    throw new Error(`maxRuntimeMs must be an integer from 1000 to ${MAX_SUBAGENT_RUNTIME_MS}.`);
+  }
+  return { calls, duration: run.maxRuntimeMs ?? Infinity };
 }
 
 export class PauseWorker extends Error {
@@ -22,26 +24,42 @@ export class PauseWorker extends Error {
 export class WorkerSlice {
   private readonly startedAt = Date.now();
   private readonly deadline = new AbortController();
-  private readonly timer: ReturnType<typeof setTimeout>;
-  private readonly duration: number;
+  private readonly expiresAt: number;
   private readonly limit: number;
+  private idleAt = this.startedAt + WORKER_IDLE_MS;
+  private timer?: ReturnType<typeof setTimeout>;
   private calls = 0;
   private recentCalls: string[] = [];
 
   constructor(run: SubagentAssignment) {
-    this.duration = run.mode === "implement" ? IMPLEMENT_SLICE_MS : RESEARCH_SLICE_MS;
-    this.limit = toolCallLimit(run);
-    this.timer = setTimeout(() => this.deadline.abort(new PauseWorker("time")), this.duration);
+    const { calls, duration } = workerLimits(run);
+    this.limit = calls;
+    this.expiresAt = this.startedAt + duration;
+    this.arm();
   }
 
   get signal(): AbortSignal {
     return this.deadline.signal;
   }
 
+  private arm(): void {
+    const remaining = Math.min(this.idleAt, this.expiresAt) - Date.now();
+    if (remaining <= 0) {
+      this.deadline.abort(new PauseWorker(this.expiresAt <= this.idleAt ? "time" : "idle"));
+      return;
+    }
+    this.timer = setTimeout(() => this.arm(), remaining);
+  }
+
   checkTime(): void {
-    if (Date.now() - this.startedAt >= this.duration) this.deadline.abort(new PauseWorker("time"));
+    if (Date.now() >= Math.min(this.idleAt, this.expiresAt)) this.arm();
     this.signal.throwIfAborted();
   }
+
+  readonly progress = (): void => {
+    const now = Date.now();
+    if (now < this.idleAt) this.idleAt = now + WORKER_IDLE_MS;
+  };
 
   noteDispatch(call: ToolCall): void {
     this.checkTime();
@@ -50,8 +68,9 @@ export class WorkerSlice {
     this.recentCalls = [...this.recentCalls.slice(-1), excerpt(label, 160)];
   }
 
-  checkAfterTool(): void {
+  checkAfterTool(progressed: boolean): void {
     this.checkTime();
+    if (progressed) this.progress();
     if (this.calls >= this.limit) throw new PauseWorker("tool_calls");
   }
 

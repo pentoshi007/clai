@@ -48,12 +48,14 @@ Evaluation reuses the conversation's prompt cache. The evaluator request repeats
 
 ## Subagents and background work
 
-Delegation is off by default. Use `/orchestrator on` to allow it and `/subagents` to inspect assignments. The main agent keeps the work that determines its next step and can delegate up to three independent assignments at once. Children cannot delegate. A single useful assignment is enough; enabling orchestration does not require starting any children.
+Delegation is off by default. Use `/orchestrator on` to allow it and `/subagents` to inspect assignments. Ultra thinking also enables orchestration. The main agent keeps work that determines its next step and delegates only useful independent tasks. Children cannot delegate. `/orchestrator limit 1` saves resources; choose 1–6 concurrent workers per session (default 3). Lowering the limit prevents new starts until capacity is available, without cancelling ongoing work.
 
-- **Research** children gather evidence without editing. They use inspection-only tools and pause after ten minutes or 150 dispatched calls. Cached reads don't count. Repeated or failed reads with no new evidence, or invalid replies after repair guidance, can pause work earlier.
-- **Implement** children own disjoint files, directories or globs. They can edit and run focused checks in an isolated checkout. They pause after 30 minutes or 300 dispatched calls. A mutation already in progress must settle before the child yields its workspace. Only agent mode can direct implementation or integrate changes.
+- **Research** children gather evidence without editing. They use inspection-only tools. Repeated or failed reads without new evidence, or invalid replies after repair guidance, can pause work early.
+- **Implement** children own disjoint files, directories or globs. They can edit and run focused checks in an isolated checkout. Leaving agent mode requests a stop for active implementers and blocks new edits and integrations. Already-started mutations and merges must settle before the child releases its workspace.
 
-The parent can lower either per-attempt call limit with `maxToolCalls`. When a child pauses, it releases its slot and reports elapsed time, tool count and recent calls. Use the inspector in either UI to decide what to do next:
+Productive work has **no default elapsed-time cutoff**. A fallback pauses a worker after 30 minutes without model output or progress. Individual providers and commands still have their own timeouts. A per-attempt guard pauses research at 150 dispatched calls and implementation at 300. Reused reads don't count. The parent can specify a smaller `maxToolCalls` or an explicit `maxRuntimeMs` when a task has a deadline. Neither budget resets on steering or compaction.
+
+A pause releases the worker slot and reports elapsed time, tool count and recent calls. Use the inspector in either UI to decide what to do next:
 
 - `/subagents steer <id> <direction>` queues one correction for the next safe boundary. It does not reset the budget, interrupt an active edit or expand the scope.
 - `/subagents stop <id>` stops a running child or closes a pause. Stopping is not a rollback.
@@ -65,7 +67,9 @@ In Git projects each implement child gets a worktree under clai's data directory
 
 The parent and each child have separate cache keys. With the same route and capabilities, changes in progress or direction append to history rather than rewriting the stable prompt. Providers determine actual cache hits. Up to three idle conversation checkpoints are kept privately in memory. After eviction or a process restart, recovery uses redacted history and saved summaries where available. Compaction, route or identity changes, and fresh restarts can rebuild context.
 
-Results arrive automatically. The main agent can use `subagent.read` with `view: "tools"`, `"summary"`, `"report"` or `"changes"` to inspect retained evidence by attempt. Controls use the current attempt so stale decisions cannot affect a later run. A directed `subagent.restart` uses `action: "followup"`; other settled attempts support `resume` and `fresh`. Resolve a retained worktree before a fresh restart.
+Results arrive automatically. `subagent.wait` sleeps without polling until one child (`id`), the first of a subset (`ids`), or any child settles. User input wakes the parent. An optional `timeoutMs` (10 seconds to an hour) ends only the wait, never the child. Use Responder rather than paying for a worker to watch a long command.
+
+The main agent can use `subagent.read` with `view: "tools"`, `"summary"`, `"report"` or `"changes"` to inspect retained evidence by attempt. Controls use the current attempt so stale decisions cannot affect a later run. A directed `subagent.restart` uses `action: "followup"`; other settled attempts support `resume` and `fresh`. Resolve a retained worktree before a fresh restart.
 
 Both terminal UIs show live progress for each foreground command. Independent checks in the same response can run together, with up to eight slots adjusted for available CPU and memory. The model receives the results together in request order, even when a later command finishes first. This does not create background jobs.
 

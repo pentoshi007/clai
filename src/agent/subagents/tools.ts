@@ -1,6 +1,6 @@
 import type { ToolCall, ToolResult, ProviderId, SubagentResultReceipt } from "../../types.js";
 import type { SubagentManager } from "./manager.js";
-import { SUBAGENT_CALL_LIMITS, type SubagentMode, type SubagentRun } from "./types.js";
+import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, type SubagentMode, type SubagentRun } from "./types.js";
 import type { ResolvedSubagentStrategy } from "./strategy.js";
 import { displayScope, normalizeScope } from "./scope.js";
 import { isImplementMutation } from "./implement-tools.js";
@@ -19,11 +19,11 @@ export function isSubagentTool(name: string): boolean {
   return (SUBAGENT_TOOL_NAMES as readonly string[]).includes(name);
 }
 
-export function orchestrationContext(enabled: boolean, strategy?: ResolvedSubagentStrategy): string {
+export function orchestrationContext(enabled: boolean, strategy?: ResolvedSubagentStrategy, capacity = DEFAULT_SUBAGENT_CAPACITY): string {
   if (!enabled) return "ORCHESTRATION: OFF. Subagent tools are disabled. Only the user can enable them with /orchestration on.";
   if (!strategy) return "ORCHESTRATION: ON. Follow the orchestration rules in your instructions.";
   const route = `${strategy.route.provider}/${strategy.route.model}`;
-  return `ORCHESTRATION: ON · STRATEGY: ${strategy.strategy.toUpperCase()} · ${route}. Delegate only if it saves work or time. Keep the critical path local.`;
+  return `ORCHESTRATION: ON · STRATEGY: ${strategy.strategy.toUpperCase()} · ${route} · concurrent limit ${capacity}. Delegate only if it saves work or time. Keep the critical path local.`;
 }
 
 const modeOf = (run: Pick<SubagentRun, "mode">): SubagentMode => run.mode ?? "research";
@@ -39,6 +39,7 @@ function summary(run: SubagentRun) {
     id: run.id, title: run.title, mode: modeOf(run), status: run.status, attempt: run.attempt,
     updatedAt: run.updatedAt, reportAvailable: Boolean(run.report), error: run.error && excerpt(run.error, 640), recovery: run.recovery,
     ...(run.maxToolCalls !== undefined ? { maxToolCalls: run.maxToolCalls } : {}),
+    ...(run.maxRuntimeMs !== undefined ? { maxRuntimeMs: run.maxRuntimeMs } : {}),
     lastKnownSummaryAttempt: run.lastKnownSummary?.attempt,
     ...(run.status === "paused" && run.pause ? { checkpoint: pauseDescription(run.pause) } : {}),
     ...(run.scope?.length && run.status === "running" ? { scope: displayScope(run.scope, run.workspace?.source ?? run.cwd) } : {}),
@@ -156,6 +157,7 @@ function startChild(manager: SubagentManager, args: ToolCall["args"], context: P
   const scope = mode === "implement" ? normalizeScope(args.scope, context.cwd) : undefined;
   return childResult(summary(manager.start({ title, prompt, context: details, cwd: context.cwd, provider: context.provider, model: context.model,
     ...(args.maxToolCalls !== undefined ? { maxToolCalls: integer(args.maxToolCalls, 1, SUBAGENT_CALL_LIMITS[mode]) } : {}),
+    ...(args.maxRuntimeMs !== undefined ? { maxRuntimeMs: integer(args.maxRuntimeMs, 1000, MAX_SUBAGENT_RUNTIME_MS) } : {}),
     ...(mode === "implement" ? { mode, scope } : {}) })));
 }
 
@@ -257,14 +259,28 @@ function moreToRead(evidence: string | undefined, offset: number, length: number
   return offset + length < (evidence?.length ?? 0) ? offset + length : undefined;
 }
 
+function waitTargets(args: ToolCall["args"]): readonly string[] | undefined {
+  const ids = args.ids;
+  if (ids === undefined) return;
+  if (args.id !== undefined) throw new Error("Choose id or ids, not both.");
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_SUBAGENT_CAPACITY || new Set(ids).size !== ids.length) {
+    throw new Error(`ids must contain 1 to ${MAX_SUBAGENT_CAPACITY} distinct child IDs.`);
+  }
+  return ids.map(value => text(value, "id", 128));
+}
+
 async function waitChild(manager: SubagentManager, args: ToolCall["args"], signal: AbortSignal, steering?: SteerInbox): Promise<ToolResult> {
-  const timeout = args.timeoutMs === undefined ? undefined : integer(args.timeoutMs, 0, 2_147_483_647);
+  const ids = waitTargets(args);
+  const timeout = args.timeoutMs === undefined ? undefined : Math.max(10_000, integer(args.timeoutMs, 0, 3_600_000));
   const result = await waitUntilSteered(steering, signal, wake => args.id === undefined
-    ? manager.waitAny(undefined, timeout, wake) : manager.wait(childId(args), timeout, wake));
+    ? manager.waitAny(ids, timeout, wake) : manager.wait(childId(args), timeout, wake));
   signal.throwIfAborted();
   if (result.interrupted) return childResult({ status: "interrupted", message: "New user input. Workers have not been cancelled." });
   const run = result.value;
   if (!run) return childResult({ status: "idle", message: "No active children or undelivered results." });
+  if (run.status === "running" || run.status === "stopping") {
+    return childResult({ ...summary(run), timedOut: true, timeoutMs: timeout, message: "Only the wait ended. Results will arrive automatically." });
+  }
   const page = subagentResult(run, run.resultAcknowledged ? 0 : run.deliveredReportChars ?? 0, 24_000, manager.activityPath?.(run.id));
   return childResult(page, reportReceipt(run, page));
 }

@@ -42,15 +42,24 @@ async function linkDependencies(top: string, checkout: string, signal?: AbortSig
   return linked;
 }
 
+async function sourceRoot(root: string, cwd: string, rel: string): Promise<string> {
+  if (process.platform !== "win32" || !/~\d/.test(cwd)) return root;
+  const alias = rel ? resolve(cwd, ...rel.split(sep).map(() => "..")) : cwd;
+  return (await realpath(alias)) === root ? alias : root;
+}
+
 export async function prepareSubagentWorkspace(input: {
   readonly id: string;
   readonly cwd: string;
   readonly signal?: AbortSignal | undefined;
 }): Promise<SubagentWorkspace> {
-  const cwd = await realpath(input.cwd);
-  const top = await gitToplevel(cwd, input.signal);
-  if (!top) return Object.freeze({ isolation: "shared", source: cwd, checkout: cwd, cwd });
-  const base = await sharedWorkspaceBase(top, input.signal);
+  const canonical = await realpath(input.cwd);
+  const root = await gitToplevel(canonical, input.signal);
+  const cwd = process.platform === "win32" && /~\d/.test(input.cwd) ? resolve(input.cwd) : canonical;
+  if (!root) return Object.freeze({ isolation: "shared", source: cwd, checkout: cwd, cwd });
+  const rel = relative(root, canonical);
+  const top = await sourceRoot(root, cwd, rel);
+  const base = await sharedWorkspaceBase(root, input.signal);
   input.signal?.throwIfAborted();
   const checkout = join(subagentWorktreeRoot(), createHash("sha256").update(top).digest("hex").slice(0, 12), input.id.replace(/-/g, "").slice(0, 12));
   await rm(checkout, { recursive: true, force: true });
@@ -59,7 +68,6 @@ export async function prepareSubagentWorkspace(input: {
     await git(["worktree", "add", "--detach", "--quiet", checkout, base], { cwd: top, signal: input.signal });
     const linked = await linkDependencies(top, checkout, input.signal);
     input.signal?.throwIfAborted();
-    const rel = relative(top, cwd);
     return Object.freeze({
       isolation: "worktree", source: top, checkout, base,
       cwd: rel ? join(checkout, rel) : checkout,

@@ -1,3 +1,4 @@
+import { MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS } from "../../agent/subagents/types.js";
 import { def } from "./define.js";
 
 const id = { type: "string", minLength: 1, maxLength: 128 };
@@ -18,7 +19,8 @@ const startAssignment = {
   type: "object" as const,
   properties: {
     title: { type: "string", minLength: 1, maxLength: 120 },
-    maxToolCalls: { type: "integer", minimum: 1, maximum: 300, description: "Optional lower per-attempt limit (research ≤150, implement ≤300). Reaching it pauses for direction, not success." },
+    maxToolCalls: { type: "integer", minimum: 1, maximum: 300, description: "Optional smaller dispatch budget per attempt (research ≤150, implement ≤300)." },
+    maxRuntimeMs: { type: "integer", minimum: 1000, maximum: MAX_SUBAGENT_RUNTIME_MS, description: "Only for an explicit time budget. Otherwise productive work has no wall-clock cutoff. Expiry pauses for direction." },
     mode: { type: "string", enum: ["research", "implement"], description: "research (default): read-only evidence gathering. implement: the child investigates, edits files inside scope and verifies, in an isolated git worktree merged back on completion." },
     prompt: { type: "string", minLength: 1, maxLength: 12000, description: "Focused brief with appropriate depth/technicality. research: target deliverable, relevant surfaces, non-goals, expected evidence. implement: the problem or exact fix specification, acceptance criteria, constraints, and how to verify." },
     context: { type: "string", maxLength: 24000, description: "Only task-relevant facts, decisions and interface contracts already established, including what concurrent siblings are changing; never send the whole conversation or parent system/project/skill boilerplate." },
@@ -29,7 +31,7 @@ const startAssignment = {
 };
 
 export const TOOL_DEFINITIONS_SUBAGENTS = [
-  def("subagent.start", "Requires ORCHESTRATION: ON. Delegate one independent assignment while you advance the critical path. Batch ready siblings (three live maximum); never fill slots or duplicate work. Include relevant constraints, boundaries, evidence and stop conditions. Children cannot delegate.", startAssignment, { readOnly: true }),
+  def("subagent.start", "Requires ORCHESTRATION: ON. For independent work within capacity, call subagent.start once per assignment in the same response. Specify the target deliverable, relevant surfaces and non-goals, constraints and expected evidence, not a fixed procedure or completion gate. Keep the critical path local. Children cannot delegate.", startAssignment, { readOnly: true }),
   def("subagent.list", "List live and unresolved assignments first, then recent results. Use nextOffset for older children. Available even when delegation is disabled.", {
     type: "object", properties: { offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 20 } }, additionalProperties: false,
   }, { readOnly: true }),
@@ -43,9 +45,12 @@ export const TOOL_DEFINITIONS_SUBAGENTS = [
       length: { type: "integer", minimum: 1, maximum: 24000, description: "Report page size in characters; defaults to 24000." },
     },
   }, { readOnly: true }),
-  def("subagent.wait", "Suspend at a dependency or when necessary independent work is exhausted. Omit id to receive whichever child completes, fails or stops first; supply id for a specific dependency. Waits without a deadline by default, without model calls or polling. Returns the report or error directly; if nextOffset is present, continue the report with subagent.read. An optional timeout returns current status without cancelling work; do not use short repeated waits. Requires /orchestration on; call directly.", {
+  def("subagent.wait", "Wait only when blocked. Give id for one child, ids for the first of a subset, or neither for any result. Wakes on settlement or user input without polling or model calls. No deadline by default. An optional timeout (10s minimum, 1h maximum) ends only the wait. Use subagent.read for nextOffset.", {
     type: "object",
-    properties: { id, timeoutMs: { type: "integer", minimum: 1, maximum: 2147483647 } },
+    properties: {
+      id, ids: { type: "array", minItems: 1, maxItems: MAX_SUBAGENT_CAPACITY, items: id },
+      timeoutMs: { type: "integer", minimum: 10000, maximum: 3600000 },
+    },
     additionalProperties: false,
   }, { readOnly: true }),
   def("subagent.steer", "Queue one short correction for a running attempt at its next safe boundary. Supersedes unexecuted calls, not the operation in progress. Keep the same scope and budget. Use restart for settled children.", {

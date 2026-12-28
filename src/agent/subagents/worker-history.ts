@@ -28,12 +28,12 @@ export function historyContext(run: SubagentRun, maxChars: number): string {
 }
 
 export function followupMessage(followup: SubagentFollowup): ChatMessage {
-  return { role: "user", content: `Parent follow-up: answer only this question within the original assignment and workspace. Reuse retained evidence instead of repeating earlier work. If the question is unrelated, report that it is outside scope without exploring it.\n${JSON.stringify(followup)}` };
+  return { role: "user", content: `Parent follow-up: address only this remaining work within the original assignment and workspace. Reuse retained evidence. If unrelated, report it as outside scope without exploring it.\n${JSON.stringify(followup)}` };
 }
 
 export function assignmentMessage(input: SubagentWorkerInput, root: string): string {
   const { run, workspace } = input;
-  const assignment = { task: run.prompt, context: run.context ?? "", cwd: root, maxToolCalls: run.maxToolCalls };
+  const assignment = { task: run.prompt, context: run.context ?? "", cwd: root, maxToolCalls: run.maxToolCalls, maxRuntimeMs: run.maxRuntimeMs };
   if (run.mode !== "implement") return JSON.stringify(assignment);
   const concurrent = (input.siblings?.() ?? []).map((sibling) => ({
     title: sibling.title, mode: sibling.mode, ...(sibling.scope.length ? { scope: displayScope(sibling.scope, workspace!.source) } : {}),

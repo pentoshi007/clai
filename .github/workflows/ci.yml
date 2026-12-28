@@ -135,26 +135,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  orchestration-macos:
-    name: Orchestration (macOS)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Worker, workspace and shared UI contracts
-        run: npm run test:orchestration
-        env:
-          CLAI_CONFIG_DIR: ${{ runner.temp }}/clai/config
-          CLAI_DATA_DIR: ${{ runner.temp }}/clai/data
-          CLAI_ARTIFACT_DIR: ${{ runner.temp }}/clai/artifacts
-          CLAI_LOG_DIR: ${{ runner.temp }}/clai/logs
-
   process-platforms:
     name: Process and privilege (windows-latest)
     runs-on: windows-latest

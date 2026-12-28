@@ -90,12 +90,30 @@ describe("SubagentManager", () => {
     manager.setEnabled(true);
     const runs = Array.from({ length: 3 }, (_, index) => manager.start({ ...assignment, prompt: `Task ${index}` }));
     expect(new Set(runs.map((run) => run.id)).size).toBe(3);
-    expect(() => manager.start({ ...assignment, prompt: "Task 3" })).toThrow("At most three");
+    expect(() => manager.start({ ...assignment, prompt: "Task 3" })).toThrow("limit: 3");
     await tick();
     expect(work).toHaveLength(3);
     work[0]!.resolve("A report");
     expect((await manager.wait(runs[0]!.id)).status).toBe("completed");
     expect(manager.start(assignment).status).toBe("running");
+  });
+
+  it("reduces admission without interrupting workers and joins only requested dependencies", async () => {
+    const { manager, work } = controlled();
+    manager.setEnabled(true);
+    manager.setCapacity(4);
+    const ids = Array.from({ length: 4 }, (_, i) => manager.start({ ...assignment, prompt: `Part ${i}` }).id);
+    await tick();
+    manager.setCapacity(1);
+    expect(() => manager.setCapacity(7)).toThrow(/1 to 6/);
+    expect(() => manager.start(assignment)).toThrow("limit: 1");
+    expect(work.every(worker => !worker.input.signal.aborted)).toBe(true);
+    const waiting = manager.waitAny(ids.slice(2));
+    work[0]!.resolve("Not a dependency");
+    await manager.wait(ids[0]!);
+    work[3]!.resolve("Relevant");
+    expect(await waiting).toMatchObject({ id: ids[3], report: "Relevant" });
+    expect(() => manager.restart(ids[0]!)).toThrow("limit: 1");
   });
 
   it("keeps aborting assignments reserved and ignores late events and reports", async () => {

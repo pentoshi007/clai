@@ -111,6 +111,9 @@ describe("directed work and joins", () => {
       expect(input.takeDirection?.()).toBe("Check only the caller");
       expect(input.takeDirection?.()).toBeUndefined();
       expect(() => manager.start({ ...assignment, maxToolCalls: 151 })).toThrow(/150/);
+      for (const maxRuntimeMs of [999, 2000.5, 2_147_483_648]) {
+        expect(() => manager.start({ ...assignment, maxRuntimeMs })).toThrow(/maxRuntimeMs/);
+      }
     } finally {
       manager.dispose();
     }

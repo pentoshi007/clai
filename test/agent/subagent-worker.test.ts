@@ -22,7 +22,7 @@ import { customContextLimit } from "../../src/store/context-limits.js";
 import { currentSessionAffinity, withSessionAffinity } from "../../src/llm/session-affinity.js";
 import { createReasoningArtifact } from "../../src/llm/reasoning-artifacts.js";
 import { runSubagent } from "../../src/agent/subagents/worker.js";
-import { RESEARCH_SLICE_MS } from "../../src/agent/subagents/worker-budget.js";
+import { WORKER_IDLE_MS } from "../../src/agent/subagents/worker-budget.js";
 import { estimateMessagesTokens, estimateToolSchemaTokens } from "../../src/agent/request-accounting.js";
 import { cachePolicyFields } from "../../src/llm/cache-policy-fields.js";
 
@@ -483,7 +483,21 @@ describe("isolated read-only subagent worker", () => {
     expect(input.emit).toHaveBeenCalledWith(expect.objectContaining({ kind: "notice", text: expect.stringContaining("stop requested") }));
   });
 
-  it("settles at the research deadline even if a provider ignores abort", async () => {
+  it("keeps streaming beyond both old deadlines without leaking a timeout", async () => {
+    vi.useFakeTimers();
+    vi.mocked(streamWithProvider).mockImplementationOnce(async (_request, onToken) => {
+      for (const token of ["Status: ", "complete\n"]) {
+        await vi.advanceTimersByTimeAsync(WORKER_IDLE_MS - 1);
+        onToken(token);
+      }
+      return completion();
+    });
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    expect(streamWithProvider).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("pauses after a full idle interval even when the provider ignores abort", async () => {
     vi.useFakeTimers();
     let dispatch!: () => void;
     const started = new Promise<void>((resolve) => { dispatch = resolve; });
@@ -493,11 +507,11 @@ describe("isolated read-only subagent worker", () => {
     });
     const outcome = runSubagent(input);
     await started;
-    await vi.advanceTimersByTimeAsync(599_999);
+    await vi.advanceTimersByTimeAsync(WORKER_IDLE_MS - 1);
     const request = vi.mocked(streamWithProvider).mock.calls[0]![0];
     expect(request.signal?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    expect(await outcome).toEqual({ status: "paused", reason: "time", elapsedMs: 600_000, toolCalls: 0, recentCalls: [] });
+    expect(await outcome).toEqual({ status: "paused", reason: "idle", elapsedMs: WORKER_IDLE_MS, toolCalls: 0, recentCalls: [] });
     expect(request.signal?.aborted).toBe(true);
     expect(streamWithProvider).toHaveBeenCalledOnce();
     expect(runToolCall).not.toHaveBeenCalled();
@@ -505,11 +519,14 @@ describe("isolated read-only subagent worker", () => {
 
   it("does not mark an overdue model result complete before the timer callback", async () => {
     vi.useFakeTimers();
-    vi.mocked(streamWithProvider).mockImplementationOnce(async () => {
-      vi.setSystemTime(Date.now() + RESEARCH_SLICE_MS);
+    vi.mocked(streamWithProvider).mockImplementationOnce(async (_request, onToken) => {
+      vi.setSystemTime(Date.now() + 999);
+      onToken("Status: ");
+      vi.setSystemTime(Date.now() + 1);
       return completion();
     });
-    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "time", toolCalls: 0 });
+    const run = { ...input.run, maxRuntimeMs: 1000 };
+    await expect(runSubagent({ ...input, run })).resolves.toMatchObject({ status: "paused", reason: "time", toolCalls: 0 });
     expect(checkpoint?.finished).not.toBe(true);
     expect(streamWithProvider).toHaveBeenCalledOnce();
   });
@@ -528,9 +545,9 @@ describe("isolated read-only subagent worker", () => {
     });
     const work = runSubagent(input);
     await waiting;
-    await vi.advanceTimersByTimeAsync(RESEARCH_SLICE_MS);
+    await vi.advanceTimersByTimeAsync(WORKER_IDLE_MS);
     await expect(work).resolves.toMatchObject({ status: "paused", toolCalls: 1 });
-    await vi.advanceTimersByTimeAsync(RESEARCH_SLICE_MS);
+    await vi.advanceTimersByTimeAsync(WORKER_IDLE_MS);
     expect(streamWithProvider).toHaveBeenCalledTimes(2);
     const prompt = "Verify only the unresolved export and report now.";
     const modelChain = [{ provider: "openai" as const, model: "other" }, { provider: "openai" as const, model: "gpt-4.1" }];
@@ -558,8 +575,8 @@ describe("isolated read-only subagent worker", () => {
     });
     const work = runSubagent({ ...input, modelChain: routes });
     await started;
-    await vi.advanceTimersByTimeAsync(RESEARCH_SLICE_MS);
-    await expect(work).resolves.toMatchObject({ status: "paused", reason: "time" });
+    await vi.advanceTimersByTimeAsync(WORKER_IDLE_MS);
+    await expect(work).resolves.toMatchObject({ status: "paused", reason: "idle" });
     expect(checkpoint).toMatchObject({ route: routes[1], nativeTools: false });
     const prior = vi.mocked(streamWithProvider).mock.calls.at(-1)![0];
     vi.mocked(streamWithProvider).mockImplementation(async (request) => ({ ...completion(), provider: request.provider!, model: request.model! }));
@@ -582,8 +599,8 @@ describe("isolated read-only subagent worker", () => {
     ])).mockResolvedValueOnce(completion());
     const pending = runSubagent(input);
     await started;
-    await vi.advanceTimersByTimeAsync(RESEARCH_SLICE_MS);
-    await expect(pending).resolves.toMatchObject({ status: "paused", reason: "time", toolCalls: 2, recentCalls: [expect.stringContaining("src/example.ts"), expect.stringContaining('"src"')] });
+    await vi.advanceTimersByTimeAsync(WORKER_IDLE_MS);
+    await expect(pending).resolves.toMatchObject({ status: "paused", reason: "idle", toolCalls: 2, recentCalls: [expect.stringContaining("src/example.ts"), expect.stringContaining('"src"')] });
     expect(streamWithProvider).toHaveBeenCalledOnce();
     expect(checkpoint?.pending).toBeUndefined();
     expect(checkpoint?.messages.filter((message) => message.role === "tool").map((message) => [message.toolCallId, message.ok])).toEqual([["settled", true], ["slow", false], ["never", false]]);
@@ -599,10 +616,10 @@ describe("isolated read-only subagent worker", () => {
     vi.useFakeTimers();
     vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", [call("fs.read", { path: "src" })])).mockResolvedValue(completion());
     vi.mocked(runToolCall).mockImplementationOnce(async () => {
-      vi.setSystemTime(Date.now() + RESEARCH_SLICE_MS);
+      vi.setSystemTime(Date.now() + WORKER_IDLE_MS);
       return { ok: true, output: "example.ts" };
     });
-    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "time", toolCalls: 1 });
+    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "idle", toolCalls: 1 });
     expect(streamWithProvider).toHaveBeenCalledOnce();
     expect(checkpoint?.messages.at(-1)).toMatchObject({ role: "tool", ok: true });
   });
@@ -613,10 +630,10 @@ describe("isolated read-only subagent worker", () => {
       call("fs.read", { path: "src" }, "first"), call("fs.read", { path: "src/example.ts" }, "second"),
     ]));
     vi.mocked(runToolCall).mockImplementationOnce(async () => {
-      vi.setSystemTime(Date.now() + RESEARCH_SLICE_MS);
+      vi.setSystemTime(Date.now() + WORKER_IDLE_MS);
       return { ok: true, output: "example.ts" };
     });
-    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "time", toolCalls: 1 });
+    await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "idle", toolCalls: 1 });
     expect(runToolCall).toHaveBeenCalledOnce();
     expect(checkpoint?.messages.at(-1)).toMatchObject({ toolCallId: "second", ok: false });
   });

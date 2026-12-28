@@ -7,7 +7,7 @@ import { parseFsReadInput } from "../../tools/fs/read-input.js";
 import { prepareReadOnlyCall, READ_ONLY_TOOLS, workerToolResult, type ReadOnlyRegistry } from "./read-only-tools.js";
 import { displayScope, scopeContains } from "./scope.js";
 import { checkWorkspaceTarget, shellWrites } from "./write-boundary.js";
-import { isWorkerInspection } from "./inspection.js";
+import { checkWorktreeCommand, isWorkerInspection } from "./inspection.js";
 import type { SubagentSibling, SubagentToolAuthorizer, SubagentWorkspace } from "./types.js";
 import { isLinkedPath, rewriteWorkspaceCommand, sourcePath, sourceWorkspaceCommand, workspacePath } from "./workspace.js";
 
@@ -100,6 +100,7 @@ function prepareShell(context: ImplementCallContext, call: ToolCall): ToolCall {
   if (workspace.isolation === "shared" && !isWorkerInspection(prepared)) {
     throw new Error("Shared workspace: use inspection commands only. Hand off executable checks to the parent.");
   }
+  if (workspace.isolation === "worktree") checkWorktreeCommand(prepared);
   if (shellWrites(prepared, cwd).length) throw new Error("Use scoped filesystem tools for edits, not shell writes.");
   return prepared;
 }

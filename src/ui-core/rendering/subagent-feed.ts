@@ -287,6 +287,7 @@ function integrationLabel(run: SubagentRun): string | undefined {
 export function buildSubagentFeed(run: SubagentRun, entries: readonly SubagentFeedEntry[], now = Date.now()): SubagentFeed {
   const duration = subagentDurationLabel(run, now);
   const isolated = run.workspace?.isolation === "worktree";
+  const limits = [run.maxToolCalls && `${run.maxToolCalls} tool calls`, run.maxRuntimeMs && `${run.maxRuntimeMs / 1000}s`].filter(Boolean);
   return {
     title: run.title,
     status: run.status,
@@ -298,7 +299,7 @@ export function buildSubagentFeed(run: SubagentRun, entries: readonly SubagentFe
     mode: run.mode === "implement" ? `implement · scope ${displayScope(run.scope ?? [], run.workspace?.source ?? run.cwd).join(", ")}` : undefined,
     checkpoint: run.status === "paused" && run.pause
       ? `${pauseDescription(run.pause)} · /subagents restart ${run.id} <direction> or /subagents stop ${run.id}`
-      : run.maxToolCalls ? `Limit: ${run.maxToolCalls} tool calls per attempt` : undefined,
+      : limits.length ? `Limit: ${limits.join(" or ")} per attempt` : undefined,
     integration: integrationLabel(run),
     prompt: run.prompt,
     context: run.context || undefined,

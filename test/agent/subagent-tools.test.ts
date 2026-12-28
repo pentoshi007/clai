@@ -111,8 +111,21 @@ describe("parent subagent tool boundary", () => {
     const { manager, context, signal } = fixture();
     manager.wait.mockImplementation(async () => ({ ...run, status: "running", report: undefined }));
     const result = await runSubagentTool({ name: "subagent.wait", args: { id: run.id, timeoutMs: 1 } }, context, signal);
-    expect(data(result.output).status).toBe("running");
+    expect(data(result.output)).toMatchObject({ status: "running", timedOut: true, timeoutMs: 10_000 });
+    expect(manager.wait).toHaveBeenCalledWith(run.id, 10_000, signal);
     expect(manager.acknowledgeResult).not.toHaveBeenCalled();
+  });
+
+  it("waits for a selected group without polling or losing its receipt", async () => {
+    const { manager, context, signal } = fixture();
+    const ids = [run.id, "next-child"];
+    const result = await runSubagentTool({ name: "subagent.wait", args: { ids } }, context, signal);
+    expect(manager.waitAny).toHaveBeenCalledWith(ids, undefined, signal);
+    expect(result.subagentReceipt).toMatchObject({ id: run.id, attempt: run.attempt });
+    for (const args of [{ ids: [] }, { ids: [run.id, run.id] }, { ids, id: run.id }, { ids: [1] }, { timeoutMs: 3_600_001 }]) {
+      expect((await runSubagentTool({ name: "subagent.wait", args }, context, signal)).ok).toBe(false);
+    }
+    expect(manager.waitAny).toHaveBeenCalledOnce();
   });
 
   it("preserves a ready result if cancellation wins before join continuation", async () => {

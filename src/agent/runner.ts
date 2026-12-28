@@ -360,7 +360,7 @@ async function composeConversation(turn: Turn, reaContext: string | undefined) {
   });
   const orchestrating = session.subagents?.enabled ?? false;
   const strategy = orchestrating ? resolveSubagentStrategy({ provider: loop.provider, model: loop.model }, turn.config) : undefined;
-  sections.push(orchestrationContext(orchestrating, strategy));
+  sections.push(orchestrationContext(orchestrating, strategy, session.subagents?.capacity));
   if (reaContext) sections.push(reaContext);
   const planContextTracker = getReliabilityPolicy().planDeltas
     ? (session.planContextTracker ??= createPlanContextTracker(turn.identity)) : undefined;

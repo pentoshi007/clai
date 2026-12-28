@@ -46,6 +46,26 @@ describe("subagent resource bounds", () => {
     }
   });
 
+  it("archives only superseded attempts and never rewrites inactive history on disposal", async () => {
+    const store = { load: () => [], save: vi.fn(), saveAttempt: vi.fn(), remove: vi.fn() };
+    const manager = new SubagentManager("archive", { store, worker: async input => `Result ${input.run.attempt}` });
+    try {
+      manager.setEnabled(true);
+      const { id } = manager.start(assignment);
+      await manager.wait(id);
+      manager.acknowledgeResult(id, 1);
+      expect(store.saveAttempt).not.toHaveBeenCalled();
+      manager.restart(id);
+      await manager.wait(id);
+      expect(store.saveAttempt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id, attempt: 1, report: "Result 1" }));
+      store.save.mockClear();
+      manager.dispose();
+      expect(store.save).not.toHaveBeenCalled();
+    } finally {
+      manager.dispose();
+    }
+  });
+
   it("evicts idle private transcripts, not reports or live checkpoints", async () => {
     const manager = new SubagentManager("bounded-history", { worker: async input => {
       input.saveCheckpoint?.({ messages: [{ role: "user", content: "private context" }] });

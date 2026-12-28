@@ -173,6 +173,7 @@ class SubagentAttempt {
   private applyFollowup(): void {
     if (!this.pendingFollowup) return;
     this.messages.push(followupMessage(this.pendingFollowup));
+    this.direction = undefined;
     this.pendingFollowup = undefined;
     this.reportReason = undefined;
     this.modelOnlyRounds = 0;
@@ -229,7 +230,7 @@ class SubagentAttempt {
     const repeats = this.research ? 0 : this.countImplementationResult(call, result);
     const progressed = result.ok && (this.research ? !result.suppressedRepeat : repeats === 1);
     this.appendResult(call, result, progressed);
-    this.slice.checkAfterTool();
+    this.slice.checkAfterTool(progressed);
     if (repeats >= 8) throw new Error("Implementation subagent repeated the same tool with unchanged output eight times.");
     return progressed;
   }
@@ -334,10 +335,13 @@ class SubagentAttempt {
         this.prepareRoute(route, this.candidates.indexOf(route));
         this.compact();
         this.slice.checkTime();
-        return streamSubagentReply(this.request(route), this.input, this.messages, Boolean(this.reportReason), this.slice.signal, () => this.meter.invalidate());
+        return streamSubagentReply(this.request(route), this.input, this.messages, Boolean(this.reportReason), {
+          deadline: this.slice.signal, onHistoryChange: () => this.meter.invalidate(), onOutput: this.slice.progress,
+        });
       },
     });
     this.slice.checkTime();
+    this.slice.progress();
     return result.value;
   }
 

@@ -10,12 +10,16 @@ function gitInspection([subcommand, ...args]: string[]): boolean {
   return !args.some(arg => GIT_EFFECT.test(arg) || (subcommand === "grep" && /^-[^-]*O/.test(arg)));
 }
 
-export function isWorkerInspection(call: ToolCall): boolean {
-  if (typeof call.args.command !== "string") return false;
+function workerSegments(call: ToolCall) {
+  if (typeof call.args.command !== "string") return [];
   const command = call.args.command
     .replace(/(\s--(?:include|exclude|glob|iglob)=)\*\.(?=[\w.-]+(?:\s|$))/g, "$1_.")
     .replace(/\s(?:[12])?>\s*\/dev\/null(?=\s|$)/g, " ");
-  const segments = foregroundShellSegments({ ...call, args: { ...call.args, command } });
+  return foregroundShellSegments({ ...call, args: { ...call.args, command } });
+}
+
+export function isWorkerInspection(call: ToolCall): boolean {
+  const segments = workerSegments(call);
   return segments.length > 0 && segments.every(({ words }) => {
     const name = words[0]?.value.toLowerCase().replace(/\.exe$/, "");
     const args = words.slice(1).map(word => word.value);
@@ -23,4 +27,18 @@ export function isWorkerInspection(call: ToolCall): boolean {
     if (name === "cd") return args.length === 1;
     return Boolean(name && isReadOnlyInspection(name, args));
   });
+}
+
+export function checkWorktreeCommand(call: ToolCall): void {
+  const segments = workerSegments(call);
+  if (!segments.length) throw new Error("Use a simple foreground check with quoted globs, no redirection or dynamic commands.");
+  for (const { words } of segments) {
+    const [head, ...args] = words.map(word => word.value);
+    const name = head?.split(/[\\/]/).at(-1)?.toLowerCase().replace(/\.(?:exe|cmd)$/, "");
+    if (name === "git" && !gitInspection(args)) throw new Error("Only read-only Git inspection is allowed in a worker checkout.");
+    const action = args.find(arg => !arg.startsWith("-"));
+    if (name && /^(npm|yarn|pnpm|bun|pip3?|cargo|gem|composer)$/.test(name) && /^(i|install|ci|add|remove|uninstall|upgrade|update|link|publish)$/.test(action ?? "")) {
+      throw new Error("Do not change dependencies from a worker checkout. Report the required change to the parent.");
+    }
+  }
 }

@@ -7,10 +7,17 @@ import type { Identity } from "../../identity.js";
 export type SubagentStatus = "running" | "stopping" | "paused" | "completed" | "partial" | "stopped" | "error";
 
 export const SUBAGENT_CALL_LIMITS = Object.freeze({ research: 150, implement: 300 });
+export const MAX_SUBAGENT_RUNTIME_MS = 2_147_483_647;
+export const DEFAULT_SUBAGENT_CAPACITY = 3;
+export const MAX_SUBAGENT_CAPACITY = 6;
+
+export function validWorkerRuntime(ms: number): boolean {
+  return Number.isSafeInteger(ms) && ms >= 1000 && ms <= MAX_SUBAGENT_RUNTIME_MS;
+}
 
 export interface SubagentPause {
   readonly status: "paused";
-  readonly reason: "time" | "tool_calls" | "duplicate_reads" | "invalid_replies";
+  readonly reason: "time" | "idle" | "tool_calls" | "duplicate_reads" | "invalid_replies";
   readonly elapsedMs: number;
   readonly toolCalls: number;
   readonly recentCalls: readonly string[];
@@ -58,6 +65,7 @@ export type SubagentToolAuthorizer = (call: ToolCall, decision: RiskDecision) =>
 export interface SubagentAssignment {
   readonly title: string;
   readonly maxToolCalls?: number | undefined;
+  readonly maxRuntimeMs?: number | undefined;
   readonly mode?: SubagentMode | undefined;
   readonly scope?: readonly string[] | undefined;
   readonly prompt: string;

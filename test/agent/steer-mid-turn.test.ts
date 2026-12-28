@@ -334,8 +334,10 @@ describe("mid-turn steering delivery", () => {
 
     expect(steered).toBe(true);
     expect(statusWhenSteered).toBe("running");
-    expect(observed[2]!.at(-1)).toMatchObject({ role: "user", content: "steer while waiting" });
-    expect(observed[2]!.filter((message) => message.content === "steer while waiting")).toHaveLength(1);
+    expect(observed[1]!.at(-1)).toMatchObject({ role: "user", content: "steer while waiting" });
+    for (const messages of observed.slice(1)) {
+      expect(messages.filter((message) => message.content === "steer while waiting")).toHaveLength(1);
+    }
     expect(outcome.answer).toContain(`answer ${observed.length}`);
     expect(manager.get(run.id)?.status).toBe("stopped");
     expect(inbox.settled).toEqual([[1]]);

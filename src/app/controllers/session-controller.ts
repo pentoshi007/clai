@@ -730,6 +730,7 @@ export class SessionController implements Disposable {
 
   setMode(mode: Mode): void {
     this.mode = mode;
+    this.subagentsValue.setImplementationAllowed(mode === "agent");
     this.notifyState();
     this.goal.scheduleWake();
   }
@@ -1019,6 +1020,7 @@ export class SessionController implements Disposable {
       onOperationUsage: (snapshot, subagentId) => this.recordAuxiliaryOperation(snapshot, subagentId),
       authorize: (call, decision) => this.authorizeSubagentTool(call, decision.reason),
     });
+    manager.setImplementationAllowed(this.mode === "agent");
     this.ultraOrchestration = this.thinkingValue.ultra === true;
     if (this.ultraOrchestration) manager.setEnabled(true);
     return manager;

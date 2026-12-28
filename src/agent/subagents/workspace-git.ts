@@ -90,7 +90,10 @@ export async function snapshotTree(top: string, excludes: readonly string[], sig
       await utimes(index, seedTimeSeconds, seedTimeSeconds);
     }
     const env = { GIT_INDEX_FILE: index };
-    await git(["add", "-A", "--", ".", ...excludes.map((path) => `:(exclude,literal)${path}`)], { cwd: top, env, signal });
+    const excludedDirectories = excludes.map(path => process.platform === "win32"
+      ? `:(exclude,glob)${path.replace(/[\[\]*?]/g, char => `\\${char}`)}/**`
+      : `:(exclude,literal)${path}`);
+    await git(["add", "-A", "--", ".", ...excludedDirectories], { cwd: top, env, signal });
     return await git(["write-tree"], { cwd: top, env, signal });
   } finally {
     await rm(index, { force: true }).catch(() => undefined);
