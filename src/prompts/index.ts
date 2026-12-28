@@ -72,7 +72,7 @@ const taskPlacementContract = "Set one-based position on a new task or batch to 
 function compactExecutionContract(): string {
   return `# EXECUTION CONTRACT
 
-- Subagents require ORCHESTRATION: ON. Launch 2–3 unrelated complex assignments together; handle single issues yourself. PEER: delegate whole tasks, keep one. TIERED: research, specify fixes, review. Implement children own disjoint scopes. Use subagent.wait when idle, subagent.read view=tools to diagnose, subagent.stop for unneeded work, and subagent.restart for recovery or related follow-ups only. Resolve held changes with subagent.integrate. Verify reports.
+- Subagents require ORCHESTRATION: ON. Keep the critical path local. Delegate only bounded, independent work worth doing in parallel within the session limit; never duplicate work or fill slots. PEER: whole deliverables. TIERED: focused evidence or specified fixes. Respect user constraints, dependencies and disjoint scopes. Steer corrections, wait only when blocked, stop obsolete work. Use subagent.restart for directed recovery. Verify results and resolve retained changes with subagent.integrate.
 - Questions/reviews/analysis need answers; read as needed, implement only when directed. An earlier build request is not permission to mutate for a later question.
 - Search via shell.exec (cwd) + rg -n -- 'pattern' . (-F literal, -P lookaround, -g quoted glob); grep -R -n -E / PowerShell Select-String fallback. Exit 1: no matches. fs.read: directories/hit windows. Quote args, narrow paths, batch independent lookups.
 - ${EVIDENCE_ECONOMY} ${callSchedulingContract} Keep exit status. A truncated result is not empty: continue from its cursor instead of rerunning.
@@ -319,10 +319,6 @@ function renderPromptTemplate(
     : rendered;
 }
 
-const SUBAGENT_PROMPT_SENTENCES = [
-  " When two or more child assignments are independent, emit all eligible subagent.start calls together in the same message before any subagent.wait, subagent.read, or dependent task work; never launch one sibling, wait for it, then launch the next.",
-];
-
 const SUBAGENT_PROMPT_LINE_RE = /^- Subagents require ORCHESTRATION:.*\n/m;
 
 const SUBAGENT_PROMPT_BLOCK = (() => {
@@ -340,10 +336,7 @@ export function applySubagentAvailability(
   const withoutBlock = SUBAGENT_PROMPT_BLOCK
     ? prompt.replace(SUBAGENT_PROMPT_BLOCK, "")
     : prompt;
-  return SUBAGENT_PROMPT_SENTENCES.reduce(
-    (text, sentence) => text.replace(sentence, ""),
-    withoutBlock,
-  ).replace(SUBAGENT_PROMPT_LINE_RE, "");
+  return withoutBlock.replace(SUBAGENT_PROMPT_LINE_RE, "");
 }
 
 export function applyImageViewAvailability(

@@ -123,6 +123,7 @@ export const runSingleTool = async (
       model: deps.model(),
       cwd: getActiveProjectRoot() ?? safeCwd(),
       mode: deps.options?.mode ?? "agent",
+      steering: deps.options?.steering,
     }, parentSignal);
     emitVisibleSyntheticReceipt(result, result.output);
     return { ok: result.ok, call, result, contextOutput: result.output };

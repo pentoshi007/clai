@@ -115,6 +115,28 @@ describe("subagent presentation", () => {
     expect(text).not.toContain("In progress");
   });
 
+  it("shows the budget, pause decision and retained integration failure in the shared inspector", () => {
+    expect(formatSubagentRun(run([], { maxToolCalls: 8 }))).toContain("8 tool calls per attempt");
+    expect(formatSubagentRun(run([], { maxRuntimeMs: 60_000 }))).toContain("60s per attempt");
+    const paused = formatSubagentRun(run([], {
+      mode: "implement", status: "paused", queuedDirection: "Review the export",
+      pause: { status: "paused", reason: "idle", elapsedMs: 1_800_000, toolCalls: 2, recentCalls: [] },
+      integration: { status: "held", detail: "Out of scope: src/auth.ts", files: [] },
+    }));
+    expect(paused).toContain("Out of scope: src/auth.ts");
+    expect(paused).toContain("use queued direction");
+    expect(paused).toContain("Queued direction: Review the export");
+    expect(paused).toContain("no worker output or progress");
+    const text = formatSubagentRun(run([], {
+      mode: "implement", status: "paused", pause: { status: "paused", reason: "tool_calls", elapsedMs: 1200, toolCalls: 8, recentCalls: [] },
+      integration: { status: "failed", detail: "Outside scope", files: [] },
+    }));
+    expect(text).toContain("8 tool calls this slice");
+    expect(text).toContain("/subagents restart inspector <direction>");
+    expect(text).toContain("/subagents stop inspector");
+    expect(text).toContain("integration failed · Outside scope");
+  });
+
   it("distinguishes partial work and evidence-only recovery from exact continuation", () => {
     const text = formatSubagentRun(run([
       { kind: "assistant", text: "Status: complete\nMore evidence is needed." },

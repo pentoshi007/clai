@@ -4,6 +4,7 @@ import { redactSecrets } from "../../llm/provider.js";
 import { parseFsReadSections } from "../../tools/fs/read-sections.js";
 import { subagentDurationLabel } from "./duration.js";
 import { displayScope } from "../../agent/subagents/scope.js";
+import { pauseDescription } from "../../agent/subagents/handoff.js";
 import { clipToColumns, wrapPagerLine } from "./pager-chrome.js";
 import { renderMarkdownLines } from "./render-markdown-lines.js";
 import { sanitizeDisplayText } from "./sanitize-display.js";
@@ -52,6 +53,7 @@ export interface SubagentFeed {
   readonly id: string;
   readonly recovery: string | undefined;
   readonly mode?: string | undefined;
+  readonly checkpoint?: string | undefined;
   readonly integration?: string | undefined;
   readonly prompt: string;
   readonly context: string | undefined;
@@ -278,12 +280,14 @@ function integrationLabel(run: SubagentRun): string | undefined {
   const files = integration.files.length ? ` · ${integration.files.length} file${integration.files.length === 1 ? "" : "s"}` : "";
   const conflicts = integration.conflicts?.length ? ` · conflicts: ${integration.conflicts.join(", ")}` : "";
   const markers = integration.markers?.length ? ` · markers in ${integration.markers.join(", ")}` : "";
-  return `${INTEGRATION_LABEL[integration.status]}${files}${conflicts}${markers}`;
+  const detail = integration.detail ? ` · ${integration.detail}` : "";
+  return `${INTEGRATION_LABEL[integration.status]}${files}${conflicts}${markers}${detail}`;
 }
 
 export function buildSubagentFeed(run: SubagentRun, entries: readonly SubagentFeedEntry[], now = Date.now()): SubagentFeed {
   const duration = subagentDurationLabel(run, now);
   const isolated = run.workspace?.isolation === "worktree";
+  const limits = [run.maxToolCalls && `${run.maxToolCalls} tool calls`, run.maxRuntimeMs && `${run.maxRuntimeMs / 1000}s`].filter(Boolean);
   return {
     title: run.title,
     status: run.status,
@@ -293,9 +297,12 @@ export function buildSubagentFeed(run: SubagentRun, entries: readonly SubagentFe
     id: run.id,
     recovery: run.recovery ? RECOVERY_LABEL[run.recovery] : undefined,
     mode: run.mode === "implement" ? `implement · scope ${displayScope(run.scope ?? [], run.workspace?.source ?? run.cwd).join(", ")}` : undefined,
+    checkpoint: run.status === "paused" && run.pause
+      ? `${pauseDescription(run.pause)} · /subagents restart ${run.id}${run.queuedDirection ? " (use queued direction)" : " <direction>"} or /subagents stop ${run.id}`
+      : limits.length ? `Limit: ${limits.join(" or ")} per attempt` : undefined,
     integration: integrationLabel(run),
     prompt: run.prompt,
-    context: run.context || undefined,
+    context: [run.context, run.queuedDirection && `Queued direction: ${run.queuedDirection}`].filter(Boolean).join("\n\n") || undefined,
     entries,
     report: run.report ? { heading: run.status === "partial" ? "Partial report · investigation unfinished" : "Report", text: run.report } : undefined,
     error: run.error ? { heading: run.status === "stopped" ? "Stopped" : "Error", text: run.error } : undefined,
@@ -352,6 +359,7 @@ function subagentFeedLines(feed: SubagentFeed): SubagentFeedLine[] {
     ...(feed.duration ? [[{ text: feed.duration, fg: "muted" as const }]] : []),
     field("Workspace: ", feed.cwd),
     ...(feed.mode ? [field("Mode: ", feed.mode)] : []),
+    ...(feed.checkpoint ? [field("Checkpoint: ", feed.checkpoint)] : []),
     ...(feed.integration ? [field("Integration: ", feed.integration)] : []),
     field("Agent: ", feed.id),
     ...(feed.recovery ? [field("Recovery: ", feed.recovery)] : []),
@@ -480,7 +488,8 @@ export function renderSubagentFeed(feed: SubagentFeed, appearance: SubagentFeedA
   ]);
   out.row([{ text: "  Workspace ", fg: "hint" }, { text: feed.cwd, fg: "muted" }]);
   if (feed.mode) out.row([{ text: "  Mode ", fg: "hint" }, { text: feed.mode, fg: "muted" }]);
-  if (feed.integration) out.row([{ text: "  Integration ", fg: "hint" }, { text: feed.integration, fg: /held|conflict|failed/.test(feed.integration) ? "activity" : "muted" }]);
+  if (feed.checkpoint) out.wrapped(feed.checkpoint, { text: "  ", fg: "hint" }, feed.status === "paused" ? "activity" : "muted");
+  if (feed.integration) out.wrapped(feed.integration, { text: "  Integration ", fg: "hint" }, /held|conflict|failed/.test(feed.integration) ? "activity" : "muted");
   if (feed.recovery) out.row([{ text: "  Recovery ", fg: "hint" }, { text: feed.recovery, fg: "muted" }]);
   out.gap();
   out.wrapped(feed.prompt, { text: "› ", fg: "userBorder" }, "foreground");

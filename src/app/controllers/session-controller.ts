@@ -730,6 +730,7 @@ export class SessionController implements Disposable {
 
   setMode(mode: Mode): void {
     this.mode = mode;
+    this.subagentsValue.setImplementationAllowed(mode === "agent");
     this.notifyState();
     this.goal.scheduleWake();
   }
@@ -986,17 +987,29 @@ export class SessionController implements Disposable {
     if (enabled) this.subagentDelivery.activate();
   }
 
+  private actionableSubagent(id: string): SubagentRun {
+    const run = this.subagentsValue.get(id);
+    if (!run) throw new Error(`Unknown subagent: ${id}`);
+    if (run.mode === "implement" && this.mode !== "agent") throw new Error("Switch to agent mode to direct or integrate implementation work.");
+    return run;
+  }
+
   async integrateSubagent(id: string, action: "apply" | "discard"): Promise<SubagentRun> {
-    const run = await this.subagentsValue.integrate(id, action);
+    const { attempt } = this.actionableSubagent(id);
+    const run = await this.subagentsValue.integrate(id, action, attempt);
     this.notifyState();
     return run;
   }
 
-  restartSubagent(id: string): void {
-    const run = this.subagentsValue.get(id);
-    if (run?.status === "paused") {
-      this.subagentsValue.restart(id, { prompt: "Use retained evidence; resolve only the missing part of the original question, then report immediately." }, { attempt: run.attempt });
-    } else this.subagentsValue.restart(id);
+  steerSubagent(id: string, prompt: string): void {
+    const { attempt } = this.actionableSubagent(id);
+    this.subagentsValue.steer(id, attempt, prompt);
+  }
+
+  restartSubagent(id: string, prompt?: string): void {
+    const { status, attempt, queuedDirection } = this.actionableSubagent(id);
+    if (status === "paused" && !prompt && !queuedDirection) throw new Error(`Name the remaining work: /subagents restart ${id} <direction>`);
+    this.subagentsValue.restart(id, prompt ? { prompt } : undefined, { attempt });
     this.subagentDelivery.activate();
   }
 
@@ -1007,6 +1020,7 @@ export class SessionController implements Disposable {
       onOperationUsage: (snapshot, subagentId) => this.recordAuxiliaryOperation(snapshot, subagentId),
       authorize: (call, decision) => this.authorizeSubagentTool(call, decision.reason),
     });
+    manager.setImplementationAllowed(this.mode === "agent");
     this.ultraOrchestration = this.thinkingValue.ultra === true;
     if (this.ultraOrchestration) manager.setEnabled(true);
     return manager;

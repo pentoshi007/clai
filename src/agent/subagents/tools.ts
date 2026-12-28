@@ -1,27 +1,29 @@
 import type { ToolCall, ToolResult, ProviderId, SubagentResultReceipt } from "../../types.js";
 import type { SubagentManager } from "./manager.js";
-import type { SubagentMode, SubagentRun } from "./types.js";
+import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, type SubagentMode, type SubagentRun } from "./types.js";
 import type { ResolvedSubagentStrategy } from "./strategy.js";
 import { displayScope, normalizeScope } from "./scope.js";
 import { isImplementMutation } from "./implement-tools.js";
+import { resolve } from "node:path";
 import { resolveToolPath } from "../project-root.js";
+import { shellWrites } from "./write-boundary.js";
+import { needsSubagentAttention, subagentAwaitsIntegration } from "./attention.js";
+import { waitUntilSteered, type SteerInbox } from "../turn/steering.js";
 import { SUBAGENT_TOOL_NAMES } from "../../tools/definitions/subagents.js";
 import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js";
 import { redactSecretsCached } from "../../store/redaction-cache.js";
 import { excerpt, recentToolExchanges } from "./diagnostics.js";
-import { deliveryEvidence, PAUSE_DECISION, pauseDescription } from "./research-handoff.js";
+import { deliveryEvidence, PAUSE_DECISION, pauseDescription } from "./handoff.js";
 
 export function isSubagentTool(name: string): boolean {
   return (SUBAGENT_TOOL_NAMES as readonly string[]).includes(name);
 }
 
-export function orchestrationContext(enabled: boolean, strategy?: ResolvedSubagentStrategy): string {
+export function orchestrationContext(enabled: boolean, strategy?: ResolvedSubagentStrategy, capacity = DEFAULT_SUBAGENT_CAPACITY): string {
   if (!enabled) return "ORCHESTRATION: OFF. Subagent tools are disabled. Only the user can enable them with /orchestration on.";
   if (!strategy) return "ORCHESTRATION: ON. Follow the orchestration rules in your instructions.";
   const route = `${strategy.route.provider}/${strategy.route.model}`;
-  return strategy.strategy === "peer"
-    ? `ORCHESTRATION: ON · STRATEGY: PEER. Subagents run ${route}, equivalent to your own model. Delegate each large independent task whole as mode=implement (the child researches, fixes and verifies it); brief the problem and boundaries instead of pre-reading its files, keep one task for yourself, and use mode=research only for questions that need no edits.`
-    : `ORCHESTRATION: ON · STRATEGY: TIERED. Subagents run ${route}, a different model from yours. Gather evidence with mode=research children, analyze it yourself, then hand each fix to a mode=implement child with an exact specification. Do not implement delegated fixes yourself; review integrated diffs and own final verification.`;
+  return `ORCHESTRATION: ON · STRATEGY: ${strategy.strategy.toUpperCase()} · ${route} · concurrent limit ${capacity}. Delegate only if it saves work or time. Keep the critical path local.`;
 }
 
 const modeOf = (run: Pick<SubagentRun, "mode">): SubagentMode => run.mode ?? "research";
@@ -35,10 +37,13 @@ export function subagentEvidenceHeader(runs: readonly Pick<SubagentRun, "mode">[
 function summary(run: SubagentRun) {
   return {
     id: run.id, title: run.title, mode: modeOf(run), status: run.status, attempt: run.attempt,
-    updatedAt: run.updatedAt, reportAvailable: Boolean(run.report), error: run.error, recovery: run.recovery,
+    updatedAt: run.updatedAt, reportAvailable: Boolean(run.report), error: run.error && excerpt(run.error, 640), recovery: run.recovery,
+    ...(run.maxToolCalls !== undefined ? { maxToolCalls: run.maxToolCalls } : {}),
+    ...(run.maxRuntimeMs !== undefined ? { maxRuntimeMs: run.maxRuntimeMs } : {}),
     lastKnownSummaryAttempt: run.lastKnownSummary?.attempt,
+    ...(run.queuedDirection ? { queuedDirection: excerpt(run.queuedDirection, 320) } : {}),
     ...(run.status === "paused" && run.pause ? { checkpoint: pauseDescription(run.pause) } : {}),
-    ...(run.scope?.length ? { scope: displayScope(run.scope, run.workspace?.source ?? run.cwd) } : {}),
+    ...(run.scope?.length && run.status === "running" ? { scope: displayScope(run.scope, run.workspace?.source ?? run.cwd) } : {}),
     ...(run.integration ? { integration: run.integration.status } : {}),
   };
 }
@@ -48,30 +53,30 @@ function integrationView(run: SubagentRun) {
   if (!integration) return run.workspace?.isolation === "worktree" && run.status !== "running" && run.status !== "stopping"
     ? { integration: { status: "held", note: "Changes were not integrated; apply or discard them with subagent.integrate.", checkout: run.workspace.checkout } }
     : {};
-  const pending = integration.status === "held" || integration.status === "conflict";
+  const pending = subagentAwaitsIntegration(run);
   const guidance = {
-    applied: integration.markers?.length ? "Merged into the main workspace; resolve the conflict markers in the listed files." : "Merged into the main workspace. Review the changes before relying on them.",
-    held: "Not merged because the child did not complete. Inspect the checkout, then call subagent.integrate with apply or discard.",
-    conflict: "Not merged: the main workspace changed the same lines. Inspect both versions, then call subagent.integrate apply (writes conflict markers) or discard.",
-    discarded: "Changes were discarded.",
-    none: "The child made no file changes.",
-    direct: "The child edited the main workspace directly (no git isolation).",
-    failed: "Integration failed; the child's changes were not merged.",
+    applied: integration.markers?.length ? "Resolve conflict markers before continuing." : "Merged. Review the changes.",
+    held: "Not merged. Review before continuing, applying or discarding.",
+    conflict: "Not merged. Review both versions. Applying may write conflict markers.",
+    discarded: "Changes discarded.",
+    none: "No changes.",
+    direct: "Edited in place without git isolation.",
+    failed: "Integration failed. Inspect the workspace before retrying or discarding.",
   }[integration.status];
   return { integration: {
-    status: integration.status, note: guidance, files: integration.files,
-    ...(integration.conflicts?.length ? { conflicts: integration.conflicts } : {}),
-    ...(integration.markers?.length ? { markers: integration.markers } : {}),
-    ...(integration.detail ? { detail: integration.detail } : {}),
+    status: integration.status, note: guidance, fileCount: integration.files.length,
+    files: integration.files.slice(0, 4).map(file => excerpt(file.path, 160)),
+    conflicts: integration.conflicts?.length, markers: integration.markers?.length,
+    ...(integration.detail ? { detail: excerpt(integration.detail, 320) } : {}),
     ...(pending && run.workspace ? { checkout: run.workspace.checkout } : {}),
-    ...(integration.patch ? { patch: integration.patch, ...(integration.patchTruncated ? { patchTruncated: true } : {}) } : {}),
+    ...(integration.files.length || integration.patch ? { details: "subagent.read view=changes" } : {}),
   } };
 }
 
 export function subagentResult(run: SubagentRun, offset = 0, length = 24_000, activityArtifact?: string) {
   const evidence = deliveryEvidence(run);
   const report = evidence?.slice(offset, offset + length);
-  if (run.status === "paused" && run.pause) return { ...summary(run), recentCalls: run.pause.recentCalls, decision: PAUSE_DECISION, report: undefined, reportOffset: 0 };
+  if (run.status === "paused" && run.pause) return { ...summary(run), ...integrationView(run), recentCalls: run.pause.recentCalls, decision: PAUSE_DECISION, report: undefined, reportOffset: 0 };
   return { ...summary(run), report, reportOffset: offset, reportLength: evidence?.length, nextOffset: moreToRead(evidence, offset, length),
     ...(offset === 0 && modeOf(run) === "implement" ? integrationView(run) : {}),
     ...(!evidence ? { recentActivity: run.events.slice(-3).map((event) => ({ kind: event.kind, text: excerpt(event.text, 480) })), activityArtifact } : {}),
@@ -79,14 +84,22 @@ export function subagentResult(run: SubagentRun, offset = 0, length = 24_000, ac
 }
 
 export function subagentWriteOwner(manager: SubagentManager | undefined, call: ToolCall): SubagentRun | undefined {
-  if (!manager || !isImplementMutation(call.name)) return undefined;
+  if (!manager) return;
+  if (call.name === "shell.exec" && manager.hasActiveWriters) {
+    for (const target of shellWrites(call, resolveToolPath("."))) {
+      const path = target.homeExpansion ? resolveToolPath(target.path) : resolve(resolveToolPath(target.cwd), target.path);
+      const owner = manager.ownerOf(path, true);
+      if (owner) return owner;
+    }
+  }
+  if (!isImplementMutation(call.name)) return;
   const args = call.args ?? {};
   const paths = call.name === "fs.writeMany" && Array.isArray(args.files)
     ? args.files.map((file) => (file && typeof file === "object" ? (file as Record<string, unknown>).path : undefined))
     : [args.path];
   for (const path of paths) {
     if (typeof path !== "string" || !path.trim()) continue;
-    const owner = manager.ownerOf(resolveToolPath(path));
+    const owner = manager.ownerOf(resolveToolPath(path), call.name === "fs.delete");
     if (owner) return owner;
   }
   return undefined;
@@ -107,7 +120,14 @@ function integer(value: unknown, fallback: number, maximum: number): number {
   return value;
 }
 
-type ParentContext = { manager?: SubagentManager | undefined; provider: ProviderId; model: string; cwd: string; mode?: string | undefined };
+interface ParentContext {
+  manager?: SubagentManager | undefined;
+  provider: ProviderId;
+  model: string;
+  cwd: string;
+  mode?: string | undefined;
+  steering?: SteerInbox | undefined;
+}
 
 function childId(args: ToolCall["args"]): string {
   return text(args.id, "id", 128);
@@ -137,6 +157,8 @@ function startChild(manager: SubagentManager, args: ToolCall["args"], context: P
   if (mode === "research" && args.scope !== undefined) throw new Error("scope applies only to mode=implement.");
   const scope = mode === "implement" ? normalizeScope(args.scope, context.cwd) : undefined;
   return childResult(summary(manager.start({ title, prompt, context: details, cwd: context.cwd, provider: context.provider, model: context.model,
+    ...(args.maxToolCalls !== undefined ? { maxToolCalls: integer(args.maxToolCalls, 1, SUBAGENT_CALL_LIMITS[mode]) } : {}),
+    ...(args.maxRuntimeMs !== undefined ? { maxRuntimeMs: integer(args.maxRuntimeMs, 1000, MAX_SUBAGENT_RUNTIME_MS) } : {}),
     ...(mode === "implement" ? { mode, scope } : {}) })));
 }
 
@@ -171,6 +193,38 @@ function tailEvents(run: SubagentRun, limit: number) {
   }).reverse();
 }
 
+function pageOffset(value: unknown, total: number): number {
+  if (value === undefined) return 0;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > total) throw new Error("Invalid offset.");
+  return value;
+}
+
+function listChildren(manager: SubagentManager, args: ToolCall["args"]): ToolResult {
+  const runs = [...manager.list()].sort((a, b) => Number(needsSubagentAttention(b)) - Number(needsSubagentAttention(a)) || b.updatedAt - a.updatedAt);
+  const offset = pageOffset(args.offset, runs.length);
+  const end = offset + integer(args.limit, 10, 20);
+  const page = runs.slice(offset, end);
+  const output = page.map(run => ({ id: run.id, attempt: run.attempt, title: run.title, status: run.status, mode: modeOf(run),
+    recovery: run.recovery, integration: run.integration?.status, reportAvailable: Boolean(run.report), lastKnownSummaryAttempt: run.lastKnownSummary?.attempt }));
+  if (end >= runs.length && !offset) return childResult(output);
+  return { ok: true, output: `${subagentEvidenceHeader(page)}\n${JSON.stringify({ runs: output, nextOffset: end < runs.length ? end : undefined })}` };
+}
+
+function readChanges(run: SubagentRun, args: ToolCall["args"]): ToolResult {
+  if (run.mode !== "implement") throw new Error("Only implementation children have changes.");
+  const integration = run.integration;
+  const text = integration ? [
+    ...integration.files.map(file => `${file.change}: ${file.path}`),
+    ...(integration.conflicts ?? []).map(path => `Conflict: ${path}`),
+    ...(integration.markers ?? []).map(path => `Markers: ${path}`),
+    integration.detail, integration.patch,
+  ].filter(Boolean).join("\n") : "";
+  const offset = pageOffset(args.offset, text.length);
+  const length = integer(args.length, 12_000, 24_000);
+  return childResult({ ...summary(run), ...integrationView(run), changes: text.slice(offset, offset + length),
+    patchTruncated: integration?.patchTruncated, nextOffset: moreToRead(text, offset, length) });
+}
+
 function readChild(manager: SubagentManager, args: ToolCall["args"]): ToolResult {
   const id = childId(args);
   const attempt = childAttempt(args);
@@ -179,9 +233,10 @@ function readChild(manager: SubagentManager, args: ToolCall["args"]): ToolResult
   const run = current?.lastKnownSummary?.attempt === attempt && current ? current : manager.get(id, attempt);
   if (!run) throw new Error("Unknown child ID or attempt in this session.");
   const limit = integer(args.limit, 3, 20);
+  if (view === "changes") return readChanges(run, args);
   if (view === "tools") return childResult({ ...summary(run), calls: recentToolExchanges(run, limit) });
   if (view === "report" || view === "summary") return readReport(manager, run, args, view === "summary", attempt);
-  if (view !== undefined && view !== "tail") throw new Error("view must be tail, tools, report, or summary.");
+  if (view !== undefined && view !== "tail") throw new Error("view must be tail, tools, report, summary, or changes.");
   return childResult({ ...summary(run), events: tailEvents(run, limit) });
 }
 
@@ -205,18 +260,37 @@ function moreToRead(evidence: string | undefined, offset: number, length: number
   return offset + length < (evidence?.length ?? 0) ? offset + length : undefined;
 }
 
-async function waitChild(manager: SubagentManager, args: ToolCall["args"], signal: AbortSignal): Promise<ToolResult> {
-  const timeout = args.timeoutMs === undefined ? undefined : integer(args.timeoutMs, 0, 2_147_483_647);
-  const run = args.id === undefined ? await manager.waitAny(undefined, timeout, signal) : await manager.wait(childId(args), timeout, signal);
+function waitTargets(args: ToolCall["args"]): readonly string[] | undefined {
+  const ids = args.ids;
+  if (ids === undefined) return;
+  if (args.id !== undefined) throw new Error("Choose id or ids, not both.");
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_SUBAGENT_CAPACITY || new Set(ids).size !== ids.length) {
+    throw new Error(`ids must contain 1 to ${MAX_SUBAGENT_CAPACITY} distinct child IDs.`);
+  }
+  return ids.map(value => text(value, "id", 128));
+}
+
+async function waitChild(manager: SubagentManager, args: ToolCall["args"], signal: AbortSignal, steering?: SteerInbox): Promise<ToolResult> {
+  const ids = waitTargets(args);
+  const timeout = args.timeoutMs === undefined ? undefined : Math.max(10_000, integer(args.timeoutMs, 0, 3_600_000));
+  const result = await waitUntilSteered(steering, signal, wake => args.id === undefined
+    ? manager.waitAny(ids, timeout, wake) : manager.wait(childId(args), timeout, wake));
   signal.throwIfAborted();
+  if (result.interrupted) return childResult({ status: "interrupted", message: "New user input. Workers have not been cancelled." });
+  const run = result.value;
   if (!run) return childResult({ status: "idle", message: "No active children or undelivered results." });
-  const page = subagentResult(run, 0, 24_000, manager.activityPath?.(run.id));
+  if (run.status === "running" || run.status === "stopping") {
+    return childResult({ ...summary(run), timedOut: true, timeoutMs: timeout, message: "Only the wait ended. Results will arrive automatically." });
+  }
+  const page = subagentResult(run, run.resultAcknowledged ? 0 : run.deliveredReportChars ?? 0, 24_000, manager.activityPath?.(run.id));
   return childResult(page, reportReceipt(run, page));
 }
 
 function stopChild(manager: SubagentManager, args: ToolCall["args"]): ToolResult {
   const id = childId(args);
-  manager.stop(id, childAttempt(args));
+  const attempt = childAttempt(args);
+  if (attempt === undefined) throw new Error("Specify the current attempt before stopping.");
+  manager.stop(id, attempt);
   const run = manager.get(id)!;
   const message = run.status === "running" ? "Merging completed changes; cancellation is unavailable during integration." : undefined;
   return childResult({ ...summary(run), message });
@@ -224,8 +298,10 @@ function stopChild(manager: SubagentManager, args: ToolCall["args"]): ToolResult
 
 async function integrateChild(manager: SubagentManager, args: ToolCall["args"], parentMode?: string): Promise<ToolResult> {
   if (args.action !== "apply" && args.action !== "discard") throw new Error("action must be apply or discard.");
-  if (args.action === "apply") requireChildMode("implement", parentMode);
-  const run = await manager.integrate(childId(args), args.action);
+  requireChildMode("implement", parentMode);
+  const attempt = childAttempt(args);
+  if (attempt === undefined) throw new Error("Specify the current attempt before resolving changes.");
+  const run = await manager.integrate(childId(args), args.action, attempt);
   return childResult({ ...summary(run), ...integrationView(run) });
 }
 
@@ -238,11 +314,19 @@ export async function runSubagentTool(call: ToolCall, context: ParentContext, si
     const args = call.args ?? {};
     switch (call.name) {
       case "subagent.start": return startChild(manager, args, context);
-      case "subagent.list": return childResult(manager.list().map(summary));
+      case "subagent.list": return listChildren(manager, args);
       case "subagent.read": return readChild(manager, args);
       case "subagent.stop": return stopChild(manager, args);
       case "subagent.restart": return restartChild(manager, args, context.mode);
-      case "subagent.wait": return await waitChild(manager, args, signal);
+      case "subagent.wait": return await waitChild(manager, args, signal, context.steering);
+      case "subagent.steer": {
+        const id = childId(args);
+        const attempt = childAttempt(args);
+        if (attempt === undefined) throw new Error("Specify the current attempt before steering.");
+        const run = manager.get(id);
+        if (run) requireChildMode(modeOf(run), context.mode);
+        return childResult({ ...summary(manager.steer(id, attempt, text(args.prompt, "prompt", 2000))), direction: "queued" });
+      }
       case "subagent.integrate": return await integrateChild(manager, args, context.mode);
       default: throw new Error("Unknown subagent tool.");
     }

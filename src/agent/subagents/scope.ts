@@ -50,12 +50,19 @@ export function normalizeScope(value: unknown, cwd: string): readonly string[] {
   return Object.freeze([...entries].sort());
 }
 
+const compiledScopes = new WeakMap<readonly string[], readonly (string | RegExp)[]>();
+
 export function scopeContains(scope: readonly string[], path: string): boolean {
   const target = comparable(resolve(path));
-  return scope.some((entry) => GLOB.test(entry) ? globPattern(entry).test(target) : within(comparable(entry), target));
+  let patterns = compiledScopes.get(scope);
+  if (!patterns) {
+    patterns = scope.map(entry => GLOB.test(entry) ? globPattern(entry) : comparable(entry));
+    if (Object.isFrozen(scope)) compiledScopes.set(scope, patterns);
+  }
+  return patterns.some(pattern => typeof pattern === "string" ? within(pattern, target) : pattern.test(target));
 }
 
-export function scopesOverlap(left: readonly string[], right: readonly string[]): string | undefined {
+export function scopesOverlap(left: readonly string[], right: readonly string[], includeDescendants = false): string | undefined {
   for (const a of left) {
     for (const b of right) {
       const pa = literalPrefix(a);
@@ -64,7 +71,10 @@ export function scopesOverlap(left: readonly string[], right: readonly string[])
       const globbed = GLOB.test(a) || GLOB.test(b);
       if (!globbed || (GLOB.test(a) && GLOB.test(b))) return `${a} ↔ ${b}`;
       const [glob, literal] = GLOB.test(a) ? [a, b] : [b, a];
-      if (globPattern(glob).test(comparable(literal)) || within(comparable(literal), literalPrefix(glob))) return `${a} ↔ ${b}`;
+      const path = comparable(literal);
+      const prefix = literalPrefix(glob);
+      const possibleDirectory = includeDescendants || !/[^./]\.[a-z][a-z0-9]*$/i.test(path);
+      if (globPattern(glob).test(path) || within(path, prefix) || (possibleDirectory && within(prefix, path))) return `${a} ↔ ${b}`;
     }
   }
   return undefined;

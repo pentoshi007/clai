@@ -88,6 +88,21 @@ describe("implementation subagents in the manager", () => {
     expect(ops.remove).toHaveBeenCalledTimes(1);
   });
 
+  it("retains the failed integration and its ownership after report delivery until an explicit decision", async () => {
+    const { manager, work, ops } = harness();
+    const run = manager.start(implement("auth", "src/auth"));
+    await settle();
+    ops.integrate.mockRejectedValueOnce(new Error("Integration unavailable"));
+    work[0]!.resolve(REPORT);
+    expect(await manager.wait(run.id)).toMatchObject({ status: "completed", integration: { status: "failed" } });
+    manager.acknowledgeResult(run.id, run.attempt);
+    expect(() => manager.start(implement("again", "src/auth/session.ts"))).toThrow(/await integration/);
+    await expect(manager.integrate(run.id, "discard", 2)).rejects.toThrow(/Stale attempt/);
+    expect(ops.remove).not.toHaveBeenCalled();
+    await manager.integrate(run.id, "discard", 1);
+    expect(ops.remove).toHaveBeenCalledOnce();
+  });
+
   it("holds changes from failed children until the parent applies or discards them", async () => {
     const { manager, work, ops } = harness();
     const run = manager.start(implement("auth", "src/auth"));
@@ -165,4 +180,22 @@ describe("implementation subagents in the manager", () => {
     expect(ops.prepare).not.toHaveBeenCalled();
     expect(() => manager.start({ title: "Bad", prompt: "Read more", cwd, provider: "openai", model: "test", scope: ["/repo/src"] })).toThrow(/only to implementation/);
   });
+});
+
+it("revokes implementation on mode change without letting late completion merge", async () => {
+  const { manager, work, ops } = harness();
+  const assignment = implement("auth", "src/auth");
+  const { id } = manager.start(assignment);
+  await settle();
+  manager.setImplementationAllowed(false);
+  expect(work[0]!.input.signal.aborted).toBe(true);
+  expect(manager.ownerOf(join(cwd, "src/auth/login.ts"))?.id).toBe(id);
+  work[0]!.resolve(REPORT);
+  await expect(manager.wait(id)).resolves.toMatchObject({ status: "stopped", integration: { status: "held" } });
+  expect(ops.integrate.mock.calls[0]?.[1]).toMatchObject({ hold: true });
+  expect(() => manager.restart(id)).toThrow(/agent mode/);
+  expect(() => manager.start(implement("other", "src/other"))).toThrow(/agent mode/);
+  await expect(manager.integrate(id, "apply")).rejects.toThrow(/agent mode/);
+  manager.setImplementationAllowed(true);
+  await expect(manager.integrate(id, "discard")).resolves.toMatchObject({ integration: { status: "discarded" } });
 });

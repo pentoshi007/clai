@@ -5,10 +5,10 @@ import type { SubagentRun } from "../../src/agent/subagents/types.js";
 import { runSingleTool } from "../../src/agent/turn/tool-execution/single-tool.js";
 import type { SingleToolDeps } from "../../src/agent/turn/tool-execution/deps.js";
 import { createSessionPolicy } from "../../src/agent/session-policy.js";
-import { runToolCall, availableToolNames } from "../../src/tools/registry.js";
+import { runToolCall } from "../../src/tools/registry.js";
 import { getToolDefinitions, getCompactToolDefinitions } from "../../src/tools/definitions.js";
 import { SUBAGENT_TOOL_NAMES } from "../../src/tools/definitions/subagents.js";
-import { renderAgentSystemPrompt } from "../../src/prompts/index.js";
+import { createToolRouting } from "../../src/agent/turn/tool-routing.js";
 import { composeTurnMessages } from "../../src/agent/turn/setup/turn-messages.js";
 import { buildTurnHistory } from "../../src/agent/tool-call-parser.js";
 import type { ChatMessage } from "../../src/types.js";
@@ -111,8 +111,21 @@ describe("parent subagent tool boundary", () => {
     const { manager, context, signal } = fixture();
     manager.wait.mockImplementation(async () => ({ ...run, status: "running", report: undefined }));
     const result = await runSubagentTool({ name: "subagent.wait", args: { id: run.id, timeoutMs: 1 } }, context, signal);
-    expect(data(result.output).status).toBe("running");
+    expect(data(result.output)).toMatchObject({ status: "running", timedOut: true, timeoutMs: 10_000 });
+    expect(manager.wait).toHaveBeenCalledWith(run.id, 10_000, signal);
     expect(manager.acknowledgeResult).not.toHaveBeenCalled();
+  });
+
+  it("waits for a selected group without polling or losing its receipt", async () => {
+    const { manager, context, signal } = fixture();
+    const ids = [run.id, "next-child"];
+    const result = await runSubagentTool({ name: "subagent.wait", args: { ids } }, context, signal);
+    expect(manager.waitAny).toHaveBeenCalledWith(ids, undefined, signal);
+    expect(result.subagentReceipt).toMatchObject({ id: run.id, attempt: run.attempt });
+    for (const args of [{ ids: [] }, { ids: [run.id, run.id] }, { ids, id: run.id }, { ids: [1] }, { timeoutMs: 3_600_001 }]) {
+      expect((await runSubagentTool({ name: "subagent.wait", args }, context, signal)).ok).toBe(false);
+    }
+    expect(manager.waitAny).toHaveBeenCalledOnce();
   });
 
   it("preserves a ready result if cancellation wins before join continuation", async () => {
@@ -135,6 +148,22 @@ describe("parent subagent tool boundary", () => {
     manager.get.mockReturnValue({ ...run, events: run.events.map((event) => ({ ...event, text: "x".repeat(13000) })) });
     const result = await runSubagentTool({ name: "subagent.read", args: { id: run.id, limit: 4 } }, context, signal);
     expect(data(result.output).events.reduce((n: number, event: { text: string }) => n + event.text.length, 0)).toBe(12000);
+  });
+
+  it("delivers a compact change summary and pages the patch only on demand", async () => {
+    const { manager, context, signal } = fixture();
+    const patch = "large diff\n".repeat(1400);
+    const implementation: SubagentRun = { ...run, mode: "implement", integration: { status: "held", files: [{ path: "a.ts", change: "modified" }], patch } };
+    manager.get.mockReturnValue(implementation);
+    manager.wait.mockResolvedValue(implementation);
+    const joined = await runSubagentTool({ name: "subagent.wait", args: { id: run.id } }, context, signal);
+    expect(joined.output).not.toContain("large diff");
+    expect(data(joined.output).integration).toMatchObject({ status: "held", fileCount: 1 });
+    const page = async (offset: number) => data((await runSubagentTool({ name: "subagent.read", args: { id: run.id, attempt: 1, view: "changes", offset } }, context, signal)).output);
+    const first = await page(0);
+    const last = await page(first.nextOffset);
+    expect(first.changes + last.changes).toBe(`modified: a.ts\n${patch}`);
+    expect(last.nextOffset).toBeUndefined();
   });
 
   it("paginates long reports without losing the remaining evidence", async () => {
@@ -204,27 +233,42 @@ describe("parent subagent tool boundary", () => {
 });
 
 describe("orchestration cache prefix", () => {
-  it("retains static tool schemas and system instructions across toggles", () => {
-    const toolList = availableToolNames().join(", ");
-    const stable = renderAgentSystemPrompt(toolList, { nativeTools: true, stableEnvironment: true });
-    const definitions = getToolDefinitions();
+  it.each([true, false])("keeps the enabled parent prefix when child strategy and budgets change (native=%s)", native => {
+    const compactPromptModes = new Map<string, boolean>();
+    const route = ["openai", "gpt-4.1"] as const;
     let history: ChatMessage[] | undefined;
     let previous: ChatMessage[] | undefined;
-    for (const enabled of [false, true, false, true]) {
+    let schemas: string | undefined;
+    for (const strategy of ["peer", "tiered", "peer"] as const) {
+      const compact = strategy === "tiered";
+      const routing = createToolRouting({ mode: "agent", toolCalling: native ? "native" : "text", subagents: true,
+        mcpPresent: false, compactPromptModes, useCompactSystemPrompt: () => compact });
+      const context = orchestrationContext(true, { strategy, setting: strategy, reason: "override",
+        route: { provider: "openai", model: compact ? "worker-b" : "worker-a" } });
       const { messages } = composeTurnMessages({
-        prompt: `research with orchestration ${enabled}`, displayPrompt: undefined, images: undefined,
-        history, mode: "agent", systemSections: [orchestrationContext(enabled)], selectedSkillNames: [],
-        nativeToolsActive: true, inputTokenBudget: undefined, stableSystemContent: () => stable,
+        prompt: "continue", displayPrompt: undefined, images: undefined,
+        history, mode: "agent", systemSections: [context], selectedSkillNames: [],
+        nativeToolsActive: native, inputTokenBudget: undefined, stableSystemContent: () => routing.buildStableSystemContent(native, ...route),
         instructionsBlock: undefined, skillsBlock: undefined, plan: undefined, planApproved: false,
       });
-      expect(messages[0]?.content).toBe(stable);
-      expect(messages[0]?.content).not.toContain("ORCHESTRATION: OFF");
-      expect(messages.filter((message) => message.content.includes("ORCHESTRATION:")).at(-1)?.content).toContain(orchestrationContext(enabled));
-      expect(getToolDefinitions()).toEqual(definitions);
-      if (previous) expect(messages.slice(1, previous.length)).toEqual(previous.slice(1));
+      const tools = routing.selectToolDefs(native, compact, ...route);
+      expect(messages[0]?.content).not.toMatch(/worker-[ab]/);
+      expect(messages[0]?.content).toContain("subagent.");
+      expect(messages.filter(message => message.content.includes("ORCHESTRATION:")).at(-1)?.content).toContain(context);
+      if (native) expect(tools?.map(tool => tool.name)).toContain("subagent.steer");
+      else expect(tools).toBeUndefined();
+      if (previous) {
+        expect(messages.slice(0, previous.length)).toEqual(previous);
+        expect(JSON.stringify(tools)).toBe(schemas);
+      }
       previous = structuredClone(messages);
+      schemas = JSON.stringify(tools);
       history = buildTurnHistory(messages, "research complete");
     }
+  });
+
+  it("publishes the same delegation controls in compact and normal schemas", () => {
+    const definitions = getToolDefinitions();
     for (const name of SUBAGENT_TOOL_NAMES) {
       expect(definitions.some((definition) => definition.name === name)).toBe(true);
       expect(getCompactToolDefinitions().some((definition) => definition.name === name)).toBe(true);

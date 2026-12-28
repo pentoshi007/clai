@@ -24,6 +24,8 @@ describe("subagent write scopes", () => {
     expect(scopesOverlap(scope("src/auth"), scope("src/db"))).toBeUndefined();
     expect(scopesOverlap(scope("src/**/*.ts"), scope("src/db/index.ts"))).toBeDefined();
     expect(scopesOverlap(scope("src/**/*.ts"), scope("src/db/README.md"))).toBeUndefined();
+    expect(scopesOverlap(scope("src/**/*.ts"), scope("src/v1.0"))).toBeDefined();
+    expect(scopesOverlap(scope("**/*.yml"), scope(".github"))).toBeDefined();
     expect(scopesOverlap(scope("src"), scope("src/db/*.md"))).toBeDefined();
   });
 

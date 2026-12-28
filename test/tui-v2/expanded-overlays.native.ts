@@ -120,7 +120,7 @@ try {
       assert.equal(overlay.kind, "picker");
       if (overlay.kind === "picker") {
         assertPickerTitle(overlay.request.title, size.width - 2);
-        assert.deepEqual(overlay.request.options.map((option) => option.value), ["on", "off", "models", "strategy"]);
+        assert.deepEqual(overlay.request.options.map((option) => option.value), ["on", "off", "models", "strategy", "limit"]);
       }
       const border = picker.split("\n").findIndex((row) => row.includes("╭"));
       assert.equal(border, size.marginTop, picker);

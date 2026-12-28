@@ -6,9 +6,18 @@ import type { Identity } from "../../identity.js";
 
 export type SubagentStatus = "running" | "stopping" | "paused" | "completed" | "partial" | "stopped" | "error";
 
-export interface ResearchPause {
+export const SUBAGENT_CALL_LIMITS = Object.freeze({ research: 150, implement: 300 });
+export const MAX_SUBAGENT_RUNTIME_MS = 2_147_483_647;
+export const DEFAULT_SUBAGENT_CAPACITY = 3;
+export const MAX_SUBAGENT_CAPACITY = 6;
+
+export function validWorkerRuntime(ms: number): boolean {
+  return Number.isSafeInteger(ms) && ms >= 1000 && ms <= MAX_SUBAGENT_RUNTIME_MS;
+}
+
+export interface SubagentPause {
   readonly status: "paused";
-  readonly reason: "time" | "tool_calls" | "duplicate_reads" | "invalid_replies";
+  readonly reason: "time" | "idle" | "tool_calls" | "duplicate_reads" | "invalid_replies";
   readonly elapsedMs: number;
   readonly toolCalls: number;
   readonly recentCalls: readonly string[];
@@ -55,6 +64,8 @@ export type SubagentToolAuthorizer = (call: ToolCall, decision: RiskDecision) =>
 
 export interface SubagentAssignment {
   readonly title: string;
+  readonly maxToolCalls?: number | undefined;
+  readonly maxRuntimeMs?: number | undefined;
   readonly mode?: SubagentMode | undefined;
   readonly scope?: readonly string[] | undefined;
   readonly prompt: string;
@@ -65,6 +76,7 @@ export interface SubagentAssignment {
 }
 
 export interface SubagentRun extends SubagentAssignment {
+  readonly queuedDirection?: string | undefined;
   readonly activeProvider?: ProviderId | undefined;
   readonly activeModel?: string | undefined;
   readonly contextLimitTokens?: number | undefined;
@@ -78,7 +90,7 @@ export interface SubagentRun extends SubagentAssignment {
   readonly updatedAt: number;
   readonly events: readonly SubagentEvent[];
   readonly toolActivity?: readonly string[] | undefined;
-  readonly pause?: ResearchPause | undefined;
+  readonly pause?: SubagentPause | undefined;
   readonly report?: string | undefined;
   readonly lastKnownSummary?: SubagentSummary | undefined;
   readonly resultAcknowledged?: boolean | undefined;
@@ -103,6 +115,8 @@ export interface SubagentFollowup {
 
 export interface SubagentCheckpoint {
   readonly messages: readonly ChatMessage[];
+  readonly identity?: Identity | undefined;
+  readonly direction?: string | undefined;
   readonly nativeTools?: boolean | undefined;
   readonly route?: SubagentModelRoute | undefined;
   readonly reportReason?: string | undefined;
@@ -125,6 +139,7 @@ export interface SubagentWorkerInput {
   readonly signal: AbortSignal;
   readonly followup?: SubagentFollowup | undefined;
   readonly checkpoint?: SubagentCheckpoint | undefined;
+  readonly takeDirection?: (() => string | undefined) | undefined;
   readonly saveCheckpoint?: ((checkpoint: SubagentCheckpoint) => void) | undefined;
   readonly saveSummary?: ((report: string) => void) | undefined;
   readonly modelChain?: readonly SubagentModelRoute[] | undefined;
@@ -150,7 +165,7 @@ export interface SubagentSibling {
   readonly scope: readonly string[];
 }
 
-export type SubagentWorker = (input: SubagentWorkerInput) => Promise<string | ResearchPause>;
+export type SubagentWorker = (input: SubagentWorkerInput) => Promise<string | SubagentPause>;
 
 export interface SubagentStore {
   load(parentSessionId: string): readonly SubagentRun[];

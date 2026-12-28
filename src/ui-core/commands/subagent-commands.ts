@@ -3,6 +3,7 @@ import type { AppServices } from "../bootstrap/composition-root.js";
 import { getConfig, getSubagentModelChain, updateConfig } from "../../store/config.js";
 import { resolveSubagentStrategy, subagentStrategySetting, type SubagentStrategySetting } from "../../agent/subagents/strategy.js";
 import { openSubagentModelEditor } from "./subagent-models-editor.js";
+import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY } from "../../agent/subagents/types.js";
 import type { PickerOption, PickerOptionTone } from "../rendering/picker-filter.js";
 import {
   createSubagentPagerSource,
@@ -36,8 +37,8 @@ const orchestrationNotice = (enabled: boolean): string =>
 
 const STRATEGY_DESCRIPTION: Record<SubagentStrategySetting, string> = {
   auto: "peer when subagents run your model, tiered when they run a different one",
-  peer: "children research, fix and verify whole tasks; the main agent takes one task itself",
-  tiered: "children research, the main agent specifies fixes, children implement them",
+  peer: "children own independent tasks while the main agent handles the critical path",
+  tiered: "the main agent directs focused research or precisely scoped changes",
 };
 
 const STRATEGY_REASON = {
@@ -114,8 +115,41 @@ const orchestrationOptions = (enabled: boolean, services: AppServices): PickerOp
       tone: "accent",
       description: strategySummary(services),
     },
+    {
+      value: "limit",
+      label: "Worker limit…",
+      icon: "◇",
+      tone: "accent",
+      description: `${services.session.subagents.capacity} concurrent · this session only`,
+    },
   ];
 };
+
+function workerLimit(services: AppServices, value?: string): void {
+  const { session, overlay } = services;
+  const manager = session.subagents;
+  if (value !== undefined) {
+    const limit = Number(value);
+    if (!/^\d+$/.test(value) || limit < 1 || limit > MAX_SUBAGENT_CAPACITY) {
+      session.notice("warn", `Choose a worker limit from 1 to ${MAX_SUBAGENT_CAPACITY}: /orchestrator limit <number>`);
+      return;
+    }
+    manager.setCapacity(limit);
+    session.notice("info", `Worker limit: ${limit} concurrent this session. Existing work continues.`);
+    return;
+  }
+  overlay.openPicker({
+    title: "Concurrent workers · this session",
+    options: Array.from({ length: MAX_SUBAGENT_CAPACITY }, (_, index) => {
+      const count = index + 1;
+      const hint = count === DEFAULT_SUBAGENT_CAPACITY ? " · default" : "";
+      return { value: String(count), active: count === manager.capacity, label: `${count} worker${count === 1 ? "" : "s"}${hint}` };
+    }),
+  }, selected => {
+    overlay.close();
+    if (session.subagents === manager) workerLimit(services, selected);
+  });
+}
 
 function applyOrchestration(
   services: AppServices,
@@ -154,9 +188,11 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
     return;
   }
   if (action === "status") {
-    services.session.notice("info", `${orchestrationNotice(manager.enabled)} · strategy ${strategySummary(services)}`);
+    services.session.notice("info", `${orchestrationNotice(manager.enabled)} · worker limit ${manager.capacity} · strategy ${strategySummary(services)}`);
     return;
   }
+  const limit = /^limit(?:\s+(.+))?$/.exec(action);
+  if (limit) return workerLimit(services, limit[1]);
   const strategy = /^strategy(?:\s+(\S+))?$/.exec(action);
   if (strategy) {
     const value = strategy[1];
@@ -170,7 +206,7 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
     return;
   }
   if (action !== "") {
-    services.session.notice("warn", "usage: /orchestrator [on|off|status|models|strategy [auto|peer|tiered]]");
+    services.session.notice("warn", "usage: /orchestrator [on|off|status|models|limit [1-6]|strategy [auto|peer|tiered]]");
     return;
   }
   services.overlay.openPicker(
@@ -184,14 +220,38 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
       services.overlay.close();
       if (value === "models") void openSubagentModelEditor(services);
       else if (value === "strategy") openStrategyPicker(services);
+      else if (value === "limit" && services.session.subagents === manager) workerLimit(services);
       else applyOrchestration(services, manager, value === "on");
     },
   );
 }
 
+const SUBAGENT_USAGE = "usage: /subagents [id|steer id <direction>|stop id|restart id [direction]|apply id|discard id]";
+
+function controlSubagent(services: AppServices, action: "stop" | "restart" | "steer", id: string | undefined, direction: string): void {
+  const { session } = services;
+  const manager = session.subagents;
+  if (!id || (action === "stop" && direction) || (action === "steer" && !direction)) {
+    session.notice("warn", SUBAGENT_USAGE);
+    return;
+  }
+  try {
+    if (action !== "stop" && !manager.enabled) throw new Error("Orchestration is off. Use /orchestrator on first.");
+    const run = manager.get(id);
+    if (!run) throw new Error(`Unknown subagent: ${id}`);
+    if (action === "stop") manager.stop(id, run.attempt);
+    else if (action === "steer") session.steerSubagent(id, direction);
+    else if (direction) session.restartSubagent(id, direction);
+    else session.restartSubagent(id);
+    session.notice("info", `${action === "steer" ? "Direction queued" : `${action} requested`} · ${id}`);
+  } catch (error) {
+    session.notice("warn", error instanceof Error ? error.message : String(error));
+  }
+}
+
 export function handleSubagents(services: AppServices, invocation: CommandInvocation): void {
   const manager = services.session.subagents;
-  const args = invocation.args.trim().split(/\s+/).filter(Boolean);
+  const args = invocation.args.trim().split(/\s+/, 3).filter(Boolean);
   if (args[0] === "apply" || args[0] === "discard") {
     const action = args[0];
     const id = args[1];
@@ -206,27 +266,12 @@ export function handleSubagents(services: AppServices, invocation: CommandInvoca
     );
     return;
   }
-  if (args[0] === "stop" || args[0] === "restart") {
-    if (args.length !== 2) {
-      services.session.notice("warn", "usage: /subagents [id|stop id|restart id|apply id|discard id]");
-      return;
-    }
-    try {
-      if (args[0] === "restart" && !manager.enabled) {
-        services.session.notice("warn", "Orchestration is off. Use /orchestrator on before restarting an agent.");
-        return;
-      }
-      if (!manager.get(args[1]!)) throw new Error(`Unknown subagent: ${args[1]}`);
-      if (args[0] === "stop") manager.stop(args[1]!);
-      else services.session.restartSubagent(args[1]!);
-      services.session.notice("info", `${args[0]} requested · ${args[1]}`);
-    } catch (error) {
-      services.session.notice("warn", error instanceof Error ? error.message : String(error));
-    }
+  if (args[0] === "stop" || args[0] === "restart" || args[0] === "steer") {
+    controlSubagent(services, args[0], args[1], invocation.args.trim().replace(/^\S+\s+\S+\s*/, ""));
     return;
   }
   if (args.length > 1) {
-    services.session.notice("warn", "usage: /subagents [id|stop id|restart id|apply id|discard id]");
+    services.session.notice("warn", SUBAGENT_USAGE);
     return;
   }
 

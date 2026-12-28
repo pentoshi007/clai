@@ -27,6 +27,8 @@ const LABELS: Readonly<Record<string, string>> = {
   "terminal.list": "Terminals",
   "terminal.close": "Closed terminal",
   "subagent.start": "Started agent",
+  "subagent.steer": "Queued direction",
+  "subagent.integrate": "Agent changes",
   "subagent.read": "Agent report",
   "subagent.wait": "Waited for agents",
   "subagent.list": "Agents",

@@ -32,7 +32,9 @@ export function subagentRunTags(run: SubagentRun): readonly string[] {
   const count = (value: number, noun: string): string => `${value} ${noun}${value === 1 ? "" : "s"}`;
   if (isLiveSubagentRun(run)) return ["implement", run.workspace?.isolation === "worktree" ? "isolated" : run.workspace ? "in place" : "preparing"];
   if (subagentAwaitsIntegration(run)) {
-    return ["implement", integration?.status === "conflict" ? `conflict in ${count(integration.conflicts?.length ?? 0, "file")}` : "changes held", "/subagents apply|discard"];
+    const state = integration?.status === "failed" ? "integration failed" : "changes held";
+    const label = integration?.status === "conflict" ? `conflict in ${count(integration.conflicts?.length ?? 0, "file")}` : state;
+    return ["implement", label, "/subagents apply|discard"];
   }
   if (!integration) return ["implement"];
   const files = count(integration.files.length, "file");

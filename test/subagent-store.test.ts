@@ -186,6 +186,18 @@ Ordinary \path`;
     expect(restored.report).toBe("r".repeat(24000));
   });
 
+  it("stores completed evidence once and reconstructs an identical summary without leaking raw data", () => {
+    const { store, directory } = fixture();
+    const report = "Unique evidence: src/worker.ts:42";
+    const record = run({ report, lastKnownSummary: { attempt: 1, status: "completed", report }, maxToolCalls: 12, maxRuntimeMs: 120_000 });
+    store.save(record);
+    const json = readFileSync(join(directory(), `${hash(record.id)}.json`), "utf8");
+    expect(json.match(/Unique evidence/g)).toHaveLength(1);
+    expect(store.load("parent")[0]).toMatchObject({ report, lastKnownSummary: record.lastKnownSummary, maxToolCalls: 12, maxRuntimeMs: 120_000 });
+    expect(restoreSubagentRun({ ...record, maxToolCalls: 151 }, "parent")).toBeUndefined();
+    expect(restoreSubagentRun({ ...record, maxToolCalls: 0 }, "parent")).toBeUndefined();
+  });
+
   it("retains large reports independently of bounded activity history", () => {
     const { store, directory } = fixture();
     const report = `Verified evidence\n${'"\\é\n'.repeat(300_000)}\nFinal citation: src/worker.ts:42\npassword=private`;

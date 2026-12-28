@@ -12,6 +12,7 @@ import {
   workspacePath,
 } from "../../src/agent/subagents/workspace.js";
 import type { SubagentWorkspace } from "../../src/agent/subagents/types.js";
+import { sharedWorkspaceBase } from "../../src/agent/subagents/workspace-git.js";
 
 const hasGit = (() => {
   try {
@@ -63,6 +64,38 @@ describe.skipIf(!hasGit)("subagent git workspaces", () => {
     created.push(workspace);
     return workspace;
   };
+
+  it("shares only in-flight snapshots and isolates cancellation between simultaneous consumers", async () => {
+    const controller = new AbortController();
+    const cancelled = sharedWorkspaceBase(repo, controller.signal);
+    const first = sharedWorkspaceBase(repo);
+    const sibling = sharedWorkspaceBase(repo);
+    controller.abort();
+    const order: string[] = [];
+    const live = first.then(base => { order.push("live"); return base; });
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    order.push("cancelled");
+    const [base, same] = await Promise.all([live, sibling]);
+    expect(order).toEqual(["cancelled", "live"]);
+    expect(same).toBe(base);
+    expect(git(repo, "show", `${base}:b.txt`)).toBe("uncommitted");
+    writeFileSync(join(repo, "b.txt"), "updated\n");
+    const next = await sharedWorkspaceBase(repo);
+    expect(git(repo, "show", `${next}:b.txt`)).toBe("updated");
+  });
+
+  it("bounds a large patch preview and never applies an out-of-scope change, even on forced apply", async () => {
+    const workspace = await prepare("scope");
+    writeFileSync(join(workspace.checkout, "a.txt"), "large\n".repeat(65_536));
+    writeFileSync(join(workspace.checkout, "b.txt"), "outside\n");
+    for (const force of [false, true]) {
+      const result = await integrateSubagentWorkspace(workspace, { label: "worker", scope: [join(repo, "a.txt")], force });
+      expect(result).toMatchObject({ status: "held", patchTruncated: true, detail: expect.stringContaining("b.txt") });
+      expect(result.patch?.length).toBeLessThanOrEqual(16_000);
+      expect(readFileSync(join(repo, "b.txt"), "utf8")).toBe("uncommitted\n");
+      expect(readFileSync(join(repo, "a.txt"), "utf8")).toMatch(/^one/);
+    }
+  });
 
   it("snapshots the working tree, links dependencies, and leaves the user's index untouched", async () => {
     const stagedBefore = git(repo, "diff", "--cached", "--name-only");
@@ -150,6 +183,18 @@ describe.skipIf(!hasGit)("subagent git workspaces", () => {
     await removeSubagentWorkspace(workspace);
     expect(existsSync(workspace.checkout)).toBe(false);
     expect(git(repo, "worktree", "list")).not.toContain(workspace.checkout);
+    expect(existsSync(join(repo, "node_modules", "dep", "index.js"))).toBe(true);
+  });
+
+  it("captures changes when .gitignore ignores linked dependencies without a trailing slash", async () => {
+    writeFileSync(join(repo, ".gitignore"), "node_modules\n");
+    git(repo, "add", ".gitignore");
+    git(repo, "commit", "-q", "-m", "ignore node_modules");
+    const workspace = await prepare("ignore-noslash");
+    writeFileSync(join(workspace.checkout, "e.txt"), "added\n");
+    const result = await integrateSubagentWorkspace(workspace, { label: "worker" });
+    expect(result).toMatchObject({ status: "applied", files: [{ path: "e.txt", change: "added" }] });
+    expect(readFileSync(join(repo, "e.txt"), "utf8")).toBe("added\n");
     expect(existsSync(join(repo, "node_modules", "dep", "index.js"))).toBe(true);
   });
 

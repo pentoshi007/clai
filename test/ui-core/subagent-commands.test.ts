@@ -38,11 +38,12 @@ function fixture() {
   const commands = buildDefaultCommandRegistry();
   const lifecycle = {
     setOrchestrationEnabled: vi.fn((enabled: boolean) => current.setEnabled(enabled)),
-    restartSubagent: vi.fn((id: string) => { current.restart(id); }),
+    restartSubagent: vi.fn((id: string, prompt?: string) => { current.restart(id, prompt ? { prompt } : undefined); }),
+    steerSubagent: vi.fn((id: string, prompt: string) => { current.steer(id, current.get(id)!.attempt, prompt); }),
     integrateSubagent: vi.fn(async (id: string, action: "apply" | "discard") => ({
       ...current.get(id)!, status: "completed" as const, mode: "implement" as const, integration: { status: action === "apply" ? "applied" as const : "discarded" as const, files: [] },
     })),
-  } satisfies Pick<AppServices["session"], "setOrchestrationEnabled" | "restartSubagent" | "integrateSubagent">;
+  } satisfies Pick<AppServices["session"], "setOrchestrationEnabled" | "restartSubagent" | "steerSubagent" | "integrateSubagent">;
   const services = {
     commands,
     overlay: harness.overlay,
@@ -150,7 +151,24 @@ describe("shared orchestration commands", () => {
     const command = buildDefaultCommandRegistry().get("orchestrator");
     expect(command?.name).toBe("orchestrator");
     expect(command?.description).toBe("show delegation status, configure subagent models and strategy, or turn subagents on/off");
-    expect(command?.usage).toBe("[on|off|status|models|strategy [auto|peer|tiered]]");
+    expect(command?.usage).toBe("[on|off|status|models|limit [1-6]|strategy [auto|peer|tiered]]");
+  });
+
+  it("lets the user control concurrency independently of delegation or model settings", async () => {
+    const f = fixture();
+    await f.dispatch("/orchestrator off");
+    await f.dispatch("/orchestrator limit 1");
+    expect(f.manager.capacity).toBe(1);
+    expect(f.manager.enabled).toBe(false);
+    await f.dispatch("/orchestrator limit 9");
+    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("1 to 6"));
+    expect(f.manager.capacity).toBe(1);
+    await f.dispatch("/orchestrator");
+    f.overlay.selectPicker("limit");
+    f.overlay.selectPicker("4");
+    expect(f.manager.capacity).toBe(4);
+    await f.dispatch("/orchestrator status");
+    expect(f.notice).toHaveBeenLastCalledWith("info", expect.stringContaining("worker limit 4"));
   });
 
   it.each(["orchestration", "orchestrator", "orchastrator"])("/%s opens an orchestration picker whose toggle selection changes delegation", async (command) => {
@@ -162,7 +180,7 @@ describe("shared orchestration commands", () => {
     expect(state.kind).toBe("picker");
     if (state.kind !== "picker") throw new Error("expected picker");
     expect(state.request.title).toBe("Orchestration · on");
-    expect(state.request.options.map((option) => option.value)).toEqual(["on", "off", "models", "strategy"]);
+    expect(state.request.options.map((option) => option.value)).toEqual(["on", "off", "models", "strategy", "limit"]);
     expect(state.request.options.every((option) => option.description)).toBe(true);
     expect(state.request.options.find((option) => option.value === "on")?.active).toBe(true);
     f.overlay.selectPicker("off");
@@ -224,6 +242,26 @@ describe("shared orchestration commands", () => {
     await f.dispatch("/subagents stop");
     expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("usage:"));
     expect(f.cancel).not.toHaveBeenCalled();
+  });
+
+  it("steers once without restarting and passes a directed follow-up after stopping", async () => {
+    const f = fixture();
+    const { id } = f.manager.start(assignment);
+    await flush();
+    await f.dispatch(`/subagents steer ${id}`);
+    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("steer id"));
+    const direction = "Inspect only the public route";
+    await f.dispatch(`/subagents steer ${id} ${direction}`);
+    expect(f.notice).toHaveBeenLastCalledWith("info", expect.stringContaining("Direction queued"));
+    expect(f.workers.get(id)?.takeDirection?.()).toBe(direction);
+    expect(f.workers.get(id)?.takeDirection?.()).toBeUndefined();
+    expect(f.manager.get(id)?.attempt).toBe(1);
+    await f.dispatch(`/subagents stop ${id}`);
+    await flush();
+    await f.dispatch(`/subagents restart ${id} Report only the missing evidence`);
+    await flush();
+    expect(f.workers.get(id)?.followup).toMatchObject({ prompt: "Report only the missing evidence" });
+    expect(f.manager.get(id)?.attempt).toBe(2);
   });
 
   it("switches live children through a retained picker and returns to main without cancellation", async () => {

@@ -22,13 +22,13 @@ export const slashCommands: SlashCommand[] = [
   { command: "/settings", description: "configure preferences, including automatic tool-output saving" },
   {
     command: "/orchestrator",
-    usage: "[on|off|status|models|strategy [auto|peer|tiered]]",
+    usage: "[on|off|status|models|limit [1-6]|strategy [auto|peer|tiered]]",
     description: "show delegation status, configure subagent models and strategy, or turn subagents on/off",
   },
   {
     command: "/subagents",
-    usage: "[id|stop id|restart id|apply id|discard id]",
-    description: "inspect subagents, stop/restart an assignment, or apply/discard held implementation changes",
+    usage: "[id|steer id <direction>|stop id|restart id [direction]|apply id|discard id]",
+    description: "inspect, steer, stop or restart an agent; apply or discard held changes",
   },
   {
     command: "/rea",

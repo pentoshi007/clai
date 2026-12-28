@@ -3,14 +3,17 @@ import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openS
 import { join } from "node:path";
 import { escapeSubagentActivityText, formatSubagentActivityHeader } from "../agent/subagents/activity-framing.js";
 import { isSubagentContextLimit } from "../agent/subagents/context-limit.js";
+import { needsSubagentAttention } from "../agent/subagents/attention.js";
 import { excerpt, TOOL_ACTIVITY_CHARS, TOOL_ACTIVITY_LIMIT } from "../agent/subagents/diagnostics.js";
-import { deliveryEvidence } from "../agent/subagents/research-handoff.js";
-import type { ResearchPause, SubagentEvent, SubagentIntegration, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
+import { deliveryEvidence } from "../agent/subagents/handoff.js";
+import { SUBAGENT_CALL_LIMITS, validWorkerRuntime } from "../agent/subagents/types.js";
+import type { SubagentPause, SubagentEvent, SubagentIntegration, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
 import { redactSecrets } from "../llm/provider.js";
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
 import { getHistoryDir } from "./paths.js";
 
 export const SUBAGENT_LIMITS = Object.freeze({ records: 24, events: 96, chars: 128_000, report: 4 * 1024 * 1024, title: 120, prompt: 12_000, context: 24_000 });
+const MAX_ARCHIVED_ATTEMPTS = SUBAGENT_LIMITS.records * 2;
 const MAX_FILE_BYTES = 6 * (2 * SUBAGENT_LIMITS.report + SUBAGENT_LIMITS.chars) + 65_536;
 const FILE_NAME = /^[a-f0-9]{64}\.json$/;
 const ATTEMPT_FILE_NAME = /^attempt-[a-f0-9]{64}\.json$/;
@@ -98,7 +101,10 @@ function cleanReport(report?: string): string | undefined {
 
 function cleanSummary(run: SubagentRun, report?: string): SubagentRun["lastKnownSummary"] {
   const summary = run.lastKnownSummary;
-  if (summary) return Object.freeze({ attempt: summary.attempt, status: summary.status, report: cleanReport(summary.report)! });
+  if (summary) {
+    const text = report !== undefined && summary.report === run.report ? report : cleanReport(summary.report)!;
+    return Object.freeze({ attempt: summary.attempt, status: summary.status, report: text });
+  }
   if (report && (run.status === "completed" || run.status === "partial")) return Object.freeze({ attempt: run.attempt, status: run.status, report });
   return undefined;
 }
@@ -120,20 +126,27 @@ function cleanDelivery(run: SubagentRun) {
   const available = deliveryEvidence({ pause, report, lastKnownSummary })?.length ?? 0;
   return { report, lastKnownSummary, resultAcknowledged: run.resultAcknowledged,
     deliveredReportChars: deliveredReportChars === undefined ? undefined : Math.min(deliveredReportChars, available),
-    ...(pause ? { pause: Object.freeze({ ...pause, recentCalls: Object.freeze(pause.recentCalls.slice(-2).map((call) => sanitizeSubagentText(call).slice(0, 160))) }) } : {}) };
+    ...(pause ? { pause: Object.freeze({ status: pause.status, reason: pause.reason, elapsedMs: pause.elapsedMs, toolCalls: pause.toolCalls,
+      recentCalls: Object.freeze(pause.recentCalls.slice(-2).map(call => sanitizeSubagentText(call).slice(0, 160))) }) } : {}) };
 }
 
+const sanitized = new WeakSet<SubagentRun>();
+
 export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
+  if (sanitized.has(run)) return run;
   const clean = (value: string, maximum: number): string => sanitizeSubagentText(value).slice(0, maximum);
   const toolActivity = cleanToolActivity(run.toolActivity);
   const base = {
     id: run.id, parentSessionId: run.parentSessionId, attempt: run.attempt,
     status: run.status, createdAt: run.createdAt, startedAt: run.startedAt, updatedAt: run.updatedAt,
     recovery: run.recovery,
+    ...(run.maxToolCalls !== undefined ? { maxToolCalls: run.maxToolCalls } : {}),
+    ...(run.maxRuntimeMs !== undefined ? { maxRuntimeMs: run.maxRuntimeMs } : {}),
     ...cleanDelivery(run),
     title: clean(run.title, SUBAGENT_LIMITS.title),
     prompt: clean(run.prompt, SUBAGENT_LIMITS.prompt),
     context: cleanOptional(run.context, SUBAGENT_LIMITS.context),
+    ...(run.queuedDirection ? { queuedDirection: clean(run.queuedDirection, 2000) } : {}),
     followup: run.followup && Object.freeze({
       prompt: cleanOptional(run.followup.prompt, SUBAGENT_LIMITS.prompt), context: cleanOptional(run.followup.context, SUBAGENT_LIMITS.context),
     }),
@@ -151,7 +164,16 @@ export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
   };
   const metadata = [base.title, base.prompt, base.context, base.followup?.prompt, base.followup?.context, base.cwd, base.provider, base.model, base.error, base.id, base.parentSessionId];
   const budget = SUBAGENT_LIMITS.chars - metadata.reduce((sum, value) => sum + (value?.length ?? 0), 0);
-  return Object.freeze({ ...base, events: cleanEvents(run.events, budget), ...(toolActivity ? { toolActivity } : {}) });
+  const snapshot = Object.freeze({ ...base, events: cleanEvents(run.events, budget), ...(toolActivity ? { toolActivity } : {}) });
+  sanitized.add(snapshot);
+  return snapshot;
+}
+
+function serializeRun(run: SubagentRun): string {
+  const clean = sanitizeSubagentRun(run);
+  const summary = clean.lastKnownSummary;
+  const redundant = summary && summary.attempt === clean.attempt && summary.status === clean.status && summary.report === clean.report;
+  return JSON.stringify(redundant ? { ...clean, lastKnownSummary: undefined } : clean);
 }
 
 function cleanEvents(events: readonly SubagentEvent[], remaining: number): readonly SubagentEvent[] {
@@ -169,19 +191,19 @@ function validTokenCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function validPause(pause: ResearchPause): boolean {
-  return pause?.status === "paused" && ["time", "tool_calls", "duplicate_reads", "invalid_replies"].includes(pause.reason)
+function validPause(pause: SubagentPause): boolean {
+  return pause?.status === "paused" && ["time", "idle", "tool_calls", "duplicate_reads", "invalid_replies"].includes(pause.reason)
     && validTokenCount(pause.elapsedMs) && validTokenCount(pause.toolCalls) && Array.isArray(pause.recentCalls)
     && pause.recentCalls.length <= 2 && pause.recentCalls.every((text) => typeof text === "string" && text.length <= 160);
 }
 
 function validRunStatus(run: SubagentRun): boolean {
-  if (run.pause !== undefined) return run.mode !== "implement" && ["paused", "stopped"].includes(run.status) && validPause(run.pause);
+  if (run.pause !== undefined) return ["paused", "stopped"].includes(run.status) && validPause(run.pause);
   return ["running", "stopping", "completed", "partial", "stopped", "error"].includes(run.status);
 }
 
 function needsRetention(run: SubagentRun): boolean {
-  return run.status === "paused" || run.status === "running" || run.status === "stopping" || !run.resultAcknowledged;
+  return needsSubagentAttention(run);
 }
 
 const bounded = (value: unknown, maximum: number): value is string => typeof value === "string" && value.length <= maximum;
@@ -203,6 +225,8 @@ function validFollowup(followup: NonNullable<SubagentRun["followup"]>): boolean 
 
 function validAssignment(run: SubagentRun): boolean {
   return nonblank(run.title, SUBAGENT_LIMITS.title) && nonblank(run.prompt, SUBAGENT_LIMITS.prompt) && nonblank(run.cwd, 4096)
+    && optional(run.maxToolCalls, calls => Number.isSafeInteger(calls) && calls > 0 && calls <= SUBAGENT_CALL_LIMITS[run.mode ?? "research"])
+    && optional(run.maxRuntimeMs, validWorkerRuntime) && optional(run.queuedDirection, text => nonblank(text, 2000))
     && optional(run.context, (text) => bounded(text, SUBAGENT_LIMITS.context)) && optional(run.followup, validFollowup);
 }
 
@@ -342,7 +366,7 @@ export class FileSubagentStore implements SubagentStore {
     const target = join(directory, `${hash(run.id)}.json`);
     const temporary = join(directory, `.${randomUUID()}.tmp`);
     try {
-      writeFileSync(temporary, JSON.stringify(sanitizeSubagentRun(run)), { encoding: "utf8", mode: 0o600, flag: "wx" });
+      writeFileSync(temporary, serializeRun(run), { encoding: "utf8", mode: 0o600, flag: "wx" });
       renameSync(temporary, target);
     } finally {
       rmSync(temporary, { force: true });
@@ -355,7 +379,10 @@ export class FileSubagentStore implements SubagentStore {
       return { name, active: !!record && needsRetention(record), updatedAt: record?.updatedAt ?? -Infinity, createdAt: record?.createdAt ?? -Infinity, id: record?.id ?? "" };
     });
     files.sort((a, b) => Number(b.active) - Number(a.active) || Number(b.name === `${hash(run.id)}.json`) - Number(a.name === `${hash(run.id)}.json`) || b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || b.id.localeCompare(a.id));
-    for (const file of files.filter((file) => !file.active).slice(SUBAGENT_LIMITS.records)) rmSync(join(directory, file.name), { force: true });
+    for (const file of files.filter((file) => !file.active).slice(SUBAGENT_LIMITS.records)) {
+      rmSync(join(directory, file.name), { force: true });
+      rmSync(join(directory, file.name.replace(/\.json$/, ".activity.txt")), { force: true });
+    }
   }
 
   loadAttempts(parentSessionId: string): readonly SubagentRun[] {
@@ -370,13 +397,23 @@ export class FileSubagentStore implements SubagentStore {
   saveAttempt(run: SubagentRun): void {
     if (!validRun(run, run.parentSessionId)) throw new Error("Invalid subagent attempt");
     const directory = this.directory(run.parentSessionId, true)!;
+    const savedName = `attempt-${hash(`${run.id}:${run.attempt}`)}.json`;
     const temporary = join(directory, `.${randomUUID()}.tmp`);
     try {
-      writeFileSync(temporary, JSON.stringify(sanitizeSubagentRun(run)), { encoding: "utf8", mode: 0o600, flag: "wx" });
-      renameSync(temporary, join(directory, `attempt-${hash(`${run.id}:${run.attempt}`)}.json`));
+      writeFileSync(temporary, serializeRun(run), { encoding: "utf8", mode: 0o600, flag: "wx" });
+      renameSync(temporary, join(directory, savedName));
     } finally {
       rmSync(temporary, { force: true });
     }
+    if (!run.resultAcknowledged) return;
+    const names = this.files(directory, true);
+    if (names.length <= MAX_ARCHIVED_ATTEMPTS) return;
+    const files = names.map((name) => {
+      const record = this.read(directory, name, run.parentSessionId);
+      return { name, retained: !!record && !record.resultAcknowledged, updatedAt: record?.updatedAt ?? -Infinity, attempt: record?.attempt ?? -Infinity, id: record?.id ?? "" };
+    });
+    files.sort((a, b) => Number(b.retained) - Number(a.retained) || Number(b.name === savedName) - Number(a.name === savedName) || b.updatedAt - a.updatedAt || b.attempt - a.attempt || b.id.localeCompare(a.id));
+    for (const file of files.filter((file) => !file.retained).slice(MAX_ARCHIVED_ATTEMPTS)) rmSync(join(directory, file.name), { force: true });
   }
 
   activityPath(parentSessionId: string, id: string): string | undefined {

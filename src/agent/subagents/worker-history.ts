@@ -1,4 +1,5 @@
 import type { ChatMessage } from "../../types.js";
+import { estimateMessageTokens } from "../request-accounting.js";
 import { displayScope } from "./scope.js";
 import type { SubagentFollowup, SubagentRun, SubagentWorkerInput } from "./types.js";
 
@@ -27,17 +28,38 @@ export function historyContext(run: SubagentRun, maxChars: number): string {
 }
 
 export function followupMessage(followup: SubagentFollowup): ChatMessage {
-  return { role: "user", content: `Parent follow-up: answer only this question within the original assignment and workspace. Reuse retained evidence instead of repeating earlier work. If the question is unrelated, report that it is outside scope without exploring it.\n${JSON.stringify(followup)}` };
+  return { role: "user", content: `Parent follow-up: address only this remaining work within the original assignment and workspace. Reuse retained evidence. If unrelated, report it as outside scope without exploring it.\n${JSON.stringify(followup)}` };
 }
 
 export function assignmentMessage(input: SubagentWorkerInput, root: string): string {
   const { run, workspace } = input;
-  if (run.mode !== "implement") return JSON.stringify({ task: run.prompt, context: run.context ?? "", cwd: root });
+  const assignment = { task: run.prompt, context: run.context ?? "", cwd: root, maxToolCalls: run.maxToolCalls, maxRuntimeMs: run.maxRuntimeMs };
+  if (run.mode !== "implement") return JSON.stringify(assignment);
   const concurrent = (input.siblings?.() ?? []).map((sibling) => ({
     title: sibling.title, mode: sibling.mode, ...(sibling.scope.length ? { scope: displayScope(sibling.scope, workspace!.source) } : {}),
   }));
   return JSON.stringify({
-    task: run.prompt, context: run.context ?? "", cwd: root, mainRoot: workspace!.source, isolation: workspace!.isolation,
+    ...assignment, mainRoot: workspace!.source, isolation: workspace!.isolation,
     scope: displayScope(run.scope ?? [], workspace!.source), ...(concurrent.length ? { concurrent } : {}),
   });
+}
+
+export class HistoryTokenMeter {
+  private counted = 0;
+  private tokens = 0;
+
+  constructor(private readonly messages: readonly ChatMessage[]) {}
+
+  estimate(): number {
+    while (this.counted < this.messages.length) {
+      this.tokens += estimateMessageTokens(this.messages[this.counted]!);
+      this.counted++;
+    }
+    return this.tokens;
+  }
+
+  invalidate(): void {
+    this.counted = 0;
+    this.tokens = 0;
+  }
 }

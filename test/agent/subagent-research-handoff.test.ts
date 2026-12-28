@@ -4,14 +4,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SubagentManager } from "../../src/agent/subagents/manager.js";
 import { runSubagentTool } from "../../src/agent/subagents/tools.js";
-import type { ResearchPause, SubagentWorker, SubagentWorkerInput } from "../../src/agent/subagents/types.js";
+import type { SubagentPause, SubagentWorker, SubagentWorkerInput } from "../../src/agent/subagents/types.js";
 import { SubagentInbox } from "../../src/agent/turn/subagent-inbox.js";
 import { createCompactionDurableEnvelopeBuilder } from "../../src/agent/turn/compaction-durable-envelope.js";
 import { FileSubagentStore } from "../../src/store/subagents.js";
 import type { ChatMessage, ToolCall } from "../../src/types.js";
 
 const assignment = { title: "Route", prompt: "Verify the route", provider: "openai" as const, model: "test", cwd: process.cwd() };
-const pause: ResearchPause = { status: "paused", reason: "tool_calls", elapsedMs: 71_000, toolCalls: 150, recentCalls: ["fs.read route.ts", "shell.exec rg api_key=test-key"] };
+const pause: SubagentPause = { status: "paused", reason: "tool_calls", elapsedMs: 71_000, toolCalls: 150, recentCalls: ["fs.read route.ts", "shell.exec rg api_key=test-key"] };
 const summary = "Status: partial\n## Findings\nFound route.\n## Evidence\nroute.ts:1\n## Next steps\nCheck consumer.\n## Coverage gaps\nConsumer not checked.\n" + "Evidence. ".repeat(5000);
 const budget = { maxRequestTokens: 2000, estimateTokens: (messages: ChatMessage[]) => messages.reduce((sum, m) => sum + m.content.length, 0) };
 const managers: SubagentManager[] = [];
@@ -96,6 +96,30 @@ describe("research decision handoff", () => {
     expect(manager.get(id, 1)?.pause).toMatchObject({ reason: "tool_calls", toolCalls: 150 });
     const inbox = new SubagentInbox(manager, manager.parentSessionId, []);
     expect(inbox.prepare(budget).map((page) => page.attempt)).toEqual([3]);
+  });
+
+  it("keeps an unconsumed correction across a pause and reload until a directed resume", async () => {
+    const root = await mkdtemp(join(tmpdir(), "queued-direction-"));
+    try {
+      const store = new FileSubagentStore(root);
+      const first = setup(async () => pause, store);
+      const { id } = first.start(assignment);
+      const prompt = "Check the export only.";
+      first.steer(id, 1, prompt);
+      expect(await first.wait(id)).toMatchObject({ queuedDirection: prompt, status: "paused" });
+      first.dispose();
+      const worker = vi.fn<SubagentWorker>(async () => "Checked export");
+      const restored = setup(worker, store);
+      expect(restored.get(id)?.queuedDirection).toBe(prompt);
+      expect(worker).not.toHaveBeenCalled();
+      expect((await control(restored, "restart", { id, attempt: 1, action: "resume" })).ok).toBe(true);
+      expect((await restored.wait(id)).queuedDirection).toBeUndefined();
+      expect(worker.mock.calls[0]![0].followup).toEqual({ prompt });
+      expect(worker.mock.calls[0]![0].takeDirection?.()).toBeUndefined();
+      restored.dispose();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("restores paused evidence without executing work or persisting the raw checkpoint", async () => {

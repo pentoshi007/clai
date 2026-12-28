@@ -1,14 +1,14 @@
 import { SUBAGENT_LIMITS } from "../../store/subagents.js";
 import { subagentReportStatus } from "./report.js";
-import { pauseDescription } from "./research-handoff.js";
-import type { ResearchPause, SubagentRun } from "./types.js";
+import { pauseDescription } from "./handoff.js";
+import type { SubagentPause, SubagentRun } from "./types.js";
 
 type Settlement = Pick<SubagentRun, "status" | "report" | "pause" | "error" | "lastKnownSummary">;
 
-export function workerSettlement(run: SubagentRun, outcome: string | ResearchPause | undefined, error: unknown): Settlement {
+export function workerSettlement(run: SubagentRun, outcome: string | SubagentPause | undefined, error: unknown): Settlement {
   if (error !== undefined) return { status: "error", error: error instanceof Error ? error.message : String(error) };
   if (typeof outcome === "string") return reportSettlement(run, outcome);
-  if (outcome?.status === "paused" && run.mode !== "implement") return { status: "paused", pause: outcome };
+  if (outcome?.status === "paused") return { status: "paused", pause: outcome };
   return { status: "error", error: "Worker returned no report" };
 }
 

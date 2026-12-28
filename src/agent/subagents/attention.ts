@@ -4,7 +4,7 @@ export const isLiveSubagentRun = (run: SubagentRun): boolean => run.status === "
 
 export function subagentAwaitsIntegration(run: SubagentRun): boolean {
   if (run.mode !== "implement" || isLiveSubagentRun(run) || run.workspace?.isolation !== "worktree") return false;
-  return !run.integration || run.integration.status === "held" || run.integration.status === "conflict";
+  return !run.integration || run.integration.status === "held" || run.integration.status === "conflict" || run.integration.status === "failed";
 }
 
 export function needsSubagentAttention(run: SubagentRun): boolean {
