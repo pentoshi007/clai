@@ -245,6 +245,7 @@ async function main(): Promise<void> {
   registerKeyCommands(program);
   registerProviderCommands(program);
   registerAuthCommand(program);
+  registerBrowserCommands(program);
   registerHistoryCommand(program);
   registerMaintenanceCommands(program);
   registerScopeCommands(program);
@@ -462,6 +463,26 @@ function registerProviderCommands(program: Command): void {
     .action(async () => {
       const { runDoctor } = await import("./commands/doctor.js");
       await runDoctor();
+    });
+}
+
+function registerBrowserCommands(program: Command): void {
+  const browser = program.command("browser").description("use agent-browser with your running Chrome Default profile");
+  browser.command("doctor").description("check local browser prerequisites without attaching")
+    .action(async () => {
+      const { browserDoctor } = await import("./browser/agent-browser.js");
+      browserDoctor();
+    });
+  browser.command("attach").description("verify Default in a new pinned tab and print the session name")
+    .option("--use-port", "use only the port in the same Chrome DevToolsActivePort file")
+    .action(async (options: { usePort?: boolean }) => {
+      const { attachChrome } = await import("./browser/agent-browser.js");
+      attachChrome(options.usePort === true);
+    });
+  browser.command("totp <session> <hostname> <ref>").description("fill an authenticator field for an authorized HTTPS test account")
+    .action(async (session: string, hostname: string, ref: string) => {
+      const { fillAuthenticator } = await import("./browser/agent-browser.js");
+      fillAuthenticator(session, hostname, ref);
     });
 }
 

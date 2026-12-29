@@ -50,7 +50,9 @@ Submitting `@mcp:<server>` keeps that server active for follow-up turns until yo
 | Caido | `/mcp caido` | Running local Caido + local access token or saved Caido MCP login |
 | ZAP | `/mcp zap` | Running local ZAP with MCP Integration + Security Key |
 
-First use downloads pinned helper packages into `~/.clai/tools/mcp` (set `CLAI_MCP_NODE` to pick a specific Node executable if needed). Built-in Chrome and Firefox use **isolated headless profiles**, not your regular signed-in browser. For your real signed-in Chrome workflow, use `agent-browser` (default in Agent mode — see [browser automation](guides/usage.md#browser-automation)).
+First use downloads pinned helper packages into `~/.clai/tools/mcp` (set `CLAI_MCP_NODE` to pick a specific Node executable if needed). Built-in Chrome and Firefox use **isolated headless profiles**, not your regular signed-in browser.
+
+For your **signed-in Chrome**, use `agent-browser` instead. In the Default profile of Chrome 144+, open `chrome://inspect/#remote-debugging` and enable remote debugging. Click **Allow** when clai requests access. Turn it off when finished. See [browser automation](guides/usage.md#browser-automation).
 
 If browser auto-detection fails, run `/mcp setup chrome` or `/mcp setup firefox` and enter the absolute executable path (not a macOS `.app` bundle).
 

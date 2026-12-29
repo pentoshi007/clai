@@ -39,7 +39,7 @@
 | **Feature work & debugging** | `developer` + `agent` + `.clai/context.md` + `/rtk on` + `/mcp add context7` (live docs) & `/mcp add github` (`@mcp:context7`, or `/mcp all`) |
 | **Large multi-file refactors** | `/plan` → review with `/view-plan` → `/implement` + `/orchestrator on` + `/orchestrator limit 3` (`/orchestrator models` to pick fast vs strong workers; Git worktrees isolate edits) |
 | **Walk-away execution** | `agent` + `/permissions auto-allow` (or `full-access`) + `/goal "all tests pass and npm run build exits 0"` + `/minimise` |
-| **Web UI & login verification** | `agent` + normal Chrome open (`agent-browser`) + `/mcp add gmail` (`@mcp:gmail` or `/mcp all` to auto-read OTPs/verification links) |
+| **Web UI & login verification** | `agent` + `agent-browser` + [enable remote debugging and approve the connection](#browser-automation) in your signed-in Chrome |
 | **Better research / docs search** | `clai set tavily --from-env TAVILY_API_KEY` + `/search tavily` (or `brave` / `exa` instead of default DuckDuckGo) |
 | **Rate-limit resilience** | Add up to 10 keys via `clai set <provider>` + `/fallback on` (+ `/freeonly on` to restrict fallback to free-category providers) |
 | **Deep reasoning** | `/effort high` (or `xhigh`/`max`); `/effort ultra` selects the model ceiling and enables orchestration |
@@ -75,7 +75,7 @@ Setting these up once before your first probe avoids mid-hunt stalls and produce
    - **Caido:** Run `/mcp setup caido` (origin `http://127.0.0.1:8080`, local instance token or saved login) → `/mcp tools caido`.
    - **ZAP:** Start ZAP with **MCP Integration** enabled (`NODE_EXTRA_CA_CERTS=... clai` for HTTPS) → `/mcp setup zap` → `/mcp tools zap`.
    - **Activate all live MCPs together:** Run `/mcp all` (or mention `@mcp:caido @mcp:gmail`). Selections stay active for follow-ups until `/mcp off`.
-4. **Keep normal Chrome open:** `agent-browser` attaches directly, reuses existing logins without logging out, batches actions with `batch --bail`, pulls OTPs from Gmail MCP, and saves/generates 2FA codes via `~/agent-totp/SITE`.
+4. **Connect Chrome:** Open `chrome://inspect/#remote-debugging` in the **Default** profile, enable remote debugging and click **Allow** when clai requests access. [Check the profile and test account](#browser-automation) before continuing.
 5. **Tune performance, context, and resilience:**
    - `/rtk on` — compresses verbose scanner/CLI output so context lasts longer.
    - `/effort high` (or `xhigh`/`max`) — deeper hypothesis/exploit-chain reasoning; `/effort ultra` picks the model ceiling and enables orchestration automatically.
@@ -120,7 +120,7 @@ clai scope new --session '<session-id>' \
 ```
 
 Complement with:
-- **Normal Chrome open:** `agent-browser` proves XSS, DOM, CSRF, CORS, and auth flows in a real browser, pulls OTPs from Gmail MCP, and manages 2FA via `~/agent-totp/SITE`.
+- **Signed-in Chrome:** Follow [browser setup and approval](#browser-automation). Use only an authorized test account, not an unrelated personal login.
 - **Backup keys & long runs:** Store multiple API keys (`clai set <provider>`) + `/fallback on`, then detach with `/minimise` and check back with `clai --resume`.
 - **Client/mobile targets:** `/rea setup` → `/rea engines` (install Ghidra + JDK 21 for native decompilation) → `@rea inspect ./target.apk` (or Electron app/binary).
 - **Avoid rate-limit spikes:** Respect program scanner bans and set `--max-rate` / `--max-concurrency` explicitly (these limit recognized tool dispatches, not raw packets).
@@ -229,21 +229,25 @@ Delegation is **off** by default. Turn it on with `/orchestrator on` (or `/effor
 
 ## Browser automation
 
-In `agent` mode, both identities default to Vercel Labs' [`agent-browser`](https://github.com/vercel-labs/agent-browser) CLI (loaded on demand when you ask to open/test/screenshot a site or select `skill:agent-browser`). No npm or Node.js is needed — clai includes checksum-verified installers for macOS, Linux, and Windows under `~/.local/bin` (a missing browser may need `agent-browser install`).
+In `agent` mode both identities load the `agent-browser` skill on demand. clai includes checksum-verified installers for the native CLI (0.45.1+, no npm needed). The standalone `clai` executable also includes the following commands.
 
-Default workflow:
+**Use the desktop that runs Chrome.** A cloud VM, Docker container or WSL shell doesn't automatically share your desktop's browser. Run the browser step on the trusted desktop or use the site's official API. Never expose the debugging port publicly.
 
-1. **Connect in order** (closing the session between attempts, never closing/killing/restarting your normal Chrome):
-   - **A.** Your running Chrome: `--auto-connect --pin-tab`
-   - **B.** Existing Chrome on port 9222: `http://127.0.0.1:9222/json/version` + `--cdp 9222 --pin-tab`
-   - **C.** Launch a dedicated Chrome (`--remote-debugging-port=9222 --user-data-dir="$HOME/agent-profile"`) then **B**
-   - **D.** Profile copy: `--headed --profile Default`
-   - Fallback: `agent-browser doctor` (`agent-browser install` if no browser is found) and retry once.
-2. **Share safely:** One tab per agent (`tab new --label LABEL URL`), `tab keep live` if background tabs throttle; logins are shared — never log out or clear cookies/storage.
-3. **Work autonomously & fast:** Batched steps via `batch --bail` ending in `snapshot -i`, continuing from failed steps without restarting; Gmail MCP for email codes/links (checking spam, resending once after 2 min); TOTP keys saved in `~/agent-totp/SITE` (`umask 077`, `oathtool` or `pyotp`); "try another way" on passkey/QR prompts.
-4. **Blockers & finish:** On CAPTCHA/Cloudflare, wait 10 s + snapshot, reload once, never bypass, leave the tab open, retry once at the end, and batch all blocked/SMS prompts into one final message. Detach with `agent-browser --session NAME close` (never `close --all`).
+1. **Enable remote debugging.** In the signed-in **Default** profile of Chrome 144+, paste `chrome://inspect/#remote-debugging` into the address bar, press Enter and enable **Remote debugging**. Keeping Chrome open alone isn't enough. You don't need to restart it.
+2. **Approve the connection.** Start a browser task in clai or run `clai browser attach` manually. Click **Allow** in Chrome only for your own request. clai checks the profile in one pinned tab and prints a unique session name. Debugging grants access to signed-in accounts, so turn it off when finished.
 
-Ordinary static reading and raw HTTP checks stay on `web.fetch` / `http.fetch`. Name another tool (e.g. Playwright, Chrome MCP) when you want it instead.
+   If the prompt doesn't appear, run `clai browser doctor` on the same desktop. It checks prerequisites without opening a browser. For transport failures only, `clai browser attach --use-port` uses the same endpoint file and rechecks the profile. Never retry a denied connection. See [setup](../resources/skills/agent-browser/references/setup.md).
+3. Use the returned `NAME` for every command. Do not share session names or switch tabs. Logins are shared across tabs. Example:
+
+   ```sh
+   agent-browser --session NAME batch --bail "open https://example.com" "snapshot -i"
+   agent-browser --session NAME close
+   ```
+
+4. Reuse only the intended test account. For a provisioned test authenticator, `clai browser totp NAME login.example.test '@e2'` checks the live HTTPS host and fills the current ref from an owner-only Base32 key at `~/agent-totp/login.example.test`. No code is printed. Use authorized email verification if available, SMS entry by the user last.
+5. A real login does **not** guarantee production CAPTCHA acceptance. Leave a blocked tab open and detach. See [verification](../resources/skills/agent-browser/references/verification.md) for error codes, manual steps and paired Turnstile keys for user-owned isolated tests only.
+
+Static reading and raw HTTP checks stay on `web.fetch` / `http.fetch`. The optional built-in Chrome MCP uses isolated headless Chrome; it is not a same-profile fallback.
 
 ## Authorized security testing
 
@@ -322,4 +326,4 @@ Minimal `.clai/mcp.json`:
 | Subagent paused before finishing | Run `/subagents <id>`, then `/subagents restart <id> "<remaining work>"`. |
 | Hold/conflict after parallel Git edits | Inspect with `/subagents <id>`, then `/subagents apply <id>` or `/subagents discard <id>`. |
 | `Ctrl+B` does nothing in tmux | Press `Ctrl+B` twice (default tmux prefix). |
-| `agent-browser` can't attach to Chrome | Keep Chrome open, retry, or run `agent-browser doctor` (`agent-browser install` if browser missing). |
+| `agent-browser` can't attach to Chrome | Run `clai browser doctor` on the desktop. Check [profile, approval and host](#browser-automation); a new browser won't have the same login. |
