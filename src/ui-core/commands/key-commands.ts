@@ -243,12 +243,16 @@ async function openSetPicker(services: AppServices): Promise<void> {
   services.overlay.openPicker({ title: "Set API key / endpoint", options }, (value) => {
     services.overlay.close();
     void (async () => {
-      const separator = value.indexOf(":");
-      const kind = value.slice(0, separator);
-      const id = value.slice(separator + 1);
-      if (kind === "search") await openSearchKeysEditor(services, id as SearchProviderId);
-      else if (kind === "endpoint") await openEndpointsEditor(services, id as ProviderId);
-      else await openLlmKeysEditor(services, id as ProviderId);
+      try {
+        const separator = value.indexOf(":");
+        const kind = value.slice(0, separator);
+        const id = value.slice(separator + 1);
+        if (kind === "search") await openSearchKeysEditor(services, id as SearchProviderId);
+        else if (kind === "endpoint") await openEndpointsEditor(services, id as ProviderId);
+        else await openLlmKeysEditor(services, id as ProviderId);
+      } catch (error) {
+        notice(services, "warn", error instanceof Error ? error.message : String(error));
+      }
     })();
   });
 }
@@ -1968,10 +1972,17 @@ async function openKiroKeysFlow(services: AppServices): Promise<void> {
       if (selected) {
         if (selected.refreshToken || isKiroOAuthToken(selected.value)) {
           notice(services, "info", "refreshing Kiro account…");
-          const refreshedKey = await maybeRefreshKiroCredential(
-            selected.value,
-            selected.refreshToken,
-          );
+          let refreshedKey: string | undefined;
+          try {
+            refreshedKey = await maybeRefreshKiroCredential(
+              selected.value,
+              selected.refreshToken,
+            );
+          } catch (error) {
+            notice(services, "warn", error instanceof Error ? error.message : String(error));
+            ({ keys, activeIndex } = await loadOAuthKeys("kiro"));
+            continue;
+          }
           if (refreshedKey) {
             const decoded = decodeKiroKey(refreshedKey);
             const replaced = await replaceProviderKey("kiro", selected.value, refreshedKey, {

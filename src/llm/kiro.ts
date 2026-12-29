@@ -545,6 +545,18 @@ function resolveKiroCredential(auth: ProviderAuth): KiroCredential {
   };
 }
 
+function isKiroModelOptInError(error: unknown): boolean {
+  if (!(error instanceof ProviderError) || error.status !== 403 || !error.body) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(error.body) as { code?: unknown };
+    return parsed.code === "kiro:model_requires_user_opt_in";
+  } catch {
+    return false;
+  }
+}
+
 async function withKiroCredential<T>(
   auth: ProviderAuth,
   run: (credential: KiroCredential) => Promise<T>,
@@ -560,6 +572,7 @@ async function withKiroCredential<T>(
   } catch (error) {
     const status = error instanceof ProviderError ? error.status : undefined;
     if (status !== 401 && status !== 403) throw error;
+    if (isKiroModelOptInError(error)) throw error;
 
     onStatus?.("ℹ Kiro authentication expired — attempting token refresh");
     let newCredential: KiroCredential | undefined;
@@ -660,6 +673,7 @@ let cachedKiroModels: string[] | null = null;
 let cachedKiroModelInfo: readonly KiroModelInfo[] = [];
 let cachedKiroApiGeneration: KiroApiGeneration | undefined;
 let cachedKiroCredentialId = "";
+let cachedKiroCatalogComplete = false;
 let lastKiroModelFetch = 0;
 const createResponseSupport = new Map<string, boolean>();
 const MODEL_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -676,6 +690,7 @@ onModelListInvalidated("kiro", () => {
 
 function hasFreshKiroCatalog(credentialId: string, maxAgeMs: number = MODEL_CACHE_TTL_MS): boolean {
   return (
+    cachedKiroCatalogComplete &&
     cachedKiroCredentialId === credentialId &&
     cachedKiroModels !== null &&
     isModelListFresh(lastKiroModelFetch, maxAgeMs)
@@ -695,15 +710,25 @@ function kiroCatalogLimits(modelId: string, info: KiroModelInfo): CatalogFacts[]
 async function ensureKiroModelCatalog(
   credential: KiroCredential,
   maxAgeMs: number = MODEL_CACHE_TTL_MS,
+  signal?: AbortSignal | undefined,
 ): Promise<void> {
   const credentialId = kiroCredentialId(credential);
   if (hasFreshKiroCatalog(credentialId, maxAgeMs)) return;
-  const catalog = await discoverKiroModelsDetailed(credential);
+  const catalog = await discoverKiroModelsDetailed(credential, signal);
+  if (
+    !catalog.complete &&
+    cachedKiroCredentialId === credentialId &&
+    cachedKiroCatalogComplete &&
+    cachedKiroModels !== null
+  ) {
+    return;
+  }
   cachedKiroCredentialId = credentialId;
   cachedKiroModelInfo = catalog.models;
   cachedKiroApiGeneration = catalog.generation;
   cachedKiroModels = withKiroVariants(catalog.models.map((info) => info.modelId));
-  lastKiroModelFetch = Date.now();
+  cachedKiroCatalogComplete = catalog.complete;
+  lastKiroModelFetch = catalog.complete ? Date.now() : 0;
   const limits: CatalogFacts[] = [];
   for (const info of catalog.models) {
     if (info.supportsImages !== undefined) {
@@ -727,6 +752,7 @@ export function resetKiroModelCacheForTesting(): void {
   cachedKiroModelInfo = [];
   cachedKiroApiGeneration = undefined;
   cachedKiroCredentialId = "";
+  cachedKiroCatalogComplete = false;
   lastKiroModelFetch = 0;
   createResponseSupport.clear();
 }
@@ -1136,7 +1162,8 @@ export const kiroProvider: LlmProvider = {
     return withKiroCredential(
       auth,
       async (credential) => {
-        await ensureKiroModelCatalog(credential).catch(() => {});
+        await ensureKiroModelCatalog(credential, undefined, request.signal).catch(() => {});
+        request.signal?.throwIfAborted();
         const plan = buildKiroRequestPlan(request, credential, upstream, agentic, thinking);
 
         let lastError: Error | undefined;

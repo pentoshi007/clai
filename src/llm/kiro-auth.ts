@@ -1636,9 +1636,15 @@ export type KiroApiGeneration = "modern" | "legacy";
 export interface KiroModelCatalogResult {
   readonly models: readonly KiroModelInfo[];
   readonly generation: KiroApiGeneration;
+  readonly complete: boolean;
 }
 
 const KIRO_LIST_MODELS_MAX_PAGES = 10;
+
+function catalogPageSignal(signal: AbortSignal | undefined): AbortSignal {
+  const timeout = AbortSignal.timeout(15_000);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
 
 function buildKiroCatalogRequest(
   generation: KiroApiGeneration,
@@ -1677,7 +1683,9 @@ function buildKiroCatalogRequest(
 
 export async function discoverKiroModelsDetailed(
   credential: KiroCredential,
+  signal?: AbortSignal | undefined,
 ): Promise<KiroModelCatalogResult> {
+  signal?.throwIfAborted();
   const legacyRegion = assertValidAwsRegion(credential.region);
   const apiRegion = resolveKiroRuntimeRegion(credential);
   const baseHeaders = kiroCatalogHeaders(credential);
@@ -1689,7 +1697,9 @@ export async function discoverKiroModelsDetailed(
     const seenTokens = new Set<string>();
     let nextToken: string | undefined;
     let succeeded = false;
+    let complete = false;
     for (let page = 0; page < KIRO_LIST_MODELS_MAX_PAGES; page += 1) {
+      signal?.throwIfAborted();
       const request = buildKiroCatalogRequest(
         generation,
         legacyRegion,
@@ -1701,7 +1711,7 @@ export async function discoverKiroModelsDetailed(
       try {
         const response = await fetch(request.url, {
           ...request.init,
-          signal: AbortSignal.timeout(15_000),
+          signal: catalogPageSignal(signal),
         });
         if (!response.ok) {
           if (page === 0) lastStatus = response.status;
@@ -1718,16 +1728,20 @@ export async function discoverKiroModelsDetailed(
         const token = typeof json?.nextToken === "string" && json.nextToken
           ? json.nextToken
           : undefined;
-        if (!token || seenTokens.has(token)) break;
+        if (!token || seenTokens.has(token)) {
+          complete = !token;
+          break;
+        }
         seenTokens.add(token);
         nextToken = token;
       } catch (error) {
+        if (signal?.aborted) throw signal.reason ?? error;
         if (page === 0) lastError = error;
         break;
       }
     }
     if (succeeded) {
-      return { models, generation };
+      return { models, generation, complete };
     }
   }
   const detail = lastError instanceof Error ? `: ${lastError.message}` : "";

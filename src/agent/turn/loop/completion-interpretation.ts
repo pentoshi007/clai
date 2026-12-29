@@ -17,6 +17,7 @@ export interface CompletionUsagePorts {
   readonly dispatchedRequestRoute:
     | { provider: ProviderId; model: string }
     | undefined;
+  readonly skipCalibrationObservation?: boolean | undefined;
   readonly emitTokenUsage: (input: {
     usage: TokenUsage;
     provider: ProviderId;
@@ -45,7 +46,7 @@ export const accountCompletionUsage = async (
     ports.dispatchedRequestRoute?.provider === completion.provider &&
     ports.dispatchedRequestRoute.model === completion.model;
   const consumedPromptTokens = effectivePromptTokens(usage) ?? 0;
-  if (usage.exact && consumedPromptTokens > 0 && requestRouteMatched) {
+  if (usage.exact && consumedPromptTokens > 0 && requestRouteMatched && !ports.skipCalibrationObservation) {
     recordRequestTokenObservation({
       provider: completion.provider,
       model: completion.model,

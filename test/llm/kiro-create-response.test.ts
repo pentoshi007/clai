@@ -487,4 +487,32 @@ describe("Kiro prompt caching", () => {
       ).rejects.toMatchObject({ status: expectedStatus });
     }
   });
+
+  it("does not attempt credential refresh on kiro:model_requires_user_opt_in", async () => {
+    const calls: string[] = [];
+    installKiroFetch(async (input, init) => {
+      calls.push(String(input));
+      if (isKiroCatalogRequest(input, init)) return kiroCatalogResponse([]);
+      return kiroSseResponse([{
+        type: "error",
+        error: {
+          code: "kiro:model_requires_user_opt_in",
+          message: "enable this model in the Kiro console",
+        },
+      }]);
+    });
+
+    await expect(
+      kiroProvider.complete(
+        { model: "claude-sonnet-4.5", messages: [{ role: "user", content: "hi" }] },
+        { apiKey: KEY, refreshToken: "aorAAAAAG-test-refresh" },
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+      message: "enable this model in the Kiro console",
+      body: expect.stringContaining('"code":"kiro:model_requires_user_opt_in"'),
+    });
+    expect(calls.some((url) => url.includes("/refreshToken"))).toBe(false);
+    expect(calls.filter((url) => url.endsWith("/v1/responses"))).toHaveLength(1);
+  });
 });
