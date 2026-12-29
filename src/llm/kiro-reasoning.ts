@@ -175,11 +175,22 @@ function schemaStrings(schema: Record<string, unknown> | undefined): string[] {
     : [];
 }
 
+const EFFORT_PATTERN = /^\^\((?:\?:)?([\w-]+(?:\|[\w-]+)*)\)\$/;
+
+export function kiroEffortEnumValues(schema: unknown): string[] {
+  const rec = schemaRecord(schema);
+  const explicit = schemaStrings(rec);
+  if (explicit.length > 0) return explicit;
+  if (typeof rec?.pattern !== "string") return [];
+  const match = EFFORT_PATTERN.exec(rec.pattern);
+  return match?.[1] ? match[1].split("|") : [];
+}
+
 export function kiroCatalogEfforts(schema: unknown): string[] {
   const root = schemaRecord(schema);
   const efforts = [
-    ...schemaStrings(schemaChild(schemaChild(root, "output_config"), "effort")),
-    ...schemaStrings(schemaChild(schemaChild(root, "reasoning"), "effort")),
+    ...kiroEffortEnumValues(schemaChild(schemaChild(root, "output_config"), "effort")),
+    ...kiroEffortEnumValues(schemaChild(schemaChild(root, "reasoning"), "effort")),
   ];
   if (efforts.length === 0) return [];
   const thinkingTypes = schemaStrings(

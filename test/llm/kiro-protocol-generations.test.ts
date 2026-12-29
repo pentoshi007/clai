@@ -163,7 +163,7 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
     );
     expect(requestBody(catalogCall?.[1])).toEqual({ origin: "KIRO_CLI" });
     expect(catalogHeaders.get("user-agent")).toMatch(
-      /^KiroCLI\/3\.5\.0 KAS\/0\.66\.119 /,
+      /^KiroCLI\/3\.14\.0 KAS\/0\.66\.182 /,
     );
     expect(catalogHeaders.get("x-amzn-kiro-origin")).toBe("KIRO_CLI");
 
@@ -175,7 +175,7 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
       expect(headers.get("content-type")).toBe("application/json");
       expect(headers.get("x-amz-target")).toBeNull();
       expect(headers.get("x-amzn-kiro-origin")).toBe("KIRO_CLI");
-      expect(headers.get("user-agent")).toMatch(/^KiroCLI\/3\.5\.0 KAS\/0\.66\.119 /);
+      expect(headers.get("user-agent")).toMatch(/^KiroCLI\/3\.14\.0 KAS\/0\.66\.182 /);
     }
 
     const bodies = generations.map(([, init]) => requestBody(init));
@@ -298,5 +298,71 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
     expect(String(generationCall?.[0])).toBe(
       "https://runtime.us-east-1.kiro.dev/v1/responses",
     );
+  });
+
+  it("extracts effort levels from pattern-constrained schemas", async () => {
+    const calls: Array<[unknown, RequestInit | undefined]> = [];
+    installKiroFetch(async (input, init) => {
+      calls.push([input, init]);
+      if (isKiroCatalogRequest(input, init)) {
+        return kiroCatalogResponse([{
+          modelId: "gpt-6",
+          additionalModelRequestFieldsSchema: {
+            type: "object",
+            properties: {
+              reasoning: {
+                type: "object",
+                properties: {
+                  effort: {
+                    type: "string",
+                    pattern: "^(?:low|medium|high)$",
+                  },
+                },
+              },
+            },
+          },
+        }]);
+      }
+      return RESPONSE.clone();
+    });
+
+    await kiroProvider.complete(
+      {
+        model: "gpt-6",
+        messages: [{ role: "user", content: "think" }],
+        thinking: { enabled: true, effort: "xhigh" },
+      },
+      { apiKey: KEY },
+    );
+
+    const generation = generationCalls(calls)[0];
+    expect(requestBody(generation?.[1]).reasoning).toEqual({ effort: "high" });
+  });
+
+  it("paginates ListAvailableModels responses and stops on repeated tokens", async () => {
+    const catalogTokens: Array<string | undefined> = [];
+    installKiroFetch(async (input, init) => {
+      if (isKiroCatalogRequest(input, init)) {
+        const body = requestBody(init);
+        const token = typeof body.nextToken === "string" ? body.nextToken : undefined;
+        catalogTokens.push(token);
+        if (!token) {
+          return new Response(
+            JSON.stringify({ models: [{ modelId: "claude-sonnet-4.5" }], nextToken: "page-2" }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ models: [{ modelId: "gpt-6" }], nextToken: "page-2" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return RESPONSE.clone();
+    });
+
+    const models = await kiroProvider.listModels!({ apiKey: KEY });
+    expect(catalogTokens).toEqual([undefined, "page-2"]);
+    expect(models).toContain("claude-sonnet-4.5");
+    expect(models).toContain("gpt-6");
   });
 });

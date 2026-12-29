@@ -60,7 +60,7 @@ afterEach(() => {
 });
 
 describe("Kiro CreateResponse protocol", () => {
-  it("sends the kiro-cli 3.5.0 identity and the /v1/responses body", async () => {
+  it("sends the kiro-cli 3.14.0 identity and the /v1/responses body", async () => {
     let captured: { url: string; headers: Headers; body: Record<string, unknown> } | undefined;
     stubGeneration((input, init) => {
       captured = {
@@ -99,8 +99,8 @@ describe("Kiro CreateResponse protocol", () => {
     expect(captured?.headers.get("x-amzn-kiro-origin")).toBe("KIRO_CLI");
     expect(captured?.headers.get("x-amzn-codewhisperer-optout")).toBe("true");
     expect(captured?.headers.get("user-agent")).toBe(
-      "KiroCLI/3.5.0 KAS/0.66.119 os/" + process.platform +
-        " md/appVersion-3.5.0 app/AmazonQ-For-CLI acp-client/kiro-cli",
+      "KiroCLI/3.14.0 KAS/0.66.182 os/" + process.platform +
+        " md/appVersion-3.14.0 app/AmazonQ-For-CLI acp-client/kiro-cli",
     );
 
     expect(captured?.body.model).toBe("claude-sonnet-4.5");
@@ -430,5 +430,61 @@ describe("Kiro prompt caching", () => {
     expect(result.usage?.cachedPromptTokens).toBe(900);
     expect(result.usage?.cacheCreationTokens).toBe(100);
     expect(result.usage?.uncachedPromptTokens).toBe(300);
+  });
+
+  it("unwraps nested response.failed errors and preserves x-request-id", async () => {
+    stubGeneration(() => new Response(
+      `data: ${JSON.stringify({
+        type: "response.failed",
+        response: {
+          error: {
+            type: "too_many_requests",
+            code: "rate_limit_exceeded",
+            message: "rate limited",
+          },
+        },
+      })}\n\n`,
+      {
+        status: 200,
+        headers: {
+          "content-type": "text/event-stream",
+          "x-request-id": "req-fallback-1",
+        },
+      },
+    ));
+
+    await expect(
+      kiroProvider.complete(
+        { model: "claude-sonnet-4.5", messages: [{ role: "user", content: "hi" }] },
+        { apiKey: KEY },
+      ),
+    ).rejects.toMatchObject({
+      message: "rate limited",
+      status: 429,
+      body: expect.stringContaining('"requestId":"req-fallback-1"'),
+    });
+  });
+
+  it("maps typed SSE stream errors without masking promoted error codes", async () => {
+    const cases: Array<[Record<string, unknown>, number]> = [
+      [{ type: "error", code: "invalid_request", message: "bad input" }, 400],
+      [{ type: "error", error: { code: "context_length_exceeded", message: "too long" } }, 413],
+      [{ type: "error", error: { code: "model_not_found", message: "missing" } }, 404],
+      [{ type: "error", error: { code: "credit_balance_exhausted", message: "empty" } }, 402],
+      [{ type: "error", error: { code: "kiro:model_requires_user_opt_in", message: "opt in" } }, 403],
+      [{ type: "error", error: { code: "server_is_overloaded", message: "busy" } }, 503],
+      [{ type: "error", error: { type: "model_error", message: "boom" } }, 500],
+      [{ type: "error", error: { code: "invalid_argument", message: "bad arg" } }, 400],
+      [{ type: "error", error: { code: "custom_unmapped", message: "unknown" } }, 502],
+    ];
+    for (const [event, expectedStatus] of cases) {
+      stubGeneration(() => kiroSseResponse([event]));
+      await expect(
+        kiroProvider.complete(
+          { model: "claude-sonnet-4.5", messages: [{ role: "user", content: "hi" }] },
+          { apiKey: KEY },
+        ),
+      ).rejects.toMatchObject({ status: expectedStatus });
+    }
   });
 });

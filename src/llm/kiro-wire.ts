@@ -14,12 +14,12 @@ import {
 } from "./reasoning-artifacts.js";
 
 /**
- * Wire identity of kiro-cli 3.5.0. The Kiro backend gates behaviour on the
+ * Wire identity of kiro-cli 3.14.0. The Kiro backend gates behaviour on the
  * client identity, so these values are copied verbatim from the shipped client
  * instead of being derived.
  */
-export const KIRO_CLI_VERSION = "3.5.0";
-export const KIRO_KAS_VERSION = "0.66.119";
+export const KIRO_CLI_VERSION = "3.14.0";
+export const KIRO_KAS_VERSION = "0.66.182";
 export const KIRO_CLI_ORIGIN = "KIRO_CLI";
 export const KIRO_CLI_APP_TAG = "app/AmazonQ-For-CLI";
 export const KIRO_AGENT_MODE = "vibe";
@@ -526,7 +526,7 @@ function withSystemPrompt(
 }
 
 /**
- * Builds the `POST /v1/responses` body used by the kiro-cli 3.5.0 v3 engine.
+ * Builds the `POST /v1/responses` body used by the kiro-cli 3.14.0 v3 engine.
  * The conversation state is the same normalized turn list the legacy endpoint
  * takes; this is a pure re-projection of it, exactly as the shipped client does.
  */

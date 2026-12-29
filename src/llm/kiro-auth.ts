@@ -1638,21 +1638,18 @@ export interface KiroModelCatalogResult {
   readonly generation: KiroApiGeneration;
 }
 
-export async function discoverKiroModelsDetailed(
+const KIRO_LIST_MODELS_MAX_PAGES = 10;
+
+function buildKiroCatalogRequest(
+  generation: KiroApiGeneration,
+  legacyRegion: string,
+  apiRegion: string,
   credential: KiroCredential,
-): Promise<KiroModelCatalogResult> {
-  const legacyRegion = assertValidAwsRegion(credential.region);
-  const apiRegion = resolveKiroRuntimeRegion(credential);
-  const params = new URLSearchParams({ origin: "AI_EDITOR" });
-  if (credential.profileArn) params.set("profileArn", credential.profileArn);
-  const baseHeaders = kiroCatalogHeaders(credential);
-  const requests: Array<{
-    generation: KiroApiGeneration;
-    url: string;
-    init: RequestInit;
-  }> = [
-    {
-      generation: "modern",
+  baseHeaders: Record<string, string>,
+  nextToken?: string,
+): { url: string; init: RequestInit } {
+  if (generation === "modern") {
+    return {
       url: `https://management.${apiRegion}.kiro.dev/`,
       init: {
         method: "POST",
@@ -1664,37 +1661,73 @@ export async function discoverKiroModelsDetailed(
         body: JSON.stringify({
           origin: "KIRO_CLI",
           ...(credential.profileArn ? { profileArn: credential.profileArn } : {}),
+          ...(nextToken ? { nextToken } : {}),
         }),
       },
-    },
-    {
-      generation: "legacy",
-      url: `https://q.${legacyRegion}.amazonaws.com/ListAvailableModels?${params.toString()}`,
-      init: { method: "GET", headers: baseHeaders },
-    },
-  ];
+    };
+  }
+  const params = new URLSearchParams({ origin: "AI_EDITOR" });
+  if (credential.profileArn) params.set("profileArn", credential.profileArn);
+  if (nextToken) params.set("nextToken", nextToken);
+  return {
+    url: `https://q.${legacyRegion}.amazonaws.com/ListAvailableModels?${params.toString()}`,
+    init: { method: "GET", headers: baseHeaders },
+  };
+}
+
+export async function discoverKiroModelsDetailed(
+  credential: KiroCredential,
+): Promise<KiroModelCatalogResult> {
+  const legacyRegion = assertValidAwsRegion(credential.region);
+  const apiRegion = resolveKiroRuntimeRegion(credential);
+  const baseHeaders = kiroCatalogHeaders(credential);
+  const generations: readonly KiroApiGeneration[] = ["modern", "legacy"];
   let lastStatus: number | undefined;
   let lastError: unknown;
-  for (const request of requests) {
-    try {
-      const response = await fetch(request.url, {
-        ...request.init,
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!response.ok) {
-        lastStatus = response.status;
-        continue;
+  for (const generation of generations) {
+    const models: KiroModelInfo[] = [];
+    const seenTokens = new Set<string>();
+    let nextToken: string | undefined;
+    let succeeded = false;
+    for (let page = 0; page < KIRO_LIST_MODELS_MAX_PAGES; page += 1) {
+      const request = buildKiroCatalogRequest(
+        generation,
+        legacyRegion,
+        apiRegion,
+        credential,
+        baseHeaders,
+        nextToken,
+      );
+      try {
+        const response = await fetch(request.url, {
+          ...request.init,
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!response.ok) {
+          if (page === 0) lastStatus = response.status;
+          break;
+        }
+        const json = asRecord(await response.json().catch(() => ({})));
+        const pageModels = Array.isArray(json?.models) ? json.models : [];
+        models.push(
+          ...pageModels
+            .map(parseModelInfo)
+            .filter((info): info is KiroModelInfo => info !== undefined),
+        );
+        succeeded = true;
+        const token = typeof json?.nextToken === "string" && json.nextToken
+          ? json.nextToken
+          : undefined;
+        if (!token || seenTokens.has(token)) break;
+        seenTokens.add(token);
+        nextToken = token;
+      } catch (error) {
+        if (page === 0) lastError = error;
+        break;
       }
-      const json = asRecord(await response.json().catch(() => ({})));
-      const models = Array.isArray(json?.models) ? json.models : [];
-      return {
-        models: models
-          .map(parseModelInfo)
-          .filter((info): info is KiroModelInfo => info !== undefined),
-        generation: request.generation,
-      };
-    } catch (error) {
-      lastError = error;
+    }
+    if (succeeded) {
+      return { models, generation };
     }
   }
   const detail = lastError instanceof Error ? `: ${lastError.message}` : "";
