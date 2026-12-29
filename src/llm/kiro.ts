@@ -39,6 +39,7 @@ import { createReasoningArtifactProvenance } from "./reasoning-artifacts.js";
 import {
   kiroPrivateReasoningNote,
   kiroCatalogEfforts,
+  kiroEffortEnumValues,
   kiroReasoningResult,
   sentKiroReasoningEffort,
 } from "./kiro-reasoning.js";
@@ -423,7 +424,7 @@ function supportedEffort(
   requested: ReasoningEffort,
   schema: Record<string, unknown> | undefined,
 ): string | undefined {
-  const efforts = schemaEnum(schema);
+  const efforts = kiroEffortEnumValues(schema);
   if (efforts.length === 0) return undefined;
   const normalized = requested === "minimal" ? "low" : requested;
   return nearestAcceptedEffort(normalized, efforts);
@@ -879,7 +880,10 @@ async function tryKiroCreateResponse(
     createResponseSupport.set(capabilityKey, true);
     return {
       response,
-      requestId: response.headers.get("x-amzn-requestid") ?? undefined,
+      requestId:
+        response.headers.get("x-amzn-requestid") ??
+        response.headers.get("x-request-id") ??
+        undefined,
       fallback: false,
     };
   }

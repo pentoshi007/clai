@@ -67,14 +67,60 @@ function decodeReasoningEnvelope(
   return undefined;
 }
 
-function sseFailure(payload: Record<string, unknown>, requestId?: string): ProviderError {
-  const error = asRecord(payload.error) ?? payload;
-  const type = String(error.type ?? error.code ?? "unknown");
+const PROMOTED_SSE_ERROR_TYPES = new Set([
+  "invalid_request",
+  "not_found",
+  "too_many_requests",
+  "insufficient_quota",
+  "server_error",
+  "model_error",
+]);
+
+function kiroSseErrorStatus(
+  errorType: string | undefined,
+  errorCode: string | undefined,
+): number {
+  const normalizedType = (errorType ?? "").toLowerCase();
+  const code = errorCode ?? "";
+  if (code === "context_length_exceeded") return 413;
+  if (code === "model_not_found" || normalizedType === "not_found") return 404;
+  if (normalizedType === "too_many_requests" || code === "rate_limit_exceeded") return 429;
+  if (normalizedType === "insufficient_quota" || code === "credit_balance_exhausted") return 402;
+  if (code === "access_denied" || code === "kiro:model_requires_user_opt_in") return 403;
+  if (normalizedType === "invalid_request") return 400;
+  if (code === "server_is_overloaded") return 503;
+  if (normalizedType === "model_error" || normalizedType === "server_error") return 500;
+  if (!normalizedType && /^(invalid|unsupported|missing)_/.test(code)) return 400;
+  return 502;
+}
+
+function sseFailure(
+  payload: Record<string, unknown>,
+  eventType: string,
+  requestId?: string,
+): ProviderError {
+  const response = asRecord(payload.response);
+  const rawError = eventType === "response.failed"
+    ? response?.error ?? payload.error
+    : payload.error;
+  const error = asRecord(rawError) ?? payload;
+  const rawType = typeof error.type === "string" && error.type ? error.type : undefined;
+  let errorType = rawType && rawType !== eventType ? rawType : undefined;
+  let errorCode = typeof error.code === "string" && error.code ? error.code : undefined;
+  if (!errorType && errorCode && PROMOTED_SSE_ERROR_TYPES.has(errorCode)) {
+    errorType = errorCode;
+    errorCode = undefined;
+  }
+  const label = errorType ?? errorCode ?? "unknown";
   const message =
     typeof error.message === "string"
       ? error.message
-      : `Kiro CreateResponse stream failed (${type})`;
-  return new ProviderError(message, 502, JSON.stringify({ ...error, requestId }));
+      : `Kiro CreateResponse stream failed (${label})`;
+  return new ProviderError(
+    message,
+    kiroSseErrorStatus(errorType, errorCode),
+    JSON.stringify({ ...error, requestId }),
+  );
 }
 
 function callIdOf(item: Record<string, unknown>): string {
@@ -244,7 +290,7 @@ function handleSseLine(
     }
     case "error":
     case "response.failed":
-      throw sseFailure(payload, requestId);
+      throw sseFailure(payload, type, requestId);
     case "response.completed":
     case "response.incomplete":
       return terminalEvents(payload, state);
