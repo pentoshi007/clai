@@ -47,14 +47,14 @@ export const bindToolCalls = (input: {
       boundFromNative(native, index, input.mcpRuntime),
     );
   }
-  const slots = parseToolCallSlots(input.visible || input.thinkContent);
+  const { slots, ids } = parseToolCallSlots(input.visible || input.thinkContent, !input.visible);
   if (!slots.some(Boolean) && input.primaryCall) slots.push(input.primaryCall);
   const bound: BoundCall[] = [];
   for (const [offset, rawCall] of slots.entries()) {
     if (!rawCall) continue;
     const call = canonicalizeTurnCall(rawCall, input.mcpRuntime);
     const index = bound.length;
-    const id = syntheticToolCallId(index);
+    const id = ids[offset] ?? syntheticToolCallId(index);
     const native = { id, name: call.name, args: call.args };
     bound.push(bindSchedule({ index, callNumber: offset + 1, id, call, native }, slots));
   }

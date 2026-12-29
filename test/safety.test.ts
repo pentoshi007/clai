@@ -330,45 +330,6 @@ describe("phase 1 — secret-leak hardening", () => {
     ).toBe("confirm");
   });
 
-  it("classifies http.fetch methods as safe network requests", () => {
-    expect(
-      classifyToolCall({
-        name: "http.fetch",
-        args: { url: "https://example.com" },
-      }).level,
-    ).toBe("safe");
-    expect(
-      classifyToolCall({
-        name: "http.fetch",
-        args: { url: "https://example.com", method: "GET" },
-      }).level,
-    ).toBe("safe");
-    expect(
-      classifyToolCall({
-        name: "http.fetch",
-        args: { url: "https://example.com", method: "HEAD" },
-      }).level,
-    ).toBe("safe");
-    expect(
-      classifyToolCall({
-        name: "http.fetch",
-        args: { url: "https://example.com", method: "POST" },
-      }).level,
-    ).toBe("safe");
-    expect(
-      classifyToolCall({
-        name: "http.fetch",
-        args: { url: "https://example.com", method: "PUT" },
-      }).level,
-    ).toBe("safe");
-    expect(
-      classifyToolCall({
-        name: "http.fetch",
-        args: { url: "https://example.com", method: "DELETE" },
-      }).level,
-    ).toBe("safe");
-  });
-
   it("confirms fs.write even to former secret paths (no hard block)", () => {
     const result = classifyToolCall({
       name: "fs.write",

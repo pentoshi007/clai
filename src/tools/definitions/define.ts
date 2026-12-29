@@ -3,7 +3,6 @@ import type { ToolDefinition } from "../../types.js";
 
 const TIMED_TOOLS = new Set([
   "shell.exec",
-  "http.fetch",
   "web.fetch",
   "web.search",
   "image.ocr",

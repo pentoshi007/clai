@@ -31,7 +31,6 @@ function rememberBounded(map: Map<string, string>, key: string, value: string): 
 
 const READ_ONLY_TOOLS = new Set([
   "web.fetch",
-  "http.fetch",
   "web.search",
   "fs.read",
   "skill.load",

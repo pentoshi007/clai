@@ -89,7 +89,7 @@ Evidence is captured live, so hygiene happens at capture time, not in a cleanup 
 
 ## Deterministic verification harnesses
 
-Prefer code-decided differentials over reading a single response. These harnesses are small scripts over `http.fetch`/curl and recorded exchanges; they return a verdict with evidence, not a keyword match.
+Prefer code-decided differentials over reading a single response. These harnesses are small scripts over `curl` and recorded exchanges; they return a verdict with evidence, not a keyword match.
 
 - **Echo normalization.** Before comparing two answers, replace every written form of the sent value (plain, HTML-escaped, URL-encoded, JSON-escaped, backslash-escaped) with the original value. A page that only echoes its input reads as unchanged.
 - **Duplicate baseline.** Send the unchanged request twice when a comparison is needed; words that differ between those two answers change by themselves and are ignored. If the page changes too much by itself, report `inconclusive` instead of comparing.

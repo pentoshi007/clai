@@ -3,34 +3,16 @@ import { isInternalChatMessage } from "../types.js";
 import type { Identity } from "../identity.js";
 import { hasLoadedSupermanSkill } from "./security-reminders.js";
 import { looksLikePentestTask } from "./tool-call-parser.js";
+import { resolveTurnEndReason, type TurnEndReason } from "./turn-end-reasons.js";
 
+export { resolveTurnEndReason, TURN_END_REASONS, type TurnEndReason } from "./turn-end-reasons.js";
 export const TURN_END_TOOL_NAME = "turn.end";
 export const TURN_END_MAX_REMINDERS = 8;
-
-export const TURN_END_REASONS = [
-  "exhaustive_no_findings",
-  "exhaustive_all_found",
-  "only_human_blockers",
-  "followup_on_existing_work",
-] as const;
-
-export type TurnEndReason = (typeof TURN_END_REASONS)[number];
 
 export interface TurnEndSummary {
   readonly reason: TurnEndReason;
   readonly summary: string;
 }
-
-const REASON_ALIASES: Readonly<Record<string, TurnEndReason>> = {
-  "1": "exhaustive_no_findings",
-  "2": "exhaustive_all_found",
-  "3": "only_human_blockers",
-  "4": "followup_on_existing_work",
-  exhaustive_no_findings: "exhaustive_no_findings",
-  exhaustive_all_found: "exhaustive_all_found",
-  only_human_blockers: "only_human_blockers",
-  followup_on_existing_work: "followup_on_existing_work",
-};
 
 const SHORT_REASON_LABELS: Readonly<Record<TurnEndReason, string>> = {
   exhaustive_no_findings: "1 (exhaustive_no_findings)",
@@ -111,12 +93,6 @@ export function lastAcceptedTurnEndReason(
     if (reason) return reason;
   }
   return undefined;
-}
-
-export function resolveTurnEndReason(raw: unknown): TurnEndReason | undefined {
-  if (typeof raw === "number" && Number.isInteger(raw)) return REASON_ALIASES[String(raw)];
-  if (typeof raw !== "string") return undefined;
-  return REASON_ALIASES[raw.trim().toLowerCase()];
 }
 
 export function formatTurnEndNotice(turnEnd: { readonly reason: TurnEndReason; readonly summary?: string | undefined }): string {

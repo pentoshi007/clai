@@ -16,7 +16,7 @@ export const IMPLEMENT_PROMPT_CODING =
 export const IMPLEMENT_PROMPT_PENTEST =
   "Plan approved. Execute the engagement tasks. " +
   "Work through pending tasks: in_progress → recon/testing with tools → done (or failed with a note). " +
-  "Emit independent read-only lookups (http.fetch, web.fetch) together so they run in parallel; run nmap, dig, whois, and other recon commands via shell.exec with the flags the situation calls for; continue when one lookup fails. " +
+  "Emit independent read-only lookups (web.fetch, curl) together so they run in parallel; run nmap, dig, whois, and other recon commands via shell.exec with the flags the situation calls for; continue when one lookup fails. " +
   "Do NOT start a local dev server, npm run dev, bun run, vite, next, or any background server. " +
   "Do NOT list or read the clai workspace/package.json as a follow-up. Stay on the remote engagement target/scope. " +
   "When all tasks are done, write the report if needed and STOP with findings — no localhost step.";

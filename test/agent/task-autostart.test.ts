@@ -94,7 +94,7 @@ describe("task autostart", () => {
   });
 
   it("skips the gate for read-only recon on a pentest plan", () => {
-    const reconCall: ToolCall = { name: "http.fetch", args: { url: "https://example.test" } };
+    const reconCall: ToolCall = { name: "web.fetch", args: { url: "https://example.test" } };
     expect(
       selectAutostartTask(plan([task({})], { kind: "pentest" }), reconCall),
     ).toBeUndefined();

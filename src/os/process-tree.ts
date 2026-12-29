@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { readdir, readFile } from "node:fs/promises";
 
 export type TreeSignalOutcome = "sent" | "gone" | "failed";
 
@@ -23,6 +24,39 @@ export function processGroupAlive(processGroupId: number | undefined): boolean {
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+async function linuxGroupMemberState(pid: string, group: number): Promise<string | undefined> {
+  const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+  const end = stat.lastIndexOf(")");
+  const [state, , pgid] = stat.slice(end + 2).split(" ", 3);
+  if (end < 0 || !state || !pgid) throw new Error("Invalid process status");
+  return Number(pgid) === group ? state : undefined;
+}
+
+async function scanLinuxGroupZombies(group: number): Promise<string[] | undefined> {
+  const pids = (await readdir("/proc")).filter(entry => /^\d+$/.test(entry));
+  const zombies: string[] = [];
+  for (const pid of pids) {
+    const state = await linuxGroupMemberState(pid, group);
+    if (!state) continue;
+    if (state !== "Z") return undefined;
+    zombies.push(pid);
+  }
+  return zombies.length ? zombies.sort() : undefined;
+}
+
+export async function groupHasOnlyZombies(group: number | undefined): Promise<boolean> {
+  if (!group || process.platform !== "linux") return false;
+  try {
+    const first = await scanLinuxGroupZombies(group);
+    if (!first) return false;
+    const second = await scanLinuxGroupZombies(group);
+    if (!second || second.length !== first.length) return false;
+    return first.every((pid, index) => pid === second[index]);
+  } catch {
+    return false;
   }
 }
 

@@ -13,12 +13,12 @@ const outcome = createTurnOutcome({ status: "succeeded", answer: "done", steps: 
 const command = `"${process.execPath}" live.cjs`;
 const id = "running-command";
 
-async function runShell(manager: JobManager, dir: string, ownerSessionId: string, handlers: RunTurnHandlers) {
+async function runShell(manager: JobManager, dir: string, ownerSessionId: string, handlers: RunTurnHandlers, timeoutMs: number) {
   handlers.onEvent({ type: "turn-start", prompt: "run" });
   handlers.onEvent({ type: "tool-call", id, name: "shell.exec", argsDisplay: command });
   handlers.onEvent({ type: "tool-start", id });
   const result = await shellExec({
-    command, cwd: dir, noArtifact: true, timeoutMs: 15000, signal: handlers.signal,
+    command, cwd: dir, noArtifact: true, timeoutMs, signal: handlers.signal,
     offerForeground: manager.offerForegroundShell(command, {
       ownerSessionId, cwd: dir, monitor: { toolName: "shell.exec", toolEventId: id },
       responderLeaseId: manager.getResponderLeaseId(ownerSessionId),
@@ -30,7 +30,7 @@ async function runShell(manager: JobManager, dir: string, ownerSessionId: string
   return outcome;
 }
 
-export async function liveShell(columns: number, rows: number) {
+export async function liveShell(columns: number, rows: number, timeoutMs = 15000) {
   const dir = await mkdtemp(join(tmpdir(), "clai-ui-handoff-"));
   await writeFile(join(dir, "live.cjs"), `
     const fs = require('node:fs');
@@ -48,7 +48,7 @@ export async function liveShell(columns: number, rows: number) {
     agent: {
       async runTurn(request, handlers) {
         const session = services.session.sessionId;
-        if (request.prompt === "run") return runShell(manager, dir, session, handlers);
+        if (request.prompt === "run") return runShell(manager, dir, session, handlers, timeoutMs);
         deliveries.push(request.prompt);
         const notification = /^notification=(.+)$/m.exec(request.prompt)?.[1]?.trim();
         if (notification) {

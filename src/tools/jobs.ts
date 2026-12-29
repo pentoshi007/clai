@@ -5,7 +5,7 @@ import { basename, join, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { ToolResult } from "../types.js";
 import { getJobsDir } from "../store/paths.js";
-import { terminateProcessTree } from "../os/process-tree.js";
+import { canSignalJobTarget, stopTarget, stopTargetWithEscalation, type StopTarget } from "./jobs/stop.js";
 import { forgetProcessIdentity, processAlive, processIdentity } from "./jobs/process-identity.js";
 import type { RotatingRedactedWriter } from "./jobs/redacted-writer.js";
 import { responderPollingPolicy } from "./jobs/polling-policy.js";
@@ -665,16 +665,18 @@ export class JobManager {
     this.emit({ type: "foreground", ownerSessionId, jobId: active?.id, toolEventId: active?.toolEventId });
   }
 
-  offerForegroundShell(command: string, options: StartJobOptions): OfferForegroundShell | undefined {
+  offerForegroundShell(
+    command: string, options: StartJobOptions, onTimeout: "responder" | "stop" = "responder",
+  ): OfferForegroundShell | undefined {
     const { ownerSessionId, monitor } = options;
     const toolEventId = monitor?.toolEventId;
     if (!ownerSessionId || typeof toolEventId !== "string" || !toolEventId || monitor?.toolName !== "shell.exec") return;
     return (child, streams, transfer) => {
       const id = randomUUID().slice(0, 8);
       const startedAt = new Date().toISOString();
-      const promote = () => {
+      const promote = (timeoutMs?: number) => {
         const job = createShellJob(this.jobsDir, command, { ...options, responder: true, wakeOnCompletion: true }, id, startedAt);
-        return this.adoptShell(job, child, streams, transfer, options);
+        return this.adoptShell(job, child, streams, transfer, options, timeoutMs);
       };
       const shells = this.foregroundShells.get(ownerSessionId) ?? [];
       const entry = { id, toolEventId, promote };
@@ -683,13 +685,14 @@ export class JobManager {
       queueMicrotask(() => {
         if (shells.at(-1) === entry) this.publishForeground(ownerSessionId);
       });
-      return () => {
+      const withdraw = () => {
         const index = shells.indexOf(entry);
         if (index < 0) return;
         shells.splice(index, 1);
         if (!shells.length) this.foregroundShells.delete(ownerSessionId);
         if (index === shells.length) this.publishForeground(ownerSessionId);
       };
+      return onTimeout === "stop" ? { withdraw } : { withdraw, promoteOnTimeout: promote };
     };
   }
 
@@ -701,9 +704,9 @@ export class JobManager {
 
   private adoptShell(
     job: BackgroundJob, child: ChildProcess, streams: ForegroundStreams,
-    transfer: (receipt: ToolResult) => void, options: StartJobOptions,
+    transfer: (receipt: ToolResult) => void, options: StartJobOptions, timeoutMs?: number,
   ): ToolResult {
-    if (!child.pid || child.exitCode !== null || child.signalCode != null || child.killed) {
+    if (this.jobs.has(job.id) || !child.pid || child.exitCode !== null || child.signalCode != null || child.killed) {
       return { ok: false, output: "Command is no longer running in the foreground." };
     }
     const expired = expiredAuthorization(options);
@@ -713,9 +716,9 @@ export class JobManager {
     if (!this.persistSync()) {
       this.jobs.delete(job.id);
       this.processes.delete(job.id);
-      return { ok: false, output: "Could not persist the Responder job. Command remains in the foreground." };
+      return { ok: false, output: "Could not persist the Responder job." };
     }
-    const receipt = launchReceipt(job, options, true);
+    const receipt = launchReceipt(job, options, timeoutMs ?? "manual");
     this.monitorChild(job, child, streams);
     transfer(receipt);
     child.unref();
@@ -1296,6 +1299,69 @@ export class JobManager {
     }
   }
 
+  private async completedDuringStop(id: string, finalization: Promise<boolean>): Promise<ToolResult> {
+    return (await finalization)
+      ? { ok: true, output: `Job "${id}" completed while stop was requested.` }
+      : { ok: false, output: `Job "${id}" completed, but its terminal state could not be persisted.`, exitCode: 1 };
+  }
+
+  private prepareStopTarget(job: BackgroundJob): StopTarget | ToolResult {
+    if (!this.isLive(job)) return { ok: false, output: `Job "${job.id}" is already ${job.status}.`, exitCode: 1 };
+    const target = stopTarget(job);
+    if (!target) return { ok: false, output: `Job "${job.id}" has no process id to stop.`, exitCode: 1 };
+    if (!canSignalJobTarget(target)) {
+      return {
+        ok: false,
+        output: `Refused to signal job "${job.id}": its persisted process identity no longer matches pid ${target.pid}.`,
+        exitCode: 1,
+      };
+    }
+    return target;
+  }
+
+  private beginStopping(job: BackgroundJob, suppressWake?: boolean): ToolResult | undefined {
+    this.clearAuthorizationTimer(job.id);
+    const previousStatus = job.status;
+    const previousWakeOnCompletion = job.wakeOnCompletion;
+    if (suppressWake) job.wakeOnCompletion = false;
+    job.status = "stopping";
+    if (!this.persistSync()) {
+      job.status = previousStatus;
+      job.wakeOnCompletion = previousWakeOnCompletion;
+      this.scheduleAuthorizationExpiry(job);
+      return { ok: false, output: `Failed to persist stop state for job "${job.id}"; no signal was sent.`, exitCode: 1 };
+    }
+    this.emit({ type: "job", jobId: job.id });
+    this.abortControllers.get(job.id)?.abort();
+  }
+
+  private restoreRunningJob(job: BackgroundJob): void {
+    job.status = "running";
+    this.scheduleAuthorizationExpiry(job);
+    this.persistSync();
+    this.emit({ type: "job", jobId: job.id });
+  }
+
+  private async finalizeStoppedJob(
+    job: BackgroundJob,
+    childClose: Promise<void> | undefined,
+    signal: NodeJS.Signals,
+  ): Promise<ToolResult> {
+    if (childClose) await childClose;
+    let terminalPersisted = true;
+    const eventFinalization = this.finalizations.get(job.id);
+    if (eventFinalization) terminalPersisted = await eventFinalization;
+    if (this.isLive(job)) terminalPersisted = await this.finalizeJob(job, "killed", { signal });
+    if (!terminalPersisted) {
+      return {
+        ok: false,
+        output: `Job "${job.id}" stopped, but its terminal state and completion notification could not be persisted.`,
+        exitCode: 1,
+      };
+    }
+    return { ok: true, output: `Job "${job.id}" stopped and termination verified (${signal}).` };
+  }
+
   async stopJob(
     id: string,
     options?: { signal?: NodeJS.Signals; graceMs?: number; escalate?: boolean; suppressWake?: boolean },
@@ -1303,136 +1369,20 @@ export class JobManager {
     const resolved = this.resolveJobId(id);
     const job = resolved ? this.jobs.get(resolved) : undefined;
     if (!job || !resolved) return { ok: false, output: `Job "${id}" not found.`, exitCode: 1 };
-    id = resolved;
-    const inFlightFinalization = this.finalizations.get(id);
-    if (inFlightFinalization) {
-      const persisted = await inFlightFinalization;
-      return persisted
-        ? { ok: true, output: `Job "${id}" completed while stop was requested.` }
-        : { ok: false, output: `Job "${id}" completed, but its terminal state could not be persisted.`, exitCode: 1 };
+    const inFlight = this.finalizations.get(resolved);
+    if (inFlight) return this.completedDuringStop(resolved, inFlight);
+    const target = this.prepareStopTarget(job);
+    if ("output" in target) return target;
+    const child = this.processes.get(resolved);
+    const childClose = child ? new Promise<void>((resolve) => child.once("close", () => resolve())) : undefined;
+    const persistError = this.beginStopping(job, options?.suppressWake);
+    if (persistError) return persistError;
+    const stopped = await stopTargetWithEscalation(resolved, target, options);
+    if (!stopped.ok) {
+      this.restoreRunningJob(job);
+      return { ok: false, output: stopped.output, exitCode: 1 };
     }
-    if (!this.isLive(job)) return { ok: false, output: `Job "${id}" is already ${job.status}.`, exitCode: 1 };
-    const pid = job.pid;
-    if (!pid) return { ok: false, output: `Job "${id}" has no process id to stop.`, exitCode: 1 };
-
-    const processGroupId = process.platform !== "win32" ? job.processGroupId : undefined;
-    const targetAlive = (): boolean => {
-      if (!processGroupId) return processAlive(pid);
-      try { process.kill(-processGroupId, 0); return true; } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-      }
-    };
-    const identityMatches = (): boolean => {
-      if (process.platform === "win32") return processAlive(pid);
-      const current = processIdentity(pid, { refresh: true });
-      return Boolean(current && job.processIdentity && current === job.processIdentity);
-    };
-    if (targetAlive() && (!processAlive(pid) || !identityMatches())) {
-      return {
-        ok: false,
-        output: `Refused to signal job "${id}": its persisted process identity no longer matches pid ${pid}.`,
-        exitCode: 1,
-      };
-    }
-    const child = this.processes.get(id);
-    const childClose = child
-      ? new Promise<void>((resolve) => child.once("close", () => resolve()))
-      : undefined;
-
-    this.clearAuthorizationTimer(id);
-    const previousStatus = job.status;
-    const previousWakeOnCompletion = job.wakeOnCompletion;
-    if (options?.suppressWake) job.wakeOnCompletion = false;
-    job.status = "stopping";
-    if (!this.persistSync()) {
-      job.status = previousStatus;
-      job.wakeOnCompletion = previousWakeOnCompletion;
-      this.scheduleAuthorizationExpiry(job);
-      return { ok: false, output: `Failed to persist stop state for job "${id}"; no signal was sent.`, exitCode: 1 };
-    }
-    this.emit({ type: "job", jobId: id });
-    this.abortControllers.get(id)?.abort();
-    let processGroupVerified = false;
-    const send = (
-      signal: NodeJS.Signals,
-      allowVerifiedGroup: boolean,
-    ): "sent" | "gone" | "identity-mismatch" | "failed" => {
-      if (!targetAlive()) return "gone";
-      if (processAlive(pid) && identityMatches()) {
-        processGroupVerified = true;
-      } else if (!(processGroupId && processGroupVerified && allowVerifiedGroup)) {
-        return "identity-mismatch";
-      }
-      const outcome = terminateProcessTree(pid, {
-        signal,
-        processGroupId,
-      });
-      if (outcome === "failed") return targetAlive() ? "failed" : "gone";
-      return outcome;
-    };
-    const restoreRunning = (): void => {
-      job.status = "running";
-      this.scheduleAuthorizationExpiry(job);
-      this.persistSync();
-      this.emit({ type: "job", jobId: id });
-    };
-    const graceful = options?.signal ?? "SIGTERM";
-    const firstSignal = send(graceful, false);
-    if (firstSignal === "identity-mismatch" || firstSignal === "failed") {
-      restoreRunning();
-      return {
-        ok: false,
-        output: firstSignal === "identity-mismatch"
-          ? `Refused to signal job "${id}": process identity changed immediately before stop.`
-          : `Failed to signal job "${id}".`,
-        exitCode: 1,
-      };
-    }
-    const waitForExit = async (ms: number): Promise<boolean> => {
-      const deadline = Date.now() + ms;
-      while (Date.now() < deadline) {
-        if (!targetAlive()) return true;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      return !targetAlive();
-    };
-    let stopped = firstSignal === "gone" || await waitForExit(options?.graceMs ?? 2_000);
-    let actualSignal: NodeJS.Signals = graceful;
-    if (!stopped && options?.escalate !== false) {
-      actualSignal = "SIGKILL";
-      const escalated = send(actualSignal, true);
-      if (escalated === "identity-mismatch" || escalated === "failed") {
-        restoreRunning();
-        return {
-          ok: false,
-          output: escalated === "identity-mismatch"
-            ? `Refused to escalate job "${id}": process identity changed before SIGKILL.`
-            : `Failed to escalate job "${id}" with SIGKILL.`,
-          exitCode: 1,
-        };
-      }
-      stopped = escalated === "gone" || await waitForExit(1_000);
-    }
-    if (!stopped) {
-      restoreRunning();
-      return { ok: false, output: `Job "${id}" remains alive after ${actualSignal}.`, exitCode: 1 };
-    }
-
-    if (childClose) await childClose;
-    let terminalPersisted = true;
-    const eventFinalization = this.finalizations.get(id);
-    if (eventFinalization) terminalPersisted = await eventFinalization;
-    if (this.isLive(job)) {
-      terminalPersisted = await this.finalizeJob(job, "killed", { signal: actualSignal });
-    }
-    if (!terminalPersisted) {
-      return {
-        ok: false,
-        output: `Job "${id}" stopped, but its terminal state and completion notification could not be persisted.`,
-        exitCode: 1,
-      };
-    }
-    return { ok: true, output: `Job "${id}" stopped and termination verified (${actualSignal}).` };
+    return this.finalizeStoppedJob(job, childClose, stopped.signal);
   }
 
   async cancelAll(sessionId: string): Promise<ToolResult> {

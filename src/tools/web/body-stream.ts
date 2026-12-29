@@ -1,9 +1,50 @@
 import { createHash } from "node:crypto";
-import { isBinaryContent, isBinaryContentType, isTextualContentType } from "../http/retry-policy.js";
 import { createBodyDecoder, looksLikeHtml, type BodyDecoder } from "./decode.js";
 import { FetchSpool, type FetchText } from "./fetch-text.js";
 import { ReadablePage } from "./readable.js";
 import { MAX_MAX_BYTES, type ResponseMode } from "./types.js";
+
+function isBinaryContentType(contentType: string): boolean {
+  const ct = contentType.toLowerCase().trim();
+  if (ct.includes("image/svg+xml")) return false;
+  return (
+    ct.startsWith("image/") ||
+    ct.startsWith("video/") ||
+    ct.startsWith("audio/") ||
+    ct.startsWith("application/octet-stream") ||
+    ct.startsWith("application/zip") ||
+    ct.startsWith("application/pdf") ||
+    ct.startsWith("application/x-")
+  );
+}
+
+function isTextualContentType(contentType: string): boolean {
+  const ct = contentType.toLowerCase().split(";", 1)[0]?.trim() ?? "";
+  return (
+    ct.startsWith("text/") ||
+    ct === "image/svg+xml" ||
+    ct === "application/json" ||
+    ct.endsWith("+json") ||
+    ct === "application/xml" ||
+    ct.endsWith("+xml") ||
+    ct === "application/javascript" ||
+    ct === "application/x-javascript" ||
+    ct === "application/x-www-form-urlencoded"
+  );
+}
+
+function isBinaryContent(body: Buffer): boolean {
+  const sample = body.subarray(0, 2_048);
+  let nonPrintableCount = 0;
+  for (const byte of sample) {
+    if (byte === 0) return true;
+    if (byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) {
+      nonPrintableCount += 1;
+      if (nonPrintableCount > 5) return true;
+    }
+  }
+  return false;
+}
 
 const CHUNK_BYTES = 16 * 1024;
 

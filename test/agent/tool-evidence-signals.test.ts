@@ -74,18 +74,6 @@ describe("tool evidence signals", () => {
     expect(signals(call, { pentestTurn: true }).activePentestTest).toBe(true);
     expect(
       signals(
-        { name: "http.fetch", args: { url: "https://lab.example", method: "POST" } },
-        { pentestTurn: true },
-      ).activePentestTest,
-    ).toBe(true);
-    expect(
-      signals(
-        { name: "http.fetch", args: { url: "https://lab.example", method: "GET" } },
-        { pentestTurn: true },
-      ).activePentestTest,
-    ).toBe(false);
-    expect(
-      signals(
         { name: "fs.read", args: { path: "sqlmap.txt" } },
         { pentestTurn: true },
       ).activePentestTest,
@@ -95,14 +83,14 @@ describe("tool evidence signals", () => {
   it("separates probe failure, success, and curl soft success", () => {
     expect(
       signals(
-        { name: "http.fetch", args: { url: "http://localhost:3000/" } },
+        { name: "shell.exec", args: { command: "curl http://localhost:3000/" } },
         { output: "ECONNREFUSED" },
       ).localProbe,
     ).toBe("failure");
     expect(
       signals(
-        { name: "http.fetch", args: { url: "http://127.0.0.1:3000/" } },
-        { output: "200 OK http://127.0.0.1:3000/" },
+        { name: "shell.exec", args: { command: "curl http://localhost:3000/" } },
+        { output: "200 OK http://localhost:3000/" },
       ).localProbe,
     ).toBe("success");
     expect(
@@ -112,7 +100,7 @@ describe("tool evidence signals", () => {
       ).localProbe,
     ).toBe("softSuccess");
     expect(
-      signals({ name: "http.fetch", args: { url: "https://example.com" } })
+      signals({ name: "shell.exec", args: { command: "curl https://example.com" } })
         .localProbe,
     ).toBe("none");
   });

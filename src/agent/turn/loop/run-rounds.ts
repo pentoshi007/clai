@@ -7,6 +7,7 @@ import type { RecordedToolResult } from "./round-recorder.js";
 import type { ReplayedOccurrence } from "./wire-occurrences.js";
 import type { ToolResult } from "../../../types.js";
 import { appendAssistantWithTools } from "../../tool-history.js";
+import { namedToolProblem } from "../../parser/parse-entry.js";
 import { bindToolCalls } from "./call-binding.js";
 import { buildRichStopSummary } from "../../stop-summary.js";
 import { buildTurnHistory } from "../../tool-call-parser.js";
@@ -298,15 +299,16 @@ export const runTurnRounds = async (
         nativeToolCalls,
       );
 
+      const markupProblem = nativeToolCalls.length ? undefined : namedToolProblem(assistantText.visible, deps.messages);
       if (nativeToolCalls.length) {
         call = firstNativeToolCall(nativeToolCalls, deps.mcpRuntime);
-      } else {
+      } else if (!markupProblem) {
         call = parseToolCall(assistantText.visible, {
           strict: getConfig().parserStrict,
         });
         if (!call && assistantText.hasThinking) {
           call = parseToolCall(assistantText.thinkContent, {
-            strict: getConfig().parserStrict,
+            strict: getConfig().parserStrict, fromThinking: true,
           });
           if (call) {
             deps.writeNotice("info", "recovered tool call from thinking content");
@@ -512,7 +514,7 @@ export const runTurnRounds = async (
 
       let bareArgsOnly = false;
       recoveredFromBareJson = false;
-      if (!call) {
+      if (!call && !markupProblem) {
         const bare = recognizeBareToolJson(assistantText.visible);
         if (bare?.call) {
           call = bare.call;
@@ -525,7 +527,7 @@ export const runTurnRounds = async (
           bareArgsOnly = true;
         }
       }
-      if (!call && assistantText.hasThinking) {
+      if (!call && !markupProblem && assistantText.hasThinking) {
         const bareThink = recognizeBareToolJson(assistantText.thinkContent);
         if (bareThink?.call) {
           call = bareThink.call;
@@ -550,6 +552,7 @@ export const runTurnRounds = async (
           assistantText,
           canonicalAssistantVisible,
           bareArgsOnly,
+          markupProblem,
           toolsAttached,
           roundsRemain: iteration + 1 < deps.maxIterations,
           commitAssistantRetry,

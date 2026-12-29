@@ -1,6 +1,7 @@
 
 import { DSML_COMPLETE_CONTAINER_SRC } from "../../agent/parser/dsml.js";
 import { readTurnEndMarkup } from "../../agent/parser/assistant-markup.js";
+import { namedToolSpans, pendingNamedHeader, withoutNamedTools, type NamedToolSpan } from "../../agent/parser/named-tools.js";
 import { detachedArgumentStart } from "../../agent/parser/detached-arguments.js";
 import { LEAKED_SURFACE_DIRTY_RE } from "../../agent/parser/leaked-tool-surface.js";
 import { scanSqml, type SqmlState } from "../../agent/parser/sqml.js";
@@ -23,9 +24,9 @@ export const EMPTY_STRIP_STREAM: StripStream = {
 
 const TAIL_FLUSH_CHARS = 4_096;
 
-const DIRTY = /[`<{]|\[(?:tool[ _]?call|toolcall|tool)\b|\bto\s*=\s*["']?(?:functions\.)?[\w.]*?\s+code\s*:|tool_call\s*\(|invoke_tool\s*\(|[ \t]\n|\n\n\n/i;
+const DIRTY = /[`<{]|\[tool|turn[._]end(?:\s*[({\n])|\bto\s*=\s*["']?(?:functions\.)?[\w.]*?\s+code\s*:|tool_call\s*\(|invoke_tool\s*\(|[ \t]\n|\n\n\n/i;
 
-const OVERLAP = 2;
+const OVERLAP = 16;
 
 function flushBoundary(text: string, limit: number): number {
   const newline = text.lastIndexOf("\n", limit);
@@ -42,7 +43,7 @@ function flushBoundary(text: string, limit: number): number {
 const SURFACES_BEFORE_DSML =
   /```(?:tool|json\s*tool)\b[^\n]*\n[\s\S]*?```|<tool_call\b(?!:)[^>]*>[\s\S]*?<\/tool_call>|<tool_calls:([A-Za-z0-9_-]+)>[\s\S]*?<\/tool_calls:\1>|<tool_call:([A-Za-z0-9_-]+)>[\s\S]*?<\/tool_call:\2>/;
 const SURFACES_AFTER_DSML =
-  /<[|｜]+tool[_▁]calls[_▁]begin[|｜]+>[\s\S]*?<[|｜]+tool[_▁]calls[_▁]end[|｜]+>|<\|tool_calls_section_begin\|>[\s\S]*?<\|tool_calls_section_end\|>|<\|tool_call_begin\|>[\s\S]*?<\|tool_call_end\|>|<[|｜]+open[|｜]+>?tools\b[\s\S]*?<[|｜]+close[|｜]+>?tools(?:\s*>|(?=\s*\n))|<[|｜]+open[|｜]+>?call\b[\s\S]*?<[|｜]+close[|｜]+>?call(?:\s*>|(?=\s*\n))|\[(?:tool[ _]?call|toolcall|tool)\s*[:=]\s*["']?[\w.]+?["']?\]\s*(?:```(?:json)?\s*)?\{[\s\S]*?\}(?:\s*```)?|(?:^|\s)to\s*=\s*["']?(?:functions\.)?[\w.]*?\s+code\s*:\s*(?:```(?:json)?\s*)?\{[\s\S]*?\}(?:\s*```)?/;
+  /<[|｜]+tool[_▁]calls[_▁]begin[|｜]+>[\s\S]*?<[|｜]+tool[_▁]calls[_▁]end[|｜]+>|<\|tool_calls_section_begin\|>[\s\S]*?<\|tool_calls_section_end\|>|<\|tool_call_begin\|>[\s\S]*?<\|tool_call_end\|>|<[|｜]+open[|｜]+>?tools\b[\s\S]*?<[|｜]+close[|｜]+>?tools(?:\s*>|(?=\s*\n))|<[|｜]+open[|｜]+>?call\b[\s\S]*?<[|｜]+close[|｜]+>?call(?:\s*>|(?=\s*\n))|(?:^|\s)to\s*=\s*["']?(?:functions\.)?[\w.]*?\s+code\s*:\s*(?:```(?:json)?\s*)?\{[\s\S]*?\}(?:\s*```)?/;
 const COMPLETE_SURFACE = new RegExp(
   `${SURFACES_BEFORE_DSML.source}|${DSML_COMPLETE_CONTAINER_SRC}|${SURFACES_AFTER_DSML.source}`,
   "gi",
@@ -67,14 +68,28 @@ function withheldTail(text: string): number {
 }
 
 function visibleText(text: string): string {
-  const withheld = withheldTail(text);
+  const withheld = pendingNamedHeader(text) || withheldTail(text);
   return withheld > 0 ? text.slice(0, text.length - withheld) : text;
+}
+
+function settleNamedSurface(
+  stableText: string,
+  rawTail: string,
+  spans: readonly NamedToolSpan[],
+): { stableText: string; rawTail: string } | undefined {
+  const named = spans.at(-1)!;
+  const after = rawTail.slice(named.end);
+  if (!named.raw || !after.trim() || DIRTY.test(after)) return;
+  const prefix = stripToolCallSurfaces(withoutNamedTools(rawTail.slice(0, named.end), spans));
+  return { stableText, rawTail: prefix + after };
 }
 
 function settleCompletedSurfaces(
   stableText: string,
   rawTail: string,
 ): { stableText: string; rawTail: string } | undefined {
+  const spans = namedToolSpans(rawTail);
+  if (spans.length) return settleNamedSurface(stableText, rawTail, spans);
   COMPLETE_SURFACE.lastIndex = 0;
   let end = -1;
   for (;;) {
@@ -139,7 +154,7 @@ function pushVisibleChunk(
   if (!stream.clean || DIRTY.test(stream.rawTail.slice(-OVERLAP) + chunk) || LEAKED_SURFACE_DIRTY_RE.test(rawTail)) {
     return pushFilteredChunk(stableText, rawTail);
   }
-  if (rawTail.length > TAIL_FLUSH_CHARS) {
+  if (rawTail.length > TAIL_FLUSH_CHARS && !pendingNamedHeader(rawTail)) {
     const cut = flushBoundary(rawTail, rawTail.length - 1);
     if (cut > 0) {
       stableText += rawTail.slice(0, cut);

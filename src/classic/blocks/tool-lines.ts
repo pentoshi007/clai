@@ -7,7 +7,8 @@ import { pendingArgumentsText } from "../../ui-core/rendering/pending-arguments.
 import { restoredTerminalArgs } from "../../agent/parser/terminal-args.js";
 import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js";
 import { parseFsReadSections } from "../../tools/fs/read-sections.js";
-import { subagentCallRows, type SubagentCallTone } from "../../ui-core/rendering/subagent-call-rows.js";
+import { subagentCallRows, type SubagentCallRow, type SubagentCallTone } from "../../ui-core/rendering/subagent-call-rows.js";
+import { jobCallCard, type JobCallCard } from "../../ui-core/rendering/job-call-rows.js";
 import { clipToWidth } from "../render/ansi-text.js";
 import type { ThemeToken } from "../render/ink-theme.js";
 import { layoutWidth } from "../render/measure.js";
@@ -55,10 +56,10 @@ function inputSource(item: ToolItem): string {
   return sanitizeDisplayText(restoredTerminalArgs(item.name, item.argsDisplay)).replace(/\s+$/, "");
 }
 
-function headline(ctx: BlockContext, item: ToolItem, input = ""): string {
+function headline(ctx: BlockContext, item: ToolItem, input = "", titleOverride?: string): string {
   const token = TOOL_STATUS_TOKEN[item.status];
   const { name, statusLabel } = presentTranscriptTool(item);
-  const title = `${toolGlyph(ctx, item.pending ? "queued" : item.status)} ${ctx.ink.style(name, { fg: token, bold: true })}`;
+  const title = `${toolGlyph(ctx, item.pending ? "queued" : item.status)} ${ctx.ink.style(titleOverride ?? name, { fg: token, bold: true })}`;
   const suffix = toolSuffix(ctx, item, statusLabel);
   const meta = suffix ? `${ctx.ink.fg("hint", separator(ctx))}${suffix}` : "";
   const budget = Math.max(1, ctx.width - layoutWidth(meta));
@@ -98,15 +99,19 @@ const SUBAGENT_TONE: Readonly<Record<SubagentCallTone, ThemeToken>> = {
   failed: "diffDel",
 };
 
-function subagentRows(ctx: BlockContext, item: ToolItem) {
-  return item.status === "blocked" ? undefined : subagentCallRows(item.name, ctx.spool.tail(item.toolCallId));
+function compactCard(ctx: BlockContext, item: ToolItem): JobCallCard | undefined {
+  if (item.status === "blocked") return undefined;
+  const tail = ctx.spool.tail(item.toolCallId);
+  const agent = subagentCallRows(item.name, tail);
+  if (agent) return { rows: agent };
+  return jobCallCard(item, tail);
 }
 
-function subagentHeaderLines(ctx: BlockContext, item: ToolItem, rows: NonNullable<ReturnType<typeof subagentRows>>): string[] {
-  const lines = [headline(ctx, item)];
+function compactHeaderLines(ctx: BlockContext, item: ToolItem, card: JobCallCard): string[] {
+  const lines = [headline(ctx, item, "", card.title)];
   const width = Math.max(1, ctx.width - 4);
   const dot = ctx.ink.fg("hint", separator(ctx));
-  for (const [index, row] of rows.entries()) {
+  for (const [index, row] of card.rows.entries()) {
     const value = row.segments.map((segment) => ctx.ink.fg(SUBAGENT_TONE[segment.tone], segment.text)).join(dot);
     const body = clipToWidth(`${ctx.ink.fg("hint", row.label)} ${value}`, width, ctx.glyphs.ellipsis);
     lines.push(clipRow(ctx, `${index === 0 ? ctx.ink.fg("hint", `  ${ctx.glyphs.bodyBranch} `) : "    "}${body}`));
@@ -114,12 +119,7 @@ function subagentHeaderLines(ctx: BlockContext, item: ToolItem, rows: NonNullabl
   return lines;
 }
 
-export function toolHeaderLines(ctx: BlockContext, item: ToolItem): string[] {
-  if (item.pending) return [headline(ctx, item)];
-  const expanded = isItemExpanded(ctx.state, item);
-  if (item.name === "fs.read") return readHeaderLines(ctx, item, expanded);
-  const agentRows = subagentRows(ctx, item);
-  if (agentRows) return subagentHeaderLines(ctx, item, agentRows);
+function previewHeaderLines(ctx: BlockContext, item: ToolItem, expanded: boolean): string[] {
   const input = inputSource(item);
   const first = input.split("\n", 1)[0]?.trim() ?? "";
   const multiline = input.includes("\n");
@@ -132,6 +132,15 @@ export function toolHeaderLines(ctx: BlockContext, item: ToolItem): string[] {
     lines.push(...outputBodyRows(ctx, logicalOutputLines(input), true, { token: "foreground", branch: false }));
   }
   return lines;
+}
+
+export function toolHeaderLines(ctx: BlockContext, item: ToolItem): string[] {
+  if (item.pending) return [headline(ctx, item)];
+  const expanded = isItemExpanded(ctx.state, item);
+  if (item.name === "fs.read") return readHeaderLines(ctx, item, expanded);
+  const compact = compactCard(ctx, item);
+  if (compact) return compactHeaderLines(ctx, item, compact);
+  return previewHeaderLines(ctx, item, expanded);
 }
 
 export interface ToolBodyOptions {
@@ -169,7 +178,7 @@ function emptyBodyRows(ctx: BlockContext, item: ToolItem): string[] {
 
 function hideCollapsedBody(ctx: BlockContext, item: ToolItem): boolean {
   if (item.status === "failed" || item.status === "blocked") return false;
-  return item.name === "fs.read" || subagentRows(ctx, item) !== undefined;
+  return item.name === "fs.read" || compactCard(ctx, item) !== undefined;
 }
 
 export function buildToolBodyLines(ctx: BlockContext, item: ToolItem, options: ToolBodyOptions = {}): string[] {

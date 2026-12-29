@@ -263,7 +263,7 @@ function fileContext(call: ToolCall, result: ToolResult, output: string): string
 }
 
 export function fetchesPage(call: ToolCall): boolean {
-  return call.name === "web.fetch" || call.name === "http.fetch" || (call.name === "web.search" && Number(call.args.fetchTop) > 0);
+  return call.name === "web.fetch" || (call.name === "web.search" && Number(call.args.fetchTop) > 0);
 }
 
 function pendingFetchCount(messages: readonly ChatMessage[]): number {

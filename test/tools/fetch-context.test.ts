@@ -71,7 +71,7 @@ function httpEvidence(input: {
     "capture: response-body bytes after Fetch transfer/content decoding; SHA-256 covers exactly the captured bytes",
   );
   lines.push(
-    "TLS: leaf cert not captured by http.fetch — use web.fetch with includeTls=true for fingerprint/SAN.",
+    "TLS: leaf cert not captured — use web.fetch with includeTls=true for fingerprint/SAN.",
   );
   lines.push("");
   lines.push("Final response headers (runtime-normalized; Set-Cookie preserved separately):");
@@ -114,13 +114,6 @@ function bodyFillerChars(rendered: string): number {
 }
 
 describe("formatToolContext delivers fetch body content to the model", () => {
-  it("keeps body content from a single-line 200 KB http.fetch body", () => {
-    const rendered = visible("http.fetch", httpEvidence({ body: singleLineBody(200_000) }));
-    expect(rendered).toContain(BODY_HEAD_MARKER);
-    expect(rendered).toContain(BODY_TAIL_MARKER);
-    expect(bodyFillerChars(rendered)).toBeGreaterThan(4_000);
-  });
-
   it("keeps body content from a single-line 200 KB web.fetch body", () => {
     const rendered = visible("web.fetch", webFetchOutput(singleLineBody(200_000)));
     expect(rendered).toContain(BODY_HEAD_MARKER);
@@ -130,7 +123,7 @@ describe("formatToolContext delivers fetch body content to the model", () => {
 
   it("keeps body content behind three redirect hops of headers", () => {
     const rendered = visible(
-      "http.fetch",
+      "web.fetch",
       httpEvidence({ body: multiLineBody(4_000), headerCount: 25, redirectHops: 3 }),
     );
     expect(rendered).toContain(BODY_HEAD_MARKER);
@@ -146,7 +139,7 @@ describe("formatToolContext delivers fetch body content to the model", () => {
   });
 
   it("keeps delivering a multi-line body at least as well as the recorded baseline", () => {
-    const rendered = visible("http.fetch", httpEvidence({ body: multiLineBody(4_000) }));
+    const rendered = visible("web.fetch", httpEvidence({ body: multiLineBody(4_000) }));
     const bodyChars = rendered
       .split("\n")
       .filter((line) => line.includes("<p>"))
@@ -156,9 +149,9 @@ describe("formatToolContext delivers fetch body content to the model", () => {
     expect(rendered).toContain(BODY_TAIL_MARKER);
   });
 
-  it("keeps the error preview on a 4xx http.fetch response", () => {
+  it("keeps the error preview on a 4xx web.fetch response", () => {
     const rendered = visible(
-      "http.fetch",
+      "web.fetch",
       httpEvidence({ body: multiLineBody(2_000) }).replace(
         "200 OK GET",
         "404 Not Found GET",

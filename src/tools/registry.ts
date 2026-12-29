@@ -110,7 +110,7 @@ export function normalizeToolResult(
   result: ToolResult,
 ): ToolResult {
   if (result.output.trim()) return result;
-  if (result.truncated && (name === "web.fetch" || name === "http.fetch")) return result;
+  if (result.truncated && name === "web.fetch") return result;
   const exit =
     result.exitCode === undefined ? "" : ` (exit=${result.exitCode})`;
   return {
@@ -171,7 +171,6 @@ export async function runToolCall(
 
 export const PARALLEL_SAFE_TOOLS = new Set([
   "fs.read",
-  "http.fetch",
   "image.ocr",
   "image.view",
   "pdf.read",

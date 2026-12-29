@@ -10,7 +10,7 @@ import type { PermissionSegment } from "../../../safety/shell-permission-words.j
 import { foregroundShellSegments, isReadOnlyInspection } from "../../../tools/read-only-shell.js";
 
 const SCHEDULABLE = new Set([
-  "shell.exec", "http.fetch", "web.fetch", "web.search", "image.view", "image.ocr", "pdf.read",
+  "shell.exec", "web.fetch", "web.search", "image.view", "image.ocr", "pdf.read",
   "fs.read", "fs.write", "fs.writeMany", "fs.edit", "fs.replaceLines", "fs.append", "fs.delete",
 ]);
 
@@ -99,7 +99,6 @@ function canShareShell(call: ToolCall, binding: BoundCall | undefined): boolean 
 
 export function canShareBatch(call: ToolCall, binding: BoundCall | undefined): boolean {
   if (call.name === "shell.exec") return Boolean(binding?.verification) || canShareShell(call, binding);
-  if (call.name === "http.fetch") return /^(GET|HEAD)$/i.test(String(call.args.method ?? "GET"));
   return PARALLEL_SAFE_TOOLS.has(call.name);
 }
 
