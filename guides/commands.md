@@ -1,46 +1,130 @@
-# Commands
+# Commands, flags, and environment variables
 
 [← Back to README](../README.md)
 
-Run `clai --help` for CLI flags and `clai <command> --help` for a subcommand. In the interactive console, `/help` lists slash commands.
+Run `clai --help` or `clai <command> --help` for live CLI usage. Inside clai, run `/help` for commands and `/shortcuts` for key bindings.
 
-| Slash command | Purpose |
+## Slash commands
+
+| Command | Purpose |
 | --- | --- |
-| `/ask`, `/agent`, `/plan` | Switch working mode. |
-| `/view-plan`, `/implement`, `/discard` | Review, execute, or discard a plan. |
-| `/goal [<condition>\|pause\|resume\|clear]` | Keep working until a condition holds; an evaluator checks it after every turn. With no argument, shows the goal's status. See [goals](usage.md#goals). |
-| `/provider [name]`, `/model [name\|refresh]`, `/models [refresh] [filter]` | Select providers and models. Fetched model lists are cached for two minutes; `refresh` fetches them again immediately. |
-| `/set [provider]`, `/unset [provider]`, `/keys`, `/info [provider]` | Configure provider credentials and inspect provider setup. |
-| `/creds` | Manage encrypted freeform credentials and this machine's sudo password. |
-| `/effort [level]`, `/reasoning [level]` | Set reasoning effort or open its picker. |
-| `/fallback [on\|off]`, `/freeonly [on\|off]` | Configure fallback. |
-| `/orchestrator`, `/subagents` | Manage delegation, models, strategy and worker count (`/orchestrator limit 1-6`). Inspect with `/subagents <id>`, steer with `/subagents steer <id> <direction>`, stop, restart with a direction, or apply/discard held changes. |
-| `/rtk [on\|off\|status\|install\|update]` | Manage shell output compression. |
-| `/rea [install\|setup\|update\|use\|on\|off\|status\|reconnect\|guide\|engines\|<task>]` | Install, update and use [Reverse Engineer Anything](../REA.md); attach it to a prompt with `@rea`. `/rea engines` shows the analysis engines (Ghidra, Hopper, IDA, Kuna) and installs Ghidra or a private JDK on request. |
-| `/setup` | Send a normal prompt that checks, installs and updates the security tools listed in the [superman skill's tooling reference](../resources/skills/clai-superman-skill/references/tooling-by-phase.md#tool-inventory-the-setup-list) for this machine; tools unavailable on the OS/architecture are skipped. |
-| `/skills [name\|list\|refresh]`, `/mcp` | Manage skills and MCP servers. |
-| `/search [provider]`, `/search-provider` | Select the web-search backend. |
-| `/scope [status\|edit\|new\|set\|add\|clear\|inherit]` | Inspect or manage this session's [engagement scope](usage.md#authorized-security-testing). |
-| `/jobs`, `/output [last\|id\|list]` | Inspect jobs and tool output. |
-| `/compact`, `/context`, `/usage` | Manage context and inspect usage. |
-| `/history`, `/save <name>`, `/new`, `/prompts`, `/changes` | Browse, name, create, and inspect sessions and file-change totals. |
-| `/clear`, `/reset` | Delete the current session or all saved history. |
-| `/allow <tool>`, `/disallow <tool>`, `/permissions` | Configure tool permissions. |
-| `/cwd <path>` | Change the working directory. |
-| `/think`, `/thinking` | Show the last response's thinking. |
-| `/privacy` | Manage private mode and clear retained data. |
-| `/minimise`, `/minimize`, `/minmize` | Detach this terminal. |
-| `/redraw`, `/refresh` | Repaint the screen. |
-| `/update`, `/help`, `/shortcuts`, `/exit`, `/quit` | Updates, help, and exit. |
+| `/ask`, `/agent`, `/plan` | Switch mode (`agent` is the default) |
+| `/view-plan`, `/implement`, `/discard` | Review, execute, or discard the current plan |
+| `/identity [developer\|hacker\|default <name>\|status]` | Switch or persist identity (`/developer`, `/hacker` are shortcuts) |
+| `/developer`, `/hacker` | Switch directly to Developer or Hacker identity |
+| `/goal [<condition>\|pause\|resume\|clear]` | Keep working until an evaluator confirms the condition ([goals](usage.md#goals)) |
+| `/provider [name]` | Switch provider or open picker |
+| `/model [name\|#\|refresh]` | Pick or switch model (`refresh` skips 2-minute cache) |
+| `/models [refresh] [filter]` | Browse models across all providers |
+| `/set [provider] [key]` | Manage multi-key pool (up to 10) or add a key |
+| `/unset [provider]` | Remove stored keys for a provider |
+| `/keys` | List providers and masked keys |
+| `/info [provider]` | Show setup details for a provider |
+| `/creds` | Manage encrypted secrets and the machine sudo password |
+| `/effort [on\|off\|none\|minimal\|low\|medium\|high\|xhigh\|max\|ultra]` | Set reasoning effort (`/reasoning` alias) |
+| `/fallback [on\|off]` | Toggle cross-provider fallback (off by default) |
+| `/freeonly [on\|off]` | Restrict fallback to free-category providers |
+| `/orchestrator [on\|off\|status\|models\|limit [1-6]\|strategy [auto\|peer\|tiered]]` | Configure subagent delegation |
+| `/subagents [id\|steer id <dir>\|stop id\|restart id [dir]\|apply id\|discard id]` | Control running/paused subagents and held worktree edits |
+| `/rea [install\|setup\|update\|use\|on\|off\|status\|reconnect\|guide\|engines\|<task>]` | Reverse Engineer Anything ([REA.md](../REA.md)) |
+| `/setup` | Install/update security tools listed in the [superman skill's tooling reference](../resources/skills/clai-superman-skill/references/tooling-by-phase.md#tool-inventory-the-setup-list) |
+| `/rtk [on\|off\|status\|install\|update]` | Manage foreground shell output compression |
+| `/skills [name\|list\|refresh]` | Browse, load, or rescan Agent Skills |
+| `/mcp [subcommand]` | Manage MCP servers ([MCP.md](../MCP.md)) |
+| `/search [provider]` | Switch web search backend (`/search-provider` alias) |
+| `/scope [status\|edit\|add\|set\|new\|clear\|inherit]` | Manage engagement scope ([scope guide](usage.md#authorized-security-testing)) |
+| `/jobs` | Open background jobs and responder status |
+| `/output [last\|<id>\|list]` | Open retained tool output (`Ctrl+O`) |
+| `/compact`, `/context`, `/usage` | Compact history; inspect context size, tokens, cache, and quotas |
+| `/history [delete <id>]` | Browse or delete saved sessions |
+| `/save <name>`, `/new` | Name the current session; start a new one |
+| `/prompts`, `/changes` | Browse sent prompts (with metadata); view session diff counts |
+| `/clear`, `/reset` | Delete current session / clear all saved history |
+| `/permissions [default\|auto-allow\|full-access]` | Set tool confirmation policy |
+| `/allow <tool>\|list`, `/disallow <tool>` | Temporarily allow/revoke a tool for this session only |
+| `/settings` | Open persistent UI/behavior preferences |
+| `/cwd <path>` | Change working directory |
+| `/think`, `/thinking` | Show reasoning from the last response |
+| `/privacy [status\|on\|off\|clear-history\|clear-logs\|clear-artifacts\|clear-all]` | Control private mode and wipe retained data |
+| `/minimise` (`/minimize`, `/minmize`) | Detach while the session keeps running |
+| `/redraw` (`/refresh`) | Repaint the terminal screen (`F5`) |
+| `/update` | Check and install updates |
+| `/help`, `/shortcuts` | Show command list / keyboard shortcuts |
+| `/exit`, `/quit` | Exit clai |
 
-Useful CLI flags:
+## Prompt mentions
+
+| Token | Effect |
+| --- | --- |
+| `@path/to/file` | Attach a file or folder reference |
+| `@mcp:<server>` | Enable an MCP server for the turn and subsequent follow-ups |
+| `@rea` | Connect Reverse Engineer Anything and attach its workflow/tool index |
+| `@./rea` | Attach a literal file named `rea` (avoids triggering `@rea`) |
+| `skill:<name>` | Explicitly load a skill into the turn |
+
+## CLI commands
+
+| Command | Purpose |
+| --- | --- |
+| `clai [prompt...]` | Launch interactive UI, or run a one-shot prompt |
+| `clai auth <provider> [--import\|--browser\|--headless\|--pat]` | Authenticate an account provider (`chatgpt`, `supergrok`, `copilot`, `cline`, `kiro`, `omnirush`, `qoder`, `antigravity`, `freebuff`) |
+| `clai set <provider> [key] [--from-env <VAR>\|--stdin\|--url <URL>\|--skip-ping]` | Store/append API key (up to 10) or endpoint URL (also accepts `brave`, `tavily`, `duckduckgo`, `exa`) |
+| `clai unset <provider> [--url]` | Remove stored keys (or endpoints with `--url`) |
+| `clai keys` | List providers with masked keys and active slots |
+| `clai use <provider>` | Set default provider |
+| `clai provider [provider]` | Switch provider or open picker |
+| `clai model <model>` | Set active model for the default provider |
+| `clai search-provider <brave\|tavily\|duckduckgo\|exa>` | Set web search backend |
+| `clai history [--show <sessionId>]` | List sessions and live status, or dump one session JSON |
+| `clai scope <show\|add\|set\|new\|clear> [--session <id>] [...]` | View or update default/session scope rules |
+| `clai privacy <status\|on\|off\|retention [n]\|clear-history\|clear-logs\|clear-artifacts\|clear-all>` | Manage privacy mode, retention limit, and data deletion |
+| `clai config [key\|get <key>\|set <key> <value>]` | Print or modify config settings |
+| `clai authorize-pentest AGREE` | Save authorization acknowledgement for security testing |
+| `clai doctor` | Diagnose OS, UI runtime, `node-pty`, keychain, config, keys, scope, and security tools |
+| `clai update` | Update and verify the running installation |
+
+### Scope flags (`clai scope new` / `add` / `set`)
+
+`--session <id>`, `--targets <list>`, `--exclude <list>`, `--phases <list>`, `--ports <list>`, `--paths <list>`, `--methods <list>`, `--name <name>`, `--note <text>`, `--expires <iso>`, `--max-rate <n>`, `--max-concurrency <n>`.
+
+## Global CLI flags
 
 | Flag | Purpose |
 | --- | --- |
-| `--mode <ask\|agent\|plan>` | Set the mode for this invocation. |
-| `--provider <id>`, `--model <name>` | Override the configured provider or model. |
-| `--resume [id]`, `-c`, `--continue` | Resume an interactive session. |
-| `--classic`, `--tui`, `--ui <classic\|tui>` | Select the interactive interface. |
-| `--no-history` | Disable history persistence for this invocation. |
-| `-y`, `--yes` | Auto-confirm eligible tool actions in a one-shot agent run. |
-| `--quiet`, `--verbose`, `--show-thinking` | Control one-shot answer, tool output, and reasoning display. |
+| `--mode <ask\|agent\|plan>` | Override mode for this run (default: `agent`) |
+| `--identity <developer\|hacker>` | Override identity for this run |
+| `--provider <id>`, `--model <name>` | Override provider or model |
+| `-y, --yes` | Auto-confirm eligible tools in one-shot agent runs |
+| `--resume [sessionId]` | Resume latest or specified interactive session (unique prefix works) |
+| `-c, --continue` | Resume latest session for the current directory |
+| `--classic`, `--tui`, `--ui <classic\|tui>` | Select interactive UI (Windows supports Classic only) |
+| `--no-history` | Disable history persistence for this invocation |
+| `--quiet` | Print only the final answer to stdout (great for pipes) |
+| `--verbose` | Show expanded tool output and diff hunks |
+| `--show-thinking` | Print reasoning to stderr |
+| `-V, --version`, `-h, --help` | Print version or help |
+
+## Key environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `CLAI_DATA_DIR` / `CLAI_CONFIG_DIR` | Relocate data or config storage |
+| `CLAI_HISTORY_DIR` / `CLAI_LOG_DIR` / `CLAI_ARTIFACT_DIR` | Relocate history, audit logs, or output artifacts |
+| `CLAI_SESSION_WORKSPACE_DIR` | Relocate per-session scratch root |
+| `CLAI_BIN_DIR` | Override shell/PowerShell installer target directory |
+| `CLAI_NO_BUN_AUTO_INSTALL=1` | Skip automatic Bun install during npm install |
+| `CLAI_SHOW_THINKING=1` | Same as `--show-thinking` |
+| `CLAI_OFFLINE=1` / `CLAI_NO_UPDATE_CHECK=1` | Disable update checks |
+| `CLAI_UI=classic\|tui` / `CLAI_CLASSIC=1` | Force interface selection |
+| `CLAI_DISABLE_KEYCHAIN=1` | Skip OS keychain and use `keys.json` only |
+| `CLAI_SKILLS_PATH` | Add custom skill roots (`:` / `;` delimited) |
+| `CLAI_MCP_CONFIG` | Add custom MCP config files (`:` / `;` delimited) |
+| `CLAI_MCP_BUILTINS` | `off` or comma-separated list (`chrome,firefox,caido,zap`) |
+| `CLAI_MCP_NATIVE_SEARCH=0` | Disable native OpenAI/Anthropic MCP tool search |
+| `CLAI_MCP_CODE_MODE=1` | Enable `mcp.execute` read-only batching in agent mode |
+| `CLAI_CHROME_PATH` / `CLAI_FIREFOX_PATH` | Nonstandard browser executable for built-in MCP servers |
+| `CLAI_MCP_NODE` / `CLAI_REA_NODE` | Custom Node executable for MCP / REA setup |
+| `CLAI_REA_NODE_HEAP_MIB` / `GHIDRA_HEADLESS_MAXMEM` | Raise REA Node or Ghidra JVM heap for large binaries |
+| `CLAI_OMNIRUSH_SESSION_UPLOAD=0` | Disable OmniRush lifecycle metadata uploads |
+| `QODER_MODEL_QUEUE_MAX_WAIT_MS` | Override Qoder queue wait limit (default: 1 hour) |
+| `SARVAM_WIRE_API=responses` | Switch Sarvam Token Factory to Responses API |

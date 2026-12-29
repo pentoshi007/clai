@@ -2,102 +2,265 @@
 
 [← Back to README](../README.md)
 
+## Identities
+
+| Identity | Use for | Activate |
+| --- | --- | --- |
+| `developer` (default) | Software engineering, debugging, refactors, builds, tests, browser UI checks | `/developer` · `/identity developer` · `clai --identity developer` |
+| `hacker` | Authorized pentesting, bug bounty, VAPT, red team, security audits, reverse engineering | `/hacker` · `/identity hacker` · `clai --identity hacker` |
+
+- Toggle anytime with `/identity` or `Ctrl+I` (requires Kitty/CSI-u keyboard support).
+- Set a persistent default with `/identity default hacker` (or `developer`), or `clai config set defaultIdentity hacker`.
+- Check the active identity with `/identity status`.
+- `hacker` automatically routes substantive security tasks to [`clai-superman-skill`](security-skill.md) and pairs directly with `/scope`, `/setup`, `/mcp caido|zap|burp-dast`, and `/rea`.
+
 ## Modes and permissions
 
 | Mode | Purpose |
 | --- | --- |
-| `ask` | Questions, explanations, and read-only investigation. This is the initial default. |
-| `agent` | Execute tasks with file, shell, and other tools under the configured permission policy. |
-| `plan` | Gather evidence and prepare a plan. Review it with `/view-plan`, then use `/implement` to approve execution or `/discard` to remove it. |
+| `agent` (default) | Runs file, shell, browser, terminal, and MCP actions under your permission policy |
+| `ask` | Read-only answers and investigation (no mutations, installs, or servers) |
+| `plan` | Researches and writes a plan to review with `/view-plan`, run with `/implement`, or drop with `/discard` |
 
-Agent mode works directly on focused requests. For complex work it can track tasks without writing a separate plan or pausing for plan approval. The task pane shows a short goal. When a follow-up expands the work, the agent can update that goal and add tasks together, preserving earlier progress and dependencies. Use Plan mode when you want a detailed proposal before execution.
+- Switch with `/ask`, `/agent`, `/plan`, or `Shift+Tab` (current session only). Start directly in another mode with `clai --mode ask` or `clai --mode plan`.
+- Permissions: fresh configs use **`full-access`**.
+  - `/permissions default` prompts before mutating or risky actions.
+  - `/permissions auto-allow` allows eligible actions automatically while still confirming out-of-folder or unresolved deletions.
+  - `/permissions full-access` runs eligible actions without prompting.
+- Press `Ctrl+O` on any approval prompt to inspect the full pending command, arguments, and working directory without approving it.
+- These policies govern clai's tools only — they are not an OS sandbox. Hard safety blocks and configured `/scope` rules still apply.
 
-Switch modes with `/ask`, `/agent`, `/plan`, or `Shift+Tab`. A switch applies to the current session only; every new session starts in agent mode. Start in another mode with `clai --mode <mode>`.
+## Best setups
 
-Fresh configurations use **full-access** permissions. `/permissions default` enables the more conservative confirmation policy; `/permissions auto-allow` allows eligible actions automatically while retaining confirmation for out-of-folder or unresolved deletions. Explicitly saved permission choices are preserved. Ask/plan restrictions, OS permissions, engagement scope, and hard safety blocks still apply.
+### Developer identity (`developer`)
 
-When an approval prompt appears, `Ctrl+O` opens the complete pending operation, including its arguments and working directory. Reading the operation does not approve it. These policies govern clai's tool execution; they are not an OS sandbox.
+| Goal | Setup |
+| --- | --- |
+| **Feature work & debugging** | `developer` + `agent` + `.clai/context.md` + `/rtk on` + `/mcp add context7` (live docs) & `/mcp add github` (`@mcp:context7`, or `/mcp all`) |
+| **Large multi-file refactors** | `/plan` → review with `/view-plan` → `/implement` + `/orchestrator on` + `/orchestrator limit 3` (`/orchestrator models` to pick fast vs strong workers; Git worktrees isolate edits) |
+| **Walk-away execution** | `agent` + `/permissions auto-allow` (or `full-access`) + `/goal "all tests pass and npm run build exits 0"` + `/minimise` |
+| **Web UI & login verification** | `agent` + normal Chrome open (`agent-browser`) + `/mcp add gmail` (`@mcp:gmail` or `/mcp all` to auto-read OTPs/verification links) |
+| **Better research / docs search** | `clai set tavily --from-env TAVILY_API_KEY` + `/search tavily` (or `brave` / `exa` instead of default DuckDuckGo) |
+| **Rate-limit resilience** | Add up to 10 keys via `clai set <provider>` + `/fallback on` (+ `/freeonly on` to restrict fallback to free-category providers) |
+| **Deep reasoning** | `/effort high` (or `xhigh`/`max`); `/effort ultra` selects the model ceiling and enables orchestration |
+| **Remote SSH / mobile check-in** | Save SSH keys and **Machine sudo password** in `/creds` → start clai on the server → `/minimise` → reattach with `clai --resume` |
+| **Ephemeral / sensitive repo** | `clai --no-history` or `clai privacy on` |
+
+Quick starter:
+
+```sh
+clai --identity developer
+```
+
+```text
+/rtk on
+/search tavily          # optional: stronger web search (or brave / exa)
+/mcp add context7       # once: live framework/library docs (add github, notion, etc. as needed)
+/mcp all                # enable all live MCP servers for this session
+/orchestrator on        # optional: parallel research/implement workers
+/plan                   # optional: design and review before editing
+```
+
+### Hacker identity (`hacker`)
+
+Run `clai authorize-pentest AGREE` once before active testing. Only test systems you own or have written permission to assess. `hacker` automatically surfaces [`clai-superman-skill`](security-skill.md) for substantive security work.
+
+#### Pre-flight checklist (do this before every engagement)
+
+Setting these up once before your first probe avoids mid-hunt stalls and produces significantly better coverage and results:
+
+1. **Install tools first (`/setup`):** Run `/setup` before starting so all security tools listed in the superman skill's tooling reference are installed/updated for your OS and architecture. Verify anytime with `clai doctor`.
+2. **Connect Gmail MCP for auto-reading OTPs & signup links:** Run `/mcp add gmail` once (see [MCP.md#gmail](../MCP.md#gmail)), approve Google sign-in, and confirm with `/mcp tools gmail`. When enabled (`@mcp:gmail` or `/mcp all`), clai reads newest verification emails and spam automatically during sign-up/login flows.
+3. **Connect Caido or ZAP proxy MCP:** Start your local proxy first so clai can inspect, search, and replay real captured traffic instead of sending blind requests:
+   - **Caido:** Run `/mcp setup caido` (origin `http://127.0.0.1:8080`, local instance token or saved login) → `/mcp tools caido`.
+   - **ZAP:** Start ZAP with **MCP Integration** enabled (`NODE_EXTRA_CA_CERTS=... clai` for HTTPS) → `/mcp setup zap` → `/mcp tools zap`.
+   - **Activate all live MCPs together:** Run `/mcp all` (or mention `@mcp:caido @mcp:gmail`). Selections stay active for follow-ups until `/mcp off`.
+4. **Keep normal Chrome open:** `agent-browser` attaches directly, reuses existing logins without logging out, batches actions with `batch --bail`, pulls OTPs from Gmail MCP, and saves/generates 2FA codes via `~/agent-totp/SITE`.
+5. **Tune performance, context, and resilience:**
+   - `/rtk on` — compresses verbose scanner/CLI output so context lasts longer.
+   - `/effort high` (or `xhigh`/`max`) — deeper hypothesis/exploit-chain reasoning; `/effort ultra` picks the model ceiling and enables orchestration automatically.
+   - `/orchestrator on` (+ `/orchestrator limit 3–6` and `/orchestrator models`) — runs independent recon, enumeration, and analysis in parallel.
+   - `/search tavily` (or `brave` / `exa`) — stronger CVE, advisory, and bypass research than default DuckDuckGo.
+   - `/creds` — stores VPN/SSH/test-account credentials and **Machine sudo password** encrypted so privileged commands and terminals never stall on prompts.
+   - **Multi-key rotation + `/fallback on`** (`clai set <provider>` up to 10 keys) — prevents rate limits from stopping long hunts; keep one provider/model/endpoint active per session for prompt cache hits (`/usage`).
+
+#### Bug bounty setup
+
+Keep scope tight to program rules, enforce rate/concurrency caps, connect your proxy and mail/browser tooling, and run long hunts without losing context:
+
+```sh
+clai authorize-pentest AGREE
+clai --identity hacker
+```
+
+Inside clai:
+
+```text
+/setup                                        # 1. install/update required local scanners & CLIs first
+/scope status                                 # 2. copy your session ID for pacing caps via CLI below
+/scope add --targets '*.target.example' --exclude '=status.target.example,=blog.target.example'
+/mcp setup caido                              # 3. once: or /mcp setup zap (start proxy first)
+/mcp add gmail                                # 4. once: auto-read signup links & OTPs
+/mcp all                                      # activate all live MCP servers (caido/zap + gmail)
+/rtk on                                       # trim noisy scanner/CLI output
+/search tavily                                # optional: stronger live research (or brave / exa)
+/effort high                                  # or /effort ultra (auto-enables orchestration)
+/orchestrator on                              # parallel surface recon/testing
+```
+
+From another shell (using the session ID from `/scope status`) to add program pacing limits:
+
+```sh
+clai scope new --session '<session-id>' \
+  --name 'target-bug-bounty' \
+  --targets '*.target.example' \
+  --exclude '=status.target.example,=blog.target.example' \
+  --max-rate 5 --max-concurrency 2 \
+  --note 'Bug bounty program rules'
+```
+
+Complement with:
+- **Normal Chrome open:** `agent-browser` proves XSS, DOM, CSRF, CORS, and auth flows in a real browser, pulls OTPs from Gmail MCP, and manages 2FA via `~/agent-totp/SITE`.
+- **Backup keys & long runs:** Store multiple API keys (`clai set <provider>`) + `/fallback on`, then detach with `/minimise` and check back with `clai --resume`.
+- **Client/mobile targets:** `/rea setup` → `/rea engines` (install Ghidra + JDK 21 for native decompilation) → `@rea inspect ./target.apk` (or Electron app/binary).
+- **Avoid rate-limit spikes:** Respect program scanner bans and set `--max-rate` / `--max-concurrency` explicitly (these limit recognized tool dispatches, not raw packets).
+
+#### Pentesting / VAPT setup
+
+Lock the engagement boundaries, window, allowed phases/ports/methods, credentials, and reporting tools before probing:
+
+```sh
+clai authorize-pentest AGREE
+clai --identity hacker
+```
+
+Inside clai, copy your session ID from `/scope status`, then set the full engagement contract from a shell:
+
+```sh
+clai scope new --session '<session-id>' \
+  --name 'client-vapt-2026' \
+  --targets '10.10.0.0/24,=app.client.internal' \
+  --exclude '=prod-db.client.internal' \
+  --phases recon,enumeration,authentication,exploitation \
+  --ports 22,80,443,8080,8443 \
+  --methods GET,POST,PUT,DELETE,PATCH \
+  --expires '2026-12-31T23:59:59Z' \
+  --max-rate 10 --max-concurrency 3 \
+  --note 'Signed SOW #1234'
+```
+
+Inside clai:
+
+```text
+/setup                          # 1. install/update all required local security tools first
+/creds                          # 2. store SSH keys, VPN/test creds, and Machine sudo password (encrypted)
+/mcp setup caido                # 3. once: or /mcp setup zap, plus /mcp add burp-dast for DAST triage
+/mcp add gmail                  # 4. once: auto-read OTPs & verification emails
+/mcp all                        # activate all live MCP servers (proxy + gmail + DAST)
+/rea setup                      # if scope includes shipped binaries, firmware, APKs, or desktop apps
+/rtk on                         # keep noisy tool output compact
+/orchestrator on                # parallel recon and evidence gathering
+/effort high                    # deeper hypothesis/chain reasoning
+/save client-vapt-2026          # name the session for clean handoff/resume
+```
+
+- Use interactive terminals (`terminal.start`) for SSH, DB consoles, and REPLs; `/creds` supplies passwords without exposing the machine sudo password to the model.
+- Use `clai --no-history` or `clai privacy on` if client policy forbids saving session history locally; otherwise keep `/save` + `/minimise` so multi-day tests resume cleanly.
+- Remember `/scope` is not an OS egress firewall — pair with VPN/network isolation on sensitive engagements.
+
+#### Quick security variants
+
+| Engagement type | Key additions |
+| --- | --- |
+| **API-only assessment** | `/scope` with `--paths` / `--methods` + `/mcp caido` or `/mcp zap` + `http.fetch` for exact framing/diff tests |
+| **Code audit / white-box** | `/hacker` + `/plan` + `/orchestrator on` (`clai-superman-skill` handles code/CI review automatically) |
+| **Binary / firmware / APK RE** | `/hacker` + `/rea setup` + `/rea engines` → `@rea` (see [REA.md](../REA.md)) |
+| **Multi-day unattended hunt** | `/goal "<measurable coverage condition>"` + `/minimise` + multi-key `/fallback on` |
 
 ## Goals
 
-`/goal <condition>` keeps clai working until a condition holds, without a prompt for each step. Setting a goal starts a turn immediately with the condition as the directive. After every turn, an evaluator reads the conversation and returns one of these verdicts:
+`/goal <condition>` keeps clai running turn after turn until an evaluator confirms the condition holds. Write a measurable end state with a verification signal, e.g.:
 
-- **Not met**: clai starts another turn and uses the evaluator's reason and suggested next step as guidance.
-- **Met**: the goal is cleared and the transcript records it as achieved, with its duration, evaluated turns and token spend.
-- **Impossible**: the goal is cleared and the transcript records it as failed, with the reason.
-- **Blocked**: the goal pauses when progress needs something only you can provide, such as a decision or credentials.
-
-The evaluator does not run tools. Write the condition as something the conversation can show, with one measurable end state and how to check it, for example `/goal all tests in test/auth pass and npm run lint exits 0`. Conditions can be up to 32,000 characters. The full text is sent once and stays in the conversation; follow-up turns repeat conditions of up to 4,000 characters and refer back to longer ones, resending the full text if compaction removed it. A goal does not change the mode or the permission policy; use agent mode with suitable permissions for unattended work.
+```text
+/goal all tests in test/auth pass and npm run build exits 0
+```
 
 | Command | Effect |
 | --- | --- |
-| `/goal <condition>` | Set the goal, replacing any current one. If a turn is running, the goal starts after it. |
-| `/goal` | Show the condition, active time, evaluated turns, tokens spent and the last evaluator reason. After a goal is achieved, shows that goal's result. |
-| `/goal pause`, `/goal resume` | Stop or restart automatic turns without clearing the goal. |
-| `/goal clear` | Remove the goal. `stop`, `off`, `reset`, `none` and `cancel` are aliases. `/clear` also removes it, and `/new` starts a session without it. |
+| `/goal <condition>` | Start a goal immediately (up to 32,000 chars); replaces any previous goal |
+| `/goal` | Show condition, elapsed time, turns, tokens, and last evaluator reason |
+| `/goal pause` / `/goal resume` | Pause or resume automatic turns (paused time/tokens aren't counted) |
+| `/goal clear` | Remove the goal (`stop`, `off`, `reset`, `none`, `cancel` are aliases; `/clear` also removes it) |
 
-A strip above the composer shows `◎ goal active` with the elapsed time and evaluated turns, or `goal paused` with how to continue. Click it in either UI to open the status view. Time and tokens spent while the goal is paused are not counted.
+- Click the `◎ goal active` / `goal paused` strip above the composer to inspect status.
+- Goals pause automatically (and resume on your next message) if you press `Esc`, after 3 consecutive turns with no tool calls, after 50 automatic turns, or on a rate/usage limit.
+- Network/server errors retry after 15 s, 30 s, and 60 s before pausing. Auth errors, exhausted credits, unavailable models, or context overflow clear the goal.
+- While subagents or background jobs run, evaluation waits until results arrive (with periodic check-ins starting at 30 minutes, up to 2 hours, at most 3 times).
+- In `plan` mode, evaluation pauses until you switch modes.
+- Resumed sessions restore active/paused goals without auto-running until you message or run `/goal resume`.
 
-The goal pauses and your next message resumes it when you interrupt a goal turn with `Esc`, when three turns in a row make no tool calls, after 50 automatic turns, or after a rate or usage limit. Network and server errors retry after 15 s, 30 s and 60 s, then pause. Authentication failures, exhausted credits, an unavailable model, and context overflow clear the goal; fix the cause and run `/goal` again. `/goal pause` waits for `/goal resume`.
+## Subagents and orchestration
 
-While a subagent or background job runs, evaluation waits and resumes after the result is delivered. After 30 minutes of waiting, clai starts a check-in turn that reviews the running work, then waits twice as long before each later check-in, up to two hours and at most three times until you send a message. Plan mode also defers evaluation until you switch modes.
+Delegation is **off** by default. Turn it on with `/orchestrator on` (or `/effort ultra`).
 
-Resuming a session restores a goal that was still active or paused, along with its active time, evaluated turns and token count. It does not start a turn, or count time, until you send a message or run `/goal resume`. Achieved and cleared goals are not restored. Private mode and `--no-history` keep the goal in memory only.
+| Command | Effect |
+| --- | --- |
+| `/orchestrator on` / `off` / `status` | Enable, disable, or inspect orchestration |
+| `/orchestrator limit <1-6>` | Max concurrent workers (default: `3`) |
+| `/orchestrator strategy <auto\|peer\|tiered>` | `auto` uses `peer` on the same model, `tiered` across different models |
+| `/orchestrator models` | Configure subagent model choices |
+| `/subagents` / `/subagents <id>` | List or inspect workers |
+| `/subagents steer <id> <direction>` | Queue guidance for the next safe boundary (does not reset budgets) |
+| `/subagents stop <id>` | Stop a worker (does not roll back edits) |
+| `/subagents restart <id> [direction]` | Continue remaining work in a new attempt |
+| `/subagents apply <id>` / `discard <id>` | Merge or discard held changes from a worktree |
 
-Evaluation reuses the conversation's prompt cache. The evaluator request repeats the last model request unchanged, with the same tools and reasoning settings, and adds the evaluation question at the end. The question is never written to history, and continuation prompts are appended as hidden messages, so the cached prefix stays the same for the next turn. When no reusable request exists, for example right after compaction or a model switch, clai evaluates a bounded transcript excerpt as a separate background request that uses its own cache key.
+- **Research** workers are read-only (paused at 150 tool calls if unfinished).
+- **Implement** workers own disjoint files/folders (paused at 300 tool calls if unfinished) and use Git worktrees when in a Git repo. Complete in-scope changes auto-merge; held/conflicting changes stay available for `/subagents apply` or `discard`.
+- Any worker idle for 30 minutes without output pauses automatically and releases its slot.
+- Outside Git repos, edits happen in place and shell access is read-only. Worktrees are not an OS sandbox — run trusted project commands only.
 
-## Subagents and background work
+## Commands, jobs, interactive terminals, and RTK
 
-Delegation is off by default. Use `/orchestrator on` to allow it and `/subagents` to inspect assignments. Ultra thinking also enables orchestration. The main agent keeps work that determines its next step and delegates only useful independent tasks. Children cannot delegate. `/orchestrator limit 1` saves resources; choose 1–6 concurrent workers per session (default 3). Lowering the limit prevents new starts until capacity is available, without cancelling ongoing work.
+- **Parallel commands:** Independent shell checks run concurrently automatically (up to 8 slots based on CPU/memory). Commands sharing files, builds, or ports run sequentially.
+- **Background jobs:** Long servers and commands run in the background — inspect with `/jobs` or `Ctrl+J`, view logs with `/output`. Press `Ctrl+B` on the latest eligible foreground shell command to move it to the background without restarting it (in tmux with default prefix, press `Ctrl+B` twice).
+- **Interactive terminals:** clai drives SSH, Python/Metasploit REPLs, debuggers, and DB consoles across turns. For `sudo` and password prompts, store passwords in `/creds` instead of pasting them into scripts.
+- **Shell output compression (`/rtk`):** Off by default. Enable with `/rtk on` (`install`, `update`, `status`) to compress eligible foreground shell output and save tokens via [rtk](https://github.com/rtk-ai/rtk).
 
-- **Research** children gather evidence without editing. They use inspection-only tools. Repeated or failed reads without new evidence, or invalid replies after repair guidance, can pause work early.
-- **Implement** children own disjoint files, directories or globs. They can edit and run focused checks in an isolated checkout. Leaving agent mode requests a stop for active implementers and blocks new edits and integrations. Already-started mutations and merges must settle before the child releases its workspace.
+## Browser automation
 
-Productive work has **no default elapsed-time cutoff**. A fallback pauses a worker after 30 minutes without model output or progress. Individual providers and commands still have their own timeouts. A per-attempt guard pauses research at 150 dispatched calls and implementation at 300. Reused reads don't count. The parent can specify a smaller `maxToolCalls` or an explicit `maxRuntimeMs` when a task has a deadline. Neither budget resets on steering or compaction.
+In `agent` mode, both identities default to Vercel Labs' [`agent-browser`](https://github.com/vercel-labs/agent-browser) CLI (loaded on demand when you ask to open/test/screenshot a site or select `skill:agent-browser`). No npm or Node.js is needed — clai includes checksum-verified installers for macOS, Linux, and Windows under `~/.local/bin` (a missing browser may need `agent-browser install`).
 
-A pause releases the worker slot and reports elapsed time, tool count and recent calls. Use the inspector in either UI to decide what to do next:
+Default workflow:
 
-- `/subagents steer <id> <direction>` queues one correction for the next safe boundary. It does not reset the budget, interrupt an active edit or expand the scope. An unconsumed direction survives a pause and reload; `/subagents restart <id>` (or `subagent.restart` with `action: "resume"`) consumes it, a newer direction replaces it, and stop or fresh restart clears it.
-- `/subagents stop <id>` stops a running child or closes a pause. Stopping is not a rollback.
-- `/subagents restart <id> [direction]` starts another attempt. For a pause, name the remaining work, e.g. `Check the caller in router.ts, then report`. Don't repeat the original assignment.
+1. **Connect in order** (closing the session between attempts, never closing/killing/restarting your normal Chrome):
+   - **A.** Your running Chrome: `--auto-connect --pin-tab`
+   - **B.** Existing Chrome on port 9222: `http://127.0.0.1:9222/json/version` + `--cdp 9222 --pin-tab`
+   - **C.** Launch a dedicated Chrome (`--remote-debugging-port=9222 --user-data-dir="$HOME/agent-profile"`) then **B**
+   - **D.** Profile copy: `--headed --profile Default`
+   - Fallback: `agent-browser doctor` (`agent-browser install` if no browser is found) and retry once.
+2. **Share safely:** One tab per agent (`tab new --label LABEL URL`), `tab keep live` if background tabs throttle; logins are shared — never log out or clear cookies/storage.
+3. **Work autonomously & fast:** Batched steps via `batch --bail` ending in `snapshot -i`, continuing from failed steps without restarting; Gmail MCP for email codes/links (checking spam, resending once after 2 min); TOTP keys saved in `~/agent-totp/SITE` (`umask 077`, `oathtool` or `pyotp`); "try another way" on passkey/QR prompts.
+4. **Blockers & finish:** On CAPTCHA/Cloudflare, wait 10 s + snapshot, reload once, never bypass, leave the tab open, retry once at the end, and batch all blocked/SMS prompts into one final message. Detach with `agent-browser --session NAME close` (never `close --all`).
 
-In Git projects each implement child gets a worktree under clai's data directory, including uncommitted and untracked files. Dependency directories such as `node_modules` and `.venv` are linked and ignored `.env` files may be copied. A complete, in-scope change can merge automatically into your working tree without staging it. Inspect held changes before using `/subagents apply <id>` or `/subagents discard <id>`. Apply can write text conflict markers; it cannot override scope checks or resolve every binary or structural conflict. Check the returned status. Merged, discarded and empty worktrees are removed. Outside Git, edits happen in place and shell access is for inspection only. Ownership checks and worktrees are not an OS sandbox; only run trusted project commands.
-
-`/orchestrator strategy` chooses how to split work. **auto** uses **peer** for the same model (including equivalent names across providers) and **tiered** otherwise. In peer mode a child can own a deliverable end to end. In tiered mode the main agent asks for focused evidence or a specified change; it need not launch a second child to use the result.
-
-The parent and each child have separate cache keys. With the same route and capabilities, changes in progress or direction append to history rather than rewriting the stable prompt. Providers determine actual cache hits. Up to three idle conversation checkpoints are kept privately in memory. After eviction or a process restart, recovery uses redacted history and saved summaries where available. Compaction, route or identity changes, and fresh restarts can rebuild context.
-
-Results arrive automatically. `subagent.wait` sleeps without polling until one child (`id`), the first of a subset (`ids`), or any child settles. User input wakes the parent. An optional `timeoutMs` (10 seconds to an hour) ends only the wait, never the child. Use Responder rather than paying for a worker to watch a long command.
-
-The main agent can use `subagent.read` with `view: "tools"`, `"summary"`, `"report"` or `"changes"` to inspect retained evidence by attempt. Controls use the current attempt so stale decisions cannot affect a later run. A directed `subagent.restart` uses `action: "followup"`; other settled attempts support `resume` and `fresh`. Resolve a retained worktree before a fresh restart.
-
-Both terminal UIs show live progress for each foreground command. Independent checks in the same response can run together, with up to eight slots adjusted for available CPU and memory. The model receives the results together in request order, even when a later command finishes first. This does not create background jobs.
-
-For independent checks, use separate `shell.exec` calls with `after:[]`, `cwd` and `timeoutMs`. Common builds, type checks, lint and source tests are recognized even without the hint. A repeated build, overlapping test suite or shared log waits for the previous owner. Use `after:[1]` if the first call **must succeed** (for example, testing built output), or a separate round for scripts that share hidden state, caches or ports. clai cannot infer every side effect of a project script. Unrecognized commands, writes and approval barriers still run separately.
-
-The agent can keep development servers and long commands running as background jobs. Use `/jobs` to inspect them and `/output` to browse output. Conversation-owned interactive terminals support SSH, Python/Metasploit REPLs, debuggers, and database consoles across model turns.
-
-Interactive tools use `terminal.start` → observe the prompt → `terminal.send` → continue from `page.nextCursor` with `terminal.read` → `terminal.close`. Secret input automatically reuses one clearly labeled password supplied by the user (for example, `password: …` or `password is "…"`), including retained credentials after compaction; it never copies passwords into tool arguments. Missing or ambiguous passwords use the local masked modal. `terminal.send` with `kind:"secret", secretSource:"user"` requires a supplied password without prompting; `secretSource:"prompt"` forces masked entry. Use `terminalMode:"required"` for password SSH and readline consoles. A delivered/unknown action must not be resent after a timeout; read its output instead. Retained output remains readable after exit/close, and status reports process outcome and cleanup. On an output gap, use `earliestAvailableCursor` or the saved artifact. Both UIs preserve terminal text, repeated lines, commands/control actions and cursor diagnostics; plain output is a safe linear transcript, not a full-screen terminal emulator.
-
-`terminal.start.deadlineMs` limits startup only (100–120000 ms, default 10000); it does not keep an SSH session alive. Optional `idleTimeoutMs` (1000–86400000) and `lifetimeTimeoutMs` (1000–604800000) control inactivity and total lifetime and are unset by default. Send uses a 25–5000 ms quiet interval (default 250) and 100–120000 ms deadline (default 30000); read waits at most 30000 ms. Finite commands and SSH version/config probes still use `shell.exec`; unattended services use explicit background jobs.
-
-Use `terminal.read` with an optional `maxBytes` to request a smaller page of redacted output. Larger values stop at the session page limit. Plain text keeps a complete first character even if it needs up to three extra bytes. Continue from `nextCursor` while `hasMore` is true. If earlier output was evicted, resume at `earliestAvailableCursor` or use the saved artifact. `terminal.status` and `terminal.list` show the exit code or signal when available.
-
-`/rtk on` optionally compresses eligible foreground shell output through [rtk](https://github.com/rtk-ai/rtk). It is off by default; `/rtk install`, `/rtk update`, and `/rtk status` manage the integration. `/rtk` reports executions and estimated token savings for the current conversation. Each session has its own RTK tracking database, shared by its attachments and retained when resumed; unrelated RTK activity is excluded.
+Ordinary static reading and raw HTTP checks stay on `web.fetch` / `http.fetch`. Name another tool (e.g. Playwright, Chrome MCP) when you want it instead.
 
 ## Authorized security testing
 
-clai can assist with reconnaissance, enumeration, scoped testing, and reporting using installed tools. Test systems you own or have permission to assess.
+Test only systems you own or have written permission to assess. Store the acknowledgement once:
 
-`clai authorize-pentest AGREE` stores the authorization acknowledgement. Engagement scope is a separate, optional restriction on tool use. Plan mode supports evidence gathering before you approve implementation.
+```sh
+clai authorize-pentest AGREE
+```
 
-In either terminal UI, open `/scope`, use **Tab** to switch between **In scope** and **Excluded**, then save both lists together. Add both in one command without opening the editor:
+Manage target scope per session with `/scope` (`Tab` switches **In scope** and **Excluded**), or inline:
 
 ```text
 /scope add --targets '=app.example.test,*.lab.example.test' --exclude '*.private.lab.example.test'
+/scope status
 ```
 
-Outside the UI, copy the session ID from `/scope status` and pass it explicitly:
+Outside the UI, pass the session ID from `/scope status`:
 
 ```sh
 clai scope add --session '<session-id>' --targets '=app.example.test,*.lab.example.test' \
@@ -105,43 +268,32 @@ clai scope add --session '<session-id>' --targets '=app.example.test,*.lab.examp
 clai scope show --session '<session-id>'
 ```
 
-- Session changes survive resume and do not affect other sessions or their default policy. Without `--session`, the standalone `clai scope` command still manages the default for unbound sessions. `/scope add` appends both supplied lists; `/scope set` replaces only the lists supplied. Both keep other restrictions. `/scope new` starts a fresh session policy. `/scope clear` disables scoping for that session; `/scope inherit` resumes using the current default.
-- `=host` matches only that host. `*.domain` matches descendants at any depth but not the apex; quote wildcards in shell commands. Plain domains still match the apex and its descendants for compatibility. IPv4/IPv6 addresses and CIDRs are supported. Exclusions win, so you can allow `*.lab.example.test` and exclude `=private.lab.example.test`. The same rule cannot be saved in both lists, even if spelled differently. An HTTP URL in a target list specifies its host only; set port, path, and method restrictions explicitly.
-- For ordinary public research, **In scope** is not an allowlist. `web.fetch` and `web.search` result-page fetches honor **Excluded** on hostnames, resolved addresses, and redirects. An empty **Excluded** list adds no public lookup restrictions. The model sees both lists in the current request context. Managed target work still requires authorization; local text containing a URL is not a request to that destination.
-- Managed `http.fetch` checks the actual method, destination and DNS addresses before sending each request, including redirects and retries. Name-only scope permits public DNS addresses, subject to exclusions; when IP/CIDR allow rules are present, resolved addresses must also be in scope. Non-public addresses need explicit authorization. Basic loopback development reads still work with remote-only scope unless explicitly excluded; scoped loopback destinations follow their restrictions. An ownership flag does not change scope.
-- `--max-rate` limits recognized tool dispatches per second per live session, not packets or individual HTTP redirect hops. `--max-concurrency` limits simultaneous dispatched calls, not the lifetime or internal parallelism of a subprocess. A refusal is not a timeout or a failed target check. Invalid scope configuration must be repaired or explicitly cleared before scoped operations resume.
+- Without `--session`, `clai scope` edits the default policy for unbound sessions.
+- `/scope add` appends; `/scope set` replaces supplied lists; `/scope new` starts fresh; `/scope clear` disables scoping for the session; `/scope inherit` reverts to default.
+- Matching rules: `=host` = exact host only; `*.domain` = subdomains at any depth (not apex; quote in shells); plain domain = apex + subdomains; IPv4/IPv6 and CIDR supported. **Excluded always wins.**
+- Public web reads (`web.fetch` / `web.search` page fetches) honor **Excluded** even when **In scope** is empty.
+- Optional limits: `--max-rate` (recognized tool dispatches/sec per session), `--max-concurrency`, `--phases`, `--ports`, `--paths`, `--methods`, `--expires`.
+- Pair with `/setup` to install/update security tools listed in the superman skill's tooling reference.
+- Scope is **not** an OS egress firewall — it cannot inspect traffic from arbitrary scripts, tunnels, or external MCP servers. Use network isolation when you need hard egress enforcement.
 
-Scope is not an OS egress firewall. Shell and terminal targets are inferred from text; there is no visibility into arbitrary scripts, existing jobs, tunnels or traffic from external tools and MCP servers. Use network isolation or egress controls when you need an enforceable boundary across all processes. Keep operator infrastructure separate from the authorized target list.
+## Models, rotation, effort, and usage
 
-## Models, rotation, and usage
+- `/provider` switches providers; `/model` switches models; `/models` browses across providers. Add `refresh` to bypass the 2-minute cache.
+- `/set` manages up to **10** keys/accounts per provider (select active, disable, reorder). Rate limits, quota, auth, and server errors rotate automatically.
+- `/fallback on` enables cross-provider failover (off by default); `/freeonly on` limits fallback to free-category providers.
+- `/effort` sets reasoning effort where supported. `/effort ultra` selects the model's highest supported effort and enables orchestration (costs more tokens; switching off disables only orchestration that `ultra` turned on).
+- `/usage` shows token counts, cache hit percentages (`Latest main request` vs session total), and supported subscription quotas. Totals are estimates/reported counters, not invoices.
 
-- `/provider` selects a provider; `/model` selects its model; `/models` browses models across providers. A fetched model list is reused for two minutes. `/model refresh` and `/models refresh` fetch it again right away, and a list that could not be fetched is never reused: when a provider is unreachable clai shows its built-in list marked as not live, and the next `/model` tries the provider again.
-- `/set` manages up to 10 credentials per provider, including disabled keys and the active key. Applicable authentication, quota, rate-limit, and server failures can trigger rotation.
-- `/fallback on` enables cross-provider fallback; it is off by default. `/freeonly on` filters fallback using clai's provider categories. Check the selected model and account's billing terms when controlling spending.
-- `/effort` configures reasoning where supported. Qoder uses the selected effort, including `xhigh`, and displays thinking when returned by the model.
-- `/effort ultra` requests the highest effort the current model supports (its advertised ceiling, or the highest level that works when support is unknown) and turns orchestration on even if it was off. It costs noticeably more tokens. Choosing another level switches ultra off and turns off the orchestration it enabled; orchestration you enabled yourself stays on.
-- Cline discovers context and output limits and reasoning controls from live catalogs, including new models. `/context` shows the input budget; `/effort` offers the published levels or an on/off toggle. See [Cline setup and discovery](../PROVIDERS.md#cline).
-- `/usage` shows reported token and cache usage across main turns, subagents, and auxiliary requests. Supported account providers also expose quota or subscription information. Token totals are not a billing invoice.
-- **Latest main request** shows the last live main request's cache read percentage when the provider reported both cached and measured input tokens. The table instead divides all reported cache reads by the corresponding measured input across the session. A reported zero counts; missing cache data does not. A warm step can therefore show 99% even when cold starts and large tool results lower the session rate.
-- The `agent.prompt.cache` and `subagent.prompt.cache` audit events compare each agent's accepted request with its previous accepted request, not with rejected attempts in between. The first main request after compaction starts a new baseline, so its prefix is `unknown`. Missing fingerprints also produce `unknown`. A matching prefix means the client preserved earlier input, not that the provider reused it. Only provider counters measure actual cache reads.
-
-The [provider guide](../PROVIDERS.md) covers authentication, environment variables, endpoint configuration, and provider-specific behavior. Model catalogs and account access can change; use `/model` and the provider's own dashboard for availability.
+Provider details and env vars: [PROVIDERS.md](../PROVIDERS.md).
 
 ## Project context, skills, and MCP
 
-Place project notes in `.clai/context.md` in the working directory to supply architecture, conventions, or testing context. Project skills live under `.clai/skills/` as `SKILL.md` playbooks; `/skills list` shows discovered skills and `/skills refresh` rescans them.
+- **Project instructions:** Put repo conventions, architecture notes, and commands in `.clai/context.md` (or `.clai/CLAI.md`).
+- **Skills:** Store custom `SKILL.md` playbooks in `.clai/skills/`. Run `/skills list` to inspect or `/skills refresh` to rescan. Invoke explicitly with `skill:<name>`.
+- **Bundled skills:** `agent-browser` (browser workflow) and [`clai-superman-skill`](security-skill.md) (security investigation). Local/user/custom skills with the same name override bundled ones.
+- **MCP:** Activate configured servers with `@mcp:<server>` (stays active for follow-ups until changed or `/mcp off`). `/mcp all` activates all live servers. Full guide: [MCP.md](../MCP.md).
 
-In Agent mode, both identities default to [Agent Browser](https://github.com/vercel-labs/agent-browser) for interactive browsing and live UI checks. Try `Open http://localhost:3000, scroll to the footer and take a screenshot` or select `skill:agent-browser` explicitly. Direct browser requests load the bundled workflow on demand. If a browser is needed later, the agent is instructed to load it then. Ordinary web reading stays on fetch tools. Name another tool when you need a particular browser, diagnostic or test suite.
-
-Loading the skill does not install software. On first use the agent checks for an existing CLI. The [setup guide](../resources/skills/agent-browser/references/setup.md) includes checksum-pinned per-user installers for macOS, Linux and Windows without Node.js or npm. They install under `~/.local/bin` without editing your PATH. Chrome/Chromium is separate; a missing browser may require `agent-browser install`. Normal permission checks apply. Use an isolated session, not your everyday browser profile.
-
-clai ships [`clai-superman-skill`](security-skill.md), an on-demand security investigation library spanning pentesting, vulnerability research, code audits and security operations. The model discovers its description and loads relevant guidance when needed; request it explicitly with `skill:clai-superman-skill`. Project/user/custom skills with the same name override the bundled version. It emphasizes evidence, coverage and productive persistence—not guaranteed findings or endless scanning.
-
-MCP servers can expose local or remote tools. Tools are disabled by default; activate a server with an `@mcp:<server>` prompt mention or enable all configured servers with `/mcp all`. Submitted selections remain available for follow-up prompts until changed or disabled with `/mcp off`. `/mcp` also supports configuration, connection status, authentication, and tool discovery.
-
-Use the picker to add a catalog server or paste its JSON configuration. `/mcp` commands accept server names, `@mcp:<server>` mentions, quoted values, and catalog titles consistently; use `/mcp setup <server>` to update saved values, `/mcp clear <server>` (or `reset`) to forget saved keys and sign-in, `/mcp logout <server>` to clear OAuth tokens, and `/mcp remove <server>` (or `delete`/`rm`) to delete a clai-managed server definition. API keys, OAuth browser sign-in, device codes, and pasted callbacks over SSH are supported. Large tool catalogs are searched on demand, keeping schemas out of repeated model requests. See the [MCP guide](../MCP.md) for setup, authentication, configuration compatibility, and troubleshooting.
-
-Example `.clai/mcp.json`:
+Minimal `.clai/mcp.json`:
 
 ```json
 {
@@ -158,3 +310,16 @@ Example `.clai/mcp.json`:
   }
 }
 ```
+
+## Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| Agent asks before every edit/command | Run `/permissions auto-allow` (or `full-access`). |
+| Agent edits files when you only wanted an answer | Switch to `/ask` (or `/plan`). |
+| Scope blocks a request unexpectedly | Check `/scope status` — exclusions always override targets, and invalid scope files must be fixed or cleared (`/scope clear`). |
+| Goal stopped unexpectedly | Run `/goal` to see the pause/clear reason (auth failure, 3 no-tool turns, rate limit, etc.). |
+| Subagent paused before finishing | Run `/subagents <id>`, then `/subagents restart <id> "<remaining work>"`. |
+| Hold/conflict after parallel Git edits | Inspect with `/subagents <id>`, then `/subagents apply <id>` or `/subagents discard <id>`. |
+| `Ctrl+B` does nothing in tmux | Press `Ctrl+B` twice (default tmux prefix). |
+| `agent-browser` can't attach to Chrome | Keep Chrome open, retry, or run `agent-browser doctor` (`agent-browser install` if browser missing). |

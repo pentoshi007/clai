@@ -4,43 +4,50 @@
 
 ## Detach and resume
 
-Run `/minimise` inside the interactive console to return to your shell while the agent continues. `/minimize` and `/minmize` are aliases. The detach message includes the session ID and a resume command.
+Run `/minimise` (aliases: `/minimize`, `/minmize`) inside clai to return to your shell while the agent keeps working. The printed message includes the session ID and resume command.
 
 | Command | Behavior |
 | --- | --- |
-| `clai --resume` | Resume the most recently updated live or saved session across directories. |
-| `clai --resume <id>` | Resume a specific session; a unique ID prefix also works. |
-| `clai -c` or `clai --continue` | Prefer the latest session for the current directory, with a saved-session fallback when none matches. |
-| `clai history` or `/history` | Find saved sessions and see whether an agent is running, attached, or detached. |
+| `clai --resume` | Reattach to the most recent live or saved session across directories (switches to its working directory if it exists) |
+| `clai --resume <id>` | Reattach to a specific session (unique ID prefix works) |
+| `clai -c` / `clai --continue` | Prefer the latest session for the current directory |
+| `clai history` / `/history` | List saved and live sessions (running / attached / detached) |
+| `clai history --show <id>` | Print a saved session as JSON |
 
-Reattaching to a live session opens a terminal view of the running agent. Resuming a saved session restores its conversation and transcript. Bare `--resume` also uses the original working directory if it still exists. Resume flags apply to interactive sessions; prompts supplied on the command line run separately.
+Resume flags apply to interactive launches only; one-shot prompts always run separately.
 
 ## SSH and multiple terminals
 
-After an SSH disconnect, reconnect to the same machine as the same OS user and run `clai --resume`. To share a particular live session, run `clai --resume <id>` in another terminal or SSH connection.
+Start clai on a remote host, detach with `/minimise`, and reconnect later over SSH with `clai --resume`.
 
-Every attachment receives the same live conversation and can type immediately, including prompts and shortcuts. Each terminal has its own screen dimensions, draft, scroll position, selection, and panels. Resizing a phone or scrolling on a laptop affects that view alone. Submitted prompts and agent actions belong to one shared session; attaching another terminal does not start another agent or model request.
+To share a live session across multiple terminals (for example, desktop + phone over SSH):
 
-For example, start clai on a cloud VM, then connect from Termux on a phone over SSH and run `clai --resume`. The phone renders the conversation at its own width while the original terminal keeps its layout. Each attachment can choose `--classic` or `--tui`; narrow terminals use Classic automatically when OpenTUI's minimum size is unavailable. Closing or minimising one attachment keeps the agent and the other attachments running.
+- Run `clai --resume <id>` in each terminal.
+- All attachments see the same live conversation and can submit prompts or shortcuts.
+- Each terminal keeps its own dimensions, draft, scroll position, selection, and UI mode (`--tui` or `--classic`).
+- Closing or minimising one attachment leaves the agent and other attachments running.
 
-Independent views apply to runtimes started with v4.14.0 or later. Agents already running under an older version retain their existing terminal behavior until saved and restarted with the updated executable.
+Durable detach requires an interactive terminal, a compatible PTY transport, and history enabled (`--no-history` and private mode run in the foreground only).
 
-Durable sessions require an interactive terminal, a compatible PTY transport, and history enabled. Private mode and `--no-history` use foreground sessions. Saved history remains available after the live process ends; an active process still depends on its host machine remaining running.
+## Elevated launches (`sudo clai`)
 
-## Elevated launches
+On Linux and macOS, `sudo clai` shares your invoking user's config, history, and sessions — a normal `clai --resume` can reattach to a session minimised from `sudo clai` and vice versa. Explicit `CLAI_*_DIR` overrides still apply.
 
-On Linux and macOS, `sudo clai` uses the invoking account's configuration, history, and runtime identity. A normal `clai --resume` can reconnect to a session minimised from `sudo clai`, and vice versa. Explicit `CLAI_*_DIR` overrides still apply. Existing separate root-account history is left untouched rather than silently imported into another account; keep it when reviewing older sessions. Windows uses the current account's storage, including same-account elevation.
+## History, diffs, and compaction
 
-## History and context
+- `/new` starts a fresh session while keeping the previous one saved (and running if detached or attached elsewhere).
+- `/save <name>` names the current session.
+- `/prompts` browses sent prompts with timestamps, provider, model, and effort (`Up`/`Down` recalls them in the composer).
+- `/changes` shows total and per-file line additions/removals for the current session.
+- `/compact` compacts older turns into structured memory (goal, instructions, gathered context, work done, files, open issues, and last 3 prompts verbatim) without deleting the saved transcript. Session rules carry across compaction and resume; task rules apply only to the active task.
+- `/context` shows current context usage; `/output` opens retained tool output.
+- `/clear` **deletes** the current session everywhere; `/reset` **deletes** all saved history. Use `/new` when you want to keep the previous conversation.
 
-Long transcripts retain every saved item while rendering and laying out only the visible window. Scrolling back, searching, and copying can still reach earlier items. Loading feedback appears before session restoration; prompt journals have per-session locks so an unrelated history save does not block `/prompts`.
+## Troubleshooting
 
-`/new` starts a fresh session and saves the previous one. If work is still running or another terminal is attached, that session remains available to its agent and other viewers. `/save <name>` names a session, and `/prompts` browses sent prompts with their timestamps and provider, model, and effort metadata. Up/Down recalls the active session's sent prompts after reopening it. Prompt text is displayed literally, including placeholders such as `<provider>`.
-
-Each run's “Worked for” summary includes its recorded line additions and removals when available. `/changes` shows the combined counts and per-file counts for the current session; these counts are saved with the session and restored on resume.
-
-Context compaction replaces older turns with a structured memory written by the model: the active goal (the latest unfinished task merged with your follow-ups), your instructions, the context gathered, the work done, the current state and next steps, earlier completed tasks, the relevant files, genuine open issues, and your last three prompts verbatim, newest first. Compaction does not erase the saved chat transcript. Use `/compact` to compact manually, `/context` to inspect context size, and `/output` to read retained tool output.
-
-Instructions about how to work are kept with a scope. Session rules, such as code style or file-size limits, carry across every compaction and saved session; the model can retire one only by quoting a newer message of yours. Task rules, such as "do not change the composer width while fixing the UI", last only while that task is active. Project instruction files are re-injected separately. When the last request fits, compaction appends its prompt to that request, so it reuses the cached prefix, tools and settings.
-
-`/clear` deletes the current session and starts fresh. `/reset` clears all saved history. These are deletion commands; use `/new` when you want to keep the previous conversation.
+| Problem | Fix |
+| --- | --- |
+| `--resume` doesn't attach after SSH drop | Confirm you logged into the same host as the same OS user, then check `clai history`. |
+| Can't detach with `/minimise` | Check private mode (`clai privacy status`) and ensure you didn't pass `--no-history`. |
+| Old session missing after `sudo clai` | Earlier root-owned history is not imported automatically; inspect `~/.clai/sessions/` or run `clai history`. |
+| Transcript looks huge / slow | Run `/compact` to shrink active context (saved transcript remains searchable). |
