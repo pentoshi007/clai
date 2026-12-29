@@ -1,5 +1,23 @@
 # Changelog
 
+## v6.2.1 — 2026-12-29
+
+### Autonomous Chrome-attached browser workflow
+
+- Update the bundled `agent-browser` skill (`SKILL.md`, `references/setup.md`), `BROWSER_POLICY`, and bundled skill outputs to adopt the autonomous Chrome-attached workflow: connect in order (`--auto-connect --pin-tab` → `--cdp 9222 --pin-tab` → Chrome debug port with `--user-data-dir="$HOME/agent-profile"` → `--headed --profile Default`) with `agent-browser doctor` retry-once guidance, never close/kill/restart normal Chrome, keep one tab per agent (`tab new --label`, `tab keep live`), batch actions with `batch --bail` ending in `snapshot -i`, use Gmail MCP for email codes and `~/agent-totp/SITE` for TOTP, defer passkey/CAPTCHA/SMS blockers until the end, and detach with `--session NAME close` (never `close --all`).
+- Expand `test/agent/browser-skill.test.ts` to cover the updated connection flags, tab/session safety rules, and system prompt policy.
+
+### Deduplicated `clai-superman-skill` starting kit and split `/setup` inventory
+
+- Deduplicate redundant cross-file and intra-file text across `clai-superman-skill`'s 8 initial/early-phase references (`operations.md`, `recon-surface.md`, `tooling-by-phase.md`, `bug-bounty.md`, `bug-bounty-pipeline.md`, `access-provisioning.md`, `coverage-accounting.md`, `sweep-methodology.md`), preserving unique instructions, phrasing, canonical anchors, and all 57 checked vulnerability classes while cutting the core 3 starting kit from 99,301 B to 83,920 B (~4.3k tokens saved) and all 8 early-phase references from 221,792 B to 193,807 B (~7.8k tokens saved).
+- Split the `/setup` tool installation table verbatim into `references/setup-inventory.md`, update `/setup` (`src/ui-core/commands/setup-commands.ts`), tests, and doc links, and raise the bundled skill resource cap from 40 to 48 in `scripts/embed-skills.ts` and `src/skills/registry.ts`.
+- Clarify in `SKILL.md`, `tooling-by-phase.md`, and `setup-inventory.md` that running the full `/setup` sweep is for the user, while engagements check already-available tools on PATH and install an individual missing tool only when genuinely needed.
+- Restore exact phrases in `operations.md` and `bug-bounty-pipeline.md` (`extract auth/API/GraphQL/WebSocket/upload/billing/role/route hints`), and move the `(38 classes)` count and full availability stop-signal list into `coverage-accounting.md`.
+
+### User-first documentation rewrite
+
+- Rewrite `README.md`, `PROVIDERS.md`, `MCP.md`, `REA.md`, and all 7 `guides/*.md` files for clarity without implementation bloat, fixing the documented default mode (`agent`), adding the missing `river` provider and account sign-in IDs, adding Troubleshooting tables, and documenting best setups and pre-flight checklists for Developer and Hacker (`bug bounty` and `pentesting / VAPT`) workflows.
+
 ## v6.2.0 — 2026-12-28
 
 ### Bounded and steerable orchestration
