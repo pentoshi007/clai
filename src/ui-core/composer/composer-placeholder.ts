@@ -11,6 +11,7 @@ export interface ComposerPlaceholderInput {
   /** How this frontend inserts a newline, e.g. `Shift+Enter newline`. */
   readonly newlineLabel: string;
   readonly identitySwitchHint?: string | undefined;
+  readonly subagent?: boolean | undefined;
   readonly unicode?: boolean | undefined;
 }
 
@@ -26,11 +27,11 @@ export function composerPlaceholder(input: ComposerPlaceholderInput): string {
 
   const separator = unicode ? " · " : " - ";
   const hints = [
-    "ask anything",
+    input.subagent ? "message this agent" : "ask anything",
     ...(input.identitySwitchHint ? [input.identitySwitchHint] : []),
     "@ file or folder",
     input.newlineLabel,
-    unicode ? "⇧⇥ mode" : "shift+tab mode",
+    ...(input.subagent ? [] : [unicode ? "⇧⇥ mode" : "shift+tab mode"]),
   ];
   const width = Math.max(0, Math.floor(input.width));
   let shown = hints[0]!;

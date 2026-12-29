@@ -1,4 +1,4 @@
-import { MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS } from "../../agent/subagents/types.js";
+import { MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHARS, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS } from "../../agent/subagents/types.js";
 import { def } from "./define.js";
 
 const id = { type: "string", minLength: 1, maxLength: 128 };
@@ -11,8 +11,8 @@ const identified = {
 };
 
 export const SUBAGENT_TOOL_NAMES = [
-  "subagent.start", "subagent.list", "subagent.read",
-  "subagent.wait", "subagent.stop", "subagent.restart", "subagent.integrate", "subagent.steer",
+  "subagent.start", "subagent.list", "subagent.read", "subagent.wait",
+  "subagent.send", "subagent.pause", "subagent.stop", "subagent.restart", "subagent.integrate",
 ] as const;
 
 const startAssignment = {
@@ -45,7 +45,7 @@ export const TOOL_DEFINITIONS_SUBAGENTS = [
       length: { type: "integer", minimum: 1, maximum: 24000, description: "Report page size in characters; defaults to 24000." },
     },
   }, { readOnly: true }),
-  def("subagent.wait", "Wait only when blocked. Give id for one child, ids for the first of a subset, or neither for any result. Wakes on settlement or user input without polling or model calls. No deadline by default. An optional timeout (10s minimum, 1h maximum) ends only the wait. Use subagent.read for nextOffset.", {
+  def("subagent.wait", "Wait only when blocked. Give id for one child, ids for the first of a subset, or neither for any result. Wakes on settlement, a child message or user input without polling or model calls. No deadline by default. An optional timeout (10s minimum, 1h maximum) ends only the wait. Use subagent.read for nextOffset.", {
     type: "object",
     properties: {
       id, ids: { type: "array", minItems: 1, maxItems: MAX_SUBAGENT_CAPACITY, items: id },
@@ -53,23 +53,25 @@ export const TOOL_DEFINITIONS_SUBAGENTS = [
     },
     additionalProperties: false,
   }, { readOnly: true }),
-  def("subagent.steer", "Queue one short correction for a running attempt at its next safe boundary. Supersedes unexecuted calls, not the operation in progress. Keep the same scope and budget. Use restart for settled children.", {
-    ...identified, properties: { id, attempt, prompt: { type: "string", minLength: 1, maxLength: 2000 } }, required: ["id", "attempt", "prompt"],
+  def("subagent.send", "Message a child in any state: a correction, answer or follow-up within its original assignment and scope. A running child reads it at its next step, dropping calls it has not started. A paused, stopped or reported child continues with its retained evidence as a new attempt.", {
+    ...identified, properties: {
+      id,
+      message: { type: "string", minLength: 1, maxLength: MAX_SENT_MESSAGE_CHARS },
+      context: { type: "string", minLength: 1, maxLength: MAX_SENT_CONTEXT_CHARS, description: "New relevant facts only, never the child's own report." },
+    }, required: ["id", "message"],
   }),
+  def("subagent.pause", "Pause a running child and keep its progress. Continue later with subagent.send or subagent.restart.", {
+    ...identified, properties: { id, attempt }, required: ["id", "attempt"],
+  }, { readOnly: true }),
   def("subagent.integrate", "Resolve a retained worktree after inspecting its checkout and patch. apply rechecks scope and may write conflict markers; discard deletes the checkout. Check the returned status before proceeding.", {
     ...identified, properties: { id, attempt, action: { type: "string", enum: ["apply", "discard"] } }, required: ["id", "attempt", "action"],
   }, { mutates: true }),
   def("subagent.stop", "Cancel unwanted work. Pass the current attempt. Wait for settlement before restart. A merge in progress cannot be cancelled.", {
     ...identified, properties: { id, attempt }, required: ["id", "attempt"],
   }, { readOnly: true }),
-  def("subagent.restart", "Start a new attempt for a settled child in the same session. resume keeps the checkpoint or evidence; fresh reruns the original assignment without prior history; followup asks one related question using retained evidence. Pass the current attempt. Never widen the original topic or scope or retry unchanged failures in a loop. Requires orchestration on.", {
+  def("subagent.restart", "Start a new attempt for a settled child without new instructions. resume keeps the checkpoint or evidence; fresh reruns the original assignment without prior history. Pass the current attempt. Never retry unchanged failures in a loop.", {
     ...identified,
     required: ["id", "attempt"],
-    properties: {
-      id, attempt,
-      action: { type: "string", enum: ["resume", "fresh", "followup"], default: "resume" },
-      prompt: { type: "string", minLength: 1, maxLength: 2000, description: "Required for followup only: the remaining question within the original assignment." },
-      context: { type: "string", minLength: 1, maxLength: 4000, description: "Followup only: new relevant facts, not the child's existing report." },
-    },
+    properties: { id, attempt, action: { type: "string", enum: ["resume", "fresh"], default: "resume" } },
   }),
 ];

@@ -48,6 +48,7 @@ import { summarizeCarriedWork } from "../../agent/durable-envelope.js";
 import { detectPackageManager } from "../../agent/workspace-orient.js";
 import { createSubagentStore } from "../../store/subagents.js";
 import { SessionSubagents } from "./session-subagents.js";
+import { awaitsPauseDecision } from "../../agent/subagents/attention.js";
 import type { SubagentRun } from "../../agent/subagents/types.js";
 import { subagentAwaitsIntegration } from "../../ui-core/rendering/subagent-source.js";
 import { previousTurnSignal } from "./turn-continuation.js";
@@ -148,7 +149,7 @@ export interface SessionState {
   readonly provider: ProviderId | undefined;
   readonly model: string | undefined;
   readonly running: boolean;
-  readonly followUpMode: FollowUpMode;
+  readonly followUpMode: FollowUpMode | undefined;
   readonly thinking: Readonly<ReasoningPreference>;
   readonly compacting: boolean;
   readonly historyLength: number;
@@ -1001,15 +1002,24 @@ export class SessionController implements Disposable {
     return run;
   }
 
-  steerSubagent(id: string, prompt: string): void {
-    const { attempt } = this.actionableSubagent(id);
-    this.subagentsValue.steer(id, attempt, prompt);
+  messageSubagent(id: string, text: string): void {
+    this.actionableSubagent(id);
+    this.subagentsValue.send(id, { text, from: "user" });
+    this.subagentDelivery.activate();
   }
 
-  restartSubagent(id: string, prompt?: string): void {
-    const { status, attempt, queuedDirection } = this.actionableSubagent(id);
-    if (status === "paused" && !prompt && !queuedDirection) throw new Error(`Name the remaining work: /subagents restart ${id} <direction>`);
-    this.subagentsValue.restart(id, prompt ? { prompt } : undefined, { attempt });
+  pauseSubagent(id: string): void {
+    this.subagentsValue.pause(id);
+  }
+
+  stopSubagent(id: string): void {
+    this.subagentsValue.stop(id, undefined, "user");
+  }
+
+  restartSubagent(id: string): void {
+    const run = this.actionableSubagent(id);
+    if (awaitsPauseDecision(run) && !run.inbox?.length) throw new Error("This agent paused for direction. Send it a message naming the remaining work.");
+    this.subagentsValue.restart(id, undefined, { attempt: run.attempt });
     this.subagentDelivery.activate();
   }
 

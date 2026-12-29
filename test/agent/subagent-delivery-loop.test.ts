@@ -41,7 +41,7 @@ describe("parent turn subagent delivery", () => {
       expect(notice?.content).toContain("fs.read index.ts");
       issued = true;
       const tool = decision === "stop" ? { name: "subagent.stop", args: { id, attempt: 1 } }
-        : { name: "subagent.restart", args: { id, attempt: 1, action: "followup", prompt: direction } };
+        : { name: "subagent.send", args: { id, message: direction } };
       return { ...route, text: "", finishReason: "tool_calls", toolCalls: [{ id: "decision", ...tool }] };
     });
     expect(await runAgent("Resolve the paused research assignment.", { ...route, session, maxSteps: 6 })).toBe("Decision applied.");

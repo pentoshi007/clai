@@ -159,7 +159,7 @@ export interface AppEventPayloads {
     readonly auxiliary?: true | undefined;
   };
   "turn-ended": { readonly finalAnswer: string; readonly steps: number; readonly generation?: GenerationMetrics | undefined; readonly tokens?: number | undefined; readonly turnEnd?: TurnEndSummary | undefined };
-  "turn-aborted": { readonly reason?: string | undefined; readonly generation?: GenerationMetrics | undefined; readonly tokens?: number | undefined };
+  "turn-aborted": { readonly reason?: string | undefined; readonly notice?: string | undefined; readonly generation?: GenerationMetrics | undefined; readonly tokens?: number | undefined };
   "turn-error": { readonly message: string; readonly generation?: GenerationMetrics | undefined; readonly tokens?: number | undefined };
   "goal-updated": GoalUpdate;
 }

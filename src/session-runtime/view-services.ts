@@ -1,6 +1,7 @@
 import { buildDefaultCommandRegistry } from "../app/commands/registry.js";
 import { CancelCoordinator } from "../app/controllers/cancel-coordinator.js";
 import type { AppServices } from "../ui-core/bootstrap/composition-root.js";
+import { attachAgentViews } from "../ui-core/agents/agent-views.js";
 import { ActionRouter } from "../ui-core/actions/action-router.js";
 import { FocusController } from "../ui-core/controllers/focus-controller.js";
 import { OverlayController } from "../ui-core/controllers/overlay-controller.js";
@@ -68,8 +69,9 @@ export function createRuntimeViewServices(options: RuntimeViewServicesOptions): 
   const unsubscribeToasts = shared.toast.subscribe(mirrorToasts);
   mirrorToasts();
   let disposed = false;
-  const services: AppServices = {
-    ...shared, session, focus, overlay, toast, interruptible, selection,
+  const { agents: sharedAgents, ...base } = shared;
+  const services = attachAgentViews({
+    ...base, session, focus, overlay, toast, interruptible, selection,
     router: new ActionRouter(), commands: buildDefaultCommandRegistry(),
     transcript: transcript.transcript,
     ports: { ...shared.ports, clipboard, confirm: createOverlayConfirmPort(overlay), requestSecret: createOverlaySecretPort(overlay), askUser: createOverlayQuestionPort(overlay) },
@@ -86,7 +88,7 @@ export function createRuntimeViewServices(options: RuntimeViewServicesOptions): 
       selection.dispose();
       toast.dispose();
     },
-  };
+  }, sharedAgents.feeds);
   attachCommandHandlers(services);
   return services;
 }

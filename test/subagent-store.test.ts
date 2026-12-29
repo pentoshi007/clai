@@ -52,6 +52,17 @@ Ordinary \path`;
     expect(restoreSubagentRun({ ...run(), startedAt: "5000" }, "parent")).toBeUndefined();
   });
 
+  it("carries a direction queued by an earlier release into the inbox", () => {
+    const interrupted = { ...run({ status: "running", report: undefined }), queuedDirection: "Check only the caller" };
+    const restored = restoreSubagentRun(interrupted, "parent")!;
+    expect(restored).toMatchObject({ status: "stopped", inbox: [{ from: "main", text: "Check only the caller", timestamp: 2 }] });
+    expect(restored).not.toHaveProperty("queuedDirection");
+    expect(restoreSubagentRun(restored, "parent")?.inbox).toEqual(restored.inbox);
+    for (const queuedDirection of ["", " ", 42, "x".repeat(2_001)]) {
+      expect(restoreSubagentRun({ ...run(), queuedDirection }, "parent")?.inbox).toBeUndefined();
+    }
+  });
+
   it("retains an acknowledged pause past the finished-record limit and rejects invalid handoffs", () => {
     const { store } = fixture();
     const pause = { status: "paused" as const, reason: "time" as const, elapsedMs: 360_000, toolCalls: 2, recentCalls: ["fs.read file.ts"] };
@@ -65,6 +76,17 @@ Ordinary \path`;
     expect(restoreSubagentRun({ ...paused, pause: undefined }, "parent")).toBeUndefined();
     expect(restoreSubagentRun({ ...paused, deliveredReportChars: 1 }, "parent")).toBeUndefined();
     expect(restoreSubagentRun({ ...paused, status: "running" }, "parent")).toBeUndefined();
+  });
+
+  it("round-trips a chosen model and effort and drops malformed ones", () => {
+    const { store } = fixture();
+    const choices = { chosenRoute: { provider: "openai" as const, model: "chosen" }, chosenThinking: { enabled: true, effort: "high" as const } };
+    store.save(run(choices));
+    expect(store.load("parent")[0]).toMatchObject(choices);
+    const malformed = restoreSubagentRun({ ...run(), chosenRoute: { provider: "openai", model: "" }, chosenThinking: { enabled: true, effort: "unknown" } }, "parent");
+    expect(malformed).toMatchObject({ id: "child" });
+    expect(malformed).not.toHaveProperty("chosenRoute");
+    expect(malformed).not.toHaveProperty("chosenThinking");
   });
 
   it("round-trips the active model route and bounds malformed route fields", () => {

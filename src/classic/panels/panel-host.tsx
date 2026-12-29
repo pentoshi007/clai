@@ -5,8 +5,7 @@ import { ConfirmPanel } from "./ConfirmPanel.js";
 import { JobsPanel } from "./JobsPanel.js";
 import { KeysPanel } from "./KeysPanel.js";
 import { PagerPanel } from "./PagerPanel.js";
-import { pagerContextChip } from "./pager-context-limit.js";
-import { pagerPaintOptions, pagerSubagentView, pagerViewModel } from "./pager-panel.js";
+import { pagerPaintOptions, pagerViewModel } from "./pager-panel.js";
 import type { PanelController, PanelSnapshot } from "./panel-controller.js";
 import { PickerPanel } from "./PickerPanel.js";
 import { PromptActionsPanel } from "./PromptActionsPanel.js";
@@ -38,7 +37,6 @@ export function PanelHost(props: PanelHostProps): ReactNode {
     case "picker":
       return <PickerPanel {...shared} request={overlay.request} state={snapshot.picker} />;
     case "pager": {
-      const subagent = pagerSubagentView(overlay, snapshot.pagerBody, props.ink);
       const view = pagerViewModel(
         snapshot.pagerBody,
         props.columns,
@@ -46,8 +44,7 @@ export function PanelHost(props: PanelHostProps): ReactNode {
         snapshot.pager.format,
         false,
         props.ink,
-        subagent ? undefined : pagerPaintOptions(overlay, props.ink, snapshot.pagerPageOffset),
-        subagent,
+        pagerPaintOptions(overlay, props.ink, snapshot.pagerPageOffset),
         overlay.source,
       );
       return (
@@ -58,7 +55,6 @@ export function PanelHost(props: PanelHostProps): ReactNode {
           searchLines={view.searchLines}
           state={snapshot.pager}
           live={snapshot.pagerLive}
-          contextChip={pagerContextChip(overlay.source)}
           source={snapshot.pagerBody}
         />
       );

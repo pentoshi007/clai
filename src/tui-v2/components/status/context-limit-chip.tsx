@@ -10,17 +10,14 @@ import {
   type KeyEvent,
 } from "@opentui/core";
 import { contextEditPrefix, parseContextLimitInput } from "../../../ui-core/rendering/context-limit.js";
-import type { Theme, ThemeColor } from "../../../ui-core/rendering/theme.js";
+import type { Theme } from "../../../ui-core/rendering/theme.js";
 import { bgColor } from "../../rendering/terminal-color.js";
-import { registerPagerEscape } from "../pager/pager-escape-port.js";
 
 interface ContextLimitChipProps {
   chip: string;
   theme: Theme;
   limit: number;
   onChange: (limit: number | undefined) => void;
-  openRequest?: number | undefined;
-  background?: ThemeColor | undefined;
   onEditingStart?: (() => void) | undefined;
   onEditingDone?: (() => void) | undefined;
 }
@@ -78,7 +75,7 @@ function ContextLimitInput({ theme, limit, onChange, close }: Pick<ContextLimitC
   );
 }
 
-function ContextLimitButton({ chip, theme, background = theme.background, open }: Pick<ContextLimitChipProps, "chip" | "theme" | "background"> & {
+function ContextLimitButton({ chip, theme, open }: Pick<ContextLimitChipProps, "chip" | "theme"> & {
   open: () => void;
 }): ReactNode {
   const { capabilities } = useServices();
@@ -94,7 +91,7 @@ function ContextLimitButton({ chip, theme, background = theme.background, open }
       onMouseOut={() => setHovered(false)}
       style={{
         flexDirection: "row", flexShrink: 0,
-        backgroundColor: bgColor(hovered ? theme.selection : background),
+        backgroundColor: bgColor(hovered ? theme.selection : theme.background),
       }}
     >
       {hovered ? null : (
@@ -111,7 +108,7 @@ function ContextLimitButton({ chip, theme, background = theme.background, open }
 
 export function ContextLimitChip(props: ContextLimitChipProps): ReactNode {
   const { overlay, focus } = useServices();
-  const { openRequest, onEditingStart, onEditingDone } = props;
+  const { onEditingStart, onEditingDone } = props;
   const editingRef = useRef(false);
   const onEditingDoneRef = useRef(onEditingDone);
   onEditingDoneRef.current = onEditingDone;
@@ -131,23 +128,13 @@ export function ContextLimitChip(props: ContextLimitChipProps): ReactNode {
   useEffect(() => () => {
     if (editingRef.current) onEditingDoneRef.current?.();
   }, []);
-  useEffect(() => {
-    if (!editing || openRequest === undefined) return;
-    return registerPagerEscape(() => {
-      close();
-      return true;
-    });
-  }, [editing, openRequest]);
-  useEffect(() => {
-    if (openRequest !== undefined && openRequest > 0) open();
-  }, [openRequest]);
   useKeyboard((key) => {
     if (key.defaultPrevented || isKeyEventRelease(key) || chordFromKeyEvent(key) !== "ctrl+l") return;
-    if (openRequest !== undefined || overlay.isOpen() || focus.inputCaptured) return;
+    if (overlay.isOpen() || focus.inputCaptured) return;
     key.preventDefault();
     open();
   });
 
   if (editing) return <ContextLimitInput theme={props.theme} limit={props.limit} onChange={props.onChange} close={close} />;
-  return <ContextLimitButton chip={props.chip} theme={props.theme} background={props.background} open={open} />;
+  return <ContextLimitButton chip={props.chip} theme={props.theme} open={open} />;
 }

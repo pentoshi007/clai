@@ -5,17 +5,17 @@ import { preparePagerDisplay } from "../../src/tui-v2/rendering/pager-markdown.j
 import { pagerRegionsForPage } from "../../src/ui-core/rendering/pager-regions.js";
 
 describe("continuous pager rows", () => {
-  it("keeps every wrapped raw subagent character within the column budget", () => {
+  it("keeps every wrapped raw character within the column budget", () => {
     const line = `✓ Shell inspect ${"docs/日本語-🔬/".repeat(60)}report.md --full`;
     const lines = [line];
     const rows = buildPagerRows({
       display: { mode: "plain", lines: lines.map((plain) => ({ plain })) },
-      lines, contentCols: 40, useDiffGutters: false, isSubagent: true, highlightPath: "", wrapRows: true,
+      lines, contentCols: 40, useDiffGutters: false, highlightPath: "", wrapRows: true,
     });
     expect(rows.length).toBeGreaterThan(20);
     expect(rows.map((row) => row.line).join("")).toBe(line);
     for (const row of rows) {
-      expect(row.kind).toBe("subagent");
+      expect(row.kind).toBe("plain");
       expect(renderColumns(row.line)).toBeLessThanOrEqual(40);
     }
   });
@@ -28,7 +28,7 @@ describe("continuous pager rows", () => {
     const lines = display.lines.map((line) => line.plain);
     return buildPagerRows({
       display, lines, contentCols: options.contentCols ?? 80,
-      useDiffGutters: Boolean(options.highlightPath), isSubagent: false,
+      useDiffGutters: Boolean(options.highlightPath),
       highlightPath: options.highlightPath ?? "", regions: options.regions, readPage: options.readPage,
     });
   };

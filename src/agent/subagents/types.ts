@@ -1,8 +1,9 @@
-import type { ChatMessage, ProviderId, ToolCall } from "../../types.js";
+import type { ChatMessage, ProviderId, ReasoningPreference, ToolCall } from "../../types.js";
 import type { RiskDecision } from "../../safety/classifier.js";
 import type { SubagentModelRoute } from "./model-chain.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import type { Identity } from "../../identity.js";
+import type { AgentEvent } from "../events.js";
 
 export type SubagentStatus = "running" | "stopping" | "paused" | "completed" | "partial" | "stopped" | "error";
 
@@ -10,6 +11,12 @@ export const SUBAGENT_CALL_LIMITS = Object.freeze({ research: 150, implement: 30
 export const MAX_SUBAGENT_RUNTIME_MS = 2_147_483_647;
 export const DEFAULT_SUBAGENT_CAPACITY = 3;
 export const MAX_SUBAGENT_CAPACITY = 6;
+export const MAX_SENT_MESSAGE_CHARS = 4_000;
+export const MAX_SENT_CONTEXT_CHARS = 8_000;
+
+export function subagentSessionId(run: { readonly parentSessionId: string; readonly id: string }): string {
+  return `${run.parentSessionId}:subagent:${run.id}`;
+}
 
 export function validWorkerRuntime(ms: number): boolean {
   return Number.isSafeInteger(ms) && ms >= 1000 && ms <= MAX_SUBAGENT_RUNTIME_MS;
@@ -17,7 +24,7 @@ export function validWorkerRuntime(ms: number): boolean {
 
 export interface SubagentPause {
   readonly status: "paused";
-  readonly reason: "time" | "idle" | "tool_calls" | "duplicate_reads" | "invalid_replies";
+  readonly reason: "requested" | "time" | "idle" | "tool_calls" | "duplicate_reads" | "invalid_replies";
   readonly elapsedMs: number;
   readonly toolCalls: number;
   readonly recentCalls: readonly string[];
@@ -28,6 +35,28 @@ export interface SubagentEvent {
   readonly kind: "assistant" | "tool" | "notice";
   readonly text: string;
   readonly timestamp: number;
+}
+
+export type SubagentMessageSource = "main" | "user" | "subagent";
+
+export interface SubagentMessage {
+  readonly id: string;
+  readonly from: SubagentMessageSource;
+  readonly text: string;
+  readonly context?: string | undefined;
+  readonly timestamp: number;
+}
+
+export interface SubagentMessageDraft {
+  readonly text: string;
+  readonly context?: string | undefined;
+  readonly from?: Exclude<SubagentMessageSource, "subagent"> | undefined;
+}
+
+export interface SubagentActivity {
+  readonly id: string;
+  readonly attempt: number;
+  readonly event: AgentEvent;
 }
 
 export type SubagentMode = "research" | "implement";
@@ -76,9 +105,12 @@ export interface SubagentAssignment {
 }
 
 export interface SubagentRun extends SubagentAssignment {
-  readonly queuedDirection?: string | undefined;
+  readonly inbox?: readonly SubagentMessage[] | undefined;
+  readonly outbox?: readonly SubagentMessage[] | undefined;
   readonly activeProvider?: ProviderId | undefined;
   readonly activeModel?: string | undefined;
+  readonly chosenRoute?: Readonly<SubagentModelRoute> | undefined;
+  readonly chosenThinking?: Readonly<ReasoningPreference> | undefined;
   readonly contextLimitTokens?: number | undefined;
   readonly contextTokens?: number | undefined;
   readonly id: string;
@@ -111,6 +143,7 @@ export interface SubagentSummary {
 export interface SubagentFollowup {
   readonly prompt?: string | undefined;
   readonly context?: string | undefined;
+  readonly from?: "user" | undefined;
 }
 
 export interface SubagentCheckpoint {
@@ -139,10 +172,16 @@ export interface SubagentWorkerInput {
   readonly signal: AbortSignal;
   readonly followup?: SubagentFollowup | undefined;
   readonly checkpoint?: SubagentCheckpoint | undefined;
-  readonly takeDirection?: (() => string | undefined) | undefined;
+  readonly pause?: AbortSignal | undefined;
+  readonly takeMessages?: (() => readonly SubagentMessage[]) | undefined;
+  readonly sendToMain?: ((text: string) => void) | undefined;
+  readonly observe?: ((event: AgentEvent) => void) | undefined;
   readonly saveCheckpoint?: ((checkpoint: SubagentCheckpoint) => void) | undefined;
   readonly saveSummary?: ((report: string) => void) | undefined;
   readonly modelChain?: readonly SubagentModelRoute[] | undefined;
+  readonly takeRoute?: (() => SubagentModelRoute | undefined) | undefined;
+  readonly takeCompaction?: (() => boolean) | undefined;
+  readonly chosenThinking?: (() => ReasoningPreference | undefined) | undefined;
   readonly noteRoute?: ((route: SubagentModelRoute) => void) | undefined;
   readonly contextLimitTokens?: (() => number | undefined) | undefined;
   readonly noteContextTokens?: ((tokens: number) => void) | undefined;

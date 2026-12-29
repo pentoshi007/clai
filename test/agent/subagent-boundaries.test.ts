@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { executeImplementCall, prepareImplementCall } from "../../src/agent/subagents/implement-tools.js";
+import { MAILBOX_LIMITS } from "../../src/agent/subagents/mailbox.js";
 import { SubagentManager } from "../../src/agent/subagents/manager.js";
 import { executeReadOnlyCall } from "../../src/agent/subagents/read-only-tools.js";
 import { runSubagentTool } from "../../src/agent/subagents/tools.js";
@@ -102,17 +103,19 @@ describe("directed work and joins", () => {
     }
   });
 
-  it("checks the current attempt and accepts one bounded correction at a time", async () => {
+  it("queues bounded messages for the running attempt and names their sender", async () => {
     const { manager, id, started } = setup();
     try {
       const input = await started;
-      const direct = (attempt: number, prompt: string) => runSubagentTool({ name: "subagent.steer", args: { id, attempt, prompt } }, { ...assignment, manager }, signal);
-      expect((await direct(2, "stale")).ok).toBe(false);
-      expect((await direct(1, "a".repeat(2001))).ok).toBe(false);
-      expect((await direct(1, "Check only the caller")).ok).toBe(true);
-      expect((await direct(1, "wrong direction")).ok).toBe(false);
-      expect(input.takeDirection?.()).toBe("Check only the caller");
-      expect(input.takeDirection?.()).toBeUndefined();
+      const send = (message: string) => runSubagentTool({ name: "subagent.send", args: { id, message } }, { ...assignment, manager }, signal);
+      expect((await send("a".repeat(4001))).ok).toBe(false);
+      expect((await send("Check only the caller")).ok).toBe(true);
+      manager.send(id, { text: "Skip the tests", from: "user" });
+      expect(manager.get(id)).toMatchObject({ attempt: 1, inbox: [{ from: "main" }, { from: "user" }] });
+      expect(input.takeMessages?.()).toMatchObject([{ from: "main", text: "Check only the caller" }, { from: "user", text: "Skip the tests" }]);
+      expect(input.takeMessages?.()).toEqual([]);
+      for (let index = 0; index < MAILBOX_LIMITS.unread; index += 1) expect((await send(`Note ${index}`)).ok).toBe(true);
+      expect(await send("One too many")).toMatchObject({ ok: false, output: expect.stringContaining("already waiting") });
       expect(() => manager.start({ ...assignment, maxToolCalls: 151 })).toThrow(/150/);
       for (const maxRuntimeMs of [999, 2000.5, 2_147_483_648]) {
         expect(() => manager.start({ ...assignment, maxRuntimeMs })).toThrow(/maxRuntimeMs/);

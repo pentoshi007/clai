@@ -28,6 +28,7 @@ import {
 } from "../../store/keys.js";
 import type { CommandInvocation } from "../../app/commands/command.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
+import { isSubagentSession } from "../agents/subagent-session.js";
 import type { PickerOption } from "../rendering/picker-filter.js";
 import { addCustomProviderFlow, removeCustomProviderFlow } from "./pickers/custom-provider.js";
 export { handleReasoning, handleSearch } from "./pickers/search-reasoning.js";
@@ -241,12 +242,13 @@ export async function collectAllModels(
   return { entries, providers: providers.length, liveProviders, failed };
 }
 
-function persistSessionModel(
+async function persistSessionModel(
   services: AppServices,
   provider: ProviderId,
   model: string,
 ): Promise<void> {
-  return saveSessionModel(services.session.sessionId, {
+  if (isSubagentSession(services.session)) return;
+  await saveSessionModel(services.session.sessionId, {
     provider,
     model,
     thinking: services.session.getState().thinking,
@@ -261,7 +263,7 @@ async function switchToCatalogEntry(
   const current = state.provider ?? getConfig().defaultProvider;
   if (entry.provider !== current) {
     services.session.setProvider(entry.provider);
-    clearActiveProjectRoot();
+    if (!isSubagentSession(services.session)) clearActiveProjectRoot();
   }
   services.session.setModel(entry.model);
   await persistSessionModel(services, entry.provider, entry.model);
@@ -492,7 +494,7 @@ export function handleProvider(services: AppServices, invocation: CommandInvocat
           return;
         }
         if (value === REMOVE_CUSTOM_PROVIDER) {
-          void removeCustomProviderFlow(services);
+          void removeCustomProviderFlow(services.agents.main);
           return;
         }
         void activateProvider(services, assertProvider(value));

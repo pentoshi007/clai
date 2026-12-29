@@ -25,7 +25,7 @@ Run `clai --help` or `clai <command> --help` for live CLI usage. Inside clai, ru
 | `/fallback [on\|off]` | Toggle cross-provider fallback (off by default) |
 | `/freeonly [on\|off]` | Restrict fallback to free-category providers |
 | `/orchestrator [on\|off\|status\|models\|limit [1-6]\|strategy [auto\|peer\|tiered]]` | Configure subagent delegation |
-| `/subagents [id\|steer id <dir>\|stop id\|restart id [dir]\|apply id\|discard id]` | Control running/paused subagents and held worktree edits |
+| `/subagents [id\|send id <message>\|pause id\|stop id\|restart id\|apply id\|discard id]` | Open, message and control subagents; resolve held worktree edits |
 | `/rea [install\|setup\|update\|use\|on\|off\|status\|reconnect\|guide\|engines\|<task>]` | Reverse Engineer Anything ([REA.md](../REA.md)) |
 | `/setup` | Install/update security tools listed in the [superman skill's setup inventory](../resources/skills/clai-superman-skill/references/setup-inventory.md) |
 | `/rtk [on\|off\|status\|install\|update]` | Manage foreground shell output compression |

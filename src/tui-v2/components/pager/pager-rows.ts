@@ -11,7 +11,7 @@ import { parseDiffLine } from "./pager-line.js";
 
 type PagerDisplay = ReturnType<typeof preparePagerDisplay>;
 
-export type PagerRowKind = "markdown" | "diff" | "subagent" | "read-metadata" | "plain";
+export type PagerRowKind = "markdown" | "diff" | "read-metadata" | "plain";
 
 type FileReadPage = "first" | "continued";
 
@@ -56,13 +56,12 @@ export function buildPagerRows(input: {
   readonly lines: readonly string[];
   readonly contentCols: number;
   readonly useDiffGutters: boolean;
-  readonly isSubagent: boolean;
   readonly highlightPath: string;
   readonly wrapRows?: boolean | undefined;
   readonly regions?: PagerBodyRegions | undefined;
   readonly readPage?: FileReadPage | undefined;
 }): PagerRow[] {
-  const { display, lines, contentCols, useDiffGutters, isSubagent, highlightPath } = input;
+  const { display, lines, contentCols, useDiffGutters, highlightPath } = input;
   const rows: PagerRow[] = [];
   const carry = emptyCarry();
   const regions = display.mode === "plain" ? input.regions : undefined;
@@ -104,15 +103,6 @@ export function buildPagerRows(input: {
             : highlightLineForPath(chunk, highlightPath, carry),
         });
         codeOffset += chunk.length;
-      });
-      continue;
-    }
-    if (isSubagent && !useDiffGutters) {
-      let textOffset = 0;
-      const chunks = input.wrapRows ? wrapPagerLine(line, contentCols, { preserveWhitespace: true }) : [line];
-      chunks.forEach((chunk, part) => {
-        rows.push({ key: `${index}-${part}`, index, line: chunk, kind: "subagent", textOffset });
-        textOffset += chunk.length;
       });
       continue;
     }

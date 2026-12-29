@@ -11,7 +11,6 @@ import { chordFromKeyEvent } from "../../input/chord-from-opentui-key.js";
 import type { ArtifactPagerSource } from "../../../ui-core/rendering/artifact-pager-source.js";
 import { fitOneLine, padChromeRow, PAGER_HELP_FULL, PAGER_HELP_MED, PAGER_HELP_MIN, PAGER_HELP_SHORT } from "../../../ui-core/rendering/pager-chrome.js";
 import { preparePagerDisplay, type PagerMarkdownMode } from "../../rendering/pager-markdown.js";
-import { subagentAnsiPaint } from "../../rendering/subagent-ansi.js";
 import { extractFsReadFileBody, stripPagerLineGutters } from "../../../ui-core/rendering/pager-source.js";
 import { sanitizeDisplayText } from "../../../ui-core/rendering/sanitize-display.js";
 import { pagerCommandColor, pagerRegionsForPage, type PagerBodyRegions } from "../../../ui-core/rendering/pager-regions.js";
@@ -21,8 +20,6 @@ import { usePagerDocument, type PagerDocument } from "./pager-document.js";
 import { usePagerViewport } from "./pager-viewport.js";
 import { usePagerFind } from "./pager-find.js";
 import { bgColor } from "../../rendering/terminal-color.js";
-import { ContextLimitChip } from "../status/context-limit-chip.js";
-import { usePagerContextLimit } from "./pager-context-limit.js";
 
 export interface PagerProps {
   readonly services: AppServices;
@@ -59,28 +56,26 @@ function formatBody(body: string): string {
 function usePagerLayout(props: PagerProps, doc: PagerDocument, cols: number, mode: ViewMode) {
   const { theme, services, source, highlightPath, regions } = props;
   const raw = mode === "raw";
-  const isSubagent = source?.path.startsWith("memory://subagent/") ?? false;
   const colorMode = services.capabilities.colorMode;
   const display = useMemo(() => {
     const body = doc.body.replace(/\t/g, "    ");
-    const clean = !raw && !isSubagent && !source?.diffLines ? formatBody(body) : body;
+    const clean = !raw && !source?.diffLines ? formatBody(body) : body;
     return preparePagerDisplay({ body: clean, width: cols, mode: raw ? "plain" : "force", defaultFg: theme.foreground,
       theme, colorMode, quotePrefix: source?.quotePrefix, literalQuotes: source?.literalQuotes,
-      lineChangeColors: source?.lineChangeColors, diffLines: source?.diffLines,
-      subagent: isSubagent ? { feed: source?.subagentFeed?.(doc.body), paint: subagentAnsiPaint(theme, colorMode) } : undefined });
-  }, [doc.body, cols, raw, isSubagent, theme, source, colorMode]);
+      lineChangeColors: source?.lineChangeColors, diffLines: source?.diffLines });
+  }, [doc.body, cols, raw, theme, source, colorMode]);
   const lines = useMemo(() => display.lines.map(line => line.plain), [display]);
   const useDiffGutters = raw && Boolean(highlightPath) && cols >= 16;
   const searchLines = useMemo(() => useDiffGutters ? lines.map(line => parseDiffLine(line)?.code ?? line) : lines, [lines, useDiffGutters]);
   const tone = source?.commandTone?.() ?? regions?.inputTone;
   const isReadOutput = raw && props.title === "fs.read" && props.markdown !== "force";
   const readPage = doc.page?.offset ? "continued" : "first";
-  const rows = useMemo(() => buildPagerRows({ display, lines, contentCols: cols, useDiffGutters, isSubagent,
+  const rows = useMemo(() => buildPagerRows({ display, lines, contentCols: cols, useDiffGutters,
     highlightPath: raw ? highlightPath ?? "" : "", wrapRows: true,
     regions: raw ? pagerRegionsForPage(source?.regions ? source.regions() : regions, doc.page?.offset) : undefined,
     readPage: isReadOutput ? readPage : undefined,
-  }), [display, lines, cols, useDiffGutters, isSubagent, highlightPath, raw, source, regions, doc.page?.offset, tone, isReadOutput, readPage]);
-  return { rows, display, lines, searchLines, isSubagent, tone, path: raw && highlightPath ? highlightPath : props.title };
+  }), [display, lines, cols, useDiffGutters, highlightPath, raw, source, regions, doc.page?.offset, tone, isReadOutput, readPage]);
+  return { rows, display, lines, searchLines, tone, path: raw && highlightPath ? highlightPath : props.title };
 }
 
 function usePagerView(props: PagerProps) {
@@ -100,14 +95,13 @@ function usePagerView(props: PagerProps) {
     timer.current = setTimeout(() => setStatus(undefined), 1800);
   }
   const find = usePagerFind(layout.searchLines, layout.rows, doc, viewport, flash);
-  const contextLimit = usePagerContextLimit(props.source, props.services.capabilities.unicode);
   const changeMode = (next: ViewMode): void => {
     setMode(next);
     find.select(-1);
     flash(next === "formatted" ? "view: formatted (markdown)" : "view: raw");
     queueMicrotask(() => scroll.current?.scrollTo(0));
   };
-  return { ...props, geometry, layout, doc, viewport, scroll, find, mode, changeMode, status, flash, contextLimit };
+  return { ...props, geometry, layout, doc, viewport, scroll, find, mode, changeMode, status, flash };
 }
 type View = ReturnType<typeof usePagerView>;
 
@@ -148,11 +142,10 @@ function toggleFollow(v: View): void {
 
 function usePagerKeys(v: View): void {
   useKeyboard(key => {
-    if (key.defaultPrevented || key.eventType === "release" || v.contextLimit.editing) return;
+    if (key.defaultPrevented || key.eventType === "release") return;
     const chord = chordFromKeyEvent(key);
     const action = v.services.router.resolve(chord, "pager");
-    if (chord === "ctrl+l" && !v.find.open && v.contextLimit.usage) v.contextLimit.open();
-    else if (v.find.open) {
+    if (v.find.open) {
       if (chord === "escape") v.find.clear();
       else if (action === "pager.search" || chord === "up") v.find.step(-1);
       else if (chord === "down") v.find.step(1);
@@ -253,7 +246,7 @@ function renderRow(v: View, row: PagerRow): ReactNode {
     <PagerLine id={pagerRowId(row)} line={row.line} index={row.index} theme={theme} matches={search.matches} activeMatchIndex={search.active}
       hasQuery={find.active} highlightPath={styledMode ? "" : layout.path} spans={row.spans}
       styled={styled} markdownMode={styledMode}
-      diffGutters={row.kind === "diff"} subagent={layout.isSubagent}
+      diffGutters={row.kind === "diff"}
       tone={row.tone} fg={row.kind === "read-metadata" ? theme.aqua : undefined} />
   </box>;
 }
@@ -274,22 +267,10 @@ function PagerContent({ v }: { v: View }): ReactNode {
   </scrollbox>;
 }
 
-const CONTEXT_CHIP_GAP = 3;
-
 function PagerFooter({ v, bar }: { v: View; bar: Record<string, unknown> }): ReactNode {
-  const { theme, geometry, contextLimit } = v;
-  const usage = contextLimit.usage;
-  const chipColumns = usage ? contextLimit.width + CONTEXT_CHIP_GAP : 0;
-  const showChip = usage !== undefined && (contextLimit.editing || chipColumns + 12 <= geometry.cols);
-  const textColumns = Math.max(1, geometry.cols - (showChip ? chipColumns : 0));
-  return <box style={{ ...bar, flexDirection: "row" }}>
-    <text selectable={false} content={padChromeRow(footerHint(v), scrollPosition(v), textColumns)} wrapMode="none"
-      style={{ fg: v.doc.error ? theme.mode : theme.muted, height: 1, flexGrow: 1, flexShrink: 1, minWidth: 0 }} />
-    {showChip ? <>
-      <text selectable={false} content={" ".repeat(CONTEXT_CHIP_GAP)} style={{ height: 1, flexShrink: 0 }} />
-      <ContextLimitChip chip={contextLimit.chip} theme={theme} limit={usage.limit} onChange={contextLimit.set} background={colorHex(theme.background)}
-        openRequest={contextLimit.openRequest} onEditingStart={contextLimit.editingStarted} onEditingDone={contextLimit.editingDone} />
-    </> : null}
+  return <box style={bar}>
+    <text selectable={false} content={padChromeRow(footerHint(v), scrollPosition(v), v.geometry.cols)} wrapMode="none"
+      style={{ fg: v.doc.error ? v.theme.mode : v.theme.muted, width: "100%", height: 1 }} />
   </box>;
 }
 

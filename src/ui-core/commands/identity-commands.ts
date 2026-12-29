@@ -8,6 +8,7 @@ import {
 import { getDefaultIdentity, setDefaultIdentity } from "../../store/config.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import type { PickerOption } from "../rendering/picker-filter.js";
+import { settingBelongsToMainAgent } from "./mode-commands.js";
 import { startFreshSession } from "./session-commands.js";
 
 const IDENTITY_USAGE =
@@ -152,6 +153,7 @@ export function switchIdentity(
 }
 
 export function cycleIdentity(services: AppServices): void {
+  if (settingBelongsToMainAgent(services, "Identity")) return;
   switchIdentity(services, nextIdentity(services.session.getState().identity));
 }
 

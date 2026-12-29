@@ -11,15 +11,19 @@ import { estimateMessagesTokens, estimateToolSchemaTokens, RESERVED_OUTPUT_TOKEN
 import { looksLikeTruncatedToolCall, parseAllToolCalls } from "../tool-call-parser.js";
 import { boundedOutput, executeReadOnlyCall, formatWorkerOutput, prepareReadOnlyCall, TOOL_OUTPUT_LIMIT } from "./read-only-tools.js";
 import { executeImplementCall, prepareImplementCall, type ImplementCallContext } from "./implement-tools.js";
-import { assignmentMessage, followupMessage, historyContext, HistoryTokenMeter } from "./worker-history.js";
+import { assignmentMessage, directionText, followupMessage, historyContext, HistoryTokenMeter } from "./worker-history.js";
 import { subagentContextLimit } from "./context-limit.js";
 import { subagentReportStatus } from "./report.js";
-import { adaptSubagentHistory, runSubagentModelRotation, type SubagentModelRoute } from "./model-chain.js";
+import { adaptSubagentHistory, preferRoute, runSubagentModelRotation, sameRoute, type SubagentModelRoute } from "./model-chain.js";
 import { PauseWorker, WorkerSlice } from "./worker-budget.js";
 import { ResearchEvidence, researchReadIdentity } from "./research-evidence.js";
 import { MODEL_ONLY_REPAIR_LIMIT } from "../turn/turn-counters.js";
 import { settleOperation, streamSubagentReply } from "./worker-stream.js";
-import type { SubagentCheckpoint, SubagentFollowup, SubagentWorker, SubagentWorkerInput } from "./types.js";
+import { WorkerActivity } from "./worker-activity.js";
+import { isSessionTool, SessionTools } from "./session-tools.js";
+import { directionNotice } from "./lifecycle-events.js";
+import { promptBlockText } from "./mailbox.js";
+import { subagentSessionId, type SubagentCheckpoint, type SubagentFollowup, type SubagentWorker, type SubagentWorkerInput } from "./types.js";
 
 function fencedCalls(text: string, allowed: ReadonlySet<string>): ToolCall[] {
   const fences = [...text.matchAll(/```tool\s*\n?([\s\S]*?)```/gi)];
@@ -57,7 +61,7 @@ function assistantMessage(completion: CompletionResult, calls?: NativeToolCall[]
 class SubagentAttempt {
   private readonly profile: WorkerProfile;
   private readonly tools: ToolDefinition[];
-  private readonly candidates: SubagentModelRoute[];
+  private candidates: readonly SubagentModelRoute[];
   private readonly messages: ChatMessage[];
   private readonly implement?: ImplementCallContext | undefined;
   private readonly repeatedEvidence: Map<string, number>;
@@ -78,14 +82,20 @@ class SubagentAttempt {
   private pendingFollowup?: SubagentFollowup | undefined;
   private direction?: string | undefined;
   private readonly identity: Identity;
+  private readonly sessionId: string;
+  private readonly activity: WorkerActivity;
+  private readonly session: SessionTools;
 
   constructor(private readonly input: SubagentWorkerInput, private readonly root: string, private readonly signal: AbortSignal, private readonly slice: WorkerSlice) {
     const { run, checkpoint, modelChain, followup } = input;
     this.identity = input.identity ?? DEFAULT_IDENTITY;
+    this.sessionId = subagentSessionId(run);
+    this.activity = new WorkerActivity((event) => input.observe?.(event));
+    this.session = new SessionTools(this.sessionId, this.identity, { onPlan: (plan) => this.activity.plan(plan), sendToMain: input.sendToMain });
     if (run.mode !== "implement") this.research = new ResearchEvidence(checkpoint?.finished ? undefined : checkpoint?.research);
     this.profile = PROFILES[run.mode ?? "research"];
     this.tools = structuredClone([...this.profile.tools]);
-    this.candidates = modelChain?.length ? [...modelChain] : [{ provider: run.provider, model: run.model }];
+    this.candidates = run.chosenRoute ? preferRoute(run.chosenRoute, modelChain) : modelChain?.length ? [...modelChain] : [{ provider: run.provider, model: run.model }];
     this.messages = checkpoint ? structuredClone([...checkpoint.messages]) : [];
     this.meter = new HistoryTokenMeter(this.messages);
     this.toolTokens = estimateToolSchemaTokens(this.tools);
@@ -102,31 +112,39 @@ class SubagentAttempt {
   }
 
   async run(): Promise<string> {
-    const saved = this.input.checkpoint?.route;
-    const initial = Math.max(0, this.candidates.findIndex((route) => route.provider === saved?.provider && route.model === saved.model));
+    const saved = this.input.run.chosenRoute ? undefined : this.input.checkpoint?.route;
+    const initial = Math.max(0, this.candidates.findIndex((route) => saved && sameRoute(route, saved)));
     this.prepareRoute(this.candidates[initial]!, initial);
     this.restoreHistory();
+    if (this.pending) this.activity.announce(this.pending.calls, this.pending.next);
     if (this.implement && this.pending) this.sealPending("Interrupted before confirmation. Inspect workspace state before reissuing any write.");
     this.save();
     for (;;) {
       this.signal.throwIfAborted();
       this.slice.checkTime();
+      this.applyRouteChange();
       this.applyBudget(this.candidates[this.routeIndex]!);
       await this.executePending();
       this.applyFollowup();
-      this.applyDirection();
-      const reply = await this.complete();
-      if (this.applyDirection()) continue;
-      const report = this.consume(reply);
+      this.applyMessages();
+      const report = this.consume(await this.complete());
       if (report) return report;
     }
   }
 
+  private applyRouteChange(): void {
+    const route = this.input.takeRoute?.();
+    if (!route) return;
+    this.candidates = preferRoute(route, this.input.modelChain);
+    this.routeIndex = 0;
+    this.input.emit({ kind: "notice", text: boundedOutput(`Model changed to ${route.provider}/${route.model}`) });
+  }
+
   private prepareRoute(route: SubagentModelRoute, index: number): void {
-    const { checkpoint, modelChain } = this.input;
+    const { checkpoint, modelChain, run } = this.input;
     const saved = checkpoint?.route;
-    const sameRoute = saved ? route.provider === saved.provider && route.model === saved.model : index === 0 && !modelChain?.length;
-    const pinned = sameRoute ? checkpoint?.nativeTools : undefined;
+    const resumed = saved ? sameRoute(route, saved) : index === 0 && !modelChain?.length && !run.chosenRoute;
+    const pinned = resumed ? checkpoint?.nativeTools : undefined;
     const native = pinned ?? (resolveToolDialect(route.provider, route.model) !== "none");
     const system = () => profileSystem(this.profile, this.identity) + (native ? "" : `\n${FENCED_PROTOCOL}\nAvailable tool schemas:\n${JSON.stringify(this.tools)}`);
     if (!this.messages.length) {
@@ -191,14 +209,17 @@ class SubagentAttempt {
     this.input.noteContextTokens?.(this.estimate());
   }
 
-  private applyDirection(): boolean {
-    const direction = this.input.takeDirection?.();
-    if (!direction) return false;
-    this.input.emit({ kind: "assistant", text: "", live: "drop" });
-    this.sealPending("Superseded by parent direction. Not executed.");
-    this.input.emit({ kind: "notice", text: `Parent direction: ${direction}` });
-    this.direction = `Parent direction within the same assignment, scope and budget: ${direction}`;
+  private applyMessages(): boolean {
+    const messages = this.input.takeMessages?.() ?? [];
+    if (!messages.length) return false;
+    this.sealPending("Superseded by a new message. Not executed.");
+    for (const message of messages) {
+      this.input.emit({ kind: "notice", text: directionNotice(message) });
+      this.activity.prompt(promptBlockText(message.text, message.context));
+    }
+    this.direction = directionText(messages);
     this.messages.push({ role: "user", content: this.direction });
+    this.modelOnlyRounds = 0;
     this.save();
     return true;
   }
@@ -207,7 +228,7 @@ class SubagentAttempt {
     if (!this.pending) return;
     let progressed = false;
     while (this.pending.next < this.pending.calls.length) {
-      if (this.applyDirection()) return;
+      if (this.applyMessages()) return;
       if (this.reportReason || this.estimate() >= this.researchLimit) {
         this.trimPending();
         this.duplicateRounds = 0;
@@ -226,7 +247,10 @@ class SubagentAttempt {
 
   private async settleTool(call: ToolCall): Promise<boolean> {
     this.signal.throwIfAborted();
-    const result = await this.toolResult(call);
+    const index = this.pending!.next;
+    this.activity.startTool(index, call);
+    const result = await this.toolResult(call, index);
+    this.activity.settleTool(index, call, result);
     const repeats = this.research ? 0 : this.countImplementationResult(call, result);
     const progressed = result.ok && (this.research ? !result.suppressedRepeat : repeats === 1);
     this.appendResult(call, result, progressed);
@@ -235,28 +259,31 @@ class SubagentAttempt {
     return progressed;
   }
 
-  private async toolResult(call: ToolCall): Promise<ToolResult> {
+  private async toolResult(call: ToolCall, index: number): Promise<ToolResult> {
     try {
-      return await settleOperation(this.signal, () => this.dispatchTool(call), this.implement ? undefined : this.slice.signal);
+      return await settleOperation(this.signal, () => this.dispatchTool(call, index), this.implement ? undefined : this.slice.signal);
     } catch (error) {
       this.signal.throwIfAborted();
       return { ok: false, output: error instanceof Error ? error.message : String(error) };
     }
   }
 
-  private async dispatchTool(call: ToolCall): Promise<ToolResult> {
+  private async dispatchTool(call: ToolCall, index: number): Promise<ToolResult> {
+    if (isSessionTool(call.name)) {
+      this.noteDispatch(call);
+      return this.session.run(call);
+    }
     const safe = this.implement ? await prepareImplementCall(this.implement, call) : await prepareReadOnlyCall(this.root, call);
     this.signal.throwIfAborted();
     const read = this.research && researchReadIdentity(safe);
     const cached = this.research?.reuse(read);
     if (cached) return cached;
-    const { run, emit } = this.input;
     const route = this.candidates[this.routeIndex]!;
-    this.slice.noteDispatch(call);
-    emit({ kind: "tool", text: boundedOutput(`Calling ${call.name}: ${JSON.stringify(call.args)}`) });
+    this.noteDispatch(call);
     const options = {
       signal: this.signal,
-      sessionId: `${run.parentSessionId}:subagent:${run.id}`,
+      sessionId: this.sessionId,
+      onOutput: (chunk: string) => { if (!this.signal.aborted) this.activity.toolOutput(index, call, chunk); },
       llmProvider: route.provider,
       llmModel: route.model,
       fetchInlineBytes: TOOL_OUTPUT_LIMIT - 128,
@@ -264,6 +291,11 @@ class SubagentAttempt {
     const result = this.implement ? await executeImplementCall(this.implement, safe, runToolCall, options) : await executeReadOnlyCall(this.root, safe, runToolCall, options);
     this.signal.throwIfAborted();
     return this.research?.observe(read, result) ?? result;
+  }
+
+  private noteDispatch(call: ToolCall): void {
+    this.slice.noteDispatch(call);
+    this.input.emit({ kind: "tool", text: boundedOutput(`Calling ${call.name}: ${JSON.stringify(call.args)}`) });
   }
 
   private countImplementationResult(call: ToolCall, result: ToolResult): number {
@@ -290,6 +322,7 @@ class SubagentAttempt {
   private trimPending(): void {
     const pending = this.pending;
     if (!pending || pending.next === pending.calls.length) return;
+    this.activity.skip(pending.calls, pending.next, "Skipped to compact the context first.");
     this.pending = undefined;
     this.meter.invalidate();
     const index = this.messages.length - pending.next - 1;
@@ -317,10 +350,13 @@ class SubagentAttempt {
   }
 
   private compact(): void {
-    if (this.reportReason || this.estimate() + this.compactionReserve < this.researchLimit) return;
-    this.reportReason = "model context window requires compaction";
+    if (this.reportReason) return;
+    const requested = this.messages.length > 2 && this.input.takeCompaction?.() === true;
+    if (!requested && this.estimate() + this.compactionReserve < this.researchLimit) return;
+    this.reportReason = requested ? "requested by the user" : "model context window requires compaction";
     this.messages.push({ role: "user", content: `Compact the evidence: ${this.reportReason}. Do not call tools. ${this.profile.compact}` });
     this.input.emit({ kind: "notice", text: `Compacting evidence to continue: ${this.reportReason}` });
+    this.activity.startCompaction(this.estimate());
     this.save();
   }
 
@@ -336,7 +372,7 @@ class SubagentAttempt {
         this.compact();
         this.slice.checkTime();
         return streamSubagentReply(this.request(route), this.input, this.messages, Boolean(this.reportReason), {
-          deadline: this.slice.signal, onHistoryChange: () => this.meter.invalidate(), onOutput: this.slice.progress,
+          deadline: this.slice.signal, activity: this.activity.openReply(this.native), onHistoryChange: () => this.meter.invalidate(), onOutput: this.slice.progress,
         });
       },
     });
@@ -354,7 +390,7 @@ class SubagentAttempt {
     if (inputTokens + this.compactionReserve + this.contextMargin > this.contextLimit || maxTokens <= 0) throw new Error("Incomplete report: request context budget exhausted");
     return {
       provider: route.provider, model: route.model, messages, maxTokens, signal: this.signal,
-      thinking: this.profile.thinking(route.provider, route.model), purpose: this.profile.purpose,
+      thinking: this.input.chosenThinking?.() ?? this.profile.thinking(route.provider, route.model), purpose: this.profile.purpose,
       allowModelFallback: false, preferModelFallback: false,
       ...(this.native ? { tools: this.tools, toolChoice: reporting ? "none" as const : "auto" as const, parallelToolCalls: !reporting } : {}),
     };
@@ -376,6 +412,7 @@ class SubagentAttempt {
     this.messages.push(assistantMessage(reply, native));
     if (calls.length) {
       this.pending = { calls, native: Boolean(native), next: 0 };
+      this.activity.announce(calls);
       this.save();
       return;
     }
@@ -386,6 +423,7 @@ class SubagentAttempt {
 
   private acceptReport(status: "completed" | "partial", report: string): string | undefined {
     if (status === "completed" || !this.reportReason) {
+      this.activity.finishCompaction(report, this.estimate());
       this.save(true);
       return report;
     }
@@ -397,6 +435,7 @@ class SubagentAttempt {
   }
 
   private publish(reply: CompletionResult, internal: boolean): void {
+    if (!internal) this.activity.reply(reply);
     if (!reply.text) {
       this.input.emit({ kind: "assistant", text: "", live: "drop" });
       return;
@@ -418,6 +457,7 @@ class SubagentAttempt {
         return;
       }
       this.reportReason = undefined;
+      this.activity.finishCompaction(report, this.estimate());
       this.input.emit({ kind: "notice", text: "Evidence checkpoint retained; continuing the assignment." });
     }
     this.messages.push({ role: "user", content: "The assignment is not finished. Resolve only material in-scope gaps, then report. Do not repeat completed research." });
@@ -427,7 +467,8 @@ class SubagentAttempt {
     const pending = this.pending;
     if (!pending) return this.save();
     const remaining = pending.calls.slice(pending.next);
-    if (pending?.native) {
+    this.activity.skip(pending.calls, pending.next, content);
+    if (pending.native) {
       for (const call of remaining) {
         this.messages.push({ role: "tool", content, name: call.name, toolCallId: (call as NativeToolCall).id, ok: false });
       }
@@ -437,13 +478,17 @@ class SubagentAttempt {
     this.pending = undefined;
     this.save();
   }
+
+  close(reason: string): void {
+    this.activity.close(reason);
+  }
 }
 
 async function runAttempt(input: SubagentWorkerInput): ReturnType<SubagentWorker> {
   const { run } = input;
   const implementing = run.mode === "implement";
   if (implementing && (!input.workspace || !run.scope?.length)) throw new Error("Implementation subagents require a prepared workspace and an owned scope");
-  const slice = new WorkerSlice(run);
+  const slice = new WorkerSlice(run, input.pause);
   const signal = AbortSignal.any([input.signal, slice.signal]);
   let attempt: SubagentAttempt | undefined;
   try {
@@ -455,6 +500,7 @@ async function runAttempt(input: SubagentWorkerInput): ReturnType<SubagentWorker
     attempt = new SubagentAttempt(input, root, signal, slice);
     return await attempt.run();
   } catch (error) {
+    attempt?.close(error instanceof Error ? error.message : String(error));
     input.signal.throwIfAborted();
     if (!(error instanceof PauseWorker)) throw error;
     attempt?.sealPending();
@@ -466,8 +512,7 @@ async function runAttempt(input: SubagentWorkerInput): ReturnType<SubagentWorker
 
 export const runSubagent: SubagentWorker = async (input) => {
   try {
-    const session = `${input.run.parentSessionId}:subagent:${input.run.id}`;
-    return await withSessionAffinity(session, () => runAttempt(input), input.identity);
+    return await withSessionAffinity(subagentSessionId(input.run), () => runAttempt(input), input.identity);
   } catch (error) {
     input.emit({ kind: "notice", text: boundedOutput(`Subagent did not complete: ${error instanceof Error ? error.message : String(error)}`) });
     throw error;

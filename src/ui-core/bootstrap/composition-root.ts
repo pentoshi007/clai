@@ -31,6 +31,8 @@ import { ToastController, toastReadingMs } from "../controllers/toast-controller
 import { isProviderFailureStatus } from "../../llm/key-rotation.js";
 import { InterruptibleController } from "../controllers/interruptible-controller.js";
 import { OverlayController } from "../controllers/overlay-controller.js";
+import { attachAgentViews, type AgentViews } from "../agents/agent-views.js";
+import { SubagentFeeds } from "../agents/subagent-feeds.js";
 import { McpRuntime, type McpRuntimeOptions } from "../../mcp/runtime.js";
 import { openSystemBrowser, systemBrowserAvailable } from "../../mcp/auth/loopback.js";
 import { createElicitationPrompt } from "../mcp/elicitation-form.js";
@@ -118,6 +120,7 @@ export interface AppServices {
   readonly overlay: OverlayController;
   readonly interruptible: InterruptibleController;
   readonly cancel: CancelCoordinator;
+  readonly agents: AgentViews;
   readonly requestExit: () => void;
   readonly requestMinimise: () => boolean;
   readonly requestRedraw: () => boolean;
@@ -420,7 +423,8 @@ export function createCompositionRoot(
   void getSkillIndex({ cwd: safeCwd() }).catch(() => undefined);
 
   let disposed = false;
-  return {
+  const agentFeeds = new SubagentFeeds(session, ports.persistence);
+  return attachAgentViews({
     mcp,
     ports,
     commands,
@@ -455,9 +459,10 @@ export function createCompositionRoot(
       toast.dispose();
       plan.dispose();
       omnirushSessionUpload.dispose();
+      agentFeeds.dispose();
       session.dispose();
       transcript.dispose();
       void mcp.closeAll();
     },
-  };
+  }, agentFeeds);
 }

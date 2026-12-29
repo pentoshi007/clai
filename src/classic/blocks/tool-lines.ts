@@ -7,7 +7,7 @@ import { pendingArgumentsText } from "../../ui-core/rendering/pending-arguments.
 import { restoredTerminalArgs } from "../../agent/parser/terminal-args.js";
 import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js";
 import { parseFsReadSections } from "../../tools/fs/read-sections.js";
-import { subagentCallRows, type SubagentCallTone } from "../../ui-core/rendering/subagent-call-rows.js";
+import { subagentCallRows, subagentCallTarget, type SubagentCallTone } from "../../ui-core/rendering/subagent-call-rows.js";
 import { clipToWidth } from "../render/ansi-text.js";
 import type { ThemeToken } from "../render/ink-theme.js";
 import { layoutWidth } from "../render/measure.js";
@@ -99,7 +99,7 @@ const SUBAGENT_TONE: Readonly<Record<SubagentCallTone, ThemeToken>> = {
 };
 
 function subagentRows(ctx: BlockContext, item: ToolItem) {
-  return item.status === "blocked" ? undefined : subagentCallRows(item.name, ctx.spool.tail(item.toolCallId));
+  return item.status === "blocked" ? undefined : subagentCallRows(item.name, ctx.spool.tail(item.toolCallId), item.argsDisplay);
 }
 
 function subagentHeaderLines(ctx: BlockContext, item: ToolItem, rows: NonNullable<ReturnType<typeof subagentRows>>): string[] {
@@ -187,7 +187,8 @@ export function buildToolBodyLines(ctx: BlockContext, item: ToolItem, options: T
 }
 
 function appendToolFooter(ctx: BlockContext, item: ToolItem, lines: string[], expanded: boolean, hidden: number): void {
-  appendDisclosure(ctx, lines, expanded, { hidden });
+  const opensAgent = !expanded && subagentRows(ctx, item) !== undefined && subagentCallTarget(item.name, ctx.spool.tail(item.toolCallId)) !== undefined;
+  appendDisclosure(ctx, lines, expanded, opensAgent ? { hidden, label: "+ click to open agent", action: "output" } : { hidden });
   if (foregroundShellId(item)) appendShellHint(ctx, lines);
 }
 

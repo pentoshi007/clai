@@ -5,7 +5,6 @@ import { parseBatchSections, presentBatchSection } from "../../../src/ui-core/re
 import { pathFromArgsDisplay, openToolOutputPager } from "../../../src/ui-core/rendering/open-tool-output.js";
 import { extractFsReadFileBody } from "../../../src/ui-core/rendering/pager-source.js";
 import { defaultPagerMarkdownMode } from "../../../src/ui-core/rendering/pager-view-policy.js";
-import { formatSubagentRun } from "../../../src/ui-core/rendering/subagent-source.js";
 import { formatFsReadSection } from "../../../src/tools/fs/read-sections.js";
 import { blockContextFor } from "../../../src/classic/feed/feed-blocks.js";
 import { buildToolLines, toolHeaderLines } from "../../../src/classic/blocks/tool-lines.js";
@@ -14,7 +13,6 @@ import { displayWidth, stripAnsi } from "../../../src/classic/render/measure.js"
 import { middleClipText } from "../../../src/ui-core/rendering/text-width.js";
 import { transcriptItems, type ToolItem } from "../../../src/ui-core/state/transcript-types.js";
 import { feedView, scriptedTurn } from "../../classic/feed/fixture.js";
-import type { SubagentRun } from "../../../src/agent/subagents/types.js";
 
 const files = Array.from({ length: 6 }, (_, index) => ({ path: `src/file-${index + 1}.ts`, offset: index + 1, limit: 8 }));
 const args = { files };
@@ -135,21 +133,6 @@ describe("multi-file read presentation", () => {
     expect(opened?.mode).toBe("plain");
     expect(extractFsReadFileBody(output)).toBe(output);
     expect(defaultPagerMarkdownMode({ kind: "tool", toolName: "fs.read", body: output.replace("PRIVATE_FILE_BODY", "# Markdown heading") })).toBe("plain");
-  });
-
-  it("shows option-free child read usage and failures without file contents or diagnostics", () => {
-    const run: SubagentRun = {
-      id: "child", parentSessionId: "parent", title: "Read evidence", prompt: "Read relevant files", cwd: "/repo",
-      provider: "openai", model: "test", status: "running", attempt: 1, createdAt: 1, updatedAt: 1,
-      events: [
-        { sequence: 0, timestamp: 1, kind: "tool", text: `Calling fs.read: ${JSON.stringify(args)}` },
-        { sequence: 1, timestamp: 2, kind: "tool", text: `Error:\n${output}` },
-      ],
-    };
-    const text = formatSubagentRun(run);
-    expect(text).toContain("✗ Explored");
-    for (let index = 0; index < files.length; index += 1) expect(text).toContain(`Read ${index === 2 ? "✗ " : ""}${files[index]!.path}`);
-    expect(text).not.toMatch(/PRIVATE_FILE_BODY|hasMore|"files"|options:|offset=|limit=|ENOENT/);
   });
 
   it("clips long paths in the middle without losing their filename or exceeding terminal width", () => {

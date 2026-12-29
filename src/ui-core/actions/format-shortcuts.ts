@@ -45,6 +45,8 @@ const ACTION_LABELS: Partial<Record<ActionId, string>> = {
   "app.help": "Open command help",
   "app.toggle-plan": "Toggle plan / tasks pane",
   "app.jobs": "Open background jobs",
+  "agents.next": "Next agent tab",
+  "agents.previous": "Previous agent tab",
   "jobs.view-live": "View selected job output (follows while it runs)",
   "pager.toggle-follow": "Follow / pause live output",
   "app.cycle-mode": "Cycle mode (ask → agent → plan)",

@@ -1,5 +1,5 @@
 import { disclosureAtPointer } from "../feed/transcript-disclosure.js";
-import { openToolOutputPager } from "../../ui-core/rendering/open-tool-output.js";
+import { openToolCall } from "../../ui-core/agents/open-tool-call.js";
 import type { MouseEvent } from "../input/key-event.js";
 import type { WiringHost } from "./wiring-types.js";
 
@@ -20,7 +20,7 @@ export function handleDisclosureMouse(host: WiringHost, event: MouseEvent): bool
   host.selectionPointerMoved = false;
   if (target.action === "output") {
     const item = host.services.transcript.getState().byId.get(target.itemId);
-    if (item?.kind === "tool") void openToolOutputPager(host.services, item);
+    if (item?.kind === "tool") openToolCall(host.services, item);
   } else host.revealItem(target.itemId);
   host.schedulePaint(true);
   return true;

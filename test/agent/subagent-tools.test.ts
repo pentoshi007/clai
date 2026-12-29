@@ -255,7 +255,7 @@ describe("orchestration cache prefix", () => {
       expect(messages[0]?.content).not.toMatch(/worker-[ab]/);
       expect(messages[0]?.content).toContain("subagent.");
       expect(messages.filter(message => message.content.includes("ORCHESTRATION:")).at(-1)?.content).toContain(context);
-      if (native) expect(tools?.map(tool => tool.name)).toContain("subagent.steer");
+      if (native) expect(tools?.map(tool => tool.name)).toContain("subagent.send");
       else expect(tools).toBeUndefined();
       if (previous) {
         expect(messages.slice(0, previous.length)).toEqual(previous);

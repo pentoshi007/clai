@@ -7,12 +7,13 @@ import { needsSubagentAttention } from "../agent/subagents/attention.js";
 import { excerpt, TOOL_ACTIVITY_CHARS, TOOL_ACTIVITY_LIMIT } from "../agent/subagents/diagnostics.js";
 import { deliveryEvidence } from "../agent/subagents/handoff.js";
 import { SUBAGENT_CALL_LIMITS, validWorkerRuntime } from "../agent/subagents/types.js";
-import type { SubagentPause, SubagentEvent, SubagentIntegration, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
+import type { SubagentPause, SubagentEvent, SubagentIntegration, SubagentMessage, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
 import { redactSecrets } from "../llm/provider.js";
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
 import { getHistoryDir } from "./paths.js";
+import { sanitizeThinking } from "./session-model.js";
 
-export const SUBAGENT_LIMITS = Object.freeze({ records: 24, events: 96, chars: 128_000, report: 4 * 1024 * 1024, title: 120, prompt: 12_000, context: 24_000 });
+export const SUBAGENT_LIMITS = Object.freeze({ records: 24, events: 96, chars: 128_000, report: 4 * 1024 * 1024, title: 120, prompt: 12_000, context: 24_000, messages: 32 });
 const MAX_ARCHIVED_ATTEMPTS = SUBAGENT_LIMITS.records * 2;
 const MAX_FILE_BYTES = 6 * (2 * SUBAGENT_LIMITS.report + SUBAGENT_LIMITS.chars) + 65_536;
 const FILE_NAME = /^[a-f0-9]{64}\.json$/;
@@ -132,6 +133,24 @@ function cleanDelivery(run: SubagentRun) {
 
 const sanitized = new WeakSet<SubagentRun>();
 
+function cleanMessages(messages: readonly SubagentMessage[]): readonly SubagentMessage[] {
+  return Object.freeze(messages.map(({ id, from, text, context, timestamp }) => Object.freeze({
+    id, from, timestamp,
+    text: sanitizeSubagentText(text).slice(0, SUBAGENT_LIMITS.prompt),
+    ...(context ? { context: sanitizeSubagentText(context).slice(0, SUBAGENT_LIMITS.context) } : {}),
+  })));
+}
+
+function cleanChoices({ chosenRoute, chosenThinking }: SubagentRun): Pick<SubagentRun, "chosenRoute" | "chosenThinking"> {
+  const thinking = sanitizeThinking(chosenThinking);
+  return {
+    ...(chosenRoute && nonblank(chosenRoute.provider, 128) && nonblank(chosenRoute.model, 256) ? { chosenRoute: Object.freeze({
+      provider: sanitizeSubagentText(chosenRoute.provider) as SubagentRun["provider"], model: sanitizeSubagentText(chosenRoute.model),
+    }) } : {}),
+    ...(thinking ? { chosenThinking: Object.freeze(thinking) } : {}),
+  };
+}
+
 export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
   if (sanitized.has(run)) return run;
   const clean = (value: string, maximum: number): string => sanitizeSubagentText(value).slice(0, maximum);
@@ -146,15 +165,18 @@ export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
     title: clean(run.title, SUBAGENT_LIMITS.title),
     prompt: clean(run.prompt, SUBAGENT_LIMITS.prompt),
     context: cleanOptional(run.context, SUBAGENT_LIMITS.context),
-    ...(run.queuedDirection ? { queuedDirection: clean(run.queuedDirection, 2000) } : {}),
+    ...(run.inbox?.length ? { inbox: cleanMessages(run.inbox) } : {}),
+    ...(run.outbox?.length ? { outbox: cleanMessages(run.outbox) } : {}),
     followup: run.followup && Object.freeze({
       prompt: cleanOptional(run.followup.prompt, SUBAGENT_LIMITS.prompt), context: cleanOptional(run.followup.context, SUBAGENT_LIMITS.context),
+      ...(run.followup.from ? { from: run.followup.from } : {}),
     }),
     cwd: clean(run.cwd, 4096),
     provider: clean(run.provider, 128) as SubagentRun["provider"],
     model: clean(run.model, 256),
     activeProvider: cleanOptional(run.activeProvider, 128) as SubagentRun["activeProvider"],
     activeModel: cleanOptional(run.activeModel, 256),
+    ...cleanChoices(run),
     ...(isSubagentContextLimit(run.contextLimitTokens) ? { contextLimitTokens: run.contextLimitTokens } : {}),
     ...(validTokenCount(run.contextTokens) ? { contextTokens: run.contextTokens } : {}),
     error: cleanOptional(run.error, 4096),
@@ -192,7 +214,7 @@ function validTokenCount(value: unknown): value is number {
 }
 
 function validPause(pause: SubagentPause): boolean {
-  return pause?.status === "paused" && ["time", "idle", "tool_calls", "duplicate_reads", "invalid_replies"].includes(pause.reason)
+  return pause?.status === "paused" && ["requested", "time", "idle", "tool_calls", "duplicate_reads", "invalid_replies"].includes(pause.reason)
     && validTokenCount(pause.elapsedMs) && validTokenCount(pause.toolCalls) && Array.isArray(pause.recentCalls)
     && pause.recentCalls.length <= 2 && pause.recentCalls.every((text) => typeof text === "string" && text.length <= 160);
 }
@@ -220,13 +242,20 @@ function validSummary(summary: SubagentRun["lastKnownSummary"], attempt: number)
 function validFollowup(followup: NonNullable<SubagentRun["followup"]>): boolean {
   if (!followup || typeof followup !== "object" || Array.isArray(followup)) return false;
   if (followup.prompt === undefined && followup.context === undefined) return false;
+  if (followup.from !== undefined && followup.from !== "user") return false;
   return (["prompt", "context"] as const).every((name) => optional(followup[name], (value) => bounded(value, SUBAGENT_LIMITS[name]) && !!sanitizeSubagentText(value).trim()));
+}
+
+function validMessages(messages: readonly SubagentMessage[]): boolean {
+  return Array.isArray(messages) && messages.length <= SUBAGENT_LIMITS.messages && messages.every((message: SubagentMessage) => message
+    && nonblank(message.id, 128) && ["main", "user", "subagent"].includes(message.from) && Number.isFinite(message.timestamp)
+    && nonblank(message.text, SUBAGENT_LIMITS.prompt) && optional(message.context, (text) => bounded(text, SUBAGENT_LIMITS.context)));
 }
 
 function validAssignment(run: SubagentRun): boolean {
   return nonblank(run.title, SUBAGENT_LIMITS.title) && nonblank(run.prompt, SUBAGENT_LIMITS.prompt) && nonblank(run.cwd, 4096)
     && optional(run.maxToolCalls, calls => Number.isSafeInteger(calls) && calls > 0 && calls <= SUBAGENT_CALL_LIMITS[run.mode ?? "research"])
-    && optional(run.maxRuntimeMs, validWorkerRuntime) && optional(run.queuedDirection, text => nonblank(text, 2000))
+    && optional(run.maxRuntimeMs, validWorkerRuntime) && optional(run.inbox, validMessages) && optional(run.outbox, validMessages)
     && optional(run.context, (text) => bounded(text, SUBAGENT_LIMITS.context)) && optional(run.followup, validFollowup);
 }
 
@@ -273,9 +302,17 @@ function validRun(value: unknown, parentSessionId: string): value is SubagentRun
     && validRunScope(run) && validDelivery(run) && validEvents(run.events);
 }
 
+const LEGACY_DIRECTION_CHARS = 2_000;
+
+function restoredInbox(run: SubagentRun): Pick<SubagentRun, "inbox"> {
+  const direction: unknown = Reflect.get(run, "queuedDirection");
+  if (run.inbox?.length || typeof direction !== "string" || !nonblank(direction, LEGACY_DIRECTION_CHARS)) return {};
+  return { inbox: [{ id: `direction-${run.attempt}`, from: "main", text: direction, timestamp: run.updatedAt }] };
+}
+
 export function restoreSubagentRun(value: unknown, parentSessionId: string): SubagentRun | undefined {
   if (!validRun(value, parentSessionId)) return undefined;
-  const run: SubagentRun = { ...value, recovery: value.events.length || value.report || value.lastKnownSummary ? "history" : "fresh" };
+  const run: SubagentRun = { ...value, ...restoredInbox(value), recovery: value.events.length || value.report || value.lastKnownSummary ? "history" : "fresh" };
   if (run.status !== "running" && run.status !== "stopping") return sanitizeSubagentRun(run);
   return sanitizeSubagentRun({
     ...run, status: "stopped", report: undefined, resultAcknowledged: false, deliveredReportChars: 0, error: "Interrupted before completion; restart explicitly.",

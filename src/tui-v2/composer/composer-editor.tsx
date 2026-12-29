@@ -102,6 +102,7 @@ export interface ComposerEditorProps {
   readonly focused: boolean;
   readonly onEscapeCancel?: (() => void) | undefined;
   readonly seedDraft?: { readonly token: number; readonly text: string } | undefined;
+  readonly viewId: string;
 }
 const textareaKeyBindings = buildComposerTextareaOverrides() as never;
 
@@ -196,6 +197,28 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
   }, [shouldOwnKeyboard]);
 
   const lastSeedToken = useRef<number | undefined>(undefined);
+  const viewedAgent = useRef(props.viewId);
+
+  function replaceDraft(editor: TextareaRenderable, text: string): void {
+    pasteRegistry.current.clear();
+    editor.setText(pasteRegistry.current.compactAttachments(text));
+    editor.gotoBufferEnd();
+    resetMenuState();
+    queueMicrotask(() => {
+      refreshMenu();
+      syncContentRows();
+    });
+  }
+
+  useEffect(() => {
+    const previous = viewedAgent.current;
+    const editor = editorRef.current;
+    if (previous === props.viewId || !editor) return;
+    viewedAgent.current = props.viewId;
+    replaceDraft(editor, services.agents.swapDraft(previous, props.viewId, pasteRegistry.current.expand(editor.plainText)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the viewed agent is the trigger
+  }, [props.viewId]);
+
   useEffect(() => {
     const seed = props.seedDraft;
     if (
@@ -208,16 +231,9 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
     lastSeedToken.current = seed.token;
     const editor = editorRef.current;
     if (!editor) return;
-    pasteRegistry.current.clear();
-    editor.setText(pasteRegistry.current.compactAttachments(seed.text));
-    editor.gotoBufferEnd();
+    replaceDraft(editor, seed.text);
     services.focus.focusRegion("composer");
     editor.focus();
-    resetMenuState();
-    queueMicrotask(() => {
-      refreshMenu();
-      syncContentRows();
-    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seed token is the trigger
   }, [props.seedDraft?.token, props.inputSuspended]);
 
@@ -838,6 +854,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
           width: inputWidth - COMPOSER_CHROME_COLUMNS,
           newlineLabel: resolveNewlineHint(services.capabilities).label,
           identitySwitchHint,
+          subagent: services.agents.viewingSubagent,
         })}
         width={inputWidth}
         boxHeight={boxHeight}

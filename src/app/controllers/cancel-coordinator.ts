@@ -58,10 +58,15 @@ export interface CancelCoordinatorDeps {
   readonly sessionId: () => string;
   readonly jobs: CancelCoordinatorJobs;
   readonly interruptible: CancelCoordinatorInterruptible;
+  readonly stoppedNotice?: string | undefined;
 }
 
 export class CancelCoordinator {
   constructor(private readonly deps: CancelCoordinatorDeps) {}
+
+  get stoppedNotice(): string {
+    return this.deps.stoppedNotice ?? "Main agent stopped · Background work continues";
+  }
 
   snapshot(): CancelWorkSnapshot {
     const state = this.deps.session.getState();

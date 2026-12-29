@@ -110,7 +110,6 @@ const windowsClassic = [
   "test/classic/chrome/status-density.test.ts",
   "test/classic/app/context-limit-chip.test.ts",
   "test/classic/app/context-limit-shortcut.test.ts",
-  "test/classic/app/pager-context-limit.test.ts",
   "test/classic/blocks/thinking-lines.test.ts",
   "test/classic/panels/question.test.ts",
   "test/classic/app/follow-up-mode.test.ts",

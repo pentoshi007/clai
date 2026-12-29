@@ -1,8 +1,10 @@
 import type { SubagentPause, SubagentRun } from "./types.js";
 
-export const PAUSE_DECISION = "Decide now: subagent.stop with id and attempt if no more work is needed, or subagent.restart with id, attempt, action=followup and a short prompt naming only the remaining in-scope work. If queuedDirection is pending, action=resume uses it. Do not poll or resend prior evidence.";
+export const PAUSE_DECISION = "Decide now: subagent.stop with id and attempt if no more work is needed, or subagent.send with a short message naming only the remaining in-scope work. Do not poll or resend prior evidence.";
+export const REQUESTED_PAUSE = "Paused on request. Continue with subagent.send or subagent.restart when the work should resume.";
 
 const causes: Record<SubagentPause["reason"], string> = {
+  requested: "paused on request",
   time: "time checkpoint",
   idle: "no worker output or progress for 30 minutes",
   tool_calls: "tool-call checkpoint",

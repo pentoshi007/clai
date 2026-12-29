@@ -27,7 +27,7 @@ export interface ChromeDemand {
   readonly queueCount: number;
   readonly queueHidden?: boolean | undefined;
   readonly responderVisible: boolean;
-  readonly subagentsVisible?: boolean | undefined;
+  readonly agentInfoRows?: number | undefined;
   readonly goalVisible?: boolean | undefined;
   readonly planVisible: boolean;
   readonly planRowsWanted: number;
@@ -40,7 +40,7 @@ export interface ChromeLayout {
   readonly toast: number;
   readonly queue: number;
   readonly responder: number;
-  readonly subagents: number;
+  readonly agentInfo: number;
   readonly goal: number;
   readonly plan: number;
   readonly overlay: number;
@@ -91,8 +91,8 @@ export function allocateChrome(demand: ChromeDemand): ChromeLayout {
   const responder = demand.responderVisible ? Math.min(1, budget) : 0;
   budget -= responder;
 
-  const subagents = demand.subagentsVisible ? Math.min(1, budget) : 0;
-  budget -= subagents;
+  const agentInfo = Math.min(whole(demand.agentInfoRows ?? 0), Math.max(Math.min(1, budget), Math.floor(budget / 2)));
+  budget -= agentInfo;
 
   const goal = demand.goalVisible ? Math.min(1, budget) : 0;
   budget -= goal;
@@ -112,7 +112,7 @@ export function allocateChrome(demand: ChromeDemand): ChromeLayout {
   budget -= Math.max(0, statusExtra);
 
   const liveTail = budget;
-  const total = composer + status + toast + queue + responder + subagents + goal + plan + overlay + liveTail;
+  const total = composer + status + toast + queue + responder + agentInfo + goal + plan + overlay + liveTail;
 
   return {
     composer,
@@ -120,7 +120,7 @@ export function allocateChrome(demand: ChromeDemand): ChromeLayout {
     toast,
     queue,
     responder,
-    subagents,
+    agentInfo,
     goal,
     plan,
     overlay,

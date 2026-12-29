@@ -5,8 +5,8 @@ import { findBunExecutable } from "../../src/os/bun-runtime.js";
 
 const bun = findBunExecutable();
 
-it.skipIf(!bun)("keeps native live child inspection independent of the main turn", () => {
-  const result = spawnSync(bun!, ["run", fileURLToPath(new URL("./subagent-inspector.native.ts", import.meta.url))], {
+it.skipIf(!bun)("shows each subagent in its own native tab without disturbing the main turn", () => {
+  const result = spawnSync(bun!, ["run", fileURLToPath(new URL("./agent-tabs.native.ts", import.meta.url))], {
     encoding: "utf8",
     timeout: 25000,
     maxBuffer: 4 * 1024 * 1024,
@@ -14,5 +14,5 @@ it.skipIf(!bun)("keeps native live child inspection independent of the main turn
   expect(result.error).toBeUndefined();
   expect(result.signal, result.stderr).toBeNull();
   expect(result.status, result.stderr).toBe(0);
-  expect(result.stdout).toContain("Native subagent inspector passed");
+  expect(result.stdout).toContain("Native agent tabs passed");
 }, 30000);

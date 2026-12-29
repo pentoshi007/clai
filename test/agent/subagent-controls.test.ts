@@ -105,10 +105,10 @@ describe("parent subagent lifecycle tools", () => {
       attempts[0]!.input.saveCheckpoint!({ messages: [{ role: "user", content: "Initial model transcript" }], finished: true });
       attempts[0]!.settle("Verified original findings");
       await manager.wait(id);
-      const next = { ...nextAttempt(id, 1), action: "followup", prompt: "Confirm /account route ownership", context: "No change to the route" };
-      expect((await call(manager, "restart", next)).ok).toBe(true);
+      const next = { id, message: "Confirm /account route ownership", context: "No change to the route" };
+      expect((await call(manager, "send", next)).ok).toBe(true);
       await waitForWorker(attempts, 2);
-      expect(attempts[1]!.input).toMatchObject({ followup: { prompt: next.prompt }, run: { id, prompt: assignment.prompt, cwd: assignment.cwd } });
+      expect(attempts[1]!.input).toMatchObject({ followup: { prompt: next.message }, run: { id, prompt: assignment.prompt, cwd: assignment.cwd } });
       expect(attempts[1]!.input.run.lastKnownSummary?.report).toBe("Verified original findings");
       expect(attempts[1]!.input.checkpoint).toBeUndefined();
       attempts[1]!.settle("Verified follow-up result");

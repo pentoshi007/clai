@@ -1,19 +1,19 @@
 import type { ToolCall, ToolResult, ProviderId, SubagentResultReceipt } from "../../types.js";
 import type { SubagentManager } from "./manager.js";
-import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, type SubagentMode, type SubagentRun } from "./types.js";
+import { DEFAULT_SUBAGENT_CAPACITY, MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHARS, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, type SubagentMode, type SubagentRun } from "./types.js";
 import type { ResolvedSubagentStrategy } from "./strategy.js";
 import { displayScope, normalizeScope } from "./scope.js";
 import { isImplementMutation } from "./implement-tools.js";
 import { resolve } from "node:path";
 import { resolveToolPath } from "../project-root.js";
 import { shellWrites } from "./write-boundary.js";
-import { needsSubagentAttention, subagentAwaitsIntegration } from "./attention.js";
+import { awaitsPauseDecision, needsSubagentAttention, subagentAwaitsIntegration } from "./attention.js";
 import { waitUntilSteered, type SteerInbox } from "../turn/steering.js";
 import { SUBAGENT_TOOL_NAMES } from "../../tools/definitions/subagents.js";
 import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js";
 import { redactSecretsCached } from "../../store/redaction-cache.js";
 import { excerpt, recentToolExchanges } from "./diagnostics.js";
-import { deliveryEvidence, PAUSE_DECISION, pauseDescription } from "./handoff.js";
+import { deliveryEvidence, PAUSE_DECISION, pauseDescription, REQUESTED_PAUSE } from "./handoff.js";
 
 export function isSubagentTool(name: string): boolean {
   return (SUBAGENT_TOOL_NAMES as readonly string[]).includes(name);
@@ -41,7 +41,8 @@ function summary(run: SubagentRun) {
     ...(run.maxToolCalls !== undefined ? { maxToolCalls: run.maxToolCalls } : {}),
     ...(run.maxRuntimeMs !== undefined ? { maxRuntimeMs: run.maxRuntimeMs } : {}),
     lastKnownSummaryAttempt: run.lastKnownSummary?.attempt,
-    ...(run.queuedDirection ? { queuedDirection: excerpt(run.queuedDirection, 320) } : {}),
+    ...(run.inbox?.length ? { unreadMessages: run.inbox.length } : {}),
+    ...(run.followup?.from === "user" && run.followup.prompt ? { userDirection: excerpt(run.followup.prompt, 480) } : {}),
     ...(run.status === "paused" && run.pause ? { checkpoint: pauseDescription(run.pause) } : {}),
     ...(run.scope?.length && run.status === "running" ? { scope: displayScope(run.scope, run.workspace?.source ?? run.cwd) } : {}),
     ...(run.integration ? { integration: run.integration.status } : {}),
@@ -76,7 +77,7 @@ function integrationView(run: SubagentRun) {
 export function subagentResult(run: SubagentRun, offset = 0, length = 24_000, activityArtifact?: string) {
   const evidence = deliveryEvidence(run);
   const report = evidence?.slice(offset, offset + length);
-  if (run.status === "paused" && run.pause) return { ...summary(run), ...integrationView(run), recentCalls: run.pause.recentCalls, decision: PAUSE_DECISION, report: undefined, reportOffset: 0 };
+  if (run.status === "paused" && run.pause) return { ...summary(run), ...integrationView(run), recentCalls: run.pause.recentCalls, decision: awaitsPauseDecision(run) ? PAUSE_DECISION : REQUESTED_PAUSE, report: undefined, reportOffset: 0 };
   return { ...summary(run), report, reportOffset: offset, reportLength: evidence?.length, nextOffset: moreToRead(evidence, offset, length),
     ...(offset === 0 && modeOf(run) === "implement" ? integrationView(run) : {}),
     ...(!evidence ? { recentActivity: run.events.slice(-3).map((event) => ({ kind: event.kind, text: excerpt(event.text, 480) })), activityArtifact } : {}),
@@ -137,6 +138,19 @@ function childAttempt(args: ToolCall["args"]): number | undefined {
   return args.attempt === undefined ? undefined : integer(args.attempt, 1, Number.MAX_SAFE_INTEGER);
 }
 
+function currentAttempt(args: ToolCall["args"]): number {
+  const attempt = childAttempt(args);
+  if (attempt === undefined) throw new Error("attempt is required; use the current attempt from subagent.list or subagent.read.");
+  return attempt;
+}
+
+function directedChild(manager: SubagentManager, args: ToolCall["args"], parentMode?: string): SubagentRun {
+  const run = manager.get(childId(args));
+  if (!run) throw new Error("Unknown child ID in this session.");
+  requireChildMode(modeOf(run), parentMode);
+  return run;
+}
+
 function childResult(value: unknown, subagentReceipt?: SubagentResultReceipt): ToolResult {
   const runs = Array.isArray(value) ? value as Pick<SubagentRun, "mode">[] : value && typeof value === "object" && "mode" in value ? [value as Pick<SubagentRun, "mode">] : [];
   return { ok: true, output: `${subagentEvidenceHeader(runs)}\n${JSON.stringify(value)}`, ...(subagentReceipt ? { subagentReceipt } : {}) };
@@ -166,21 +180,20 @@ function requireChildMode(mode: SubagentMode, parentMode?: string): void {
   if (mode === "implement" && parentMode !== undefined && parentMode !== "agent") throw new Error(`Implementation subagents can edit files and are unavailable in ${parentMode} mode.`);
 }
 
+function sendChild(manager: SubagentManager, args: ToolCall["args"], parentMode?: string): ToolResult {
+  const { id, attempt } = directedChild(manager, args, parentMode);
+  const message = text(args.message, "message", MAX_SENT_MESSAGE_CHARS);
+  const context = args.context === undefined ? undefined : text(args.context, "context", MAX_SENT_CONTEXT_CHARS);
+  const run = manager.send(id, { text: message, context });
+  return childResult({ ...summary(run), delivery: run.attempt === attempt ? "read at its next step" : `started attempt ${run.attempt}` });
+}
+
 function restartChild(manager: SubagentManager, args: ToolCall["args"], parentMode?: string): ToolResult {
-  const id = childId(args);
-  const attempt = childAttempt(args);
-  if (attempt === undefined) throw new Error("attempt is required; use the current attempt from subagent.list or subagent.read.");
-  const run = manager.get(id);
-  if (!run) throw new Error("Unknown child ID in this session.");
-  requireChildMode(modeOf(run), parentMode);
+  const attempt = currentAttempt(args);
+  const { id } = directedChild(manager, args, parentMode);
   const action = args.action === undefined ? "resume" : args.action;
-  if (action !== "resume" && action !== "fresh" && action !== "followup") throw new Error("action must be resume, fresh, or followup.");
-  if (action === "followup") {
-    const prompt = text(args.prompt, "prompt", 2000);
-    const context = args.context === undefined ? undefined : text(args.context, "context", 4000);
-    return childResult(summary(manager.restart(id, { prompt, context }, { attempt })));
-  }
-  if (args.prompt !== undefined || args.context !== undefined) throw new Error("prompt and context apply only to action=followup.");
+  if (action !== "resume" && action !== "fresh") throw new Error("action must be resume or fresh. Use subagent.send for new instructions.");
+  if (args.prompt !== undefined || args.context !== undefined) throw new Error("Use subagent.send for new instructions.");
   return childResult(summary(manager.restart(id, undefined, { attempt, fresh: action === "fresh" })));
 }
 
@@ -280,6 +293,9 @@ async function waitChild(manager: SubagentManager, args: ToolCall["args"], signa
   const run = result.value;
   if (!run) return childResult({ status: "idle", message: "No active children or undelivered results." });
   if (run.status === "running" || run.status === "stopping") {
+    const mail = run.outbox ?? [];
+    for (const message of mail) manager.acknowledgeMail(run.id, message.id);
+    if (mail.length) return childResult({ ...summary(run), messages: mail.map((message) => message.text) });
     return childResult({ ...summary(run), timedOut: true, timeoutMs: timeout, message: "Only the wait ended. Results will arrive automatically." });
   }
   const page = subagentResult(run, run.resultAcknowledged ? 0 : run.deliveredReportChars ?? 0, 24_000, manager.activityPath?.(run.id));
@@ -288,9 +304,7 @@ async function waitChild(manager: SubagentManager, args: ToolCall["args"], signa
 
 function stopChild(manager: SubagentManager, args: ToolCall["args"]): ToolResult {
   const id = childId(args);
-  const attempt = childAttempt(args);
-  if (attempt === undefined) throw new Error("Specify the current attempt before stopping.");
-  manager.stop(id, attempt);
+  manager.stop(id, currentAttempt(args));
   const run = manager.get(id)!;
   const message = run.status === "running" ? "Merging completed changes; cancellation is unavailable during integration." : undefined;
   return childResult({ ...summary(run), message });
@@ -299,9 +313,7 @@ function stopChild(manager: SubagentManager, args: ToolCall["args"]): ToolResult
 async function integrateChild(manager: SubagentManager, args: ToolCall["args"], parentMode?: string): Promise<ToolResult> {
   if (args.action !== "apply" && args.action !== "discard") throw new Error("action must be apply or discard.");
   requireChildMode("implement", parentMode);
-  const attempt = childAttempt(args);
-  if (attempt === undefined) throw new Error("Specify the current attempt before resolving changes.");
-  const run = await manager.integrate(childId(args), args.action, attempt);
+  const run = await manager.integrate(childId(args), args.action, currentAttempt(args));
   return childResult({ ...summary(run), ...integrationView(run) });
 }
 
@@ -319,14 +331,8 @@ export async function runSubagentTool(call: ToolCall, context: ParentContext, si
       case "subagent.stop": return stopChild(manager, args);
       case "subagent.restart": return restartChild(manager, args, context.mode);
       case "subagent.wait": return await waitChild(manager, args, signal, context.steering);
-      case "subagent.steer": {
-        const id = childId(args);
-        const attempt = childAttempt(args);
-        if (attempt === undefined) throw new Error("Specify the current attempt before steering.");
-        const run = manager.get(id);
-        if (run) requireChildMode(modeOf(run), context.mode);
-        return childResult({ ...summary(manager.steer(id, attempt, text(args.prompt, "prompt", 2000))), direction: "queued" });
-      }
+      case "subagent.send": return sendChild(manager, args, context.mode);
+      case "subagent.pause": return childResult({ ...summary(manager.pause(childId(args), currentAttempt(args))), message: "Pausing at the current step. Its progress is kept." });
       case "subagent.integrate": return await integrateChild(manager, args, context.mode);
       default: throw new Error("Unknown subagent tool.");
     }

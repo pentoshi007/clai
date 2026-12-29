@@ -8,5 +8,9 @@ export function subagentAwaitsIntegration(run: SubagentRun): boolean {
 }
 
 export function needsSubagentAttention(run: SubagentRun): boolean {
-  return !run.resultAcknowledged || isLiveSubagentRun(run) || run.status === "paused" || subagentAwaitsIntegration(run);
+  return !run.resultAcknowledged || isLiveSubagentRun(run) || run.status === "paused" || Boolean(run.outbox?.length) || subagentAwaitsIntegration(run);
+}
+
+export function awaitsPauseDecision(run: SubagentRun): boolean {
+  return run.status === "paused" && run.pause?.reason !== "requested";
 }
