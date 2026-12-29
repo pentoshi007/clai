@@ -20,10 +20,20 @@ export interface BalanceBreakdown {
   readonly description?: string | undefined;
 }
 
+export interface BalanceAdditionalCredit {
+  readonly label: string;
+  readonly kind: "bonus" | "trial" | "addon";
+  readonly used: number;
+  readonly limit: number;
+  readonly expiresAt?: number | undefined;
+  readonly description?: string | undefined;
+}
+
 export interface ProviderBalance {
   readonly provider: ProviderId;
   readonly plan?: string | undefined;
   readonly breakdowns: readonly BalanceBreakdown[];
+  readonly additionalCredits?: readonly BalanceAdditionalCredit[] | undefined;
   readonly overageStatus?: string | undefined;
   readonly nextResetAt?: number | undefined;
   readonly fetchedAt: number;
@@ -129,7 +139,82 @@ function retainPoll(provider: ProviderId, poll: BalancePoll): () => void {
   };
 }
 
+function kiroEpochSecondsToMs(seconds: number | undefined): number | undefined {
+  return seconds !== undefined && seconds > 0 ? seconds * 1000 : undefined;
+}
+
+function isActiveKiroCredit(status: string | undefined, expiresAtMs: number | undefined, limit: number, now: number): boolean {
+  if (limit <= 0) return false;
+  if (status !== undefined && status.toUpperCase() !== "ACTIVE") return false;
+  return expiresAtMs === undefined || expiresAtMs > now;
+}
+
+function kiroAdditionalCredits(limits: KiroUsageLimits, now: number): BalanceAdditionalCredit[] {
+  const creditBreakdown = limits.breakdowns.length === 1
+    ? limits.breakdowns[0]
+    : limits.breakdowns.find((b) => b.resourceType === "CREDIT") ?? limits.breakdowns[0];
+  if (!creditBreakdown) return [];
+
+  const additional: BalanceAdditionalCredit[] = [];
+  for (const bonus of creditBreakdown.bonuses ?? []) {
+    const expiresAt = kiroEpochSecondsToMs(bonus.expiresAt);
+    if (!isActiveKiroCredit(bonus.status, expiresAt, bonus.usageLimit, now)) continue;
+    const label = bonus.displayName?.trim() || bonus.bonusType?.replace(/_/g, " ") || "Bonus";
+    additional.push({
+      label,
+      kind: "bonus",
+      used: bonus.currentUsage,
+      limit: bonus.usageLimit,
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+      ...(bonus.description ? { description: bonus.description } : {}),
+    });
+  }
+
+  const trial = creditBreakdown.freeTrialInfo;
+  if (trial) {
+    const expiresAt = kiroEpochSecondsToMs(trial.expiresAt);
+    if (isActiveKiroCredit(trial.status, expiresAt, trial.usageLimit, now)) {
+      additional.push({
+        label: "Free trial",
+        kind: "trial",
+        used: trial.currentUsage,
+        limit: trial.usageLimit,
+        ...(expiresAt !== undefined ? { expiresAt } : {}),
+      });
+    }
+  }
+
+  // Prefer individual add-on entries so expired packs are excluded and per-pack expiries stay visible.
+  if (creditBreakdown.addOns && creditBreakdown.addOns.length > 0) {
+    for (const addOn of creditBreakdown.addOns) {
+      const expiresAt = kiroEpochSecondsToMs(addOn.expiresAt);
+      if (!isActiveKiroCredit(undefined, expiresAt, addOn.usageLimit, now)) continue;
+      additional.push({
+        label: "Add-on credits",
+        kind: "addon",
+        used: addOn.currentUsage,
+        limit: addOn.usageLimit,
+        ...(expiresAt !== undefined ? { expiresAt } : {}),
+      });
+    }
+  } else if (
+    creditBreakdown.addOnTotalUsage !== undefined &&
+    creditBreakdown.addOnTotalLimit !== undefined &&
+    creditBreakdown.addOnTotalLimit > 0
+  ) {
+    additional.push({
+      label: "Add-on credits",
+      kind: "addon",
+      used: creditBreakdown.addOnTotalUsage,
+      limit: creditBreakdown.addOnTotalLimit,
+    });
+  }
+
+  return additional;
+}
+
 export function kiroBalanceFromLimits(limits: KiroUsageLimits): ProviderBalance {
+  const now = Date.now();
   const breakdowns: BalanceBreakdown[] = limits.breakdowns.map((b) => ({
     label: b.displayNamePlural ?? b.displayName ?? (b.resourceType ?? "usage").toLowerCase(),
     used: b.currentUsage,
@@ -137,15 +222,17 @@ export function kiroBalanceFromLimits(limits: KiroUsageLimits): ProviderBalance 
     overages: b.currentOverages,
     ...(b.currency ? { currency: b.currency } : {}),
   }));
+  const additionalCredits = kiroAdditionalCredits(limits, now);
   return {
     provider: "kiro",
     ...(limits.subscriptionTitle ? { plan: limits.subscriptionTitle } : {}),
     breakdowns,
+    ...(additionalCredits.length > 0 ? { additionalCredits } : {}),
     ...(limits.overageStatus ? { overageStatus: limits.overageStatus } : {}),
     ...(limits.nextDateReset && limits.nextDateReset > 0
       ? { nextResetAt: limits.nextDateReset * 1000 }
       : {}),
-    fetchedAt: Date.now(),
+    fetchedAt: now,
   };
 }
 

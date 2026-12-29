@@ -379,29 +379,174 @@ describe("Kiro provider integration", () => {
     });
   });
 
-  it("formats the kiro quota section for /usage", () => {
-    const free = formatKiroQuotaSection({
-      subscriptionTitle: "KIRO FREE",
-      nextDateReset: 1790812800,
-      breakdowns: [
-        {
-          resourceType: "CREDIT",
-          displayNamePlural: "Credits",
-          currentUsage: 12.5,
-          usageLimit: 50,
-          currentOverages: 0,
-        },
-      ],
-    });
-    expect(free).toContain("KIRO FREE");
-    expect(free).toContain("12.5 / 50");
-    expect(free).toContain("(25.0% used)");
-    expect(free).toContain("37.5 remaining");
-    expect(free).toContain("next reset:");
-    expect(free).toContain("Kiro AI balance");
+  it("parses bonuses, free trial, and add-on metadata from GetUsageLimits without storing bonusCode", async () => {
+    const fetchMock = legacyKiroFetch(async () =>
+      new Response(
+        JSON.stringify({
+          nextDateReset: 1798761600,
+          overageConfiguration: { overageStatus: "DISABLED" },
+          subscriptionInfo: {
+            subscriptionTitle: "KIRO PRO",
+            type: "Q_DEVELOPER_STANDALONE_PRO",
+          },
+          usageBreakdownList: [
+            {
+              resourceType: "CREDIT",
+              displayName: "Credit",
+              displayNamePlural: "Credits",
+              currentUsageWithPrecision: 29.28,
+              usageLimitWithPrecision: 120,
+              bonuses: [
+                {
+                  bonusCode: "SECRET-CODE-DO-NOT-STORE",
+                  bonusType: "HOLIDAY_PROMO",
+                  displayName: "Kiro holiday credits",
+                  description: "Holiday grant",
+                  status: "ACTIVE",
+                  currentUsage: 0,
+                  usageLimit: 10000,
+                  expiresAt: 1801500000,
+                  redeemedAt: 1798500000,
+                },
+                {
+                  bonusCode: "SECRET-TRIAL-CODE",
+                  bonusType: "FIRST_UPGRADE_TRIAL",
+                  displayName: "Trial credits",
+                  status: "ACTIVE",
+                  currentUsage: 0,
+                  usageLimit: 500,
+                  expiresAt: 1830079055.632,
+                },
+              ],
+              freeTrialInfo: {
+                freeTrialStatus: "ACTIVE",
+                freeTrialExpiry: 1800000000,
+                currentUsageWithPrecision: 1.5,
+                usageLimitWithPrecision: 50,
+              },
+              addOnMetadata: {
+                addOnTotalUsage: 10,
+                addOnTotalLimit: 250,
+                addOns: [
+                  { currentUsage: 10, usageLimit: 250, expiresAt: 1810000000, source: "PURCHASE" },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
 
-    expect(formatKiroQuotaSection("loading")).toContain("fetching live balance");
-    expect(formatKiroQuotaSection("unavailable")).toContain("balance unavailable");
+    const cred = encodeKiroKey({ accessToken: "token-abc", authMethod: "builder-id" });
+    const quota = await fetchKiroUsageLimits({ apiKey: cred });
+
+    expect(quota.breakdowns[0]?.bonuses).toHaveLength(2);
+    expect(quota.breakdowns[0]?.bonuses?.[0]).toMatchObject({
+      bonusType: "HOLIDAY_PROMO",
+      displayName: "Kiro holiday credits",
+      status: "ACTIVE",
+      currentUsage: 0,
+      usageLimit: 10000,
+      expiresAt: 1801500000,
+    });
+    expect(JSON.stringify(quota)).not.toContain("SECRET-CODE-DO-NOT-STORE");
+    expect(JSON.stringify(quota)).not.toContain("SECRET-TRIAL-CODE");
+    expect(quota.breakdowns[0]?.freeTrialInfo).toEqual({
+      status: "ACTIVE",
+      currentUsage: 1.5,
+      usageLimit: 50,
+      expiresAt: 1800000000,
+    });
+    expect(quota.breakdowns[0]?.addOnTotalUsage).toBe(10);
+    expect(quota.breakdowns[0]?.addOnTotalLimit).toBe(250);
+    expect(quota.breakdowns[0]?.addOns).toEqual([
+      { currentUsage: 10, usageLimit: 250, expiresAt: 1810000000, source: "PURCHASE" },
+    ]);
+  });
+
+  it("formats the kiro quota section for /usage", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-29T18:00:00.000Z"));
+    try {
+      const free = formatKiroQuotaSection({
+        subscriptionTitle: "KIRO FREE",
+        nextDateReset: 1790812800,
+        breakdowns: [
+          {
+            resourceType: "CREDIT",
+            displayNamePlural: "Credits",
+            currentUsage: 12.5,
+            usageLimit: 50,
+            currentOverages: 0,
+          },
+        ],
+      });
+      expect(free).toContain("KIRO FREE");
+      expect(free).toContain("12.5 / 50");
+      expect(free).toContain("(25.0% used)");
+      expect(free).toContain("37.5 remaining");
+      expect(free).toContain("next reset:");
+      expect(free).toContain("Kiro AI balance");
+      expect(free).not.toContain("total credits:");
+
+      const proWithBonuses = formatKiroQuotaSection({
+        subscriptionTitle: "KIRO PRO",
+        overageStatus: "DISABLED",
+        nextDateReset: 1798761600,
+        breakdowns: [
+          {
+            resourceType: "CREDIT",
+            displayNamePlural: "Credits",
+            currentUsage: 29.28,
+            usageLimit: 120,
+            currentOverages: 0,
+            bonuses: [
+              {
+                displayName: "Kiro holiday credits",
+                status: "ACTIVE",
+                currentUsage: 0,
+                usageLimit: 10000,
+                expiresAt: Math.floor(Date.parse("2027-02-01T18:00:00.000Z") / 1000),
+              },
+              {
+                displayName: "Trial credits",
+                status: "ACTIVE",
+                currentUsage: 0,
+                usageLimit: 500,
+                expiresAt: Math.floor(Date.parse("2027-12-28T18:00:00.000Z") / 1000),
+              },
+              {
+                displayName: "Expired promo",
+                status: "ACTIVE",
+                currentUsage: 0,
+                usageLimit: 999,
+                expiresAt: Math.floor(Date.parse("2026-12-01T00:00:00.000Z") / 1000),
+              },
+              {
+                displayName: "Inactive promo",
+                status: "DEPLETED",
+                currentUsage: 200,
+                usageLimit: 200,
+                expiresAt: Math.floor(Date.parse("2027-06-01T00:00:00.000Z") / 1000),
+              },
+            ],
+          },
+        ],
+      });
+      expect(proWithBonuses).toContain("credits: **29.28 / 120** (24.4% used) · 90.72 remaining");
+      expect(proWithBonuses).toContain("kiro holiday credits (bonus): **0 / 10,000** (0.0% used) · 10,000 remaining · expires 2027-02-01 (in 34 days)");
+      expect(proWithBonuses).toContain("trial credits (bonus): **0 / 500** (0.0% used) · 500 remaining · expires 2027-12-28 (in 364 days)");
+      expect(proWithBonuses).toContain("total credits: **29.28 / 10,620** (0.3% used) · 10,590.72 remaining");
+      expect(proWithBonuses).not.toContain("expired promo");
+      expect(proWithBonuses).not.toContain("inactive promo");
+
+      expect(formatKiroQuotaSection("loading")).toContain("fetching live balance");
+      expect(formatKiroQuotaSection("unavailable")).toContain("balance unavailable");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("streams responses with AWS EventStream parsing and handles thinking and tokens", async () => {
