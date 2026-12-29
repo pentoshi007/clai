@@ -311,3 +311,60 @@ it("retries a failed transfer on the same process after the registry is repaired
   expect(output).toMatch(/ready (\d+)\ndone \1\n$/);
   expect(h.notifications).toHaveLength(1);
 });
+
+
+describe("foreground timeout handoff", () => {
+  it("continues the same process and both output streams without a retry", async () => {
+    const h = await fixture(script, { parentTaskId: "t1" }, 600);
+    const result = await shellExec(h.args);
+    const id = h.offers[0]!;
+    expect(result).toMatchObject({ ok: true, backgroundJob: { id, status: "running", responder: true } });
+    expect(result.exitCode).toBeUndefined();
+    expect(result.output).toContain("did not finish within 600 ms");
+    expect(result.output).toContain(launchFollowUp(id, true));
+    expect(h.manager.backgroundShell(session, id)).toBeUndefined();
+    h.ac.abort();
+    await h.terminal;
+    const job = h.manager.getJob(id)!;
+    const pid = (await readFile(join(h.dir, "runs"), "utf8")).trim();
+    expect(pid).toMatch(/^\d+$/);
+    expect(await readFile(job.stdoutArtifact, "utf8")).toBe(`$ ${command}\n\nready ${pid}\ndone ${pid}\n`);
+    expect(await readFile(job.stderrArtifact, "utf8")).toBe("early error\nlate error\n");
+    expect(h.offers).toEqual([id, undefined]);
+    expect(h.notifications).toHaveLength(1);
+    expect(h.manager.claimNextResponderNotification(session, h.lease)).toMatchObject({ jobId: id, status: "exited", exitCode: 0 });
+  });
+
+  it("promotes the expiring shell even when a newer command owns Ctrl+B, then allows stop", async () => {
+    const h = await fixture(`console.log('ready'); function finish() {} ${untilReleased}`, {}, 1000);
+    const first = shellExec(h.args);
+    await h.ready;
+    const offerForeground = h.manager.offerForegroundShell(command, {
+      ownerSessionId: session, monitor: { ...monitor, toolEventId: "newer" }, cwd: h.dir,
+    });
+    const second = shellExec({ ...h.args, timeoutMs: 9000, offerForeground });
+    await vi.waitFor(() => expect(h.offers).toHaveLength(2));
+    const [id, newer] = h.offers;
+    expect((await first).backgroundJob?.id).toBe(id);
+    expect(h.offers.at(-1)).toBe(newer);
+    expect((await h.manager.stopJob(id!)).ok).toBe(true);
+    await h.terminal;
+    await writeFile(join(h.dir, "release"), "");
+    expect(await second).toMatchObject({ ok: true, exitCode: 0 });
+    expect(h.manager.getPendingNotifications(session)).toMatchObject([{ jobId: id, status: "killed" }]);
+    expect(h.manager.getRunningJobs(session)).toEqual([]);
+  }, 15000);
+
+  it.each(["expired", "persist"])("stops on %s failure instead of leaving an untracked process", async failure => {
+    const authorization = failure === "expired" ? { target: "fixture", expiresAt: new Date(0).toISOString() } : undefined;
+    const h = await fixture(`setInterval(() => {}, 1000);`, { authorization }, 400);
+    if (failure === "persist") await writeFile(h.jobs, "not a directory");
+    const result = await shellExec(h.args);
+    expect(result).toMatchObject({ ok: false, exitCode: 124 });
+    expect(result.output).toContain("Responder handoff failed");
+    expect(result.output).toContain(failure);
+    expect(h.manager.getRunningJobs(session)).toEqual([]);
+    expect(h.notifications).toEqual([]);
+    expect(h.offers.at(-1)).toBeUndefined();
+  });
+});

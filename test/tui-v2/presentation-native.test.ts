@@ -19,6 +19,7 @@ const cases = [
   ["compact-image-view", "Native compact image view passed"],
   ["tool-card-reachability", "Native tool-card reachability passed"],
   ["shell-handoff", "Native shell handoff passed"],
+  ["shell-handoff-timeout", "Native automatic handoff passed"],
   ["scroll-window-race", "Native scroll-window race passed"],
   ["wheel-latency", "Native wheel latency passed"],
   ["tool-input-pager", "Native tool input pager passed"],

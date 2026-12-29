@@ -17,7 +17,9 @@ const variants = [
 describe("stable execution guidance", () => {
   it.each(variants)("%s explains explicit execution and follow-up", (_name, render) => {
     const prompt = render();
-    expect(prompt).toContain("Commands are never automatically backgrounded");
+    expect(prompt).toContain("On timeout, eligible foreground commands move to Responder without restarting");
+    expect(prompt).toContain("hard timeout");
+    expect(prompt).toContain("shell.stop");
     expect(prompt).toContain('background:"always"');
     expect(prompt).toContain('background:"never"');
     expect(prompt).toContain("responder:true");
@@ -32,7 +34,8 @@ describe("stable execution guidance", () => {
 
   it("schemas expose the full execution contract without changing the catalog per call", () => {
     const shell = getToolDefinition("shell.exec")!;
-    expect(shell.description).toContain("never automatically backgrounded");
+    expect(shell.description).toContain("On timeout, eligible foreground commands move to Responder without restarting");
+    expect(shell.parameters.properties.background.description).toContain("stop at timeout");
     expect(shell.description).toContain("Foreground default is 60000");
     expect(shell.parameters.properties.timeoutMs).toMatchObject({ minimum: 1_000, maximum: 1_800_000 });
     expect(shell.parameters.properties.timeoutMs.description).toContain("default 60000");

@@ -26,6 +26,7 @@ export interface AnswerPathInput {
   };
   readonly canonicalAssistantVisible: string;
   readonly bareArgsOnly: boolean;
+  readonly markupProblem?: string | undefined;
   readonly toolsAttached: boolean;
   readonly roundsRemain: boolean;
   readonly commitAssistantRetry: (historyText: string) => void;
@@ -42,7 +43,7 @@ function recoverToolCall(deps: TurnLoopDeps, input: AnswerPathInput, visible: st
       applySalvagedWrite: deps.applySalvagedWrite,
     },
     deps.counters,
-    { visible, thinking: input.assistantText.thinkContent, bareArgsOnly: input.bareArgsOnly },
+    { visible, thinking: input.assistantText.thinkContent, bareArgsOnly: input.bareArgsOnly, markupProblem: input.markupProblem },
   );
 }
 

@@ -53,9 +53,9 @@ function sentinelSource(visible: string, thinking?: string): string | undefined 
   return undefined;
 }
 
-function bareArgsNudge(ports: ToolCallRecoveryPorts): string {
+function bareArgsNudge(ports: ToolCallRecoveryPorts, problem = "arguments without a complete named call"): string {
   const protocol = ports.toolsAttached ? "the platform tool interface" : "a fenced ```tool block with name and args";
-  return "The last reply contained arguments without a complete named call. NOTHING ran. " +
+  return `The last reply contained ${problem}. NOTHING ran. ` +
     `If a tool was intended, reissue one complete named call via ${protocol}. ` +
     "Otherwise give the intended reply. Do not repeat prose already shown.";
 }
@@ -152,12 +152,13 @@ const recoverBareArgs = (
   ports: ToolCallRecoveryPorts,
   state: ToolCallRecoveryState,
   visible: string,
+  problem?: string,
 ): ToolCallRecoveryDecision => {
   state.bareToolJsonRetries += 1;
   if (state.bareToolJsonRetries > 3) return "exhausted";
-  ports.notify("warn", "incomplete tool arguments — asking the model to clarify or reissue the call");
+  ports.notify("warn", `${problem ?? "incomplete tool arguments"} — asking the model to clarify or reissue the call`);
   ports.commitAssistantRetry(visible);
-  ports.messages.push(ports.recoveryUserMessage(bareArgsNudge(ports)));
+  ports.messages.push(ports.recoveryUserMessage(bareArgsNudge(ports, problem)));
   return "retry";
 };
 
@@ -249,9 +250,11 @@ export const recoverMissingToolCall = async (
     readonly visible: string;
     readonly thinking?: string | undefined;
     readonly bareArgsOnly: boolean;
+    readonly markupProblem?: string | undefined;
   },
 ): Promise<ToolCallRecoveryDecision> => {
-  const { visible, thinking } = input;
+  const { visible, thinking, markupProblem } = input;
+  if (markupProblem) return recoverBareArgs(ports, state, stripToolCallSurfaces(visible).trim(), markupProblem);
   const fragment = detachedArgumentStart(visible);
   if (fragment !== undefined) return recoverBareArgs(ports, state, visible.slice(0, fragment).trimEnd());
   if (input.bareArgsOnly && visible.startsWith("{")) return recoverBareArgs(ports, state, visible);

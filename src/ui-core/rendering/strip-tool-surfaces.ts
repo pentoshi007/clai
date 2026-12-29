@@ -92,41 +92,11 @@ export function stripToolCallSurfaces(text: string): string {
   s = s.replace(TRAILING_PARTIAL_TAG, "");
   s = s.replace(PARTIAL_TURN_END, "");
   s = s.replace(DSML_PARTIAL_TAIL_RE, "");
-  s = stripBracketedToolCalls(s);
   s = stripToCodeToolCalls(s);
   s = stripBareJsonToolCalls(s);
   s = s.replace(/[ \t]+\n/g, "\n");
   s = s.replace(/\n{3,}/g, "\n\n");
   return s;
-}
-
-const TRAILING_TOOL_BRACKETED =
-  /\[(?:tool[ _]?call|toolcall|tool)\s*[:=][\s\S]*$/i;
-
-function stripBracketedToolCalls(text: string): string {
-  const re = /\[(?:tool[ _]?call|toolcall|tool)\s*[:=]\s*["']?[\w.]+?["']?\]/gi;
-  let out = "";
-  let cursor = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    out += text.slice(cursor, m.index);
-    const after = text.slice(m.index + m[0].length);
-    const braceIdx = after.indexOf("{");
-    if (braceIdx >= 0) {
-      const json = extractBalancedJson(after);
-      if (json) {
-        let end = m.index + m[0].length + braceIdx + json.length;
-        const fenceCheck = text.slice(end).match(/^\s*```/);
-        if (fenceCheck) end += fenceCheck[0].length;
-        cursor = end;
-        re.lastIndex = cursor;
-        continue;
-      }
-    }
-    cursor = m.index + m[0].length;
-  }
-  out += text.slice(cursor);
-  return out.replace(TRAILING_TOOL_BRACKETED, "");
 }
 
 const TRAILING_TOOL_TO_CODE =

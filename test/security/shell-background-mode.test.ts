@@ -125,7 +125,18 @@ describe("TOOL-002 shell.exec background mode", () => {
     });
   });
 
-  it("enforces timeoutMs for a foreground command", async () => {
+  it("keeps an explicit hard timeout for a monitored background:never command", async () => {
+    const command = `"${process.execPath}" -e "setTimeout(() => console.log('finished'), 3500)"`;
+    const sessionId = "hard-timeout";
+    const result = await shellExec(
+      { command, timeoutMs: 1000, background: "never" },
+      { sessionId, monitor: { toolName: "shell.exec", toolEventId: "hard" } },
+    );
+    expect(result).toMatchObject({ ok: false, exitCode: 124 });
+    expect(jobManager.getRunningJobs(sessionId)).toEqual([]);
+  });
+
+  it("enforces timeoutMs without a monitored session", async () => {
     const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify("setTimeout(() => console.log('finished'), 1500)")}`;
     const result = await shellExec({ command, timeoutMs: 1000 }, {});
     expect(result.ok).toBe(false);

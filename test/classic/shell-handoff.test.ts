@@ -50,3 +50,28 @@ it.each([120, 44])("routes Ctrl+B only for a live Classic shell at %i columns", 
     await dispose();
   }
 }, 25000);
+
+it("clears the Classic foreground action and delivers one result after an automatic handoff", async () => {
+  const columns = 120, rows = 35;
+  const { services, manager, active, finish, deliveries, dispose } = await liveShell(columns, rows, 1000);
+  const wiring = createClassicAppWiring({ services, mouse: false, resizeSource: { columns, rows, on() {}, off() {} } });
+  const app = createElement<{ wiring: typeof wiring }>(ClassicApp, { wiring });
+  const ui = render(createElement(ServicesProvider, { services, children: app }));
+  try {
+    await active;
+    expect(manager.getRunningJobs()).toMatchObject([{ responder: true }]);
+    await vi.waitFor(() => expect(stripAnsi(ui.lastFrame() ?? "")).not.toContain(hint), wait);
+    const items = [...services.transcript.getState().byId.values()];
+    expect(items.find(item => item.kind === "tool")).toMatchObject({
+      status: "ok", summary: expect.stringContaining("did not finish within 1000 ms"),
+    });
+    expect(services.transcript.getState().foregroundShellItemId).toBeUndefined();
+    await finish();
+    await vi.waitFor(() => expect(deliveries).toHaveLength(1), wait);
+    expect(deliveries[0]).toContain("done");
+  } finally {
+    ui.unmount();
+    wiring.dispose();
+    await dispose();
+  }
+}, 15000);

@@ -223,7 +223,8 @@ Delegation is **off** by default. Turn it on with `/orchestrator on` (or `/effor
 ## Commands, jobs, interactive terminals, and RTK
 
 - **Parallel commands:** Independent shell checks run concurrently automatically (up to 8 slots based on CPU/memory). Commands sharing files, builds, or ports run sequentially.
-- **Background jobs:** Long servers and commands run in the background — inspect with `/jobs` or `Ctrl+J`, view logs with `/output`. Press `Ctrl+B` on the latest eligible foreground shell command to move it to the background without restarting it (in tmux with default prefix, press `Ctrl+B` twice).
+- **Background jobs:** Inspect jobs with `/jobs` or `Ctrl+J` and view logs with `/output`. Press `Ctrl+B` on the latest eligible foreground shell command to hand it to Responder without restarting it (in tmux with the default prefix, press `Ctrl+B` twice).
+- **Foreground timeouts:** If a monitored `shell.exec` command reaches its deadline (60 seconds by default), clai makes the same handoff automatically. Responder keeps the process and its output, gives the agent a job ID, and delivers the result when the command ends. The agent can stop an unneeded job with `shell.stop`. Use `background:"never"` to stop at the deadline instead. Interactive commands that own the terminal, unmonitored commands, and failed handoffs still time out. Cancellation and permission expiry still apply.
 - **Interactive terminals:** clai drives SSH, Python/Metasploit REPLs, debuggers, and DB consoles across turns. For `sudo` and password prompts, store passwords in `/creds` instead of pasting them into scripts.
 - **Shell output compression (`/rtk`):** Off by default. Enable with `/rtk on` (`install`, `update`, `status`) to compress eligible foreground shell output and save tokens via [rtk](https://github.com/rtk-ai/rtk).
 

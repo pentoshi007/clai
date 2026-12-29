@@ -22,7 +22,6 @@ vi.mock("../../src/commands/providers.js", async original => ({
 }));
 vi.mock("../../src/llm/catalog-prefetch.js", () => ({ prefetchProviderCatalog: async () => undefined }));
 
-const sessionId = "native-handoff";
 const route = { provider: "openai", model: "gpt-4o-mini" } as const;
 const command = `"${process.execPath}" run.cjs`;
 const summary = "The original command finished and printed fixture-final.";
@@ -31,7 +30,7 @@ function call(id: string, name: string, args: Record<string, unknown>): Completi
   return { ...route, text: "", finishReason: "tool_calls", toolCalls: [{ id, name, args }] };
 }
 
-async function prepareSession() {
+async function prepareSession(sessionId: string, manual: boolean) {
   const dir = await mkdtemp(join(tmpdir(), "clai-native-handoff-"));
   const terminal = Promise.withResolvers<void>();
   const offers: string[] = [];
@@ -46,7 +45,7 @@ async function prepareSession() {
       const item = state.byId.get(state.foregroundShellItemId);
       if (item?.kind !== "tool" || !item.foregroundJobId) return;
       offers.push(item.foregroundJobId);
-      jobManager.backgroundShell(sessionId, item.foregroundJobId);
+      if (manual) jobManager.backgroundShell(sessionId, item.foregroundJobId);
     },
   });
   const unsubscribe = jobManager.subscribe(change => {
@@ -77,13 +76,16 @@ function snapshot(request: CompletionRequest) {
   return { messages: structuredClone(request.messages), tools: JSON.stringify(request.tools), thinking: request.thinking };
 }
 
-it("continues the real tool loop, preserves its prefix and consumes the handed-off child exactly once", async () => {
-  const h = await prepareSession();
+it.each(["manual", "timeout"])("continues the real tool loop and consumes the %s handoff once", async mode => {
+  const sessionId = `native-handoff-${mode}`;
+  const manual = mode === "manual";
+  const launch = manual ? { background: "never", timeoutMs: 6000 } : { timeoutMs: 1000 };
+  const h = await prepareSession(sessionId, manual);
   const requests: ReturnType<typeof snapshot>[] = [];
   let linked: Awaited<ReturnType<typeof loadPlan>>;
   stream.mockImplementation(async request => {
     requests.push(snapshot(request));
-    if (requests.length === 1) return call("foreground", "shell.exec", { command, cwd: h.dir, background: "never", timeoutMs: 6000 });
+    if (requests.length === 1) return call("foreground", "shell.exec", { command, cwd: h.dir, ...launch });
     const jobId = h.offers[0];
     if (!jobId) return { ...route, text: "No handoff", finishReason: "stop" };
     if (requests.length === 2) {
@@ -106,6 +108,8 @@ it("continues the real tool loop, preserves its prefix and consumes the handed-o
   expect(h.offers, receipt).toHaveLength(1);
   const jobId = h.offers[0]!;
   expect(receipt).toContain(launchFollowUp(jobId, true));
+  expect(receipt).toContain(`shell.stop {"id":"${jobId}"}`);
+  expect(receipt?.includes("did not finish within 1000 ms")).toBe(!manual);
   expect(second?.tools).toEqual(first?.tools);
   expect(second?.thinking).toEqual(first?.thinking);
   expect(second?.messages.slice(0, first!.messages.length)).toEqual(first!.messages);

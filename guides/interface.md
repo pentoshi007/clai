@@ -27,7 +27,7 @@ The interface follows the OS where clai runs (WSL and SSH sessions on Linux use 
 - **Settings (`/settings`):** `↑`/`↓` or `Tab`/`Shift+Tab` to move, `←`/`→` or `Enter`/`Space` to toggle, type to filter, `Esc` to close. Changes save immediately.
 - **Tool cards:** Previews show the first 3 lines. Press `Ctrl+O` (or click `+ click to expand`) to expand; `Ctrl+T` toggles finished reasoning blocks. Large outputs open in the built-in pager.
 - **Queue vs steer:** While the agent runs, press `Tab` (with suggestion menu closed) to switch between steering the current turn and queueing for the next turn. In Classic, `Ctrl+Z` (Control on macOS; alias `Alt+Q`) hides/shows queued message blocks without deleting them.
-- **Background a running command:** Press `Ctrl+B` on the latest eligible foreground shell card to keep the process running in the background while the agent continues (in tmux with default prefix, press `Ctrl+B` twice).
+- **Background a running command:** Press `Ctrl+B` on the latest eligible foreground shell card to keep the process running in the background while the agent continues (in tmux with default prefix, press `Ctrl+B` twice). Eligible commands also move to Responder automatically at their foreground deadline unless `background:"never"` was set. Find the job in `/jobs` or ask the agent to stop it.
 - **Cancel vs quit:** Double-press `Esc` (or click `esc: cancel` in OpenTUI) to stop only the main agent while background jobs and subagents keep running. `Ctrl+C` aborts active work; press again to quit.
 - **Task pane (OpenTUI):** Click `+`/`−` or **Expand all**/**Collapse all**. When focused: `↑`/`↓` select, `Enter` toggle, `→`/`←` expand/collapse, `E`/`C` expand/collapse all, `PageUp`/`PageDown` scroll, `Ctrl+P` full plan view.
 

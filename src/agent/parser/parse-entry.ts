@@ -1,148 +1,124 @@
-import type { ToolCall } from "../../types.js";
-import { toolInputText } from "./assistant-markup.js";
-import { DEEPSEEK_TOOL_CALL_RE, KIMI_TOOL_CALL_RE, parseAllBracketedToolCalls, parseAllDsmlToolCalls, parseAllIdTaggedToolCalls, parseAllOpenSepToolCalls, parseAllToCodeToolCalls, parseBracketedToolCall, parseDeepseekToolCall, parseDsmlToolCall, parseIdTaggedToolCall, parseKimiToolCall, parseOpenSepToolCall, parseToCodeToolCall, tryJson } from "./vendor-protocols.js";
+import type { ChatMessage, ToolCall } from "../../types.js";
+import { resolveTurnEndReason } from "../turn-end-reasons.js";
+import { readToolInput } from "./assistant-markup.js";
+import type { NamedToolSpan } from "./named-tools.js";
+import {
+  DEEPSEEK_TOOL_CALL_RE, KIMI_TOOL_CALL_RE, parseAllDsmlToolCalls, parseAllIdTaggedToolCalls,
+  parseAllOpenSepToolCalls, parseAllToCodeToolCalls, parseDeepseekToolCall, parseDsmlToolCall,
+  parseIdTaggedToolCall, parseKimiToolCall, parseOpenSepToolCall, parseToCodeToolCall,
+  resolveTextToolName, tryJson,
+} from "./vendor-protocols.js";
 import { extractBalancedJson, parseXmlToolCall, tryParseCall } from "./xml-protocol.js";
 
 export interface ParseToolCallOptions {
   strict?: boolean | undefined;
+  fromThinking?: boolean;
 }
 
-export function parseToolCall(
-  text: string,
-  options: ParseToolCallOptions = {},
-): ToolCall | undefined {
-  text = toolInputText(text);
-  if (!text) return undefined;
-  const fenced = text.match(/```tool\s*\n?([\s\S]*?)```/i);
-  if (fenced?.[1]) {
-    const call = tryParseCall(fenced[1]);
+function namedCall(span: NamedToolSpan): ToolCall | undefined {
+  if (!span.raw) return;
+  const args = tryJson(span.raw);
+  if (!args) return;
+  const name = resolveTextToolName(span.name);
+  if (typeof args.name !== "string" || !args.args) return { name, args };
+  if (resolveTextToolName(args.name) !== name) return;
+  const call = tryParseCall(span.raw);
+  if (call) return { name, args: call.args };
+}
+
+function idProblem(spans: readonly NamedToolSpan[], history: readonly ChatMessage[]) {
+  const ids = spans.flatMap(span => span.id ? [span.id] : []);
+  if (!ids.length) return;
+  const seen = new Set(ids);
+  if (ids.length !== seen.size) return "duplicate call IDs";
+  if (history.some(message => message.toolCalls?.some(call => seen.has(call.id)))) return "previously issued call IDs";
+}
+
+export function namedToolProblem(text: string, history: readonly ChatMessage[]): string | undefined {
+  if (!/\[tool|<\w+[._]|<tool_call\s|turn[._]end/i.test(text)) return;
+  return prepareCalls(text, false, history).malformed;
+}
+
+function prepareCalls(text: string, fromThinking = false, history: readonly ChatMessage[] = []) {
+  const { source, spans, end } = readToolInput(text);
+  const candidates: CallCandidate[] = [];
+  if (fromThinking) return { source, candidates };
+  const invalid = "incomplete or invalid tool markup";
+  const problem = end?.incomplete ? invalid : idProblem(spans, history);
+  if (problem) return { source: "", candidates, malformed: problem };
+  for (const span of spans) {
+    const call = namedCall(span);
+    if (!call) return { source: "", candidates: [], malformed: span.simulated ? "simulated tool results" : invalid };
+    candidates.push({ index: span.index, id: span.id, call });
+  }
+  if (end?.reason && resolveTurnEndReason(end.reason)) {
+    const args = { reason: end.reason, ...(end.answer ? { summary: end.answer } : {}) };
+    candidates.push({ index: text.length, call: { name: "turn.end", args } });
+  }
+  return { source, candidates };
+}
+
+const TEXT_PROTOCOLS = [
+  parseXmlToolCall, parseIdTaggedToolCall, parseDsmlToolCall, parseOpenSepToolCall,
+  parseKimiToolCall, parseDeepseekToolCall, parseToCodeToolCall,
+];
+
+const LOOSE_JSON = [
+  /#{1,3}\s*tool\s*\n\s*(\{[\s\S]*\})/i,
+  /\*\*tool\*\*\s*\n\s*(\{[\s\S]*\})/i,
+  /```\w*\s*\n?([\s\S]*?)```/,
+  /(\{"name"\s*:\s*"[^"]+"\s*,\s*"args"\s*:\s*\{[\s\S]*?\}\s*\})\s*$/,
+];
+
+function parseLooseCall(text: string): ToolCall | undefined {
+  for (const pattern of LOOSE_JSON) {
+    const raw = pattern.exec(text)?.[1];
+    if (!raw) continue;
+    const call = tryParseCall(raw);
     if (call) return call;
   }
+}
 
-  const xmlCall = parseXmlToolCall(text);
-  if (xmlCall) return xmlCall;
-
-  const idTagged = parseIdTaggedToolCall(text);
-  if (idTagged) return idTagged;
-
-  const dsml = parseDsmlToolCall(text);
-  if (dsml) return dsml;
-
-  const openSep = parseOpenSepToolCall(text);
-  if (openSep) return openSep;
-
-  const kimi = parseKimiToolCall(text);
-  if (kimi) return kimi;
-
-  const deepseek = parseDeepseekToolCall(text);
-  if (deepseek) return deepseek;
-
-  const bracketed = parseBracketedToolCall(text);
-  if (bracketed) return bracketed;
-
-  const toCode = parseToCodeToolCall(text);
-  if (toCode) return toCode;
-
-  if (options.strict) return undefined;
-
-  const heading = text.match(/#{1,3}\s*tool\s*\n\s*(\{[\s\S]*\})/i);
-  if (heading?.[1]) {
-    const call = tryParseCall(heading[1]);
+export function parseToolCall(text: string, options: ParseToolCallOptions = {}): ToolCall | undefined {
+  const { source, candidates } = prepareCalls(text, options.fromThinking);
+  if (candidates.length) return findCallCandidates(source, candidates).find(entry => entry.call)?.call;
+  if (!source) return;
+  const fence = source.match(/```tool\s*\n?([\s\S]*?)```/i)?.[1];
+  const fenced = fence && tryParseCall(fence);
+  if (fenced) return fenced;
+  for (const parse of TEXT_PROTOCOLS) {
+    const call = parse(source);
     if (call) return call;
   }
+  if (!options.strict) return parseLooseCall(source);
+}
 
-  const bold = text.match(/\*\*tool\*\*\s*\n\s*(\{[\s\S]*\})/i);
-  if (bold?.[1]) {
-    const call = tryParseCall(bold[1]);
-    if (call) return call;
-  }
-
-  const anyFenced = text.match(/```\w*\s*\n?([\s\S]*?)```/);
-  if (anyFenced?.[1]) {
-    const call = tryParseCall(anyFenced[1]);
-    if (call) return call;
-  }
-
-  const trailingJson = text.match(
-    /(\{"name"\s*:\s*"[^"]+"\s*,\s*"args"\s*:\s*\{[\s\S]*?\}\s*\})\s*$/,
-  );
-  if (trailingJson?.[1]) {
-    const call = tryParseCall(trailingJson[1]);
-    if (call) return call;
-  }
-
-  return undefined;
+function lastOpenerTail(text: string, pattern: RegExp): string | undefined {
+  const last = [...text.matchAll(pattern)].at(-1);
+  if (last) return text.slice(last.index + last[0].length);
 }
 
 export function looksLikeTruncatedToolCall(text: string): boolean {
-  const openFence = /```tool\s*\n?/i.test(text);
-  const closeFence = /```tool[\s\S]*?```/i.test(text);
-  if (openFence && !closeFence) return true;
-  const jsonStart = text.search(
-    /\{\s*"name"\s*:\s*"[A-Za-z][\w.]*"\s*,\s*"args"/,
-  );
-  if (jsonStart >= 0) {
-    const slice = text.slice(jsonStart);
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    let balanced = false;
-    for (const ch of slice) {
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (ch === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (ch === '"') inString = !inString;
-      if (inString) continue;
-      if (ch === "{") depth += 1;
-      else if (ch === "}") {
-        depth -= 1;
-        if (depth === 0) {
-          balanced = true;
-          break;
-        }
-      }
-    }
-    if (!balanced) return true;
-  }
-  const idOpeners = [...text.matchAll(/<tool_call:[A-Za-z0-9_-]+>/gi)];
-  const lastOpener = idOpeners[idOpeners.length - 1];
-  if (lastOpener?.index !== undefined) {
-    const after = text.slice(lastOpener.index + lastOpener[0].length);
-    if (!/<\/tool_call\b/i.test(after)) return true;
-  }
-  const bracketOpeners = [...text.matchAll(/\[(?:tool[ _]?call|toolcall|tool)\s*[:=]/gi)];
-  const lastBracketOpener = bracketOpeners[bracketOpeners.length - 1];
-  if (lastBracketOpener?.index !== undefined) {
-    const after = text.slice(lastBracketOpener.index + lastBracketOpener[0].length);
-    if (!extractBalancedJson(after)) return true;
-  }
-  const toCodeOpeners = [
-    ...text.matchAll(/(?:^|\s)to\s*=\s*["']?(?:functions\.)?[A-Za-z][\w.]*?["']?\s+code\s*:/gi),
-  ];
-  const lastToCodeOpener = toCodeOpeners[toCodeOpeners.length - 1];
-  if (lastToCodeOpener?.index !== undefined) {
-    const after = text.slice(lastToCodeOpener.index + lastToCodeOpener[0].length);
-    if (!extractBalancedJson(after)) return true;
-  }
-  return false;
+  if (prepareCalls(text).malformed) return true;
+  if (/```tool/i.test(text) && !/```tool[\s\S]*?```/i.test(text)) return true;
+  const start = text.search(/\{\s*"name"\s*:\s*"[A-Za-z][\w.]*"\s*,\s*"args"/);
+  if (start >= 0 && !extractBalancedJson(text.slice(start))) return true;
+  const idTail = lastOpenerTail(text, /<tool_call:[A-Za-z0-9_-]+>/gi);
+  if (idTail !== undefined && !/<\/tool_call\b/i.test(idTail)) return true;
+  const codeTail = lastOpenerTail(text, /(?:^|\s)to\s*=\s*["']?(?:functions\.)?[A-Za-z][\w.]*?["']?\s+code\s*:/gi);
+  return codeTail !== undefined && !extractBalancedJson(codeTail);
 }
 
-type CallCandidate = { index: number; call: ToolCall | undefined };
+type CallCandidate = { index: number; call: ToolCall | undefined; id?: string | undefined };
 
-function findCallCandidates(text: string): CallCandidate[] {
-  const found: CallCandidate[] = [];
+function findCallCandidates(text: string, found: CallCandidate[]): CallCandidate[] {
   for (const match of text.matchAll(/```tool\s*\n?([\s\S]*?)```/gi)) {
     found.push({ index: match.index, call: tryParseCall(match[1] ?? "") });
   }
   for (const match of text.matchAll(/<tool_call>([\s\S]*?)<\/tool_call>/gi)) {
     found.push({ index: match.index, call: parseXmlToolCall(match[0]) });
   }
-  for (const parse of [parseAllIdTaggedToolCalls, parseAllDsmlToolCalls, parseAllOpenSepToolCalls, parseAllBracketedToolCalls, parseAllToCodeToolCalls]) {
+  for (const parse of [parseAllIdTaggedToolCalls, parseAllDsmlToolCalls, parseAllOpenSepToolCalls, parseAllToCodeToolCalls]) {
     for (const entry of parse(text)) found.push(entry);
   }
   for (const pattern of [KIMI_TOOL_CALL_RE, DEEPSEEK_TOOL_CALL_RE]) {
@@ -166,12 +142,12 @@ function addFunctionCalls(found: CallCandidate[], text: string): void {
   }
 }
 
-export function parseToolCallSlots(text: string): (ToolCall | undefined)[] {
-  const source = toolInputText(text);
-  if (!source) return [];
+export function parseToolCallSlots(text: string, fromThinking = false) {
+  const { source, candidates } = prepareCalls(text, fromThinking);
   const maxPerTool = 5;
   const accepted = new Map<string, { index: number; call: ToolCall }[]>();
-  return findCallCandidates(source).map(({ index, call }) => {
+  const found = findCallCandidates(source, candidates);
+  const slots = found.map(({ index, call }) => {
     if (!call) return undefined;
     const prior = accepted.get(call.name) ?? [];
     if (prior.length >= maxPerTool) return undefined;
@@ -184,10 +160,11 @@ export function parseToolCallSlots(text: string): (ToolCall | undefined)[] {
     accepted.set(call.name, prior);
     return call;
   });
+  return { slots, ids: found.map(entry => entry.id) };
 }
 
 export function parseAllToolCalls(text: string): ToolCall[] {
-  return parseToolCallSlots(text).filter(call => call !== undefined);
+  return parseToolCallSlots(text).slots.filter(call => call !== undefined);
 }
 
 const MUTATING_TOOL_NAMES = new Set([

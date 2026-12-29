@@ -112,7 +112,7 @@ clai pairs **2 identities** with **3 modes**.
 - **Goals (`/goal <condition>`):** Keeps working turn after turn until an evaluator confirms the condition holds.
 - **Persistent sessions (`/minimise`):** Detach while the agent keeps running; reattach later or from multiple terminals/SSH windows at once.
 - **Parallel subagents (`/orchestrator on`):** Delegate independent research or implementation tasks (1–6 workers; Git worktree isolation for edits).
-- **Interactive terminals & background jobs:** Drive SSH, REPLs, debuggers, and DB consoles across turns; send long foreground commands to the background with `Ctrl+B`.
+- **Interactive terminals & background jobs:** Drive SSH, REPLs, debuggers, and DB consoles across turns. Eligible foreground commands move to Responder at timeout without restarting. Press `Ctrl+B` to move one sooner.
 - **[Browser automation](guides/usage.md#browser-automation):** `clai browser attach` verifies your running Chrome Default profile and pins one tab per agent. Supports batched actions, existing logins and local test-account TOTP; never silently switches profiles.
 - **MCP servers (`/mcp`):** Built-in `chrome`, `firefox`, `caido`, and `zap`, plus `burp-dast`, `gmail`, 12 catalog presets, and custom stdio/HTTP/SSE/OAuth servers.
 - **Reverse engineering (`/rea` / `@rea`):** On-demand Reverse Engineer Anything for binaries, Electron/JS, .NET, Android, firmware, and captures — installs without npm, plus optional Ghidra and JDK 21 installers.

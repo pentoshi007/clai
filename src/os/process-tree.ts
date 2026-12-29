@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { readdir, readFile } from "node:fs/promises";
 
 export type TreeSignalOutcome = "sent" | "gone" | "failed";
 
@@ -24,6 +25,31 @@ export function processGroupAlive(processGroupId: number | undefined): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+async function linuxGroupMemberState(pid: string, group: number): Promise<string | undefined> {
+  const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+  const end = stat.lastIndexOf(")");
+  const [state, , pgid] = stat.slice(end + 2).split(" ", 3);
+  if (end < 0 || !state || !pgid) throw new Error("Invalid process status");
+  return Number(pgid) === group ? state : undefined;
+}
+
+export async function groupHasOnlyZombies(group: number | undefined): Promise<boolean> {
+  if (!group || process.platform !== "linux") return false;
+  let found = false;
+  try {
+    const pids = (await readdir("/proc")).filter(entry => /^\d+$/.test(entry));
+    for (const pid of pids) {
+      const state = await linuxGroupMemberState(pid, group);
+      if (!state) continue;
+      if (state !== "Z") return false;
+      found = true;
+    }
+  } catch {
+    return false;
+  }
+  return found;
 }
 
 function windowsTaskkill(pid: number, force: boolean): TreeSignalOutcome {

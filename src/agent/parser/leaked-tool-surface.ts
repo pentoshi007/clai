@@ -1,7 +1,9 @@
 import { extractBalancedJson } from "./xml-protocol.js";
 
-const LEAKED_HEADER_NAME =
-  "(?:tool|tool_call|tool_result|str_replace_editor|shell[_.]exec|shell[_.]jobs|shell[_.]tail|shell[_.]stop|shell[_.]wait|terminal[_.](?:start|send|read|status|list|close)|fs[_.](?:read|write|writeMany|edit|replaceLines|append|delete)|http[_.]fetch|web[_.]fetch|web[_.]search|pdf[_.]read|image[_.](?:view|ocr)|plan[_.](?:create|update|clear)|task[_.](?:add|move|update)|job[_.]read|user[_.]ask|mcp[_.](?:list|tools|call|enable|connect|login|add)|rea[_.]manage)";
+export const TOOL_HEADER_NAME =
+  "(?:shell[_.](?:exec|jobs|tail|stop|wait)|terminal[_.](?:start|send|read|status|list|close)|fs[_.](?:read|write|writeMany|write_many|edit|replaceLines|replace_lines|append|delete)|http[_.]fetch|web[_.](?:fetch|search)|pdf[_.]read|image[_.](?:view|ocr)|plan[_.](?:create|update|clear)|task[_.](?:add|move|update)|job[_.]read|user[_.]ask|mcp[_.](?:list|tools|call|enable|connect|login|add|search|execute)|rea[_.]manage|skill[_.](?:list|load)|creds[_.](?:list|get)|instructions[_.]record|subagent[_.](?:start|wait))";
+
+const LEAKED_HEADER_NAME = `(?:tool|tool_call|tool_result|str_replace_editor|${TOOL_HEADER_NAME})`;
 
 const BARE_TOOL_JSON_RE = new RegExp(
   `(^|\\n)[ \\t]*(${LEAKED_HEADER_NAME})[ \\t]*\\r?\\n[ \\t]*\\{`,
