@@ -7,6 +7,7 @@ import { openArtifact, type ShellArtifact } from "./artifact.js";
 import { chooseStdio, takeOverCookedStdin } from "./capture.js";
 import { CapturedOutput, type StopReason } from "./captured-output.js";
 import type { ShellExecAttemptResult } from "./exec-attempt.js";
+import type { OfferForegroundShell } from "./foreground.js";
 import { DEFAULT_TIMEOUT_MS, launchErrorOutput } from "./internals.js";
 
 type CapturedCommand = ShellExecArgs & { argv?: string[]; stdinText?: string | undefined };
@@ -34,7 +35,8 @@ class ForegroundProcess {
   private timeout: NodeJS.Timeout | undefined;
   private forceKill: NodeJS.Timeout | undefined;
   private stopReason: StopReason | undefined;
-  private withdraw: (() => void) | undefined;
+  private offer: ReturnType<OfferForegroundShell> | undefined;
+  private handoffFailure: string | undefined;
 
   constructor(
     private readonly child: ChildProcess,
@@ -56,7 +58,8 @@ class ForegroundProcess {
     child.stdout?.on("data", this.stdout);
     child.stderr?.on("data", this.stderr);
     args.signal?.addEventListener("abort", this.abort, { once: true });
-    this.timeout = setTimeout(() => this.stop("timeout"), args.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const budget = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.timeout = setTimeout(() => this.onTimeout(budget), budget);
     if (args.stdinText !== undefined) {
       child.stdin?.on("error", () => {});
       child.stdin?.end(args.stdinText);
@@ -66,13 +69,21 @@ class ForegroundProcess {
   private readonly onSpawn = (): void => {
     this.args.onSpawn?.();
     if (this.restoreStdin || this.stopReason || !this.output.streams) return;
-    this.withdraw = this.args.offerForeground?.(this.child, this.output.streams, this.transfer);
+    this.offer = this.args.offerForeground?.(this.child, this.output.streams, this.transfer);
   };
 
   private readonly withdrawOffer = (): void => {
-    this.withdraw?.();
-    this.withdraw = undefined;
+    const offer = this.offer;
+    this.offer = undefined;
+    offer?.withdraw();
   };
+
+  private onTimeout(budget: number): void {
+    const receipt = this.offer?.promoteOnTimeout?.(budget);
+    if (receipt?.ok) return;
+    this.handoffFailure = receipt?.output;
+    this.stop("timeout");
+  }
 
   private readonly transfer = (receipt: ToolResult): void => {
     this.cleanup();
@@ -110,6 +121,7 @@ class ForegroundProcess {
 
   private readonly onClose = (code: number | null): void => {
     const result = this.output.result(code, this.args.signal?.aborted ? "abort" : this.stopReason);
+    if (this.handoffFailure) result.output += `\nResponder handoff failed: ${this.handoffFailure}`;
     this.cleanup();
     if (!this.artifact) return this.resolve(result);
     void this.artifact.finalize(result).then(this.resolve, () => this.resolve(result));

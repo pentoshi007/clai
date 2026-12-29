@@ -128,7 +128,7 @@ export function formatToolArgs(call: ToolCall): string {
   }
   if (call.name === "image.ocr" || call.name === "pdf.read")
     return String(call.args.path ?? "");
-  if (call.name === "http.fetch" || call.name === "web.fetch")
+  if (call.name === "web.fetch")
     return String(call.args.url ?? "");
   if (call.name === "web.search") return String(call.args.query ?? "");
   if (call.name === "pkg.install") return String(call.args.tool ?? "");

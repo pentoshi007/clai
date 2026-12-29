@@ -79,17 +79,6 @@ describe("fetch delivery through the real agent", () => {
     expect(await readdir(dir)).toEqual([]);
   });
 
-  it("delivers raw HTTP markup and metadata together in a single request", async () => {
-    const source = `<main>${text}</main><!-- last byte -->`;
-    const fetch = vi.fn(async () => new Response(source, { headers: { "content-type": "text/html" } }));
-    vi.stubGlobal("fetch", fetch);
-    const delivered = await nextModelMessage({ name: "http.fetch", args: { url } });
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(delivered.includes(source)).toBe(true);
-    expect(delivered).toContain("bodySha256=");
-    expect(await readdir(dir)).toEqual([]);
-  });
-
   it("uses the smaller session budget to substitute a usable reference, not a clipped page", async () => {
     const delivered = await nextModelMessage({ name: "web.fetch", args: { url } }, 32_000);
     const files = await readdir(dir);
@@ -124,8 +113,8 @@ describe("fetch batch delivery and selection", () => {
     expect(page).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["http.fetch", "web.fetch"])("allows a URL-only %s call and advertises all selectors as optional", (name) => {
-    const schema = getToolDefinitions({ names: [name] })[0]!.parameters;
+  it("allows a URL-only web.fetch call and advertises all selectors as optional", () => {
+    const schema = getToolDefinitions({ names: ["web.fetch"] })[0]!.parameters;
     expect(schema.required).toEqual(["url"]);
     for (const key of ["maxBytes", "maxOutputBytes", "topLines", "bottomLines"]) {
       expect(schema.properties[key]).toMatchObject({ type: "integer", minimum: 0 });
@@ -140,9 +129,8 @@ it.each([
   ["gemini", "gemini-2.5-pro", "gemini"],
 ] as const)("keeps %s/%s %s prefixes across inline, spilled, and selected results", async (provider, model, route) => {
   const requests: Prefix[] = [];
-  const http = vi.fn(async () => new Response("start\n" + "body\n".repeat(32_000) + "SAVED_ONLY\n" + "end\n".repeat(1000)));
-  vi.stubGlobal("fetch", http);
-  const first = [{ name: "web.fetch", args: { url } }, { name: "http.fetch", args: { url: `${url}/large` } }];
+  page.mockReturnValueOnce(text).mockReturnValueOnce("start\n" + "body\n".repeat(32_000) + "SAVED_ONLY\n" + "end\n".repeat(1000));
+  const first = [{ name: "web.fetch", args: { url } }, { name: "web.fetch", args: { url: `${url}/large` } }];
   const search = { name: "web.search", args: { query: "docs", fetchTop: 2 } };
   const selected = { name: "web.fetch", args: { url: `${url}/part`, topLines: 2, maxOutputBytes: 200 } };
   const rounds = [first, [selected], [search]];
@@ -158,8 +146,7 @@ it.each([
     toolCalling: "native", autoConfirm: true, maxSteps: 6,
   });
   expect(requests).toHaveLength(rounds.length + 1);
-  expect(http).toHaveBeenCalledTimes(1);
-  expect(page).toHaveBeenCalledTimes(4);
+  expect(page).toHaveBeenCalledTimes(5);
   const files = await readdir(dir);
   expect(files).toHaveLength(1);
   for (const [index, next] of requests.slice(1).entries()) {

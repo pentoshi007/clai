@@ -2,8 +2,8 @@
  * SSRF guard — classifies an address (or hostname literal) as
  * private/loopback/link-local/cloud-metadata/CGNAT. Single source of truth
  * for address classification: `web.fetch` (classifier branch + per-hop
- * resolution check), `src/safety/classifier.ts`, and the legacy
- * `http.fetch` check (via {@link isBlockedAddress}) all delegate here.
+ * resolution check), `src/safety/classifier.ts`, and `isBlockedAddress`
+ * all delegate here.
  */
 
 import net from "node:net";
@@ -56,7 +56,7 @@ export function classifyHost(hostname: string): AddressClassification | null {
 }
 
 /**
- * Legacy boolean shape preserved for the existing `http.fetch` SSRF check.
+ * Legacy boolean shape preserved for engagement-policy SSRF checks.
  *
  * Returns `true` whenever {@link classifyHost} would return a non-null
  * classification, plus a small additional set of historically-blocked

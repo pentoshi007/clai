@@ -56,6 +56,7 @@ import { parseFsReadSections } from "../../../tools/fs/read-sections.js";
 import { middleClipText, renderColumns } from "../../../ui-core/rendering/text-width.js";
 import { ToolStatusBall } from "./tool-status-ball.js";
 import { subagentCallRows, subagentCallTarget, type SubagentCallRow, type SubagentCallTone } from "../../../ui-core/rendering/subagent-call-rows.js";
+import { jobCallCard } from "../../../ui-core/rendering/job-call-rows.js";
 import { useServices } from "../../../ui-core/react/providers.js";
 
 const MARKDOWN_PREVIEWS = new ObjectRenderCache<ToolItem, StyledLine[]>(24 * 1024 * 1024);
@@ -360,9 +361,15 @@ function useCardContent(props: CardProps) {
   const paneWidth = contentWidth ?? termWidth - 6;
   const innerWidth = Math.max(0, paneWidth - 4);
   const tail = spool.tail(item.toolCallId);
-  const presentation = presentTool(item);
-  const agentRows = useMemo(() => item.status === "blocked" ? undefined : subagentCallRows(item.name, tail, item.argsDisplay),
-    [item.status, item.name, item.argsDisplay, tail]);
+  const basePresentation = presentTool(item);
+  const compact = useMemo(() => {
+    if (item.status === "blocked") return undefined;
+    const agent = subagentCallRows(item.name, tail, item.argsDisplay);
+    if (agent) return { rows: agent };
+    return jobCallCard(item, tail);
+  }, [item, tail]);
+  const presentation = compact?.title ? { ...basePresentation, name: compact.title } : basePresentation;
+  const agentRows = compact?.rows;
   const opensAgent = useMemo(() => agentRows !== undefined && subagentCallTarget(item.name, tail) !== undefined, [agentRows, item.name, tail]);
   const pagerOnly = item.name === "fs.read" || item.name === "image.view" || agentRows !== undefined;
   const batchName = isBatchToolName(item.name);

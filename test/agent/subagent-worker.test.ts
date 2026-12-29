@@ -126,7 +126,7 @@ describe("isolated read-only subagent worker", () => {
     expect(requests[0]!.messages).toEqual(snapshots[0]);
     expect(requests[1]!.messages.slice(0, 2)).toEqual(snapshots[0]);
     expect(requests[0]!.tools).toBe(requests[1]!.tools);
-    expect(requests[0]!.tools!.map((tool) => tool.name).sort()).toEqual(["fs.read", "http.fetch", "image.ocr", "image.view", "main.send", "pdf.read", "plan.create", "shell.exec", "skill.list", "skill.load", "task.add", "task.update", "web.fetch", "web.search"]);
+    expect(requests[0]!.tools!.map((tool) => tool.name).sort()).toEqual(["fs.read", "image.ocr", "image.view", "main.send", "pdf.read", "plan.create", "shell.exec", "skill.list", "skill.load", "task.add", "task.update", "web.fetch", "web.search"]);
     expect(requests[0]!.messages[0]!.content).not.toContain(input.run.prompt);
     expect(requests[0]!.messages[0]!.content).not.toContain(cwd);
     expect(requests[0]!.messages[0]!.content.length).toBeLessThan(1800);

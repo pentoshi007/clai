@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import type { ClientRequest } from "node:http";
@@ -9,7 +8,6 @@ import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatToolContext } from "../../src/agent/tool-output-formatting.js";
 import { fsRead } from "../../src/tools/fs.js";
-import { httpFetch } from "../../src/tools/http.js";
 import { webFetch } from "../../src/tools/web/fetch.js";
 import type { WebFetchArgs } from "../../src/tools/web/types.js";
 
@@ -37,18 +35,12 @@ function page(chunks: Iterable<Buffer> | AsyncIterable<Buffer>, headers: Record<
   return { httpsRequest, fetch: (args: Partial<WebFetchArgs> = {}) => webFetch({ url, ...args }, { core }) };
 }
 
-function mockHttp(body: BodyInit, headers: Record<string, string> = {}) {
-  const fetch = vi.fn(async () => new Response(body, { headers }));
-  vi.stubGlobal("fetch", fetch);
-  return fetch;
-}
-
 const longText = ["head", "a".repeat(36_000), "MIDDLE_SENTINEL", "b".repeat(36_000), "tail"].join("\n");
 const largeText = ["first line", "background\n".repeat(48_000), "MATCH_ONCE", "更多内容\n".repeat(40_000), "last line"].join("\n");
 
 describe("complete first fetch", () => {
-  it.each(["web.fetch", "http.fetch"])("passes a normal %s page to the model without losing its middle", (name) => {
-    expect(formatToolContext({ name, args: { url } }, { ok: true, output: longText }) === longText).toBe(true);
+  it("passes a normal web.fetch page to the model without losing its middle", () => {
+    expect(formatToolContext({ name: "web.fetch", args: { url } }, { ok: true, output: longText }) === longText).toBe(true);
   });
 
   it("reads through a large compressed document before deciding whether its text fits", async () => {
@@ -76,35 +68,32 @@ describe("complete first fetch", () => {
 });
 
 describe("oversized fetch delivery", () => {
-  it.each(["web.fetch", "http.fetch"])("makes oversized %s output searchable without a second request", async (name) => {
+  it("makes oversized web.fetch output searchable without a second request", async () => {
     const source = page([Buffer.from(largeText)], { "content-type": "text/plain" });
-    const request = mockHttp(largeText);
-    const result = name === "web.fetch" ? await source.fetch() : await httpFetch(url);
+    const result = await source.fetch();
     expect(result.ok).toBe(true);
     expect(result.outputPath).toBeTruthy();
     expect(result.truncated).toBe(false);
     expect(result.stats?.bytesRead).toBe(Buffer.byteLength(largeText));
     expect(result.output.length).toBeLessThan(10_000);
-    const context = formatToolContext({ name, args: { url } }, result);
+    const context = formatToolContext({ name: "web.fetch", args: { url } }, result);
     expect(context).toContain(result.outputPath);
     expect(context).toContain("fs.read");
     expect(context).not.toMatch(/raise maxBytes|not persisted|head\/tail shown/);
     const file = result.outputPath!;
     const saved = await readFile(file, "utf8");
     expect(saved.endsWith(largeText)).toBe(true);
-    if (name === "http.fetch") expect(saved.slice(0, 1024)).toContain(createHash("sha256").update(largeText).digest("hex"));
     if (process.platform !== "win32") expect((await stat(file)).mode & 0o077).toBe(0);
     const match = await fsRead(file, { pattern: "MATCH_ONCE", context: 0 });
     expect(match.output).toContain("MATCH_ONCE");
-    expect(name === "web.fetch" ? source.httpsRequest : request).toHaveBeenCalledTimes(1);
+    expect(source.httpsRequest).toHaveBeenCalledTimes(1);
     expect(await readdir(dir)).toHaveLength(1);
   });
 
-  it.each(["web.fetch", "http.fetch"])("honors head/tail selection across a large %s capture", async (name) => {
+  it("honors head/tail selection across a large web.fetch capture", async () => {
     const args = { responsePart: "body", topLines: 1, bottomLines: 1 } as const;
-    mockHttp(largeText);
     const source = page([Buffer.from(largeText)], { "content-type": "text/plain" });
-    const result = name === "web.fetch" ? await source.fetch(args) : await httpFetch(url, args);
+    const result = await source.fetch(args);
     expect(result.output).toBe(`first line\n... (${largeText.split("\n").length - 2} lines omitted)\nlast line`);
     expect(result.truncated).toBe(true);
   });
@@ -144,16 +133,6 @@ describe("fetch boundaries", () => {
     const result = await source.fetch({ responsePart: "body" });
     expect(result.output).toBe("café & crème");
   });
-
-  it("applies strict UTF-8 budgets without altering an already fitting header and body", async () => {
-    mockHttp("😺😺😺");
-    const small = await httpFetch(url, { responsePart: "body", maxOutputBytes: 7 });
-    expect(small.output).toBe("😺");
-    const full = await httpFetch(url, { maxOutputBytes: 2048 });
-    expect(full.truncated).toBe(false);
-    expect(full.output).toContain("bodySha256=");
-    expect(full.output.endsWith("😺😺😺")).toBe(true);
-  });
 });
 
 describe("fetch file lifecycle", () => {
@@ -167,36 +146,6 @@ describe("fetch file lifecycle", () => {
     expect(result.output).toContain("connection interrupted");
     expect(result.outputPath).toBeUndefined();
     expect(await readdir(dir)).toEqual([]);
-  });
-
-  it("does not invent an artifact when the filesystem cannot store one", async () => {
-    const { writeFile } = await import("node:fs/promises");
-    const blocked = join(dir, "file");
-    await writeFile(blocked, "keep");
-    vi.stubEnv("CLAI_ARTIFACT_DIR", blocked);
-    mockHttp(largeText);
-    const result = await httpFetch(url);
-    expect(result.truncated).toBe(true);
-    expect(result.outputPath).toBeUndefined();
-    expect(result.output).toContain("could not save");
-    expect(result.output).toContain("last line");
-    expect(await readFile(blocked, "utf8")).toBe("keep");
-  });
-
-  it("does not create files in private mode", async () => {
-    const { updateConfig } = await import("../../src/store/config.js");
-    updateConfig({ privateMode: true });
-    try {
-      mockHttp(largeText);
-      const result = await httpFetch(url);
-      expect(result.outputPath).toBeUndefined();
-      expect(result.output).toContain("private mode");
-      const tail = await httpFetch(url, { bottomLines: 1 });
-      expect(tail.output).toContain("last line");
-      expect(await readdir(dir)).toEqual([]);
-    } finally {
-      updateConfig({ privateMode: false });
-    }
   });
 });
 
@@ -232,37 +181,6 @@ describe("stream lifecycle and fidelity", () => {
 });
 
 describe("stream completion and cancellation", () => {
-  it("stops reading after an intentional HTTP byte limit and hashes only that prefix", async () => {
-    const cancel = vi.fn();
-    const stream = new ReadableStream({ pull: controller => controller.enqueue(Buffer.from("abcde")), cancel });
-    mockHttp(stream);
-    const result = await httpFetch(url, { maxBytes: 3 });
-    expect(result.output).toContain(createHash("sha256").update("abc").digest("hex"));
-    expect(result.output).toContain("truncated@3");
-    expect(result.output.endsWith("abc")).toBe(true);
-    expect(cancel).toHaveBeenCalledTimes(1);
-  });
-
-  it("releases the HTTP body reader and provisional files on caller cancellation", async () => {
-    const ac = new AbortController();
-    let pulls = 0;
-    const cancel = vi.fn();
-    const stream = new ReadableStream({
-      pull(controller) {
-        if (++pulls === 12) ac.abort();
-        else controller.enqueue(Buffer.alloc(32_768, 97));
-      },
-      cancel,
-    });
-    mockHttp(stream);
-    const result = await httpFetch(url, { signal: ac.signal });
-    expect(result.ok).toBe(false);
-    expect(result.exitCode).toBe(130);
-    expect(stream.locked).toBe(false);
-    expect(cancel).toHaveBeenCalledTimes(1);
-    expect(await readdir(dir)).toEqual([]);
-  });
-
   it("makes even the last article in a long series of HTML chunks available", async () => {
     function* chapters() {
       for (let i = 0; i < 9_000; i++) yield Buffer.from(`<article><h2>Chapter ${i}</h2><p>Node &amp; Bun</p></article>`);

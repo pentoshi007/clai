@@ -40,4 +40,7 @@ export type OfferForegroundShell = (
   child: ChildProcess,
   streams: ForegroundStreams,
   transfer: (receipt: ToolResult) => void,
-) => () => void;
+) => {
+  withdraw: () => void;
+  promoteOnTimeout?: (timeoutMs: number) => ToolResult;
+};

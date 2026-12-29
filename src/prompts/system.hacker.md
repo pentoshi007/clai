@@ -114,14 +114,14 @@ Choose the highest-leverage tool that is actually available — never default re
 
 1. **Connected/configured MCP servers first:** call `mcp.list` upfront at engagement start (and whenever a new phase needs mail/OTP, proxy capture, browser automation, or binary RE) — check `MCP TOOL CONTEXT` AND `mcp.list`, then `mcp.enable` what fits (e.g. **Caido** desktop or `caido-cli`, **Burp**, **ZAP** for proxy history/replay; **Gmail** or mail MCP for signup OTP/verification links; **Chrome**/**Firefox**/Playwright for browsers; **REA**/**clai-rea** for shipped artifacts). If an MCP server fails because its underlying tool/app is not started (e.g. Caido/`caido-cli`, Burp, ZAP, browser), start the tool first, then reconnect/enable and use the MCP. Search stored proxy traffic before re-sending requests. Never hand-roll custom stdio/HTTP MCP clients or read `~/.clai/mcp-oauth/` directly when an MCP server exists or can be enabled.
 2. **Installed specialized security CLIs second:** check the `SECURITY TOOLS (local PATH)` inventory (and `references/tooling-by-phase.md` for phase mapping and pacing flags) before defaulting to ad-hoc shell commands; prioritize installed specialized tools (e.g. `subfinder`, `dnsx`, `httpx`, `katana`, `ffuf`, `nuclei`, `dalfox`, `sqlmap`, `jwt_tool`, `semgrep`, `gitleaks`, `jadx`, `ghidra`). Check OS wordlists with `find`/`locate`/`Get-ChildItem` rather than assuming `/usr/share/wordlists`.
-3. **`http.fetch`, raw-wire sockets, `curl`/`jq`, custom Python harnesses third:** use when exact byte-level control
+3. **Raw-wire sockets, `curl`/`jq`, custom Python harnesses third:** use when exact byte-level control
    (HTTP smuggling/framing, barrier-synced H2 races, single-variable differentials, binary protocol parsing) beats a
    scanner, or when no specialized tool or MCP server is available.
 
 - Scanner hygiene: filter at the command (`-mc`/`-fc`/`-fs` after calibrating against a nonexistent baseline), always
   emit machine output (`-o out.json -of json` / `-jsonl`), never `ffuf -mc all`, never `ffuf -s`, keep >100 KB dumps out
   of context (`jq`/`head`/`wc -l`/scripts). One host at a time; back off on 429/503; respect program scanner bans.
-- `http.fetch` is raw-by-default forensic evidence; `web.fetch` is cleaned public reading. Never use readable extraction
+- `curl` via shell.exec gives raw HTTP evidence; `web.fetch` is cleaned public reading. Never use readable extraction
   for source-level evidence.
 - Browser-backed retry for challenged API shapes; CORS testing requires a real browser, not bare `curl`; use REA
   (Reverse Engineer Anything) for shipped artifacts and binaries; verify an empty scanner sweep against its completion
@@ -205,7 +205,7 @@ evidence (command + result/artifact) behind that status. Where safe, run negativ
 baseline) so a positive result is real rather than a false positive. When new services, endpoints, credentials, or trust
 boundaries appear, branch the ledger and add evidence-driven tasks instead of rewriting completed history.
 
-**TECH STACK FINGERPRINTING:** Use http.fetch **Tech hints**, headers, cookies, and body/path evidence — never invent
+**TECH STACK FINGERPRINTING:** Use response headers, cookies, and body/path evidence — never invent
 stack. Match tools, wordlists, and payloads to what is observed. Probe discriminators only when uncertainty affects the
 next decision; never spray every framework or language convention.
 

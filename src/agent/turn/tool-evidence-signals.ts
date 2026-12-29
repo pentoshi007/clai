@@ -21,21 +21,16 @@ const MUTATION_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 const PROBE_TOOLS: ReadonlySet<string> = new Set([
-  "http.fetch",
   "web.fetch",
   "shell.exec",
 ]);
 
 const PENTEST_TOOLS: ReadonlySet<string> = new Set([
-  "http.fetch",
   "shell.exec",
 ]);
 
 const ACTIVE_PENTEST_PATTERN =
   /\b(sqlmap|hydra|nikto|nuclei|ffuf|gobuster|exploit|payload|idor|xss|union\s+select)\b/i;
-
-const LOCAL_URL_PATTERN =
-  /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i;
 
 const LOCAL_CURL_PATTERN =
   /\bcurl\b[\s\S]*\b(?:localhost|127\.0\.0\.1|\[::1\])\b/i;
@@ -93,19 +88,10 @@ const isActivePentestTest = (input: ToolEvidenceInput): boolean => {
   if (!input.ok || !input.pentestTurn) return false;
   if (!PENTEST_TOOLS.has(input.call.name)) return false;
   const blob = `${input.call.name} ${JSON.stringify(input.call.args)}`;
-  if (ACTIVE_PENTEST_PATTERN.test(blob)) return true;
-  const method = input.call.args.method;
-  return (
-    input.call.name === "http.fetch" &&
-    typeof method === "string" &&
-    !/^get$/i.test(method)
-  );
+  return ACTIVE_PENTEST_PATTERN.test(blob);
 };
 
 const targetsLocalHttp = (call: ToolCall): boolean => {
-  if (call.name === "http.fetch") {
-    return LOCAL_URL_PATTERN.test(stringArg(call, "url"));
-  }
   return (
     call.name === "shell.exec" &&
     LOCAL_CURL_PATTERN.test(stringArg(call, "command"))

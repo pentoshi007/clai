@@ -42,16 +42,17 @@ async function runForegroundShell(
   command: string,
   cwd: string | undefined,
   timeoutMs: number,
-  name: unknown,
+  args: Record<string, unknown>,
   options: ToolRunOptions = {},
 ): Promise<ToolResult> {
   cwd ??= safeCwd();
+  const onTimeout = args.background === "never" ? "stop" : "responder";
   const offerForeground = options.monitor ? jobManager.offerForegroundShell(command, {
     cwd,
-    name: normalizeJobTitle(name, command) ?? "Shell command",
+    name: normalizeJobTitle(args.name, command) ?? "Shell command",
     authorization: options.engagementAuthorization,
     ...responderJobOptions(options),
-  }) : undefined;
+  }, onTimeout) : undefined;
   const run = { cwd, timeoutMs, signal: options.signal, onOutput: options.onOutput, offerForeground };
   if (looksInteractiveStdin(command)) {
     const elevated = await tryRunElevatedWithoutTty(command, { ...run, requestSecret: options.requestSecret });
@@ -100,7 +101,7 @@ export const toolRegistry_SHELL_1: Record<string, ToolHandler> = {
       return { ok: false, exitCode: 1, output: SHELL_JOB_TITLE_REQUIRED };
     }
     if (launch.kind === "foreground") {
-      return runForegroundShell(command, cwd, requestedTimeoutMs ?? DEFAULT_SHELL_TIMEOUT_MS, args.name, options);
+      return runForegroundShell(command, cwd, requestedTimeoutMs ?? DEFAULT_SHELL_TIMEOUT_MS, args, options);
     }
     const job = await startShellJob(command, cwd, launch, options);
     return job.ok && requestedTimeoutMs !== undefined

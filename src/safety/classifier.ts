@@ -116,10 +116,6 @@ function containsPublicTarget(command: string): boolean {
 }
 
 export function isPentestToolCall(call: ToolCall): boolean {
-  if (call.name === "http.fetch") {
-    const method = (stringArg(call.args, "method") ?? "GET").toUpperCase();
-    return method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
-  }
   if (
     call.name !== "shell.exec" &&
     call.name !== "terminal.start" &&
@@ -174,16 +170,6 @@ function isPublicTarget(target: string): boolean {
 }
 
 export function scopeTargetForToolCall(call: ToolCall): string | undefined {
-  if (call.name === "http.fetch") {
-    const raw = stringArg(call.args, "url") ?? "";
-    try {
-      const target = new URL(raw).hostname;
-      return target && isPublicTarget(target) ? normalizeScopeTarget(target) : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
   if (
     call.name === "shell.exec" ||
     call.name === "terminal.start" ||

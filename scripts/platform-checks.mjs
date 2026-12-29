@@ -8,6 +8,8 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const host = [
   "test/privilege-boundary.test.ts",
   "test/process-tree.test.ts",
+  "test/os/process-group-zombies.test.ts",
+  "test/jobs-stop.test.ts",
   "test/session-workspace-cleanup.test.ts",
   "test/os/runtime-error.test.ts",
   "test/dev-launcher-failure.test.ts",
@@ -58,6 +60,8 @@ const canonical = [
   "test/tool-output-saving.test.ts",
   "test/shell-handoff.test.ts",
   "test/agent/live-shell-responder.test.ts",
+  "test/agent/subq-text-tools.test.ts",
+  "test/ui-core/rendering/named-tool-markup.test.ts",
   "test/agent/call-scheduling.test.ts",
   "test/agent/verification-scheduling.test.ts",
   "test/agent/parallel-calls.test.ts",
@@ -114,13 +118,14 @@ const windowsClassic = [
   "test/classic/panels/question.test.ts",
   "test/classic/app/follow-up-mode.test.ts",
   "test/classic/shell-handoff.test.ts",
+  "test/classic/blocks/job-call-cards.test.ts",
   "test/classic/blocks/subagent-call-cards.test.ts",
   "test/classic/blocks/compacted-cards.test.ts",
 ];
 
 const presentation = [
   "test/tui-v2/presentation-native.test.ts",
-  "--testNamePattern=composer-chip-colors|tool-output-preview|tool-status-ball|status-navigation|footer-layout|shell-handoff",
+  "--testNamePattern=composer-chip-colors|tool-output-preview|tool-status-ball|status-navigation|footer-layout|shell-handoff|job-call-cards",
 ];
 
 export function platformSuites(platform) {

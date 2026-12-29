@@ -5,7 +5,7 @@ import { def, emptyObject } from "./define.js";
 export const TOOL_DEFINITIONS_SHELL: ToolDefinition[] = [
   def(
     "shell.exec",
-    'Run a shell command in the foreground by default; commands are never automatically backgrounded. You choose execution mode and foreground timeoutMs in milliseconds. Foreground default is 60000; set a sufficient budget for builds, installs, scans and searches. background:"always" explicitly starts a durable pollable job; use shell.wait for finite jobs. Persistent servers, watchers, and listeners: background:"always" with a name; use shell.tail plus a readiness probe and shell.stop for cleanup. Always use responder:true for finite work expected to exceed 4–5 minutes; Responder delivers terminal results automatically. Do independent work or yield instead of polling, then analyze the result and call job.read. background:"never" overrides responder. timeoutMs is ignored for background and Responder jobs; authorization expiry remains enforced. Pass cwd instead of cd.',
+    'Run a shell command in the foreground by default. On timeout, eligible foreground commands move to Responder without restarting. Follow the receipt, never relaunch; use shell.stop if no longer needed. Set timeoutMs in milliseconds. Foreground default is 60000; set a sufficient budget for builds, installs, scans and searches. background:"always" explicitly starts a durable pollable job; use shell.wait for finite jobs. Persistent servers, watchers, and listeners: background:"always" with a name; use shell.tail plus a readiness probe and shell.stop for cleanup. Always use responder:true for finite work expected to exceed 4–5 minutes; Responder delivers terminal results automatically. Do independent work or yield instead of polling, then analyze the result and call job.read. background:"never" overrides responder. timeoutMs is ignored for background and Responder jobs; authorization expiry remains enforced. Pass cwd instead of cd.',
     {
       type: "object",
       properties: {
@@ -23,7 +23,7 @@ export const TOOL_DEFINITIONS_SHELL: ToolDefinition[] = [
           type: "string",
           enum: ["auto", "never", "always"],
           description:
-            'Omitted or auto (legacy compatibility): foreground unless responder:true is explicitly chosen; no heuristic backgrounding. never: force foreground even with responder:true. always: explicitly start a durable job, pollable unless responder:true.',
+            'Omitted or auto: start foreground unless responder:true; eligible timeouts transfer to Responder. never: force foreground and stop at timeout even with responder:true. always: explicitly start a durable job, pollable unless responder:true.',
         },
         responder: {
           type: "boolean",

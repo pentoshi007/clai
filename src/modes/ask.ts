@@ -126,7 +126,7 @@ function askFetchBudget(call: ToolCall, provider: ProviderId, model: string, mes
 }
 
 function truncateToolOutput(text: string, toolName: string): string {
-  if (toolName === "web.fetch" || toolName === "http.fetch" || toolName === "web.search") return text;
+  if (toolName === "web.fetch" || toolName === "web.search") return text;
   return text.length > ASK_TOOL_OUTPUT_CAP
     ? `${text.slice(0, ASK_TOOL_OUTPUT_CAP)}\n…[truncated — narrow the local search or use fs.read offset/limit/pattern for details]`
     : text;
