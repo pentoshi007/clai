@@ -3,8 +3,9 @@ import { SubagentManager } from "../../src/agent/subagents/manager.js";
 import type { SubagentAssignment, SubagentWorkerInput } from "../../src/agent/subagents/types.js";
 import { buildDefaultCommandRegistry } from "../../src/app/commands/registry.js";
 import type { AppServices } from "../../src/ui-core/bootstrap/composition-root.js";
+import { AgentViews } from "../../src/ui-core/agents/agent-views.js";
+import { SubagentFeeds } from "../../src/ui-core/agents/subagent-feeds.js";
 import { attachCommandHandlers } from "../../src/ui-core/commands/command-handlers.js";
-import { createSubagentPagerSource } from "../../src/ui-core/rendering/subagent-source.js";
 import { createHarness } from "../classic/panels/harness.js";
 
 const assignment: SubagentAssignment = {
@@ -38,12 +39,14 @@ function fixture() {
   const commands = buildDefaultCommandRegistry();
   const lifecycle = {
     setOrchestrationEnabled: vi.fn((enabled: boolean) => current.setEnabled(enabled)),
-    restartSubagent: vi.fn((id: string, prompt?: string) => { current.restart(id, prompt ? { prompt } : undefined); }),
-    steerSubagent: vi.fn((id: string, prompt: string) => { current.steer(id, current.get(id)!.attempt, prompt); }),
+    messageSubagent: vi.fn((id: string, text: string) => { current.send(id, { text, from: "user" }); }),
+    pauseSubagent: vi.fn((id: string) => { current.pause(id); }),
+    stopSubagent: vi.fn((id: string) => { current.stop(id, undefined, "user"); }),
+    restartSubagent: vi.fn((id: string) => { current.restart(id); }),
     integrateSubagent: vi.fn(async (id: string, action: "apply" | "discard") => ({
       ...current.get(id)!, status: "completed" as const, mode: "implement" as const, integration: { status: action === "apply" ? "applied" as const : "discarded" as const, files: [] },
     })),
-  } satisfies Pick<AppServices["session"], "setOrchestrationEnabled" | "restartSubagent" | "steerSubagent" | "integrateSubagent">;
+  } satisfies Partial<AppServices["session"]>;
   const services = {
     commands,
     overlay: harness.overlay,
@@ -58,16 +61,24 @@ function fixture() {
         return () => sessionListeners.delete(listener);
       },
     },
+    ports: { jobs: { running: () => [] } },
   } as unknown as AppServices;
+  const feeds = new SubagentFeeds(services.session, {
+    async saveSession() {}, async loadPlan() { return undefined; }, async savePlan() {}, async deletePlan() {},
+  });
+  const agents = new AgentViews(services, feeds);
+  Object.assign(services, { agents });
   attachCommandHandlers(services);
   cleanups.push(() => {
+    agents.dispose();
+    feeds.dispose();
     harness.overlay.dispose();
     harness.panels.dispose();
     manager.dispose();
     current.dispose();
   });
   return {
-    ...harness, ...lifecycle, manager, workers, notice, cancel, sessionListeners,
+    ...harness, ...lifecycle, agents, manager, workers, notice, cancel, sessionListeners,
     dispatch: (line: string) => commands.dispatch(commands.parse(line)!),
     replaceSession() {
       current = new SubagentManager("next-parent");
@@ -82,7 +93,7 @@ async function flush(): Promise<void> {
 }
 
 describe("shared orchestration commands", () => {
-  it("keeps picker filtering and selection and inspector search across timer ticks", async () => {
+  it("keeps picker filtering and selection across timer ticks and opens the choice in a tab", async () => {
     const f = fixture();
     vi.setSystemTime(1000);
     f.manager.start(assignment);
@@ -97,54 +108,36 @@ describe("shared orchestration commands", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(f.panels.getSnapshot().picker).toEqual(picker);
     f.press("enter");
-    expect(f.overlay.getState()).toMatchObject({ kind: "pager", title: expect.stringContaining(second.title) });
-    await vi.advanceTimersByTimeAsync(0);
-    f.press("home");
-    f.press("ctrl+r");
-    f.press("Assignment", "Assignment");
-    f.press("enter");
-    const pager = f.panels.getSnapshot().pager;
-    expect(pager.query).toBe("Assignment");
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(f.panels.getSnapshot().pagerBody).toContain("Elapsed 2.0s");
-    expect(f.panels.getSnapshot().pager).toEqual(pager);
+    expect(f.overlay.getState().kind).toBe("none");
+    expect(f.agents.getSnapshot().id).toBe(second.id);
+    expect(f.agents.getSnapshot().tabs.find((tab) => tab.active)).toMatchObject({ id: second.id, label: "sub-2", closable: true });
   });
 
-  it("ticks picker and paused inspector time, freezes stopped durations, and cleans up on replacement", async () => {
+  it("ticks live picker rows, freezes stopped durations, and cleans up on replacement", async () => {
     const f = fixture();
     vi.setSystemTime(10_000);
     const run = f.manager.start(assignment);
     await vi.advanceTimersByTimeAsync(0);
+    const listeners = f.sessionListeners.size;
     await f.dispatch("/subagents");
     const description = (): string | undefined => {
       const state = f.overlay.getState();
       return state.kind === "picker" ? state.request.options.find((option) => option.value === run.id)?.description : undefined;
     };
     expect(description()).toContain("elapsed 0.0s");
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(description()).toContain("elapsed 1.0s");
-    f.overlay.selectPicker(run.id);
-    await vi.advanceTimersByTimeAsync(0);
-    f.press("l", "l");
-    const paused = f.panels.getSnapshot().pager;
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(f.panels.getSnapshot().pagerBody).toContain("Elapsed 2.0s");
-    expect(f.panels.getSnapshot().pager).toMatchObject({ follow: false, top: paused.top, caret: paused.caret });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(description()).toContain("elapsed 2.0s");
     f.manager.stop(run.id);
     await flush();
-    expect(f.panels.getSnapshot().pagerBody).toContain("Duration 2.0s");
+    expect(description()).toContain("duration 2.0s");
     await vi.advanceTimersByTimeAsync(5000);
-    expect(f.panels.getSnapshot().pagerBody).toContain("Duration 2.0s");
-    f.overlay.close();
     expect(description()).toContain("duration 2.0s");
     await f.dispatch(`/subagents restart ${run.id}`);
     await flush();
     expect(description()).toContain("elapsed");
     f.replaceSession();
     expect(f.overlay.getState().kind).toBe("none");
-    expect(f.sessionListeners.size).toBe(0);
-    await flush();
-    expect(vi.getTimerCount()).toBe(0);
+    expect(f.sessionListeners.size).toBe(listeners);
   });
 
   it("lists /orchestrator with model fallback configuration", () => {
@@ -244,128 +237,67 @@ describe("shared orchestration commands", () => {
     expect(f.cancel).not.toHaveBeenCalled();
   });
 
-  it("steers once without restarting and passes a directed follow-up after stopping", async () => {
+  it("messages, pauses, stops and resumes an agent by id", async () => {
     const f = fixture();
     const { id } = f.manager.start(assignment);
     await flush();
-    await f.dispatch(`/subagents steer ${id}`);
-    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("steer id"));
-    const direction = "Inspect only the public route";
-    await f.dispatch(`/subagents steer ${id} ${direction}`);
-    expect(f.notice).toHaveBeenLastCalledWith("info", expect.stringContaining("Direction queued"));
-    expect(f.workers.get(id)?.takeDirection?.()).toBe(direction);
-    expect(f.workers.get(id)?.takeDirection?.()).toBeUndefined();
+    await f.dispatch(`/subagents send ${id}`);
+    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("send id <message>"));
+    await f.dispatch(`/subagents send ${id} Inspect only the public route`);
+    expect(f.notice).toHaveBeenLastCalledWith("info", `Message sent · ${id}`);
+    expect(f.workers.get(id)?.takeMessages?.()).toMatchObject([{ from: "user", text: "Inspect only the public route" }]);
+    expect(f.workers.get(id)?.takeMessages?.()).toEqual([]);
     expect(f.manager.get(id)?.attempt).toBe(1);
+    await f.dispatch(`/subagents pause ${id}`);
+    expect(f.pauseSubagent).toHaveBeenCalledExactlyOnceWith(id);
+    expect(f.workers.get(id)?.pause?.aborted).toBe(true);
     await f.dispatch(`/subagents stop ${id}`);
     await flush();
-    await f.dispatch(`/subagents restart ${id} Report only the missing evidence`);
+    expect(f.manager.get(id)).toMatchObject({ status: "stopped", error: "Stopped by user" });
+    await f.dispatch(`/subagents send ${id} Report only the missing evidence`);
     await flush();
-    expect(f.workers.get(id)?.followup).toMatchObject({ prompt: "Report only the missing evidence" });
+    expect(f.workers.get(id)?.followup).toEqual({ prompt: "Report only the missing evidence", from: "user" });
     expect(f.manager.get(id)?.attempt).toBe(2);
   });
 
-  it("switches live children through a retained picker and returns to main without cancellation", async () => {
+  it("switches between live agents and the main agent without cancelling work", async () => {
     const f = fixture();
-    await f.dispatch("/orchestration on");
     const first = f.manager.start(assignment);
     const second = f.manager.start({ ...assignment, title: "Inspect source", prompt: "Review the source implementation" });
     await flush();
+    const listeners = f.sessionListeners.size;
     await f.dispatch("/subagents");
-    expect(f.panels.getSnapshot().kind).toBe("picker");
     f.overlay.selectPicker(first.id);
-    await flush();
-    expect(f.panels.getSnapshot().pager.follow).toBe(true);
-    f.workers.get(first.id)!.emit({ kind: "assistant", text: "first live finding" });
-    await flush();
-    expect(f.panels.getSnapshot().pagerBody).toContain("first live finding");
-    f.press("l", "l");
-    const pausedPosition = f.panels.getSnapshot().pager;
-    f.workers.get(first.id)!.emit({ kind: "tool", text: 'Calling shell.exec: {"command":"inspect paused activity"}' });
-    f.workers.get(first.id)!.emit({ kind: "tool", text: "Success: paused output" });
-    await flush();
-    expect(f.panels.getSnapshot().pagerBody).toContain("✓ Shell inspect paused activity");
-    expect(f.panels.getSnapshot().pagerBody).toContain("✓ Shell inspect paused activity\n  └ paused output");
-    expect(f.manager.get(first.id)?.events.some(event => event.text === "Success: paused output")).toBe(true);
-    expect(f.panels.getSnapshot().pager).toMatchObject({
-      follow: false,
-      top: pausedPosition.top,
-      caret: pausedPosition.caret,
-    });
-    f.press("l", "l");
-    await flush();
-    expect(f.panels.getSnapshot().pager.follow).toBe(true);
-    f.overlay.close();
-    expect(f.panels.getSnapshot().kind).toBe("picker");
+    expect(f.agents.getSnapshot().id).toBe(first.id);
+    await f.dispatch("/subagents");
+    const state = f.overlay.getState();
+    if (state.kind !== "picker") throw new Error("expected picker");
+    expect(state.request.options.filter((option) => option.active).map((option) => option.value)).toEqual([first.id]);
     f.overlay.selectPicker(second.id);
-    f.workers.get(second.id)!.emit({ kind: "assistant", text: "second live finding" });
-    await flush();
-    expect(f.panels.getSnapshot().pagerBody).toContain("second live finding");
-    expect(f.panels.getSnapshot().pagerBody).not.toContain("first live finding");
-    f.overlay.close();
-    f.overlay.selectPicker("main");
+    expect(f.agents.getSnapshot().id).toBe(second.id);
+    await f.dispatch("/subagents main");
+    expect(f.agents.getSnapshot().id).toBe("main");
     expect(f.overlay.getState().kind).toBe("none");
-    expect(f.sessionListeners.size).toBe(0);
+    expect(f.sessionListeners.size).toBe(listeners);
     expect(f.cancel).not.toHaveBeenCalled();
     expect(f.manager.get(first.id)?.status).toBe("running");
     expect(f.manager.get(second.id)?.status).toBe("running");
   });
 
-  it("refreshes status on returning from a child and fences inspection on session replacement", async () => {
-    const f = fixture();
-    f.manager.setEnabled(true);
-    const run = f.manager.start(assignment);
-    await flush();
-    await f.dispatch("/subagents");
-    f.overlay.selectPicker(run.id);
-    f.manager.stop(run.id);
-    await flush();
-    expect(f.panels.getSnapshot().pagerBody).toContain("stopped");
-    expect(f.panels.getSnapshot().pager.follow).toBe(false);
-    f.overlay.close();
-    const picker = f.overlay.getState();
-    expect(picker.kind).toBe("picker");
-    if (picker.kind === "picker") {
-      expect(picker.request.options.find((option) => option.value === run.id)?.description).toContain("stopped");
-    }
-    f.overlay.selectPicker(run.id);
-    f.replaceSession();
-    expect(f.overlay.getState().kind).toBe("none");
-    expect(f.sessionListeners.size).toBe(0);
-  });
-
-  it("opens an empty picker and direct child views with complete cleanup", async () => {
+  it("reopens a closed tab from the picker or by id", async () => {
     const f = fixture();
     await f.dispatch("/subagents");
     const state = f.overlay.getState();
-    expect(state.kind === "picker" && state.request.options.map((o) => o.value)).toEqual(["main"]);
+    expect(state.kind === "picker" && state.request.options.map((option) => option.value)).toEqual(["main"]);
     f.overlay.close();
-    f.manager.setEnabled(true);
     const run = f.manager.start(assignment);
+    await flush();
+    f.agents.close(run.id);
+    expect(f.agents.getSnapshot().tabs.map((tab) => tab.id)).toEqual(["main"]);
     await f.dispatch(`/subagents ${run.id}`);
-    expect(f.overlay.getState().kind).toBe("pager");
-    f.overlay.close();
+    expect(f.agents.getSnapshot()).toMatchObject({ id: run.id });
+    expect(f.agents.getSnapshot().tabs.map((tab) => tab.id)).toEqual(["main", run.id]);
     expect(f.overlay.getState().kind).toBe("none");
-    expect(f.sessionListeners.size).toBe(0);
-  });
-
-  it("throttles source events, reads updated tails, and removes subscriptions on disposal", async () => {
-    const f = fixture();
-    f.manager.setEnabled(true);
-    const run = f.manager.start(assignment);
-    await flush();
-    const source = createSubagentPagerSource(f.manager, run.id, 1024);
-    const changed = vi.fn();
-    source.watch!(changed);
-    const input = f.workers.get(run.id)!;
-    for (let i = 0; i < 20; i++) input.emit({ kind: "assistant", text: `chunk ${i}\n`, append: true });
-    await flush();
-    expect(changed).toHaveBeenCalledTimes(1);
-    expect((await source.readTail!()).body).toContain("chunk 19");
-    source.dispose();
-    input.emit({ kind: "assistant", text: "after disposal" });
-    await flush();
-    expect(changed).toHaveBeenCalledTimes(1);
-    expect(source.isGrowing!()).toBe(false);
   });
 
   it("sets the orchestration strategy and reports how auto resolves", async () => {
@@ -391,6 +323,6 @@ describe("shared orchestration commands", () => {
     await flush();
     expect(f.integrateSubagent).toHaveBeenLastCalledWith(run.id, "discard");
     await f.dispatch("/subagents apply");
-    expect(f.notice).toHaveBeenLastCalledWith("warn", "usage: /subagents apply|discard id");
+    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("apply id|discard id"));
   });
 });

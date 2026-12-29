@@ -32,6 +32,8 @@ export const defaultKeymap: readonly KeyBinding[] = [
   binding("ctrl+h", "app.toggle-plan", "global"),
   binding("ctrl+p", "plan.toggle-detail", "global"),
   binding("ctrl+j", "app.jobs", "global"),
+  binding("ctrl+pagedown", "agents.next", "global"),
+  binding("ctrl+pageup", "agents.previous", "global"),
   binding("ctrl+t", "transcript.toggle-thinking", "global"),
   binding("ctrl+o", "transcript.toggle-output", "global"),
   binding("shift+tab", "app.cycle-mode", "global"),

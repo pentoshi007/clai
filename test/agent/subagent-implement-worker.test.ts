@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { CompletionRequest, CompletionResult, NativeToolCall } from "../../src/types.js";
-import type { SubagentRun, SubagentWorkerInput, SubagentWorkspace } from "../../src/agent/subagents/types.js";
+import type { SubagentMessage, SubagentRun, SubagentWorkerInput, SubagentWorkspace } from "../../src/agent/subagents/types.js";
 
 vi.mock("../../src/llm/router.js", () => ({ streamWithProvider: vi.fn() }));
 vi.mock("../../src/tools/registry.js", () => ({ runToolCall: vi.fn() }));
@@ -77,7 +77,8 @@ describe("implementation subagent worker", () => {
     await expect(runSubagent(input)).resolves.toBe(REPORT);
     const names = requests[0]!.tools!.map((tool) => tool.name);
     expect(names).toEqual(expect.arrayContaining(["fs.read", "fs.edit", "fs.write", "fs.delete", "shell.exec", "web.search"]));
-    expect(names.some((name) => /^(?:plan|task|subagent|mcp|terminal|job|turn|user|agent|creds|rea)\./.test(name))).toBe(false);
+    expect(names.filter((name) => /^(?:plan|task|main)\./.test(name))).toEqual(["plan.create", "task.add", "task.update", "main.send"]);
+    expect(names.some((name) => /^(?:subagent|mcp|terminal|job|turn|user|agent|creds|rea)\./.test(name))).toBe(false);
     const system = requests[0]!.messages[0]!.content;
     expect(system).toMatch(/^You are an isolated implementation subagent/);
     expect(system).toContain("without compromising correctness, performance, or verification");
@@ -112,19 +113,20 @@ describe("implementation subagent worker", () => {
   it("supersedes pending writes at a tool boundary and keeps the sent prefix", async () => {
     const direction = "Inspect the first change only";
     const writes = ["first", "second"].map(id => ({ id, name: "fs.write", args: { path: "src/example.ts", content: id } }));
-    const takeDirection = vi.fn<() => string | undefined>(() => undefined);
+    const takeMessages = vi.fn<() => readonly SubagentMessage[]>(() => []);
     vi.mocked(runToolCall).mockImplementationOnce(async () => {
-      takeDirection.mockReturnValueOnce(direction);
+      takeMessages.mockReturnValueOnce([{ id: "correction", from: "user", text: direction, timestamp: 1 }]);
       return { ok: true, output: "Wrote file" };
     });
     vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", writes)).mockResolvedValueOnce(completion(REPORT));
-    await expect(runSubagent({ ...input, takeDirection })).resolves.toBe(REPORT);
+    await expect(runSubagent({ ...input, takeMessages })).resolves.toBe(REPORT);
     expect(runToolCall).toHaveBeenCalledOnce();
     const [first, next] = vi.mocked(streamWithProvider).mock.calls;
     const messages = next![0].messages;
     expect(messages.slice(0, first![0].messages.length)).toEqual(first![0].messages);
     expect(messages.at(-2)).toMatchObject({ role: "tool", toolCallId: "second", ok: false });
     expect(messages.at(-1)?.content).toContain(direction);
+    expect(messages.at(-1)?.content).toContain("from the user");
   });
 
   it("hands a concrete blocker back as partial without another provider call", async () => {

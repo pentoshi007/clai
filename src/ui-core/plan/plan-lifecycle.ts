@@ -3,6 +3,7 @@ import { buildPlanRevisionPrompt } from "../../agent/plan-decision.js";
 import { estimateMessagesTokens } from "../../agent/context-manager.js";
 import { PLAN_IMPLEMENT_COMPACT_MIN_TOKENS } from "../../agent/plan-implement-compact.js";
 import { isPlanSuccessful, type SessionPlan } from "../../store/plan.js";
+import { MAIN_AGENT_ID } from "../agents/agent-id.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import { notify, notifyWarn } from "../notify.js";
 
@@ -25,7 +26,7 @@ export const IMPLEMENT_PROMPT = IMPLEMENT_PROMPT_CODING;
 
 let planDecisionHandled = false;
 
-let awaitingPlanSuggestion = false;
+let awaitingPlanSuggestion: AppServices["session"] | undefined;
 
 function dismissPlanConfirmIfOpen(
   services: AppServices,
@@ -43,11 +44,11 @@ export function buildImplementPrompt(plan: SessionPlan): string {
 }
 
 export function isAwaitingPlanSuggestion(): boolean {
-  return awaitingPlanSuggestion;
+  return awaitingPlanSuggestion !== undefined;
 }
 
 export function clearAwaitingPlanSuggestion(): void {
-  awaitingPlanSuggestion = false;
+  awaitingPlanSuggestion = undefined;
 }
 
 export interface PlanSuggestionSubmit {
@@ -59,8 +60,8 @@ export function consumePlanSuggestionInput(
   services: AppServices,
   text: string,
 ): PlanSuggestionSubmit | undefined {
-  if (!awaitingPlanSuggestion) return undefined;
-  awaitingPlanSuggestion = false;
+  if (awaitingPlanSuggestion !== services.session) return undefined;
+  awaitingPlanSuggestion = undefined;
   const feedback = text.trim();
   if (!feedback) {
     services.session.notice("info", "no plan changes entered — draft unchanged");
@@ -121,7 +122,7 @@ export async function implementPlan(services: AppServices): Promise<void> {
   if (isPlanSuccessful(plan)) return;
 
   planDecisionHandled = true;
-  awaitingPlanSuggestion = false;
+  awaitingPlanSuggestion = undefined;
   dismissPlanConfirmIfOpen(services, "implement");
 
   await compactResearchForImplement(services);
@@ -145,7 +146,7 @@ export async function implementPlan(services: AppServices): Promise<void> {
 
 export async function discardPlan(services: AppServices): Promise<void> {
   planDecisionHandled = true;
-  awaitingPlanSuggestion = false;
+  awaitingPlanSuggestion = undefined;
   dismissPlanConfirmIfOpen(services, "discard");
   await services.plan.discard();
   services.session.setPlanApproved(false);
@@ -153,8 +154,9 @@ export async function discardPlan(services: AppServices): Promise<void> {
 
 export function beginPlanSuggestion(services: AppServices): void {
   planDecisionHandled = true;
-  awaitingPlanSuggestion = true;
+  awaitingPlanSuggestion = services.session;
   dismissPlanConfirmIfOpen(services, "suggest");
+  services.agents.activate(MAIN_AGENT_ID);
   if (services.session.getState().mode !== "plan") {
     services.session.setMode("plan");
   }

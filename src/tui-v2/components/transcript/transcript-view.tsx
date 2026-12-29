@@ -80,6 +80,7 @@ import {
   contentTopOf,
   contentTopOfRenderable,
   settleTranscriptLayout,
+  type TranscriptAnchor,
   type TranscriptWindowJump,
 } from "./transcript-anchor.js";
 
@@ -152,6 +153,14 @@ interface PendingSearchReveal extends ActiveSearchMatch {
 }
 
 const SEARCH_REVEAL_ATTEMPTS = 24;
+const FIRST_LAYOUT_ATTEMPTS = 24;
+
+interface SavedPosition {
+  readonly windowStart: number;
+  readonly anchor: TranscriptAnchor;
+}
+
+const savedPositions = new WeakMap<AppServices["transcript"], SavedPosition>();
 
 export const TranscriptView = memo(TranscriptViewImpl);
 
@@ -167,7 +176,8 @@ function TranscriptViewImpl(props: TranscriptViewProps): ReactNode {
   const { width: termWidth } = useTerminalDimensionsContext();
   const paneWidth = Math.max(20, contentWidth ?? termWidth - 6);
   const introWidth = Math.max(40, paneWidth);
-  const [windowStart, setWindowStart] = useState<number | undefined>(undefined);
+  const [saved] = useState(() => savedPositions.get(services.transcript));
+  const [windowStart, setWindowStart] = useState<number | undefined>(saved?.windowStart);
   const mountWindow = useMemo(
     () =>
       resolveTranscriptMountWindow(
@@ -185,19 +195,19 @@ function TranscriptViewImpl(props: TranscriptViewProps): ReactNode {
   const scrollRef = (externalScrollRef ?? internalScrollRef) as React.RefObject<ScrollBoxRenderable | null>;
   const closeOverlay = useRef<(() => void) | undefined>(undefined);
   const lastTailId = useRef(tailItem?.id);
-  const followBottom = useRef(true);
+  const followBottom = useRef(saved === undefined);
   const pinFrame = useRef<number | undefined>(undefined);
   const pinForced = useRef(false);
-  const [followSticky, setFollowSticky] = useState(true);
-  const wasRunning = useRef(false);
+  const [followSticky, setFollowSticky] = useState(saved === undefined);
+  const wasRunning = useRef(saved !== undefined);
   const dragPointer = useRef<{ x: number; y: number } | undefined>(undefined);
   const dragFrame = useRef<number | undefined>(undefined);
   const pointerGestureActive = useRef(false);
   const scrollSnapshot = useRef<
     { scrollTop: number; scrollHeight: number; viewportHeight: number } | undefined
   >(undefined);
-  const windowShiftPending = useRef(false);
-  const pendingWindowJump = useRef<TranscriptWindowJump | undefined>(undefined);
+  const windowShiftPending = useRef(saved !== undefined);
+  const pendingWindowJump = useRef<TranscriptWindowJump | undefined>(saved && { kind: "anchor", anchor: saved.anchor, delta: 0 });
 
   const followKey = useTranscriptFollowKey(state, sessionRunning);
 
@@ -492,8 +502,16 @@ function TranscriptViewImpl(props: TranscriptViewProps): ReactNode {
   useLayoutEffect(() => {
     const jump = pendingWindowJump.current;
     if (!jump) return;
-    const frame = requestAnimationFrame(() => {
+    let attempts = FIRST_LAYOUT_ATTEMPTS;
+    let superseded = false;
+    const apply = (): void => {
+      if (superseded) return;
       const sb = scrollRef.current;
+      attempts -= 1;
+      if (sb && attempts > 0 && !sb.viewport?.height) {
+        requestAnimationFrame(apply);
+        return;
+      }
       if (sb) {
         settleTranscriptLayout(renderer);
         applyTranscriptWindowJump(sb, pendingWindowJump.current ?? jump);
@@ -501,9 +519,19 @@ function TranscriptViewImpl(props: TranscriptViewProps): ReactNode {
       }
       pendingWindowJump.current = undefined;
       windowShiftPending.current = false;
-    });
-    return () => cancelAnimationFrame(frame);
+    };
+    requestAnimationFrame(apply);
+    return () => { superseded = true; };
   }, [mountWindow.start, mountWindow.end]);
+
+  const savePosition = useRef<() => void>(undefined);
+  savePosition.current = () => {
+    const sb = scrollRef.current;
+    const anchor = sb && !followBottom.current ? captureTranscriptAnchor(sb, mountedItems.map((item) => item.id)) : undefined;
+    if (anchor) savedPositions.set(services.transcript, { windowStart: mountWindow.start, anchor });
+    else savedPositions.delete(services.transcript);
+  };
+  useLayoutEffect(() => () => savePosition.current?.(), []);
 
   const sessionFingerprint = sessionId;
   const lastSessionFp = useRef(sessionFingerprint);
@@ -1142,7 +1170,7 @@ function TranscriptViewImpl(props: TranscriptViewProps): ReactNode {
         onMouseScroll={onWheelScroll}
       >
         {}
-        <IntroCard services={services} theme={theme} width={introWidth} />
+        {services.agents.viewingSubagent ? null : <IntroCard services={services} theme={theme} width={introWidth} />}
         {mountWindow.olderCount > 0 ? (
           <box
             id="transcript-window-older"

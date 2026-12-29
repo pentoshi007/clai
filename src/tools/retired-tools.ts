@@ -16,6 +16,7 @@ const RETIRED_TOOL_GUIDANCE: Readonly<Record<string, string>> = {
 const RETIRED_TOOL_UPGRADES: Readonly<Record<string, (args: Record<string, unknown>) => ToolCall>> = {
   "task.read": (args) => ({ name: "job.read", args }),
   "shell.start": (args) => ({ name: "shell.exec", args: { ...args, background: "always" } }),
+  "subagent.steer": ({ id, prompt }) => ({ name: "subagent.send", args: { id, message: prompt } }),
 };
 
 const canonicalRetiredName = (name: string): string => {

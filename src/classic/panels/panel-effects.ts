@@ -101,9 +101,6 @@ function applyPanelEffect(effect: PanelEffect, context: PanelEffectContext): voi
     case "pager-page":
       context.loadPagerPage(effect.offset);
       return;
-    case "pager-context-limit":
-      if (snapshot.overlay.kind === "pager") snapshot.overlay.source?.contextLimit?.set(effect.limit);
-      return;
     case "pager-search":
       return;
     case "plan-hide":

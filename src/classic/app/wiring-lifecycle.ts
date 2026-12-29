@@ -6,6 +6,7 @@ import { promptPlanApprovalIfNeeded } from "../../ui-core/plan/plan-lifecycle.js
 import { readTerminalSize, RESIZE_DEBOUNCE_MS } from "../chrome/use-terminal-size.js";
 import { ESC_CANCEL_WINDOW_MS } from "../input/terminal-sequences.js";
 import { readBranchFromGitDir } from "./git-branch.js";
+import { attachAgentViews } from "./wiring-agents.js";
 import { stepWheelFeed } from "./wiring-feed-scroll.js";
 import { hasAnimatedTools, TOOL_BALL_INTERVAL_MS } from "../../ui-core/rendering/tool-status-ball.js";
 import { nextPaintPacing, paintIntervalMs } from "./paint-pacing.js";
@@ -79,9 +80,7 @@ export function attachWiring(host: WiringHost): void {
     host.composer.subscribe(() => host.schedulePaint(true)),
     host.panels.subscribe(() => host.schedulePaint(true)),
     host.find.subscribe(() => host.schedulePaint(true)),
-    host.services.session.subscribe(() => host.onSessionChange()),
-    host.services.transcript.subscribe(() => host.onTranscriptChange()),
-    host.services.plan.subscribe(() => host.onPlanChange()),
+    attachAgentViews(host),
     host.services.toast.subscribe(() => host.schedulePaint()),
     host.services.focus.onChange(() => host.schedulePaint(true)),
     host.services.selection.subscribe(() => host.schedulePaint(true)),
@@ -89,14 +88,16 @@ export function attachWiring(host: WiringHost): void {
       host.disarmEscapeIfIdle();
       host.schedulePaint();
     }),
-    host.services.session.onTurnEnd((result) => {
-      host.ladder.disarmEscape();
-      host.turnStartedAtValue = undefined;
+    host.agents.main.session.onTurnEnd((result) => {
+      if (!host.agents.viewingSubagent) {
+        host.ladder.disarmEscape();
+        host.turnStartedAtValue = undefined;
+      }
       host.cwdValue = safeCwd();
       host.branchValue = undefined;
       host.schedulePaint();
       void refreshBranch(host);
-      if (result.status === "completed") void promptPlanApprovalIfNeeded(host.services);
+      if (result.status === "completed") void promptPlanApprovalIfNeeded(host.agents.main);
     }),
   );
 
@@ -168,7 +169,8 @@ export function onSessionChange(host: WiringHost): void {
     void refreshBranch(host);
     void host.services.plan.load(state.sessionId).catch(() => undefined);
   }
-  if (state.running && host.turnStartedAtValue === undefined) host.turnStartedAtValue = host.now();
+  if (state.running) host.turnStartedAtValue ??= host.now();
+  else if (host.agents.viewingSubagent) host.turnStartedAtValue = undefined;
   if (!state.running && !state.compacting) host.disarmEscapeIfIdle();
   host.queueSelectedValue = state.queued.length === 0 ? 0 : Math.min(host.queueSelectedValue, state.queued.length - 1);
   host.schedulePaint();
@@ -217,6 +219,8 @@ export function buildSnapshot(host: WiringHost): ClassicAppSnapshot {
   const jobs = host.services.ports.jobs.recent?.(20, session.sessionId) ?? host.services.ports.jobs.running(session.sessionId);
   return {
     session,
+    agents: host.agents.getSnapshot(),
+    agentRun: host.agents.activeRun(),
     transcript: host.services.transcript.getState(),
     composer: host.composer.getSnapshot(),
     panel: host.panels.getSnapshot(),

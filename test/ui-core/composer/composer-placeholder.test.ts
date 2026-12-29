@@ -15,6 +15,10 @@ describe("composerPlaceholder", () => {
     expect(placeholder).not.toContain("ctrl+I");
   });
 
+  it("addresses the agent in view and leaves out the main agent's mode switch", () => {
+    expect(composerPlaceholder({ ...base, subagent: true })).toBe("message this agent · @ file or folder · Shift+Enter newline");
+  });
+
   it("shows the identity switch hint right after the prompt when provided", () => {
     const placeholder = composerPlaceholder({ ...base, identitySwitchHint: "ctrl+I:Hacker" });
     expect(placeholder).toBe(

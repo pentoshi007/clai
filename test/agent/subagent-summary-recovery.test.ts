@@ -8,7 +8,6 @@ import type { SubagentRun, SubagentWorkerInput } from "../../src/agent/subagents
 import { SubagentInbox } from "../../src/agent/turn/subagent-inbox.js";
 import { FileSubagentStore, restoreSubagentRun } from "../../src/store/subagents.js";
 import type { ChatMessage } from "../../src/types.js";
-import { createSubagentPagerSource } from "../../src/ui-core/rendering/subagent-source.js";
 
 const managers: SubagentManager[] = [];
 const roots: string[] = [];
@@ -107,13 +106,6 @@ describe("durable subagent summary recovery", () => {
     expect(content).toContain("Read evidence 0:");
     expect(content).toContain("Read evidence 149:");
     expect(content).not.toContain("sk-firstsecond");
-    const source = createSubagentPagerSource(manager, run.id, 1024);
-    const body = (await source.readPage(0)).body;
-    expect(body).toContain("✓ Explored\n  └ Read evidence-0.ts");
-    expect(body).not.toContain("Read evidence 0:");
-    expect((await source.search("Read evidence-149.ts"))?.body).toContain("Read evidence-149.ts");
-    expect(await source.search("Read evidence 149:")).toBeUndefined();
-    source.dispose();
     manager.dispose();
     expect(createManager().activityPath(run.id)).toBe(path);
   });

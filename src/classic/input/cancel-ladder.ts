@@ -99,7 +99,7 @@ export class CancelLadder {
       this.deps.coordinator.abortForeground();
       this.deps.notify({
         level: "info",
-        text: "Main agent stopped · Background work continues",
+        text: this.deps.coordinator.stoppedNotice,
         key: "escape-foreground",
         durationMs: 2400,
       });

@@ -28,7 +28,7 @@ The interface follows the OS where clai runs (WSL and SSH sessions on Linux use 
 - **Tool cards:** Previews show the first 3 lines. Press `Ctrl+O` (or click `+ click to expand`) to expand; `Ctrl+T` toggles finished reasoning blocks. Large outputs open in the built-in pager.
 - **Queue vs steer:** While the agent runs, press `Tab` (with suggestion menu closed) to switch between steering the current turn and queueing for the next turn. In Classic, `Ctrl+Z` (Control on macOS; alias `Alt+Q`) hides/shows queued message blocks without deleting them.
 - **Background a running command:** Press `Ctrl+B` on the latest eligible foreground shell card to keep the process running in the background while the agent continues (in tmux with default prefix, press `Ctrl+B` twice). Eligible commands also move to Responder automatically at their foreground deadline unless `background:"never"` was set. Find the job in `/jobs` or ask the agent to stop it.
-- **Cancel vs quit:** Double-press `Esc` (or click `esc: cancel` in OpenTUI) to stop only the main agent while background jobs and subagents keep running. `Ctrl+C` aborts active work; press again to quit.
+- **Cancel vs quit:** Double-press `Esc` (or click `esc: cancel` in OpenTUI) to stop only the agent you are viewing while background jobs and other agents keep running. `Ctrl+C` aborts active work; press again to quit.
 - **Task pane (OpenTUI):** Click `+`/`−` or **Expand all**/**Collapse all**. When focused: `↑`/`↓` select, `Enter` toggle, `→`/`←` expand/collapse, `E`/`C` expand/collapse all, `PageUp`/`PageDown` scroll, `Ctrl+P` full plan view.
 
 ## Keyboard shortcuts
@@ -45,7 +45,8 @@ Run `/shortcuts` inside clai for the full context-by-context list.
 | Delete word backward | `Ctrl+W` (or `Option/Alt+Backspace`) |
 | Cycle mode (`ask` → `agent` → `plan`) | `Shift+Tab` |
 | Switch identity (`developer` ↔ `hacker`) | `Ctrl+I` (Kitty/CSI-u) or `/identity` |
-| Stop main agent (jobs/subagents continue) | `Esc` twice |
+| Stop the agent in the current tab (everything else continues) | `Esc` twice |
+| Next / previous agent tab | `Ctrl+PageDown` / `Ctrl+PageUp` |
 | Abort work / quit (press twice) | `Ctrl+C` |
 | Background latest foreground shell command | `Ctrl+B` |
 | Open background jobs | `Ctrl+J` |

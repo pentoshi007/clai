@@ -24,6 +24,8 @@ export const ACTION_IDS = [
   "app.cycle-mode",
   "app.cycle-identity",
   "app.redraw",
+  "agents.next",
+  "agents.previous",
   "notice.view-full",
   "focus.next-region",
   "focus.composer",

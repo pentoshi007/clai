@@ -9,6 +9,11 @@ interface SessionSubagentsDeps {
   readonly notifyState: () => void;
 }
 
+const undelivered = (manager: SubagentManager): readonly string[] => [
+  ...manager.pendingResults().map((run) => `${run.id}:${run.attempt}`),
+  ...manager.pendingMail().map(({ message }) => message.id),
+];
+
 export class SessionSubagents {
   private manager: SubagentManager | undefined;
   private unsubscribe: (() => void) | undefined;
@@ -68,19 +73,17 @@ export class SessionSubagents {
     if (generation !== this.generation || !this.active || !manager?.enabled) return;
     if (this.deps.isBusy()) return;
     this.wakeRequested = false;
-    if (manager.parentSessionId !== this.deps.sessionId() || !manager.pendingResults().length) return;
+    if (manager.parentSessionId !== this.deps.sessionId() || !undelivered(manager).length) return;
     if (this.deps.hasQueuedWork()) {
       await this.deps.continueQueue();
       return;
     }
-    const pending = manager.pendingResults();
+    const pending = new Set(undelivered(manager));
     const result = await this.deps.runTurn(
-      "Subagent results arrived while the model was idle. Review the delivered evidence and any integrated or held changes, resolve remaining dependencies, and report the outcome. Do not repeat completed work or stop healthy children.",
+      "Subagent results or messages arrived while the model was idle. Review the delivered evidence and any integrated or held changes, answer messages that need a reply, resolve remaining dependencies, and report the outcome. Do not repeat completed work or stop healthy children.",
     );
     if (generation !== this.generation) return;
-    this.wakeRequested = result.status === "completed" && manager.pendingResults().some(
-      (run) => !pending.some((previous) => previous.id === run.id && previous.attempt === run.attempt),
-    );
+    this.wakeRequested = result.status === "completed" && undelivered(manager).some((key) => !pending.has(key));
   }
 
   dispose(): void {

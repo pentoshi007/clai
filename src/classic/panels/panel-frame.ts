@@ -46,18 +46,6 @@ function statusBody(status: string | undefined, width: number): string {
   return status && layoutWidth(status) + 16 <= width ? ` ${status} ` : "";
 }
 
-export function panelStatusColumns(
-  columns: number,
-  rows: number,
-  status: string | undefined,
-): { readonly left: number; readonly width: number } | undefined {
-  const width = Math.max(1, Math.floor(columns));
-  if (width < 5 || rows < 3) return undefined;
-  const body = statusBody(status, width);
-  if (body === "") return undefined;
-  return { left: width - layoutWidth(body), width: layoutWidth(status ?? "") };
-}
-
 export function panelFrameRows(input: PanelFrameInput): PanelFrameRows {
   const ink = input.ink;
   const glyphs = ink.glyphs;

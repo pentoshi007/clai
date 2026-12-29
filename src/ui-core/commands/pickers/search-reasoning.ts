@@ -11,6 +11,7 @@ import { asExaSearchType, exaSearchTypeDescriptions, exaSearchTypes, searchProvi
 import type { ExaSearchType, SearchProviderId } from "../../../tools/web/types.js";
 import type { ProviderId, ReasoningEffort, ReasoningPreference } from "../../../types.js";
 import type { AppServices } from "../../bootstrap/composition-root.js";
+import { isSubagentSession } from "../../agents/subagent-session.js";
 import type { PickerOption } from "../../rendering/picker-filter.js";
 
 const REASONING_DESCRIPTIONS: Record<string, string> = {
@@ -188,7 +189,8 @@ function showReasoningPicker(services: AppServices, invocation: CommandInvocatio
     applyReasoning(services, value);
     return;
   }
-  const options = reasoningOptions(provider, model, values, services.session.getState().thinking);
+  const options = reasoningOptions(provider, model, values, services.session.getState().thinking)
+    .filter((option) => option.value !== "ultra" || !isSubagentSession(services.session));
   if (options.length === 0) {
     const detail = isGrokProvider(provider) || provider === "subq" || provider === "antigravity" || provider === "opencode-go" ? "has no advertised effort controls" : "uses reasoning without adjustable effort controls";
     services.session.notice("info", `${provider}/${model} ${detail}`);
@@ -317,6 +319,10 @@ function applyReasoning(services: AppServices, value: string): void {
 }
 
 function applyUltra(services: AppServices): void {
+  if (isSubagentSession(services.session)) {
+    services.session.notice("warn", "Ultra turns on orchestration, which only the main agent can use · Try /effort max");
+    return;
+  }
   const provider = services.session.getState().provider ?? getConfig().defaultProvider;
   const model = services.session.getState().model ?? "";
   clearRouteReasoningRejection(services);
@@ -351,7 +357,7 @@ function hasKnownEffortCeiling(provider: ProviderId, model: string): boolean {
 
 function persistSessionThinking(services: AppServices): void {
   const state = services.session.getState();
-  if (!services.session.isPromptHistoryEnabled()) return;
+  if (isSubagentSession(services.session) || !services.session.isPromptHistoryEnabled()) return;
   void saveSessionThinking(services.session.sessionId, {
     ...(state.provider ? { provider: state.provider } : {}),
     ...(state.model ? { model: state.model } : {}),

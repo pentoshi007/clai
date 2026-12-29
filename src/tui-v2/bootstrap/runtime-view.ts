@@ -41,6 +41,7 @@ export async function mountOpenTuiRuntimeView(
   const root = createRoot(renderer);
   const themeMode = await renderer.waitForThemeMode(300).catch(() => null);
   const viewServices = { ...services, capabilities: resolveOpenTuiCapabilities(services.capabilities, env, { themeMode, rgb: renderer.capabilities?.rgb, ansi256: renderer.capabilities?.ansi256 }) };
+  services.agents.adopt(viewServices);
   const rescue = installTerminalRescue({ stdout: terminal.stdout, stdin: terminal.stdin, proc: terminal });
   const resize = (): void => renderer.resize(terminal.stdout.columns, terminal.stdout.rows);
   terminal.stdout.on("resize", resize);

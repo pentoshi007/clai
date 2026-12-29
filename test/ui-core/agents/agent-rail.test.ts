@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import { AGENT_RAIL_WIDTH, agentRailAction, agentRailWheel, agentRailWidth, layoutAgentRail, type AgentRail } from "../../../src/ui-core/agents/agent-rail.js";
+import type { AgentTab } from "../../../src/ui-core/agents/agent-views.js";
+import { closeRow, labelRow } from "./rail-rows.js";
+
+const RULE = "───";
+
+const main: AgentTab = { id: "main", label: "main", shortLabel: "m", tone: "idle", active: false, closable: false };
+const sub = (index: number, active = false): AgentTab =>
+  ({ id: `child-${index}`, label: `sub-${index}`, shortLabel: String(index), tone: "active", active, closable: true });
+const fleet = (count: number, active?: number): readonly AgentTab[] =>
+  [main, ...Array.from({ length: count }, (_, index) => sub(index + 1, index + 1 === active))];
+const layout = (tabs: readonly AgentTab[], height: number, start?: number): AgentRail =>
+  layoutAgentRail({ tabs, height, unicode: true, start });
+const cells = ({ rows }: AgentRail): readonly string[] => rows.map((row) => (row.label + row.close).trim());
+const listed = ({ rows }: AgentRail): readonly string[] => rows.flatMap((row) => (row.tab?.closable ? [row.tab.id] : []));
+
+describe("agent rail", () => {
+  it("appears only when there is another agent to show and room for it", () => {
+    expect(agentRailWidth([main], 120)).toBe(0);
+    expect(agentRailWidth(fleet(1), 120)).toBe(AGENT_RAIL_WIDTH);
+    expect(agentRailWidth(fleet(1), 30)).toBe(0);
+  });
+
+  it("boxes stacked labels with a close button on every agent but main", () => {
+    expect(cells(layout(fleet(1), 13))).toEqual([RULE, ..."main", RULE, ..."sub1", "╳", RULE, ""]);
+    expect(cells(layoutAgentRail({ tabs: fleet(1), height: 12, unicode: false }))).toEqual(["---", ..."main", "---", ..."sub1", "X", "---"]);
+  });
+
+  it("keeps every row as wide as the rail in every layout", () => {
+    for (const [count, height] of [[1, 30], [12, 60], [12, 45], [21, 30], [21, 12], [21, 3]] as const) {
+      const { rows } = layout(fleet(count), height);
+      expect(rows).toHaveLength(height);
+      for (const row of rows) expect(row.left + row.label + row.close + row.right).toHaveLength(AGENT_RAIL_WIDTH);
+    }
+  });
+
+  it("shortens labels to numbers, then to one row per agent, before hiding any", () => {
+    expect(cells(layout(fleet(3), 15))).toEqual([RULE, ..."main", RULE, "1", "╳", RULE, "2", "╳", RULE, "3", "╳", RULE]);
+    const list = layout(fleet(21), 30);
+    expect(listed(list)).toHaveLength(21);
+    expect(cells(list).slice(6, 8)).toEqual(["1✕", "2✕"]);
+    expect(list.lastStart).toBe(0);
+    expect(agentRailWheel(list, "down")).toBeUndefined();
+  });
+
+  it("activates from the label, closes from the button and ignores the gaps", () => {
+    const rail = layout(fleet(1), 13);
+    const text = cells(rail);
+    expect(agentRailAction(rail, labelRow(text, "main"), 2)).toMatchObject({ kind: "activate", id: "main" });
+    expect(agentRailAction(rail, labelRow(text, "sub-1"), 2)).toMatchObject({ kind: "activate", id: "child-1" });
+    for (const column of [0, 2, AGENT_RAIL_WIDTH - 1]) {
+      expect(agentRailAction(rail, closeRow(text, "sub-1"), column)).toMatchObject({ kind: "close", id: "child-1" });
+    }
+    expect(agentRailAction(rail, 0, 2)).toBeUndefined();
+    expect(agentRailAction(rail, 12, 2)).toBeUndefined();
+    expect(agentRailAction(rail, labelRow(text, "sub-1"), AGENT_RAIL_WIDTH)).toBeUndefined();
+    expect(agentRailAction(rail, -1, 2)).toBeUndefined();
+  });
+
+  it("scrolls a list that does not fit and says how many agents are hidden", () => {
+    const top = layout(fleet(21), 20);
+    expect(top).toMatchObject({ start: 0, lastStart: 9 });
+    expect(cells(top)[6]).toBe("");
+    expect(cells(top).at(-1)).toBe("▼ 9");
+    expect(agentRailAction(top, 6, 2)).toBeUndefined();
+    expect(agentRailAction(top, 19, 2)).toEqual({ kind: "scroll", start: 9 });
+    expect(agentRailWheel(top, "up")).toEqual({ kind: "scroll", start: 0 });
+    expect(agentRailWheel(top, "down")).toEqual({ kind: "scroll", start: 1 });
+
+    const end = layout(fleet(21), 20, 99);
+    expect(end.start).toBe(9);
+    expect(cells(end)[6]).toBe("▲ 9");
+    expect(listed(end).at(-1)).toBe("child-21");
+    expect(agentRailAction(end, 7, 1)).toEqual({ kind: "activate", id: "child-10", start: 9 });
+    expect(agentRailAction(end, 7, AGENT_RAIL_WIDTH - 2)).toEqual({ kind: "close", id: "child-10", start: 9 });
+  });
+
+  it("keeps the active agent in view until the list is scrolled", () => {
+    expect(listed(layout(fleet(21, 15), 20))).toContain("child-15");
+    expect(listed(layout(fleet(21, 15), 20, 0))).not.toContain("child-15");
+  });
+
+  it("stays usable in a very short terminal", () => {
+    const rail = layout(fleet(9, 9), 5);
+    expect(cells(rail)).toEqual(["m", "▲ 7", "8✕", "9✕", ""]);
+    expect(layout(fleet(9), 0).rows).toEqual([]);
+  });
+});

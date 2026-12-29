@@ -370,6 +370,7 @@ export class AgentEventAdapter {
         const reason = this.getAbortReason?.();
         this.push("turn-aborted", {
           ...(reason ? { reason } : {}),
+          ...(event.notice ? { notice: event.notice } : {}),
           ...(this.generation ? { generation: this.generation } : {}),
         });
         return;

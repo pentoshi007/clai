@@ -22,6 +22,7 @@ import { handleCodeCopyMouse } from "./wiring-code-copy.js";
 import { cancelComposerPointer, handleComposerMouse } from "./wiring-composer-pointer.js";
 import { handlePanelSelectionMouse } from "./wiring-panel-selection.js";
 import { handleJumpToLatestMouse } from "./wiring-jump-to-latest.js";
+import { handleAgentMouse } from "./wiring-agents.js";
 import { handleStickyPromptMouse } from "./wiring-sticky-prompt.js";
 import { pressViewFullButton } from "./view-full-buttons.js";
 import type {
@@ -206,8 +207,7 @@ export function editsDraft(host: WiringHost): boolean {
   const context = host.services.focus.activeContext();
   if (context === "composer") return host.contextLimitEditingValue || host.composer.text.length > 0;
   if (context !== "pager") return !["transcript", "plan", "jobs"].includes(context);
-  const { pager } = host.panels.getSnapshot();
-  return pager.finding || pager.contextEditing === true;
+  return host.panels.getSnapshot().pager.finding;
 }
 
 function identitySwitcherPressed(
@@ -229,6 +229,7 @@ export function handleMouse(host: WiringHost, event: MouseEvent): void {
   if (host.panelSelection.dragging && handlePanelSelectionMouse(host, event)) return;
   if (host.composerPress && handleComposerMouse(host, event)) return;
   if (pressViewFullButton(host.viewFullHitRegions, event)) return;
+  if (handleAgentMouse(host, event)) return;
   if (handleJumpToLatestMouse(host, event) || handleStickyPromptMouse(host, event) || handleDisclosureMouse(host, event) || handleCodeCopyMouse(host, event) || handleComposerMouse(host, event)) return;
   if (!host.panels.isOpen() && contextLimitChipPressed(host.contextLimitHitRegion, event)) {
     host.startContextLimitEditing();
@@ -240,10 +241,6 @@ export function handleMouse(host: WiringHost, event: MouseEvent): void {
       switchIdentity(host.services, clickedIdentity);
       return;
     }
-  }
-  if (host.panels.isOpen() && contextLimitChipPressed(host.pagerContextHitRegion, event)) {
-    host.panels.handleKey("ctrl+l");
-    return;
   }
   if (handlePanelSelectionMouse(host, event)) return;
   handleTranscriptMouse(host, event);

@@ -89,7 +89,8 @@ function formatSubagentArgs(call: ToolCall): string | undefined {
   }
   if (call.name === "subagent.list") return "";
   if (call.name === "subagent.wait") return id || "any child";
-  if (call.name === "subagent.stop" || call.name === "subagent.restart" || call.name === "subagent.steer") return id;
+  if (call.name === "subagent.stop" || call.name === "subagent.pause" || call.name === "subagent.restart") return id;
+  if (call.name === "subagent.send" || call.name === "main.send") return displayText(call.args.message);
   if (call.name === "subagent.integrate") return `${id} ${call.args.action === "discard" ? "discard" : "apply"}`;
   if (call.name === "subagent.read") {
     return [id, displayText(call.args.view)].filter(Boolean).join(" · ");

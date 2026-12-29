@@ -19,7 +19,7 @@ function demand(over: Partial<ChromeDemand> = {}): ChromeDemand {
     toastCount: 0,
     queueCount: 0,
     responderVisible: false,
-    subagentsVisible: false,
+    agentInfoRows: 0,
     goalVisible: false,
     planVisible: false,
     planRowsWanted: 0,
@@ -36,7 +36,7 @@ const demandArb = fc.record({
   toastCount: fc.integer({ min: 0, max: 5 }),
   queueCount: fc.integer({ min: 0, max: 12 }),
   responderVisible: fc.boolean(),
-  subagentsVisible: fc.boolean(),
+  agentInfoRows: fc.integer({ min: 0, max: 12 }),
   goalVisible: fc.boolean(),
   planVisible: fc.boolean(),
   planRowsWanted: fc.integer({ min: 0, max: 40 }),
@@ -55,7 +55,7 @@ const parts = (layout: ChromeLayout): number[] => [
   layout.toast,
   layout.queue,
   layout.responder,
-  layout.subagents,
+  layout.agentInfo,
   layout.goal,
   layout.plan,
   layout.overlay,
@@ -104,7 +104,7 @@ describe("allocateChrome invariants", () => {
         expect(layout.queue).toBeLessThanOrEqual(QUEUE_MAX_ROWS);
         expect(layout.plan).toBeLessThanOrEqual(planMaxRows(input.rows));
         expect(layout.responder).toBeLessThanOrEqual(1);
-        expect(layout.subagents).toBeLessThanOrEqual(1);
+        expect(layout.agentInfo).toBeLessThanOrEqual(input.agentInfoRows);
         expect(layout.goal).toBeLessThanOrEqual(1);
         expect(layout.status).toBeLessThanOrEqual(input.statusRowsWanted);
         if (input.overlay) {
@@ -115,7 +115,6 @@ describe("allocateChrome invariants", () => {
         if (input.queueCount === 0) expect(layout.queue).toBe(0);
         if (!input.planVisible) expect(layout.plan).toBe(0);
         if (!input.responderVisible) expect(layout.responder).toBe(0);
-        if (!input.subagentsVisible) expect(layout.subagents).toBe(0);
         if (!input.goalVisible) expect(layout.goal).toBe(0);
       }),
       { numRuns: 2_000 },
@@ -194,11 +193,18 @@ describe("priority order", () => {
 
   it("allocates one row to each visible strip", () => {
     const layout = allocateChrome(
-      demand({ rows: 24, responderVisible: true, subagentsVisible: true, goalVisible: true }),
+      demand({ rows: 24, responderVisible: true, agentInfoRows: 1, goalVisible: true }),
     );
     expect(layout.responder).toBe(1);
-    expect(layout.subagents).toBe(1);
+    expect(layout.agentInfo).toBe(1);
     expect(layout.goal).toBe(1);
+  });
+
+  it("shows the expanded agent details without starving the transcript", () => {
+    expect(allocateChrome(demand({ rows: 24, agentInfoRows: 9 })).agentInfo).toBe(9);
+    const short = allocateChrome(demand({ rows: 12, agentInfoRows: 9 }));
+    expect(short.agentInfo).toBeGreaterThanOrEqual(1);
+    expect(short.liveTail).toBeGreaterThanOrEqual(short.agentInfo);
   });
 
   it("expands the status only after the plan is served", () => {

@@ -10,6 +10,14 @@ export interface SubagentModelRoute {
   model: string;
 }
 
+export function sameRoute(left: SubagentModelRoute, right: SubagentModelRoute): boolean {
+  return left.provider === right.provider && left.model === right.model;
+}
+
+export function preferRoute(route: SubagentModelRoute, chain: readonly SubagentModelRoute[] = []): readonly SubagentModelRoute[] {
+  return [route, ...chain.filter((candidate) => !sameRoute(candidate, route))];
+}
+
 const ROUTE_FAILURE = Symbol.for("clai.subagent.routeFailure");
 
 export function markSubagentRouteFailure<E>(error: E): E {

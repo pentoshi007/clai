@@ -2,33 +2,48 @@ import type { CommandInvocation } from "../../app/commands/command.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import { getConfig, getSubagentModelChain, updateConfig } from "../../store/config.js";
 import { resolveSubagentStrategy, subagentStrategySetting, type SubagentStrategySetting } from "../../agent/subagents/strategy.js";
+import { subagentContextLimit } from "../../agent/subagents/context-limit.js";
 import { openSubagentModelEditor } from "./subagent-models-editor.js";
-import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY } from "../../agent/subagents/types.js";
+import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY, type SubagentRun, type SubagentStatus } from "../../agent/subagents/types.js";
 import type { PickerOption, PickerOptionTone } from "../rendering/picker-filter.js";
 import {
-  createSubagentPagerSource,
-  formatSubagentRun,
   isLiveSubagentRun,
-  subagentAwaitsIntegration,
   subagentRunTags,
   watchSubagents,
 } from "../rendering/subagent-source.js";
 import { subagentDurationLabel } from "../rendering/duration.js";
+import { MAIN_AGENT_ID } from "../agents/agent-id.js";
+import { subagentRoute } from "../agents/subagent-session.js";
 
-export const SUBAGENT_STATUS_ICON: Record<string, { icon: string; tone: PickerOptionTone }> = {
+const STATUS_ICON: Readonly<Record<SubagentStatus, { readonly icon: string; readonly tone: PickerOptionTone }>> = {
   running: { icon: "⟳", tone: "warn" },
   stopping: { icon: "⊗", tone: "warn" },
   completed: { icon: "✓", tone: "success" },
-  partial: { icon: "◐", tone: "warn" },
+  partial: { icon: "◐", tone: "success" },
   paused: { icon: "Ⅱ", tone: "warn" },
-  stopped: { icon: "■", tone: "muted" },
+  stopped: { icon: "■", tone: "success" },
   error: { icon: "✗", tone: "error" },
 };
 
 type OrchestrationManager = AppServices["session"]["subagents"];
 
+export function compactSubagent(services: AppServices, run: SubagentRun): void {
+  services.session.subagents.requestCompaction(run.id);
+  services.session.notice("info", isLiveSubagentRun(run)
+    ? "This agent compacts its context at its next step"
+    : "This agent compacts its context when it continues · Send it a message");
+}
+
+export function showSubagentContext({ session }: AppServices, run: SubagentRun): void {
+  const { provider, model } = subagentRoute(run);
+  const tokens = (value: number): string => value.toLocaleString("en-US");
+  const used = run.contextTokens ? `~${tokens(run.contextTokens)} tokens (estimate)` : "size unknown until the agent runs";
+  const limit = `limit ${tokens(subagentContextLimit(provider, model, run.contextLimitTokens))}${run.contextLimitTokens === undefined ? "" : " (custom)"}`;
+  session.notice("info", `context: ${used} · ${limit}`);
+}
+
 const ORCHESTRATION_EFFECT = {
-  on: "the main agent may delegate independent research and isolated implementation work; /subagents inspects live output",
+  on: "the main agent may delegate independent research and isolated implementation work; /subagents opens their views",
   off: "subagent tools are disabled; active children stop and new starts or restarts are blocked",
 } as const;
 
@@ -161,25 +176,6 @@ function applyOrchestration(
   services.session.notice("info", orchestrationNotice(enabled));
 }
 
-export function openSubagentRun(
-  services: AppServices,
-  manager: OrchestrationManager,
-  id: string,
-): boolean {
-  const run = manager.get(id);
-  if (!run) {
-    services.session.notice("warn", `Unknown subagent: ${id}`);
-    return false;
-  }
-  return services.overlay.openPager(
-    `${run.title} · ${id}`,
-    formatSubagentRun(run),
-    createSubagentPagerSource(manager, id),
-    undefined,
-    "force",
-  );
-}
-
 export function handleOrchestration(services: AppServices, invocation: CommandInvocation): void {
   const manager = services.session.subagents;
   const action = invocation.args.trim().toLowerCase();
@@ -226,109 +222,111 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
   );
 }
 
-const SUBAGENT_USAGE = "usage: /subagents [id|steer id <direction>|stop id|restart id [direction]|apply id|discard id]";
+type SubagentControl = "send" | "pause" | "stop" | "restart";
 
-function controlSubagent(services: AppServices, action: "stop" | "restart" | "steer", id: string | undefined, direction: string): void {
-  const { session } = services;
-  const manager = session.subagents;
-  if (!id || (action === "stop" && direction) || (action === "steer" && !direction)) {
+const SUBAGENT_USAGE = "usage: /subagents [id|send id <message>|pause id|stop id|restart id|apply id|discard id]";
+
+const CONTROL_NOTICE: Readonly<Record<SubagentControl, string>> = {
+  send: "Message sent", pause: "Pause requested", stop: "Stop requested", restart: "Restarted",
+};
+
+const isControl = (action: string | undefined): action is SubagentControl => action !== undefined && Object.hasOwn(CONTROL_NOTICE, action);
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+function controlSubagent({ session }: AppServices, action: SubagentControl, id: string | undefined, message: string): void {
+  if (!id || (action === "send") !== Boolean(message)) {
     session.notice("warn", SUBAGENT_USAGE);
     return;
   }
   try {
-    if (action !== "stop" && !manager.enabled) throw new Error("Orchestration is off. Use /orchestrator on first.");
-    const run = manager.get(id);
-    if (!run) throw new Error(`Unknown subagent: ${id}`);
-    if (action === "stop") manager.stop(id, run.attempt);
-    else if (action === "steer") session.steerSubagent(id, direction);
-    else if (direction) session.restartSubagent(id, direction);
+    const manager = session.subagents;
+    if ((action === "send" || action === "restart") && !manager.enabled) throw new Error("Orchestration is off. Use /orchestrator on first.");
+    if (!manager.has(id)) throw new Error(`Unknown subagent: ${id}`);
+    if (action === "send") session.messageSubagent(id, message);
+    else if (action === "pause") session.pauseSubagent(id);
+    else if (action === "stop") session.stopSubagent(id);
     else session.restartSubagent(id);
-    session.notice("info", `${action === "steer" ? "Direction queued" : `${action} requested`} · ${id}`);
+    session.notice("info", `${CONTROL_NOTICE[action]} · ${id}`);
   } catch (error) {
-    session.notice("warn", error instanceof Error ? error.message : String(error));
+    session.notice("warn", errorText(error));
+  }
+}
+
+function resolveSubagentChanges({ session }: AppServices, action: "apply" | "discard", id: string): void {
+  void session.integrateSubagent(id, action).then(
+    (run) => session.notice(run.integration?.status === "applied" && !run.integration.markers?.length ? "info" : "warn",
+      `${run.title} · ${subagentRunTags(run).slice(1).join(" · ") || run.integration?.status || action}`),
+    (error: unknown) => session.notice("warn", errorText(error)),
+  );
+}
+
+function subagentOptions(services: AppServices, manager: OrchestrationManager): PickerOption[] {
+  const viewed = services.agents.getSnapshot().id;
+  const now = Date.now();
+  return [
+    {
+      value: MAIN_AGENT_ID, label: "Main agent", active: viewed === MAIN_AGENT_ID, icon: "◆", tone: "accent",
+      description: "Return to the conversation; all running work continues",
+    },
+    ...manager.list().map((run): PickerOption => {
+      const { provider, model } = subagentRoute(run);
+      return {
+        value: run.id, label: run.title, active: viewed === run.id, ...STATUS_ICON[run.status],
+        description: [
+          services.agents.label(run.id), run.status, ...subagentRunTags(run), subagentDurationLabel(run, now),
+          run.id, `attempt ${run.attempt}`, `${provider}/${model}`,
+        ].filter(Boolean).join(" · "),
+      };
+    }),
+  ];
+}
+
+function openSubagentPicker(services: AppServices): void {
+  const { overlay, session } = services;
+  const manager = session.subagents;
+  const select = (id: string): void => {
+    overlay.close();
+    if (session.subagents === manager) services.agents.activate(id);
+  };
+  const options = (): PickerOption[] => subagentOptions(services, manager);
+  let shown = options();
+  if (!overlay.openPicker({ title: "Agents", twoLine: true, searchDescription: true, preserveSelection: true, options: shown }, select)) return;
+
+  const visible = (): boolean => {
+    const state = overlay.getState();
+    return state.kind === "picker" && state.onSelect === select;
+  };
+  const refresh = (): void => {
+    if (!visible()) return;
+    const next = options();
+    if (JSON.stringify(next) === JSON.stringify(shown)) return;
+    shown = next;
+    overlay.replacePickerOptions(next);
+  };
+  const disposers = [
+    watchSubagents(manager, refresh, () => manager.list().some(isLiveSubagentRun)),
+    session.subscribe(() => {
+      if (session.subagents === manager) return;
+      if (visible()) overlay.close();
+      cleanup();
+    }),
+    overlay.subscribe(() => { if (overlay.getState().kind === "none") cleanup(); }),
+  ];
+  function cleanup(): void {
+    for (const dispose of disposers.splice(0)) dispose();
   }
 }
 
 export function handleSubagents(services: AppServices, invocation: CommandInvocation): void {
-  const manager = services.session.subagents;
-  const args = invocation.args.trim().split(/\s+/, 3).filter(Boolean);
-  if (args[0] === "apply" || args[0] === "discard") {
-    const action = args[0];
-    const id = args[1];
-    if (args.length !== 2 || !id) {
-      services.session.notice("warn", "usage: /subagents apply|discard id");
-      return;
-    }
-    void services.session.integrateSubagent(id, action).then(
-      (run) => services.session.notice(run.integration?.status === "applied" && !run.integration.markers?.length ? "info" : "warn",
-        `${run.title} · ${subagentRunTags(run).slice(1).join(" · ") || run.integration?.status || action}`),
-      (error: unknown) => services.session.notice("warn", error instanceof Error ? error.message : String(error)),
-    );
-    return;
-  }
-  if (args[0] === "stop" || args[0] === "restart" || args[0] === "steer") {
-    controlSubagent(services, args[0], args[1], invocation.args.trim().replace(/^\S+\s+\S+\s*/, ""));
-    return;
-  }
-  if (args.length > 1) {
+  const input = invocation.args.trim();
+  const [action, id, ...rest] = input.split(/\s+/).filter(Boolean);
+  if (!action) return openSubagentPicker(services);
+  if (isControl(action)) return controlSubagent(services, action, id, input.replace(/^\S+\s*\S*\s*/, ""));
+  if ((action === "apply" || action === "discard") && id && !rest.length) return resolveSubagentChanges(services, action, id);
+  if (id || action === "apply" || action === "discard") {
     services.session.notice("warn", SUBAGENT_USAGE);
     return;
   }
-
-  if (args[0] === "main") return;
-  let selectedId = "main";
-  const options = (): PickerOption[] => [
-    { value: "main", label: "Main agent", active: selectedId === "main", icon: "◆", tone: "accent", description: "Return to the conversation; all running work continues" },
-    ...manager.list().map((run) => {
-      const status = SUBAGENT_STATUS_ICON[run.status] ?? { icon: "•", tone: "muted" as const };
-      return {
-        value: run.id,
-        active: selectedId === run.id,
-        icon: status.icon,
-        tone: status.tone,
-        label: run.title,
-        description: [run.status, ...subagentRunTags(run), subagentDurationLabel(run, Date.now()), run.id, `attempt ${run.attempt}`, `${run.activeProvider ?? run.provider}/${run.activeModel ?? run.model}`].filter(Boolean).join(" · "),
-      };
-    }),
-  ];
-  const select = (id: string): void => {
-    if (services.session.subagents !== manager) return;
-    if (id === "main") services.overlay.close();
-    else {
-      selectedId = id;
-      services.overlay.replacePickerOptions(options());
-      openSubagentRun(services, manager, id);
-    }
-  };
-  const opened = args[0]
-    ? openSubagentRun(services, manager, args[0])
-    : services.overlay.openPicker({ title: "Agents", twoLine: true, searchDescription: true, preserveSelection: true, options: options() }, select);
-  if (!opened) return;
-
-  let signature = JSON.stringify(options());
-  const refresh = (): void => {
-    const state = services.overlay.getState();
-    if (state.kind !== "picker" || state.onSelect !== select) return;
-    const next = options();
-    const nextSignature = JSON.stringify(next);
-    if (nextSignature === signature) return;
-    signature = nextSignature;
-    services.overlay.replacePickerOptions(next);
-  };
-  const stopWatching = watchSubagents(manager, refresh, args[0] ? undefined : () => manager.list().some(isLiveSubagentRun));
-  const stopSession = services.session.subscribe(() => {
-    if (services.session.subagents === manager) return;
-    services.overlay.close();
-    if (services.overlay.getState().kind === "picker") services.overlay.close();
-    cleanup();
-  });
-  const stopOverlay = services.overlay.subscribe(() => {
-    if (services.overlay.getState().kind === "none") cleanup();
-    else refresh();
-  });
-  function cleanup(): void {
-    stopWatching();
-    stopSession();
-    stopOverlay();
-  }
+  if (!services.agents.activate(action)) services.session.notice("warn", `Unknown subagent: ${action}`);
 }

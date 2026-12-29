@@ -76,6 +76,7 @@ describe("mode badge colors", () => {
         text: "",
         mode,
         phase,
+        followUpMode: "steer",
         unicode: true,
         metaLabel: "openrouter · example/model · default",
         themeHint: "dark",

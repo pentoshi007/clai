@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CustomProviderApi } from "../../src/llm/custom-providers.js";
 import { addCustomProviderFlow } from "../../src/ui-core/commands/pickers/custom-provider.js";
+import { createSubagentSession } from "../../src/ui-core/agents/subagent-session.js";
 import { createCompositionRoot, type AppServices } from "../../src/ui-core/bootstrap/composition-root.js";
 import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
 import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
@@ -72,7 +73,19 @@ describe("shared custom-provider onboarding discovery", () => {
     expect(flow.titles.at(-1)).toBe("Models · Fixture Gateway · live");
     expect(state.add).toHaveBeenCalledWith(expect.objectContaining({ defaultModel: "live-model", api }));
     expect(state.saveKey).toHaveBeenCalledWith("fixture-custom", "fixture-custom-key");
+    expect(state.setDefault).toHaveBeenCalledWith("fixture-custom");
     expect(flow.dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the default provider and the main agent alone when added from a subagent's tab", async () => {
+    const { services } = setup("responses");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [{ id: "live-model" }] })));
+    const session = createSubagentSession(services.session, "child", services.session.spool);
+    await addCustomProviderFlow({ ...services, session });
+    expect(state.add).toHaveBeenCalledWith(expect.objectContaining({ id: "fixture-custom", defaultModel: "live-model" }));
+    expect(state.setDefault).not.toHaveBeenCalled();
+    expect(services.session.setProvider).not.toHaveBeenCalled();
+    expect(services.session.setModel).not.toHaveBeenCalled();
   });
 
   it("explains a failed catalog request, redacts credentials, and retains manual fallback", async () => {

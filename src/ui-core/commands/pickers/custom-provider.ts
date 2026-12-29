@@ -5,6 +5,7 @@ import { setProviderSecret, unsetProviderSecret } from "../../../store/keys.js";
 import { providerIds } from "../../../types.js";
 import type { ProviderId } from "../../../types.js";
 import type { AppServices } from "../../bootstrap/composition-root.js";
+import { isSubagentSession } from "../../agents/subagent-session.js";
 import { redactSecrets } from "../../../llm/provider.js";
 
 export async function addCustomProviderFlow(services: AppServices): Promise<void> {
@@ -141,7 +142,7 @@ export async function addCustomProviderFlow(services: AppServices): Promise<void
     await setProviderSecret(id as ProviderId, apiKey);
   }
   setProviderModel(id as ProviderId, defaultModel);
-  setDefaultProvider(id as ProviderId);
+  if (!isSubagentSession(services.session)) setDefaultProvider(id as ProviderId);
   services.session.setProvider(id as ProviderId);
   services.session.setModel(defaultModel);
   services.overlay.close();

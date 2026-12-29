@@ -7,14 +7,18 @@ import { composerEffortLabel, formatComposerMeta } from "../../ui-core/composer/
 import { useServices } from "../../ui-core/react/providers.js";
 import { clipSegment, modeIndicatorPresentation } from "../../ui-core/rendering/status-segments.js";
 import { identitySwitchHintLabel } from "../../ui-core/rendering/identity-switcher.js";
-import { Chrome } from "../chrome/Chrome.js";
+import { Chrome, chromeBodyRows } from "../chrome/Chrome.js";
+import { agentInfoLines, agentRailLines } from "../chrome/agent-rows.js";
+import { BlockRows } from "../feed/Feed.js";
+import { agentInfoHeight } from "../../ui-core/agents/agent-info.js";
+import { AGENT_RAIL_WIDTH, agentRailWidth, layoutAgentRail } from "../../ui-core/agents/agent-rail.js";
+import { MAIN_AGENT_ID } from "../../ui-core/agents/agent-id.js";
 import { Composer } from "../chrome/Composer.js";
 import { jumpToLatestOverlay } from "../chrome/jump-to-latest-row.js";
 import { QueueHiddenStrip } from "../chrome/QueueHiddenStrip.js";
 import { queueHiddenVisible } from "../chrome/queue-hidden-row.js";
 import { QueuePanel } from "../chrome/QueuePanel.js";
 import { ResponderStrip } from "../chrome/ResponderStrip.js";
-import { SubagentsStrip } from "../chrome/SubagentsStrip.js";
 import { GoalStrip } from "../chrome/GoalStrip.js";
 import { goalVisible } from "../chrome/goal-row.js";
 import { StatusBar } from "../chrome/StatusBar.js";
@@ -23,7 +27,6 @@ import { toastLayout, toastRowsWanted } from "../chrome/toast-rows.js";
 import { viewFullHitRegions } from "./view-full-buttons.js";
 import { COMPOSER_TEXT_LEFT, composerFrame, composerTextRowsWanted } from "../chrome/composer-frame.js";
 import { responderVisible } from "../chrome/responder-row.js";
-import { subagentsVisible } from "../chrome/subagents-row.js";
 import { allocateChrome, type ChromeDemand } from "../chrome/row-budget.js";
 import { contextLimitChipColumns, identitySwitcherHitColumns, relativizeHome, statusRowsWanted, type StatusViewInput } from "../chrome/status-rows.js";
 import { innerShellWidth, horizontalPadding } from "../render/shell-width.js";
@@ -31,7 +34,6 @@ import { LiveTail } from "../feed/LiveTail.js";
 import { CompletionPanel } from "../panels/CompletionPanel.js";
 import { PanelHost } from "../panels/panel-host.js";
 import { PanelSelectionContext } from "../panels/PanelFrame.js";
-import { pagerContextChipColumns } from "../panels/pager-context-limit.js";
 import { PlanPanel } from "../panels/PlanPanel.js";
 import { planBodyRowsWanted } from "../panels/plan-panel.js";
 import { completionOverlayRows } from "../panels/completion-rows.js";
@@ -62,10 +64,10 @@ export function statusRowText(input: {
 export function ClassicApp(
   { wiring: providedWiring }: { readonly wiring?: ClassicAppWiring } = {},
 ): ReactNode {
-  const services = useServices();
+  const provided = useServices();
   const wiring = useMemo(
-    () => providedWiring ?? createClassicAppWiring({ services, mouse: services.capabilities.mouse }),
-    [providedWiring, services],
+    () => providedWiring ?? createClassicAppWiring({ services: provided, mouse: provided.capabilities.mouse }),
+    [providedWiring, provided],
   );
   useEffect(() => {
     if (providedWiring) return;
@@ -73,11 +75,13 @@ export function ClassicApp(
   }, [providedWiring, wiring]);
   const snapshot = useSyncExternalStore(wiring.subscribe, wiring.getSnapshot, wiring.getSnapshot);
   const find = useSyncExternalStore(wiring.find.subscribe, wiring.find.getSnapshot, wiring.find.getSnapshot);
-  const { session, composer, panel, plan, columns, rows } = snapshot;
+  const { session, composer, panel, plan, columns, rows, agents, agentRun } = snapshot;
+  const { services } = agents;
+  const contentColumns = columns - agentRailWidth(agents.tabs, columns);
   const expanded = panel.kind === "picker" || panel.kind === "pager";
   const expandedSize = overlaySize(columns, rows);
-  const shellPadding = horizontalPadding(columns);
-  const shellWidth = innerShellWidth(columns);
+  const shellPadding = horizontalPadding(contentColumns);
+  const shellWidth = innerShellWidth(contentColumns);
   const completionOpen = panel.kind === "none" && composer.menu.kind !== "none";
   const panelContext = overlayDemandContext(panel);
   const findVisible = !panelContext && !completionOpen && find.open;
@@ -101,7 +105,7 @@ export function ClassicApp(
     queueCount: snapshot.queueVisible ? session.queued.length : 0,
     queueHidden: queueHiddenVisible({ queued: session.queued.length, queueVisible: snapshot.queueVisible }),
     responderVisible: responderVisible(session.responder),
-    subagentsVisible: subagentsVisible(session.subagents),
+    agentInfoRows: agentRun ? agentInfoHeight(agentRun, agents.infoExpanded, snapshot.now) : 0,
     goalVisible: goalVisible(session.goal),
     planVisible: snapshot.planVisible && plan !== undefined,
     planRowsWanted: plan ? planBodyRowsWanted(plan, shellWidth) : 0,
@@ -110,9 +114,10 @@ export function ClassicApp(
   const layout = allocateChrome(demand);
   const cfg = getConfig();
   const intro = useMemo(
-    () => introInputFor(services),
+    () => (agents.id === MAIN_AGENT_ID ? introInputFor(services) : undefined),
     [
       services,
+      agents.id,
       snapshot.feedGeneration,
       session.mode,
       session.identity,
@@ -192,8 +197,8 @@ export function ClassicApp(
     ? undefined
     : identitySwitchHintLabel(session.identity, { kittyKeyboard: services.capabilities.kittyKeyboard });
   const frame = useMemo(
-    () => composerFrame({ columns, allocatedRows: layout.composer, text: composer.state.text, mode: session.mode, followUpMode: session.followUpMode, phase, unicode: feed.ink.unicode, metaLabel, themeHint: services.capabilities.themeHint, identity: session.identity, identitySwitchHint }),
-    [columns, layout.composer, composer.state.text, session.mode, session.followUpMode, phase, feed.ink.unicode, metaLabel, services.capabilities.themeHint, session.identity, identitySwitchHint],
+    () => composerFrame({ columns, allocatedRows: layout.composer, text: composer.state.text, mode: session.mode, followUpMode: session.followUpMode, phase, unicode: feed.ink.unicode, metaLabel, themeHint: services.capabilities.themeHint, identity: session.identity, identitySwitchHint, subagent: agentRun !== undefined }),
+    [columns, layout.composer, composer.state.text, session.mode, session.followUpMode, phase, feed.ink.unicode, metaLabel, services.capabilities.themeHint, session.identity, identitySwitchHint, agentRun !== undefined],
   );
   const blinkOn = Math.floor(snapshot.animationTick / 2) % 2 === 0;
   const frameWithBlink = useMemo(() => ({ ...frame, showCaret: frame.showCaret && blinkOn }), [frame, blinkOn]);
@@ -261,18 +266,6 @@ export function ClassicApp(
     wiring.jumpToLatestHitRegion = jumpLeft === undefined ? undefined : { left: jumpLeft, top: jumpTop, width: jumpWidth };
     return () => { wiring.jumpToLatestHitRegion = undefined; };
   }, [wiring, jumpLeft, jumpTop, jumpWidth]);
-  const pagerChip = panel.overlay.kind === "pager" && !panel.pager.contextEditing
-    ? pagerContextChipColumns(feed.ink, expandedSize.width, expandedSize.height, panel.overlay.source)
-    : undefined;
-  const pagerChipLeft = pagerChip ? expandedSize.marginX + pagerChip.left : undefined;
-  const pagerChipWidth = pagerChip?.width ?? 0;
-  const pagerChipTop = expandedSize.marginTop + expandedSize.height - 1;
-  useEffect(() => {
-    wiring.pagerContextHitRegion = pagerChipLeft === undefined
-      ? undefined
-      : { left: pagerChipLeft, top: pagerChipTop, width: pagerChipWidth };
-    return () => { wiring.pagerContextHitRegion = undefined; };
-  }, [wiring, pagerChipLeft, pagerChipTop, pagerChipWidth]);
   const toasts = toastLayout({
     ink: feed.ink, columns: shellWidth, allocatedRows: expanded ? 0 : layout.toast, toasts: snapshot.toasts,
     viewFull: services.overlay.canOpenPager() ? { chord: panel.kind === "none" } : undefined,
@@ -289,6 +282,27 @@ export function ClassicApp(
     wiring.composerPointerGeometry = expanded ? undefined : { left: COMPOSER_TEXT_LEFT, top: composerTop };
     return () => { wiring.composerPointerGeometry = undefined; };
   }, [wiring, expanded, composerTop]);
+  const bodyTop = standaloneLabel === undefined ? 0 : 1;
+  const bodyRows = chromeBodyRows(layout);
+  const rail = useMemo(
+    () => (contentColumns < columns ? layoutAgentRail({ tabs: agents.tabs, height: bodyRows, unicode: feed.ink.unicode, start: agents.railStart }) : undefined),
+    [agents.tabs, agents.railStart, bodyRows, contentColumns, columns, feed.ink.unicode],
+  );
+  const railLines = useMemo(() => rail && agentRailLines(feed.ink, rail.rows), [feed.ink, rail]);
+  const agentLines = agentRun
+    ? agentInfoLines({ ink: feed.ink, run: agentRun, expanded: agents.infoExpanded, columns: shellWidth, now: snapshot.now }).slice(0, layout.agentInfo)
+    : [];
+  const agentInfoTop = bodyTop + bodyRows - layout.goal - layout.agentInfo;
+  useEffect(() => {
+    wiring.agentRailHitRegion = expanded || !rail ? undefined : { left: contentColumns, top: bodyTop, rail };
+    return () => { wiring.agentRailHitRegion = undefined; };
+  }, [wiring, expanded, rail, contentColumns, bodyTop]);
+  useEffect(() => {
+    wiring.agentInfoHitRegion = expanded || layout.agentInfo === 0
+      ? undefined
+      : { left: shellPadding, top: agentInfoTop, width: shellWidth, height: layout.agentInfo };
+    return () => { wiring.agentInfoHitRegion = undefined; };
+  }, [wiring, expanded, layout.agentInfo, agentInfoTop, shellPadding, shellWidth]);
 
   const panelLeft = expanded ? expandedSize.marginX : shellPadding;
   const panelTop = expanded ? expandedSize.marginTop : stickyTop + layout.liveTail + layout.plan;
@@ -310,14 +324,14 @@ export function ClassicApp(
 
   return <Box width={columns} paddingX={shellPadding} flexDirection="column">
     {standaloneLabel === undefined ? null : <Text wrap="truncate">{feed.ink.fg("muted", standaloneLabel)}</Text>}
-    <Chrome layout={layout} columns={shellWidth} liveTail={<LiveTail window={feed.window} rows={layout.liveTail} columns={shellWidth} document={selectionDocument} selection={selection} ink={feed.ink} highlight={highlight} sticky={stickyLine} footer={jump?.line} />} slots={{
+    <Chrome layout={layout} columns={shellWidth} liveTail={<LiveTail window={feed.window} rows={layout.liveTail} columns={shellWidth} document={selectionDocument} selection={selection} ink={feed.ink} highlight={highlight} sticky={stickyLine} footer={jump?.line} />} rail={railLines ? <Box marginLeft={shellPadding} width={AGENT_RAIL_WIDTH} flexShrink={0}><BlockRows id="agent-rail" lines={railLines} /></Box> : undefined} slots={{
       plan: plan && snapshot.planVisible ? <PlanPanel session={session} ink={feed.ink} columns={shellWidth} rows={layout.plan} plan={plan} state={panel.plan} focused={services.focus.activeContext() === "plan"} /> : undefined,
       overlay: panelSlot,
       queue: snapshot.queueVisible
         ? <QueuePanel ink={feed.ink} columns={shellWidth} allocatedRows={layout.queue} queued={session.queued} selected={snapshot.queueSelected} />
         : <QueueHiddenStrip ink={feed.ink} columns={shellWidth} queued={session.queued.length} queueVisible={snapshot.queueVisible} />,
       responder: <ResponderStrip ink={feed.ink} columns={shellWidth} state={session.responder} />,
-      subagents: <SubagentsStrip ink={feed.ink} columns={shellWidth} state={session.subagents} />,
+      agentInfo: <BlockRows id="agent-info" lines={agentLines} />,
       goal: <GoalStrip ink={feed.ink} columns={shellWidth} goal={session.goal} now={snapshot.now} running={session.running} />,
       toast: <ToastRow rows={toasts.rows} />,
       composer: <Box flexDirection="column" flexShrink={0} width={shellWidth}>

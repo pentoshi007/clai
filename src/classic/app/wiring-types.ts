@@ -2,6 +2,9 @@ import type { BackgroundJob } from "../../app/ports/jobs-port.js";
 import type { SessionState } from "../../app/controllers/session-controller.js";
 import type { SessionPlan } from "../../store/plan.js";
 import type { AppServices } from "../../ui-core/bootstrap/composition-root.js";
+import type { AgentRail } from "../../ui-core/agents/agent-rail.js";
+import type { AgentViews, AgentViewSnapshot } from "../../ui-core/agents/agent-views.js";
+import type { SubagentRun } from "../../agent/subagents/types.js";
 import type { ToastItem } from "../../ui-core/controllers/toast-controller.js";
 import type {
   TranscriptItem,
@@ -39,6 +42,8 @@ export interface ResizeSource {
 
 export interface ClassicAppSnapshot {
   readonly session: SessionState;
+  readonly agents: AgentViewSnapshot;
+  readonly agentRun: SubagentRun | undefined;
   readonly transcript: TranscriptState;
   readonly composer: ComposerSnapshot;
   readonly panel: PanelSnapshot;
@@ -69,8 +74,15 @@ export interface ClassicAppSnapshot {
 
 export type AnimationDemand = "frames" | "caret" | "none";
 
+export interface AgentRailHitRegion {
+  readonly left: number;
+  readonly top: number;
+  readonly rail: AgentRail;
+}
+
 export interface WiringHost {
   readonly services: AppServices;
+  readonly agents: AgentViews;
   readonly now: () => number;
   readonly resizeSource: ResizeSource;
   readonly composer: ComposerController;
@@ -114,12 +126,13 @@ export interface WiringHost {
   contextLimitDraftValue: string;
   contextLimitHitRegion: ContextLimitHitRegion | undefined;
   identitySwitcherHitRegions: IdentitySwitcherHitRegions | undefined;
-  pagerContextHitRegion: ContextLimitHitRegion | undefined;
   composerPointerView: ComposerPointerView | undefined;
   composerPointerGeometry: ComposerPointerGeometry | undefined;
   composerPress: ComposerPress | undefined;
   viewFullHitRegions: readonly ViewFullHitRegion[];
   jumpToLatestHitRegion: { readonly left: number; readonly top: number; readonly width: number } | undefined;
+  agentRailHitRegion: AgentRailHitRegion | undefined;
+  agentInfoHitRegion: { readonly left: number; readonly top: number; readonly width: number; readonly height: number } | undefined;
   stickyPromptHitRegion: { readonly left: number; readonly top: number; readonly width: number; readonly blockKey: string } | undefined;
   branchRefreshTimer: ReturnType<typeof setInterval> | undefined;
   branchRefreshRequest: number;

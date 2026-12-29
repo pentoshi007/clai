@@ -3,7 +3,6 @@ import { SubagentManager } from "../src/agent/subagents/manager.js";
 import { subagentContextLimit } from "../src/agent/subagents/context-limit.js";
 import type { SubagentAssignment, SubagentWorkerInput } from "../src/agent/subagents/types.js";
 import { restoreSubagentRun, sanitizeSubagentRun } from "../src/store/subagents.js";
-import { createSubagentPagerSource } from "../src/ui-core/rendering/subagent-source.js";
 
 const assignment: SubagentAssignment = { title: "Investigate", prompt: "Read the implementation", cwd: "/tmp", provider: "openai", model: "test" };
 const managers: SubagentManager[] = [];
@@ -55,19 +54,6 @@ describe("subagent context limit", () => {
     await tick();
     work[0]!.noteContextTokens?.(12_345);
     expect(manager.get(run.id)?.contextTokens).toBe(12_345);
-  });
-
-  it("exposes the usage and an editor through the subagent pager source", async () => {
-    const { manager } = controlled();
-    const run = manager.start(assignment);
-    const source = createSubagentPagerSource(manager, run.id);
-    try {
-      expect(source.contextLimit?.usage()).toMatchObject({ tokens: 0, custom: false });
-      source.contextLimit?.set(50_000);
-      expect(source.contextLimit?.usage()).toEqual({ tokens: 0, limit: 50_000, custom: true });
-    } finally {
-      source.dispose();
-    }
   });
 
   it("keeps the override and usage through sanitize and restore", () => {

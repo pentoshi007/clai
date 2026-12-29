@@ -27,8 +27,8 @@ export const slashCommands: SlashCommand[] = [
   },
   {
     command: "/subagents",
-    usage: "[id|steer id <direction>|stop id|restart id [direction]|apply id|discard id]",
-    description: "inspect, steer, stop or restart an agent; apply or discard held changes",
+    usage: "[id|send id <message>|pause id|stop id|restart id|apply id|discard id]",
+    description: "open an agent in its tab; message, pause, stop or restart it; apply or discard held changes",
   },
   {
     command: "/rea",

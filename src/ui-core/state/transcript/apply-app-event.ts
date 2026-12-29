@@ -261,7 +261,8 @@ function applyTurnEnded(state: TranscriptState, event: EventFor<"turn-ended">): 
 
 function applyTurnAborted(state: TranscriptState, event: EventFor<"turn-aborted">): TranscriptState {
   const steered = event.payload.reason === "steer";
-  const next = pushNotice(closePending(state, event), event, steered ? "info" : "warn", steered ? "Prompt steered." : "Turn aborted.");
+  const text = event.payload.notice ?? (steered ? "Prompt steered." : "Turn aborted.");
+  const next = pushNotice(closePending(state, event), event, steered ? "info" : "warn", text);
   return appendTurnSummary(next, event, "aborted");
 }
 

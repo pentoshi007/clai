@@ -91,7 +91,6 @@ function PagerLineImpl(props: {
   styled?: PagerDisplayLine["styled"];
   markdownMode?: boolean | undefined;
   diffGutters?: boolean | undefined;
-  subagent?: boolean | undefined;
   tone?: PagerCommandTone | undefined;
   fg?: string | undefined;
 }): ReactNode {
@@ -261,7 +260,6 @@ function PagerLineImpl(props: {
 
   const codeSpans = props.tone ? undefined : precomputedSpans;
   const baseFg = props.fg ?? (props.tone ? theme[pagerCommandColor(props.tone)] : baseLineFg(line, theme));
-  const wrapProps = props.subagent ? { wrapMode: "word" as const } : {};
   if (!hasQuery || matches.length === 0) {
     if (codeSpans && codeSpans.length > 0) {
       return (
@@ -285,7 +283,6 @@ function PagerLineImpl(props: {
       <text
         id={rowId ?? `pager-line-${index}`}
         selectable
-        {...wrapProps}
         style={{
           width: "100%",
           fg: baseFg,
@@ -313,7 +310,6 @@ function PagerLineImpl(props: {
     <text
       id={rowId ?? `pager-line-${index}`}
       selectable
-      {...wrapProps}
       style={{
         width: "100%",
         fg: baseFg,

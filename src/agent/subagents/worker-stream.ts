@@ -8,6 +8,7 @@ import type { ChatMessage, CompletionRequest, CompletionResult } from "../../typ
 import { markSubagentRouteFailure } from "./model-chain.js";
 import { boundedOutput } from "./read-only-tools.js";
 import type { SubagentWorkerInput } from "./types.js";
+import type { ReplyActivity } from "./worker-activity.js";
 
 const RESEARCH_STOP_GRACE_MS = 2_000;
 
@@ -47,9 +48,10 @@ export async function streamSubagentReply(
   input: SubagentWorkerInput,
   history: ChatMessage[],
   reporting: boolean,
-  hooks: { deadline: AbortSignal; onHistoryChange: () => void; onOutput: () => void },
+  hooks: { deadline: AbortSignal; activity: ReplyActivity; onHistoryChange: () => void; onOutput: () => void },
 ): Promise<{ value: CompletionResult; streamedBytes: number }> {
   const { signal } = request;
+  const { activity } = hooks;
   let streamedBytes = 0;
   let responseOpen = true;
   const active = (): boolean => !signal.aborted && responseOpen;
@@ -61,9 +63,19 @@ export async function streamSubagentReply(
       streamedBytes += Buffer.byteLength(text);
       if (streamedBytes > SUBAGENT_LIMITS.report) throw new Error("Incomplete report: response exceeds the transport safety limit");
       live.push(text);
+      activity.onToken(text);
     }, {
       allowProviderFallback: false, adoptFallback: false, maxRetries: 0, retryRateLimits: false,
-      onStatus: (text) => { if (active()) input.emit({ kind: "notice", text: boundedOutput(text) }); },
+      onStatus: (text) => {
+        if (!active()) return;
+        input.emit({ kind: "notice", text: boundedOutput(text) });
+        activity.onStatus(text);
+      },
+      onStreamEvent: (event) => {
+        if (!active()) return;
+        if (event.type === "reasoning_delta") hooks.onOutput();
+        activity.onStreamEvent(event);
+      },
       onSuccessfulRequest: (snapshot) => {
         if (active() && snapshot.forceReasoningReplay === false) {
           retireRejectedReasoningReplay(history, snapshot.provider, snapshot.model);
@@ -75,9 +87,11 @@ export async function streamSubagentReply(
     checkResponse(value, request);
     const cache = observePromptCache(value, history, history);
     if (cache) void auditLog("subagent.prompt.cache", cache).catch(() => {});
+    activity.finish(value);
     return { value, streamedBytes };
   } catch (error) {
     live.drop();
+    activity.discard();
     throw markStreamEmittedBytes(error, streamedBytes);
   } finally {
     responseOpen = false;

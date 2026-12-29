@@ -46,7 +46,7 @@ export type AgentEvent =
   | { type: "generation-progress"; metrics: GenerationProgress }
   | ({ type: "generation-completed" } & GenerationMeasurement)
   | { type: "turn-end"; outcome: TurnOutcome; finalAnswer: string; steps: number; turnEnd?: TurnEndSummary | undefined }
-  | { type: "turn-aborted" }
+  | { type: "turn-aborted"; notice?: string | undefined }
   | { type: "turn-error"; message: string }
   | {
       type: "compaction-start";

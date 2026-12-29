@@ -5,7 +5,6 @@ import { renderMarkdownLines } from "../../ui-core/rendering/render-markdown-lin
 import { defaultPagerMarkdownMode } from "../../ui-core/rendering/pager-view-policy.js";
 import { extractFsReadFileBody, stripPagerLineGutters } from "../../ui-core/rendering/pager-source.js";
 import { wrapPagerLine } from "../../ui-core/rendering/pager-chrome.js";
-import { paintSubagentFeedLines, renderSubagentFeed, type SubagentFeed, type SubagentSpanPaint } from "../../ui-core/rendering/subagent-feed.js";
 import {
   findPagerMatches,
   nearestPagerMatch,
@@ -21,7 +20,6 @@ import { expandTabs, padStartToWidth, sealStyle } from "../render/ansi-text.js";
 import type { InkTheme } from "../render/ink-theme.js";
 import { isPrintable } from "./picker-panel.js";
 import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-frame.js";
-import { pagerContextEditorHint, pagerContextKey, pagerContextOpen, pagerContextStatus, type PagerContextEditState } from "./pager-context-limit.js";
 import { handled, unhandled, type PanelKeyResult } from "./panel-effect.js";
 import { diffPagerLines } from "./pager-diff.js";
 import { regionPagerLines } from "./pager-region-paint.js";
@@ -32,12 +30,7 @@ export type PagerFormat = "formatted" | "raw";
 export type PagerSourceStyle = Partial<Pick<ArtifactPagerSource, "quotePrefix" | "literalQuotes" | "lineChangeColors" | "diffLines">>;
 export type PagerMarkdownMode = "auto" | "force" | "plain";
 
-export interface PagerSubagentView {
-  readonly feed: SubagentFeed | undefined;
-  readonly paint: SubagentSpanPaint;
-}
-
-export interface PagerPanelState extends PagerContextEditState {
+export interface PagerPanelState {
   readonly caret: number;
   readonly top: number;
   readonly format: PagerFormat;
@@ -84,14 +77,8 @@ function logicalPagerLines(
   width: number,
   format: PagerFormat,
   appearance?: Partial<Pick<InkTheme, "theme" | "colorMode">> & PagerSourceStyle,
-  subagent?: PagerSubagentView,
 ): readonly string[] {
-  if (subagent?.feed) {
-    return format === "formatted"
-      ? renderSubagentFeed(subagent.feed, { width, theme: appearance?.theme, colorMode: appearance?.colorMode }, subagent.paint)
-      : paintSubagentFeedLines(subagent.feed, subagent.paint);
-  }
-  if (format === "formatted" && !subagent) {
+  if (format === "formatted") {
     const options = {
       width: Math.max(20, width),
       stripOuterIndent: true,
@@ -130,17 +117,15 @@ export function pagerLines(
   ansiBody = false,
   appearance?: Partial<Pick<InkTheme, "theme" | "colorMode">> & PagerSourceStyle,
   paint?: PagerPaintOptions,
-  subagent?: PagerSubagentView,
 ): readonly string[] {
   const textWidth = panelBodyWidth(columns);
-  const logical = logicalPagerLines(body, textWidth, format, appearance, subagent).map((line) => expandTabs(line));
-  const ansi = ansiBody || subagent?.feed !== undefined;
-  if (paint && format === "raw" && !ansi) {
+  const logical = logicalPagerLines(body, textWidth, format, appearance).map((line) => expandTabs(line));
+  if (paint && format === "raw" && !ansiBody) {
     const painted = rawPaintedLines(logical, textWidth, paint);
     if (painted) return painted.length === 0 ? [" "] : painted;
   }
   const lines = logical.flatMap((line) =>
-    format === "formatted" || ansi
+    format === "formatted" || ansiBody
       ? wrapAnsiLine(line, textWidth)
       : wrapPagerLine(line, textWidth, { preserveWhitespace: true }),
   );
@@ -173,24 +158,6 @@ function regionsKey(regions: PagerBodyRegions | undefined): string {
   return regions ? `${regions.inputEnd ?? ""}:${regions.inputTone ?? ""}:${regions.codeStart ?? ""}:${regions.codeEnd ?? ""}` : "";
 }
 
-const unpaintSubagentSpan: SubagentSpanPaint = (span) => span.text;
-const subagentPaintCache = new WeakMap<InkTheme, SubagentSpanPaint>();
-
-function subagentPaint(ink: InkTheme | undefined): SubagentSpanPaint {
-  if (!ink) return unpaintSubagentSpan;
-  let paint = subagentPaintCache.get(ink);
-  if (!paint) {
-    paint = (span) => ink.style(span.text, span);
-    subagentPaintCache.set(ink, paint);
-  }
-  return paint;
-}
-
-export function pagerSubagentView(overlay: OverlayState, body: string, ink?: InkTheme): PagerSubagentView | undefined {
-  if (overlay.kind !== "pager" || !overlay.source?.path.startsWith("memory://subagent/")) return undefined;
-  return { feed: overlay.source.subagentFeed?.(body), paint: subagentPaint(ink) };
-}
-
 interface PagerCacheEntry {
   readonly body: string;
   readonly columns: number;
@@ -201,8 +168,6 @@ interface PagerCacheEntry {
   readonly diffPath: string | undefined;
   readonly diffInk: InkTheme | undefined;
   readonly regions: string;
-  readonly subagentFeed: SubagentFeed | undefined;
-  readonly subagentPaint: SubagentSpanPaint | undefined;
   readonly quotePrefix: string | undefined;
   readonly literalQuotes: boolean | undefined;
   readonly lineChangeColors: boolean | undefined;
@@ -221,11 +186,8 @@ export function pagerViewModel(
   ansiBody = false,
   appearance?: Pick<InkTheme, "theme" | "colorMode">,
   paint?: PagerPaintOptions,
-  subagent?: PagerSubagentView,
   style?: PagerSourceStyle,
 ): PagerViewModel {
-  const subagentFeed = subagent?.feed;
-  const subagentPaint = subagent?.paint;
   const quotePrefix = style?.quotePrefix;
   const literalQuotes = style?.literalQuotes;
   const lineChangeColors = style?.lineChangeColors;
@@ -244,8 +206,6 @@ export function pagerViewModel(
       entry.diffPath === diffPath &&
       entry.diffInk === diffInk &&
       entry.regions === regions &&
-      entry.subagentFeed === subagentFeed &&
-      entry.subagentPaint === subagentPaint &&
       entry.quotePrefix === quotePrefix &&
       entry.literalQuotes === literalQuotes &&
       entry.lineChangeColors === lineChangeColors &&
@@ -260,9 +220,9 @@ export function pagerViewModel(
     return hit.view;
   }
   const markdownAppearance = { ...appearance, quotePrefix, literalQuotes, lineChangeColors, diffLines };
-  const lines = pagerLines(body, columns, rows, format, ansiBody, markdownAppearance, paint, subagent);
+  const lines = pagerLines(body, columns, rows, format, ansiBody, markdownAppearance, paint);
   const view: PagerViewModel = { lines, searchLines: pagerSearchLines(lines) };
-  pagerCache.unshift({ body, columns, rows, format, ansiBody, appearance, diffPath, diffInk, regions, subagentFeed, subagentPaint, quotePrefix, literalQuotes, lineChangeColors, diffLines, view });
+  pagerCache.unshift({ body, columns, rows, format, ansiBody, appearance, diffPath, diffInk, regions, quotePrefix, literalQuotes, lineChangeColors, diffLines, view });
   if (pagerCache.length > PAGER_CACHE_SIZE) pagerCache.length = PAGER_CACHE_SIZE;
   return view;
 }
@@ -288,7 +248,6 @@ export interface PagerKeyInput {
   readonly rows: number;
   readonly live: boolean;
   readonly body: string;
-  readonly contextLimit?: number | undefined;
 }
 
 export function pagerKey(input: PagerKeyInput): PanelKeyResult<PagerPanelState> {
@@ -329,11 +288,6 @@ export function pagerKey(input: PagerKeyInput): PanelKeyResult<PagerPanelState> 
       : nearestPagerMatch(matches, state.caret);
     return focusMatch({ ...state, draft }, matches, index);
   };
-
-  if (state.contextEditing) return pagerContextKey(state, chord, input.text);
-  if (chord === "ctrl+l" && input.contextLimit !== undefined && !state.finding) {
-    return handled(pagerContextOpen(state, input.contextLimit));
-  }
 
   if (state.finding) {
     if (chord === "enter") {
@@ -402,7 +356,6 @@ export interface PagerViewInput {
   readonly searchLines?: readonly string[] | undefined;
   readonly state: PagerPanelState;
   readonly live?: boolean | undefined;
-  readonly contextChip?: string | undefined;
   readonly source?: string | undefined;
 }
 
@@ -431,9 +384,7 @@ export function pagerView(input: PagerViewInput): PanelFrameInput {
   if (state.follow) tags.push("follow");
 
   const counter = matchCounterLabel(query, matches.length, state.matchIndex);
-  const hints = state.contextEditing
-    ? [pagerContextEditorHint(ink, state, input.columns)]
-    : state.finding
+  const hints = state.finding
     ? [
         `find: ${state.draft}${ink.glyphs.caret}`,
         ...(counter ? [counter] : []),
@@ -464,7 +415,6 @@ export function pagerView(input: PagerViewInput): PanelFrameInput {
     counter: count === 0 ? undefined : `${Math.min(top + Math.max(1, height), count)}/${count}`,
     tags,
     hints,
-    ...(input.contextChip && !state.contextEditing ? { status: pagerContextStatus(ink, input.contextChip) } : {}),
     body,
     scroll: { lines: input.lines, offset: top },
     ...(input.source === undefined ? {} : { source: input.source }),

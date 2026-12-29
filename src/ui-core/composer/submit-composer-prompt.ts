@@ -10,7 +10,7 @@ export async function submitComposerPrompt(services: AppServices, text: string):
   if (state.running || state.compacting) {
     session.enqueue(prompt, {
       ...options,
-      delivery: state.running ? state.followUpMode : "queue",
+      delivery: (state.running && state.followUpMode) || "queue",
     });
     return;
   }

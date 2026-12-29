@@ -209,12 +209,17 @@ Delegation is **off** by default. Turn it on with `/orchestrator on` (or `/effor
 | `/orchestrator limit <1-6>` | Max concurrent workers (default: `3`) |
 | `/orchestrator strategy <auto\|peer\|tiered>` | `auto` uses `peer` on the same model, `tiered` across different models |
 | `/orchestrator models` | Configure subagent model choices |
-| `/subagents` / `/subagents <id>` | List or inspect workers |
-| `/subagents steer <id> <direction>` | Queue guidance for the next safe boundary (does not reset budgets) |
+| `/subagents` / `/subagents <id>` | List agents, or open one in its tab |
+| `/subagents send <id> <message>` | Message a worker in any state; a settled worker continues in a new attempt |
+| `/subagents pause <id>` | Pause a worker and keep its progress |
 | `/subagents stop <id>` | Stop a worker (does not roll back edits) |
-| `/subagents restart <id> [direction]` | Continue remaining work in a new attempt |
+| `/subagents restart <id>` | Resume an interrupted worker in a new attempt |
 | `/subagents apply <id>` / `discard <id>` | Merge or discard held changes from a worktree |
 
+- Each worker opens in its own tab on the right edge with the same transcript, tool cards, plan pane and composer as the main agent. Tabs are yellow while a worker runs or is paused, green once it completes or stops, and red if it fails. Click a tab or press `Ctrl+PageUp`/`Ctrl+PageDown` to switch; `✕` closes the tab without stopping the worker, and `/subagents` reopens it.
+- Type in a worker's tab to message it directly. The worker is told whether a message came from you or from the main agent, and its report always goes back to the main agent. Click the title block above the composer for its ID, model, workspace, limits and status.
+- `/model`, `/models`, `/provider`, `/effort`, `/context` and `/compact` act on the worker whose tab is open. A model chosen there applies from the next step and takes priority over `/orchestrator models`, which stays as the fallback. Mode, identity, goal, plan approval and `/clear` belong to the main agent.
+- With many workers the tabs shrink to numbers, then to one row each. Scroll the list with the wheel or its `▲`/`▼` rows.
 - **Research** workers are read-only (paused at 150 tool calls if unfinished).
 - **Implement** workers own disjoint files/folders (paused at 300 tool calls if unfinished) and use Git worktrees when in a Git repo. Complete in-scope changes auto-merge; held/conflicting changes stay available for `/subagents apply` or `discard`.
 - Any worker idle for 30 minutes without output pauses automatically and releases its slot.
@@ -324,7 +329,7 @@ Minimal `.clai/mcp.json`:
 | Agent edits files when you only wanted an answer | Switch to `/ask` (or `/plan`). |
 | Scope blocks a request unexpectedly | Check `/scope status` — exclusions always override targets, and invalid scope files must be fixed or cleared (`/scope clear`). |
 | Goal stopped unexpectedly | Run `/goal` to see the pause/clear reason (auth failure, 3 no-tool turns, rate limit, etc.). |
-| Subagent paused before finishing | Run `/subagents <id>`, then `/subagents restart <id> "<remaining work>"`. |
+| Subagent paused before finishing | Open it with `/subagents <id>` and send a message naming the remaining work. |
 | Hold/conflict after parallel Git edits | Inspect with `/subagents <id>`, then `/subagents apply <id>` or `/subagents discard <id>`. |
 | `Ctrl+B` does nothing in tmux | Press `Ctrl+B` twice (default tmux prefix). |
 | `agent-browser` can't attach to Chrome | Run `clai browser doctor` on the desktop. Check [profile, approval and host](#browser-automation); a new browser won't have the same login. |

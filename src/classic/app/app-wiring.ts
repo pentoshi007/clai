@@ -1,6 +1,8 @@
 import { safeCwd } from "../../os/cwd.js";
 import { overlaySize } from "../../ui-core/layout/overlay-size.js";
 import type { AppServices } from "../../ui-core/bootstrap/composition-root.js";
+import { agentRailWidth } from "../../ui-core/agents/agent-rail.js";
+import type { AgentViews } from "../../ui-core/agents/agent-views.js";
 import { maybeShowUpdateToast } from "../../ui-core/commands/startup-update.js";
 import { notify } from "../../ui-core/notify.js";
 import { ComposerController } from "../chrome/composer-controller.js";
@@ -56,7 +58,7 @@ export class ClassicAppWiring implements WiringHost {
   readonly ladder: CancelLadder;
   readonly input: InputPipeline;
   readonly router: InputRouter;
-  readonly services: AppServices;
+  readonly agents: AgentViews;
   readonly now: () => number;
   readonly resizeSource: ResizeSource;
   readonly actions: ClassicActionHandlers;
@@ -94,12 +96,13 @@ export class ClassicAppWiring implements WiringHost {
   contextLimitDraftValue = "";
   contextLimitHitRegion: WiringHost["contextLimitHitRegion"] = undefined;
   identitySwitcherHitRegions: WiringHost["identitySwitcherHitRegions"] = undefined;
-  pagerContextHitRegion: WiringHost["pagerContextHitRegion"] = undefined;
   composerPointerView: WiringHost["composerPointerView"] = undefined;
   composerPointerGeometry: WiringHost["composerPointerGeometry"] = undefined;
   composerPress: WiringHost["composerPress"] = undefined;
   viewFullHitRegions: WiringHost["viewFullHitRegions"] = [];
   jumpToLatestHitRegion: WiringHost["jumpToLatestHitRegion"] = undefined;
+  agentRailHitRegion: WiringHost["agentRailHitRegion"] = undefined;
+  agentInfoHitRegion: WiringHost["agentInfoHitRegion"] = undefined;
   stickyPromptHitRegion: WiringHost["stickyPromptHitRegion"] = undefined;
   observeComposer = (view: WiringHost["composerPointerView"]): void => { this.composerPointerView = view; };
   branchRefreshTimer: ReturnType<typeof setInterval> | undefined;
@@ -129,7 +132,7 @@ export class ClassicAppWiring implements WiringHost {
   disposed = false;
 
   constructor(options: ClassicAppWiringOptions) {
-    this.services = options.services;
+    this.agents = options.services.agents;
     this.now = options.now ?? Date.now;
     this.resizeSource = options.resizeSource ?? (process.stdout as unknown as ResizeSource);
     const size = readTerminalSize(this.resizeSource);
@@ -160,7 +163,7 @@ export class ClassicAppWiring implements WiringHost {
       jobs: this.services.ports.jobs,
       plan: () => this.services.plan.current(),
       columns: () => this.services.overlay.getState().kind === "picker" || this.services.overlay.getState().kind === "pager"
-        ? overlaySize(this.columns, this.rows).width : innerShellWidth(this.columns),
+        ? overlaySize(this.columns, this.rows).width : innerShellWidth(this.contentColumns),
       rows: () => this.services.overlay.getState().kind === "picker" || this.services.overlay.getState().kind === "pager"
         ? overlaySize(this.columns, this.rows).height : this.rows,
       onToast: (text) => notify(this.services, text),
@@ -173,15 +176,12 @@ export class ClassicAppWiring implements WiringHost {
     });
     this.find = createTranscriptFind(this);
 
+    const wiring = this;
     this.ladder = new CancelLadder({
-      coordinator: this.services.cancel,
+      get coordinator() { return wiring.services.cancel; },
       overlay: this.services.overlay,
       notify: (notice) => {
-        this.services.toast.show(notice.text, {
-          level: notice.level,
-          key: notice.key,
-          durationMs: notice.durationMs,
-        });
+        this.services.toast.show(notice.text, { level: notice.level, key: notice.key, durationMs: notice.durationMs });
         if (notice.key === "escape-arm") this.scheduleEscapeExpiry();
         this.schedulePaint();
       },
@@ -190,7 +190,7 @@ export class ClassicAppWiring implements WiringHost {
     });
 
     this.actions = new ClassicActionHandlers({
-      services: this.services,
+      get services() { return wiring.services; },
       composer: this.composer,
       panels: this.panels,
       ladder: this.ladder,
@@ -248,9 +248,7 @@ export class ClassicAppWiring implements WiringHost {
       onMouse: (event) => this.handleMouse(event),
       onKeyboardInput: () => interactions.cancelPointerGestures(this),
       onToast: (text) => notify(this.services, text),
-      closeOverlay: () => {
-        this.closePanel();
-      },
+      closeOverlay: () => void this.closePanel(),
       dismissBlockingPrompt: () => this.services.overlay.cancelBlockingPrompt(),
       dismissCompletion: () => this.composer.menuOpen() && this.composer.handleChord("escape"),
       acceptsPaste: () =>
@@ -279,6 +277,14 @@ export class ClassicAppWiring implements WiringHost {
 
   getSnapshot = (): ClassicAppSnapshot => this.snapshot;
 
+  get services(): AppServices {
+    return this.agents.active;
+  }
+
+  get contentColumns(): number {
+    return this.columns - agentRailWidth(this.agents.getSnapshot().tabs, this.columns);
+  }
+
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -296,19 +302,13 @@ export class ClassicAppWiring implements WiringHost {
     interactions.observeFeed(this, feed);
     this.selectionWindow = feed.window;
     const document = selectionDocument ?? classicTranscriptDocument(feed.blocks);
-    if (this.selectionDocumentValue === document) {
-      if (!this.services.selection.getState().dragging && this.selectionControllerDocumentValue !== document) {
-        this.selectionControllerDocumentValue = document;
-        this.services.selection.setDocument("transcript", document);
-      }
-      return;
+    if (this.selectionDocumentValue !== document) {
+      this.selectionDocumentValue = document;
+      this.selectionDocumentBlocks = feed.blocks;
     }
-    this.selectionDocumentValue = document;
-    this.selectionDocumentBlocks = feed.blocks;
-    if (!this.services.selection.getState().dragging && this.selectionControllerDocumentValue !== document) {
-      this.selectionControllerDocumentValue = document;
-      this.services.selection.setDocument("transcript", document);
-    }
+    if (this.selectionControllerDocumentValue === document || this.services.selection.getState().dragging) return;
+    this.selectionControllerDocumentValue = document;
+    this.services.selection.setDocument("transcript", document);
   }
 
   transcriptSelectionDocument(blocks: readonly FeedBlock[]): SemanticDocument {

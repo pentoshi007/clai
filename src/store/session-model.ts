@@ -70,8 +70,8 @@ function normalizeField(value: unknown): string | undefined {
   return trimmed;
 }
 
-function sanitizeThinking(
-  value: Record<string, unknown> | undefined,
+export function sanitizeThinking(
+  value: Partial<Record<keyof ReasoningPreference, unknown>> | undefined,
 ): ReasoningPreference | undefined {
   if (!value) return undefined;
   if (typeof value.enabled !== "boolean") return undefined;

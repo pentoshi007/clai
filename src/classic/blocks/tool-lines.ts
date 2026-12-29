@@ -7,7 +7,7 @@ import { pendingArgumentsText } from "../../ui-core/rendering/pending-arguments.
 import { restoredTerminalArgs } from "../../agent/parser/terminal-args.js";
 import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js";
 import { parseFsReadSections } from "../../tools/fs/read-sections.js";
-import { subagentCallRows, type SubagentCallRow, type SubagentCallTone } from "../../ui-core/rendering/subagent-call-rows.js";
+import { subagentCallRows, subagentCallTarget, type SubagentCallTone } from "../../ui-core/rendering/subagent-call-rows.js";
 import { jobCallCard, type JobCallCard } from "../../ui-core/rendering/job-call-rows.js";
 import { clipToWidth } from "../render/ansi-text.js";
 import type { ThemeToken } from "../render/ink-theme.js";
@@ -99,12 +99,13 @@ const SUBAGENT_TONE: Readonly<Record<SubagentCallTone, ThemeToken>> = {
   failed: "diffDel",
 };
 
+function subagentRows(ctx: BlockContext, item: ToolItem) {
+  return item.status === "blocked" ? undefined : subagentCallRows(item.name, ctx.spool.tail(item.toolCallId), item.argsDisplay);
+}
+
 function compactCard(ctx: BlockContext, item: ToolItem): JobCallCard | undefined {
-  if (item.status === "blocked") return undefined;
-  const tail = ctx.spool.tail(item.toolCallId);
-  const agent = subagentCallRows(item.name, tail);
-  if (agent) return { rows: agent };
-  return jobCallCard(item, tail);
+  const agent = subagentRows(ctx, item);
+  return agent ? { rows: agent } : jobCallCard(item, ctx.spool.tail(item.toolCallId));
 }
 
 function compactHeaderLines(ctx: BlockContext, item: ToolItem, card: JobCallCard): string[] {
@@ -196,7 +197,8 @@ export function buildToolBodyLines(ctx: BlockContext, item: ToolItem, options: T
 }
 
 function appendToolFooter(ctx: BlockContext, item: ToolItem, lines: string[], expanded: boolean, hidden: number): void {
-  appendDisclosure(ctx, lines, expanded, { hidden });
+  const opensAgent = !expanded && subagentRows(ctx, item) !== undefined && subagentCallTarget(item.name, ctx.spool.tail(item.toolCallId)) !== undefined;
+  appendDisclosure(ctx, lines, expanded, opensAgent ? { hidden, label: "+ click to open agent", action: "output" } : { hidden });
   if (foregroundShellId(item)) appendShellHint(ctx, lines);
 }
 

@@ -30,12 +30,15 @@ export class WorkerSlice {
   private timer?: ReturnType<typeof setTimeout>;
   private calls = 0;
   private recentCalls: string[] = [];
+  private readonly requestPause = (): void => this.deadline.abort(new PauseWorker("requested"));
 
-  constructor(run: SubagentAssignment) {
+  constructor(run: SubagentAssignment, private readonly pauseSignal?: AbortSignal) {
     const { calls, duration } = workerLimits(run);
     this.limit = calls;
     this.expiresAt = this.startedAt + duration;
     this.arm();
+    if (pauseSignal?.aborted) this.requestPause();
+    else pauseSignal?.addEventListener("abort", this.requestPause, { once: true });
   }
 
   get signal(): AbortSignal {
@@ -80,5 +83,6 @@ export class WorkerSlice {
 
   close(): void {
     clearTimeout(this.timer);
+    this.pauseSignal?.removeEventListener("abort", this.requestPause);
   }
 }

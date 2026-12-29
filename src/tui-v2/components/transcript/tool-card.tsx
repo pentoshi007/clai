@@ -37,6 +37,7 @@ import {
   isFileMutationTool,
   type FileChange,
 } from "../../../tools/file-diff.js";
+import { openToolCall } from "../../../ui-core/agents/open-tool-call.js";
 import { LinkableText } from "./linkable-text.js";
 import { PendingArguments } from "./pending-arguments.js";
 import { useClickWithoutDrag } from "./use-click-without-drag.js";
@@ -54,7 +55,7 @@ import { ToolOutputBranch } from "./tool-output-branch.js";
 import { parseFsReadSections } from "../../../tools/fs/read-sections.js";
 import { middleClipText, renderColumns } from "../../../ui-core/rendering/text-width.js";
 import { ToolStatusBall } from "./tool-status-ball.js";
-import { subagentCallRows, type SubagentCallRow, type SubagentCallTone } from "../../../ui-core/rendering/subagent-call-rows.js";
+import { subagentCallRows, subagentCallTarget, type SubagentCallRow, type SubagentCallTone } from "../../../ui-core/rendering/subagent-call-rows.js";
 import { jobCallCard } from "../../../ui-core/rendering/job-call-rows.js";
 import { useServices } from "../../../ui-core/react/providers.js";
 
@@ -363,12 +364,13 @@ function useCardContent(props: CardProps) {
   const basePresentation = presentTool(item);
   const compact = useMemo(() => {
     if (item.status === "blocked") return undefined;
-    const agent = subagentCallRows(item.name, tail);
+    const agent = subagentCallRows(item.name, tail, item.argsDisplay);
     if (agent) return { rows: agent };
     return jobCallCard(item, tail);
   }, [item, tail]);
   const presentation = compact?.title ? { ...basePresentation, name: compact.title } : basePresentation;
   const agentRows = compact?.rows;
+  const opensAgent = useMemo(() => agentRows !== undefined && subagentCallTarget(item.name, tail) !== undefined, [agentRows, item.name, tail]);
   const pagerOnly = item.name === "fs.read" || item.name === "image.view" || agentRows !== undefined;
   const batchName = isBatchToolName(item.name);
   const sections = useMemo(() => batchName && tail ? buildBatchCardsFromSpool(tail) : [], [batchName, tail]);
@@ -377,7 +379,7 @@ function useCardContent(props: CardProps) {
   const regular = !pagerOnly && !batch && !presentation.isFileDiff;
   const output = useToolOutput(props, tail, innerWidth, regular && !mutation);
   const pathRows = usePathRows(item, tail);
-  return { ...props, presentation, agentRows, pathRows, sections, batch, pagerOnly, regular, mutation,
+  return { ...props, presentation, agentRows, opensAgent, pathRows, sections, batch, pagerOnly, regular, mutation,
     output, innerWidth, paneWidth, fileDiffExpanded: props.fileDiffExpanded ?? true };
 }
 
@@ -458,7 +460,7 @@ function Header({ card, click }: { card: Card; click: ReturnType<typeof useClick
 function Arguments({ card }: { card: Card }): ReactNode {
   const { item, theme, innerWidth, agentRows, pathRows, services, output } = card;
   const { argsDisplay, argsLabel } = card.presentation;
-  const click = useClickWithoutDrag(() => { void openToolOutputPager(services, item); });
+  const click = useClickWithoutDrag(() => openToolCall(services, item));
   const width = Math.max(8, innerWidth - (argsLabel ? argsLabel.length + 2 : 0));
   const args = useMemo(() => argsDisplay ? boundArgsRows(argsDisplay, width) : "", [argsDisplay, width]);
   if (agentRows) return <SubagentRows rows={agentRows} theme={theme} contentWidth={innerWidth} />;
@@ -538,6 +540,7 @@ function batchHint(card: Card): string {
 
 function disclosureHint(card: Card): string | undefined {
   const { item, expanded } = card;
+  if (card.opensAgent) return "click to open agent";
   if (card.pagerOnly) return "click to open pager";
   if (item.status !== "running" && (item.name === "fs.writeMany" || card.presentation.isFileDiff)) return fileHints(card);
   if (card.batch) return batchHint(card);
@@ -587,7 +590,7 @@ export function ToolCard(props: CardProps): ReactNode {
   const click = useClickWithoutDrag(() => {
     if (!pagerOnly && expanded) return;
     if (item.status === "running" && !hasCardBody(card)) return;
-    void openToolOutputPager(services, item);
+    openToolCall(services, item);
   });
   const info = !item.pending && detail ? <LinkableText text={detail} theme={theme} fg={theme.mode} selectable /> : null;
   return (

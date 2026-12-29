@@ -37,7 +37,7 @@ describe("classic subagent call cards", () => {
       "└ agent sa-1 · research · completed",
       "name Map renderer",
       "report The renderer is in src.",
-      "+ click to expand · ctrl+O",
+      "+ click to open agent · ctrl+O",
     ]);
   });
 

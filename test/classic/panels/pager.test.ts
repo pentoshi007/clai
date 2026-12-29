@@ -7,8 +7,6 @@ import {
 import { displayWidth, stripAnsi } from "../../../src/classic/render/measure.js";
 import { syntaxColor } from "../../../src/ui-core/rendering/file-diff-view.js";
 import { createInkTheme } from "../../../src/classic/render/ink-theme.js";
-import { buildSubagentFeed, subagentFeedEntries, subagentFeedText, type SubagentSpan } from "../../../src/ui-core/rendering/subagent-feed.js";
-import type { SubagentRun } from "../../../src/agent/subagents/types.js";
 import {
   pagerKey,
   pagerLines,
@@ -55,31 +53,6 @@ describe("pager rows", () => {
     }
     if (format === "raw") expect(Math.max(...lines.map(displayWidth))).toBe(panelBodyWidth(40));
     expect(stripAnsi(lines.join(""))).toContain("final.json");
-  });
-
-  it("renders subagent feeds like the classic transcript when formatted and as plain text when raw", () => {
-    const run: SubagentRun = {
-      id: "agent", parentSessionId: "parent", title: "Agent", prompt: "Inspect", cwd: "/repo",
-      provider: "openai", model: "test", attempt: 1, status: "completed", createdAt: 1, updatedAt: 1,
-      events: [
-        { sequence: 1, timestamp: 1, kind: "tool", text: 'Calling fs.read: {"path":"src/index.ts"}' },
-        { sequence: 2, timestamp: 1, kind: "tool", text: "Success: 1: body" },
-        { sequence: 3, timestamp: 1, kind: "tool", text: 'Calling web.fetch: {"url":"https://example.test"}' },
-        { sequence: 4, timestamp: 1, kind: "tool", text: "Error: offline" },
-      ],
-    };
-    const feed = buildSubagentFeed(run, subagentFeedEntries(run), 1);
-    const body = subagentFeedText(feed);
-    const subagent = { feed, paint: (span: SubagentSpan) => colorInk.style(span.text, span) };
-    const formatted = pagerLines(body, 100, 20, "formatted", false, colorInk, undefined, subagent).join("\n");
-    expect(formatted).toContain(colorInk.style("Explored", { fg: "success", bold: true }));
-    expect(formatted).toContain(colorInk.style("src/index.ts", { fg: "inputBorder" }));
-    expect(formatted).toContain(colorInk.style("Opened", { fg: "diffDel", bold: true }));
-    expect(stripAnsi(formatted)).toContain("● Opened https://example.test · failed\n  └ offline");
-    const raw = pagerLines(body, 100, 20, "raw", false, colorInk, undefined, subagent);
-    expect(raw.map((line) => stripAnsi(line).trim())).toEqual(body.split("\n").map((line) => line.trim()));
-    expect(raw.join("\n")).toContain(colorInk.style("✗ Opened", { fg: "diffDel", bold: true }));
-    expect(raw.join("\n")).toContain(colorInk.style("  └ offline", { fg: "diffDel" }));
   });
 
   it("places content immediately below the title at every height", () => {
