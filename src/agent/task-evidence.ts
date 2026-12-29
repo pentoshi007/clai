@@ -138,7 +138,7 @@ export function isPortListeningOutput(command: string, output: string): boolean 
 }
 
 export function isRemoteReconToolCall(call: ToolCall): boolean {
-  if (call.name === "http.fetch" || call.name === "web.fetch") {
+  if (call.name === "web.fetch") {
     const url = typeof call.args.url === "string" ? call.args.url : "";
     if (/^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(url)) {
       return false;
@@ -155,16 +155,6 @@ export function isRemoteReconToolCall(call: ToolCall): boolean {
 }
 
 export function isRemoteActiveTestCall(call: ToolCall): boolean {
-  if (call.name === "http.fetch") {
-    const method = String(call.args.method ?? "GET").toUpperCase();
-    if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
-      return true;
-    }
-    const url = typeof call.args.url === "string" ? call.args.url : "";
-    return /\b(?:union\s+select|<\s*script|javascript:|file:\/\/|169\.254\.169\.254)\b/i.test(
-      url,
-    );
-  }
   if (call.name === "shell.exec") {
     const cmd = commandOf(call);
     return /\b(?:sqlmap|hydra|nikto|nuclei|msfconsole|exploit|payload|reverse\s+shell)\b/i.test(
@@ -181,7 +171,6 @@ export function isPlanPreflightTool(name: string): boolean {
 export function isReadOnlyReconTool(name: string): boolean {
   return (
     isPlanPreflightTool(name) ||
-    name === "http.fetch" ||
     name === "web.fetch" ||
     name === "web.search"
   );

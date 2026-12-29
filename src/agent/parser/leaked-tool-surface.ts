@@ -1,7 +1,7 @@
 import { extractBalancedJson } from "./xml-protocol.js";
 
 export const TOOL_HEADER_NAME =
-  "(?:shell[_.](?:exec|jobs|tail|stop|wait)|terminal[_.](?:start|send|read|status|list|close)|fs[_.](?:read|write|writeMany|write_many|edit|replaceLines|replace_lines|append|delete)|http[_.]fetch|web[_.](?:fetch|search)|pdf[_.]read|image[_.](?:view|ocr)|plan[_.](?:create|update|clear)|task[_.](?:add|move|update)|job[_.]read|user[_.]ask|mcp[_.](?:list|tools|call|enable|connect|login|add|search|execute)|rea[_.]manage|skill[_.](?:list|load)|creds[_.](?:list|get)|instructions[_.]record|subagent[_.](?:start|wait))";
+  "(?:shell[_.](?:exec|jobs|tail|stop|wait)|terminal[_.](?:start|send|read|status|list|close)|fs[_.](?:read|write|writeMany|write_many|edit|replaceLines|replace_lines|append|delete)|web[_.](?:fetch|search)|pdf[_.]read|image[_.](?:view|ocr)|plan[_.](?:create|update|clear)|task[_.](?:add|move|update)|job[_.]read|user[_.]ask|mcp[_.](?:list|tools|call|enable|connect|login|add|search|execute)|rea[_.]manage|skill[_.](?:list|load)|creds[_.](?:list|get)|instructions[_.]record|subagent[_.](?:start|wait))";
 
 const LEAKED_HEADER_NAME = `(?:tool|tool_call|tool_result|str_replace_editor|${TOOL_HEADER_NAME})`;
 
@@ -28,15 +28,31 @@ export const LEAKED_SURFACE_DIRTY_RE = new RegExp(
 
 function isInsideInlineCode(text: string, offset: number): boolean {
   const lineStart = text.lastIndexOf("\n", offset - 1) + 1;
-  const ticks = text.slice(lineStart, offset).match(/`/g)?.length ?? 0;
-  return ticks % 2 !== 0;
+  const line = text.slice(lineStart, offset);
+  let openLen = 0;
+  for (const match of line.matchAll(/`+/g)) {
+    const len = match[0].length;
+    if (openLen === 0) openLen = len;
+    else if (len === openLen) openLen = 0;
+  }
+  return openLen > 0;
+}
+
+function hasOpenFence(text: string, offset: number): boolean {
+  const lines = text.slice(0, offset).split("\n");
+  let fence: { char: string; len: number } | undefined;
+  for (const line of lines) {
+    const match = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!match) continue;
+    const marker = match[1]!;
+    if (!fence) fence = { char: marker[0]!, len: marker.length };
+    else if (marker[0] === fence.char && marker.length >= fence.len && !match[2]!.trim()) fence = undefined;
+  }
+  return Boolean(fence);
 }
 
 export function isInsideCode(text: string, offset: number): boolean {
-  const prefix = text.slice(0, offset);
-  const fences = prefix.match(/^[ \t]*(?:`{3,}|~{3,})/gm)?.length ?? 0;
-  if (fences % 2 !== 0) return true;
-  return isInsideInlineCode(text, offset);
+  return hasOpenFence(text, offset) || isInsideInlineCode(text, offset);
 }
 
 function hasMatchingOpener(text: string, tag: string, offset: number): boolean {

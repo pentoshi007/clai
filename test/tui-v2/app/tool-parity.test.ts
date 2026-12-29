@@ -17,7 +17,6 @@ const REQUIRED_TOOLS = [
   "fs.edit",
   "fs.replaceLines",
   "fs.delete",
-  "http.fetch",
   "web.search",
   "web.fetch",
   "image.ocr",

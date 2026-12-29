@@ -163,9 +163,11 @@ export function jobReceipt(job: BackgroundJob, ok: boolean, output: string, exit
 export function launchReceipt(job: BackgroundJob, options: StartJobOptions, promotion?: "manual" | number): ToolResult {
   const headline = promotion === undefined ? "OS process launch confirmed" : "Running command moved to Responder without restarting";
   const timeout = typeof promotion === "number" ? `Command did not finish within ${promotion} ms in the foreground. ` : "";
+  const nameLine = job.name ? `Name: ${job.name}\n` : "";
   const stop = promotion === undefined ? "" : ` If no longer needed, stop it with shell.stop {"id":"${job.id}"}.`;
   const receipt = jobReceipt(job, true,
     `${timeout}${headline}: id=${job.id} (canonical job ID) pid=${job.pid ?? "?"}\n` +
+    nameLine +
     `Command: ${job.commandDisplay}\nArtifact: ${job.stdoutArtifact}\n` + launchFollowUp(job.id, job.responder === true) + stop);
   if (receipt.backgroundJob && options.profile) receipt.backgroundJob.profile = options.profile;
   if (receipt.backgroundJob && options.estimatedSeconds !== undefined) receipt.backgroundJob.estimatedSeconds = options.estimatedSeconds;

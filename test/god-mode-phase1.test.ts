@@ -152,18 +152,6 @@ describe("God Mode Phase 1 contracts", () => {
     ).toBe(true);
     expect(
       isPentestToolCall({
-        name: "http.fetch",
-        args: { url: "https://example.com/admin", method: "POST" },
-      }),
-    ).toBe(true);
-    expect(
-      isPentestToolCall({
-        name: "http.fetch",
-        args: { url: "https://example.com/", method: "GET" },
-      }),
-    ).toBe(false);
-    expect(
-      isPentestToolCall({
         name: "shell.exec",
         args: { command: "npm run dev" },
       }),

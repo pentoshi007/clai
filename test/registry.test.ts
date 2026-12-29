@@ -13,8 +13,7 @@ describe("tool registry", () => {
     expect(names).toContain("shell.exec");
     expect(names).toContain("fs.read");
     expect(names).toContain("fs.write");
-    expect(names).toContain("http.fetch");
-    for (const retired of ["sysinfo", "pkg.install", "tool.batch", "shell.start"]) {
+    for (const retired of ["sysinfo", "pkg.install", "tool.batch", "shell.start", "http.fetch"]) {
       expect(names).not.toContain(retired);
     }
     expect(names).not.toContain("net.scan");

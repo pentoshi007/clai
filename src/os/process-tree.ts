@@ -35,21 +35,29 @@ async function linuxGroupMemberState(pid: string, group: number): Promise<string
   return Number(pgid) === group ? state : undefined;
 }
 
+async function scanLinuxGroupZombies(group: number): Promise<string[] | undefined> {
+  const pids = (await readdir("/proc")).filter(entry => /^\d+$/.test(entry));
+  const zombies: string[] = [];
+  for (const pid of pids) {
+    const state = await linuxGroupMemberState(pid, group);
+    if (!state) continue;
+    if (state !== "Z") return undefined;
+    zombies.push(pid);
+  }
+  return zombies.length ? zombies.sort() : undefined;
+}
+
 export async function groupHasOnlyZombies(group: number | undefined): Promise<boolean> {
   if (!group || process.platform !== "linux") return false;
-  let found = false;
   try {
-    const pids = (await readdir("/proc")).filter(entry => /^\d+$/.test(entry));
-    for (const pid of pids) {
-      const state = await linuxGroupMemberState(pid, group);
-      if (!state) continue;
-      if (state !== "Z") return false;
-      found = true;
-    }
+    const first = await scanLinuxGroupZombies(group);
+    if (!first) return false;
+    const second = await scanLinuxGroupZombies(group);
+    if (!second || second.length !== first.length) return false;
+    return first.every((pid, index) => pid === second[index]);
   } catch {
     return false;
   }
-  return found;
 }
 
 function windowsTaskkill(pid: number, force: boolean): TreeSignalOutcome {

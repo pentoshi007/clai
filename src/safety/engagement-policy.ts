@@ -338,12 +338,7 @@ export function evaluateInteractiveEngagementInput(
 }
 
 export function engagementActionForToolCall(call: ToolCall): EngagementAction | undefined {
-  if (call.name !== "http.fetch") return isReadOnlyShellCall(call) ? undefined : shellEngagementAction(call);
-  const url = call.args.url;
-  if (typeof url !== "string" || !url) return undefined;
-  const method = typeof call.args.method === "string" ? call.args.method : "GET";
-  const phase = /^(?:GET|HEAD|OPTIONS)$/i.test(method) ? "enumeration" : "exploitation";
-  return actionFromUrl({ url, method, phase });
+  return isReadOnlyShellCall(call) ? undefined : shellEngagementAction(call);
 }
 
 function shellEngagementAction(call: ToolCall): EngagementAction | undefined {

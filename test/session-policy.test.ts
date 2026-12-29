@@ -47,7 +47,6 @@ describe("plan-awaiting-approval gate — allowed tools", () => {
       "fs.read",
       "web.search",
       "web.fetch",
-      "http.fetch",
     ]) {
       expect(isPreApprovalAllowedTool(tool)).toBe(true);
     }

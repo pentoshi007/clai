@@ -17,18 +17,33 @@ describe("termination evidence in Linux containers", () => {
     ["12 (worker) T 1 7 7", false],
     ["12 (other group) R 1 8 7", true],
     ["truncated", false],
-  ] as const)("checks every member: %s", async (last, stopped) => {
+  ] as const)("checks every member stably: %s", async (last, stopped) => {
     Object.defineProperty(process, "platform", { value: "linux" });
     list.mockResolvedValue(["self", "11", "12"]);
-    stat.mockResolvedValueOnce("11 (worker) Z 1 7 7").mockResolvedValueOnce(last);
+    stat.mockImplementation(async (path: string) =>
+      path === "/proc/11/stat" ? "11 (worker) Z 1 7 7" : last,
+    );
     expect(await groupHasOnlyZombies(7)).toBe(stopped);
-    expect(stat).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenCalledTimes(stopped ? 2 : 1);
+  });
+
+  it("rejects completion if a new group member appears between scans", async () => {
+    Object.defineProperty(process, "platform", { value: "linux" });
+    list.mockResolvedValueOnce(["11"]).mockResolvedValueOnce(["11", "13"]);
+    stat.mockImplementation(async (path: string) =>
+      path === "/proc/11/stat" ? "11 (worker) Z 1 7 7" : "13 (forked) Z 1 7 7",
+    );
+    expect(await groupHasOnlyZombies(7)).toBe(false);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
   it("does not claim success for inaccessible or missing group members", async () => {
     Object.defineProperty(process, "platform", { value: "linux" });
     list.mockResolvedValue(["11", "12"]);
-    stat.mockResolvedValueOnce("11 (worker) Z 1 7 7").mockRejectedValueOnce(new Error("unreadable"));
+    stat.mockImplementation(async (path: string) => {
+      if (path === "/proc/11/stat") return "11 (worker) Z 1 7 7";
+      throw new Error("unreadable");
+    });
     expect(await groupHasOnlyZombies(7)).toBe(false);
     list.mockResolvedValue([]);
     expect(await groupHasOnlyZombies(7)).toBe(false);

@@ -83,7 +83,6 @@ function isLocalHttpProbe(call: ToolCall): boolean {
   return (
     /\b(localhost|127\.0\.0\.1)\b/i.test(blob) &&
     (call.name === "shell.exec" ||
-      call.name === "http.fetch" ||
       call.name === "web.fetch" ||
       /\bcurl\b/i.test(blob))
   );

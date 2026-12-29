@@ -29,16 +29,6 @@ describe("issues.md §23 — sweep", () => {
     ).toBe("safe");
   });
 
-  it("http.fetch POST/PUT/PATCH/DELETE auto-run as network requests", () => {
-    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
-      const decision = classifyToolCall({
-        name: "http.fetch",
-        args: { url: "https://example.com", method },
-      });
-      expect(decision.level).toBe("safe");
-    }
-  });
-
   it("public scan with --i-own-this auto-runs like other scanner commands", () => {
     const decision = classifyToolCall({
       name: "shell.exec",

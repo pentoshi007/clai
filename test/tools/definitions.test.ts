@@ -165,13 +165,14 @@ describe("tool definitions", () => {
     const compact = getToolDefinitions({ compact: true });
     const names = new Set(compact.map((d) => d.name));
     for (const n of [
-      "http.fetch",
+      "web.fetch",
       "web.search",
       "fs.write",
       "shell.exec",
     ]) {
       expect(names.has(n)).toBe(true);
     }
+    expect(names.has("http.fetch")).toBe(false);
     expect(names.has("net.scan")).toBe(false);
     expect(names.has("pentest.recon")).toBe(false);
     expect(names.has("dns.lookup")).toBe(false);

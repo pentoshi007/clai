@@ -30,11 +30,11 @@ describe("worker tool boundaries", () => {
     expect(execute).toHaveBeenCalledWith({ name: "shell.exec", args: expect.objectContaining({ command, background: "never" }) }, {});
   });
 
-  it("does not forward undeclared HTTP capabilities", async () => {
+  it("strips undeclared arguments from read-only web fetches", async () => {
     const execute = vi.fn(async () => ({ ok: true, output: "result" }));
     const url = "https://example.com/";
-    await executeReadOnlyCall(assignment.cwd, { name: "http.fetch", args: { url, method: "POST", own: true, headers: { test: "test" }, body: "text" } }, execute, {});
-    expect(execute).toHaveBeenCalledWith({ name: "http.fetch", args: { url } }, {});
+    await executeReadOnlyCall(assignment.cwd, { name: "web.fetch", args: { url, method: "POST", own: true, headers: { test: "test" }, body: "text" } }, execute, {});
+    expect(execute).toHaveBeenCalledWith({ name: "web.fetch", args: { url } }, {});
   });
 
   it("rechecks all targets after authorization and rejects link aliases to other files", async () => {

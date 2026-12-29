@@ -176,7 +176,6 @@ const MUTATING_TOOL_NAMES = new Set([
   "fs.delete",
   "shell.exec",
   "shell.stop",
-  "http.fetch",
 ]);
 
 export function isMutatingToolName(name: string): boolean {

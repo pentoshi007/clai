@@ -1,4 +1,3 @@
-import { httpFetch, isLoopbackHost } from "../http.js";
 import { webFetch } from "../web/fetch.js";
 import { FETCH_INLINE_BYTES } from "../web/fetch-text.js";
 import { webSearch } from "../web/search.js";
@@ -20,19 +19,6 @@ function pageArgs(args: Record<string, unknown>): WebFetchArgs {
   return page;
 }
 
-function requestHeaders(value: unknown): Record<string, string> | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const headers: Record<string, string> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (typeof entry === "string") headers[key] = entry;
-  }
-  return headers;
-}
-
-function localRead(url: string, method = "GET"): boolean {
-  return /^(?:GET|HEAD)$/i.test(method) && URL.canParse(url) && isLoopbackHost(new URL(url).hostname);
-}
-
 async function fetchSearchPage(url: string, progress: string, deadline: number, options: ToolRunOptions): Promise<string> {
   const label = `── PAGE: ${url}`;
   if (options.signal?.aborted) return `${label} (aborted)`;
@@ -48,23 +34,6 @@ async function fetchSearchPage(url: string, progress: string, deadline: number, 
 }
 
 export const toolRegistry_WEB: Record<string, ToolHandler> = {
-  async "http.fetch"(args, options) {
-    const { url, ...page } = pageArgs(args);
-    const method = optionalString(args, "method");
-    return httpFetch(url, {
-      ...page,
-      method,
-      body: optionalString(args, "body"),
-      headers: requestHeaders(args.headers),
-      iOwnThis: args.iOwnThis === true || args.own === true || localRead(url, method),
-      retries: optionalNumber(args, "retries"),
-      forwardSensitiveHeaders: optionalBoolean(args, "forwardSensitiveHeaders"),
-      insecureTls: args.insecureTls === true || args.tlsInsecure === true || args.insecure === true,
-      signal: options?.signal,
-      fetchInlineBytes: options?.fetchInlineBytes,
-      authorizeHop: options?.authorizeNetworkHop,
-    });
-  },
   async "web.search"(args, options = {}) {
     const query = requireString(args, "query");
     const maxResults = optionalNumber(args, "maxResults");

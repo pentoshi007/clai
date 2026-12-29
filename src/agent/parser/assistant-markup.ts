@@ -1,17 +1,24 @@
 import { hasSqmlCall, SQML_MARKER_RE, stripSqml } from "./sqml.js";
 import { extractBalancedJson } from "./xml-protocol.js";
 import { detachedArgumentStart, detachedHeredocStart } from "./detached-arguments.js";
-
+import { resolveTurnEndReason } from "../turn-end-reasons.js";
 import { namedToolSpans, stripNamedTools, withoutNamedTools } from "./named-tools.js";
-import { readTurnEndMarkup } from "./turn-markup.js";
+import { readTurnEndMarkup, type TurnEndMarkup } from "./turn-markup.js";
 
 export { readTurnEndMarkup } from "./turn-markup.js";
+
+function mergedTurnProse(end: TurnEndMarkup): string {
+  if (!end.prose) return end.answer;
+  if (!end.answer || resolveTurnEndReason(end.reason)) return end.prose;
+  if (end.prose === end.answer || end.prose.endsWith(end.answer)) return end.prose;
+  return `${end.prose}\n${end.answer}`;
+}
 
 export function assistantMarkupText(text: string): string {
   const visible = stripSqml(stripNamedTools(text));
   const end = readTurnEndMarkup(visible);
   if (!end) return visible.slice(0, detachedArgumentStart(visible));
-  const prose = end.prose || end.answer;
+  const prose = mergedTurnProse(end);
   return prose.slice(0, detachedHeredocStart(prose));
 }
 

@@ -30,11 +30,12 @@ function fakePersistence(): PersistencePort {
 function prefixFor(
   identity: Identity,
   mode: "agent" | "plan" | "ask" = "agent",
+  mcpPresent = false,
 ): { systemPrompt: string; toolsJson: string; toolNames: string[] } {
   const routing = createToolRouting({
     mode,
     identity,
-    mcpPresent: false,
+    mcpPresent,
     subagents: false,
     toolCalling: "native",
     useCompactSystemPrompt: () => false,
@@ -129,9 +130,9 @@ describe("tool routing identity cache invariants", () => {
     expect(first.systemPrompt.length).toBeGreaterThan(1000);
   });
 
-  it("changes the prefix and the three developer tool descriptions between identities", () => {
-    const developer = prefixFor("developer");
-    const hacker = prefixFor("hacker");
+  it("changes the prefix and the two developer tool descriptions between identities", () => {
+    const developer = prefixFor("developer", "agent", true);
+    const hacker = prefixFor("hacker", "agent", true);
     expect(developer.systemPrompt).not.toBe(hacker.systemPrompt);
     expect(developer.toolNames).not.toContain("turn.end");
     expect(hacker.toolNames).toContain("turn.end");
@@ -139,9 +140,9 @@ describe("tool routing identity cache invariants", () => {
     expect(developer.toolsJson).not.toBe(hacker.toolsJson);
     expect(developer.toolsJson).toContain("Owned SSH/Python/interactive REPL");
     expect(developer.toolsJson).not.toContain("msfconsole");
-    expect(developer.toolsJson).toContain("self-signed dev servers");
     expect(hacker.toolsJson).toContain("Owned SSH/Python/msfconsole REPL");
-    expect(hacker.toolsJson).toContain("Authorized testing only");
+    expect(developer.toolsJson).toContain("Built-ins (chrome, firefox, and configured local servers)");
+    expect(hacker.toolsJson).toContain("Built-ins (chrome, firefox, caido, zap)");
   });
 
   it("keys compact prompt modes by identity, provider, and model", () => {

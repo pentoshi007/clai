@@ -60,7 +60,7 @@ describe("implementation tool confinement", () => {
   it("exposes only coding tools", () => {
     expect(IMPLEMENT_TOOLS.map((tool) => tool.name).sort()).toEqual([
       "fs.append", "fs.delete", "fs.edit", "fs.read", "fs.replaceLines", "fs.write", "fs.writeMany",
-      "http.fetch", "image.ocr", "image.view", "pdf.read", "shell.exec", "skill.list", "skill.load", "web.fetch", "web.search",
+      "image.ocr", "image.view", "pdf.read", "shell.exec", "skill.list", "skill.load", "web.fetch", "web.search",
     ]);
   });
 });

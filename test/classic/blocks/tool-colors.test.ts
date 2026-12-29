@@ -94,14 +94,14 @@ describe.each(["dark", "light"] as const)("classic tool colors in the %s theme",
       "── #1 shell.exec [running]", "RUNNING_OUTPUT",
       "── #2 fs.read [ok exit=0]", "SUCCESS_OUTPUT",
       "── #3 web.fetch [fail exit=1]", "FAILED_OUTPUT",
-      "── #4 http.fetch [cancelled]", "CANCELLED_OUTPUT",
+      "── #4 web.search [cancelled]", "CANCELLED_OUTPUT",
     ].join("\n"));
     const rows = buildBatchLines(ctx, { ...item, name: "tool.batch" });
     for (const [name, token, output] of [
       ["Shell", "activity", "RUNNING_OUTPUT"],
       ["Explored", "success", "SUCCESS_OUTPUT"],
       ["Opened", "diffDel", "FAILED_OUTPUT"],
-      ["Fetched", "muted", "CANCELLED_OUTPUT"],
+      ["Searched the web", "muted", "CANCELLED_OUTPUT"],
     ] as const) {
       const row = rows.find((line) => stripAnsi(line).trimStart().includes(name) && !stripAnsi(line).includes("tool.batch"));
       expect(row).toContain(ctx.ink.fg(token, name));

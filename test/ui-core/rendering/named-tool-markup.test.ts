@@ -115,6 +115,56 @@ describe("named tool markup", () => {
     checkStream(raw, "See  as an example");
   });
 
+  it("matches Markdown backtick and fence lengths so nested examples never execute", () => {
+    const inline = '`` <shell.exec>{"command":"echo example"}</shell.exec> ``';
+    const fenced = '````md\n```\n<shell.exec>{"command":"echo example"}</shell.exec>\n```\n````';
+    for (const sample of [inline, fenced]) {
+      expect(parseToolCall(sample, { strict: true })).toBeUndefined();
+      expect(parseAllToolCalls(sample)).toEqual([]);
+      expect(stripSentinelTokens(sample)).toBe(sample);
+    }
+  });
+
+  it("rejects truncated reserved header prefixes and keeps argument-free bracket calls", () => {
+    for (const partial of [`${first}\n<fs_re`, `${first}\n[Tool ca`]) {
+      expect(namedToolProblem(partial, [])).toBeTruthy();
+      expect(parseAllToolCalls(partial)).toEqual([]);
+      expect(looksLikeTruncatedToolCall(partial)).toBe(true);
+    }
+    expect(parseAllToolCalls("[Tool call: shell.jobs]")).toEqual([{ name: "shell.jobs", args: {} }]);
+    expect(parseAllToolCalls("[Tool call: shell_jobs]")).toEqual([{ name: "shell.jobs", args: {} }]);
+    expect(namedToolProblem("[Tool call: shell.jobs]\n{broken}", [])).toBeTruthy();
+  });
+
+  it("keeps distinct reason-less turn bodies, hides newline invocations, and preserves settled spacing", () => {
+    const combined = "Checking.\n<turn_end>The result is 42.</turn_end>";
+    expect(stripSentinelTokens(combined)).toBe("Checking.\nThe result is 42.");
+    expect(parseAllToolCalls(combined)).toEqual([]);
+    let stream = EMPTY_STRIP_STREAM;
+    const firstChunk = pushStripChunk(stream, "turn_end\n");
+    expect(firstChunk.text).toBe("");
+    stream = pushStripChunk(firstChunk.stream, '{"reason":"4","answer":"Done."}').stream;
+    expect(stream.text).toBe("Done.");
+
+    let spaced = EMPTY_STRIP_STREAM;
+    spaced = pushStripChunk(spaced, `${first}\nHello `).stream;
+    spaced = pushStripChunk(spaced, "world.").stream;
+    expect(spaced.text).toBe("\nHello world.");
+  });
+
+  it("releases ordinary withheld prose on turn-aborted without leaking incomplete tool prefixes", async () => {
+    const { applyAppEvent } = await import("../../../src/ui-core/state/transcript/apply-app-event.js");
+    const { EMPTY_TRANSCRIPT_STATE } = await import("../../../src/ui-core/state/transcript-types.js");
+    const run = (delta: string) => {
+      let state = applyAppEvent(EMPTY_TRANSCRIPT_STATE, { id: "1", sequence: 1, timestamp: 1, turnId: "t1", type: "turn-started", payload: { prompt: "hi" } });
+      state = applyAppEvent(state, { id: "2", sequence: 2, timestamp: 2, turnId: "t1", type: "assistant-delta", payload: { text: delta } });
+      state = applyAppEvent(state, { id: "3", sequence: 3, timestamp: 3, turnId: "t1", type: "turn-aborted", payload: { reason: "user" } });
+      return transcriptItems(state).filter(item => item.kind === "assistant").map(item => item.text);
+    };
+    expect(run("turn")).toEqual(["turn"]);
+    expect(run("[Tool ca")).toEqual([""]);
+  });
+
   it("restores only assistant prose in Classic and OpenTUI, preserving user and tool content", () => {
     const saved = hydrateFromClassicTranscript([
       { kind: "user", id: "1", done: true, text: first },

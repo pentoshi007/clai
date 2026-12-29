@@ -66,8 +66,8 @@ before rewriting application code.
 
 - web.fetch for public docs and pages: readable, structured, charset-aware content. Omit limits on the first fetch;
   search oversized results at the returned file path instead of refetching.
-- http.fetch for raw API debugging, localhost and private services, non-GET requests, and inspecting headers, status,
-  and body details.
+- `curl` via shell.exec for raw API debugging, localhost and private services, non-GET requests, and inspecting headers,
+  status, and body details.
 - web.search for current or volatile facts; use fetchTop or web.fetch on official docs when detail matters; cite 1–3
   URLs.
 - Use image.view to inspect screenshots and renders of your own UI work before claiming visual verification.

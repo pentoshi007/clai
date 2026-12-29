@@ -52,6 +52,7 @@ describe("job stop verification and escalation", () => {
   });
 
   it("stops cleanly on SIGTERM without escalating", async () => {
+    Object.defineProperty(process, "platform", { value: "linux" });
     mocks.groupAlive.mockReturnValueOnce(true).mockReturnValueOnce(false);
     mocks.alive.mockReturnValue(true);
     mocks.identity.mockReturnValue("hash-a");
@@ -63,6 +64,7 @@ describe("job stop verification and escalation", () => {
   });
 
   it("accepts a zombie-only Linux group without reporting remains alive", async () => {
+    Object.defineProperty(process, "platform", { value: "linux" });
     mocks.groupAlive.mockReturnValue(true);
     mocks.alive.mockReturnValue(true);
     mocks.identity.mockReturnValue("hash-a");
@@ -74,6 +76,7 @@ describe("job stop verification and escalation", () => {
   });
 
   it("escalates a verified group even after the leader exits, but refuses reused ungrouped PIDs", async () => {
+    Object.defineProperty(process, "platform", { value: "linux" });
     mocks.groupAlive.mockReturnValue(true);
     mocks.onlyZombies.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     mocks.alive.mockReturnValueOnce(true).mockReturnValueOnce(false);
@@ -97,6 +100,7 @@ describe("job stop verification and escalation", () => {
   });
 
   it("honors escalate:false and treats concurrent exit during failed signal as gone", async () => {
+    Object.defineProperty(process, "platform", { value: "linux" });
     mocks.groupAlive.mockReturnValue(true);
     mocks.alive.mockReturnValue(true);
     mocks.identity.mockReturnValue("hash-a");

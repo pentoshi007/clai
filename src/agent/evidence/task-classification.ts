@@ -158,13 +158,12 @@ export function toolFitsTaskClass(
             s?.portListening,
         ) ||
         toolName === "shell.tail" ||
-        toolName === "http.fetch" ||
         toolName === "web.fetch"
       );
     case "recon":
       return (
         Boolean(s?.remoteReconOk) ||
-        /^(dns\.lookup|whois\.lookup|http\.fetch|web\.fetch|net\.scan|pentest\.recon|net\.context|tool\.batch)$/.test(
+        /^(dns\.lookup|whois\.lookup|web\.fetch|net\.scan|pentest\.recon|net\.context|tool\.batch)$/.test(
           toolName,
         )
       );

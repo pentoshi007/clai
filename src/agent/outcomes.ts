@@ -391,7 +391,6 @@ export function isCompletedReadOperation(
   args: Record<string, unknown> = {},
 ): boolean {
   if (/^(?:fs\.read|web\.(?:search|fetch)|shell\.(?:tail|jobs)|net\.context|pentest\.scanStatus|dns\.|whois\.)/.test(tool)) return true;
-  if (tool === "http.fetch") return /^(?:GET|HEAD|OPTIONS)$/i.test(String(args.method ?? "GET"));
   if (tool !== "shell.exec") return false;
   if (isReadOnlyShellCall({ name: tool, args })) return true;
   const command = String(args.command ?? "");
@@ -457,7 +456,7 @@ function stableOperationOutput(tool: string, output: string): string {
       .replace(/\b(elapsed|age)=?\s*<?\d+(?:\.\d+)?(?:ms|s|m|h)\b/gi, "$1=<elapsed>")
       .replace(/(?:<1s|\b\d+m\d+s|\b\d+(?:\.\d+)?(?:ms|s|m|h))(?=\s)/g, "<elapsed>");
   }
-  if (tool === "http.fetch" || tool === "web.fetch") {
+  if (tool === "web.fetch") {
     stable = stable
       .replace(/^(?:date|x-request-id|x-trace-id|traceparent|server-timing):.*$/gim, "")
       .replace(/\b(elapsed|duration|latency)\s*[=:]\s*\d+(?:\.\d+)?\s*ms\b/gi, "$1=<elapsed>");
@@ -570,11 +569,10 @@ export function recordToolEvidence(
 
   const isWrite = /^(?:fs\.(?:write|writeMany|edit|replaceLines|append))$/.test(input.tool);
   const isCheck = input.tool === "shell.exec" && /\b(?:test|vitest|jest|pytest|typecheck|lint|build|check)\b/i.test(command);
-  const isProbe = input.tool === "http.fetch" || (input.tool === "shell.exec" && /\bcurl\b/i.test(command));
+  const isProbe = input.tool === "shell.exec" && /\bcurl\b/i.test(command);
   const isStart = startsPersistentProcess({ name: input.tool, args: input.args ?? {} });
   const isReady = input.tool === "shell.tail" && /\b(?:ready|listening|started|localhost|127\.0\.0\.1)\b/i.test(input.output);
   const isScanner = /\b(?:nmap|nikto|nuclei|ffuf|gobuster)\b/i.test(command);
-  const isActiveSecurity = input.tool === "http.fetch" && !/^(?:GET|HEAD|OPTIONS)?$/i.test(String(input.args?.method ?? "GET"));
 
   if (isWrite) add(["implementation"], "artifact", "supporting");
   if (isCheck) add(["verification", "implementation"], "automated-check", "decisive");
@@ -583,7 +581,6 @@ export function recordToolEvidence(
   if (isReady) add(["server"], "readiness", "decisive");
   if (isProbe) add(["server"], "probe", "decisive");
   if (isScanner) add(["assessment", "finding"], "scanner-lead", "supporting");
-  if (isActiveSecurity) add(["assessment"], "reproduction", "decisive");
   if (envelope.outcome.kind === "pentest" && input.artifact && input.ok) add(["assessment"], "artifact", "decisive");
   if (input.tool === "web.search" || input.tool === "web.fetch" || input.tool === "fs.read") {
     add(["answer", "reproduction"], "observation", "supporting");

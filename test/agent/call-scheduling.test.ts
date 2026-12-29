@@ -336,8 +336,7 @@ describe("batch admission", () => {
     [command("node --version > out"), false], [command("node $FILE"), false], [command("sudo node --version"), false],
     [command("node '"), false], [command(""), false], [command("pwd", { background: "always" }), false],
     [command("node --version", { responder: true }), false], [{ name: "fs.write", args: { after: [] } }, false],
-    [{ name: "http.fetch", args: { method: "POST", after: [] } }, false],
-    [{ name: "http.fetch", args: { method: "head" } }, true],
+    [{ name: "web.fetch", args: { url: "https://example.invalid" } }, true],
   ] as const)("checks eligibility of %j", (call, expected) => {
     const entry = bind([call])[0]!;
     expect(canShareBatch(entry.call, entry)).toBe(expected);

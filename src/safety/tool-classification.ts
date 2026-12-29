@@ -51,14 +51,6 @@ export function classifyToolCall(
     };
   }
 
-  if (call.name === "http.fetch") {
-    return {
-      level: "safe",
-      reason:
-        "HTTP fetch is a network request, not a local filesystem mutation",
-    };
-  }
-
   if (call.name === "shell.exec") {
     const command = stringArg(call.args, "command") ?? "";
     return classifyShellCommand(command, options);

@@ -6,7 +6,6 @@ import { TOOL_DEFINITIONS_FILES } from "./files.js";
 import { TOOL_DEFINITIONS_SHELL } from "./shell.js";
 import { TOOL_DEFINITIONS_TERMINAL } from "./terminal.js";
 import { TOOL_DEFINITIONS_SUBAGENTS } from "./subagents.js";
-import { TOOL_DEFINITIONS_WEB_1 } from "./web-1.js";
 import { TOOL_DEFINITIONS_WEB_2 } from "./web-2.js";
 import { TASK_UPDATE_LIMIT, TASK_UPDATE_STATES } from "../task-update.js";
 import {
@@ -56,7 +55,6 @@ const taskBatch = {
 export const TOOL_DEFINITIONS: ToolDefinition[] = [
   ...TOOL_DEFINITIONS_FILES,
   ...TOOL_DEFINITIONS_SHELL,
-  ...TOOL_DEFINITIONS_WEB_1,
   ...TOOL_DEFINITIONS_WEB_2,
   ...TOOL_DEFINITIONS_CONTEXT_2,
   ...TOOL_DEFINITIONS_CREDENTIALS,

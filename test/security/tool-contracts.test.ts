@@ -76,7 +76,7 @@ describe("TOOL-003 timeoutMs is opt-in per tool", () => {
       const props = byName.get(name)?.parameters.properties ?? {};
       expect(Object.keys(props)).not.toContain("timeoutMs");
     }
-    for (const name of ["shell.exec", "http.fetch", "pdf.read", "image.ocr"]) {
+    for (const name of ["shell.exec", "web.fetch", "pdf.read", "image.ocr"]) {
       const props = byName.get(name)?.parameters.properties ?? {};
       expect(Object.keys(props)).toContain("timeoutMs");
     }

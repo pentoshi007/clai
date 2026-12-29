@@ -31,7 +31,6 @@ describe("compact subagent tool usage", () => {
     ["shell.exec", "Shell", { command: "printf '**literal** `input` <br>'" }, "printf '**literal** `input` <br>'"],
     ["web.search", "Searched the web", { query: "terminal UI" }, "terminal UI"],
     ["web.fetch", "Opened", { url: "https://example.test" }, "https://example.test"],
-    ["http.fetch", "Fetched", { url: "https://example.test" }, "https://example.test"],
     ["fs.edit", "Edited", { path: "src/main.ts", newText: "PRIVATE_EDIT_BODY" }, "src/main.ts"],
     ["fs.write", "Wrote", { path: "src/main.ts", content: "PRIVATE_WRITE_BODY" }, "src/main.ts"],
     ["fs.append", "Appended", { path: "notes.md", content: "PRIVATE_APPEND_BODY" }, "notes.md"],

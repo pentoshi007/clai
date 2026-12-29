@@ -122,11 +122,6 @@ describe("engagement target-aware policy matrix", () => {
   });
 
   it("classifies active HTTP and adversarial background shell capabilities by action", () => {
-    expect(engagementActionForToolCall({ name: "http.fetch", args: { url: "https://app.test/api", method: "DELETE" } })).toMatchObject({
-      phase: "exploitation",
-      capability: "active-enumeration",
-      method: "DELETE",
-    });
     expect(engagementActionForToolCall({ name: "shell.exec", args: { command: "hydra -l admin -P words.txt app.test", background: "always" } })).toMatchObject({
       target: "app.test",
       phase: "exploitation",
@@ -145,9 +140,6 @@ describe("engagement target-aware policy matrix", () => {
   it("does not treat URLs in local text searches as network destinations", () => {
     const call = { name: "shell.exec", args: { command: "rg -F -- 'https://paniket.example/mlb.example' docs" } };
     expect(engagementActionsForToolCall(call)).toEqual([]);
-    const request = { name: "http.fetch", args: { url: "https://paniket.example/mlb.example" } };
-    expect(engagementActionsForToolCall(request).map((action) => action.target)).toEqual(["paniket.example"]);
-    expect(evaluateEngagementAction(scope, engagementActionsForToolCall(request)[0]!).allowed).toBe(false);
   });
 
   it("handles malformed URL-like text and checks every mixed target", () => {
@@ -247,12 +239,6 @@ describe("engagement target-aware policy matrix", () => {
     ).toBe(true);
     expect(
       engagementActionForToolCall({
-        name: "http.fetch",
-        args: { url: "http://localhost:5173/" },
-      }),
-    ).toMatchObject({ target: "localhost", method: "GET", capability: "passive" });
-    expect(
-      engagementActionForToolCall({
         name: "shell.exec",
         args: {
           command:
@@ -260,12 +246,5 @@ describe("engagement target-aware policy matrix", () => {
         },
       }),
     ).toBeUndefined();
-    // Mutating loopback still goes through policy (not auto-skipped).
-    expect(
-      engagementActionForToolCall({
-        name: "http.fetch",
-        args: { url: "http://localhost:5173/api", method: "POST" },
-      }),
-    ).toMatchObject({ method: "POST", target: "localhost" });
   });
 });

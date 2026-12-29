@@ -29,9 +29,7 @@ export function inferToolFromArgs(
     (has("position") || has("beforeTaskId") || has("afterTaskId"))
   ) return "task.move";
   if (has("taskId") || has("state")) return "task.update";
-  if (has("url")) {
-    return has("method") || has("body") ? "http.fetch" : "web.fetch";
-  }
+  if (has("url")) return "web.fetch";
   return undefined;
 }
 

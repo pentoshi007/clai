@@ -53,10 +53,20 @@ function validTurnTokens(tokens: unknown): tokens is number {
   return typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0;
 }
 
+function flushInterruptedAssistant(state: TranscriptState, id: string): TranscriptState {
+  const stream = state.assistantStripStreams.get(id);
+  const flushed = stream ? stripToolCallSurfaces(stream.text) : undefined;
+  return updateItem(state, id, item => {
+    const current = item as AssistantItem;
+    const text = flushed && flushed.length > current.text.length ? flushed : current.text;
+    return { ...current, text, streaming: false };
+  });
+}
+
 function closePending(state: TranscriptState, event: EventFor<"turn-ended" | "turn-aborted" | "turn-error">): TranscriptState {
   let next = settlePendingTools(state, event);
   if (next.pendingAssistantId) {
-    next = updateItem(next, next.pendingAssistantId, item => ({ ...(item as AssistantItem), streaming: false }));
+    next = flushInterruptedAssistant(next, next.pendingAssistantId);
     next = clearStripStream(next, next.pendingAssistantId);
     next = { ...next, pendingAssistantId: undefined };
   }

@@ -1,7 +1,7 @@
 
 import { DSML_COMPLETE_CONTAINER_SRC } from "../../agent/parser/dsml.js";
 import { readTurnEndMarkup } from "../../agent/parser/assistant-markup.js";
-import { namedToolSpans, pendingNamedHeader, type NamedToolSpan } from "../../agent/parser/named-tools.js";
+import { namedToolSpans, pendingNamedHeader, withoutNamedTools, type NamedToolSpan } from "../../agent/parser/named-tools.js";
 import { detachedArgumentStart } from "../../agent/parser/detached-arguments.js";
 import { LEAKED_SURFACE_DIRTY_RE } from "../../agent/parser/leaked-tool-surface.js";
 import { scanSqml, type SqmlState } from "../../agent/parser/sqml.js";
@@ -24,7 +24,7 @@ export const EMPTY_STRIP_STREAM: StripStream = {
 
 const TAIL_FLUSH_CHARS = 4_096;
 
-const DIRTY = /[`<{]|\[tool|turn[._]end\s*\(|\bto\s*=\s*["']?(?:functions\.)?[\w.]*?\s+code\s*:|tool_call\s*\(|invoke_tool\s*\(|[ \t]\n|\n\n\n/i;
+const DIRTY = /[`<{]|\[tool|turn[._]end(?:\s*[({\n])|\bto\s*=\s*["']?(?:functions\.)?[\w.]*?\s+code\s*:|tool_call\s*\(|invoke_tool\s*\(|[ \t]\n|\n\n\n/i;
 
 const OVERLAP = 16;
 
@@ -75,19 +75,21 @@ function visibleText(text: string): string {
 function settleNamedSurface(
   stableText: string,
   rawTail: string,
-  named: NamedToolSpan,
+  spans: readonly NamedToolSpan[],
 ): { stableText: string; rawTail: string } | undefined {
+  const named = spans.at(-1)!;
   const after = rawTail.slice(named.end);
   if (!named.raw || !after.trim() || DIRTY.test(after)) return;
-  return { stableText, rawTail: stripToolCallSurfaces(rawTail) };
+  const prefix = stripToolCallSurfaces(withoutNamedTools(rawTail.slice(0, named.end), spans));
+  return { stableText, rawTail: prefix + after };
 }
 
 function settleCompletedSurfaces(
   stableText: string,
   rawTail: string,
 ): { stableText: string; rawTail: string } | undefined {
-  const named = namedToolSpans(rawTail).at(-1);
-  if (named) return settleNamedSurface(stableText, rawTail, named);
+  const spans = namedToolSpans(rawTail);
+  if (spans.length) return settleNamedSurface(stableText, rawTail, spans);
   COMPLETE_SURFACE.lastIndex = 0;
   let end = -1;
   for (;;) {
