@@ -365,4 +365,134 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
     expect(models).toContain("claude-sonnet-4.5");
     expect(models).toContain("gpt-6");
   });
+
+  it("rejects effort patterns with trailing suffixes", async () => {
+    const calls: Array<[unknown, RequestInit | undefined]> = [];
+    installKiroFetch(async (input, init) => {
+      calls.push([input, init]);
+      if (isKiroCatalogRequest(input, init)) {
+        return kiroCatalogResponse([{
+          modelId: "gpt-6",
+          additionalModelRequestFieldsSchema: {
+            type: "object",
+            properties: {
+              reasoning: {
+                type: "object",
+                properties: {
+                  effort: {
+                    type: "string",
+                    pattern: "^(low|high)$(?!high)",
+                  },
+                },
+              },
+            },
+          },
+        }]);
+      }
+      return RESPONSE.clone();
+    });
+
+    await kiroProvider.complete(
+      {
+        model: "gpt-6",
+        messages: [{ role: "user", content: "think" }],
+        thinking: { enabled: true, effort: "high" },
+      },
+      { apiKey: KEY },
+    );
+
+    const generation = generationCalls(calls)[0];
+    expect(requestBody(generation?.[1]).reasoning).toBeUndefined();
+  });
+
+  it("preserves a complete cached catalog when a refresh stops partway and retries partial-only caches", async () => {
+    let phase = 0;
+    let catalogRequests = 0;
+    installKiroFetch(async (input, init) => {
+      if (isKiroCatalogRequest(input, init)) {
+        catalogRequests += 1;
+        const body = requestBody(init);
+        const token = typeof body.nextToken === "string" ? body.nextToken : undefined;
+        if (phase === 0) {
+          if (!token) {
+            return new Response(
+              JSON.stringify({ models: [{ modelId: "claude-sonnet-4.5" }], nextToken: "page-2" }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response("upstream error", { status: 500 });
+        }
+        if (phase === 1) {
+          if (!token) {
+            return new Response(
+              JSON.stringify({ models: [{ modelId: "claude-sonnet-4.5" }], nextToken: "page-2" }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({ models: [{ modelId: "gpt-6" }] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (!token) {
+          return new Response(
+            JSON.stringify({ models: [{ modelId: "claude-sonnet-4.5" }], nextToken: "page-2" }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("upstream error", { status: 500 });
+      }
+      return RESPONSE.clone();
+    });
+
+    const partial = await kiroProvider.listModels!({ apiKey: KEY });
+    expect(partial).toContain("claude-sonnet-4.5");
+    expect(catalogRequests).toBe(2);
+
+    phase = 1;
+    const complete = await kiroProvider.listModels!({ apiKey: KEY });
+    expect(complete).toContain("claude-sonnet-4.5");
+    expect(complete).toContain("gpt-6");
+    const countAfterComplete = catalogRequests;
+
+    vi.useFakeTimers();
+    try {
+      vi.advanceTimersByTime(31 * 60 * 1000);
+      phase = 2;
+      const retained = await kiroProvider.listModels!({ apiKey: KEY });
+      expect(retained).toContain("claude-sonnet-4.5");
+      expect(retained).toContain("gpt-6");
+      expect(catalogRequests).toBeGreaterThan(countAfterComplete);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops catalog discovery immediately when request signal aborts", async () => {
+    const controller = new AbortController();
+    const calls: string[] = [];
+    installKiroFetch(async (input, init) => {
+      calls.push(String(input));
+      if (isKiroCatalogRequest(input, init)) {
+        controller.abort(new DOMException("cancelled", "AbortError"));
+        return new Response(
+          JSON.stringify({ models: [{ modelId: "claude-sonnet-4.5" }], nextToken: "page-2" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return RESPONSE.clone();
+    });
+
+    await expect(
+      kiroProvider.complete(
+        {
+          model: "claude-sonnet-4.5",
+          messages: [{ role: "user", content: "hi" }],
+          signal: controller.signal,
+        },
+        { apiKey: KEY },
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(calls).toHaveLength(1);
+  });
 });

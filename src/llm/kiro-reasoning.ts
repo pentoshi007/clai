@@ -175,7 +175,7 @@ function schemaStrings(schema: Record<string, unknown> | undefined): string[] {
     : [];
 }
 
-const EFFORT_PATTERN = /^\^\((?:\?:)?([\w-]+(?:\|[\w-]+)*)\)\$/;
+const EFFORT_PATTERN = /^\^\((?:\?:)?([\w-]+(?:\|[\w-]+)*)\)\$$/;
 
 export function kiroEffortEnumValues(schema: unknown): string[] {
   const rec = schemaRecord(schema);

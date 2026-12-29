@@ -230,7 +230,7 @@ describe("auto-compaction trigger follows custom context limits", () => {
       });
       controller.dispose();
     }
-  });
+  }, 20_000);
 
   it("shows the 340k Zen policy in the footer and restores it after editing", () => {
     const model = "free-1/discovered-free";

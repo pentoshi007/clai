@@ -46,9 +46,11 @@ import type { SingleToolDeps } from "./turn/tool-execution/deps.js";
 import { createToolExecutionState } from "./turn/tool-execution/state.js";
 import { createTurnLoopState } from "./turn/loop/state.js";
 import {
+  isPromptMeasurementSpike,
   projectMeasuredTokens,
   providerContextMeasurement,
 } from "./turn/provider-measurement.js";
+import { requestTokenCalibration } from "../llm/token-estimate-calibration.js";
 import { classifyTurnPrompt } from "./turn/setup/prompt-classification.js";
 import { setUpResponderWake } from "./turn/setup/responder-wake.js";
 import { composeTurnMessages } from "./turn/setup/turn-messages.js";
@@ -490,7 +492,10 @@ function turnCompaction(turn: Turn, conversation: Conversation, progress: Progre
       loop.lastSuccessfulRequestSnapshot = undefined;
       options.onRequestSnapshotInvalidated?.();
     },
-    clearProviderMeasurement: () => { loop.providerMeasurement = undefined; },
+    clearProviderMeasurement: () => {
+      loop.providerMeasurement = undefined;
+      loop.pendingMeasurementSpike = undefined;
+    },
     instructionsBlock: conversation.instructionsBlock, skillsBlock: () => turn.instructions.skillsBlock,
     planApproved: () => session.planApproved.value, resetReadOnlyGuard: () => turn.loopGuard.resetReadOnly(),
     onCompacted: afterTokens => resetSecurityReminderState(session, afterTokens),
@@ -499,9 +504,18 @@ function turnCompaction(turn: Turn, conversation: Conversation, progress: Progre
     setLastCompactionMsgCount: () => undefined,
     audit: (event, payload) => { void auditLog(event, payload); },
   });
-  loop.providerMeasurement = providerContextMeasurement(
-    options.providerReportedContextTokens, services.estimateNextRequestTokens(messages.slice(0, 1 + (options.history?.length ?? 0))),
+  const seededEstimate = services.estimateNextRequestTokens(messages.slice(0, 1 + (options.history?.length ?? 0)));
+  const seededMeasurement = providerContextMeasurement(
+    options.providerReportedContextTokens,
+    seededEstimate,
   );
+  const seededBaseline = seededMeasurement && requestTokenCalibration(loop.provider, loop.model)
+    ? providerContextMeasurement(seededEstimate, seededEstimate)
+    : undefined;
+  loop.providerMeasurement = seededMeasurement && seededBaseline &&
+    isPromptMeasurementSpike(seededBaseline, seededMeasurement)
+    ? undefined
+    : seededMeasurement;
   return services;
 }
 

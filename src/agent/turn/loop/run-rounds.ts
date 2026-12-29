@@ -57,7 +57,7 @@ import { TURN_END_TOOL_NAME, turnEndFallbackText } from "../../turn-end.js";
 import { SubagentInbox, SubagentInboxCapacityError } from "../subagent-inbox.js";
 import { retireRejectedReasoningReplay } from "../../../llm/routing/attempt-request.js";
 import { resolveEffectiveContextLimit } from "../../request-accounting.js";
-import { providerContextMeasurement } from "../provider-measurement.js";
+import { reconcileProviderMeasurement } from "../provider-measurement.js";
 import { stripToolCallSurfaces } from "../../../ui-core/rendering/strip-tool-surfaces.js";
 import { imageBudgetFor } from "../../../attachments/image-content.js";
 import { imageRetentionLimits, releaseStaleImages } from "../../../attachments/image-retention.js";
@@ -190,23 +190,37 @@ export const runTurnRounds = async (
         deps.loop.model !== completion.model;
       deps.loop.provider = completion.provider;
       deps.loop.model = completion.model;
-      if (routeChanged) deps.loop.providerMeasurement = undefined;
+      if (routeChanged) {
+        deps.loop.providerMeasurement = undefined;
+        deps.loop.pendingMeasurementSpike = undefined;
+      }
+      const measurementUpdate = completion.usage &&
+        isProviderMeasuredPrompt(completion.usage) &&
+        completion.provider === deps.loop.provider &&
+        completion.model === deps.loop.model
+        ? reconcileProviderMeasurement({
+            previous: deps.loop.providerMeasurement,
+            pendingSpike: deps.loop.pendingMeasurementSpike,
+            measuredTokens: completion.usage.promptTokens,
+            estimatedTokens: deps.estimateNextRequestTokens(deps.messages),
+          })
+        : undefined;
       await accountCompletionUsage(
         {
           previousRequest,
           currentRequest,
           dispatchedRawRequestTokens: deps.loop.dispatchedRawRequestTokens,
           dispatchedRequestRoute: deps.loop.dispatchedRequestRoute,
+          skipCalibrationObservation: measurementUpdate?.rejected === true,
           emitTokenUsage: ({ usage, provider: usageProvider, model: usageModel, api, attempt }) => {
             if (
+              measurementUpdate &&
               isProviderMeasuredPrompt(usage) &&
               usageProvider === deps.loop.provider &&
               usageModel === deps.loop.model
             ) {
-              deps.loop.providerMeasurement = providerContextMeasurement(
-                usage.promptTokens,
-                deps.estimateNextRequestTokens(deps.messages),
-              );
+              deps.loop.providerMeasurement = measurementUpdate.measurement;
+              deps.loop.pendingMeasurementSpike = measurementUpdate.pendingSpike;
             }
             deps.emit({
               type: "token-usage",

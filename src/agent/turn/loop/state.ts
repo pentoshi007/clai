@@ -27,6 +27,7 @@ export interface TurnLoopState {
   freeTierAdvisoryShown: boolean;
   lastSuccessfulRequestSnapshot: SuccessfulRequestSnapshot | undefined;
   providerMeasurement: ProviderContextMeasurement | undefined;
+  pendingMeasurementSpike: ProviderContextMeasurement | undefined;
   codingSession: boolean;
 }
 
@@ -57,5 +58,6 @@ export const createTurnLoopState = (input: {
   freeTierAdvisoryShown: false,
   lastSuccessfulRequestSnapshot: input.previousSuccessfulRequest,
   providerMeasurement: undefined,
+  pendingMeasurementSpike: undefined,
   codingSession: false,
 });
