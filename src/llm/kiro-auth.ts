@@ -1541,6 +1541,31 @@ export interface KiroModelInfo {
   readonly additionalModelRequestFieldsSchema?: Readonly<Record<string, unknown>> | undefined;
 }
 
+export interface KiroUsageBonus {
+  readonly bonusType?: string | undefined;
+  readonly displayName?: string | undefined;
+  readonly description?: string | undefined;
+  readonly status?: string | undefined;
+  readonly currentUsage: number;
+  readonly usageLimit: number;
+  readonly expiresAt?: number | undefined;
+  readonly redeemedAt?: number | undefined;
+}
+
+export interface KiroFreeTrialInfo {
+  readonly status?: string | undefined;
+  readonly currentUsage: number;
+  readonly usageLimit: number;
+  readonly expiresAt?: number | undefined;
+}
+
+export interface KiroAddOnInfo {
+  readonly currentUsage: number;
+  readonly usageLimit: number;
+  readonly expiresAt?: number | undefined;
+  readonly source?: string | undefined;
+}
+
 export interface KiroUsageBreakdown {
   readonly resourceType?: string | undefined;
   readonly displayName?: string | undefined;
@@ -1553,6 +1578,11 @@ export interface KiroUsageBreakdown {
   readonly overageCap?: number | undefined;
   readonly overageRate?: number | undefined;
   readonly nextDateReset?: number | undefined;
+  readonly bonuses?: readonly KiroUsageBonus[] | undefined;
+  readonly freeTrialInfo?: KiroFreeTrialInfo | undefined;
+  readonly addOns?: readonly KiroAddOnInfo[] | undefined;
+  readonly addOnTotalUsage?: number | undefined;
+  readonly addOnTotalLimit?: number | undefined;
 }
 
 export interface KiroUsageLimits {
@@ -1566,6 +1596,86 @@ export interface KiroUsageLimits {
 
 function optionalNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function parseKiroBonuses(value: unknown): KiroUsageBonus[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const bonuses: KiroUsageBonus[] = [];
+  for (const item of value) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    const used =
+      optionalNumber(rec.currentUsageWithPrecision) ??
+      optionalNumber(rec.currentUsage);
+    const limit =
+      optionalNumber(rec.usageLimitWithPrecision) ??
+      optionalNumber(rec.usageLimit);
+    if (used === undefined || limit === undefined) continue;
+    bonuses.push({
+      bonusType: typeof rec.bonusType === "string" ? rec.bonusType : undefined,
+      displayName: typeof rec.displayName === "string" ? rec.displayName : undefined,
+      description: typeof rec.description === "string" ? rec.description : undefined,
+      status: typeof rec.status === "string" ? rec.status : undefined,
+      currentUsage: used,
+      usageLimit: limit,
+      expiresAt: optionalNumber(rec.expiresAt),
+      redeemedAt: optionalNumber(rec.redeemedAt),
+    });
+  }
+  return bonuses.length > 0 ? bonuses : undefined;
+}
+
+function parseKiroFreeTrial(value: unknown): KiroFreeTrialInfo | undefined {
+  const rec = asRecord(value);
+  if (!rec) return undefined;
+  const used =
+    optionalNumber(rec.currentUsageWithPrecision) ??
+    optionalNumber(rec.currentUsage);
+  const limit =
+    optionalNumber(rec.usageLimitWithPrecision) ??
+    optionalNumber(rec.usageLimit);
+  if (used === undefined || limit === undefined) return undefined;
+  return {
+    status: typeof rec.freeTrialStatus === "string" ? rec.freeTrialStatus : undefined,
+    currentUsage: used,
+    usageLimit: limit,
+    expiresAt: optionalNumber(rec.freeTrialExpiry),
+  };
+}
+
+function parseKiroAddOnMetadata(value: unknown): Pick<
+  KiroUsageBreakdown,
+  "addOns" | "addOnTotalUsage" | "addOnTotalLimit"
+> {
+  const rec = asRecord(value);
+  if (!rec) return {};
+  const addOns: KiroAddOnInfo[] = [];
+  if (Array.isArray(rec.addOns)) {
+    for (const item of rec.addOns) {
+      const entry = asRecord(item);
+      if (!entry) continue;
+      const used =
+        optionalNumber(entry.currentUsageWithPrecision) ??
+        optionalNumber(entry.currentUsage);
+      const limit =
+        optionalNumber(entry.usageLimitWithPrecision) ??
+        optionalNumber(entry.usageLimit);
+      if (used === undefined || limit === undefined) continue;
+      addOns.push({
+        currentUsage: used,
+        usageLimit: limit,
+        expiresAt: optionalNumber(entry.expiresAt),
+        source: typeof entry.source === "string" ? entry.source : undefined,
+      });
+    }
+  }
+  const addOnTotalUsage = optionalNumber(rec.addOnTotalUsage);
+  const addOnTotalLimit = optionalNumber(rec.addOnTotalLimit);
+  return {
+    ...(addOns.length > 0 ? { addOns } : {}),
+    ...(addOnTotalUsage !== undefined ? { addOnTotalUsage } : {}),
+    ...(addOnTotalLimit !== undefined ? { addOnTotalLimit } : {}),
+  };
 }
 
 function parseModelInfo(value: unknown): KiroModelInfo | undefined {
@@ -1822,6 +1932,9 @@ export async function getKiroUsageLimits(
           optionalNumber(rec.usageLimitWithPrecision) ??
           optionalNumber(rec.usageLimit);
         if (used === undefined || limit === undefined) continue;
+        const bonuses = parseKiroBonuses(rec.bonuses);
+        const freeTrialInfo = parseKiroFreeTrial(rec.freeTrialInfo);
+        const addOnMetadata = parseKiroAddOnMetadata(rec.addOnMetadata);
         breakdowns.push({
           resourceType:
             typeof rec.resourceType === "string" ? rec.resourceType : undefined,
@@ -1845,6 +1958,9 @@ export async function getKiroUsageLimits(
             optionalNumber(rec.overageCap),
           overageRate: optionalNumber(rec.overageRate),
           nextDateReset: optionalNumber(rec.nextDateReset),
+          ...(bonuses ? { bonuses } : {}),
+          ...(freeTrialInfo ? { freeTrialInfo } : {}),
+          ...addOnMetadata,
         });
       }
       return {

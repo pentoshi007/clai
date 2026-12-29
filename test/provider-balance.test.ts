@@ -154,6 +154,84 @@ describe("provider balance tracker", () => {
     expect(formatProviderBalanceSection("Kiro AI", { state: "idle" })).not.toContain("remaining");
   });
 
+  it("maps active additional kiro credits, drops expired cached bonuses, and sums per-pool remaining", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-29T18:00:00.000Z"));
+
+    const balance = kiroBalanceFromLimits({
+      subscriptionTitle: "KIRO PRO",
+      breakdowns: [
+        {
+          resourceType: "CREDIT",
+          displayNamePlural: "Credits",
+          currentUsage: 125,
+          usageLimit: 120,
+          currentOverages: 5,
+          bonuses: [
+            {
+              displayName: "Short bonus",
+              status: "ACTIVE",
+              currentUsage: 10,
+              usageLimit: 100,
+              expiresAt: Math.floor(Date.parse("2026-12-30T18:00:00.000Z") / 1000),
+            },
+          ],
+          freeTrialInfo: {
+            status: "ACTIVE",
+            currentUsage: 0,
+            usageLimit: 50,
+            expiresAt: Math.floor(Date.parse("2027-01-28T18:00:00.000Z") / 1000),
+          },
+          addOnTotalUsage: 50,
+          addOnTotalLimit: 500,
+          addOns: [
+            {
+              currentUsage: 20,
+              usageLimit: 300,
+              expiresAt: Math.floor(Date.parse("2027-02-28T18:00:00.000Z") / 1000),
+            },
+            {
+              currentUsage: 30,
+              usageLimit: 200,
+              expiresAt: Math.floor(Date.parse("2026-12-01T00:00:00.000Z") / 1000),
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(balance.additionalCredits).toHaveLength(3);
+    expect(balance.additionalCredits?.map((c) => c.kind)).toEqual(["bonus", "trial", "addon"]);
+    // 120 base (0 remaining because used=125) + 90 bonus + 50 trial + 280 active add-on = 420 remaining
+    const renderedNow = formatProviderBalanceSection("Kiro AI", { state: "ready", balance });
+    expect(renderedNow).toContain("total credits: **155 / 570** (27.2% used) · 420 remaining");
+
+    // Advance past Short bonus expiry and ensure cached render excludes it.
+    vi.setSystemTime(new Date("2026-12-31T00:00:00.000Z"));
+    const renderedLater = formatProviderBalanceSection("Kiro AI", { state: "ready", balance });
+    expect(renderedLater).not.toContain("short bonus");
+    expect(renderedLater).toContain("total credits: **145 / 470** (30.9% used) · 330 remaining");
+
+    // Fallback to addOnTotalUsage/addOnTotalLimit when individual addOns are absent.
+    const aggregate = kiroBalanceFromLimits({
+      subscriptionTitle: "KIRO PRO",
+      breakdowns: [
+        {
+          resourceType: "CREDIT",
+          displayNamePlural: "Credits",
+          currentUsage: 0,
+          usageLimit: 100,
+          currentOverages: 0,
+          addOnTotalUsage: 5,
+          addOnTotalLimit: 200,
+        },
+      ],
+    });
+    expect(aggregate.additionalCredits).toEqual([
+      { label: "Add-on credits", kind: "addon", used: 5, limit: 200 },
+    ]);
+  });
+
   it("shows the balance section only when kiro is the active provider", async () => {
     const { handleUsage } = await import("../src/ui-core/commands/session-commands.js");
     const { kiroBalanceFromLimits } = await import("../src/llm/provider-balance.js");

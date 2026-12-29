@@ -337,6 +337,44 @@ function resetCountdown(resetAt: number): string {
   return `${hours}h:${String(minutes % 60).padStart(2, "0")}m`;
 }
 
+function formatDaysFromNow(timestampMs: number): string {
+  const inDays = Math.max(0, Math.ceil((timestampMs - Date.now()) / 86_400_000));
+  return `in ${inDays} day${inDays === 1 ? "" : "s"}`;
+}
+
+function formatCreditPoolLine(label: string, used: number, limit: number, remaining = Math.max(0, limit - used)): string {
+  const pct = limit > 0 ? ` (${((used / limit) * 100).toFixed(1)}% used)` : "";
+  return `${label}: **${formatCredits(used)} / ${formatCredits(limit)}**${pct} · ${formatCredits(remaining)} remaining`;
+}
+
+function appendAdditionalCreditsAndTotal(lines: string[], balance: ProviderBalance): void {
+  const now = Date.now();
+  const active = (balance.additionalCredits ?? []).filter(
+    (entry) => entry.limit > 0 && (entry.expiresAt === undefined || entry.expiresAt > now),
+  );
+  if (active.length === 0) return;
+
+  for (const entry of active) {
+    const expiry = entry.expiresAt !== undefined
+      ? ` · expires ${new Date(entry.expiresAt).toISOString().slice(0, 10)} (${formatDaysFromNow(entry.expiresAt)})`
+      : "";
+    lines.push(`${formatCreditPoolLine(`${entry.label.toLowerCase()} (${entry.kind})`, entry.used, entry.limit)}${expiry}`);
+  }
+
+  const basePools = balance.breakdowns.filter((b) => b.unit !== "percent");
+  const basePool = basePools.length === 1
+    ? basePools[0]
+    : basePools.find((b) => b.label.toLowerCase().includes("credit"));
+  if (!basePool) return;
+
+  const totalUsed = basePool.used + active.reduce((sum, entry) => sum + entry.used, 0);
+  const totalLimit = basePool.limit + active.reduce((sum, entry) => sum + entry.limit, 0);
+  const totalRemaining =
+    Math.max(0, basePool.limit - basePool.used) +
+    active.reduce((sum, entry) => sum + Math.max(0, entry.limit - entry.used), 0);
+  lines.push(formatCreditPoolLine("total credits", totalUsed, totalLimit, totalRemaining));
+}
+
 function balanceBody(balance: ProviderBalance): string[] {
   const lines: string[] = [];
   if (balance.accountEmail) lines.push(`account: \`${balance.accountEmail}\``);
@@ -352,8 +390,7 @@ function balanceBody(balance: ProviderBalance): string[] {
     if (shown.unit === "percent") {
       lines.push(`${shown.label.toLowerCase()}: **${formatCredits(remaining)}% remaining** · ${formatCredits(shown.used)}% used`);
     } else {
-      const pct = shown.limit > 0 ? ` (${((shown.used / shown.limit) * 100).toFixed(1)}% used)` : "";
-      lines.push(`${shown.label.toLowerCase()}: **${formatCredits(shown.used)} / ${formatCredits(shown.limit)}**${pct} · ${formatCredits(remaining)} remaining`);
+      lines.push(formatCreditPoolLine(shown.label.toLowerCase(), shown.used, shown.limit, remaining));
     }
     if (shown.nextResetAt) {
       lines.push(`resets: ${new Date(shown.nextResetAt).toISOString().replace("T", " ").replace(/\.\d{3}Z$/, " UTC")} (in ${resetCountdown(shown.nextResetAt)})`);
@@ -363,6 +400,7 @@ function balanceBody(balance: ProviderBalance): string[] {
       lines.push(`overages: ${formatCredits(shown.overages)} ${shown.currency ?? "USD"}`);
     }
   }
+  appendAdditionalCreditsAndTotal(lines, balance);
   if (balance.credits) {
     const credits = balance.credits;
     const label = credits.label ? ` · ${credits.label}` : "";
@@ -374,8 +412,7 @@ function balanceBody(balance: ProviderBalance): string[] {
   if (balance.limitReached) lines.push("subscription limit reached");
   if (balance.nextResetAt !== undefined && balance.nextResetAt > 0) {
     const date = new Date(balance.nextResetAt);
-    const inDays = Math.max(0, Math.ceil((balance.nextResetAt - Date.now()) / 86_400_000));
-    lines.push(`next reset: ${date.toISOString().slice(0, 10)} (in ${inDays} day${inDays === 1 ? "" : "s"})`);
+    lines.push(`next reset: ${date.toISOString().slice(0, 10)} (${formatDaysFromNow(balance.nextResetAt)})`);
   }
   return lines;
 }
