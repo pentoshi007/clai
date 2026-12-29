@@ -89,9 +89,13 @@ describe("on-demand browser instructions", () => {
     const result = await skillLoadTool({ name });
     expect(result.ok).toBe(true);
     expect(result.output).toContain(marker);
-    expect(result.output).toContain("--auto-connect --pin-tab");
-    expect(result.output).toContain("--cdp 9222 --pin-tab");
-    expect(result.output).toContain("--headed --profile Default");
+    expect(result.output).toContain("clai browser attach --use-port");
+    expect(result.output).toContain("chrome://inspect/#remote-debugging");
+    expect(result.output).toContain("--pin-tab");
+    expect(result.output).toContain("One tab per agent");
+    expect(result.output).not.toMatch(/--auto-connect|--cdp 9222|--profile Default|--user-data-dir|tab new|reload once|oathtool/);
+    expect(result.output).toContain("clai browser totp NAME SITE");
+    expect(result.output).toContain("SMS OTP is last");
     expect(result.output).toContain("batch --bail");
     expect(result.output).toContain("tab keep live");
     expect(result.output).toContain("~/agent-totp/SITE");

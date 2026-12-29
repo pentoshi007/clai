@@ -110,6 +110,21 @@ describe("bundled long-hunt control references", () => {
   });
 });
 
+it("keeps the two account workflows consistent and Turnstile keys test-only", () => {
+  const browser = BUNDLED_SKILL_FILES["agent-browser"]!;
+  const access = BUNDLED_SKILL_FILES["clai-superman-skill"]!["references/access-provisioning.md"]!;
+  const verification = browser["references/verification.md"]!;
+  expect(browser["SKILL.md"]).toContain("references/verification.md");
+  expect(browser["references/setup.md"]).not.toMatch(/--executable-path|agent-browser install|--profile Default/);
+  expect(access).toContain("manual handoff");
+  expect(access).not.toMatch(/solver recognition|token job|fresh profile|oathtool/);
+  expect(verification).toContain("Owned test environment only");
+  expect(verification).toContain("TURNSTILE_SITEKEY=1x00000000000000000000AA");
+  expect(verification).toContain("TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA");
+  expect(verification).toContain("Reject dummy keys");
+  expect(verification).toContain("200500");
+});
+
 describe("bundled skill discovery and progressive loading", () => {
   it("discovers a fallback without materializing files or exposing instruction bodies", async () => {
     const index = await getSkillIndex({ cwd: root });

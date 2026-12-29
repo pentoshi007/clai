@@ -113,7 +113,7 @@ clai pairs **2 identities** with **3 modes**.
 - **Persistent sessions (`/minimise`):** Detach while the agent keeps running; reattach later or from multiple terminals/SSH windows at once.
 - **Parallel subagents (`/orchestrator on`):** Delegate independent research or implementation tasks (1–6 workers; Git worktree isolation for edits).
 - **Interactive terminals & background jobs:** Drive SSH, REPLs, debuggers, and DB consoles across turns; send long foreground commands to the background with `Ctrl+B`.
-- **Browser automation (`agent-browser`):** Connects to your running Chrome, CDP port 9222, dedicated `~/agent-profile`, or profile copy; works autonomously in its own tab with batched steps, Gmail MCP email codes, and TOTP support.
+- **[Browser automation](guides/usage.md#browser-automation):** `clai browser attach` verifies your running Chrome Default profile and pins one tab per agent. Supports batched actions, existing logins and local test-account TOTP; never silently switches profiles.
 - **MCP servers (`/mcp`):** Built-in `chrome`, `firefox`, `caido`, and `zap`, plus `burp-dast`, `gmail`, 12 catalog presets, and custom stdio/HTTP/SSE/OAuth servers.
 - **Reverse engineering (`/rea` / `@rea`):** On-demand Reverse Engineer Anything for binaries, Electron/JS, .NET, Android, firmware, and captures — installs without npm, plus optional Ghidra and JDK 21 installers.
 - **Authorized security testing (`/scope`, `/setup`, `clai-superman-skill`):** Target allow/exclude rules, rate/concurrency caps, tool setup helper, and on-demand methodology across web, API, mobile, cloud, AD, native, and AI targets.
@@ -124,6 +124,16 @@ clai pairs **2 identities** with **3 modes**.
 
 ## Best setups
 
+### Connect your signed-in Chrome
+
+Having Chrome open isn't enough. On the desktop where you run `agent-browser`:
+
+1. In your signed-in **Default** profile (Chrome 144+), paste `chrome://inspect/#remote-debugging` into the address bar and press Enter.
+2. Enable **Remote debugging**. You don't need to restart Chrome or open a new profile.
+3. Start a browser task in clai. When Chrome asks for permission, click **Allow** only for the connection you just requested.
+
+Debugging grants access to signed-in accounts, even though each agent uses one pinned tab. Turn it off when you're done. If no prompt appears, run `clai browser doctor` on the same desktop and follow the [browser troubleshooting steps](guides/usage.md#browser-automation).
+
 ### Developer identity (`developer`)
 
 Best starting combo: `clai` (`developer` + `agent`) + `.clai/context.md` + `/rtk on` + `/mcp add context7` (live docs) & `/mcp add github` (PRs/issues) activated via `/mcp all` + `/search tavily` (or `brave`/`exa`).
@@ -133,7 +143,7 @@ Best starting combo: `clai` (`developer` + `agent`) + `.clai/context.md` + `/rtk
 | **Daily coding & bug fixes** | `developer` + `agent` + `.clai/context.md` + `/rtk on` + `@mcp:context7` |
 | **Large features / refactors** | `/plan` → review with `/view-plan` → `/implement` + `/orchestrator on` (`/orchestrator models`, Git worktrees isolate parallel edits) |
 | **Unattended build/test loop** | `agent` + `/permissions auto-allow` (or `full-access`) + `/goal "all tests pass and npm run build exits 0"` + `/minimise` |
-| **Web UI & login verification** | `agent` + normal Chrome open (`agent-browser`) + `/mcp add gmail` (`@mcp:gmail` or `/mcp all` for auto-reading OTPs/links) |
+| **Web UI & login verification** | `agent` + Chrome 144+ with `chrome://inspect/#remote-debugging` enabled + `agent-browser` 0.45.1+ |
 | **High-uptime / rate-limited APIs** | Repeat `clai set <provider>` (up to 10 keys) + `/fallback on` (+ `/freeonly on` for free-category fallback) |
 | **Remote / SSH work** | `/creds` (SSH keys + Machine sudo password) + start clai on the host → `/minimise` → `clai --resume` |
 | **Deep architecture / debugging** | `/effort high` (or `xhigh`/`max`); `/effort ultra` picks the model ceiling and enables orchestration |
@@ -146,7 +156,7 @@ Run `clai authorize-pentest AGREE` once before active testing. Test only systems
 **Pre-flight before starting** (highest quality & fewest stalls):
 1. Run `/setup` first to install/update required local security tools for your OS/arch.
 2. Start **Caido** or **ZAP** and connect MCPs up front: `/mcp setup caido` (or `/mcp setup zap`), `/mcp add gmail` (auto-reads OTPs/signup links), then `/mcp all` (or `@mcp:caido @mcp:gmail`) to keep them active.
-3. Keep normal **Chrome open** (`agent-browser` reuses logins, batches actions, reads OTPs via Gmail MCP, and uses `~/agent-totp/SITE` for 2FA).
+3. Use the [Chrome workflow](guides/usage.md#browser-automation) on the authorized desktop. Verify the test identity before continuing; do not use personal accounts for tests.
 4. Enable `/rtk on`, `/orchestrator on`, `/effort high` (or `ultra`), `/search tavily` (or `brave`/`exa`), `/creds` (test creds + Machine sudo password), and backup keys + `/fallback on`.
 
 | Workflow | Recommended setup |
@@ -289,7 +299,7 @@ Run `clai doctor` first — it checks your OS, UI runtime (Bun/OpenTUI), `node-p
 | `Ctrl+I` does not switch identity | Terminal lacks Kitty/CSI-u key reporting. Run `/identity`, `/developer`, or `/hacker`. |
 | Provider returns 401 / 429 / quota error | Run `clai keys` / `/set` to check or add keys, `/model refresh` to reload catalog, or `/fallback on`. |
 | `clai set` rejects a key on ping | Verify the key/endpoint, or store without validation via `clai set <provider> --skip-ping`. |
-| Browser cannot connect | Keep Chrome open and retry; see `agent-browser doctor` or [browser workflow](guides/usage.md#browser-automation). |
+| Chrome is open but clai cannot connect | [Enable remote debugging](#connect-your-signed-in-chrome) at `chrome://inspect/#remote-debugging`, then click **Allow** when clai requests access. |
 | MCP server fails, 401, or TLS error | Check `/mcp status`; run `/mcp login <server>` or `/mcp setup <server>`. See [MCP troubleshooting](MCP.md#troubleshooting). |
 | REA or Ghidra missing / out of memory | Run `/rea engines`; for large binaries set `CLAI_REA_NODE_HEAP_MIB` or `GHIDRA_HEADLESS_MAXMEM`. See [REA.md](REA.md#troubleshooting). |
 | `sudo` password prompt keeps failing | Update or delete **Machine sudo password** in `/creds`. |

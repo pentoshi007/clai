@@ -4,9 +4,10 @@ export const BUNDLED_SKILLS: readonly BundledSkillDefinition[] = [
   {
     "name": "agent-browser",
     "description": "Default for operating a real browser, even mid-task. Open or navigate a site, click, fill forms, scroll, inspect JS-rendered content, take screenshots, or verify a web app, UI or localhost. Includes setup without npm. Not for static research or browser questions.",
-    "digest": "e58a31746d4e5ed8da0ea7056f0e5ae8d09256c36267ba94861b6f49422fc9d5",
+    "digest": "fc0c3c8f33491d74de8cf14731dacfa6b5096398899dcf594945569d0b667f5f",
     "resources": [
       "references/setup.md",
+      "references/verification.md",
       "scripts/install-agent-browser.ps1",
       "scripts/install-agent-browser.sh"
     ],
@@ -15,7 +16,7 @@ export const BUNDLED_SKILLS: readonly BundledSkillDefinition[] = [
   {
     "name": "clai-superman-skill",
     "description": "Evidence-driven security operations, vulnerability research, pentesting and red teaming across web/API/JS, mobile, AD/identity, cloud, systems, wireless/IoT and AI/LLM agents. Use for security assessments, exploit validation, novel bug hunts, security code audits and incident/detection investigations; not routine development, ordinary debugging or simple security definitions.",
-    "digest": "943cdddc55d273d98dede440d48bc8fc9e8093772dae7186eca898739aedaaa2",
+    "digest": "c41c2dedbc477529973f56db33346171b1d5f65013cd8536773e6803d8c47436",
     "resources": [
       "references/access-provisioning.md",
       "references/ai-agents.md",
