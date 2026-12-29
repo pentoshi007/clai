@@ -4,7 +4,7 @@ export const BROWSER_SKILL = "agent-browser";
 
 export const BROWSER_POLICY = `# BROWSER OPERATION
 
-Before operating a browser, including mid-task UI verification, load agent-browser with skill.load unless its full instructions are already live. In Agent mode use the agent-browser CLI via shell.exec by default; follow its setup if missing, even without npm. This takes precedence over general MCP preferences. Switch only for an explicit user choice, a concrete better fit or a verified blocker; state why. Respect permissions. Static reading and raw HTTP checks do not require a browser.`;
+Before operating a browser, including mid-task UI verification, load agent-browser with skill.load unless its full instructions are already live. In Agent mode use the agent-browser CLI via shell.exec by default; follow its setup if missing, even without npm. This takes precedence over general MCP preferences. Work autonomously under the loaded rules: connect in order starting with the user's running Chrome, never close, kill or restart normal Chrome or log out, isolate work to your own tab, leave CAPTCHA or blocked tabs open and ask only at the end, and detach with \`agent-browser --session NAME close\` (never \`close --all\`). Switch only for an explicit user choice, a concrete better fit or a verified blocker; state why. Respect permissions. Static reading and raw HTTP checks do not require a browser.`;
 
 const otherTool = /\b(?:playwright|puppeteer|selenium|cypress|curl|(?:web|http)\.fetch|(?:chrome|firefox)(?: devtools)? mcp|mcp:(?:chrome|firefox))\b/i;
 const exclusion = /\b(?:no|skip|avoid|without|do not|don't|never)\b[^.!?]{0,40}\b(?:browser|browsing|screenshots?)\b/i;

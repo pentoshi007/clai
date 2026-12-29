@@ -4,7 +4,7 @@ export const BUNDLED_SKILLS: readonly BundledSkillDefinition[] = [
   {
     "name": "agent-browser",
     "description": "Default for operating a real browser, even mid-task. Open or navigate a site, click, fill forms, scroll, inspect JS-rendered content, take screenshots, or verify a web app, UI or localhost. Includes setup without npm. Not for static research or browser questions.",
-    "digest": "94974a8c898d3af69a1e7f3d2b0f6c0ab4a4979e6ffa44ec70e0efcb49683cbd",
+    "digest": "e58a31746d4e5ed8da0ea7056f0e5ae8d09256c36267ba94861b6f49422fc9d5",
     "resources": [
       "references/setup.md",
       "scripts/install-agent-browser.ps1",

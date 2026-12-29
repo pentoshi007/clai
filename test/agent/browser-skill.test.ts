@@ -89,6 +89,14 @@ describe("on-demand browser instructions", () => {
     const result = await skillLoadTool({ name });
     expect(result.ok).toBe(true);
     expect(result.output).toContain(marker);
+    expect(result.output).toContain("--auto-connect --pin-tab");
+    expect(result.output).toContain("--cdp 9222 --pin-tab");
+    expect(result.output).toContain("--headed --profile Default");
+    expect(result.output).toContain("batch --bail");
+    expect(result.output).toContain("tab keep live");
+    expect(result.output).toContain("~/agent-totp/SITE");
+    expect(result.output).toContain("Never `close --all`");
+    expect(result.output).not.toContain("Never attach to a personal browser");
     expect(result.output).toContain("scripts/install-agent-browser.ps1");
     expect(result.output).toContain("scripts/install-agent-browser.sh");
     expect(existsSync(join(root, ".local"))).toBe(false);
@@ -110,6 +118,7 @@ for (const identity of ["developer", "hacker"] as const) {
       for (const prompt of [renderAgentSystemPrompt("", options), renderAgentSystemPrompt("", { ...options, slimNative: false }), renderCompactAgentSystemPrompt("", options)]) {
         expect(prompt).toContain("load agent-browser with skill.load");
         expect(prompt).toContain("even without npm");
+        expect(prompt).toContain("never close, kill or restart normal Chrome");
         expect(prompt).not.toContain(marker);
         expect(prompt).not.toContain(root);
       }
