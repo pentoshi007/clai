@@ -9,5 +9,5 @@ export function labelRow(rail: readonly string[], label: string): number {
 
 export function closeRow(rail: readonly string[], label: string): number {
   const row = labelRow(rail, label);
-  return row < 0 ? row : row + labelLetters(label).length;
+  return row < 0 ? row : rail.findIndex((line, index) => index > row && line.includes("✖"));
 }

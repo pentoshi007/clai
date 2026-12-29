@@ -773,7 +773,7 @@ function AgentWorkspace({ view }: { readonly view: AgentViewSnapshot }): ReactNo
           </box>
           {planPanel}
           {railWidth > 0 ? (
-            <AgentRail agents={services.agents} tabs={view.tabs} start={view.railStart} theme={theme} unicode={services.capabilities.unicode} />
+            <AgentRail agents={services.agents} tabs={view.tabs} start={view.railStart} theme={theme} unicode={services.capabilities.unicode} images={services.capabilities.imagePlaceholders} />
           ) : null}
         </box>
 

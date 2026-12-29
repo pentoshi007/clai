@@ -2,7 +2,9 @@
 
 import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import { TextAttributes, type BoxRenderable, type MouseEvent } from "@opentui/core";
+import { useRenderer } from "@opentui/react";
 import { AGENT_RAIL_WIDTH, agentRailAction, agentRailWheel, layoutAgentRail, type AgentRailAction, type AgentRailRow } from "../../../ui-core/agents/agent-rail.js";
+import { createRailGraphics } from "../../../ui-core/agents/rail-graphics.js";
 import { AGENT_TONE_TOKEN } from "../../../ui-core/agents/agent-tone.js";
 import type { AgentViewSnapshot, AgentViews } from "../../../ui-core/agents/agent-views.js";
 import { colorHex, type Theme } from "../../../ui-core/rendering/theme.js";
@@ -15,6 +17,7 @@ export interface AgentRailProps {
   readonly start: AgentViewSnapshot["railStart"];
   readonly theme: Theme;
   readonly unicode: boolean;
+  readonly images: boolean;
 }
 
 function RailRow({ row, theme }: { readonly row: AgentRailRow; readonly theme: Theme }): ReactNode {
@@ -22,11 +25,14 @@ function RailRow({ row, theme }: { readonly row: AgentRailRow; readonly theme: T
   const tone = tab ? colorHex(theme[AGENT_TONE_TOKEN[tab.tone]]) : row.scrollTo === undefined ? theme.hint : theme.cyan;
   const closeTone = row.label ? theme.muted : tone;
   const raised = { bg: theme.chip, attributes: TextAttributes.BOLD };
+  const picture = row.color ? { fg: row.color } : undefined;
+  const nameStyle = picture ?? { fg: tone, ...(tab?.active ? raised : {}) };
+  const closeStyle = picture ?? { fg: closeTone, ...(tab?.active || !row.label ? raised : {}) };
   return (
     <>
       <span style={{ fg: theme.hint }}>{row.left}</span>
-      {row.label ? <span style={{ fg: tone, ...(tab?.active ? raised : {}) }}>{row.label}</span> : null}
-      {row.close ? <span style={{ fg: closeTone, ...(tab?.active || !row.label ? raised : {}) }}>{row.close}</span> : null}
+      {row.label ? <span style={nameStyle}>{row.label}</span> : null}
+      {row.close ? <span style={closeStyle}>{row.close}</span> : null}
       <span style={{ fg: theme.hint }}>{row.right}</span>
     </>
   );
@@ -34,10 +40,15 @@ function RailRow({ row, theme }: { readonly row: AgentRailRow; readonly theme: T
 
 export const AgentRail = memo(function AgentRail(props: AgentRailProps): ReactNode {
   countRender("AgentRail");
-  const { agents, tabs, start, theme, unicode } = props;
+  const { agents, tabs, start, theme, unicode, images } = props;
+  const renderer = useRenderer();
+  const graphics = useMemo(() => {
+    const output = renderer as unknown as { writeOut(data: string): unknown };
+    return images ? createRailGraphics(theme, (data) => output.writeOut(data)) : undefined;
+  }, [images, theme, renderer]);
   const box = useRef<BoxRenderable>(null);
   const [height, setHeight] = useState(0);
-  const rail = useMemo(() => layoutAgentRail({ tabs, height, unicode, start }), [tabs, height, unicode, start]);
+  const rail = useMemo(() => layoutAgentRail({ tabs, height, unicode, start, graphics }), [tabs, height, unicode, start, graphics]);
 
   function perform(event: MouseEvent, action: AgentRailAction | undefined): void {
     if (!action) return;

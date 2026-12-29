@@ -1,5 +1,5 @@
 import type { ColorMode } from "../../app/ports/terminal-port.js";
-import { shouldRequestKittyKeyboard, speaksKittyKeyboard } from "./kitty-keyboard.js";
+import { shouldRequestKittyKeyboard, speaksKittyKeyboard, versionAtLeast } from "./kitty-keyboard.js";
 
 export type ThemeHint = "dark" | "light" | "unknown";
 
@@ -22,6 +22,7 @@ export interface TerminalCapabilityReport {
   readonly canDistinguishShiftEnter: boolean;
   readonly mouse: boolean;
   readonly unicode: boolean;
+  readonly imagePlaceholders: boolean;
   readonly osc52: boolean;
   readonly reducedMotion: boolean;
   readonly themeHint: ThemeHint;
@@ -97,6 +98,16 @@ export function restoreSudoTruecolorHint(
 
 function isMultiplexed(term: string, termProgram: string): boolean {
   return term.startsWith("screen") || term.startsWith("tmux") || termProgram === "tmux";
+}
+
+const ITERM_PLACEHOLDER_VERSION = [3, 7, 6];
+
+function drawsImagePlaceholders(env: CapabilityEnv["env"]): boolean {
+  const term = (env.TERM ?? "").toLowerCase();
+  const termProgram = (env.TERM_PROGRAM ?? "").toLowerCase();
+  if (env.TMUX || env.ZELLIJ || isMultiplexed(term, termProgram)) return false;
+  if (termProgram === "iterm.app") return versionAtLeast(env.TERM_PROGRAM_VERSION, ITERM_PLACEHOLDER_VERSION);
+  return Boolean(env.KITTY_WINDOW_ID) || term === "xterm-kitty" || term === "xterm-ghostty" || termProgram === "ghostty";
 }
 
 function advertisesTruecolor(
@@ -185,6 +196,7 @@ export function detectCapabilities(
   const isTTY = input.stdoutIsTTY && input.stdinIsTTY;
   const { colorMode, noColor } = detectColorMode(env, isTTY, input.platform);
   const kittyKeyboard = isTTY && shouldRequestKittyKeyboard(env, input.platform);
+  const unicode = detectUnicode(env);
 
   return {
     isTTY,
@@ -195,7 +207,8 @@ export function detectCapabilities(
     kittyKeyboard,
     canDistinguishShiftEnter: kittyKeyboard || (isTTY && speaksKittyKeyboard(env)),
     mouse: isTTY,
-    unicode: detectUnicode(env),
+    unicode,
+    imagePlaceholders: isTTY && unicode && colorMode === "truecolor" && drawsImagePlaceholders(env),
     osc52: isTTY,
     reducedMotion: truthy(env.CLAI_REDUCED_MOTION) || truthy(env.NO_MOTION),
     themeHint: detectThemeHint(env),

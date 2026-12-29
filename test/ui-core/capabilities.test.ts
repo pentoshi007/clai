@@ -226,6 +226,26 @@ describe("detectCapabilities keyboard protocol", () => {
   });
 });
 
+describe("detectCapabilities image placeholders", () => {
+  const detect = (env: Record<string, string>) => detectCapabilities(makeEnv({ env: { COLORTERM: "truecolor", ...env } })).imagePlaceholders;
+  const iterm = { TERM_PROGRAM: "iTerm.app", TERM_PROGRAM_VERSION: "3.7.11" };
+
+  it("is on for terminals that draw kitty Unicode placeholders", () => {
+    expect(detect(iterm)).toBe(true);
+    expect(detect({ TERM: "xterm-kitty" })).toBe(true);
+    expect(detect({ TERM_PROGRAM: "ghostty" })).toBe(true);
+  });
+
+  it("is off where the pictures would not show", () => {
+    expect(detect({ ...iterm, TERM_PROGRAM_VERSION: "3.7.5" })).toBe(false);
+    expect(detect({ TERM_PROGRAM: "Apple_Terminal" })).toBe(false);
+    expect(detect({ ...iterm, TMUX: "/tmp/tmux-501/default,1,0" })).toBe(false);
+    expect(detect({ ...iterm, ZELLIJ: "0" })).toBe(false);
+    expect(detect({ ...iterm, FORCE_COLOR: "2" })).toBe(false);
+    expect(detect({ ...iterm, LANG: "C" })).toBe(false);
+  });
+});
+
 describe("detectCapabilities misc", () => {
   it("falls back to default dimensions when unknown", () => {
     const caps = detectCapabilities(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AGENT_RAIL_WIDTH, agentRailAction, agentRailWheel, agentRailWidth, layoutAgentRail, type AgentRail } from "../../../src/ui-core/agents/agent-rail.js";
 import type { AgentTab } from "../../../src/ui-core/agents/agent-views.js";
+import type { RailGraphics } from "../../../src/ui-core/agents/rail-graphics.js";
 import { closeRow, labelRow } from "./rail-rows.js";
 
 const RULE = "───";
@@ -23,8 +24,26 @@ describe("agent rail", () => {
   });
 
   it("boxes stacked labels with a close button on every agent but main", () => {
-    expect(cells(layout(fleet(1), 13))).toEqual([RULE, ..."main", RULE, ..."sub1", "╳", RULE, ""]);
+    expect(cells(layout(fleet(1), 13))).toEqual([RULE, ..."main", RULE, ..."sub1", "✖", RULE, ""]);
     expect(cells(layoutAgentRail({ tabs: fleet(1), height: 12, unicode: false }))).toEqual(["---", ..."main", "---", ..."sub1", "X", "---"]);
+  });
+
+  it("pads stacked labels when the rail has room", () => {
+    expect(cells(layout(fleet(1), 16))).toEqual([RULE, "", ..."main", "", RULE, "", ..."sub1", "", "✖", RULE]);
+  });
+
+  it("draws each tab as its picture when the terminal can show images", () => {
+    const graphics: RailGraphics = {
+      label: ({ label }) => ({ color: "#000001", cells: [`<${label}>`, "<>"] }),
+      close: () => ({ color: "#000002", cells: ["<x>"] }),
+    };
+    const rail = layoutAgentRail({ tabs: fleet(1), height: 12, unicode: true, graphics });
+    expect(cells(rail).slice(0, 9)).toEqual([RULE, "<main>", "<>", RULE, "<sub-1>", "<>", "<x>", RULE, ""]);
+    expect(rail.rows.map((row) => row.color).slice(1, 7)).toEqual(["#000001", "#000001", undefined, "#000001", "#000001", "#000002"]);
+    expect(agentRailAction(rail, 5, 2)).toMatchObject({ kind: "activate", id: "child-1" });
+    expect(agentRailAction(rail, 6, 2)).toMatchObject({ kind: "close", id: "child-1" });
+    const crowded = layoutAgentRail({ tabs: fleet(3), height: 14, unicode: true, graphics });
+    expect(cells(crowded).slice(3, 7)).toEqual([RULE, "1", "<x>", RULE]);
   });
 
   it("keeps every row as wide as the rail in every layout", () => {
@@ -36,10 +55,10 @@ describe("agent rail", () => {
   });
 
   it("shortens labels to numbers, then to one row per agent, before hiding any", () => {
-    expect(cells(layout(fleet(3), 15))).toEqual([RULE, ..."main", RULE, "1", "╳", RULE, "2", "╳", RULE, "3", "╳", RULE]);
+    expect(cells(layout(fleet(3), 15))).toEqual([RULE, ..."main", RULE, "1", "✖", RULE, "2", "✖", RULE, "3", "✖", RULE]);
     const list = layout(fleet(21), 30);
     expect(listed(list)).toHaveLength(21);
-    expect(cells(list).slice(6, 8)).toEqual(["1✕", "2✕"]);
+    expect(cells(list).slice(6, 8)).toEqual(["1✖", "2✖"]);
     expect(list.lastStart).toBe(0);
     expect(agentRailWheel(list, "down")).toBeUndefined();
   });
@@ -83,7 +102,7 @@ describe("agent rail", () => {
 
   it("stays usable in a very short terminal", () => {
     const rail = layout(fleet(9, 9), 5);
-    expect(cells(rail)).toEqual(["m", "▲ 7", "8✕", "9✕", ""]);
+    expect(cells(rail)).toEqual(["m", "▲ 7", "8✖", "9✖", ""]);
     expect(layout(fleet(9), 0).rows).toEqual([]);
   });
 });

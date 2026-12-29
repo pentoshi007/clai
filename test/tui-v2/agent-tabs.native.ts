@@ -79,7 +79,7 @@ const waitForFrame = async (pattern: RegExp, action: () => unknown = () => undef
   return frame;
 };
 const rail = (frame: string): readonly string[] => frame.split("\n").map((line) => line.slice(WIDTH - AGENT_RAIL_WIDTH));
-const closeControls = (frame: string): number => rail(frame).filter((line) => line.includes("╳")).length;
+const closeControls = (frame: string): number => rail(frame).filter((line) => line.includes("✖")).length;
 const tabRow = (frame: string, label: string): number => {
   const row = labelRow(rail(frame), label);
   assert.ok(row >= 0, `${label} is missing from the rail\n${rail(frame).join("\n")}`);
@@ -101,7 +101,7 @@ try {
   await settle(() => { main = services.session.submit("Keep the main turn running"); });
   let first!: ReturnType<typeof start>;
   let second!: ReturnType<typeof start>;
-  const tabs = await waitForFrame(/╳[\s\S]*╳/, () => {
+  const tabs = await waitForFrame(/✖[\s\S]*✖/, () => {
     first = start("First inspector", "inspect the first surface");
     second = start("Second inspector", "inspect the second surface");
   });

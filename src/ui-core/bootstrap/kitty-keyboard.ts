@@ -7,7 +7,7 @@ function terminalNames(env: TerminalEnv): readonly string[] {
   return [env.TERM, env.TERM_PROGRAM, env.LC_TERMINAL].map((name) => (name ?? "").toLowerCase());
 }
 
-function versionAtLeast(version: string | undefined, minimum: readonly number[]): boolean {
+export function versionAtLeast(version: string | undefined, minimum: readonly number[]): boolean {
   const parts = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(version ?? "")?.slice(1).map((part) => Number(part ?? 0));
   if (!parts) return false;
   const difference = minimum

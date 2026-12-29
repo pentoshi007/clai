@@ -44,7 +44,7 @@ afterEach(() => {
 
 const lines = (): readonly string[] => stripAnsi(ui.lastFrame() ?? "").split("\n");
 const rail = (): readonly string[] => lines().map((line) => line.padEnd(COLUMNS).slice(COLUMNS - AGENT_RAIL_WIDTH));
-const closeControls = (): number => rail().filter((row) => row.includes("╳")).length;
+const closeControls = (): number => rail().filter((row) => row.includes("✖")).length;
 const shows = (text: string): Promise<void> => vi.waitFor(() => expect(lines().join("\n")).toContain(text));
 const hides = (text: string): Promise<void> => vi.waitFor(() => expect(lines().join("\n")).not.toContain(text));
 

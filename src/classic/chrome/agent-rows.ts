@@ -6,8 +6,9 @@ import { clipToWidth } from "../render/ansi-text.js";
 import type { InkTheme } from "../render/ink-theme.js";
 
 export function agentRailLines(ink: InkTheme, rows: readonly AgentRailRow[]): readonly string[] {
-  return rows.map(({ tab, scrollTo, left, label, close, right }) => {
+  return rows.map(({ tab, scrollTo, left, label, close, right, color }) => {
     const frame = (text: string): string => ink.fg("hint", text);
+    if (color) return frame(left) + ink.hex(color, label + close) + frame(right);
     if (!tab) return frame(left) + ink.fg(scrollTo === undefined ? "hint" : "cyan", label) + frame(right);
     const fg = AGENT_TONE_TOKEN[tab.tone];
     const raised = { bg: "chip", bold: true } as const;
