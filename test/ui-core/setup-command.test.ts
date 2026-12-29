@@ -20,7 +20,7 @@ describe("/setup command", () => {
     expect(submit).toHaveBeenCalledExactlyOnceWith(SETUP_PROMPT);
     expect(enqueue).not.toHaveBeenCalled();
     expect(SETUP_PROMPT).toContain("clai-superman-skill");
-    expect(SETUP_PROMPT).toContain("references/tooling-by-phase.md");
+    expect(SETUP_PROMPT).toContain("references/setup-inventory.md");
     expect(SETUP_PROMPT).toContain("Tool inventory (the /setup list)");
     expect(SETUP_PROMPT).toContain("Skip any tool that is not available or supported on this machine's OS or architecture");
   });

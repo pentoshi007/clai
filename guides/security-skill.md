@@ -11,7 +11,7 @@ It does **not** grant permissions, waive scope, or guarantee findings. Only test
 - **Automatic discovery (`hacker` identity):** When working on substantive security tasks in `/hacker` mode, clai loads the core and pulls in only the domain references needed for the current target. Ordinary coding and simple definitions do not load it.
 - **Explicit load:** Include `skill:clai-superman-skill` in a prompt or pick it from `/skills`.
 - **Inspect or refresh:** `/skills list` shows the active version; `/skills refresh` rescans skill directories.
-- **Pair with tools:** Run `/setup` to install or update tools listed in the skill's [tooling reference](../resources/skills/clai-superman-skill/references/tooling-by-phase.md#tool-inventory-the-setup-list). Combine with `/scope`, `/mcp caido|zap|burp-dast`, and `/rea` for full workflows.
+- **Pair with tools:** Run `/setup` to install or update tools listed in the skill's [setup inventory](../resources/skills/clai-superman-skill/references/setup-inventory.md). Combine with `/scope`, `/mcp caido|zap|burp-dast`, and `/rea` for full workflows.
 
 ## Recommended security setups
 

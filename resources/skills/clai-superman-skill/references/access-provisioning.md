@@ -79,12 +79,9 @@ Each category is `usable` (real owned object with file-backed ownership evidence
 
 ## Functional sibling hosts
 
-Many programs list `www.X` while signup, login, account management, or the application API lives on `app.X`, `id.X`, `auth.X`, `account.X`, `login.X`, or `api.X`. A first-party sibling directly used by the listed application is part of the same target surface — following that flow is normal user behavior.
-
-- Walk signup, verification, login, onboarding, account, and application routes on that sibling to establish access.
-- Record each sibling with role and flow evidence (exact listed-target URL and redirect/link/form evidence) and include its hostname in the canonical scope host list.
-- Passive DNS discovery or a suggestive hostname is not enough. Third-party identity providers, captcha, analytics, CDN, support SaaS, and payment processors remain external.
-- A program rule explicitly excluding the sibling wins. Generic scope wording that names `www.X` does not exclude a directly linked first-party `account.X`, `auth.X`, or `api.X`.
+Scope rule for directly linked first-party siblings (`app.X`, `id.X`, `auth.X`, `account.X`, `login.X`, `api.X`): [recon and surface expansion](recon-surface.md#functional-sibling-hosts-and-surface-shape). During the access phase:
+- Walk signup, verification, login, onboarding, account, and application routes on the linked sibling to establish access.
+- Record each sibling with role and flow evidence in the canonical scope host list before using it.
 
 ## Account creation recipe
 

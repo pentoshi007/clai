@@ -49,7 +49,7 @@ function definition(name: string, files: Readonly<Record<string, string>>): Bund
   }
   if (!description || description.length > 420) throw new Error(`Invalid bundled description: ${name}`);
   const resources = Object.keys(files).filter((file) => file !== "SKILL.md");
-  if (resources.length > 40) throw new Error(`Too many bundled resources: ${name}`);
+  if (resources.length > 48) throw new Error(`Too many bundled resources: ${name}`);
   const digest = createHash("sha256").update(JSON.stringify(files)).digest("hex");
   return {
     name,

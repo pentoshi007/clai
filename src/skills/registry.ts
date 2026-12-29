@@ -15,7 +15,7 @@ import {
 
 const INDEX_TTL_MS = 10_000;
 const MAX_SKILL_BYTES = 256 * 1024;
-const MAX_RESOURCES = 40;
+const MAX_RESOURCES = 48;
 const RESOURCE_DEPTH = 2;
 
 export interface SkillScanInput {

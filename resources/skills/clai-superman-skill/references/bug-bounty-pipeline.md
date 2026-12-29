@@ -25,16 +25,7 @@ Persistent execution across phases uses the long-hunt control loop in [operation
 
 ## Phase 0 — Recon
 
-Build the minimum unauthenticated map the later phases need. Do not hunt vulnerabilities, validate secrets, scan infrastructure broadly, or write reports. Prefer a small accurate map to an exhaustive wildcard inventory.
-
-- **Auth surface:** registration URL and method, login URL and method, verification method, captcha provider, anti-bot vendor, roles/tiers, recommended account count, auth sibling host.
-- **Scope hosts:** canonical operational host list; evidence-backed first-party functional siblings (see [access provisioning](access-provisioning.md)); third-party providers and explicit exclusions stay out.
-- **JS and operation inventory:** bounded JS download, extract auth/API/GraphQL/WebSocket/upload/billing/role/route hints; seed operation candidates with method, URL, source, operation, auth hint, object refs, sinks, stateful flag, priority, and classes.
-- **API contract import:** supplied or observed OpenAPI/Swagger/Postman contracts are auditable discovery sources; import only in-scope hosts, never infer a base URL from an out-of-scope server declaration; imported operations remain hypotheses.
-- **Threat model:** record observed versus inferred trust boundaries and attacker starting state; amend with evidence when a later phase proves an inference wrong. It is a hypothesis and coordination record, not scope authority.
-- **Surface shape:** classify the target (`crypto-web3`, `mobile-first`, `saas-b2b`, `consumer-b2c`, `infrastructure`, `mixed`) — it changes how hard the unauthenticated lane is worth pushing.
-- **Host priority tiers:** rank operational hosts by auth/account/API/admin/billing role and observed surface.
-- **Limitations:** record what was not covered and why; use UNKNOWN for unresolved fields rather than guessing.
+Build the minimum unauthenticated map the later phases need. Do not hunt vulnerabilities, validate secrets, scan infrastructure broadly, or write reports; prefer a small accurate map to an exhaustive wildcard inventory. Record the handoff fields defined in [recon and surface expansion](recon-surface.md#operation-ledger-threat-model-and-api-contracts) and [functional sibling hosts](recon-surface.md#functional-sibling-hosts-and-surface-shape): auth surface, canonical scope hosts, bounded JS download (extract auth/API/GraphQL/WebSocket/upload/billing/role/route hints) and operation candidates, in-scope API contract imports, threat model, surface shape, host priority tiers, and explicit limitations (`UNKNOWN` rather than guessing).
 
 ## Phase 1 — Access
 
@@ -132,7 +123,7 @@ See [duplicate checking](duplicate-checking.md#structured-verdict-and-material-c
 
 ## Report format contract and provenance
 
-Headings in order: `## Severity`, `## Summary`, `## Description`, `## Impact`, `## Affected`, `## Evidence`, `## Reproduction`, `## Component findings`, `## Chain value`, `## Provenance`. Severity is one bare uppercase word on its own line. Provenance is mandatory and recorded at write time (phase, provider, model, effort, UTC date), never reconstructed later; first-report attribution is immutable. Do not put internal phase/provider/model/effort/lead identifiers into the public report. No em dashes anywhere in reports or notes.
+Follow [submission gate](submission-gate.md#report-format-contract): 10 headings in order (`Severity`, `Summary`, `Description`, `Impact`, `Affected`, `Evidence`, `Reproduction`, `Component findings`, `Chain value`, `Provenance`), bare uppercase severity word, mandatory immutable write-time provenance (never leaked into public reports), Bugcrowd VRT / HackerOne CVSS rules, and no em dashes anywhere.
 
 ## What NOT to do
 

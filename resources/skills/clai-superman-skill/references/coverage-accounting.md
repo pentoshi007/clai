@@ -4,7 +4,7 @@ Use when running a breadth sweep or closing out an engagement. Coverage is a led
 
 ## Canonical test vocabulary
 
-Every endpoint-scoped class maps to exactly one canonical test name. Do not substitute aliases (`graphql` for `graphql-authz`, `cache-deception` for `cache`). The endpoint-scoped set:
+Every endpoint-scoped class maps to exactly one canonical test name. Do not substitute aliases (`graphql` for `graphql-authz`, `cache-deception` for `cache`). The endpoint-scoped set (38 classes):
 
 - Server-side execution: `ssrf`, `ssti`, `xxe`, `deser`, `jndi`, `lfi`, `redirect`, `upload`
 - Access control: `idor`, `idor-x`, `unauth-access`, `id-walk`, `path-bypass`, `method-override`, `api-version`, `func-level`, `graphql-authz`
@@ -144,7 +144,7 @@ For reportable session behavior, the minimum sequence is: capture pre-logout pro
 
 Minimum proof: race or duplicate processing starts with two concurrent requests against a reversible test-owned action, increasing only when the first pair is ambiguous, with a hard ceiling of five requests; identity-sensitive failure checks require a concrete bypass or ATO hypothesis, use B only, and stop after three invalid attempts or one attempt before an advertised lockout threshold, whichever is lower; do not rotate IPs, sessions, endpoint spelling, accounts, or custom headers to evade a counter; do not use A after B reaches any stop signal; do not repeatedly send email or SMS — one delivery proves trigger behavior, a second is allowed only when replay or counter reset is the exact hypothesis.
 
-At the first stop signal, preserve the response and headers, mark affected rows `partial` or `skipped`, and continue without that identity. Never wait for a cooldown. If B is lost, A remains available for remaining read-only work. If the single identity is lost, finish unauthenticated and stateless recording rather than blocking the phase.
+At the first stop signal (`429`, `Retry-After`, remaining-attempt warning, captcha/MFA step-up, resend cooldown, unexpected `401` from previously valid state, session revocation, password-change effect, or lockout email), preserve the response and headers, mark affected rows `partial` or `skipped`, and continue without that identity. Never wait for a cooldown. If B is lost, A remains available for remaining read-only work. If the single identity is lost, finish unauthenticated and stateless recording rather than blocking the phase.
 
 ## UNAUTH lane priorities
 

@@ -781,7 +781,7 @@ describe("classic command parity (W12)", () => {
     await run(services, "setup", "only the recon tools");
     expect(submit).toHaveBeenCalledTimes(1);
     const prompt = submit.mock.calls[0]?.[0] ?? "";
-    expect(prompt).toContain("references/tooling-by-phase.md");
+    expect(prompt).toContain("references/setup-inventory.md");
     expect(prompt).toContain("Tool inventory (the /setup list)");
     expect(prompt).toContain("Additional instructions: only the recon tools");
   });
