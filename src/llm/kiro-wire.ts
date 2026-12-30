@@ -22,7 +22,8 @@ export const KIRO_CLI_VERSION = "3.14.0";
 export const KIRO_KAS_VERSION = "0.66.182";
 export const KIRO_CLI_ORIGIN = "KIRO_CLI";
 export const KIRO_CLI_APP_TAG = "app/AmazonQ-For-CLI";
-export const KIRO_AGENT_MODE = "vibe";
+export const KIRO_AGENT_TASK_TYPE = "vibe";
+export const KIRO_AGENT_MODE = "default-v2";
 export const KIRO_MODE_IDENTIFIER = "default-v2";
 
 export type KiroClientSurface = "kiro-cli" | "kiro-cli-non-interactive";
@@ -199,6 +200,26 @@ function appendUserTurn(turns: KiroTurn[], message: ChatMessage): void {
   });
 }
 
+function dedupeToolUses(toolUses: KiroToolUse[]): KiroToolUse[] {
+  const seen = new Set<string>();
+  return toolUses.filter((use) => {
+    if (!use.toolUseId) return true;
+    if (seen.has(use.toolUseId)) return false;
+    seen.add(use.toolUseId);
+    return true;
+  });
+}
+
+function dedupeToolResults(toolResults: KiroToolResult[]): KiroToolResult[] {
+  const seen = new Set<string>();
+  return toolResults.filter((result) => {
+    if (!result.toolUseId) return true;
+    if (seen.has(result.toolUseId)) return false;
+    seen.add(result.toolUseId);
+    return true;
+  });
+}
+
 function appendAssistantTurn(
   turns: KiroTurn[],
   message: ChatMessage,
@@ -206,20 +227,24 @@ function appendAssistantTurn(
   upstreamModel: string,
 ): void {
   const reasoningContent = replayReasoningContent(message, request, upstreamModel);
-  const toolUses = (message.toolCalls ?? [])
-    .filter((call) => call.id)
-    .map((call) => ({
-      toolUseId: call.id,
-      name: sanitizeKiroToolName(call.name),
-      input: call.args ?? {},
-    }));
+  const toolUses = dedupeToolUses(
+    (message.toolCalls ?? [])
+      .filter((call) => call.id)
+      .map((call) => ({
+        toolUseId: call.id,
+        name: sanitizeKiroToolName(call.name),
+        input: call.args ?? {},
+      })),
+  );
   const last = turns[turns.length - 1];
   if (last?.role === "assistant") {
     if (message.content) {
       last.content = last.content ? `${last.content}\n\n${message.content}` : message.content;
     }
     if (reasoningContent && !last.reasoningContent) last.reasoningContent = reasoningContent;
-    if (toolUses.length > 0) last.toolUses = [...(last.toolUses ?? []), ...toolUses];
+    if (toolUses.length > 0) {
+      last.toolUses = dedupeToolUses([...(last.toolUses ?? []), ...toolUses]);
+    }
     return;
   }
   turns.push({
@@ -238,7 +263,7 @@ function appendToolTurn(turns: KiroTurn[], message: ChatMessage): void {
   };
   const last = turns[turns.length - 1];
   if (last?.role === "user") {
-    last.toolResults = [...(last.toolResults ?? []), toolResult];
+    last.toolResults = dedupeToolResults([...(last.toolResults ?? []), toolResult]);
     return;
   }
   turns.push({ role: "user", content: "", toolResults: [toolResult] });
@@ -318,10 +343,14 @@ export function buildKiroConversationState(input: {
 }): KiroConversationState {
   const { conversation, modelId, conversationId } = input;
   const origin = input.origin ?? KIRO_CLI_ORIGIN;
+  const firstUserIndex = conversation.turns.findIndex((turn) => turn.role === "user");
   const turns = input.mergeSystemPrompt || input.userTurnPrefix
-    ? conversation.turns.map((turn) => {
+    ? conversation.turns.map((turn, index) => {
         if (turn.role !== "user") return turn;
-        const prefix = [input.userTurnPrefix, input.mergeSystemPrompt ? conversation.systemPrompt : ""]
+        const prefix = [
+          input.userTurnPrefix,
+          input.mergeSystemPrompt && index === firstUserIndex ? conversation.systemPrompt : "",
+        ]
           .filter((part): part is string => Boolean(part))
           .join("\n\n");
         if (!prefix) return turn;
@@ -364,7 +393,7 @@ export function buildKiroConversationState(input: {
     conversationId,
     rootConversationId: conversationId,
     agentContinuationId: kiroAgentContinuationId(conversationId),
-    agentTaskType: input.agentTaskType ?? KIRO_AGENT_MODE,
+    agentTaskType: input.agentTaskType ?? KIRO_AGENT_TASK_TYPE,
     chatTriggerType: "MANUAL",
     history,
     currentMessage: {
@@ -586,9 +615,11 @@ export function kiroCreateResponseHeaders(
 ): Record<string, string> {
   return {
     "Content-Type": "application/json",
+    "Accept-Encoding": "identity",
     Authorization: `Bearer ${input.accessToken}`,
     "x-amzn-kiro-origin": input.origin ?? KIRO_CLI_ORIGIN,
     "x-amzn-codewhisperer-optout": input.contentCollectionEnabled ? "false" : "true",
+    "x-amzn-kiro-attempt": "1;max=3",
     ...(input.profileArn ? { "x-amzn-kiro-profile": input.profileArn } : {}),
     ...(input.tokenType ? { TokenType: input.tokenType } : {}),
     ...(input.userAgent ? { "User-Agent": input.userAgent } : {}),
@@ -601,6 +632,7 @@ export function kiroLegacyHeaders(input: KiroRuntimeHeaderInput): Record<string,
     "Content-Type": input.awsTarget === false
       ? "application/json"
       : "application/x-amz-json-1.0",
+    "Accept-Encoding": "identity",
     Accept: "application/vnd.amazon.eventstream",
     "Amz-Sdk-Request": "attempt=1; max=3",
     "Amz-Sdk-Invocation-Id": randomUUID(),

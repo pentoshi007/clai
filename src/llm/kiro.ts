@@ -37,6 +37,7 @@ import { learnModelVisionCapability } from "./capability/vision-registry.js";
 import { emitStreamReasoningDelta } from "./stream-events.js";
 import { createReasoningArtifactProvenance } from "./reasoning-artifacts.js";
 import {
+  capEffortForThinkingOff,
   kiroPrivateReasoningNote,
   kiroCatalogEfforts,
   kiroEffortEnumValues,
@@ -462,35 +463,30 @@ function kiroAdditionalModelFields(
   if (!thinkingSchema && !effortFields) return undefined;
 
   const fields: Record<string, unknown> = {};
+  let thinkingType: "adaptive" | "disabled" | undefined;
   if (thinkingSchema) {
     const types = schemaEnum(schemaProperty(thinkingSchema, "type"));
-    if (!wantsThinking && types.includes("disabled")) {
+    const toggleable = types.includes("adaptive") && types.includes("disabled");
+    if (toggleable) {
+      thinkingType = wantsThinking ? "adaptive" : "disabled";
+    } else if (!wantsThinking && types.includes("disabled")) {
       return { thinking: { type: "disabled" } };
-    }
-    if (types.includes("adaptive")) {
-      fields.thinking = { type: "adaptive", display: "summarized" };
-    } else if (wantsThinking) {
+    } else if (wantsThinking && !types.includes("adaptive")) {
       return undefined;
     }
   }
 
   if (effortFields) {
-    const effort = supportedEffort(requestedEffort, effortFields.schema);
+    const accepted = kiroEffortEnumValues(effortFields.schema);
+    const baseEffort = supportedEffort(requestedEffort, effortFields.schema);
+    const effort = thinkingType === "disabled" && baseEffort
+      ? capEffortForThinkingOff(baseEffort, accepted)
+      : baseEffort;
     if (effort) fields[effortFields.key] = { effort };
   }
 
-  const maxTokensSchema = schemaProperty(schema, "max_tokens");
-  if (wantsThinking && request.maxTokens && maxTokensSchema) {
-    const minimum =
-      typeof maxTokensSchema.minimum === "number" ? maxTokensSchema.minimum : 1;
-    const maximum =
-      typeof maxTokensSchema.maximum === "number"
-        ? maxTokensSchema.maximum
-        : info?.maxOutputTokens ?? request.maxTokens;
-    fields.max_tokens = Math.min(
-      maximum,
-      Math.max(minimum, request.maxTokens),
-    );
+  if (thinkingType) {
+    fields.thinking = { type: thinkingType };
   }
 
   return Object.keys(fields).length > 0 ? fields : undefined;
@@ -835,7 +831,6 @@ function buildKiroRequestPlan(
       modeIdentifier: KIRO_MODE_IDENTIFIER,
       tools,
       additionalModelRequestFields: additionalFields,
-      userTurnPrefix: thinkingDirective,
     }),
     additionalFields,
   };

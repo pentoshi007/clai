@@ -183,23 +183,11 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
     expect(bodies[0]?.stream).toBe(true);
     expect(bodies[0]?.origin).toBe("KIRO_CLI");
     expect(bodies[0]?.input).toEqual([{ role: "user", content: "solve" }]);
-    expect(bodies[0]?.reasoning).toEqual({
-      type: "adaptive",
-      effort: "max",
-      summary: "summarized",
-    });
-    expect(bodies[1]?.reasoning).toEqual({
-      type: "adaptive",
-      effort: "low",
-      summary: "summarized",
-    });
+    expect(bodies[0]?.reasoning).toEqual({ effort: "max" });
+    expect(bodies[1]?.reasoning).toEqual({ effort: "low" });
     expect(bodies[2]?.reasoning).toEqual({ effort: "none" });
     expect(bodies[3]?.reasoning).toEqual({ effort: "high" });
-    expect(bodies[4]?.reasoning).toEqual({
-      type: "adaptive",
-      effort: "low",
-      summary: "summarized",
-    });
+    expect(bodies[4]?.reasoning).toEqual({ effort: "low" });
     expect(kiroModelCatalog()[0]?.promptCaching).toEqual({
       supportsPromptCaching: true,
       maximumCacheCheckpointsPerRequest: 4,
@@ -246,6 +234,7 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
       "https://q.us-east-1.amazonaws.com/generateAssistantResponse",
     );
     expect(new Headers(calls[3]?.[1]?.headers).get("x-amz-target")).toBeNull();
+    expect(new Headers(calls[3]?.[1]?.headers).get("accept-encoding")).toBe("identity");
   });
 
   it("remembers a missing CreateResponse operation instead of re-probing", async () => {
@@ -494,5 +483,57 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
       ),
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(calls).toHaveLength(1);
+  });
+
+  it("emits thinking.type without summary or max_tokens only for toggleable adaptive models", async () => {
+    const calls: Array<[unknown, RequestInit | undefined]> = [];
+    installKiroFetch(async (input, init) => {
+      calls.push([input, init]);
+      if (isKiroCatalogRequest(input, init)) {
+        return kiroCatalogResponse([{
+          modelId: "claude-opus-5.5",
+          tokenLimits: { maxInputTokens: 1_000_000, maxOutputTokens: 64_000 },
+          additionalModelRequestFieldsSchema: {
+            type: "object",
+            properties: {
+              thinking: {
+                type: "object",
+                properties: { type: { type: "string", enum: ["adaptive", "disabled"] } },
+              },
+              output_config: {
+                type: "object",
+                properties: {
+                  effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+                },
+              },
+              max_tokens: { type: "integer", minimum: 1, maximum: 64_000 },
+            },
+          },
+        }]);
+      }
+      return RESPONSE.clone();
+    });
+
+    await kiroProvider.complete(
+      {
+        model: "claude-opus-5.5",
+        messages: [{ role: "user", content: "deep" }],
+        maxTokens: 32_000,
+        thinking: { enabled: true, effort: "xhigh" },
+      },
+      { apiKey: KEY },
+    );
+    await kiroProvider.complete(
+      {
+        model: "claude-opus-5.5",
+        messages: [{ role: "user", content: "fast" }],
+        thinking: { enabled: false, effort: "xhigh" },
+      },
+      { apiKey: KEY },
+    );
+
+    const bodies = generationCalls(calls).map(([, init]) => requestBody(init));
+    expect(bodies[0]?.reasoning).toEqual({ type: "adaptive", effort: "xhigh" });
+    expect(bodies[1]?.reasoning).toEqual({ type: "disabled", effort: "low" });
   });
 });
