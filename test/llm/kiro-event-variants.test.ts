@@ -16,7 +16,8 @@ import {
   encodeKiroFrame,
   installKiroFetch,
   isKiroCatalogRequest,
-  isKiroCreateResponseRequest,
+  isKiroFeatureConfigRequest,
+  kiroFeatureConfigResponse,
   kiroCatalogResponse,
   kiroStreamResponse,
   requestBody,
@@ -29,9 +30,7 @@ function legacyFetch(
   handler: (input: unknown, init?: RequestInit) => Response | Promise<Response>,
 ) {
   return installKiroFetch(async (input, init) => {
-    if (isKiroCreateResponseRequest(input)) {
-      return new Response("not found", { status: 404 });
-    }
+    if (isKiroFeatureConfigRequest(init)) return kiroFeatureConfigResponse(false);
     return handler(input, init);
   });
 }
@@ -135,7 +134,7 @@ describe("Kiro current event variants and recovery", () => {
       kind: "encrypted",
       raw: { redactedContent: "cmVkYWN0ZWQ=" },
       provenance: { provider: "kiro", model: MODEL },
-      replay: { scope: "tool-turn", persistence: "tool-turn" },
+      replay: { scope: "all-history", persistence: "all-turns" },
     });
     expect(first.usage).toMatchObject({
       promptTokens: 120,

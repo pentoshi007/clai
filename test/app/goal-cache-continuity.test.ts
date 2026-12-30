@@ -62,10 +62,12 @@ function kiroWire(request: CompletionRequest): unknown[] {
   );
   const state = body.conversationState as {
     history: unknown[];
-    currentMessage: { userInputMessage: { userInputMessageContext: Record<string, unknown> } };
+    currentMessage: { userInputMessage: { userInputMessageContext?: Record<string, unknown> } };
   };
   const current = structuredClone(state.currentMessage);
-  delete current.userInputMessage.userInputMessageContext.tools;
+  const context = current.userInputMessage.userInputMessageContext!;
+  delete context.tools;
+  if (Object.keys(context).length === 0) delete current.userInputMessage.userInputMessageContext;
   return [...state.history, current];
 }
 

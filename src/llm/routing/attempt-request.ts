@@ -284,7 +284,11 @@ async function probeEffort(
 }
 
 function canProbeEffort(input: EffortPreflightInput): boolean {
-  return !input.singleDispatch && input.providerId !== "codex" && input.providerId !== "subq" && !isGrokProvider(input.providerId);
+  return !input.singleDispatch &&
+    input.providerId !== "codex" &&
+    input.providerId !== "kiro" &&
+    input.providerId !== "subq" &&
+    !isGrokProvider(input.providerId);
 }
 
 function probedEffort(

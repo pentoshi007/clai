@@ -10,7 +10,8 @@ import {
   encodeKiroFrame,
   installKiroFetch,
   isKiroCatalogRequest,
-  isKiroCreateResponseRequest,
+  isKiroFeatureConfigRequest,
+  kiroFeatureConfigResponse,
   kiroCatalogResponse,
   kiroStreamResponse,
   requestBody,
@@ -22,9 +23,7 @@ function legacyFetch(
   handler: (input: unknown, init?: RequestInit) => Response | Promise<Response>,
 ) {
   return installKiroFetch(async (input, init) => {
-    if (isKiroCreateResponseRequest(input)) {
-      return new Response("not found", { status: 404 });
-    }
+    if (isKiroFeatureConfigRequest(init)) return kiroFeatureConfigResponse(false);
     return handler(input, init);
   });
 }

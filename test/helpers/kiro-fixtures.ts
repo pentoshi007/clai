@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import { kiroFeatureKey } from "../../src/llm/kiro-features.js";
 
 const CRC32_TABLE = new Uint32Array(256);
 for (let index = 0; index < 256; index += 1) {
@@ -69,11 +70,36 @@ export function kiroCatalogResponse(models: readonly unknown[]): Response {
 }
 
 export function isKiroCatalogRequest(input: unknown, init?: RequestInit): boolean {
-  return (
-    String(input).includes("ListAvailableModels") ||
-    new Headers(init?.headers).get("x-amz-target") ===
-      "AmazonCodeWhispererService.ListAvailableModels"
+  const target = new Headers(init?.headers).get("x-amz-target");
+  return String(input).includes("ListAvailableModels") ||
+    (target?.endsWith(".ListAvailableModels") ?? false);
+}
+
+export function isKiroFeatureConfigRequest(init?: RequestInit): boolean {
+  return new Headers(init?.headers).get("x-amz-target") ===
+    "KiroRuntimeService.GetFeatureConfiguration";
+}
+
+export function kiroFeatureConfigResponse(
+  createResponse: boolean,
+  flags: Record<string, unknown> = {},
+): Response {
+  const named = {
+    ...(createResponse
+      ? {
+          create_response_api: "create_response",
+          create_response_api_auxiliary: "create_response",
+        }
+      : {}),
+    ...flags,
+  };
+  const configuration = Object.fromEntries(
+    Object.entries(named).map(([name, value]) => [kiroFeatureKey(name), value]),
   );
+  return new Response(JSON.stringify({ configuration }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
 }
 
 export function requestBody(init?: RequestInit): Record<string, unknown> {

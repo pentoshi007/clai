@@ -11,7 +11,14 @@ import {
   readKiroIdeProfileArn,
   validateExternalIdpTokenEndpoint,
 } from "./kiro-import-sources.js";
-import { kiroCliUserAgent, KIRO_CLI_ORIGIN } from "./kiro-wire.js";
+import {
+  kiroCliUserAgent,
+  kiroControlPlaneHeaders,
+  kiroOidcHeaders,
+  kiroSocialAuthHeaders,
+  KIRO_CLI_ORIGIN,
+  type KiroBearer,
+} from "./kiro-identity.js";
 
 export const KIRO_DEFAULT_REGION = "us-east-1";
 export const KIRO_AUTH_SERVICE = "https://prod.us-east-1.auth.desktop.kiro.dev";
@@ -199,15 +206,6 @@ export function decodeKiroKey(value: string): KiroCredential | undefined {
   }
 }
 
-function kiroOidcHeaders(): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-    "Accept-Encoding": "identity",
-    "User-Agent": kiroCliUserAgent(),
-  };
-}
-
 function kiroAwsJsonHeaders(target: string, accessToken: string, tokenType?: string): Record<string, string> {
   const userAgent = kiroCliUserAgent();
   return {
@@ -230,6 +228,14 @@ function kiroCredentialTokenType(credential: KiroCredential): string | undefined
   if (credential.authMethod === "api_key" && credential.apiKey) return "API_KEY";
   if (credential.authMethod === "external_idp") return "EXTERNAL_IDP";
   return undefined;
+}
+
+function kiroCredentialBearer(credential: KiroCredential): KiroBearer {
+  return {
+    accessToken:
+      (credential.authMethod === "api_key" && credential.apiKey) || credential.accessToken,
+    tokenType: kiroCredentialTokenType(credential),
+  };
 }
 
 export async function registerOidcClient(
@@ -777,12 +783,7 @@ export async function exchangeKiroPortalCode(
 
   const response = await fetch(endpoint, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-      "Accept-Encoding": "identity",
-      "User-Agent": kiroDesktopUserAgent(),
-    },
+    headers: kiroSocialAuthHeaders(),
     body: JSON.stringify({
       code: callback.code,
       code_verifier: codeVerifier,
@@ -1037,12 +1038,7 @@ async function refreshViaSocial(
 ): Promise<KiroCredential> {
   const response = await fetch(`${KIRO_AUTH_SERVICE}/refreshToken`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-      "Accept-Encoding": "identity",
-      "User-Agent": kiroDesktopUserAgent(),
-    },
+    headers: kiroSocialAuthHeaders(),
     body: JSON.stringify({ refreshToken }),
     signal: AbortSignal.timeout(30_000),
   });
@@ -1162,41 +1158,54 @@ export async function discoverKiroProfileArn(
   return undefined;
 }
 
+function kiroProfileRequests(accessToken: string, region: string): KiroSignedRequest[] {
+  return [
+    {
+      url: `https://management.${resolveKiroApiRegion(region)}.kiro.dev/`,
+      headers: kiroControlPlaneHeaders("ListAvailableProfiles", { accessToken }, 3),
+    },
+    {
+      url: `https://codewhisperer.${region}.amazonaws.com`,
+      headers: kiroAwsJsonHeaders(
+        "AmazonCodeWhispererService.ListAvailableProfiles",
+        accessToken,
+      ),
+    },
+  ];
+}
+
+function kiroProfileArnOf(profile: unknown): string | undefined {
+  const record = asRecord(profile);
+  return optionalString(record?.arn) ?? optionalString(record?.profileArn);
+}
+
+async function fetchKiroProfileArn(
+  request: KiroSignedRequest,
+  region: string,
+): Promise<string | undefined> {
+  const response = await fetch(request.url, {
+    method: "POST",
+    headers: request.headers,
+    body: "{}",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) return undefined;
+  const json = asRecord(await response.json().catch(() => ({})));
+  const profiles = Array.isArray(json?.profiles) ? json.profiles : [];
+  const arns = profiles.map(kiroProfileArnOf);
+  return arns.find((arn) => arn?.split(":")[3] === region) ?? arns[0];
+}
+
 export async function listAvailableProfiles(
   accessToken: string,
   region = KIRO_DEFAULT_REGION,
 ): Promise<string | undefined> {
   const safeRegion = assertValidAwsRegion(region);
-  const endpoint = `https://codewhisperer.${safeRegion}.amazonaws.com`;
-
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: kiroAwsJsonHeaders(
-      "AmazonCodeWhispererService.ListAvailableProfiles",
-      accessToken,
-    ),
-    body: JSON.stringify({ maxResults: 10 }),
-    signal: AbortSignal.timeout(15_000),
-  });
-
-  if (!response.ok) return undefined;
-
-  const json = asRecord(await response.json().catch(() => ({})));
-  const profiles = Array.isArray(json?.profiles) ? json.profiles : [];
-
-  const arnOf = (p: unknown): string | null => {
-    const rec = asRecord(p);
-    return typeof rec?.arn === "string"
-      ? rec.arn
-      : typeof rec?.profileArn === "string"
-        ? rec.profileArn
-        : null;
-  };
-
-  const match =
-    profiles.find((p) => arnOf(p)?.split(":")[3] === safeRegion) ||
-    profiles[0];
-  return arnOf(match) ?? undefined;
+  for (const request of kiroProfileRequests(accessToken, safeRegion)) {
+    const profileArn = await fetchKiroProfileArn(request, safeRegion).catch(() => undefined);
+    if (profileArn) return profileArn;
+  }
+  return undefined;
 }
 
 export async function listAvailableApiKeyModels(
@@ -1624,6 +1633,10 @@ function optionalNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
 function parseKiroBonuses(value: unknown): KiroUsageBonus[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const bonuses: KiroUsageBonus[] = [];
@@ -1839,13 +1852,13 @@ function buildKiroCatalogRequest(
       url: `https://management.${apiRegion}.kiro.dev/`,
       init: {
         method: "POST",
-        headers: {
-          ...baseHeaders,
-          "Content-Type": "application/x-amz-json-1.0",
-          "X-Amz-Target": "AmazonCodeWhispererService.ListAvailableModels",
-        },
+        headers: kiroControlPlaneHeaders(
+          "ListAvailableModels",
+          kiroCredentialBearer(credential),
+          3,
+        ),
         body: JSON.stringify({
-          origin: "KIRO_CLI",
+          origin: KIRO_CLI_ORIGIN,
           ...(credential.profileArn ? { profileArn: credential.profileArn } : {}),
           ...(nextToken ? { nextToken } : {}),
         }),
@@ -1946,116 +1959,113 @@ export async function listKiroModelsDetailed(
   return (await discoverKiroModelsDetailed(credential)).models;
 }
 
+interface KiroSignedRequest {
+  readonly url: string;
+  readonly headers: Record<string, string>;
+}
+
+interface KiroUsageRequest extends KiroSignedRequest {
+  readonly body: Record<string, unknown>;
+}
+
+function kiroUsageRequests(credential: KiroCredential): KiroUsageRequest[] {
+  const region = assertValidAwsRegion(credential.region);
+  const apiRegion = resolveKiroRuntimeRegion(credential);
+  const bearer = kiroCredentialBearer(credential);
+  const profile = credential.profileArn ? { profileArn: credential.profileArn } : {};
+  const legacyHeaders = kiroAwsJsonHeaders(
+    "AmazonCodeWhispererService.GetUsageLimits",
+    bearer.accessToken,
+    bearer.tokenType,
+  );
+  const legacy = (url: string, origin: string): KiroUsageRequest => ({
+    url,
+    headers: legacyHeaders,
+    body: { origin, resourceType: "AGENTIC_REQUEST", isEmailRequired: false, ...profile },
+  });
+  return [
+    {
+      url: `https://management.${apiRegion}.kiro.dev/`,
+      headers: kiroControlPlaneHeaders("GetUsageLimits", bearer, 1),
+      body: { origin: KIRO_CLI_ORIGIN, ...profile },
+    },
+    legacy(`https://q.${region}.amazonaws.com/`, "AI_EDITOR"),
+    legacy(`https://codewhisperer.${region}.amazonaws.com/`, "AI_EDITOR"),
+    legacy(`https://runtime.${apiRegion}.kiro.dev/`, KIRO_CLI_ORIGIN),
+  ];
+}
+
+function kiroPreciseNumber(
+  record: Record<string, unknown>,
+  field: string,
+): number | undefined {
+  return optionalNumber(record[`${field}WithPrecision`]) ?? optionalNumber(record[field]);
+}
+
+function parseKiroUsageBreakdown(entry: unknown): KiroUsageBreakdown[] {
+  const rec = asRecord(entry);
+  if (!rec) return [];
+  const used = kiroPreciseNumber(rec, "currentUsage");
+  const limit = kiroPreciseNumber(rec, "usageLimit");
+  if (used === undefined || limit === undefined) return [];
+  const bonuses = parseKiroBonuses(rec.bonuses);
+  const freeTrialInfo = parseKiroFreeTrial(rec.freeTrialInfo);
+  return [{
+    resourceType: optionalString(rec.resourceType),
+    displayName: optionalString(rec.displayName),
+    displayNamePlural: optionalString(rec.displayNamePlural),
+    unit: optionalString(rec.unit),
+    currency: optionalString(rec.currency),
+    currentUsage: used,
+    usageLimit: limit,
+    currentOverages: kiroPreciseNumber(rec, "currentOverages") ?? 0,
+    overageCap: kiroPreciseNumber(rec, "overageCap"),
+    overageRate: optionalNumber(rec.overageRate),
+    nextDateReset: optionalNumber(rec.nextDateReset),
+    ...(bonuses ? { bonuses } : {}),
+    ...(freeTrialInfo ? { freeTrialInfo } : {}),
+    ...parseKiroAddOnMetadata(rec.addOnMetadata),
+  }];
+}
+
+function parseKiroUsage(json: Record<string, unknown>): KiroUsageLimits {
+  const subscription = asRecord(json.subscriptionInfo);
+  const overage = asRecord(json.overageConfiguration);
+  const list = Array.isArray(json.usageBreakdownList) ? json.usageBreakdownList : [];
+  return {
+    subscriptionTitle: optionalString(subscription?.subscriptionTitle),
+    subscriptionType: optionalString(subscription?.type),
+    overageStatus: optionalString(overage?.overageStatus),
+    nextDateReset: optionalNumber(json.nextDateReset),
+    daysUntilReset: optionalNumber(json.daysUntilReset),
+    breakdowns: list.flatMap(parseKiroUsageBreakdown),
+  };
+}
+
+async function fetchKiroUsage(request: KiroUsageRequest): Promise<KiroUsageLimits> {
+  const response = await fetch(request.url, {
+    method: "POST",
+    headers: request.headers,
+    body: JSON.stringify(request.body),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    const detail = text ? `: ${text.slice(0, 200)}` : "";
+    throw new Error(`GetUsageLimits failed (HTTP ${response.status})${detail}`);
+  }
+  const json = asRecord(await response.json().catch(() => ({})));
+  if (!json) throw new Error("GetUsageLimits returned an invalid payload");
+  return parseKiroUsage(json);
+}
+
 export async function getKiroUsageLimits(
   credential: KiroCredential,
 ): Promise<KiroUsageLimits> {
-  const region = assertValidAwsRegion(credential.region);
-  const apiRegion = resolveKiroRuntimeRegion(credential);
-  const bearer = credential.authMethod === "api_key" && credential.apiKey
-    ? credential.apiKey
-    : credential.accessToken;
-  const headers = kiroAwsJsonHeaders(
-    "AmazonCodeWhispererService.GetUsageLimits",
-    bearer,
-    kiroCredentialTokenType(credential),
-  );
-
-  const endpoints = [
-    { url: `https://management.${apiRegion}.kiro.dev/`, origin: KIRO_CLI_ORIGIN },
-    { url: `https://q.${region}.amazonaws.com/`, origin: "AI_EDITOR" },
-    { url: `https://codewhisperer.${region}.amazonaws.com/`, origin: "AI_EDITOR" },
-    { url: `https://runtime.${apiRegion}.kiro.dev/`, origin: KIRO_CLI_ORIGIN },
-  ];
-
   let lastError: Error | undefined;
-  for (const endpoint of endpoints) {
-    const body: Record<string, unknown> = {
-      origin: endpoint.origin,
-      resourceType: "AGENTIC_REQUEST",
-      isEmailRequired: false,
-    };
-    if (credential.profileArn) body.profileArn = credential.profileArn;
+  for (const request of kiroUsageRequests(credential)) {
     try {
-      const response = await fetch(endpoint.url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!response.ok) {
-        const text = await response.text().catch(() => "");
-        lastError = new Error(
-          `GetUsageLimits failed (HTTP ${response.status})${text ? `: ${text.slice(0, 200)}` : ""}`,
-        );
-        continue;
-      }
-      const json = asRecord(await response.json().catch(() => ({})));
-      if (!json) {
-        lastError = new Error("GetUsageLimits returned an invalid payload");
-        continue;
-      }
-      const subscription = asRecord(json.subscriptionInfo);
-      const overage = asRecord(json.overageConfiguration);
-      const list = Array.isArray(json.usageBreakdownList)
-        ? json.usageBreakdownList
-        : [];
-      const breakdowns: KiroUsageBreakdown[] = [];
-      for (const entry of list) {
-        const rec = asRecord(entry);
-        if (!rec) continue;
-        const used =
-          optionalNumber(rec.currentUsageWithPrecision) ??
-          optionalNumber(rec.currentUsage);
-        const limit =
-          optionalNumber(rec.usageLimitWithPrecision) ??
-          optionalNumber(rec.usageLimit);
-        if (used === undefined || limit === undefined) continue;
-        const bonuses = parseKiroBonuses(rec.bonuses);
-        const freeTrialInfo = parseKiroFreeTrial(rec.freeTrialInfo);
-        const addOnMetadata = parseKiroAddOnMetadata(rec.addOnMetadata);
-        breakdowns.push({
-          resourceType:
-            typeof rec.resourceType === "string" ? rec.resourceType : undefined,
-          displayName:
-            typeof rec.displayName === "string" ? rec.displayName : undefined,
-          displayNamePlural:
-            typeof rec.displayNamePlural === "string"
-              ? rec.displayNamePlural
-              : undefined,
-          unit: typeof rec.unit === "string" ? rec.unit : undefined,
-          currency:
-            typeof rec.currency === "string" ? rec.currency : undefined,
-          currentUsage: used,
-          usageLimit: limit,
-          currentOverages:
-            optionalNumber(rec.currentOveragesWithPrecision) ??
-            optionalNumber(rec.currentOverages) ??
-            0,
-          overageCap:
-            optionalNumber(rec.overageCapWithPrecision) ??
-            optionalNumber(rec.overageCap),
-          overageRate: optionalNumber(rec.overageRate),
-          nextDateReset: optionalNumber(rec.nextDateReset),
-          ...(bonuses ? { bonuses } : {}),
-          ...(freeTrialInfo ? { freeTrialInfo } : {}),
-          ...addOnMetadata,
-        });
-      }
-      return {
-        subscriptionTitle:
-          typeof subscription?.subscriptionTitle === "string"
-            ? subscription.subscriptionTitle
-            : undefined,
-        subscriptionType:
-          typeof subscription?.type === "string" ? subscription.type : undefined,
-        overageStatus:
-          typeof overage?.overageStatus === "string"
-            ? overage.overageStatus
-            : undefined,
-        nextDateReset: optionalNumber(json.nextDateReset),
-        daysUntilReset: optionalNumber(json.daysUntilReset),
-        breakdowns,
-      };
+      return await fetchKiroUsage(request);
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") throw error;
       lastError = error instanceof Error ? error : new Error(String(error));

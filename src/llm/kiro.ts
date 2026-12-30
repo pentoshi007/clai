@@ -27,7 +27,6 @@ import {
   type KiroUsageLimits,
 } from "./kiro-auth.js";
 import { currentSessionAffinity } from "./session-affinity.js";
-import { nearestAcceptedEffort } from "./reasoning-controls.js";
 import {
   completeGenerationAttempt,
   generationFetch,
@@ -38,10 +37,9 @@ import { learnModelVisionCapability } from "./capability/vision-registry.js";
 import { emitStreamReasoningDelta } from "./stream-events.js";
 import { createReasoningArtifactProvenance } from "./reasoning-artifacts.js";
 import {
-  capEffortForThinkingOff,
+  kiroAdditionalModelFields,
   kiroPrivateReasoningNote,
   kiroCatalogEfforts,
-  kiroEffortEnumValues,
   kiroReasoningResult,
   sentKiroReasoningEffort,
 } from "./kiro-reasoning.js";
@@ -49,14 +47,23 @@ import {
   buildKiroConversationState,
   buildKiroCreateResponseBody,
   formatKiroTools,
-  kiroCliUserAgent,
+  kiroAgentContinuationId,
   kiroConversationId,
+  normalizeKiroTurns,
+} from "./kiro-wire.js";
+import {
+  kiroCliUserAgent,
   kiroCreateResponseHeaders,
   kiroLegacyHeaders,
-  normalizeKiroTurns,
+  kiroRuntimeHeaders,
   KIRO_AGENT_MODE,
   KIRO_MODE_IDENTIFIER,
-} from "./kiro-wire.js";
+} from "./kiro-identity.js";
+import {
+  fetchKiroFeatureFlags,
+  NO_KIRO_FEATURES,
+  type KiroFeatureFlags,
+} from "./kiro-features.js";
 import { parseKiroCreateResponseSse } from "./kiro-sse.js";
 import { createKiroStreamAccumulator } from "./kiro-stream.js";
 import {
@@ -409,90 +416,6 @@ function firstKiroMetric(
   return undefined;
 }
 
-function schemaEnum(schema: Record<string, unknown> | undefined): string[] {
-  return Array.isArray(schema?.enum)
-    ? schema.enum.filter((value): value is string => typeof value === "string")
-    : [];
-}
-
-function schemaProperty(
-  schema: Record<string, unknown> | undefined,
-  name: string,
-): Record<string, unknown> | undefined {
-  return asKiroRecord(asKiroRecord(schema?.properties)?.[name]);
-}
-
-function supportedEffort(
-  requested: ReasoningEffort,
-  schema: Record<string, unknown> | undefined,
-): string | undefined {
-  const efforts = kiroEffortEnumValues(schema);
-  if (efforts.length === 0) return undefined;
-  const normalized = requested === "minimal" ? "low" : requested;
-  return nearestAcceptedEffort(normalized, efforts);
-}
-
-function schemaEffortFields(
-  schema: Record<string, unknown> | undefined,
-): {
-  key: "output_config" | "reasoning";
-  schema: Record<string, unknown>;
-} | undefined {
-  const output = schemaProperty(schema, "output_config");
-  const outputEffort = schemaProperty(output, "effort");
-  if (outputEffort) return { key: "output_config", schema: outputEffort };
-  const reasoning = schemaProperty(schema, "reasoning");
-  const reasoningEffort = schemaProperty(reasoning, "effort");
-  return reasoningEffort
-    ? { key: "reasoning", schema: reasoningEffort }
-    : undefined;
-}
-
-function kiroAdditionalModelFields(
-  request: CompletionRequest,
-  info: KiroModelInfo | undefined,
-  wantsThinking: boolean,
-): Record<string, unknown> | undefined {
-  const schema = info?.additionalModelRequestFieldsSchema as Record<string, unknown> | undefined;
-  const thinkingSchema = schemaProperty(schema, "thinking");
-  const effortFields = schemaEffortFields(schema);
-  if (!wantsThinking && !request.thinking) return undefined;
-  const requestedEffort: ReasoningEffort = wantsThinking
-    ? request.thinking?.effort ?? "high"
-    : "none";
-
-  if (!thinkingSchema && !effortFields) return undefined;
-
-  const fields: Record<string, unknown> = {};
-  let thinkingType: "adaptive" | "disabled" | undefined;
-  if (thinkingSchema) {
-    const types = schemaEnum(schemaProperty(thinkingSchema, "type"));
-    const toggleable = types.includes("adaptive") && types.includes("disabled");
-    if (toggleable) {
-      thinkingType = wantsThinking ? "adaptive" : "disabled";
-    } else if (!wantsThinking && types.includes("disabled")) {
-      return { thinking: { type: "disabled" } };
-    } else if (wantsThinking && !types.includes("adaptive")) {
-      return undefined;
-    }
-  }
-
-  if (effortFields) {
-    const accepted = kiroEffortEnumValues(effortFields.schema);
-    const baseEffort = supportedEffort(requestedEffort, effortFields.schema);
-    const effort = thinkingType === "disabled" && baseEffort
-      ? capEffortForThinkingOff(baseEffort, accepted)
-      : baseEffort;
-    if (effort) fields[effortFields.key] = { effort };
-  }
-
-  if (thinkingType) {
-    fields.thinking = { type: thinkingType };
-  }
-
-  return Object.keys(fields).length > 0 ? fields : undefined;
-}
-
 function legacyThinkingDirective(effort: ReasoningEffort | undefined): string {
   const budget = KIRO_THINKING_BUDGET[kiroEffortString(effort) || "high"] ?? 16000;
   return `<thinking_mode>enabled</thinking_mode><max_thinking_length>${budget}</max_thinking_length>`;
@@ -506,7 +429,10 @@ const KIRO_THINKING_BUDGET: Record<string, number> = {
   max: 64000,
 };
 
-function resolveKiroCredential(auth: ProviderAuth): KiroCredential {
+const KIRO_BUILDER_ID_PROFILE_ARN =
+  "arn:aws:codewhisperer:us-east-1:638616132270:profile/AAAACCCCXXXX";
+
+function parseKiroCredential(auth: ProviderAuth): KiroCredential {
   const raw = auth.apiKey?.trim();
   if (!raw) {
     throw new Error(
@@ -540,6 +466,12 @@ function resolveKiroCredential(auth: ProviderAuth): KiroCredential {
     authMethod: "api_key",
     region: "us-east-1",
   };
+}
+
+function resolveKiroCredential(auth: ProviderAuth): KiroCredential {
+  const credential = parseKiroCredential(auth);
+  if (credential.authMethod !== "builder-id" || credential.profileArn) return credential;
+  return { ...credential, profileArn: KIRO_BUILDER_ID_PROFILE_ARN };
 }
 
 function isKiroModelOptInError(error: unknown): boolean {
@@ -600,7 +532,7 @@ async function refreshStoredKiroKey(
 
 interface KiroEndpoint {
   readonly url: string;
-  readonly awsTarget: boolean;
+  readonly host: "runtime" | "q" | "codewhisperer";
 }
 
 function getCandidateEndpoints(
@@ -608,24 +540,17 @@ function getCandidateEndpoints(
   generation?: KiroApiGeneration,
 ): KiroEndpoint[] {
   const region = resolveKiroRuntimeRegion(credential);
-  const apiRegion = region;
-  const modern = { url: `https://runtime.${apiRegion}.kiro.dev/`, awsTarget: true };
-  const q = {
+  const runtime: KiroEndpoint = { url: `https://runtime.${region}.kiro.dev/`, host: "runtime" };
+  const q: KiroEndpoint = {
     url: `https://q.${region}.amazonaws.com/generateAssistantResponse`,
-    awsTarget: false,
+    host: "q",
   };
-  const codewhisperer = {
+  const codewhisperer: KiroEndpoint = {
     url: `https://codewhisperer.${region}.amazonaws.com/generateAssistantResponse`,
-    awsTarget: true,
+    host: "codewhisperer",
   };
-  if (generation === "modern") {
-    return credential.authMethod === "api_key"
-      ? [modern, q, codewhisperer]
-      : [modern, codewhisperer, q];
-  }
-  return credential.authMethod === "api_key"
-    ? [q, modern, codewhisperer]
-    : [codewhisperer, modern, q];
+  const legacy = credential.authMethod === "api_key" ? [q, codewhisperer] : [codewhisperer, q];
+  return generation === "legacy" ? [...legacy, runtime] : [runtime, ...legacy];
 }
 
 export function buildKiroRequestBody(
@@ -635,35 +560,7 @@ export function buildKiroRequestBody(
   agentic: boolean,
   thinking: boolean,
 ): Record<string, unknown> {
-  const conversation = normalizeKiroTurns(request, upstreamModel, { agentic });
-  const modelInfo = kiroModelCatalog().find((info) => info.modelId === upstreamModel);
-  const wantsThinking =
-    (request.thinking?.enabled ?? thinking) && request.thinking?.effort !== "none";
-  const additionalFields = kiroAdditionalModelFields(request, modelInfo, wantsThinking);
-  const thinkingDirective =
-    !additionalFields &&
-    wantsThinking &&
-    isLegacyThinkingDirectiveModel(upstreamModel) &&
-    !modelInfo?.additionalModelRequestFieldsSchema
-      ? legacyThinkingDirective(request.thinking?.effort)
-      : "";
-  const firstUserContent =
-    conversation.turns.find((turn) => turn.role === "user" && turn.content.trim())
-      ?.content ?? "";
-  const state = buildKiroConversationState({
-    conversation,
-    modelId: upstreamModel,
-    conversationId: kiroConversationId(firstUserContent, currentSessionAffinity()),
-    tools: formatKiroTools(request.tools),
-    mergeSystemPrompt: true,
-    userTurnPrefix: thinkingDirective,
-  });
-
-  return {
-    conversationState: state,
-    ...(credential.profileArn ? { profileArn: credential.profileArn } : {}),
-    ...(additionalFields ? { additionalModelRequestFields: additionalFields } : {}),
-  };
+  return planKiroRequest(request, credential, upstreamModel, agentic, thinking).body;
 }
 
 let cachedKiroModels: string[] | null = null;
@@ -673,6 +570,8 @@ let cachedKiroCredentialId = "";
 let cachedKiroCatalogComplete = false;
 let lastKiroModelFetch = 0;
 const createResponseSupport = new Map<string, boolean>();
+const FEATURE_FLAG_TTL_MS = 15 * 60_000;
+const featureFlagCache = new Map<string, { flags: KiroFeatureFlags; fetchedAt: number }>();
 const MODEL_CACHE_TTL_MS = 30 * 60 * 1000;
 
 function kiroCredentialId(credential: KiroCredential): string {
@@ -752,6 +651,7 @@ export function resetKiroModelCacheForTesting(): void {
   cachedKiroCatalogComplete = false;
   lastKiroModelFetch = 0;
   createResponseSupport.clear();
+  featureFlagCache.clear();
 }
 
 export async function fetchKiroUsageLimits(
@@ -769,71 +669,71 @@ const KIRO_MODEL_RANK = (id: string): number => {
 };
 
 interface KiroRequestPlan {
-  conversation: ReturnType<typeof normalizeKiroTurns>;
+  upstream: string;
   conversationState: ReturnType<typeof buildKiroConversationState>;
-  legacyBody: Record<string, unknown>;
-  responsesBody: ReturnType<typeof buildKiroCreateResponseBody>;
+  systemPrompt: string;
   additionalFields: Record<string, unknown> | undefined;
+  body: Record<string, unknown>;
 }
 
-function buildKiroRequestPlan(
+function planKiroThinking(
+  request: CompletionRequest,
+  upstream: string,
+  variantThinking: boolean,
+): { additionalFields: Record<string, unknown> | undefined; directive: string } {
+  const schema = kiroModelCatalog().find((info) => info.modelId === upstream)
+    ?.additionalModelRequestFieldsSchema;
+  const wantsThinking =
+    (request.thinking?.enabled ?? variantThinking) && request.thinking?.effort !== "none";
+  const additionalFields = kiroAdditionalModelFields(request.thinking, schema, wantsThinking);
+  const needsDirective =
+    !additionalFields && wantsThinking && !schema && isLegacyThinkingDirectiveModel(upstream);
+  return {
+    additionalFields,
+    directive: needsDirective ? legacyThinkingDirective(request.thinking?.effort) : "",
+  };
+}
+
+function planKiroRequest(
   request: CompletionRequest,
   credential: KiroCredential,
   upstream: string,
   agentic: boolean,
   thinking: boolean,
+  systemField = false,
 ): KiroRequestPlan {
   const conversation = normalizeKiroTurns(request, upstream, { agentic });
   const tools = formatKiroTools(request.tools);
-  const modelInfo = kiroModelCatalog().find((info) => info.modelId === upstream);
-  const wantsThinking =
-    (request.thinking?.enabled ?? thinking) && request.thinking?.effort !== "none";
-  const additionalFields = kiroAdditionalModelFields(request, modelInfo, wantsThinking);
-  const thinkingDirective =
-    !additionalFields &&
-    wantsThinking &&
-    isLegacyThinkingDirectiveModel(upstream) &&
-    !modelInfo?.additionalModelRequestFieldsSchema
-      ? legacyThinkingDirective(request.thinking?.effort)
-      : "";
+  const { additionalFields, directive } = planKiroThinking(request, upstream, thinking);
   const firstUserContent =
     conversation.turns.find((turn) => turn.role === "user" && turn.content.trim())
       ?.content ?? "";
   const conversationId = kiroConversationId(firstUserContent, currentSessionAffinity());
-  const conversationState = buildKiroConversationState({
+  const agentContinuationId = kiroAgentContinuationId(conversationId, request.messages);
+  const stateWith = (userTurnPrefix: string) => buildKiroConversationState({
     conversation,
     modelId: upstream,
     conversationId,
+    agentContinuationId,
     tools,
+    userTurnPrefix,
+    systemField,
   });
-  const legacyState = buildKiroConversationState({
-    conversation,
-    modelId: upstream,
-    conversationId,
-    tools,
-    mergeSystemPrompt: true,
-    userTurnPrefix: thinkingDirective,
-  });
+  const conversationState = stateWith("");
+  const systemPrompt = systemField ? conversation.systemPrompt : "";
 
   return {
-    conversation,
+    upstream,
     conversationState,
-    legacyBody: {
-      conversationState: legacyState,
-      ...(credential.profileArn ? { profileArn: credential.profileArn } : {}),
-      ...(additionalFields ? { additionalModelRequestFields: additionalFields } : {}),
-    },
-    responsesBody: buildKiroCreateResponseBody({
-      conversation,
-      conversationState,
-      modelId: upstream,
-      profileArn: credential.profileArn,
-      agentMode: KIRO_AGENT_MODE,
-      modeIdentifier: KIRO_MODE_IDENTIFIER,
-      tools,
-      additionalModelRequestFields: additionalFields,
-    }),
+    systemPrompt,
     additionalFields,
+    body: {
+      conversationState: directive ? stateWith(directive) : conversationState,
+      ...(credential.profileArn ? { profileArn: credential.profileArn } : {}),
+      agentMode: KIRO_AGENT_MODE,
+      ...(additionalFields ? { additionalModelRequestFields: additionalFields } : {}),
+      ...(systemPrompt ? { systemPrompt } : {}),
+    },
   };
 }
 
@@ -961,66 +861,173 @@ function kiroHttpError(status: number, body: string, headers?: Headers): Provide
   );
 }
 
-function kiroRuntimeBaseUrl(credential: KiroCredential): string {
-  return `https://runtime.${resolveKiroRuntimeRegion(credential)}.kiro.dev`;
-}
-
 function isMissingCreateResponseOperation(status: number, body: string): boolean {
   if (status === 404 || status === 405 || status === 501) return true;
   return status === 400 && /unknown operation|not found|unsupported|invalid action/i.test(body);
 }
 
-type KiroCreateResponseAttempt = {
-  response?: Response | undefined;
+interface KiroOpenedResponse {
+  response: Response;
+  api: "create-response" | "generate-assistant-response";
   requestId?: string | undefined;
-  error?: ProviderError | undefined;
-  fallback: boolean;
-};
+}
 
-async function tryKiroCreateResponse(
+async function kiroFeatureFlags(
+  credential: KiroCredential,
+  signal: AbortSignal | undefined,
+): Promise<KiroFeatureFlags> {
+  const key = kiroCredentialId(credential);
+  const cached = featureFlagCache.get(key);
+  if (cached && Date.now() - cached.fetchedAt < FEATURE_FLAG_TTL_MS) return cached.flags;
+  const flags = await fetchKiroFeatureFlags({
+    region: resolveKiroRuntimeRegion(credential),
+    accessToken: kiroBearerToken(credential),
+    tokenType: kiroTokenType(credential),
+    profileArn: credential.profileArn,
+    signal,
+  });
+  if (!flags || signal?.aborted) return cached?.flags ?? NO_KIRO_FEATURES;
+  featureFlagCache.set(key, { flags, fetchedAt: Date.now() });
+  return flags;
+}
+
+function postKiroCreateResponse(
   plan: KiroRequestPlan,
   credential: KiroCredential,
   signal: AbortSignal | undefined,
-): Promise<KiroCreateResponseAttempt> {
+): Promise<Response> {
+  const body = buildKiroCreateResponseBody({
+    conversationState: plan.conversationState,
+    modelId: plan.upstream,
+    instructions: plan.systemPrompt,
+    profileArn: credential.profileArn,
+    agentMode: KIRO_AGENT_MODE,
+    modeIdentifier: KIRO_MODE_IDENTIFIER,
+    additionalModelRequestFields: plan.additionalFields,
+  });
+  return generationFetch(
+    `https://runtime.${resolveKiroRuntimeRegion(credential)}.kiro.dev/v1/responses`,
+    {
+      method: "POST",
+      headers: kiroCreateResponseHeaders({
+        accessToken: kiroBearerToken(credential),
+        profileArn: credential.profileArn,
+        tokenType: kiroTokenType(credential),
+        userAgent: kiroCliUserAgent(),
+      }),
+      body: JSON.stringify(body),
+      ...(signal ? { signal } : {}),
+    },
+    false,
+  );
+}
+
+async function openKiroCreateResponse(
+  plan: KiroRequestPlan,
+  credential: KiroCredential,
+  signal: AbortSignal | undefined,
+): Promise<KiroOpenedResponse | undefined> {
   const capabilityKey = kiroCredentialId(credential);
   const support = createResponseSupport.get(capabilityKey);
-  if (support === false) {
-    return { fallback: true };
-  }
-  const send = () =>
-    generationFetch(
-      `${kiroRuntimeBaseUrl(credential)}/v1/responses`,
-      {
-        method: "POST",
-        headers: kiroCreateResponseHeaders({
-          accessToken: kiroBearerToken(credential),
-          profileArn: credential.profileArn,
-          tokenType: kiroTokenType(credential),
-          userAgent: kiroCliUserAgent(),
-        }),
-        body: JSON.stringify(plan.responsesBody),
-        ...(signal ? { signal } : {}),
-      },
-    );
-  const response = support === true
-    ? await send()
-    : await withUnrecordedTransport(send);
+  if (support === false) return undefined;
+  const send = () => postKiroCreateResponse(plan, credential, signal);
+  const response = await (support === true ? send() : withUnrecordedTransport(send))
+    .catch((error: unknown) => {
+      if (signal?.aborted) throw error;
+      return undefined;
+    });
+  if (!response) return undefined;
   if (response.ok) {
     createResponseSupport.set(capabilityKey, true);
     acknowledgeGenerationSubmission();
-    return {
-      response,
-      requestId:
-        response.headers.get("x-amzn-requestid") ??
-        response.headers.get("x-request-id") ??
-        undefined,
-      fallback: false,
-    };
+    const requestId = response.headers.get("x-amzn-requestid") ??
+      response.headers.get("x-request-id") ?? undefined;
+    return { response, api: "create-response", requestId };
   }
   const body = await response.text().catch(() => "");
-  const fallback = isMissingCreateResponseOperation(response.status, body);
-  if (fallback) createResponseSupport.set(capabilityKey, false);
-  return { error: kiroHttpError(response.status, body, response.headers), fallback };
+  if (!isMissingCreateResponseOperation(response.status, body)) {
+    throw kiroHttpError(response.status, body, response.headers);
+  }
+  createResponseSupport.set(capabilityKey, false);
+  return undefined;
+}
+
+function kiroEndpointHeaders(
+  endpoint: KiroEndpoint,
+  credential: KiroCredential,
+): Record<string, string> {
+  const bearer = { accessToken: kiroBearerToken(credential), tokenType: kiroTokenType(credential) };
+  if (endpoint.host === "runtime") return kiroRuntimeHeaders(bearer);
+  return kiroLegacyHeaders({
+    ...bearer,
+    profileArn: credential.profileArn,
+    userAgent: kiroCliUserAgent(),
+    awsTarget: endpoint.host === "codewhisperer",
+  });
+}
+
+async function postKiroEndpoint(
+  endpoint: KiroEndpoint,
+  plan: KiroRequestPlan,
+  credential: KiroCredential,
+  signal: AbortSignal | undefined,
+): Promise<Response> {
+  const response = await generationFetch(
+    endpoint.url,
+    {
+      method: "POST",
+      headers: kiroEndpointHeaders(endpoint, credential),
+      body: JSON.stringify(plan.body),
+      ...(signal ? { signal } : {}),
+    },
+    false,
+  );
+  if (response.ok) return response;
+  const body = await response.text().catch(() => "");
+  throw kiroHttpError(response.status, body, response.headers);
+}
+
+function isUnservedKiroEndpoint(error: unknown, credential: KiroCredential): boolean {
+  if (!(error instanceof ProviderError)) return true;
+  if (error.status === 401) return !credential.refreshToken;
+  if (error.status === 403) return !isKiroModelOptInError(error);
+  return error.status === 404 || error.status === 405 || error.status === 501;
+}
+
+async function sendKiroRuntime(
+  plan: KiroRequestPlan,
+  credential: KiroCredential,
+  signal: AbortSignal | undefined,
+): Promise<Response> {
+  const generation = hasFreshKiroCatalog(kiroCredentialId(credential))
+    ? cachedKiroApiGeneration
+    : undefined;
+  let lastError: unknown;
+  for (const endpoint of getCandidateEndpoints(credential, generation)) {
+    try {
+      return await postKiroEndpoint(endpoint, plan, credential, signal);
+    } catch (error) {
+      if (signal?.aborted || !isUnservedKiroEndpoint(error, credential)) throw error;
+      const status = error instanceof ProviderError ? error.status : undefined;
+      completeGenerationAttempt("failure", undefined, status);
+      lastError = error;
+    }
+  }
+  throw lastError ?? new Error("All Kiro endpoints failed");
+}
+
+async function openKiroResponse(
+  plan: KiroRequestPlan,
+  credential: KiroCredential,
+  useCreateResponse: boolean,
+  signal: AbortSignal | undefined,
+): Promise<KiroOpenedResponse> {
+  const created = useCreateResponse
+    ? await openKiroCreateResponse(plan, credential, signal)
+    : undefined;
+  if (created) return created;
+  const response = await sendKiroRuntime(plan, credential, signal);
+  return { response, api: "generate-assistant-response" };
 }
 
 function flushKiroDeltas(
@@ -1203,6 +1210,54 @@ async function consumeKiroResponse(input: KiroConsumeInput): Promise<CompletionR
   };
 }
 
+interface KiroTurnInput {
+  request: CompletionRequest;
+  credential: KiroCredential;
+  route: ReturnType<typeof resolveKiroModel>;
+  requestedModel: string;
+  onToken: (token: string) => void;
+  onStatus: ((message: string) => void) | undefined;
+}
+
+async function trackedKiroAttempt<T>(
+  signal: AbortSignal | undefined,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (signal?.aborted) completeGenerationAttempt("cancelled");
+    else {
+      const status = error instanceof ProviderError ? error.status : undefined;
+      completeGenerationAttempt("failure", undefined, status);
+    }
+    throw error;
+  }
+}
+
+async function streamKiroTurn(input: KiroTurnInput): Promise<CompletionResult> {
+  const { request, credential, route } = input;
+  const [, flags] = await Promise.all([
+    ensureKiroModelCatalog(credential, undefined, request.signal).catch(() => {}),
+    kiroFeatureFlags(credential, request.signal),
+  ]);
+  request.signal?.throwIfAborted();
+  const plan = planKiroRequest(
+    request, credential, route.upstream, route.agentic, route.thinking, flags.systemField);
+  const auxiliary = request.purpose !== undefined && request.purpose !== "turn";
+  const useCreateResponse = auxiliary ? flags.createResponseAuxiliary : flags.createResponse;
+  return trackedKiroAttempt(request.signal, async () =>
+    consumeKiroResponse({
+      ...(await openKiroResponse(plan, credential, useCreateResponse, request.signal)),
+      request,
+      onToken: input.onToken,
+      onStatus: input.onStatus,
+      upstream: route.upstream,
+      requestedModel: input.requestedModel,
+      additionalFields: plan.additionalFields,
+    }));
+}
+
 export const kiroProvider: LlmProvider = {
   id: "kiro",
   displayName: "Kiro AI",
@@ -1274,118 +1329,11 @@ export const kiroProvider: LlmProvider = {
     onStatus?: ((message: string) => void) | undefined,
   ): Promise<CompletionResult> {
     const requestedModel = request.model ?? defaultModels.kiro;
-    const { upstream, agentic, thinking } = resolveKiroModel(requestedModel);
-
+    const route = resolveKiroModel(requestedModel);
     return withKiroCredential(
       auth,
-      async (credential) => {
-        await ensureKiroModelCatalog(credential, undefined, request.signal).catch(() => {});
-        request.signal?.throwIfAborted();
-        const plan = buildKiroRequestPlan(request, credential, upstream, agentic, thinking);
-
-        let lastError: Error | undefined;
-        const createResponse = await tryKiroCreateResponse(plan, credential, request.signal)
-          .catch((error: unknown) => {
-            lastError = error instanceof Error ? error : new Error(String(error));
-            return undefined;
-          });
-
-        if (createResponse?.response) {
-          try {
-            return await consumeKiroResponse({
-              response: createResponse.response,
-              api: "create-response",
-              requestId: createResponse.requestId,
-              request,
-              onToken,
-              onStatus,
-              upstream,
-              requestedModel,
-              additionalFields: plan.additionalFields,
-            });
-          } catch (error) {
-            if (request.signal?.aborted) {
-              completeGenerationAttempt("cancelled");
-              throw error;
-            }
-            const status = error instanceof ProviderError ? error.status : undefined;
-            completeGenerationAttempt("failure", undefined, status);
-            throw error;
-          }
-        }
-        if (createResponse?.error) {
-          if (!createResponse.fallback) throw createResponse.error;
-          lastError = createResponse.error;
-        }
-
-        const catalogIsFresh = hasFreshKiroCatalog(kiroCredentialId(credential));
-        const endpoints = getCandidateEndpoints(
-          credential,
-          catalogIsFresh ? cachedKiroApiGeneration : undefined,
-        );
-
-        for (const endpoint of endpoints) {
-          try {
-            const response = await generationFetch(endpoint.url, {
-              method: "POST",
-              headers: kiroLegacyHeaders({
-                accessToken: kiroBearerToken(credential),
-                profileArn: credential.profileArn,
-                tokenType: kiroTokenType(credential),
-                userAgent: kiroCliUserAgent(),
-                awsTarget: endpoint.awsTarget,
-              }),
-              body: JSON.stringify(plan.legacyBody),
-              ...(request.signal ? { signal: request.signal } : {}),
-            });
-
-            if (!response.ok) {
-              const errorText = await response.text().catch(() => "");
-              const error = kiroHttpError(response.status, errorText, response.headers);
-              if (response.status === 401 || response.status === 403) {
-                if (response.status === 401 && credential.refreshToken) throw error;
-                lastError = error;
-                continue;
-              }
-              if (response.status === 400) throw error;
-              lastError = error;
-              continue;
-            }
-            if (!response.body) {
-              throw new ProviderError("Empty response body from Kiro endpoint", 500);
-            }
-
-            return await consumeKiroResponse({
-              response,
-              api: "generate-assistant-response",
-              request,
-              onToken,
-              onStatus,
-              upstream,
-              requestedModel,
-              additionalFields: plan.additionalFields,
-            });
-          } catch (error) {
-            if (request.signal?.aborted) {
-              completeGenerationAttempt("cancelled");
-              throw error;
-            }
-            const status = error instanceof ProviderError ? error.status : undefined;
-            completeGenerationAttempt("failure", undefined, status);
-            if (
-              error instanceof ProviderError &&
-              (status === 400 ||
-                status === undefined ||
-                (status === 401 && Boolean(credential.refreshToken)))
-            ) {
-              throw error;
-            }
-            lastError = error instanceof Error ? error : new Error(String(error));
-          }
-        }
-
-        throw lastError ?? new Error("All Kiro endpoints failed");
-      },
+      (credential) =>
+        streamKiroTurn({ request, credential, route, requestedModel, onToken, onStatus }),
       onStatus,
     );
   },

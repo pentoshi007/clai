@@ -1,14 +1,18 @@
 import {
   createReasoningArtifact,
-  createSignedThinkingArtifacts,
 } from "./reasoning-artifacts.js";
+import { nearestAcceptedEffort } from "./reasoning-controls.js";
 import type {
+  CompletionRequest,
   ReasoningArtifact,
   ReasoningArtifactProvenance,
   ReasoningBlock,
+  ReasoningEffort,
 } from "../types.js";
 
 const PLACEHOLDER_REASONING = /^[\s.\u2026]*$/;
+const KIRO_REPLAY = { scope: "all-history", persistence: "all-turns" } as const;
+const KIRO_NO_REPLAY = { scope: "none", persistence: "never" } as const;
 
 export function isKiroReasoningPlaceholder(text: string): boolean {
   return PLACEHOLDER_REASONING.test(text);
@@ -103,33 +107,20 @@ export function kiroReasoningResult(input: {
   block: ReasoningBlock | undefined;
 } {
   const { reasoning, provenance, hasToolCalls } = input;
-  const toolPosition = hasToolCalls ? { toolCallIndex: 0 } : {};
+  const position = hasToolCalls
+    ? { placement: "before-tool-call" as const, toolCallIndex: 0 }
+    : { placement: "assistant" as const };
   const artifacts: ReasoningArtifact[] = [];
   const displayText = reasoning.text.trim();
-  if (reasoning.opaque) {
+  const signature = reasoning.signature ? { signature: reasoning.signature } : undefined;
+  if (reasoning.opaque || displayText) {
     artifacts.push(createReasoningArtifact({
-      kind: "signed",
-      raw: { text: reasoning.text, signature: reasoning.signature },
+      ...(signature
+        ? { kind: "signed", raw: { text: reasoning.text, ...signature }, replay: KIRO_REPLAY }
+        : { kind: "plaintext", raw: displayText, replay: KIRO_NO_REPLAY }),
+      ...(reasoning.opaque ? {} : { displaySummary: displayText }),
       provenance,
-      replay: { scope: "tool-turn", persistence: "tool-turn" },
-      position: {
-        sequence: 0,
-        placement: hasToolCalls ? "before-tool-call" : "assistant",
-        ...toolPosition,
-      },
-    }));
-  } else if (displayText) {
-    artifacts.push(...createSignedThinkingArtifacts({
-      blocks: [{
-        sequence: 0,
-        thinking: displayText,
-        ...(reasoning.signature ? { signature: reasoning.signature } : {}),
-        raw: reasoning.signature
-          ? { text: reasoning.text, signature: reasoning.signature }
-          : displayText,
-        ...toolPosition,
-      }],
-      provenance,
+      position: { sequence: 0, ...position },
     }));
   }
   if (reasoning.redactedContent) {
@@ -137,21 +128,12 @@ export function kiroReasoningResult(input: {
       kind: "encrypted",
       raw: { redactedContent: reasoning.redactedContent },
       provenance,
-      replay: hasToolCalls
-        ? { scope: "tool-turn", persistence: "tool-turn" }
-        : { scope: "none", persistence: "never" },
-      position: {
-        sequence: artifacts.length,
-        placement: hasToolCalls ? "before-tool-call" : "assistant",
-        ...toolPosition,
-      },
+      replay: KIRO_REPLAY,
+      position: { sequence: artifacts.length, ...position },
     }));
   }
   const block = !reasoning.opaque && displayText
-    ? {
-        text: displayText,
-        ...(reasoning.signature ? { signature: reasoning.signature } : {}),
-      }
+    ? { text: displayText, ...signature }
     : undefined;
   return { artifacts, block };
 }
@@ -209,4 +191,99 @@ export function kiroCatalogEfforts(schema: unknown): string[] {
   );
   const canDisable = thinkingTypes.includes("disabled");
   return [...new Set([...(canDisable ? ["none"] : []), ...efforts])];
+}
+
+function kiroThinkingSchema(schema: unknown): Record<string, unknown> | undefined {
+  return schemaChild(schemaRecord(schema), "thinking");
+}
+
+function isToggleableThinking(types: readonly string[]): boolean {
+  return types.includes("adaptive") && types.includes("disabled");
+}
+
+function kiroEffortSchema(
+  schema: unknown,
+): { key: "output_config" | "reasoning"; effort: Record<string, unknown> } | undefined {
+  const root = schemaRecord(schema);
+  for (const key of ["output_config", "reasoning"] as const) {
+    const effort = schemaChild(schemaChild(root, key), "effort");
+    if (effort) return { key, effort };
+  }
+  return undefined;
+}
+
+function kiroEffortFields(
+  schema: unknown,
+  requested: ReasoningEffort,
+  thinkingOff: boolean,
+): Record<string, unknown> {
+  const target = kiroEffortSchema(schema);
+  if (!target) return {};
+  const accepted = kiroEffortEnumValues(target.effort);
+  if (accepted.length === 0) return {};
+  const base = nearestAcceptedEffort(requested === "minimal" ? "low" : requested, accepted);
+  const effort = thinkingOff ? capEffortForThinkingOff(base, accepted) : base;
+  return effort ? { [target.key]: { effort } } : {};
+}
+
+function kiroFixedThinkingFields(
+  types: readonly string[],
+  wantsThinking: boolean,
+): Record<string, unknown> | undefined {
+  if (!wantsThinking && types.includes("disabled")) return { thinking: { type: "disabled" } };
+  if (wantsThinking && !types.includes("adaptive")) return {};
+  return undefined;
+}
+
+function kiroChosenModelFields(
+  schema: unknown,
+  effort: ReasoningEffort,
+  wantsThinking: boolean,
+): Record<string, unknown> {
+  const thinking = kiroThinkingSchema(schema);
+  const types = schemaStrings(schemaChild(thinking, "type"));
+  const toggleable = isToggleableThinking(types);
+  const fixed = thinking && !toggleable
+    ? kiroFixedThinkingFields(types, wantsThinking)
+    : undefined;
+  if (fixed) return fixed;
+  const chosenType = wantsThinking ? "adaptive" : "disabled";
+  const thinkingType = toggleable ? chosenType : undefined;
+  return {
+    ...kiroEffortFields(schema, wantsThinking ? effort : "none", thinkingType === "disabled"),
+    ...(thinkingType ? { thinking: { type: thinkingType } } : {}),
+  };
+}
+
+function kiroPublishedEffort(schema: unknown): ReasoningEffort | undefined {
+  const published = kiroEffortSchema(schema)?.effort.default;
+  return typeof published === "string" ? published as ReasoningEffort : undefined;
+}
+
+function kiroDefaultModelFields(schema: unknown): Record<string, unknown> {
+  const type = schemaChild(kiroThinkingSchema(schema), "type");
+  const toggleable = isToggleableThinking(schemaStrings(type));
+  const thinkingType = type?.default === "disabled" ? "disabled" : "adaptive";
+  const effort = kiroPublishedEffort(schema) ??
+    kiroEffortEnumValues(kiroEffortSchema(schema)?.effort)[0];
+  const off = toggleable && thinkingType === "disabled";
+  return {
+    ...(effort ? kiroEffortFields(schema, effort as ReasoningEffort, off) : {}),
+    ...(toggleable ? { thinking: { type: thinkingType } } : {}),
+  };
+}
+
+export function kiroAdditionalModelFields(
+  thinking: CompletionRequest["thinking"],
+  schema: unknown,
+  wantsThinking: boolean,
+): Record<string, unknown> | undefined {
+  const fields = !wantsThinking && !thinking
+    ? kiroDefaultModelFields(schema)
+    : kiroChosenModelFields(
+        schema,
+        thinking?.effort ?? kiroPublishedEffort(schema) ?? "high",
+        wantsThinking,
+      );
+  return Object.keys(fields).length > 0 ? fields : undefined;
 }

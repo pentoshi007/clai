@@ -12,51 +12,31 @@ import {
   reasoningArtifactsForMessage,
   selectReasoningArtifactsForReplay,
 } from "./reasoning-artifacts.js";
+import { KIRO_CLI_ORIGIN } from "./kiro-identity.js";
 
-/**
- * Wire identity of kiro-cli 3.14.0. The Kiro backend gates behaviour on the
- * client identity, so these values are copied verbatim from the shipped client
- * instead of being derived.
- */
-export const KIRO_CLI_VERSION = "3.14.0";
-export const KIRO_KAS_VERSION = "0.66.182";
-export const KIRO_CLI_ORIGIN = "KIRO_CLI";
-export const KIRO_CLI_APP_TAG = "app/AmazonQ-For-CLI";
-export const KIRO_AGENT_TASK_TYPE = "vibe";
-export const KIRO_AGENT_MODE = "default-v2";
-export const KIRO_MODE_IDENTIFIER = "default-v2";
-
-export type KiroClientSurface = "kiro-cli" | "kiro-cli-non-interactive";
-
-export function kiroCliUserAgent(
-  surface: KiroClientSurface = "kiro-cli",
-  platform: string = process.platform,
-): string {
-  return [
-    `KiroCLI/${KIRO_CLI_VERSION}`,
-    `KAS/${KIRO_KAS_VERSION}`,
-    `os/${platform}`,
-    `md/appVersion-${KIRO_CLI_VERSION}`,
-    KIRO_CLI_APP_TAG,
-    `acp-client/${surface}`,
-  ].join(" ");
-}
+const KIRO_AGENT_TASK_TYPE = "vibe";
+const KIRO_SYSTEM_ACKNOWLEDGEMENT = "I will follow these instructions.";
 
 function uuidFromHex(hex: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
-export function kiroConversationId(seedContent: string, affinity?: string): string {
-  const seed = affinity ? `kiro-${affinity}` : seedContent.trim();
-  if (!seed) return randomUUID();
-  return uuidFromHex(
-    createHash("md5").update(seed.slice(0, 4000)).digest("hex"),
-  );
+function kiroUuid(seed: string): string {
+  return uuidFromHex(createHash("md5").update(seed).digest("hex"));
 }
 
-export function kiroAgentContinuationId(conversationId: string): string {
-  return uuidFromHex(
-    createHash("md5").update(`continuation-${conversationId}`).digest("hex"),
+export function kiroConversationId(seedContent: string, affinity?: string): string {
+  const seed = affinity ? `kiro-${affinity}` : seedContent.trim();
+  return `sess_${seed ? kiroUuid(seed.slice(0, 4000)) : randomUUID()}`;
+}
+
+export function kiroAgentContinuationId(
+  conversationId: string,
+  messages: readonly ChatMessage[],
+): string {
+  const prompts = messages.filter((message) => message.role === "user");
+  return kiroUuid(
+    `continuation-${conversationId}-${prompts.length}-${prompts.at(-1)?.content ?? ""}`,
   );
 }
 
@@ -338,52 +318,71 @@ function sanitizeKiroTurns(rawTurns: KiroTurn[]): KiroTurn[] {
   return sanitized;
 }
 
+function demotedSystemMessage(message: ChatMessage): ChatMessage {
+  const content = message.content.startsWith("[SYSTEM]")
+    ? message.content
+    : `[SYSTEM]\n${message.content}`;
+  return { ...message, role: "user", content };
+}
+
+function appendKiroMessage(
+  turns: KiroTurn[],
+  message: ChatMessage,
+  request: CompletionRequest,
+  upstreamModel: string,
+): void {
+  if (message.role === "user") appendUserTurn(turns, message);
+  else if (message.role === "assistant") {
+    appendAssistantTurn(turns, message, request, upstreamModel);
+  } else if (message.role === "tool") appendToolTurn(turns, message);
+  else if (message.content.trim()) appendUserTurn(turns, demotedSystemMessage(message));
+}
+
 export function normalizeKiroTurns(
   request: CompletionRequest,
   upstreamModel: string,
   options: { agentic?: boolean | undefined } = {},
 ): KiroNormalizedConversation {
-  const systemParts: string[] = [];
-  if (options.agentic) systemParts.push(KIRO_AGENTIC_INSTRUCTION);
-
-  let sawLeadingSystem = false;
+  const leadingSystem = request.messages.findIndex((message) => message.role === "system");
+  const systemParts = [
+    options.agentic ? KIRO_AGENTIC_INSTRUCTION : "",
+    request.messages[leadingSystem]?.content.trim() ?? "",
+  ].filter(Boolean);
   const turns: KiroTurn[] = [];
 
-  for (const message of request.messages) {
-    if (message.role === "system") {
-      if (!sawLeadingSystem) {
-        sawLeadingSystem = true;
-        if (message.content.trim()) systemParts.push(message.content.trim());
-        continue;
-      }
-      if (!message.content.trim()) continue;
-      appendUserTurn(turns, {
-        ...message,
-        role: "user",
-        content: message.content.startsWith("[SYSTEM]")
-          ? message.content
-          : `[SYSTEM]\n${message.content}`,
-      });
-      continue;
-    }
-    if (message.role === "user") appendUserTurn(turns, message);
-    else if (message.role === "assistant") {
-      appendAssistantTurn(turns, message, request, upstreamModel);
-    } else appendToolTurn(turns, message);
+  for (const [index, message] of request.messages.entries()) {
+    if (index !== leadingSystem) appendKiroMessage(turns, message, request, upstreamModel);
   }
 
   const repaired = sanitizeKiroTurns(turns);
-  if (repaired.length === 0) repaired.push({ role: "user", content: "continue" });
   if (repaired[repaired.length - 1]?.role !== "user") {
     repaired.push({ role: "user", content: "continue" });
   }
   for (const turn of repaired) {
-    if (turn.role !== "user" || turn.content.trim()) continue;
-    turn.content = turn.toolResults?.length ? "Tool results provided." : "continue";
+    if (turn.role !== "user" || turn.content.trim() || turn.toolResults?.length) continue;
+    turn.content = "continue";
   }
 
   return { systemPrompt: systemParts.join("\n\n").trim(), turns: repaired };
 }
+
+export interface KiroUserInputMessage {
+  content: string;
+  userInputMessageContext?: { toolResults?: KiroToolResult[]; tools?: KiroToolSpecification[] };
+  origin: string;
+  modelId: string;
+  images?: KiroImage[];
+}
+
+export interface KiroAssistantResponseMessage {
+  content: string;
+  toolUses?: KiroToolUse[];
+  reasoningContent?: KiroTurn["reasoningContent"];
+}
+
+export type KiroHistoryEntry =
+  | { userInputMessage: KiroUserInputMessage }
+  | { assistantResponseMessage: KiroAssistantResponseMessage };
 
 export interface KiroConversationState {
   conversationId: string;
@@ -391,8 +390,59 @@ export interface KiroConversationState {
   agentContinuationId: string;
   agentTaskType: string;
   chatTriggerType: "MANUAL";
-  history: Array<Record<string, unknown>>;
-  currentMessage: Record<string, unknown>;
+  history: KiroHistoryEntry[];
+  currentMessage: { userInputMessage: KiroUserInputMessage };
+}
+
+function kiroUserMessage(
+  turn: KiroTurn,
+  modelId: string,
+  origin: string,
+  context?: KiroUserInputMessage["userInputMessageContext"],
+): { userInputMessage: KiroUserInputMessage } {
+  return {
+    userInputMessage: {
+      content: turn.content,
+      ...(context ? { userInputMessageContext: context } : {}),
+      origin,
+      modelId,
+      ...(turn.images?.length ? { images: turn.images } : {}),
+    },
+  };
+}
+
+function kiroHistoryEntry(turn: KiroTurn, modelId: string, origin: string): KiroHistoryEntry {
+  if (turn.role === "assistant") {
+    return {
+      assistantResponseMessage: {
+        content: turn.content,
+        ...(turn.toolUses?.length ? { toolUses: turn.toolUses } : {}),
+        ...(turn.reasoningContent ? { reasoningContent: turn.reasoningContent } : {}),
+      },
+    };
+  }
+  const context = turn.toolResults?.length ? { toolResults: turn.toolResults } : undefined;
+  return kiroUserMessage(turn, modelId, origin, context);
+}
+
+function kiroSystemHistory(
+  systemPrompt: string,
+  modelId: string,
+  origin: string,
+): KiroHistoryEntry[] {
+  if (!systemPrompt) return [];
+  return [
+    kiroUserMessage({ role: "user", content: systemPrompt }, modelId, origin),
+    { assistantResponseMessage: { content: KIRO_SYSTEM_ACKNOWLEDGEMENT } },
+  ];
+}
+
+function prefixUserTurns(turns: KiroTurn[], prefix: string | undefined): KiroTurn[] {
+  if (!prefix) return turns;
+  return turns.map((turn) => {
+    if (turn.role !== "user") return turn;
+    return { ...turn, content: turn.content ? `${prefix}\n\n${turn.content}` : prefix };
+  });
 }
 
 export function buildKiroConversationState(input: {
@@ -400,76 +450,32 @@ export function buildKiroConversationState(input: {
   modelId: string;
   origin?: string | undefined;
   conversationId: string;
+  agentContinuationId: string;
   agentTaskType?: string | undefined;
   tools?: KiroToolSpecification[] | undefined;
-  /** Legacy endpoint carries the system prompt inline; `/v1/responses` uses `instructions`. */
-  mergeSystemPrompt?: boolean | undefined;
   userTurnPrefix?: string | undefined;
+  systemField?: boolean | undefined;
 }): KiroConversationState {
   const { conversation, modelId, conversationId } = input;
   const origin = input.origin ?? KIRO_CLI_ORIGIN;
-  const firstUserIndex = conversation.turns.findIndex((turn) => turn.role === "user");
-  const turns = input.mergeSystemPrompt || input.userTurnPrefix
-    ? conversation.turns.map((turn, index) => {
-        if (turn.role !== "user") return turn;
-        const prefix = [
-          input.userTurnPrefix,
-          input.mergeSystemPrompt && index === firstUserIndex ? conversation.systemPrompt : "",
-        ]
-          .filter((part): part is string => Boolean(part))
-          .join("\n\n");
-        if (!prefix) return turn;
-        return { ...turn, content: turn.content ? `${prefix}\n\n${turn.content}` : prefix };
-      })
-    : conversation.turns;
-
-  const history: Array<Record<string, unknown>> = [];
-  for (let index = 0; index < turns.length - 1; index += 1) {
-    const turn = turns[index]!;
-    if (turn.role === "user") {
-      const context: Record<string, unknown> = {};
-      if (turn.toolResults?.length) context.toolResults = turn.toolResults;
-      history.push({
-        userInputMessage: {
-          content: turn.content,
-          modelId,
-          origin,
-          userInputMessageContext: context,
-          ...(turn.images?.length ? { images: turn.images } : {}),
-        },
-      });
-      continue;
-    }
-    history.push({
-      assistantResponseMessage: {
-        content: turn.content,
-        ...(turn.reasoningContent ? { reasoningContent: turn.reasoningContent } : {}),
-        ...(turn.toolUses?.length ? { toolUses: turn.toolUses } : {}),
-      },
-    });
-  }
-
-  const lastTurn = turns[turns.length - 1]!;
-  const currentContext: Record<string, unknown> = {};
-  if (input.tools?.length) currentContext.tools = input.tools;
-  if (lastTurn.toolResults?.length) currentContext.toolResults = lastTurn.toolResults;
+  const turns = prefixUserTurns(conversation.turns, input.userTurnPrefix);
+  const current = turns[turns.length - 1]!;
+  const currentContext = {
+    ...(current.toolResults?.length ? { toolResults: current.toolResults } : {}),
+    ...(input.tools?.length ? { tools: input.tools } : {}),
+  };
 
   return {
-    conversationId,
-    rootConversationId: conversationId,
-    agentContinuationId: kiroAgentContinuationId(conversationId),
-    agentTaskType: input.agentTaskType ?? KIRO_AGENT_TASK_TYPE,
+    currentMessage: kiroUserMessage(current, modelId, origin, currentContext),
     chatTriggerType: "MANUAL",
-    history,
-    currentMessage: {
-      userInputMessage: {
-        content: lastTurn.content,
-        modelId,
-        origin,
-        userInputMessageContext: currentContext,
-        ...(lastTurn.images?.length ? { images: lastTurn.images } : {}),
-      },
-    },
+    conversationId,
+    history: [
+      ...kiroSystemHistory(input.systemField ? "" : conversation.systemPrompt, modelId, origin),
+      ...turns.slice(0, -1).map((turn) => kiroHistoryEntry(turn, modelId, origin)),
+    ],
+    agentContinuationId: input.agentContinuationId,
+    agentTaskType: input.agentTaskType ?? KIRO_AGENT_TASK_TYPE,
+    rootConversationId: conversationId,
   };
 }
 
@@ -497,61 +503,56 @@ function reasoningEnvelope(content: NonNullable<KiroTurn["reasoningContent"]>): 
   return "";
 }
 
-function turnToResponsesInput(
-  turn: KiroTurn,
-  userTurnPrefix?: string | undefined,
+function responsesImage(image: KiroImage): Record<string, unknown> {
+  return {
+    type: "input_image",
+    image_url: `data:image/${image.format.toLowerCase()};base64,${image.source.bytes}`,
+  };
+}
+
+function userResponsesItems(message: KiroUserInputMessage): KiroResponsesInputItem[] {
+  const outputs: KiroResponsesInputItem[] = (message.userInputMessageContext?.toolResults ?? [])
+    .map((result) => ({
+      type: "function_call_output",
+      call_id: result.toolUseId,
+      output: result.content.map((part) => part.text).join("\n"),
+    }));
+  const images = (message.images ?? []).filter((image) => image.source.bytes);
+  if (images.length > 0) {
+    const text = message.content ? [{ type: "input_text", text: message.content }] : [];
+    return [...outputs, { role: "user", content: [...text, ...images.map(responsesImage)] }];
+  }
+  return message.content ? [...outputs, { role: "user", content: message.content }] : outputs;
+}
+
+function assistantResponsesItems(
+  message: KiroAssistantResponseMessage,
 ): KiroResponsesInputItem[] {
   const items: KiroResponsesInputItem[] = [];
-  if (turn.role === "user") {
-    for (const result of turn.toolResults ?? []) {
-      items.push({
-        type: "function_call_output",
-        call_id: result.toolUseId,
-        output: result.content.map((part) => part.text ?? "").join("\n"),
-      });
-    }
-    const content = userTurnPrefix
-      ? turn.content
-        ? `${userTurnPrefix}\n\n${turn.content}`
-        : userTurnPrefix
-      : turn.content;
-    const parts: Array<Record<string, unknown>> = [];
-    if (content) parts.push({ type: "input_text", text: content });
-    for (const image of turn.images ?? []) {
-      if (!image.source.bytes) continue;
-      parts.push({
-        type: "input_image",
-        image_url: `data:image/${image.format.toLowerCase()};base64,${image.source.bytes}`,
-      });
-    }
-    if (parts.length > 0) {
-      const textOnly = parts.length === 1 && parts[0]?.type === "input_text";
-      items.push({ role: "user", content: textOnly ? content : parts });
-    }
-    return items;
-  }
-
-  if (turn.reasoningContent) {
-    const encrypted = reasoningEnvelope(turn.reasoningContent);
-    if (encrypted) {
-      items.push({ type: "reasoning", summary: [], encrypted_content: encrypted });
-    }
-  }
-  if (turn.content) items.push({ role: "assistant", content: turn.content });
-  for (const call of turn.toolUses ?? []) {
+  const encrypted = message.reasoningContent ? reasoningEnvelope(message.reasoningContent) : "";
+  if (encrypted) items.push({ type: "reasoning", summary: [], encrypted_content: encrypted });
+  if (message.content) items.push({ role: "assistant", content: message.content });
+  for (const call of message.toolUses ?? []) {
     items.push({
       type: "function_call",
       call_id: call.toolUseId,
       name: call.name,
-      arguments: JSON.stringify(call.input ?? {}),
+      arguments: JSON.stringify(call.input),
     });
   }
   return items;
 }
 
+function responsesItems(entry: KiroHistoryEntry): KiroResponsesInputItem[] {
+  return "userInputMessage" in entry
+    ? userResponsesItems(entry.userInputMessage)
+    : assistantResponsesItems(entry.assistantResponseMessage);
+}
+
 export interface KiroCreateResponseBody {
   model: string;
   input: KiroResponsesInputItem[];
+  instructions?: string;
   tools?: Array<Record<string, unknown>>;
   stream: true;
   origin: string;
@@ -595,46 +596,15 @@ function reasoningField(
   };
 }
 
-/**
- * The `instructions` field is gated per account (`unsupported_parameter` for
- * most users), so the system prompt rides at the head of the first user turn —
- * the same place kiro-cli puts its own system prompt in the conversation.
- */
-function withSystemPrompt(
-  items: KiroResponsesInputItem[],
-  systemPrompt: string,
-): KiroResponsesInputItem[] {
-  if (!systemPrompt) return items;
-  const index = items.findIndex((item) => "role" in item && item.role === "user");
-  if (index === -1) return [{ role: "user", content: systemPrompt }, ...items];
-  const target = items[index]!;
-  if (!("role" in target) || target.role !== "user") return items;
-  const content = typeof target.content === "string"
-    ? `${systemPrompt}\n\n${target.content}`
-    : [{ type: "input_text", text: systemPrompt }, ...target.content];
-  return [
-    ...items.slice(0, index),
-    { role: "user", content },
-    ...items.slice(index + 1),
-  ];
-}
-
-/**
- * Builds the `POST /v1/responses` body used by the kiro-cli 3.14.0 v3 engine.
- * The conversation state is the same normalized turn list the legacy endpoint
- * takes; this is a pure re-projection of it, exactly as the shipped client does.
- */
 export function buildKiroCreateResponseBody(input: {
-  conversation: KiroNormalizedConversation;
   conversationState: KiroConversationState;
   modelId: string;
+  instructions?: string | undefined;
   origin?: string | undefined;
   profileArn?: string | undefined;
   agentMode?: string | undefined;
   modeIdentifier?: string | undefined;
-  tools?: KiroToolSpecification[] | undefined;
   additionalModelRequestFields?: Record<string, unknown> | undefined;
-  userTurnPrefix?: string | undefined;
 }): KiroCreateResponseBody {
   const state = input.conversationState;
   const metadata: Record<string, string> = {};
@@ -645,72 +615,17 @@ export function buildKiroCreateResponseBody(input: {
   metadata["kiro:root_conversation_id"] = state.rootConversationId;
   metadata["kiro:agent_continuation_id"] = state.agentContinuationId;
 
-  const responsesInput: KiroResponsesInputItem[] = [];
-  for (const turn of input.conversation.turns) {
-    responsesInput.push(...turnToResponsesInput(turn, input.userTurnPrefix));
-  }
-
-  const tools = responsesTools(input.tools);
+  const tools = responsesTools(state.currentMessage.userInputMessage.userInputMessageContext?.tools);
   const reasoning = reasoningField(input.additionalModelRequestFields);
   return {
     model: input.modelId,
-    input: withSystemPrompt(responsesInput, input.conversation.systemPrompt),
+    input: [...state.history, state.currentMessage].flatMap(responsesItems),
+    ...(input.instructions ? { instructions: input.instructions } : {}),
     ...(tools ? { tools } : {}),
     stream: true,
     origin: input.origin ?? KIRO_CLI_ORIGIN,
     ...(input.profileArn ? { profileArn: input.profileArn } : {}),
     metadata,
     ...(reasoning ? { reasoning } : {}),
-  };
-}
-
-export interface KiroRuntimeHeaderInput {
-  accessToken: string;
-  profileArn?: string | undefined;
-  origin?: string | undefined;
-  tokenType?: string | undefined;
-  userAgent?: string | undefined;
-  contentCollectionEnabled?: boolean | undefined;
-  /** `false` for the non-SigV4 `q.*` host, which takes a plain JSON content type. */
-  awsTarget?: boolean | undefined;
-}
-
-export function kiroCreateResponseHeaders(
-  input: KiroRuntimeHeaderInput,
-): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    "Accept-Encoding": "identity",
-    Authorization: `Bearer ${input.accessToken}`,
-    "x-amzn-kiro-origin": input.origin ?? KIRO_CLI_ORIGIN,
-    "x-amzn-codewhisperer-optout": input.contentCollectionEnabled ? "false" : "true",
-    "x-amzn-kiro-attempt": "1;max=3",
-    ...(input.profileArn ? { "x-amzn-kiro-profile": input.profileArn } : {}),
-    ...(input.tokenType ? { TokenType: input.tokenType } : {}),
-    ...(input.userAgent ? { "User-Agent": input.userAgent } : {}),
-  };
-}
-
-export function kiroLegacyHeaders(input: KiroRuntimeHeaderInput): Record<string, string> {
-  const userAgent = input.userAgent ?? kiroCliUserAgent();
-  return {
-    "Content-Type": input.awsTarget === false
-      ? "application/json"
-      : "application/x-amz-json-1.0",
-    "Accept-Encoding": "identity",
-    Accept: "application/vnd.amazon.eventstream",
-    "Amz-Sdk-Request": "attempt=1; max=3",
-    "Amz-Sdk-Invocation-Id": randomUUID(),
-    "User-Agent": userAgent,
-    "X-Amz-User-Agent": userAgent,
-    "x-amzn-kiro-origin": input.origin ?? KIRO_CLI_ORIGIN,
-    "x-amzn-kiro-mode-identifier": KIRO_MODE_IDENTIFIER,
-    "x-amzn-codewhisperer-optout": input.contentCollectionEnabled ? "false" : "true",
-    ...(input.awsTarget === false
-      ? {}
-      : { "X-Amz-Target": "AmazonCodeWhispererStreamingService.GenerateAssistantResponse" }),
-    ...(input.profileArn ? { "x-amzn-kiro-profile": input.profileArn } : {}),
-    ...(input.tokenType ? { TokenType: input.tokenType } : {}),
-    Authorization: `Bearer ${input.accessToken}`,
   };
 }

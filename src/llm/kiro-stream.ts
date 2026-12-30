@@ -76,6 +76,10 @@ function firstMetric(
   return undefined;
 }
 
+function firstString(values: readonly unknown[]): string | undefined {
+  return values.find((value): value is string => typeof value === "string");
+}
+
 function normalizeStopReason(value: unknown): string {
   const reason = typeof value === "string" ? value.trim() : "";
   const normalized = reason
@@ -133,6 +137,47 @@ function legacyEventType(frame: KiroEventStreamFrame): {
     eventType: messageType === "exception" ? exceptionType || eventType : eventType,
     payload: nested ?? frame.payload,
   };
+}
+
+const KIRO_STREAM_ERROR_STATUS: Readonly<Record<string, number>> = {
+  error: 502,
+  throttlingerror: 429,
+  throttlingexception: 429,
+  validationerror: 400,
+  validationexception: 400,
+  serviceunavailableerror: 503,
+  serviceunavailableexception: 503,
+};
+
+function kiroInclusiveInputTokens(
+  uncached: number | undefined,
+  cacheRead = 0,
+  cacheWrite = 0,
+): number | undefined {
+  return uncached === undefined ? undefined : uncached + cacheRead + cacheWrite;
+}
+
+function isKiroStreamError(eventType: string): boolean {
+  return eventType.endsWith("Exception") ||
+    Object.hasOwn(KIRO_STREAM_ERROR_STATUS, eventType.toLowerCase());
+}
+
+function kiroStreamError(eventType: string, payload: Record<string, unknown>): ProviderError {
+  const message = firstString([payload.message, payload.reason]) ?? "Kiro stream exception";
+  const inBand = inBandBadRequestStatus({ type: eventType, code: payload.code, message });
+  const signatureFailure = /THINKING_SIGNATURE_(?:INVALID|MISMATCH)/i.test(
+    `${eventType} ${message} ${String(payload.reason ?? "")}`,
+  );
+  const status = signatureFailure
+    ? 400
+    : KIRO_STREAM_ERROR_STATUS[eventType.toLowerCase()] ?? 502;
+  const retryMs = payload.retryAfterMilliseconds;
+  return new ProviderError(
+    `${eventType}: ${message}`,
+    inBand ?? status,
+    JSON.stringify(payload),
+    typeof retryMs === "number" && retryMs > 0 ? Math.ceil(retryMs / 1000) : undefined,
+  );
 }
 
 export function createKiroStreamAccumulator(): KiroStreamAccumulator {
@@ -337,7 +382,9 @@ export function createKiroStreamAccumulator(): KiroStreamAccumulator {
       "cache_creation_input_tokens",
       "cache_creation",
     ]);
-    if (inputTokens !== undefined) usage.promptTokens = inputTokens;
+    const promptTokens = inputTokens ?? kiroInclusiveInputTokens(
+      firstMetric(sources, ["uncachedInputTokens"]), cacheRead, cacheWrite);
+    if (promptTokens !== undefined) usage.promptTokens = promptTokens;
     if (outputTokens !== undefined) usage.completionTokens = outputTokens;
     if (cacheRead !== undefined) usage.cachedTokens = Math.max(usage.cachedTokens, cacheRead);
     if (cacheWrite !== undefined) {
@@ -345,121 +392,65 @@ export function createKiroStreamAccumulator(): KiroStreamAccumulator {
     }
   };
 
+  const applyContextUsage = (payload: Record<string, unknown>): void => {
+    if (typeof payload.contextUsagePercentage === "number") {
+      contextUsagePercentage = payload.contextUsagePercentage;
+    }
+  };
+
+  const applyStopReason = (payload: Record<string, unknown>): void => {
+    stopReason = mergeStopReason(
+      stopReason,
+      normalizeStopReason(payload.stopReason ?? payload.stop_reason),
+    );
+  };
+
+  const applyAssistantPayload = (payload: Record<string, unknown>): void => {
+    applyContextUsage(payload);
+    if (typeof payload.content === "string") splitThinkingTags(payload.content);
+  };
+
+  const applyReasoningPayload = (payload: Record<string, unknown>): void => {
+    const nested = asRecord(payload.reasoningText);
+    reasoning.sign(firstString([
+      payload.signature, payload.Signature, nested?.signature, nested?.Signature,
+    ]) ?? "");
+    reasoning.redact(firstString([payload.redactedContent]) ?? "");
+    reasoning.push(firstString([
+      payload.text, payload.content, payload.reasoningText, nested?.text, nested?.Text,
+    ]) ?? "");
+  };
+
+  const applyToolPayload = (payload: Record<string, unknown>): void => {
+    applyToolUse({
+      toolUseId: firstString([payload.toolUseId, payload.tool_use_id]),
+      name: firstString([payload.name]),
+      input: payload.input,
+      stop: payload.stop === true,
+    });
+  };
+
+  const applyStatusPayload = (eventType: string, payload: Record<string, unknown>): void => {
+    if (eventType === "messageStopEvent") return applyStopReason(payload);
+    if (eventType === "contextUsageEvent") return applyContextUsage(payload);
+    const isMetadata = /^metadataevent$/i.test(eventType);
+    if (!isMetadata && eventType !== "metricsEvent" && eventType !== "meteringEvent") return;
+    applyTokenMetrics(payload);
+    if (isMetadata) applyStopReason(payload);
+  };
+
   const applyLegacyFrame = (frame: KiroEventStreamFrame): void => {
     const { eventType, payload } = legacyEventType(frame);
     if (!eventType && payload.reasoningText === undefined) return;
-
-    if (eventType.endsWith("Exception")) {
-      const message =
-        typeof payload.message === "string"
-          ? payload.message
-          : typeof payload.reason === "string"
-            ? payload.reason
-            : "Kiro stream exception";
-      const inBand = inBandBadRequestStatus({
-        type: eventType,
-        code: payload.code,
-        message,
-      });
-      const signatureFailure =
-        /THINKING_SIGNATURE_INVALID|THINKING_SIGNATURE_MISMATCH/i.test(
-          `${eventType} ${message}`,
-        );
-      throw new ProviderError(
-        `${eventType}: ${message}`,
-        inBand ?? (signatureFailure ? 400 : 502),
-        JSON.stringify(payload),
-      );
-    }
-
+    if (isKiroStreamError(eventType)) throw kiroStreamError(eventType, payload);
     applyUsageCharge(payload);
-
-    if (eventType === "assistantResponseEvent" || eventType.includes("Response")) {
-      if (typeof payload.contextUsagePercentage === "number") {
-        contextUsagePercentage = payload.contextUsagePercentage;
-      }
-      if (typeof payload.content === "string") splitThinkingTags(payload.content);
-      return;
+    if (eventType.includes("Response")) return applyAssistantPayload(payload);
+    if (/reasoning/i.test(eventType) || payload.reasoningText !== undefined) {
+      return applyReasoningPayload(payload);
     }
-    if (
-      eventType === "reasoningContentEvent" ||
-      /reasoning/i.test(eventType) ||
-      payload.reasoningText !== undefined
-    ) {
-      const reasoningPayload = asRecord(payload.reasoningText);
-      const chunk =
-        typeof payload.text === "string"
-          ? payload.text
-          : typeof payload.content === "string"
-            ? payload.content
-            : typeof payload.reasoningText === "string"
-              ? payload.reasoningText
-              : typeof reasoningPayload?.text === "string"
-                ? reasoningPayload.text
-                : typeof reasoningPayload?.Text === "string"
-                  ? reasoningPayload.Text
-                  : "";
-      reasoning.sign(
-        typeof payload.signature === "string"
-          ? payload.signature
-          : typeof payload.Signature === "string"
-            ? payload.Signature
-            : typeof reasoningPayload?.signature === "string"
-              ? reasoningPayload.signature
-              : typeof reasoningPayload?.Signature === "string"
-                ? reasoningPayload.Signature
-                : "",
-      );
-      reasoning.redact(
-        typeof payload.redactedContent === "string" ? payload.redactedContent : "",
-      );
-      reasoning.push(chunk);
-      return;
-    }
-    if (eventType === "codeEvent") {
-      if (typeof payload.content === "string") pushText(payload.content);
-      return;
-    }
-    if (eventType === "toolUseEvent") {
-      applyToolUse({
-        toolUseId:
-          typeof payload.toolUseId === "string"
-            ? payload.toolUseId
-            : typeof payload.tool_use_id === "string"
-              ? payload.tool_use_id
-              : undefined,
-        name: typeof payload.name === "string" ? payload.name : undefined,
-        input: payload.input,
-        stop: payload.stop === true,
-      });
-      return;
-    }
-    if (eventType === "messageStopEvent") {
-      stopReason = mergeStopReason(
-        stopReason,
-        normalizeStopReason(payload.stopReason ?? payload.stop_reason),
-      );
-      return;
-    }
-    if (eventType === "contextUsageEvent") {
-      if (typeof payload.contextUsagePercentage === "number") {
-        contextUsagePercentage = payload.contextUsagePercentage;
-      }
-      return;
-    }
-    if (
-      eventType === "metricsEvent" ||
-      eventType === "meteringEvent" ||
-      /^metadataevent$/i.test(eventType)
-    ) {
-      applyTokenMetrics(payload);
-      if (/^metadataevent$/i.test(eventType)) {
-        stopReason = mergeStopReason(
-          stopReason,
-          normalizeStopReason(payload.stopReason ?? payload.stop_reason),
-        );
-      }
-    }
+    if (eventType === "codeEvent") return pushText(firstString([payload.content]) ?? "");
+    if (eventType === "toolUseEvent") return applyToolPayload(payload);
+    applyStatusPayload(eventType, payload);
   };
 
   const applySseEvent = (event: KiroStreamEvent): void => {

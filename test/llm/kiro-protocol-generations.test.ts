@@ -10,7 +10,9 @@ import {
   installKiroFetch,
   isKiroCatalogRequest,
   isKiroCreateResponseRequest,
+  isKiroFeatureConfigRequest,
   kiroCatalogResponse,
+  kiroFeatureConfigResponse,
   kiroSseResponse,
   kiroStreamResponse,
   requestBody,
@@ -88,6 +90,15 @@ function generationCalls(
   return calls.filter(([input, init]) => !isKiroCatalogRequest(input, init));
 }
 
+function installCreateResponseFetch(
+  handler: (input: unknown, init?: RequestInit) => Promise<Response>,
+) {
+  return installKiroFetch(async (input, init) =>
+    isKiroFeatureConfigRequest(init)
+      ? kiroFeatureConfigResponse(true)
+      : handler(input, init));
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -97,7 +108,7 @@ afterEach(() => {
 describe("Kiro catalog generations and reasoning wire fields", () => {
   it("uses modern management discovery and CreateResponse routing with schema metadata", async () => {
     const calls: Array<[unknown, RequestInit | undefined]> = [];
-    installKiroFetch(async (input, init) => {
+    installCreateResponseFetch(async (input, init) => {
       calls.push([input, init]);
       if (isKiroCatalogRequest(input, init)) {
         return kiroCatalogResponse(catalogModels());
@@ -159,13 +170,14 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
     const catalogHeaders = new Headers(catalogCall?.[1]?.headers);
     expect(catalogHeaders.get("content-type")).toBe("application/x-amz-json-1.0");
     expect(catalogHeaders.get("x-amz-target")).toBe(
-      "AmazonCodeWhispererService.ListAvailableModels",
+      "KiroControlPlaneBearerService.ListAvailableModels",
     );
     expect(requestBody(catalogCall?.[1])).toEqual({ origin: "KIRO_CLI" });
-    expect(catalogHeaders.get("user-agent")).toMatch(
-      /^KiroCLI\/3\.14\.0 KAS\/0\.66\.182 /,
+    expect(catalogHeaders.get("user-agent")).toContain(
+      " api/kirocontrolplanebearer#1.0.0 m/N,E KiroCLI/3.14.0 KAS/0.66.182 ",
     );
-    expect(catalogHeaders.get("x-amzn-kiro-origin")).toBe("KIRO_CLI");
+    expect(catalogHeaders.get("amz-sdk-request")).toBe("attempt=1; max=3");
+    expect(catalogHeaders.get("x-amzn-kiro-origin")).toBeNull();
 
     const generations = generationCalls(calls);
     expect(generations).toHaveLength(5);
@@ -197,7 +209,7 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
 
   it("falls back to the legacy endpoint when /v1/responses is unavailable", async () => {
     const calls: Array<[unknown, RequestInit | undefined]> = [];
-    installKiroFetch(async (input, init) => {
+    installCreateResponseFetch(async (input, init) => {
       calls.push([input, init]);
       const url = String(input);
       if (url.startsWith("https://management.")) {
@@ -239,7 +251,7 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
 
   it("remembers a missing CreateResponse operation instead of re-probing", async () => {
     const calls: Array<[unknown, RequestInit | undefined]> = [];
-    installKiroFetch(async (input, init) => {
+    installCreateResponseFetch(async (input, init) => {
       calls.push([input, init]);
       if (isKiroCatalogRequest(input, init)) return kiroCatalogResponse([]);
       if (isKiroCreateResponseRequest(input)) {
@@ -262,7 +274,7 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
 
   it("caches a successful empty modern catalog and its runtime generation", async () => {
     const calls: Array<[unknown, RequestInit | undefined]> = [];
-    installKiroFetch(async (input, init) => {
+    installCreateResponseFetch(async (input, init) => {
       calls.push([input, init]);
       if (isKiroCatalogRequest(input, init)) return kiroCatalogResponse([]);
       return RESPONSE.clone();
@@ -291,7 +303,7 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
 
   it("extracts effort levels from pattern-constrained schemas", async () => {
     const calls: Array<[unknown, RequestInit | undefined]> = [];
-    installKiroFetch(async (input, init) => {
+    installCreateResponseFetch(async (input, init) => {
       calls.push([input, init]);
       if (isKiroCatalogRequest(input, init)) {
         return kiroCatalogResponse([{
@@ -357,7 +369,7 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
 
   it("rejects effort patterns with trailing suffixes", async () => {
     const calls: Array<[unknown, RequestInit | undefined]> = [];
-    installKiroFetch(async (input, init) => {
+    installCreateResponseFetch(async (input, init) => {
       calls.push([input, init]);
       if (isKiroCatalogRequest(input, init)) {
         return kiroCatalogResponse([{
@@ -460,7 +472,7 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
   it("stops catalog discovery immediately when request signal aborts", async () => {
     const controller = new AbortController();
     const calls: string[] = [];
-    installKiroFetch(async (input, init) => {
+    installCreateResponseFetch(async (input, init) => {
       calls.push(String(input));
       if (isKiroCatalogRequest(input, init)) {
         controller.abort(new DOMException("cancelled", "AbortError"));
@@ -487,7 +499,7 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
 
   it("emits thinking.type without summary or max_tokens only for toggleable adaptive models", async () => {
     const calls: Array<[unknown, RequestInit | undefined]> = [];
-    installKiroFetch(async (input, init) => {
+    installCreateResponseFetch(async (input, init) => {
       calls.push([input, init]);
       if (isKiroCatalogRequest(input, init)) {
         return kiroCatalogResponse([{
@@ -590,9 +602,13 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
     await socialDevice.startKiroSocialDeviceAuth("google");
     await auth.listAvailableProfiles("tok", "us-east-1");
 
-    for (const entry of seen) {
-      expect(entry.headers.get("accept-encoding")).toBe("identity");
-      expect(entry.headers.get("user-agent")).toMatch(/^KiroCLI\/3\.14\.0 KAS\/0\.66\.182 /);
-    }
+    const header = (index: number, name: string) => seen[index]!.headers.get(name);
+    expect(seen).toHaveLength(4);
+    expect(header(0, "user-agent")).toContain(" m/N,E KiroCLI/3.14.0 KAS/0.66.182 ");
+    expect(header(1, "user-agent")).toMatch(/^aws-sdk-rust\/1\.6\.0 ua\/2\.1 api\/ssooidc\//);
+    expect(header(2, "user-agent")).toBe("Kiro-CLI");
+    expect(header(2, "accept-encoding")).toBe("gzip");
+    expect(seen[3]!.url).toBe("https://management.us-east-1.kiro.dev/");
+    expect(header(3, "x-amz-target")).toBe("KiroControlPlaneBearerService.ListAvailableProfiles");
   });
 });

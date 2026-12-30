@@ -31,6 +31,11 @@ import {
   runGenerationAttempt,
 } from "../src/llm/operation-usage.js";
 import type { CompletionRequest, ToolDefinition } from "../src/types.js";
+import {
+  isKiroCatalogRequest,
+  isKiroFeatureConfigRequest,
+  kiroFeatureConfigResponse,
+} from "./helpers/kiro-fixtures.js";
 
 const CRC32_TABLE = new Uint32Array(256);
 for (let i = 0; i < 256; i++) {
@@ -95,11 +100,7 @@ function createStreamResponse(frames: Buffer[]) {
 }
 
 function isKiroModelCatalogRequest(input: unknown, init?: RequestInit): boolean {
-  const target = new Headers(init?.headers).get("x-amz-target");
-  return (
-    String(input).includes("ListAvailableModels") ||
-    target === "AmazonCodeWhispererService.ListAvailableModels"
-  );
+  return isKiroCatalogRequest(input, init);
 }
 
 function emptyKiroModelCatalogResponse(): Response {
@@ -113,9 +114,7 @@ function legacyKiroFetch(
   handler: (input: unknown, init?: RequestInit) => Response | Promise<Response>,
 ) {
   return vi.fn(async (input: unknown, init?: RequestInit) => {
-    if (String(input).endsWith("/v1/responses")) {
-      return new Response("not found", { status: 404 });
-    }
+    if (isKiroFeatureConfigRequest(init)) return kiroFeatureConfigResponse(false);
     return handler(input, init);
   });
 }
@@ -126,9 +125,6 @@ function stubKiroGeneration(
   const fetchMock = legacyKiroFetch(async (input: unknown, init?: RequestInit) => {
     if (isKiroModelCatalogRequest(input, init)) {
       return emptyKiroModelCatalogResponse();
-    }
-    if (String(input).endsWith("/v1/responses")) {
-      return new Response("not found", { status: 404 });
     }
     return handler(input, init);
   });
@@ -366,10 +362,12 @@ describe("Kiro provider integration", () => {
 
     expect(captured?.url).toBe("https://management.us-east-1.kiro.dev/");
     expect(captured?.target).toBe(
-      "AmazonCodeWhispererService.GetUsageLimits",
+      "KiroControlPlaneBearerService.GetUsageLimits",
     );
-    expect(captured?.body.origin).toBe("KIRO_CLI");
-    expect(captured?.body.resourceType).toBe("AGENTIC_REQUEST");
+    expect(captured?.body).toEqual({
+      origin: "KIRO_CLI",
+      profileArn: "arn:aws:codewhisperer:us-east-1:638616132270:profile/AAAACCCCXXXX",
+    });
     expect(quota.subscriptionTitle).toBe("KIRO FREE");
     expect(quota.nextDateReset).toBe(1790812800);
     expect(quota.breakdowns).toHaveLength(1);
@@ -748,7 +746,7 @@ describe("Kiro provider integration", () => {
     expect(toolResults?.map((t) => t.toolUseId)).toEqual(["tu_1", "tu_2"]);
   });
 
-  it("settles a failed post-200 admission before endpoint fallback", async () => {
+  it("surfaces a failed post-200 stream as a server error without endpoint hopping", async () => {
     const generationBodies: string[] = [];
     let generationCount = 0;
     const fetchMock = legacyKiroFetch(async (input: unknown, init?: RequestInit) => {
@@ -794,7 +792,7 @@ describe("Kiro provider integration", () => {
       authMethod: "builder-id",
     });
 
-    const result = await runGenerationAttempt(
+    const run = runGenerationAttempt(
       request,
       {
         provider: "kiro",
@@ -805,19 +803,15 @@ describe("Kiro provider integration", () => {
       () => kiroProvider.complete(request, { apiKey: cred }),
     );
 
-    expect(result.text).toBe("Recovered answer");
-    expect(generationBodies).toHaveLength(2);
-    expect(generationBodies[1]).toBe(generationBodies[0]);
+    await expect(run).rejects.toMatchObject({ status: 503 });
+    expect(generationBodies).toHaveLength(1);
     expect(
       recorder.snapshot().attempts.map(({ reason, outcome, statusCode }) => ({
         reason,
         outcome,
         statusCode,
       })),
-    ).toEqual([
-      { reason: "initial", outcome: "failure", statusCode: 502 },
-      { reason: "provider-retry", outcome: "success", statusCode: undefined },
-    ]);
+    ).toEqual([{ reason: "initial", outcome: "failure", statusCode: 503 }]);
   });
 
   it("handles automatic token refresh on 401 error", async () => {
@@ -1064,7 +1058,7 @@ describe("Kiro provider integration", () => {
     const convState = capturedBody?.conversationState as Record<string, unknown>;
     expect(typeof convState?.conversationId).toBe("string");
     expect(convState?.conversationId).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+      /^sess_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
     );
   });
 
@@ -1092,7 +1086,7 @@ describe("Kiro provider integration", () => {
 
     expect(ids[0]).toBe(ids[1]);
     expect(ids[0]).not.toBe(ids[2]);
-    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(ids[0]).toMatch(/^sess_[0-9a-f-]{36}$/);
   });
 
   it("emits adaptive-thinking fields for Claude and native reasoning for GPT", async () => {
@@ -1250,13 +1244,14 @@ describe("Kiro provider integration", () => {
       const cur = conv.currentMessage as Record<string, unknown>;
       return String((cur.userInputMessage as Record<string, unknown>).content ?? "");
     };
-    const firstHistoryOf = (b: Record<string, unknown>) => {
+    const historyContent = (b: Record<string, unknown>, index: number) => {
       const conv = b.conversationState as Record<string, unknown>;
       const history = conv.history as Array<Record<string, unknown>>;
-      return String((history[0]?.userInputMessage as Record<string, unknown> | undefined)?.content ?? "");
+      return String((history[index]?.userInputMessage as Record<string, unknown> | undefined)?.content ?? "");
     };
     const asCurrent = currentOf(bodies[0]!);
-    const asHistory = firstHistoryOf(bodies[1]!);
+    const asHistory = historyContent(bodies[1]!, 2);
+    expect(historyContent(bodies[1]!, 0)).toBe("S");
     expect(asCurrent).toContain("<thinking_mode>enabled</thinking_mode>");
     expect(asHistory).not.toContain("thinking_mode");
     expect(asHistory).toBe(
@@ -1299,7 +1294,7 @@ describe("Kiro provider integration", () => {
       currentMessage: { userInputMessage: { content: string } };
     };
     const directive = "<thinking_mode>enabled</thinking_mode><max_thinking_length>16000</max_thinking_length>";
-    expect(state.history[0]!.userInputMessage!.content.startsWith(directive)).toBe(true);
+    expect(state.history[2]!.userInputMessage!.content.startsWith(directive)).toBe(true);
     expect(state.currentMessage.userInputMessage.content.startsWith(directive)).toBe(true);
   });
 
@@ -1644,7 +1639,7 @@ describe("Kiro provider integration", () => {
           "http://localhost:3128/oauth/callback?login_option=google",
         invitation_code: null,
       });
-      expect(capturedHeaders?.get("user-agent")).toMatch(/^KiroIDE-\d+\.\d+\.\d+-[0-9a-f]{16}$/);
+      expect(capturedHeaders?.get("user-agent")).toBe("Kiro-CLI");
       expect(cred.accessToken).toBe("portal-access-token");
       expect(cred.refreshToken).toBe("portal-refresh-token");
       expect(cred.authMethod).toBe("google");

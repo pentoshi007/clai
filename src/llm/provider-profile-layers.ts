@@ -1135,7 +1135,7 @@ export const FAMILY_LAYERS: Partial<Record<ProviderId, ProviderProfileLayer>> = 
       generation: "optional",
       acceptedEfforts: ["none", "low", "medium", "high", "xhigh", "max"],
       outputShapes: ["reasoning-content"],
-      replayScope: "tool-turn",
+      replayScope: "all-history",
     },
     cache: {
       kind: "automatic-prefix",

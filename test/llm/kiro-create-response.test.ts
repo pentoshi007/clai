@@ -11,7 +11,9 @@ import {
   installKiroFetch,
   isKiroCatalogRequest,
   isKiroCreateResponseRequest,
+  isKiroFeatureConfigRequest,
   kiroCatalogResponse,
+  kiroFeatureConfigResponse,
   kiroSseResponse,
   kiroStreamResponse,
   requestBody,
@@ -54,9 +56,14 @@ function stubGeneration(
 ) {
   return installKiroFetch(async (input, init) => {
     if (isKiroCatalogRequest(input, init)) return kiroCatalogResponse([]);
+    if (isKiroFeatureConfigRequest(init)) return kiroFeatureConfigResponse(true);
     return handler(input, init);
   });
 }
+
+const KIRO_OS_NAME =
+  ({ darwin: "macos", win32: "windows" } as Record<string, string>)[process.platform] ??
+  process.platform;
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -105,8 +112,9 @@ describe("Kiro CreateResponse protocol", () => {
     expect(captured?.headers.get("x-amzn-kiro-origin")).toBe("KIRO_CLI");
     expect(captured?.headers.get("x-amzn-codewhisperer-optout")).toBe("true");
     expect(captured?.headers.get("x-amzn-kiro-attempt")).toBe("1;max=3");
+    expect(captured?.headers.get("x-amzn-kiro-fallback")).toBe("0;max=0");
     expect(captured?.headers.get("user-agent")).toBe(
-      "KiroCLI/3.14.0 KAS/0.66.182 os/" + process.platform +
+      "KiroCLI/3.14.0 KAS/0.66.182 os/" + KIRO_OS_NAME +
         " md/appVersion-3.14.0 app/AmazonQ-For-CLI acp-client/kiro-cli",
     );
 
@@ -115,7 +123,9 @@ describe("Kiro CreateResponse protocol", () => {
     expect(captured?.body.origin).toBe("KIRO_CLI");
     expect(captured?.body.instructions).toBeUndefined();
     expect(captured?.body.input).toEqual([
-      { role: "user", content: "be brief\n\nhello" },
+      { role: "user", content: "be brief" },
+      { role: "assistant", content: "I will follow these instructions." },
+      { role: "user", content: "hello" },
     ]);
     expect(captured?.body.tools).toEqual([{
       type: "function",
@@ -402,8 +412,9 @@ describe("Kiro prompt caching", () => {
 
     const firstInput = bodies[0]?.input as Array<{ role: string; content: string }>;
     const secondInput = bodies[1]?.input as Array<{ role: string; content: string }>;
-    expect(firstInput[0]?.content).toBe(`${system}\n\n${first}`);
-    expect(secondInput[0]?.content).toBe(`${system}\n\n${first}`);
+    expect(firstInput.map((item) => item.content))
+      .toEqual([system, "I will follow these instructions.", first]);
+    expect(secondInput.slice(0, firstInput.length)).toEqual(firstInput);
   });
 
   it("reports cache read and write tokens from legacy metrics", async () => {
@@ -498,6 +509,7 @@ describe("Kiro prompt caching", () => {
     installKiroFetch(async (input, init) => {
       calls.push(String(input));
       if (isKiroCatalogRequest(input, init)) return kiroCatalogResponse([]);
+      if (isKiroFeatureConfigRequest(init)) return kiroFeatureConfigResponse(true);
       return kiroSseResponse([{
         type: "error",
         error: {
@@ -612,7 +624,7 @@ describe("Kiro prompt caching", () => {
     });
   });
 
-  it("prepends the legacy system prompt only to the first user turn", () => {
+  it("sends the system prompt as a leading history pair like kiro-cli", () => {
     const body = buildKiroRequestBody(
       {
         model: "claude-sonnet-4.5",
@@ -629,10 +641,15 @@ describe("Kiro prompt caching", () => {
       false,
     );
     const state = body.conversationState as {
-      history: Array<{ userInputMessage?: { content: string } }>;
+      history: Array<{
+        userInputMessage?: { content: string };
+        assistantResponseMessage?: { content: string };
+      }>;
       currentMessage: { userInputMessage: { content: string } };
     };
-    expect(state.history[0]?.userInputMessage?.content).toBe("SYSTEM PREFIX\n\nfirst");
+    expect(state.history.map((entry) =>
+      entry.userInputMessage?.content ?? entry.assistantResponseMessage?.content,
+    )).toEqual(["SYSTEM PREFIX", "I will follow these instructions.", "first", "reply"]);
     expect(state.currentMessage.userInputMessage.content).toBe("second");
   });
 

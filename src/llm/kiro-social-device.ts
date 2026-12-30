@@ -3,16 +3,7 @@ import {
   KIRO_DEFAULT_REGION,
   type KiroCredential,
 } from "./kiro-auth.js";
-import { kiroCliUserAgent } from "./kiro-wire.js";
-
-function socialDeviceHeaders(): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-    "Accept-Encoding": "identity",
-    "User-Agent": kiroCliUserAgent(),
-  };
-}
+import { kiroSocialAuthHeaders } from "./kiro-identity.js";
 
 export type KiroSocialProvider = "google" | "github";
 
@@ -52,7 +43,7 @@ export async function startKiroSocialDeviceAuth(
 ): Promise<KiroSocialDeviceStart> {
   const response = await fetchImpl(`${KIRO_AUTH_SERVICE}/oauth/device/authorization`, {
     method: "POST",
-    headers: socialDeviceHeaders(),
+    headers: kiroSocialAuthHeaders(),
     body: JSON.stringify({
       clientId: KIRO_SOCIAL_DEVICE_CLIENT_ID,
       loginProvider: provider === "google" ? "Google" : "Github",
@@ -93,6 +84,37 @@ function waitFor(ms: number, signal: AbortSignal | undefined): Promise<void> {
   });
 }
 
+async function requestKiroSocialToken(
+  start: KiroSocialDeviceStart,
+  fetchImpl: Fetch,
+): Promise<KiroCredential | string> {
+  const response = await fetchImpl(`${KIRO_AUTH_SERVICE}/oauth/device/poll`, {
+    method: "POST",
+    headers: kiroSocialAuthHeaders(),
+    body: JSON.stringify({
+      deviceCode: start.deviceCode,
+      clientId: KIRO_SOCIAL_DEVICE_CLIENT_ID,
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const json = record(await response.json().catch(() => ({})));
+  const accessToken = text(json.accessToken);
+  if (!response.ok || !accessToken) {
+    return text(json.error) || text(json.status) || String(response.status);
+  }
+  const expiresIn = typeof json.expiresIn === "number" ? json.expiresIn : 3600;
+  const refreshToken = text(json.refreshToken);
+  const profileArn = text(json.profileArn);
+  return {
+    accessToken,
+    ...(refreshToken ? { refreshToken } : {}),
+    ...(profileArn ? { profileArn } : {}),
+    expiresAt: Date.now() + expiresIn * 1000,
+    authMethod: start.provider,
+    region: KIRO_DEFAULT_REGION,
+  };
+}
+
 export async function pollKiroSocialDeviceAuth(
   start: KiroSocialDeviceStart,
   options: {
@@ -111,34 +133,12 @@ export async function pollKiroSocialDeviceAuth(
     const remaining = Math.ceil((deadline - Date.now()) / 1000);
     if (remaining <= 0) throw new Error(TERMINAL_MESSAGES.expired_token);
     options.onPending?.(remaining);
-    const response = await fetchImpl(`${KIRO_AUTH_SERVICE}/oauth/device/poll`, {
-      method: "POST",
-      headers: socialDeviceHeaders(),
-      body: JSON.stringify({
-        deviceCode: start.deviceCode,
-        clientId: KIRO_SOCIAL_DEVICE_CLIENT_ID,
-      }),
-      signal: AbortSignal.timeout(30_000),
-    });
-    const json = record(await response.json().catch(() => ({})));
-    const accessToken = text(json.accessToken);
-    if (response.ok && accessToken) {
-      const expiresIn = typeof json.expiresIn === "number" ? json.expiresIn : 3600;
-      return {
-        accessToken,
-        ...(text(json.refreshToken) ? { refreshToken: text(json.refreshToken) } : {}),
-        ...(text(json.profileArn) ? { profileArn: text(json.profileArn) } : {}),
-        expiresAt: Date.now() + expiresIn * 1000,
-        authMethod: start.provider,
-        region: KIRO_DEFAULT_REGION,
-      };
+    const outcome = await requestKiroSocialToken(start, fetchImpl);
+    if (typeof outcome !== "string") return outcome;
+    if (outcome === "slow_down") interval += 5_000;
+    else if (outcome !== "authorization_pending") {
+      throw new Error(TERMINAL_MESSAGES[outcome] ?? `Kiro sign-in failed (${outcome})`);
     }
-    const status = text(json.error) || text(json.status) || String(response.status);
-    if (status === "authorization_pending" || status === "slow_down") {
-      if (status === "slow_down") interval += 5_000;
-      await wait(interval, options.signal);
-      continue;
-    }
-    throw new Error(TERMINAL_MESSAGES[status] ?? `Kiro sign-in failed (${status})`);
+    await wait(interval, options.signal);
   }
 }
