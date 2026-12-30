@@ -33,6 +33,7 @@ import {
   generationFetch,
   withUnrecordedTransport,
 } from "./operation-usage.js";
+import { acknowledgeGenerationSubmission } from "./generation-submission.js";
 import { learnModelVisionCapability } from "./capability/vision-registry.js";
 import { emitStreamReasoningDelta } from "./stream-events.js";
 import { createReasoningArtifactProvenance } from "./reasoning-artifacts.js";
@@ -899,6 +900,7 @@ async function tryKiroCreateResponse(
   );
   if (response.ok) {
     createResponseSupport.set(capabilityKey, true);
+    acknowledgeGenerationSubmission();
     return {
       response,
       requestId:

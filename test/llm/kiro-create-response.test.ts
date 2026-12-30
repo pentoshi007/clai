@@ -5,6 +5,7 @@ import {
   kiroProvider,
   resetKiroModelCacheForTesting,
 } from "../../src/llm/kiro.js";
+import { withGenerationSubmission } from "../../src/llm/generation-submission.js";
 import {
   encodeKiroFrame,
   installKiroFetch,
@@ -633,5 +634,53 @@ describe("Kiro prompt caching", () => {
     };
     expect(state.history[0]?.userInputMessage?.content).toBe("SYSTEM PREFIX\n\nfirst");
     expect(state.currentMessage.userInputMessage.content).toBe("second");
+  });
+
+  it("acknowledges submission before streaming CreateResponse deltas so steered prompts precede replies", async () => {
+    const sse = controllableSse();
+    stubGeneration(() => sseResponse(sse.stream));
+
+    const order: string[] = [];
+    const pending = withGenerationSubmission(
+      () => order.push("submitted"),
+      () => kiroProvider.stream(
+        {
+          model: "claude-opus-5.5",
+          messages: [{ role: "user", content: "steered" }],
+          onStreamEvent: (event) => {
+            if (event.type === "reasoning_delta") order.push(`reasoning:${event.text}`);
+          },
+        },
+        { apiKey: KEY },
+        (token) => order.push(`token:${token}`),
+      ),
+    );
+
+    await settle();
+    expect(order).toEqual(["submitted"]);
+
+    sse.push({ type: "response.reasoning_text.delta", delta: "plan" });
+    sse.push({ type: "response.output_text.delta", delta: "reply" });
+    sse.push({ type: "response.completed", response: { status: "completed" } });
+    sse.close();
+
+    await pending;
+    expect(order).toEqual(["submitted", "reasoning:plan", "token:reply"]);
+  });
+
+  it("does not acknowledge submission when CreateResponse returns an HTTP error", async () => {
+    stubGeneration(() => new Response("server error", { status: 500 }));
+    const acknowledged = vi.fn();
+
+    await expect(
+      withGenerationSubmission(
+        acknowledged,
+        () => kiroProvider.complete(
+          { model: "claude-opus-5.5", messages: [{ role: "user", content: "steered" }] },
+          { apiKey: KEY },
+        ),
+      ),
+    ).rejects.toMatchObject({ status: 500 });
+    expect(acknowledged).not.toHaveBeenCalled();
   });
 });
