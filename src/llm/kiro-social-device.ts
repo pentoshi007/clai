@@ -3,6 +3,16 @@ import {
   KIRO_DEFAULT_REGION,
   type KiroCredential,
 } from "./kiro-auth.js";
+import { kiroCliUserAgent } from "./kiro-wire.js";
+
+function socialDeviceHeaders(): Record<string, string> {
+  return {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    "Accept-Encoding": "identity",
+    "User-Agent": kiroCliUserAgent(),
+  };
+}
 
 export type KiroSocialProvider = "google" | "github";
 
@@ -42,7 +52,7 @@ export async function startKiroSocialDeviceAuth(
 ): Promise<KiroSocialDeviceStart> {
   const response = await fetchImpl(`${KIRO_AUTH_SERVICE}/oauth/device/authorization`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers: socialDeviceHeaders(),
     body: JSON.stringify({
       clientId: KIRO_SOCIAL_DEVICE_CLIENT_ID,
       loginProvider: provider === "google" ? "Google" : "Github",
@@ -103,7 +113,7 @@ export async function pollKiroSocialDeviceAuth(
     options.onPending?.(remaining);
     const response = await fetchImpl(`${KIRO_AUTH_SERVICE}/oauth/device/poll`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      headers: socialDeviceHeaders(),
       body: JSON.stringify({
         deviceCode: start.deviceCode,
         clientId: KIRO_SOCIAL_DEVICE_CLIENT_ID,

@@ -290,10 +290,17 @@ export function createKiroStreamAccumulator(): KiroStreamAccumulator {
   const applyTokenMetrics = (payload: Record<string, unknown>): void => {
     const usagePayload = asRecord(payload.usage);
     const tokenUsagePayload = asRecord(payload.tokenUsage);
+    const detailSources = [
+      asRecord(payload.input_tokens_details),
+      asRecord(payload.input_token_details),
+      asRecord(usagePayload?.input_tokens_details),
+      asRecord(usagePayload?.input_token_details),
+    ].filter((source): source is Record<string, unknown> => source !== undefined);
     const sources = [
       payload,
       ...(usagePayload ? [usagePayload] : []),
       ...(tokenUsagePayload ? [tokenUsagePayload] : []),
+      ...detailSources,
     ];
     const inputTokens = firstMetric(sources, [
       "inputTokens",
@@ -316,6 +323,8 @@ export function createKiroStreamAccumulator(): KiroStreamAccumulator {
       "cacheReadInputTokens",
       "cache_read_input_tokens",
       "cachedTokens",
+      "cached_tokens",
+      "cache_read",
     ]);
     const cacheWrite = firstMetric(sources, [
       "cacheCreationTokens",
@@ -326,6 +335,7 @@ export function createKiroStreamAccumulator(): KiroStreamAccumulator {
       "cacheWriteInputTokens",
       "cacheCreationInputTokens",
       "cache_creation_input_tokens",
+      "cache_creation",
     ]);
     if (inputTokens !== undefined) usage.promptTokens = inputTokens;
     if (outputTokens !== undefined) usage.completionTokens = outputTokens;
@@ -478,6 +488,9 @@ export function createKiroStreamAccumulator(): KiroStreamAccumulator {
           unit: event.unit,
           unitPlural: event.unitPlural,
         });
+        return;
+      case "metricsEvent":
+        applyTokenMetrics(event.usage);
         return;
       case "metadataEvent":
         stopReason = mergeStopReason(stopReason, normalizeStopReason(event.stopReason));

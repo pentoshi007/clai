@@ -186,6 +186,17 @@ export function kiroEffortEnumValues(schema: unknown): string[] {
   return match?.[1] ? match[1].split("|") : [];
 }
 
+const HIGH_EFFORT_LEVELS = new Set(["xhigh", "max"]);
+
+export function capEffortForThinkingOff(
+  effort: string | undefined,
+  accepted: readonly string[],
+): string | undefined {
+  if (!effort || !HIGH_EFFORT_LEVELS.has(effort)) return effort;
+  const nonHigh = accepted.filter((level) => !HIGH_EFFORT_LEVELS.has(level));
+  return nonHigh.length > 0 ? nonHigh[nonHigh.length - 1] : undefined;
+}
+
 export function kiroCatalogEfforts(schema: unknown): string[] {
   const root = schemaRecord(schema);
   const efforts = [

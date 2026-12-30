@@ -22,6 +22,7 @@ export type KiroStreamEvent =
       unit?: string | undefined;
       unitPlural?: string | undefined;
     }
+  | { type: "metricsEvent"; usage: Record<string, unknown> }
   | {
       type: "metadataEvent";
       stopReason?: string | undefined;
@@ -128,12 +129,51 @@ function callIdOf(item: Record<string, unknown>): string {
   return typeof item.id === "string" ? item.id : "";
 }
 
+const TOKEN_USAGE_KEYS = [
+  "input_tokens",
+  "inputTokens",
+  "output_tokens",
+  "outputTokens",
+  "prompt_tokens",
+  "completion_tokens",
+  "input_tokens_details",
+  "input_token_details",
+  "cache_read_input_tokens",
+  "cache_creation_input_tokens",
+  "cache_read_tokens",
+  "cache_write_tokens",
+  "cacheReadInputTokens",
+  "cacheWriteInputTokens",
+  "cachedTokens",
+  "cached_tokens",
+] as const;
+
+function hasTokenUsage(usage: Record<string, unknown> | undefined): usage is Record<string, unknown> {
+  if (!usage) return false;
+  return TOKEN_USAGE_KEYS.some((key) => usage[key] !== undefined);
+}
+
+function reasoningPartsText(parts: unknown, partType: string): string {
+  if (!Array.isArray(parts)) return "";
+  let text = "";
+  for (const part of parts) {
+    const record = asRecord(part);
+    if (record?.type === partType && typeof record.text === "string") {
+      text += record.text;
+    }
+  }
+  return text;
+}
+
 interface KiroSseState {
   openCalls: Set<string>;
   streamedCalls: Set<string>;
   heldStops: string[];
   activeCall: string | undefined;
   refusalStreamed: boolean;
+  outputTextStreamed: boolean;
+  sawReasoningText: boolean;
+  sawReasoningSummary: boolean;
 }
 
 function terminalEvents(
@@ -179,6 +219,9 @@ function terminalEvents(
       unitPlural: typeof credits.unit_plural === "string" ? credits.unit_plural : undefined,
     });
   }
+  if (hasTokenUsage(usage)) {
+    events.push({ type: "metricsEvent", usage });
+  }
   return events;
 }
 
@@ -207,9 +250,20 @@ function outputItemDone(
   state: KiroSseState,
 ): KiroStreamEvent[] {
   if (item.type === "reasoning") {
-    if (typeof item.encrypted_content !== "string") return [];
-    const decoded = decodeReasoningEnvelope(item.encrypted_content);
-    return decoded ? [{ type: "reasoningContentEvent", ...decoded }] : [];
+    const events: KiroStreamEvent[] = [];
+    if (!state.sawReasoningText && !state.sawReasoningSummary) {
+      const contentText = reasoningPartsText(item.content, "reasoning_text");
+      const summaryText = contentText ? "" : reasoningPartsText(item.summary, "summary_text");
+      const fallbackText = contentText || summaryText;
+      if (fallbackText) events.push({ type: "reasoningContentEvent", text: fallbackText });
+    }
+    state.sawReasoningText = false;
+    state.sawReasoningSummary = false;
+    if (typeof item.encrypted_content === "string") {
+      const decoded = decodeReasoningEnvelope(item.encrypted_content);
+      if (decoded) events.push({ type: "reasoningContentEvent", ...decoded });
+    }
+    return events;
   }
   return item.type === "function_call" ? toolItemDone(item, state) : [];
 }
@@ -238,14 +292,22 @@ function handleSseLine(
     case "kiro:keep_alive":
       return [{ type: "keepalive" }];
     case "response.output_text.delta":
-      return typeof payload.delta === "string"
-        ? [{ type: "assistantResponseEvent", content: payload.delta }]
+      if (typeof payload.delta !== "string") return [];
+      state.outputTextStreamed = true;
+      return [{ type: "assistantResponseEvent", content: payload.delta }];
+    case "response.output_text.done":
+      return typeof payload.text === "string" && payload.text && !state.outputTextStreamed
+        ? [{ type: "assistantResponseEvent", content: payload.text }]
         : [];
     case "response.reasoning_text.delta":
     case "response.reasoning.delta":
-      return typeof payload.delta === "string"
-        ? [{ type: "reasoningContentEvent", text: payload.delta }]
-        : [];
+      if (typeof payload.delta !== "string") return [];
+      state.sawReasoningText = true;
+      return [{ type: "reasoningContentEvent", text: payload.delta }];
+    case "response.reasoning_summary_text.delta":
+      if (typeof payload.delta !== "string" || state.sawReasoningText) return [];
+      state.sawReasoningSummary = true;
+      return [{ type: "reasoningContentEvent", text: payload.delta }];
     case "response.refusal.delta":
       if (typeof payload.delta !== "string") return [];
       state.refusalStreamed = true;
@@ -260,6 +322,11 @@ function handleSseLine(
     }
     case "response.output_item.added": {
       const item = asRecord(payload.item);
+      if (item?.type === "reasoning") {
+        state.sawReasoningText = false;
+        state.sawReasoningSummary = false;
+        return [];
+      }
       if (item?.type !== "function_call") return [];
       const callId = callIdOf(item);
       state.openCalls.add(callId);
@@ -299,11 +366,6 @@ function handleSseLine(
   }
 }
 
-/**
- * Parses the `text/event-stream` body of `POST /v1/responses` into the same
- * normalized events the legacy event-stream path produces, so downstream
- * accumulation is shared between both APIs.
- */
 export async function* parseKiroCreateResponseSse(
   stream: ReadableStream<Uint8Array>,
   options: { requestId?: string | undefined } = {},
@@ -316,6 +378,9 @@ export async function* parseKiroCreateResponseSse(
     heldStops: [],
     activeCall: undefined,
     refusalStreamed: false,
+    outputTextStreamed: false,
+    sawReasoningText: false,
+    sawReasoningSummary: false,
   };
   let buffer = "";
 

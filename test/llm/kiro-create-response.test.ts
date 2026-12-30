@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { kiroProvider, resetKiroModelCacheForTesting } from "../../src/llm/kiro.js";
+import {
+  buildKiroRequestBody,
+  kiroProvider,
+  resetKiroModelCacheForTesting,
+} from "../../src/llm/kiro.js";
+import { withGenerationSubmission } from "../../src/llm/generation-submission.js";
 import {
   encodeKiroFrame,
   installKiroFetch,
@@ -95,9 +100,11 @@ describe("Kiro CreateResponse protocol", () => {
     expect(result.api).toBe("create-response");
     expect(captured?.url).toBe("https://runtime.us-east-1.kiro.dev/v1/responses");
     expect(captured?.headers.get("content-type")).toBe("application/json");
+    expect(captured?.headers.get("accept-encoding")).toBe("identity");
     expect(captured?.headers.get("authorization")).toBe(`Bearer ${KEY}`);
     expect(captured?.headers.get("x-amzn-kiro-origin")).toBe("KIRO_CLI");
     expect(captured?.headers.get("x-amzn-codewhisperer-optout")).toBe("true");
+    expect(captured?.headers.get("x-amzn-kiro-attempt")).toBe("1;max=3");
     expect(captured?.headers.get("user-agent")).toBe(
       "KiroCLI/3.14.0 KAS/0.66.182 os/" + process.platform +
         " md/appVersion-3.14.0 app/AmazonQ-For-CLI acp-client/kiro-cli",
@@ -117,7 +124,7 @@ describe("Kiro CreateResponse protocol", () => {
       parameters: { type: "object", properties: { path: { type: "string" } } },
     }]);
     const metadata = captured?.body.metadata as Record<string, string>;
-    expect(metadata["kiro:agent_mode"]).toBe("vibe");
+    expect(metadata["kiro:agent_mode"]).toBe("default-v2");
     expect(metadata["kiro:mode_identifier"]).toBe("default-v2");
     expect(metadata["kiro:conversation_id"]).toBe(metadata["kiro:root_conversation_id"]);
     expect(metadata["kiro:agent_continuation_id"]).toMatch(/^[0-9a-f-]{36}$/);
@@ -279,7 +286,7 @@ describe("Kiro CreateResponse protocol", () => {
     expect(result.usage?.charges).toEqual([{ amount: 0.5, unit: "credits" }]);
   });
 
-  it("carries the thinking directive into the CreateResponse user turns", async () => {
+  it("omits legacy thinking tags on CreateResponse user turns to match kiro-cli 3.14.0", async () => {
     let body: Record<string, unknown> | undefined;
     stubGeneration((_input, init) => {
       body = requestBody(init);
@@ -299,9 +306,7 @@ describe("Kiro CreateResponse protocol", () => {
     );
 
     const input = body?.input as Array<{ role: string; content: string }>;
-    expect(input[0]?.content).toBe(
-      "<thinking_mode>enabled</thinking_mode><max_thinking_length>64000</max_thinking_length>\n\nsolve it",
-    );
+    expect(input[0]?.content).toBe("solve it");
     expect(body?.reasoning).toBeUndefined();
   });
 
@@ -514,5 +519,283 @@ describe("Kiro prompt caching", () => {
     });
     expect(calls.some((url) => url.includes("/refreshToken"))).toBe(false);
     expect(calls.filter((url) => url.endsWith("/v1/responses"))).toHaveLength(1);
+  });
+
+  it("streams response.reasoning_summary_text.delta live without duplicating raw reasoning deltas", async () => {
+    const sse = controllableSse();
+    stubGeneration(() => sseResponse(sse.stream));
+
+    const reasoning: string[] = [];
+    const pending = kiroProvider.stream(
+      {
+        model: "claude-opus-5.5",
+        messages: [{ role: "user", content: "think" }],
+        onStreamEvent: (event) => {
+          if (event.type === "reasoning_delta") reasoning.push(event.text);
+        },
+      },
+      { apiKey: KEY },
+      () => {},
+    );
+
+    await settle();
+    sse.push({ type: "response.output_item.added", item: { type: "reasoning" } });
+    sse.push({ type: "response.reasoning_summary_text.delta", delta: "step 1 " });
+    await settle();
+    expect(reasoning).toEqual(["step 1 "]);
+
+    sse.push({ type: "response.output_item.done", item: { type: "reasoning", summary: [{ type: "summary_text", text: "step 1 " }] } });
+    sse.push({ type: "response.output_item.added", item: { type: "reasoning" } });
+    sse.push({ type: "response.reasoning_text.delta", delta: "raw" });
+    sse.push({ type: "response.reasoning_summary_text.delta", delta: "ignored duplicate" });
+    sse.push({ type: "response.output_text.delta", delta: "done" });
+    sse.push({ type: "response.completed", response: { status: "completed" } });
+    sse.close();
+
+    const result = await pending;
+    expect(reasoning).toEqual(["step 1 ", "raw"]);
+    expect(result.text).toBe("done");
+  });
+
+  it("falls back to reasoning item parts and output_text.done when no deltas were streamed", async () => {
+    stubGeneration(() => kiroSseResponse([
+      {
+        type: "response.output_item.done",
+        item: {
+          type: "reasoning",
+          summary: [{ type: "summary_text", text: "summary fallback" }],
+          encrypted_content: JSON.stringify({ reasoningText: { text: "summary fallback", signature: "sig-1" } }),
+        },
+      },
+      { type: "response.output_text.done", text: "final text" },
+      { type: "response.completed", response: { status: "completed" } },
+    ]));
+
+    const result = await kiroProvider.complete(
+      { model: "claude-opus-5.5", messages: [{ role: "user", content: "go" }] },
+      { apiKey: KEY },
+    );
+
+    expect(result.text).toBe("final text");
+    expect(result.reasoningBlock).toEqual({ text: "summary fallback", signature: "sig-1" });
+  });
+
+  it("reports prompt cache read and creation metrics from CreateResponse usage", async () => {
+    stubGeneration(() => kiroSseResponse([
+      { type: "response.output_text.delta", delta: "cached" },
+      {
+        type: "response.completed",
+        response: {
+          status: "completed",
+          usage: {
+            input_tokens: 2000,
+            output_tokens: 50,
+            input_tokens_details: { cached_tokens: 1500 },
+            input_token_details: { cache_creation: 250 },
+          },
+        },
+      },
+    ]));
+
+    const result = await kiroProvider.complete(
+      { model: "claude-opus-5.5", messages: [{ role: "user", content: "hi" }] },
+      { apiKey: KEY },
+    );
+
+    expect(result.usage).toMatchObject({
+      promptTokens: 2000,
+      completionTokens: 50,
+      cachedPromptTokens: 1500,
+      cacheCreationTokens: 250,
+      uncachedPromptTokens: 500,
+      exact: true,
+    });
+  });
+
+  it("prepends the legacy system prompt only to the first user turn", () => {
+    const body = buildKiroRequestBody(
+      {
+        model: "claude-sonnet-4.5",
+        messages: [
+          { role: "system", content: "SYSTEM PREFIX" },
+          { role: "user", content: "first" },
+          { role: "assistant", content: "reply" },
+          { role: "user", content: "second" },
+        ],
+      },
+      { accessToken: "tok", authMethod: "builder-id" },
+      "claude-sonnet-4.5",
+      false,
+      false,
+    );
+    const state = body.conversationState as {
+      history: Array<{ userInputMessage?: { content: string } }>;
+      currentMessage: { userInputMessage: { content: string } };
+    };
+    expect(state.history[0]?.userInputMessage?.content).toBe("SYSTEM PREFIX\n\nfirst");
+    expect(state.currentMessage.userInputMessage.content).toBe("second");
+  });
+
+  it("acknowledges submission before streaming CreateResponse deltas so steered prompts precede replies", async () => {
+    const sse = controllableSse();
+    stubGeneration(() => sseResponse(sse.stream));
+
+    const order: string[] = [];
+    const pending = withGenerationSubmission(
+      () => order.push("submitted"),
+      () => kiroProvider.stream(
+        {
+          model: "claude-opus-5.5",
+          messages: [{ role: "user", content: "steered" }],
+          onStreamEvent: (event) => {
+            if (event.type === "reasoning_delta") order.push(`reasoning:${event.text}`);
+          },
+        },
+        { apiKey: KEY },
+        (token) => order.push(`token:${token}`),
+      ),
+    );
+
+    await settle();
+    expect(order).toEqual(["submitted"]);
+
+    sse.push({ type: "response.reasoning_text.delta", delta: "plan" });
+    sse.push({ type: "response.output_text.delta", delta: "reply" });
+    sse.push({ type: "response.completed", response: { status: "completed" } });
+    sse.close();
+
+    await pending;
+    expect(order).toEqual(["submitted", "reasoning:plan", "token:reply"]);
+  });
+
+  it("does not acknowledge submission when CreateResponse returns an HTTP error", async () => {
+    stubGeneration(() => new Response("server error", { status: 500 }));
+    const acknowledged = vi.fn();
+
+    await expect(
+      withGenerationSubmission(
+        acknowledged,
+        () => kiroProvider.complete(
+          { model: "claude-opus-5.5", messages: [{ role: "user", content: "steered" }] },
+          { apiKey: KEY },
+        ),
+      ),
+    ).rejects.toMatchObject({ status: 500 });
+    expect(acknowledged).not.toHaveBeenCalled();
+  });
+
+  it("parses x-amzn-kiro-ratelimit-retry-after and retryAfterMilliseconds onto ProviderError", async () => {
+    stubGeneration(() => new Response(
+      JSON.stringify({ message: "throttled" }),
+      { status: 429, headers: { "x-amzn-kiro-ratelimit-retry-after": "2500" } },
+    ));
+    await expect(
+      kiroProvider.complete(
+        { model: "claude-opus-5.5", messages: [{ role: "user", content: "hi" }] },
+        { apiKey: KEY },
+      ),
+    ).rejects.toMatchObject({ status: 429, retryAfterSeconds: 2.5 });
+
+    stubGeneration(() => new Response(
+      JSON.stringify({ message: "throttled", retryAfterMilliseconds: 1500 }),
+      { status: 429, headers: { "content-type": "application/json" } },
+    ));
+    await expect(
+      kiroProvider.complete(
+        { model: "claude-opus-5.5", messages: [{ role: "user", content: "hi" }] },
+        { apiKey: KEY },
+      ),
+    ).rejects.toMatchObject({ status: 429, retryAfterSeconds: 1.5 });
+  });
+
+  it("maps compaction_required_for_model_handoff to HTTP 413", async () => {
+    stubGeneration(() => kiroSseResponse([
+      {
+        type: "response.incomplete",
+        response: {
+          status: "incomplete",
+          incomplete_details: { reason: "compaction_required_for_model_handoff" },
+        },
+      },
+    ]));
+    await expect(
+      kiroProvider.complete(
+        { model: "claude-opus-5.5", messages: [{ role: "user", content: "hi" }] },
+        { apiKey: KEY },
+      ),
+    ).rejects.toMatchObject({ status: 413 });
+  });
+
+  it("warns and times out stalled streams via the idle watchdog", async () => {
+    const prevWarn = process.env.KIRO_STREAM_IDLE_WARN_MS;
+    const prevTimeout = process.env.KIRO_STREAM_IDLE_TIMEOUT_MS;
+    process.env.KIRO_STREAM_IDLE_WARN_MS = "15";
+    process.env.KIRO_STREAM_IDLE_TIMEOUT_MS = "50";
+    try {
+      const sse = controllableSse();
+      stubGeneration(() => sseResponse(sse.stream));
+      const statuses: string[] = [];
+      await expect(
+        kiroProvider.stream(
+          { model: "claude-opus-5.5", messages: [{ role: "user", content: "hi" }] },
+          { apiKey: KEY },
+          () => {},
+          (status) => statuses.push(status),
+        ),
+      ).rejects.toMatchObject({ status: 504 });
+      expect(statuses.some((status) => status.includes("stalled"))).toBe(true);
+      sse.close();
+    } finally {
+      if (prevWarn === undefined) delete process.env.KIRO_STREAM_IDLE_WARN_MS;
+      else process.env.KIRO_STREAM_IDLE_WARN_MS = prevWarn;
+      if (prevTimeout === undefined) delete process.env.KIRO_STREAM_IDLE_TIMEOUT_MS;
+      else process.env.KIRO_STREAM_IDLE_TIMEOUT_MS = prevTimeout;
+    }
+  });
+
+  it("repairs orphan tool results, unanswered tool calls, and leading assistant turns", () => {
+    const body = buildKiroRequestBody(
+      {
+        model: "claude-sonnet-4.5",
+        messages: [
+          {
+            role: "assistant",
+            content: "calling",
+            toolCalls: [
+              { id: "call_answered", name: "a", args: {} },
+              { id: "call_missing", name: "b", args: {} },
+            ],
+          },
+          { role: "tool", toolCallId: "call_answered", content: "ok" },
+          { role: "tool", toolCallId: "call_orphan", content: "stale" },
+          { role: "user", content: "next" },
+        ],
+      },
+      { accessToken: "tok", authMethod: "builder-id" },
+      "claude-sonnet-4.5",
+      false,
+      false,
+    );
+    const state = body.conversationState as {
+      history: Array<{
+        userInputMessage?: { content: string };
+        assistantResponseMessage?: { content: string };
+      }>;
+      currentMessage: {
+        userInputMessage: {
+          content: string;
+          userInputMessageContext?: { toolResults?: Array<{ toolUseId: string; status: string; content: Array<{ text: string }> }> };
+        };
+      };
+    };
+    expect(state.history[0]?.userInputMessage?.content).toBe("Hello");
+    expect(state.currentMessage.userInputMessage.userInputMessageContext?.toolResults).toEqual([
+      { toolUseId: "call_answered", content: [{ text: "ok" }], status: "success" },
+      {
+        toolUseId: "call_missing",
+        content: [{ text: "(No tool result was recorded for the preceding tool call.)" }],
+        status: "error",
+      },
+    ]);
   });
 });

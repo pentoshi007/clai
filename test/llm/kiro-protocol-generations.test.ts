@@ -183,23 +183,11 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
     expect(bodies[0]?.stream).toBe(true);
     expect(bodies[0]?.origin).toBe("KIRO_CLI");
     expect(bodies[0]?.input).toEqual([{ role: "user", content: "solve" }]);
-    expect(bodies[0]?.reasoning).toEqual({
-      type: "adaptive",
-      effort: "max",
-      summary: "summarized",
-    });
-    expect(bodies[1]?.reasoning).toEqual({
-      type: "adaptive",
-      effort: "low",
-      summary: "summarized",
-    });
+    expect(bodies[0]?.reasoning).toEqual({ effort: "max" });
+    expect(bodies[1]?.reasoning).toEqual({ effort: "low" });
     expect(bodies[2]?.reasoning).toEqual({ effort: "none" });
     expect(bodies[3]?.reasoning).toEqual({ effort: "high" });
-    expect(bodies[4]?.reasoning).toEqual({
-      type: "adaptive",
-      effort: "low",
-      summary: "summarized",
-    });
+    expect(bodies[4]?.reasoning).toEqual({ effort: "low" });
     expect(kiroModelCatalog()[0]?.promptCaching).toEqual({
       supportsPromptCaching: true,
       maximumCacheCheckpointsPerRequest: 4,
@@ -246,6 +234,7 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
       "https://q.us-east-1.amazonaws.com/generateAssistantResponse",
     );
     expect(new Headers(calls[3]?.[1]?.headers).get("x-amz-target")).toBeNull();
+    expect(new Headers(calls[3]?.[1]?.headers).get("accept-encoding")).toBe("identity");
   });
 
   it("remembers a missing CreateResponse operation instead of re-probing", async () => {
@@ -494,5 +483,116 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
       ),
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(calls).toHaveLength(1);
+  });
+
+  it("emits thinking.type without summary or max_tokens only for toggleable adaptive models", async () => {
+    const calls: Array<[unknown, RequestInit | undefined]> = [];
+    installKiroFetch(async (input, init) => {
+      calls.push([input, init]);
+      if (isKiroCatalogRequest(input, init)) {
+        return kiroCatalogResponse([{
+          modelId: "claude-opus-5.5",
+          tokenLimits: { maxInputTokens: 1_000_000, maxOutputTokens: 64_000 },
+          additionalModelRequestFieldsSchema: {
+            type: "object",
+            properties: {
+              thinking: {
+                type: "object",
+                properties: { type: { type: "string", enum: ["adaptive", "disabled"] } },
+              },
+              output_config: {
+                type: "object",
+                properties: {
+                  effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+                },
+              },
+              max_tokens: { type: "integer", minimum: 1, maximum: 64_000 },
+            },
+          },
+        }]);
+      }
+      return RESPONSE.clone();
+    });
+
+    await kiroProvider.complete(
+      {
+        model: "claude-opus-5.5",
+        messages: [{ role: "user", content: "deep" }],
+        maxTokens: 32_000,
+        thinking: { enabled: true, effort: "xhigh" },
+      },
+      { apiKey: KEY },
+    );
+    await kiroProvider.complete(
+      {
+        model: "claude-opus-5.5",
+        messages: [{ role: "user", content: "fast" }],
+        thinking: { enabled: false, effort: "xhigh" },
+      },
+      { apiKey: KEY },
+    );
+
+    const bodies = generationCalls(calls).map(([, init]) => requestBody(init));
+    expect(bodies[0]?.reasoning).toEqual({ type: "adaptive", effort: "xhigh" });
+    expect(bodies[1]?.reasoning).toEqual({ type: "disabled", effort: "low" });
+  });
+
+  it("parses defaultModel, schema hints, and refusalFallbackModels and sends Kiro CLI auth headers", async () => {
+    const auth = await import("../../src/llm/kiro-auth.js");
+    const socialDevice = await import("../../src/llm/kiro-social-device.js");
+    const seen: Array<{ url: string; headers: Headers }> = [];
+    installKiroFetch(async (input, init) => {
+      const url = String(input);
+      seen.push({ url, headers: new Headers(init?.headers) });
+      if (url.includes("management.") && init?.headers && new Headers(init.headers).get("x-amz-target")?.includes("ListAvailableModels")) {
+        return new Response(
+          JSON.stringify({
+            defaultModel: { modelId: "claude-opus-5.5" },
+            models: [{
+              modelId: "claude-opus-5.5",
+              refusalFallbackModels: [{ modelId: "claude-sonnet-4.5" }],
+              additionalModelRequestFieldsSchema: {
+                type: "object",
+                properties: {
+                  thinking: {
+                    type: "object",
+                    properties: { type: { type: "string", enum: ["adaptive", "disabled"], default: "adaptive" } },
+                  },
+                  output_config: {
+                    type: "object",
+                    properties: { effort: { type: "string", enum: ["low", "medium", "high"], default: "high" } },
+                  },
+                },
+              },
+            }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("client/register")) {
+        return new Response(JSON.stringify({ clientId: "cid", clientSecret: "csec" }), { status: 200 });
+      }
+      if (url.includes("oauth/device/authorization")) {
+        return new Response(JSON.stringify({ deviceCode: "dc", userCode: "uc", verificationUri: "https://example.invalid" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ profiles: [{ arn: "arn:aws:codewhisperer:us-east-1:123:profile/p" }] }), { status: 200 });
+    });
+
+    const catalog = await auth.discoverKiroModelsDetailed({ accessToken: "tok", authMethod: "builder-id", region: "us-east-1" });
+    expect(catalog.defaultModel).toBe("claude-opus-5.5");
+    expect(catalog.models[0]).toMatchObject({
+      defaultEffortLevel: "high",
+      thinkingToggleable: true,
+      defaultThinkingEnabled: true,
+      refusalFallbackModels: ["claude-sonnet-4.5"],
+    });
+    await auth.registerOidcClient("us-east-1");
+    await socialDevice.startKiroSocialDeviceAuth("google");
+    await auth.listAvailableProfiles("tok", "us-east-1");
+
+    for (const entry of seen) {
+      expect(entry.headers.get("accept-encoding")).toBe("identity");
+      expect(entry.headers.get("user-agent")).toMatch(/^KiroCLI\/3\.14\.0 KAS\/0\.66\.182 /);
+    }
   });
 });
