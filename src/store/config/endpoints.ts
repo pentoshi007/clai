@@ -67,6 +67,7 @@ export interface LearnedRouteEntry {
   readonly reasoning?: boolean | undefined;
   readonly reasoningMandatory?: boolean | undefined;
   readonly acceptedEfforts?: readonly string[] | undefined;
+  readonly rejectedEfforts?: readonly string[] | undefined;
   readonly rejectedFields?: readonly string[] | undefined;
 }
 

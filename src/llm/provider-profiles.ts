@@ -1,5 +1,5 @@
 import { isGateway } from "./gateways/registry.js";
-import { customDefinitionFor } from "./custom-profile-resolver.js";
+import { customDefinitionFor, usesLiveCatalog } from "./custom-profile-resolver.js";
 import { gatewayWire } from "./gateways/routes.js";
 import type { ProviderId } from "../types.js";
 import {
@@ -16,7 +16,12 @@ import {
   type WireApi,
 } from "./provider-profile.js";
 import { catalogEffortList, type CatalogFacts } from "./catalog-facts.js";
-import { hasMainEffortKnowledge, isEffortControlDialect, mainEffortProbe } from "./main-effort-discovery.js";
+import {
+  hasMainEffortKnowledge,
+  isEffortControlDialect,
+  mainEffortProbe,
+  mainEffortVerdict,
+} from "./main-effort-discovery.js";
 import { modelFamilyFor } from "./model-families.js";
 import {
   isReasoningUnsupported,
@@ -25,6 +30,7 @@ import {
   modelCatalogFacts,
   learnedRouteEfforts,
   modelReasoningEfforts,
+  liveEffortsUnpublished,
 } from "./capabilities.js";
 import { providerContextOverrideTokens } from "./token-usage.js";
 import { modelMaxOutputTokens } from "./context-windows.js";
@@ -271,53 +277,73 @@ export function builtInProfileLayers(
   };
 }
 
-function observedReasoningOverlay(profile: ProviderProfile): ProviderProfile {
-  const { provider, model } = profile.route;
-  if (!isBuiltInProviderId(provider) || isGateway(provider)) return profile;
-  const mandatory = routeReasoningIsMandatory(provider, model);
-  const suppressed = !mandatory && isReasoningUnsupported(provider, model);
+type ReasoningPatch = Partial<ProviderProfile["reasoning"]>;
+
+const OBSERVED_EVIDENCE: ProfileEvidence = { source: "observed", confidence: "inferred" };
+
+function observesRouteEfforts(provider: string, model: string): boolean {
+  return usesLiveCatalog(provider)
+    ? liveEffortsUnpublished(provider as ProviderId, model)
+    : isBuiltInProviderId(provider);
+}
+
+function observedEffortsPatch(profile: ProviderProfile): ReasoningPatch {
+  const provider = profile.route.provider as ProviderId;
+  const { model } = profile.route;
   const wireEfforts = learnedRouteEfforts(provider, model);
   const advertised = catalogAdvertisedEfforts(provider, model);
-  const learnedEfforts =
+  const observed =
     (provider === "meta" ? advertised ?? wireEfforts : wireEfforts ?? advertised) ??
     (profile.reasoning.acceptedEfforts.length === 0
       ? modelReasoningEfforts(provider, model)
       : undefined);
+  return observed?.length ? { acceptedEfforts: observed } : {};
+}
+
+function hasDiscoveredEfforts(provider: ProviderId, model: string): boolean {
   const published = modelCatalogFacts(provider, model)?.reasoning;
-  const discovered = hasMainEffortKnowledge(provider, model) && Boolean(wireEfforts?.length) &&
-    !(provider === "meta" && Array.isArray(published?.supportedEfforts)) &&
-    published?.supported !== false &&
-    isEffortControlDialect(profile.reasoning.control.dialect);
-  if (!suppressed && !mandatory && !learnedEfforts?.length) return profile;
-  const observed: ProfileEvidence = {
-    source: "observed",
-    confidence: "inferred",
-  };
+  if (published?.supported === false) return false;
+  if (provider === "meta" && Array.isArray(published?.supportedEfforts)) return false;
+  return hasMainEffortKnowledge(provider, model) && Boolean(learnedRouteEfforts(provider, model)?.length);
+}
+
+function offControlPatch(offAccepted: boolean | undefined, discovered: boolean): ReasoningPatch {
+  if (offAccepted) return { generation: "optional", disable: "supported", disableForm: "effort-none" };
+  if (offAccepted === false || discovered) return { disable: "unsupported", disableForm: "none-documented" };
+  return {};
+}
+
+function observedControlPatch(profile: ProviderProfile): ReasoningPatch {
+  const { control } = profile.reasoning;
+  if (!isEffortControlDialect(control.dialect)) return {};
+  const provider = profile.route.provider as ProviderId;
+  const { model } = profile.route;
+  const discovered = hasDiscoveredEfforts(provider, model);
   return {
-    ...profile,
-    reasoning: {
-      ...profile.reasoning,
-      ...(learnedEfforts?.length ? { acceptedEfforts: learnedEfforts } : {}),
-      ...(discovered ? {
-        generation: mandatory ? "mandatory" as const : "optional" as const,
-        control: { ...profile.reasoning.control, status: "supported" as const, evidence: observed },
-        disable: wireEfforts!.includes("none") ? "supported" as const : "unsupported" as const,
-        disableForm: wireEfforts!.includes("none") ? "effort-none" as const : "none-documented" as const,
-      } : {}),
-      ...(mandatory
-        ? { generation: "mandatory" as const, disable: "unsupported" as const }
-        : {}),
-      ...(suppressed
-        ? {
-            control: {
-              ...profile.reasoning.control,
-              status: "unsupported" as const,
-              evidence: observed,
-            },
-          }
-        : {}),
-    },
+    ...(discovered
+      ? { generation: "optional", control: { ...control, status: "supported", evidence: OBSERVED_EVIDENCE } }
+      : {}),
+    ...offControlPatch(mainEffortVerdict(provider, model, "none"), discovered),
   };
+}
+
+function observedLimitPatch(profile: ProviderProfile): ReasoningPatch {
+  const provider = profile.route.provider as ProviderId;
+  const { model } = profile.route;
+  if (routeReasoningIsMandatory(provider, model)) return { generation: "mandatory", disable: "unsupported" };
+  if (!isReasoningUnsupported(provider, model)) return {};
+  return { control: { ...profile.reasoning.control, status: "unsupported", evidence: OBSERVED_EVIDENCE } };
+}
+
+function observedReasoningOverlay(profile: ProviderProfile): ProviderProfile {
+  if (!observesRouteEfforts(profile.route.provider, profile.route.model)) return profile;
+  const patch: ReasoningPatch = {
+    ...observedEffortsPatch(profile),
+    ...observedControlPatch(profile),
+    ...observedLimitPatch(profile),
+  };
+  if (Object.keys(patch).length === 0) return profile;
+  return { ...profile, reasoning: { ...profile.reasoning, ...patch } };
 }
 
 function effortProbeProfile(profile: ProviderProfile): ProviderProfile {
@@ -356,7 +382,7 @@ export function resolveBuiltInProfile(input: {
   catalogLayer?: ProviderProfileLayer | undefined;
 }): ProviderProfile {
   const layers = builtInProfileLayers(input.provider, input.model);
-  return effortProbeProfile(observedReasoningOverlay(
+  return observedRouteProfile(
     applyObservedControlRejections(
       resolveProviderProfile({
         provider: input.provider,
@@ -371,7 +397,11 @@ export function resolveBuiltInProfile(input: {
         },
       }),
     ),
-  ));
+  );
+}
+
+export function observedRouteProfile(profile: ProviderProfile): ProviderProfile {
+  return effortProbeProfile(observedReasoningOverlay(profile));
 }
 
 export function directDeepSeekV4Layer(): ProviderProfileLayer {

@@ -1,4 +1,4 @@
-import { customProfileSpecFor, usesLiveCatalog } from "./custom-profile-resolver.js";
+import { customDefinitionFor, customProfileSpecFor, usesLiveCatalog } from "./custom-profile-resolver.js";
 import type {
   ProviderId,
   ReasoningEffort,
@@ -62,7 +62,14 @@ import {
   antigravityModelEfforts,
   antigravityModelMetadata,
 } from "./antigravity/antigravity-models.js";
-import { resetMainEffortKnowledge, resolvedMainEffort } from "./main-effort-discovery.js";
+import {
+  isEffortControlDialect,
+  isUntestedRung,
+  mainEffortProbe,
+  mainEffortVerdict,
+  resetMainEffortKnowledge,
+  resolvedMainEffort,
+} from "./main-effort-discovery.js";
 import { scopedModelCatalogFacts } from "./catalog-context.js";
 import {
   rememberModelLimits,
@@ -202,13 +209,7 @@ export function effectiveThinkingEffort(
     if (!thinking?.enabled) return antigravityModelEffort(model);
     return enabledThinkingEffort(provider, model, thinking.effort);
   }
-  if (usesLiveCatalog(provider)) {
-    const efforts = displayReasoningEfforts(provider, model) ?? [];
-    if (!thinking || !efforts.length) return undefined;
-    if (!thinking.enabled || thinking.effort === "none") return efforts.includes("none") ? "none" : undefined;
-    const enabled = efforts.filter((effort) => effort !== "none");
-    return enabled.length ? clampEffortToRoute(thinking.effort, enabled) : undefined;
-  }
+  if (usesLiveCatalog(provider)) return liveThinkingEffort(provider, model, thinking);
   if (isGrokProvider(provider)) {
     const efforts = displayReasoningEfforts(provider, model) ?? [];
     if (!thinking || !efforts.length) return undefined;
@@ -223,6 +224,48 @@ export function effectiveThinkingEffort(
   }
   if (isReasoningUnsupported(provider, model) || !modelSupportsThinking(provider, model)) return undefined;
   return enabledThinkingEffort(provider, model, thinking.effort);
+}
+
+function liveThinkingEffort(
+  provider: ProviderId,
+  model: string,
+  thinking: ReasoningPreference | undefined,
+): ReasoningEffort | undefined {
+  if (!thinking) return undefined;
+  const probe = mainEffortProbe(provider, model);
+  if (probe) return probe;
+  const efforts = displayReasoningEfforts(provider, model) ?? [];
+  if (!thinking.enabled || thinking.effort === "none") return efforts.includes("none") ? "none" : undefined;
+  return liveEnabledEffort(provider, model, thinking.effort, efforts.filter((effort) => effort !== "none"));
+}
+
+function liveEnabledEffort(
+  provider: ProviderId,
+  model: string,
+  requested: ReasoningEffort,
+  enabled: readonly string[],
+): ReasoningEffort | undefined {
+  if (!enabled.length) return undefined;
+  const verified = resolvedMainEffort(provider, model, requested);
+  if (enabled.includes(verified ?? "")) return verified;
+  return isUntestedRung(provider, model, requested) ? requested : clampEffortToRoute(requested, enabled);
+}
+
+export function liveEffortsUnpublished(provider: ProviderId, model: string): boolean {
+  if (!usesLiveCatalog(provider)) return false;
+  const published = modelCatalogFacts(provider, model)?.reasoning;
+  if (published?.supported === false || Array.isArray(published?.supportedEfforts)) return false;
+  const definition = customDefinitionFor(provider);
+  if (definition?.api === "anthropic-messages") return false;
+  const configured = definition?.profile?.reasoning;
+  if (configured?.generation === "none" || configured?.acceptedEfforts) return false;
+  return !configured?.controlDialect || isEffortControlDialect(configured.controlDialect);
+}
+
+function probedLiveEfforts(provider: ProviderId, model: string): readonly string[] {
+  const learned = learnedRouteEfforts(provider, model) ?? [];
+  const offVerified = mainEffortVerdict(provider, model, "none") === true;
+  return offVerified && !learned.includes("none") ? ["none", ...learned] : learned;
 }
 
 function enabledThinkingEffort(provider: ProviderId, model: string, effort: ReasoningEffort): ReasoningEffort | undefined {
@@ -247,6 +290,7 @@ export function registerWireRejectionEfforts(
   provider: ProviderId,
   model: string,
   efforts: readonly string[],
+  rejected?: readonly string[],
 ): void {
   if (!model.trim() || efforts.length === 0) return;
   const scoped = scopedKnowledge(provider, model, true);
@@ -258,6 +302,7 @@ export function registerWireRejectionEfforts(
   registerRouteAcceptedEfforts(provider, model, efforts);
   persistLearnedRoute(reasoningKey(provider, model), {
     acceptedEfforts: [...efforts],
+    rejectedEfforts: rejected,
   });
 }
 
@@ -512,6 +557,7 @@ function fallbackDisplayEfforts(provider: ProviderId, model: string): readonly s
 }
 
 export function displayReasoningEfforts(provider: ProviderId, model: string): readonly string[] | undefined {
+  if (liveEffortsUnpublished(provider, model)) return probedLiveEfforts(provider, model);
   const published = publishedDisplayEfforts(provider, model);
   if (published) return published;
   const scoped = provider === "meta" ? undefined : scopedKnowledge(provider, model);

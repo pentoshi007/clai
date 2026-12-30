@@ -152,7 +152,7 @@ describe("session-scoped effort preflight", () => {
     await inSession("session-a", () =>
       runEffortPreflight(route({ requested: "low" }), changed.probe),
     );
-    expect(changed.seen).toEqual(["max", "xhigh", "high"]);
+    expect(changed.seen).toEqual(["low", "medium", "high"]);
   });
 
   it("keys the probe by endpoint without its trailing slash", async () => {

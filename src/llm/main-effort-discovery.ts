@@ -6,6 +6,7 @@ import { currentIsolatedSessionAffinity } from "./session-affinity.js";
 
 interface MainEffortKnowledge {
   accepted: Set<ReasoningEffort>;
+  rejected: Set<ReasoningEffort>;
   outcomes: Map<ReasoningEffort, ReasoningEffort>;
 }
 
@@ -14,6 +15,10 @@ interface MainEffortProbe {
   model: string;
   effort: ReasoningEffort;
 }
+
+export const CEILING_LADDER: readonly ReasoningEffort[] = ["max", "xhigh", "high", "medium", "low"];
+
+export const FLOOR_LADDER: readonly ReasoningEffort[] = ["none", "low", "medium", "high", "xhigh", "max"];
 
 const knowledge = new Map<string, MainEffortKnowledge>();
 const probes = new AsyncLocalStorage<MainEffortProbe>();
@@ -25,8 +30,30 @@ const EFFORT_DIALECTS: ReadonlySet<ReasoningControlDialect> = new Set([
   "deepseek-thinking",
 ]);
 
+function scopedKey(scope: string | undefined, provider: ProviderId, model: string): string {
+  return `${scope ?? "shared"}:${provider}:${model.trim().toLowerCase().replace(/^free-\d+\//, "")}`;
+}
+
 function routeKey(provider: ProviderId, model: string): string {
-  return `${currentIsolatedSessionAffinity() ?? "shared"}:${provider}:${model.trim().toLowerCase()}`;
+  return scopedKey(currentIsolatedSessionAffinity(), provider, model);
+}
+
+function knownEfforts(provider: ProviderId, model: string): MainEffortKnowledge | undefined {
+  return knowledge.get(routeKey(provider, model)) ?? knowledge.get(scopedKey(undefined, provider, model));
+}
+
+function writableEfforts(provider: ProviderId, model: string): MainEffortKnowledge {
+  const key = routeKey(provider, model);
+  const source = knownEfforts(provider, model);
+  const known = knowledge.get(key) ?? {
+    accepted: new Set(source?.accepted),
+    rejected: new Set(source?.rejected),
+    outcomes: new Map(source?.outcomes),
+  };
+  knowledge.delete(key);
+  knowledge.set(key, known);
+  while (knowledge.size > 512) knowledge.delete(knowledge.keys().next().value!);
+  return known;
 }
 
 export function isEffortControlDialect(dialect: ReasoningControlDialect): boolean {
@@ -44,7 +71,40 @@ export function mainEffortProbe(provider: string, model: string): ReasoningEffor
 }
 
 export function hasMainEffortKnowledge(provider: ProviderId, model: string): boolean {
-  return knowledge.has(routeKey(provider, model));
+  return knownEfforts(provider, model) !== undefined;
+}
+
+export function mainEffortVerdict(provider: ProviderId, model: string, effort: ReasoningEffort): boolean | undefined {
+  const known = knownEfforts(provider, model);
+  if (known?.accepted.has(effort)) return true;
+  return known?.rejected.has(effort) ? false : undefined;
+}
+
+export function isUntestedRung(provider: ProviderId, model: string, effort: ReasoningEffort): boolean {
+  return CEILING_LADDER.includes(effort) &&
+    hasMainEffortKnowledge(provider, model) &&
+    mainEffortVerdict(provider, model, effort) === undefined;
+}
+
+export function rejectedMainEfforts(provider: ProviderId, model: string): readonly ReasoningEffort[] {
+  const rejected = knownEfforts(provider, model)?.rejected;
+  return WIRE_EFFORT_SCALE.filter((effort) => rejected?.has(effort));
+}
+
+export function mainEffortFloorKnown(provider: ProviderId, model: string): boolean {
+  const known = knownEfforts(provider, model);
+  if (!known) return true;
+  const floor = FLOOR_LADDER.find((effort) => !known.rejected.has(effort));
+  return floor === undefined || known.accepted.has(floor);
+}
+
+function verifiedAtOrBelow(
+  known: MainEffortKnowledge,
+  requested: ReasoningEffort,
+): ReasoningEffort | undefined {
+  const rank = WIRE_EFFORT_SCALE.indexOf(requested);
+  const nearest = CEILING_LADDER.find((effort) => WIRE_EFFORT_SCALE.indexOf(effort) <= rank && !known.rejected.has(effort));
+  return nearest && known.accepted.has(nearest) ? nearest : undefined;
 }
 
 export function resolvedMainEffort(
@@ -52,14 +112,10 @@ export function resolvedMainEffort(
   model: string,
   requested: ReasoningEffort,
 ): ReasoningEffort | undefined {
-  const known = knowledge.get(routeKey(provider, model));
+  const known = knownEfforts(provider, model);
   if (!known) return undefined;
   if (known.accepted.has(requested)) return requested;
-  const outcome = known.outcomes.get(requested);
-  if (outcome) return outcome;
-  const ceiling = [...WIRE_EFFORT_SCALE].reverse().find((effort) => known.accepted.has(effort));
-  return ceiling && WIRE_EFFORT_SCALE.indexOf(requested) >= WIRE_EFFORT_SCALE.indexOf(ceiling)
-    ? ceiling : undefined;
+  return known.outcomes.get(requested) ?? verifiedAtOrBelow(known, requested);
 }
 
 export function rememberMainEffort(
@@ -69,26 +125,47 @@ export function rememberMainEffort(
   accepted: ReasoningEffort,
   advertised: readonly string[] = [],
 ): readonly ReasoningEffort[] {
-  const key = routeKey(provider, model);
-  const known = knowledge.get(key) ?? { accepted: new Set<ReasoningEffort>(), outcomes: new Map<ReasoningEffort, ReasoningEffort>() };
-  known.accepted.add(accepted);
+  const known = writableEfforts(provider, model);
   for (const effort of WIRE_EFFORT_SCALE) {
-    if (advertised.includes(effort)) known.accepted.add(effort);
+    if (effort !== accepted && !advertised.includes(effort)) continue;
+    known.accepted.add(effort);
+    known.rejected.delete(effort);
   }
-  known.outcomes.set(requested, accepted);
-  knowledge.delete(key);
-  knowledge.set(key, known);
-  while (knowledge.size > 512) knowledge.delete(knowledge.keys().next().value!);
+  if (requested !== "none" || accepted === "none") known.outcomes.set(requested, accepted);
   return WIRE_EFFORT_SCALE.filter((effort) => known.accepted.has(effort));
 }
 
-export function forgetMainEffort(provider: ProviderId, model: string, rejected: ReasoningEffort): void {
-  const known = knowledge.get(routeKey(provider, model));
-  if (!known) return;
-  known.accepted.delete(rejected);
-  for (const [requested, accepted] of known.outcomes) {
-    if (accepted === rejected) known.outcomes.delete(requested);
+export function rememberMainRejections(
+  provider: ProviderId,
+  model: string,
+  efforts: readonly ReasoningEffort[],
+): void {
+  if (efforts.length === 0) return;
+  const known = writableEfforts(provider, model);
+  for (const effort of efforts) {
+    known.accepted.delete(effort);
+    known.rejected.add(effort);
   }
+  for (const [requested, accepted] of known.outcomes) {
+    if (known.rejected.has(accepted)) known.outcomes.delete(requested);
+  }
+}
+
+export function forgetMainEffort(provider: ProviderId, model: string, rejected: ReasoningEffort): void {
+  if (hasMainEffortKnowledge(provider, model)) rememberMainRejections(provider, model, [rejected]);
+}
+
+export function restoreMainEfforts(
+  provider: ProviderId,
+  model: string,
+  accepted: readonly string[],
+  rejected: readonly string[],
+): void {
+  knowledge.set(scopedKey(undefined, provider, model), {
+    accepted: new Set(WIRE_EFFORT_SCALE.filter((effort) => accepted.includes(effort))),
+    rejected: new Set(WIRE_EFFORT_SCALE.filter((effort) => rejected.includes(effort))),
+    outcomes: new Map(),
+  });
 }
 
 export function resetMainEffortKnowledge(): void {

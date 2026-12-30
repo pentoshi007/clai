@@ -5,6 +5,8 @@ import { CATALOG_DEFAULT, gateways } from "../../src/llm/gateways/registry.js";
 import { invalidateModelLists } from "../../src/llm/model-list-cache.js";
 import { normalizeProvider } from "../../src/llm/provider.js";
 import { getProvider } from "../../src/llm/routing/provider-selection.js";
+import { streamWithProvider } from "../../src/llm/router.js";
+import { resetEffortPreflightForTesting } from "../../src/llm/wire/effort-preflight.js";
 import { withSessionAffinity } from "../../src/llm/session-affinity.js";
 import { ANSWER_TEXT, CACHED_PROMPT_TOKENS, META_ENCRYPTED_REASONING, REASONING_TEXT } from "../conformance/wire-fixtures.js";
 import { captureWire, published } from "./catalog-wire-fixtures.js";
@@ -12,8 +14,10 @@ import { auth, request } from "./opencode-go-fixtures.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   invalidateModelLists();
   clearModelCatalogFacts();
+  resetEffortPreflightForTesting();
 });
 
 describe("live wire selection and controls", () => {
@@ -28,7 +32,6 @@ describe("live wire selection and controls", () => {
   });
 
   it.each([
-    ["fireworks-nexus", "/chat/completions"],
     ["routerplus", "/responses"],
     ["commandcode", "/messages"],
     ["opendesign", "/messages"],
@@ -38,7 +41,7 @@ describe("live wire selection and controls", () => {
     const calls = captureWire(endpoint);
     const reasoning: string[] = [];
     const answer: string[] = [];
-    const result = await getProvider(id).stream!(request(id === "fireworks-nexus" ? published.id : CATALOG_DEFAULT, {
+    const result = await getProvider(id).stream!(request(CATALOG_DEFAULT, {
       maxTokens: 12345,
       onStreamEvent: (event) => { if (event.type === "reasoning_delta") reasoning.push(event.text); },
     }), auth, (token) => answer.push(token));
@@ -53,11 +56,6 @@ describe("live wire selection and controls", () => {
     expect(JSON.stringify(body)).toContain("iVBORw0KGgo=");
     if (endpoint === "/chat/completions") {
       expect(body).toMatchObject({ reasoning_effort: "high", max_tokens: published.max_output_tokens });
-      if (id === "fireworks-nexus") {
-        expect(body.prompt_cache_key).toBeTruthy();
-        expect(headers["x-session-affinity"]).toBe(body.prompt_cache_key);
-        expect(body.prompt_cache_isolation_key).toBe(headers["x-prompt-cache-isolation-key"]);
-      }
     } else if (endpoint === "/responses") {
       expect(body).toMatchObject({ store: false, reasoning: { effort: "high" }, max_output_tokens: published.max_output_tokens });
       expect(JSON.stringify(result.reasoningArtifacts)).toContain(META_ENCRYPTED_REASONING);
@@ -74,6 +72,27 @@ describe("live wire selection and controls", () => {
       expect(count).toBeGreaterThan(0);
       expect(count).toBeLessThanOrEqual(4);
     }
+  });
+
+  it("streams Fireworks/Nexus with tools, images and the probed effort from a catalog without effort metadata", async () => {
+    vi.stubEnv(gateways["fireworks-nexus"].envVar, auth.apiKey);
+    const calls = captureWire("/chat/completions", {
+      id: "accounts/fireworks/models/live-agent", context_length: 69001, use_cases: ["coding"],
+      input_modalities: ["text", "image"], output_modalities: ["text"],
+    });
+    const answer: string[] = [];
+    const turn = request("live-agent", { purpose: "turn", thinking: { enabled: true, effort: "max" } });
+    const result = await streamWithProvider({ ...turn, provider: "fireworks-nexus" }, (token) => answer.push(token), () => {});
+    expect(result.text).toBe(ANSWER_TEXT);
+    expect(answer.join("")).toBe(ANSWER_TEXT);
+    expect(calls.map(({ body }) => [body.reasoning_effort, body.stream])).toEqual([["max", false], ["max", true]]);
+    const { url, headers, body } = calls[1]!;
+    expect(url).toBe(`${gateways["fireworks-nexus"].baseUrl}/chat/completions`);
+    expect(body).toMatchObject({ model: "live-agent", tools: [expect.anything()] });
+    expect(JSON.stringify(body)).toContain("iVBORw0KGgo=");
+    expect(body.prompt_cache_key).toBeTruthy();
+    expect(headers["x-session-affinity"]).toBe(body.prompt_cache_key);
+    expect(body.prompt_cache_isolation_key).toBe(headers["x-prompt-cache-isolation-key"]);
   });
 
   it.each(["/responses", "/chat/completions", "/messages"])("does not impose controls on %s without a published scale", async (endpoint) => {

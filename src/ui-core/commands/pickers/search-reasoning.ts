@@ -1,12 +1,13 @@
 import type { CommandInvocation } from "../../../app/commands/command.js";
-import { clearReasoningRejection, displayReasoningEfforts, effectiveThinkingEffort, modelCatalogFacts, modelReasoningEvidence, modelReasoningIsMandatory, modelSupportsThinking, routeReasoningIsMandatory } from "../../../llm/capabilities.js";
+import { clearReasoningRejection, displayReasoningEfforts, effectiveThinkingEffort, liveEffortsUnpublished, modelCatalogFacts, modelReasoningEvidence, modelReasoningIsMandatory, modelSupportsThinking, routeReasoningIsMandatory } from "../../../llm/capabilities.js";
 import { getConfig, getExaSearchType, getProviderModel, setActiveSearchProvider, setExaSearchType } from "../../../store/config.js";
 import { saveSessionModel as saveSessionThinking } from "../../../store/session-model.js";
 import { isGrokProvider, type GrokProviderId } from "../../../llm/grok-family.js";
 import { listProviderModels } from "../../../llm/model-discovery.js";
 import { gateways, mapGateways, type GatewayId } from "../../../llm/gateways/registry.js";
 import { customDefinitionFor, usesLiveCatalog } from "../../../llm/custom-profile-resolver.js";
-import { hasMainEffortKnowledge, resolvedMainEffort } from "../../../llm/main-effort-discovery.js";
+import { CEILING_LADDER, hasMainEffortKnowledge, mainEffortVerdict, resolvedMainEffort } from "../../../llm/main-effort-discovery.js";
+import { WIRE_EFFORT_SCALE } from "../../../llm/reasoning-controls.js";
 import { getSearchProviderKey, setSecret } from "../../../store/keys.js";
 import { assertSearchProvider, searchProviders } from "../../../tools/web/providers/provider.js";
 import { asExaSearchType, exaSearchTypeDescriptions, exaSearchTypes, searchProviderIds } from "../../../tools/web/types.js";
@@ -122,12 +123,20 @@ function applyExaSearchType(services: AppServices, type: ExaSearchType): void {
   services.session.notice("info", `exa search type → ${type}`);
 }
 
-function reasoningOptions(provider: ProviderId, model: string, values: readonly string[], current: ReasoningPreference): PickerOption[] {
+function shownEffort(provider: ProviderId, model: string, current: ReasoningPreference): string {
   const effective = effectiveThinkingEffort(provider, model, current);
-  const showUltra = !usesLiveCatalog(provider) && provider !== "subq" && values.some((value) => EFFORT_LEVELS.includes(value));
+  if (effective) return effective === "none" ? "off" : effective;
+  return current.enabled && liveEffortsUnpublished(provider, model) ? current.effort : "off";
+}
+
+function offersUltra(provider: ProviderId, values: readonly string[]): boolean {
+  return provider !== "subq" && values.some((value) => EFFORT_LEVELS.includes(value));
+}
+
+function reasoningOptions(provider: ProviderId, model: string, values: readonly string[], current: ReasoningPreference): PickerOption[] {
+  const showUltra = offersUltra(provider, values);
   const usesUltra = showUltra && current.enabled && current.ultra;
-  const displayedEffort = effective === "none" ? "off" : effective ?? "off";
-  const activeEffort = usesUltra ? "ultra" : displayedEffort;
+  const activeEffort = usesUltra ? "ultra" : shownEffort(provider, model, current);
   const descriptions: Readonly<Record<string, string>> = { ...REASONING_DESCRIPTIONS, on: "enable reasoning", ultra: ULTRA_DESCRIPTION };
   return (showUltra ? [...values, "ultra"] : values).map((value) => ({
     value,
@@ -175,18 +184,18 @@ async function refreshEffortPicker(services: AppServices, invocation: CommandInv
   showReasoningPicker(services, invocation, provider, model);
 }
 
+function warnsOnUnlistedEffort(provider: ProviderId): boolean {
+  return usesLiveCatalog(provider) || (provider !== "meta" && Object.hasOwn(REFRESHING_EFFORT_LABELS, provider));
+}
+
 function effortWarning(provider: ProviderId, values: readonly string[], value: string): string | undefined {
-  if (values.includes(value)) return undefined;
-  if (usesLiveCatalog(provider)) {
-    const label = effortProviderLabel(provider);
-    return values.length ? `Supported ${label} efforts: ${values.join(", ")}` : `${label} reported no effort levels for this model. Try /model refresh.`;
-  }
-  if (provider === "subq") return values.length ? `Supported SubQ efforts: ${values.join(", ")}` : "This SubQ model has no adjustable effort controls.";
-  if (provider === "antigravity") return values.length ? `Supported Antigravity efforts: ${values.join(", ")}` : "This Antigravity model has no adjustable effort controls.";
-  if (provider === "opencode-go") return values.length ? `Supported OpenCode Go efforts: ${values.join(", ")}` : "This OpenCode Go model has no adjustable effort controls.";
-  if (!isGrokProvider(provider)) return undefined;
-  if (value === "ultra" && values.some((level) => level !== "off")) return undefined;
-  return values.length ? `Supported Grok efforts: ${values.join(", ")}` : "This Grok model has no advertised effort controls.";
+  if (values.includes(value) || (value === "ultra" && offersUltra(provider, values))) return undefined;
+  if (!warnsOnUnlistedEffort(provider)) return undefined;
+  const label = isGrokProvider(provider) ? "Grok" : effortProviderLabel(provider);
+  if (values.length) return `Supported ${label} efforts: ${values.join(", ")}`;
+  return usesLiveCatalog(provider)
+    ? `${label} reported no effort levels for this model. Try /model refresh.`
+    : `This ${label} model has no adjustable effort controls.`;
 }
 
 function showReasoningPicker(services: AppServices, invocation: CommandInvocation, provider: ProviderId, model: string): void {
@@ -194,7 +203,7 @@ function showReasoningPicker(services: AppServices, invocation: CommandInvocatio
   if (invocation.args) {
     const arg = invocation.args.trim().toLowerCase();
     const value = (usesLiveCatalog(provider) || isGrokProvider(provider)) && arg === "none" ? "off" : arg;
-    const warning = effortWarning(provider, values, value);
+    const warning = liveEffortsUnpublished(provider, model) ? undefined : effortWarning(provider, values, value);
     if (warning) {
       services.session.notice("warn", warning);
       return;
@@ -241,6 +250,22 @@ function adjustableEffortOptions(provider: ProviderId, accepted: readonly string
   return scale;
 }
 
+function catalogOptionValues(provider: ProviderId, model: string, accepted: readonly string[]): readonly string[] {
+  const values = liveEffortsUnpublished(provider, model)
+    ? probedOptionValues(provider, model, accepted)
+    : accepted.map((effort) => effort === "none" ? "off" : effort);
+  return values.filter((effort) => effort in REASONING_DESCRIPTIONS);
+}
+
+function probedOptionValues(provider: ProviderId, model: string, accepted: readonly string[]): readonly string[] {
+  const advertised = accepted.filter((effort) => effort !== "none");
+  const levels = advertised.length && !hasMainEffortKnowledge(provider, model)
+    ? advertised
+    : WIRE_EFFORT_SCALE.filter((effort) => effort !== "none" && (mainEffortVerdict(provider, model, effort) ?? CEILING_LADDER.includes(effort)));
+  const canDisable = !routeReasoningIsMandatory(provider, model) && mainEffortVerdict(provider, model, "none") !== false;
+  return canDisable ? ["off", ...levels] : levels;
+}
+
 export function reasoningOptionValues(provider: ProviderId, model: string): readonly string[] {
   if (provider === "opencode-go") {
     const facts = modelCatalogFacts(provider, model);
@@ -260,7 +285,7 @@ export function reasoningOptionValues(provider: ProviderId, model: string): read
   }
   const accepted = displayReasoningEfforts(provider, model) ?? [];
   if (provider === "subq") return accepted;
-  if (usesLiveCatalog(provider) || isGrokProvider(provider)) return accepted.map((effort) => effort === "none" ? "off" : effort).filter((effort) => effort in REASONING_DESCRIPTIONS);
+  if (usesLiveCatalog(provider) || isGrokProvider(provider)) return catalogOptionValues(provider, model, accepted);
   const supportsThinking = modelSupportsThinking(provider, model);
   const evidence = modelReasoningEvidence(provider, model);
   if (provider === "antigravity" && !supportsThinking) return [];
@@ -280,16 +305,18 @@ function familyReasoningIsMandatory(
   published: { readonly mandatory?: boolean | undefined } | undefined,
 ): boolean {
   if (provider === "antigravity") return true;
+  if (mainEffortVerdict(provider, model, "none") === true) return false;
   const facts = published ?? (provider === "river" ? modelCatalogFacts(provider, model)?.reasoning : undefined);
   return facts?.mandatory !== false && modelReasoningIsMandatory(model);
 }
 
 function reasoningPickerTitle(provider: ProviderId, model: string): string {
-  if (usesLiveCatalog(provider)) return `Reasoning · ${effortProviderLabel(provider)} · via catalog`;
+  if (usesLiveCatalog(provider)) {
+    const source = liveEffortsUnpublished(provider, model) ? "checked on use" : "via catalog";
+    return `Reasoning · ${effortProviderLabel(provider)} · ${source}`;
+  }
   const evidence = modelReasoningEvidence(provider, model);
-  const published = provider === "cline" || provider === "meta" || provider === "sarvam" || provider === "opencode-go"
-    ? modelCatalogFacts(provider, model)?.reasoning
-    : undefined;
+  const published = pickerReasoningCatalog(provider, model);
   const status =
     familyReasoningIsMandatory(provider, model, published) || routeReasoningIsMandatory(provider, model)
       ? "always on"
@@ -366,6 +393,7 @@ function leaveUltra(services: AppServices, patch: { enabled: boolean; effort?: R
 }
 
 function hasKnownEffortCeiling(provider: ProviderId, model: string): boolean {
+  if (liveEffortsUnpublished(provider, model)) return resolvedMainEffort(provider, model, "max") !== undefined;
   return (displayReasoningEfforts(provider, model)?.length ?? 0) > 0 || hasMainEffortKnowledge(provider, model);
 }
 

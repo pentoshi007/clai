@@ -13,6 +13,7 @@ import {
   readLearnedVisionEntry,
 } from "../learned-capabilities.js";
 import { clearRouteDialectRegistry } from "../route-dialect-registry.js";
+import { restoreMainEfforts } from "../main-effort-discovery.js";
 
 export const reasoningUnsupportedModels = new Set<string>();
 
@@ -144,6 +145,15 @@ function applyLearnedRouteEntry(key: string, entry: LearnedRouteEntry): void {
         .filter(Boolean),
     );
   }
+  restoreProbedRoute(key, entry);
+}
+
+function restoreProbedRoute(key: string, entry: LearnedRouteEntry): void {
+  const accepted = catalogReasoningEfforts.get(key);
+  const sep = key.indexOf(":");
+  if (!entry.rejectedEfforts || !accepted || sep < 0) return;
+  wireRejectionEfforts.set(key, accepted);
+  restoreMainEfforts(key.slice(0, sep) as ProviderId, key.slice(sep + 1), accepted, entry.rejectedEfforts);
 }
 
 export function reloadLearnedCapabilities(): void {

@@ -63,7 +63,7 @@ export function mapResponsesEffort(effort: string): string {
 }
 
 export function responsesReasoningSummary(effort: string): string {
-  if (effort === "xhigh" || effort === "high") return "detailed";
+  if (effort === "max" || effort === "xhigh" || effort === "high") return "detailed";
   if (effort === "medium") return "concise";
   return "auto";
 }

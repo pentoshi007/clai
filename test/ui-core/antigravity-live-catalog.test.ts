@@ -195,5 +195,9 @@ describe("antigravity live model and effort pickers", () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(notice).toHaveBeenCalledWith("warn", "Supported Antigravity efforts: low, high");
+
+    await handleReasoning(app, { name: "effort", args: "ultra" });
+
+    expect(app.session.getState().thinking).toEqual({ enabled: true, effort: "max", ultra: true });
   });
 });

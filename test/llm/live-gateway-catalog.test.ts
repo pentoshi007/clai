@@ -10,7 +10,14 @@ import { normalizeProvider } from "../../src/llm/provider.js";
 
 const auth = { apiKey: "fixture-key" };
 const entry = { id: "gpt-5", context_length: 41123, max_output_tokens: 7192, reasoning_efforts: ["low", "max"] };
+const nexusRow = {
+  id: "accounts/fireworks/models/gpt-oss-120b", object: "model", context_length: 41123,
+  use_cases: ["coding"], input_modalities: ["text"], output_modalities: ["text"],
+};
 const response = (...data: unknown[]) => Response.json({ data });
+const catalogFixture = (id: string) => id === "fireworks-nexus"
+  ? { row: nexusRow, model: "gpt-oss-120b", efforts: [], sent: undefined }
+  : { row: entry, model: entry.id, efforts: ["low", "max"], sent: "max" };
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -21,27 +28,28 @@ afterEach(() => {
 
 describe("live gateway catalogs", () => {
   it.each(gatewayIds)("uses only server limits and efforts for %s, including after refresh", async (id) => {
-    const get = vi.fn().mockResolvedValueOnce(response(entry, { id: "embed-small" }))
-      .mockResolvedValueOnce(response({ id: entry.id, reasoning: true }))
+    const { row, model, efforts, sent } = catalogFixture(id);
+    const get = vi.fn().mockResolvedValueOnce(response(row, { id: "embed-small" }))
+      .mockResolvedValueOnce(response({ id: model, reasoning: true }))
       .mockResolvedValueOnce(response());
     vi.stubGlobal("fetch", get);
     expect(normalizeProvider(id)).toBe(id);
     const catalog = createGatewayCatalog(id);
-    expect(await catalog.listModels(auth)).toEqual([entry.id]);
-    expect(providerAdvertisedContextWindow(id, entry.id)).toBe(41123);
-    expect(displayReasoningEfforts(id, entry.id)).toEqual(["low", "max"]);
-    expect(effectiveThinkingEffort(id, entry.id, { enabled: true, effort: "high" })).toBe("max");
+    expect(await catalog.listModels(auth)).toEqual([model]);
+    expect(providerAdvertisedContextWindow(id, model)).toBe(41123);
+    expect(displayReasoningEfforts(id, model)).toEqual(efforts);
+    expect(effectiveThinkingEffort(id, model, { enabled: true, effort: "high" })).toBe(sent);
     expect(get).toHaveBeenCalledWith(id === "fireworks-nexus" ? "https://api.fireworks.ai/v1/serverless/models?use_cases=coding" : `${gateways[id].baseUrl}/models`,
       expect.objectContaining({ headers: expect.objectContaining({ authorization: `Bearer ${auth.apiKey}` }), redirect: "error" }));
     invalidateModelLists(id);
     await catalog.listModels({ ...auth, baseUrl: "https://example.test/v1" });
-    expect(displayReasoningEfforts(id, entry.id)).toEqual([]);
-    expect(effectiveThinkingEffort(id, entry.id, { enabled: true, effort: "high" })).toBeUndefined();
-    expect(providerAdvertisedContextWindow(id, entry.id)).toBeUndefined();
-    expect(resolveContextWindow({ provider: id, model: entry.id }).source).toBe("default");
+    expect(displayReasoningEfforts(id, model)).toEqual([]);
+    expect(effectiveThinkingEffort(id, model, { enabled: true, effort: "high" })).toBeUndefined();
+    expect(providerAdvertisedContextWindow(id, model)).toBeUndefined();
+    expect(resolveContextWindow({ provider: id, model }).source).toBe("default");
     invalidateModelLists(id);
     expect(await catalog.listModels(auth)).toEqual([]);
-    expect(modelCatalogFacts(id, entry.id)).toBeUndefined();
+    expect(modelCatalogFacts(id, model)).toBeUndefined();
   });
 
   it("joins RouterPlus public limits only to authenticated IDs without leaking credentials", async () => {
@@ -57,9 +65,9 @@ describe("live gateway catalogs", () => {
   });
 
   it("inherits Nexus metadata on published short aliases only", () => {
-    const rows = parseGatewayModels("fireworks-nexus", { data: [{ ...entry, id: "accounts/fireworks/models/test", aliases: ["accounts/fireworks/routers/new"], supports_image_input: true, supports_tools: false }] });
+    const rows = parseGatewayModels("fireworks-nexus", { data: [{ ...nexusRow, id: "accounts/fireworks/models/test", aliases: ["accounts/fireworks/routers/new"], input_modalities: ["text", "image"] }] });
     expect(rows.map((facts) => facts.id)).toEqual(["test", "new"]);
-    expect(rows[1]).toMatchObject({ vision: true, tools: false, contextTokens: 41123, canonicalModel: "test" });
+    expect(rows[1]).toMatchObject({ vision: true, contextTokens: 41123, canonicalModel: "test" });
   });
 
   it("honors Command Code endpoint restrictions and ignores non-chat APIs", () => {
@@ -107,9 +115,9 @@ describe("live gateway catalogs", () => {
 });
 
 it("rejects a cyclic Nexus cursor instead of publishing a truncated catalog", async () => {
-  const get = vi.fn(async () => Response.json({ data: [entry], nextPageToken: "same" }));
+  const get = vi.fn(async () => Response.json({ data: [nexusRow], nextPageToken: "same" }));
   vi.stubGlobal("fetch", get);
   await expect(createGatewayCatalog("fireworks-nexus").listModels(auth)).rejects.toThrow("pagination");
   expect(get).toHaveBeenCalledTimes(2);
-  expect(modelCatalogFacts("fireworks-nexus", entry.id)).toBeUndefined();
+  expect(modelCatalogFacts("fireworks-nexus", "gpt-oss-120b")).toBeUndefined();
 });

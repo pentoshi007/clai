@@ -243,6 +243,15 @@ describe("streamed main-agent effort discovery", () => {
   });
 });
 
+it("sends max unchanged on the platform Fireworks Responses wire", async () => {
+  const transport = installTransport(successful);
+  await completeWithProvider({ ...request("fireworks"), model: "accounts/fireworks/models/deepseek-v4p1-flash" });
+  const sent = transport.generations.at(-1)!;
+  expect(sent.url).toMatch(/\/responses$/);
+  expect(sent.body).toMatchObject({ reasoning: { effort: "max", summary: "detailed" } });
+  expect(sent.body).not.toHaveProperty("include");
+});
+
 it("reuses a validation response's supported list instead of issuing more effort probes", async () => {
   const transport = installTransport((record) => ["low", "high"].includes(String(effortOf(record)))
     ? successful(record)
@@ -260,7 +269,7 @@ it("does not repeat rejected efforts when the entire ladder is unsupported", asy
     ? successful(record)
     : jsonResponse({ error: { message: "reasoning_effort is unsupported" } }, 400));
   await completeWithProvider(request("river"));
-  expect(transport.generations.map(effortOf)).toEqual(["max", "xhigh", "high", "medium", "low", "minimal", "none", undefined]);
+  expect(transport.generations.map(effortOf)).toEqual(["max", "xhigh", "high", "medium", "low", undefined]);
   const before = transport.generations.length;
   await completeWithProvider(request("river"));
   expect(transport.generations.slice(before).map(effortOf)).toEqual([undefined]);

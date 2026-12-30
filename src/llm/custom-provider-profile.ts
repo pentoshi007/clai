@@ -20,6 +20,7 @@ import {
   catalogLayerFor,
   directDeepSeekV4Layer,
   modelFamilyLayerFor,
+  observedRouteProfile,
 } from "./provider-profiles.js";
 import type { ReasoningStyle } from "./http.js";
 import type { CachePolicyKind, LimitSource } from "./provider-profile.js";
@@ -162,13 +163,13 @@ export function customProviderProfileFor(input: {
   baseUrl: string;
 }): ProviderProfile | undefined {
   const def = customDefinitionFor(input.provider);
-  return resolveCustomProviderProfile({
+  return observedRouteProfile(resolveCustomProviderProfile({
     id: input.provider,
     model: input.model,
     baseUrl: input.baseUrl,
     api: def?.api,
     profile: def?.profile,
-  });
+  }));
 }
 
 export function customReasoningStyle(

@@ -27,6 +27,7 @@ import { isOperationPolicyError } from "../operation-ledger.js";
 import { runGenerationAttempt, withUnrecordedTransport } from "../operation-usage.js";
 import {
   needsEffortPreflight,
+  omissionKeepsReasoning,
   runEffortPreflight,
   PREFLIGHT_MAX_TOKENS,
   PREFLIGHT_MESSAGES,
@@ -35,7 +36,7 @@ import {
 } from "../wire/effort-preflight.js";
 import { withSendableImages } from "../wire/image-payloads.js";
 import { isModelNotFoundError, shouldContinueEffortLadder, shouldContinueEffortPreflight, shouldEnterEffortLadder } from "./error-classification.js";
-import { forgetMainEffort, resolvedMainEffort, withMainEffortProbe } from "../main-effort-discovery.js";
+import { forgetMainEffort, hasMainEffortKnowledge, mainEffortVerdict, resolvedMainEffort, withMainEffortProbe } from "../main-effort-discovery.js";
 import type { LlmProvider, ProviderAuth } from "../provider.js";
 import { legacyReasoningBlockFromArtifacts } from "../reasoning-artifacts.js";
 import { clonePlain } from "../plain-clone.js";
@@ -259,39 +260,65 @@ async function probeEffort(
   input: EffortPreflightInput,
   effort: ReasoningEffort,
 ): Promise<EffortProbeOutcome> {
+  const { providerId, model } = input;
   const probe = probeRequestFor(input.request, effort);
   const main = input.request.purpose === "turn";
+  const exact = main || usesLiveCatalog(providerId) || hasMainEffortKnowledge(providerId, model);
   const run = () => withUnrecordedTransport(
     () => input.provider.complete(probe, input.auth, input.onStatus),
     PREFLIGHT_MAX_TOKENS,
   );
   try {
-    if (main) await withMainEffortProbe({ provider: input.providerId, model: input.model, effort }, run);
+    if (exact) await withMainEffortProbe({ provider: providerId, model, effort }, run);
     else await run();
     return "accepted";
   } catch (error) {
-    if (!main) return shouldContinueEffortLadder(error) ? "unsupported" : "abort";
-    if (!shouldContinueEffortPreflight(error)) throw error;
-    const acceptedEfforts = reasoningRejectionAdvice(error)?.acceptedEfforts;
+    const rejected = exact ? shouldContinueEffortPreflight(error) : shouldContinueEffortLadder(error);
+    if (!rejected) {
+      if (main) throw error;
+      return "abort";
+    }
+    const acceptedEfforts = main ? reasoningRejectionAdvice(error)?.acceptedEfforts : undefined;
     return acceptedEfforts?.length ? { acceptedEfforts } : "unsupported";
   }
 }
 
 function canProbeEffort(input: EffortPreflightInput): boolean {
-  return !input.singleDispatch && !usesLiveCatalog(input.providerId) && input.providerId !== "codex" && input.providerId !== "subq" && !isGrokProvider(input.providerId);
+  return !input.singleDispatch && input.providerId !== "codex" && input.providerId !== "subq" && !isGrokProvider(input.providerId);
+}
+
+function probedEffort(
+  providerId: ProviderId,
+  thinking: CompletionRequest["thinking"],
+): ReasoningEffort | undefined {
+  if (!thinking) return undefined;
+  if (thinking.enabled) return thinking.effort;
+  return thinking.effort === "none" || omissionKeepsReasoning(providerId) ? "none" : undefined;
+}
+
+function reportPreflightEffort(input: EffortPreflightInput, requested: ReasoningEffort): void {
+  const { providerId, model, onStatus } = input;
+  const effective = resolvedMainEffort(providerId, model, requested);
+  if (effective) {
+    onStatus?.(`i ${providerId}/${model} reasoning effort → ${effective === "none" ? "off" : effective}`);
+    return;
+  }
+  if (requested === "none" && mainEffortVerdict(providerId, model, "none") === false) {
+    onStatus?.(`i ${providerId}/${model} cannot turn reasoning off · using the provider default`);
+  }
 }
 
 export async function preflightEffort(
   input: EffortPreflightInput,
 ): Promise<void> {
   if (!canProbeEffort(input)) return;
-  const thinking = input.request.thinking;
-  if (!thinking || (!thinking.enabled && thinking.effort !== "none")) return;
+  const requested = probedEffort(input.providerId, input.request.thinking);
+  if (!requested) return;
   const route: EffortPreflightRoute = {
     providerId: input.providerId,
     model: input.model,
     endpoint: input.auth.baseUrl,
-    requested: thinking.effort,
+    requested,
     purpose: input.request.purpose,
     rejectedEffort: input.rejectedEffort,
   };
@@ -301,10 +328,7 @@ export async function preflightEffort(
     `i ${input.providerId}/${input.model} checking which reasoning efforts it accepts`,
   );
   await runEffortPreflight(route, (effort) => probeEffort(input, effort));
-  if (route.purpose === "turn") {
-    const effective = resolvedMainEffort(input.providerId, input.model, thinking.effort);
-    if (effective) input.onStatus?.(`i ${input.providerId}/${input.model} reasoning effort → ${effective === "none" ? "off" : effective}`);
-  }
+  if (route.purpose === "turn") reportPreflightEffort(input, requested);
 }
 
 export async function recoverRejectedMainEffort(
@@ -315,9 +339,10 @@ export async function recoverRejectedMainEffort(
   if (request.purpose !== "turn" || !canProbeEffort(input)) return undefined;
   if (!request.thinking || reasoningRejectionAdvice(error)?.acceptedEfforts.length) return undefined;
   if (!shouldEnterEffortLadder(error, request.thinking, providerId, model, singleDispatch)) return undefined;
-  const rejectedEffort = effectiveThinkingEffort(providerId, model, request.thinking) ?? request.thinking.effort;
+  const requested = request.thinking.enabled ? request.thinking.effort : "none";
+  const rejectedEffort = effectiveThinkingEffort(providerId, model, request.thinking) ?? requested;
   await preflightEffort({ ...input, rejectedEffort });
-  const effort = resolvedMainEffort(providerId, model, request.thinking.effort);
+  const effort = resolvedMainEffort(providerId, model, requested);
   if (effort === undefined || effort === rejectedEffort) return undefined;
   return { ...request, thinking: { enabled: effort !== "none", effort } };
 }

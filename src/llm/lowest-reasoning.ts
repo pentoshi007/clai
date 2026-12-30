@@ -11,17 +11,26 @@ import {
   learnedRouteEfforts,
 } from "./capabilities.js";
 import { resolveBuiltInProfile } from "./provider-profiles.js";
+import { mainEffortFloorKnown } from "./main-effort-discovery.js";
+
+function floorVocabulary(
+  provider: ProviderId,
+  model: string,
+  profileEfforts: readonly string[],
+): readonly string[] {
+  if (!mainEffortFloorKnown(provider, model)) return [];
+  const learned = learnedRouteEfforts(provider, model);
+  if (learned?.length) return learned;
+  const declared = displayReasoningEfforts(provider, model);
+  return declared?.length ? declared : profileEfforts;
+}
 
 export function lowestReasoningPreference(
   provider: ProviderId,
   model: string,
 ): ReasoningPreference {
   const { reasoning } = resolveBuiltInProfile({ provider, model });
-  const learned = learnedRouteEfforts(provider, model);
-  const declared = displayReasoningEfforts(provider, model);
-  let accepted = reasoning.acceptedEfforts;
-  if (declared?.length) accepted = declared;
-  if (learned?.length) accepted = learned;
+  const accepted = floorVocabulary(provider, model, reasoning.acceptedEfforts);
   const disableByOmission =
     reasoning.disableForm === undefined ||
     reasoning.disableForm === "omit-control";

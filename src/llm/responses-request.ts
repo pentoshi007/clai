@@ -21,7 +21,7 @@ import {
 import { compileRequestPlan } from "./request-plan.js";
 import { modelCatalogFacts } from "./capabilities.js";
 import { isGrokProvider } from "./grok-family.js";
-import { hasMainEffortKnowledge, mainEffortProbe } from "./main-effort-discovery.js";
+import { hasMainEffortKnowledge, mainEffortProbe, mainEffortVerdict } from "./main-effort-discovery.js";
 import type { RequestPlanV1 } from "./request-plan.js";
 import type { ResponsesDialectConfig } from "./responses-config.js";
 import { stripImagesFromMessages } from "./wire/capability-errors.js";
@@ -356,6 +356,7 @@ function responsesReasoning(config: ResponsesDialectConfig, plan: RequestPlanV1,
   const payload = config.reasoningPayload(reasoning, model);
   if (!reasoning || config.providerId === "meta" || config.providerId === "sarvam") return payload;
   if (!hasMainEffortKnowledge(config.providerId, model)) return payload;
+  if (!reasoning.enabled && mainEffortVerdict(config.providerId, model, "none") === false) return payload;
   return { ...payload, effort: reasoning.enabled ? reasoning.effort : "none" };
 }
 

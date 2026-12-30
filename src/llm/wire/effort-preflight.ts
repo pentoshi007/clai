@@ -8,24 +8,33 @@ import {
   displayReasoningEfforts,
   isReasoningUnsupported,
   learnModelReasoningSupport,
+  liveEffortsUnpublished,
   markReasoningUnsupported,
   modelCatalogFacts,
   modelSupportsThinking,
   modelReasoningEfforts,
   registerWireRejectionEfforts,
+  routeReasoningIsMandatory,
   scopedRuntimeReasoningEffortsKnown,
 } from "../capabilities.js";
 import { WIRE_EFFORT_SCALE } from "../reasoning-controls.js";
 import { catalogEffortList } from "../catalog-facts.js";
+import { usesLiveCatalog } from "../custom-profile-resolver.js";
 import { resolveBuiltInProfile } from "../provider-profiles.js";
 import {
+  CEILING_LADDER,
+  FLOOR_LADDER,
   hasMainEffortKnowledge,
   isEffortControlDialect,
+  mainEffortFloorKnown,
+  mainEffortVerdict,
+  rejectedMainEfforts,
   rememberMainEffort,
+  rememberMainRejections,
   resetMainEffortKnowledge,
   resolvedMainEffort,
 } from "../main-effort-discovery.js";
-import { currentSessionAffinity } from "../session-affinity.js";
+import { currentIsolatedSessionAffinity, currentSessionAffinity } from "../session-affinity.js";
 
 export const PREFLIGHT_MESSAGES: ChatMessage[] = [
   { role: "user", content: "Reply with exactly: ok" },
@@ -45,16 +54,16 @@ export interface EffortPreflightRoute {
   rejectedEffort?: ReasoningEffort | undefined;
 }
 
-const SUBAGENT_ORDER: readonly ReasoningEffort[] = [
-  "none",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-];
+interface LadderResult {
+  readonly accepted: ReasoningEffort | undefined;
+  readonly rejected: readonly ReasoningEffort[];
+}
 
-const TURN_ORDER: readonly ReasoningEffort[] = [...WIRE_EFFORT_SCALE].reverse();
+const SKIPPED_PURPOSES: ReadonlySet<CompletionRequestPurpose> = new Set([
+  "compaction",
+  "evaluation",
+  "auxiliary",
+]);
 
 const MAX_PROBED_KEYS = 400;
 
@@ -64,9 +73,9 @@ const EFFORT_RANK = new Map<string, number>(
 
 const probedKeys = new Set<string>();
 
-const pendingProbes = new Map<string, Promise<ReasoningEffort | undefined>>();
+const pendingProbes = new Map<string, Promise<LadderResult>>();
 
-const probeOutcomes = new Map<string, ReasoningEffort | undefined>();
+const probeOutcomes = new Map<string, LadderResult>();
 
 function rankOf(effort: ReasoningEffort): number {
   return EFFORT_RANK.get(effort) ?? -1;
@@ -74,6 +83,10 @@ function rankOf(effort: ReasoningEffort): number {
 
 function isSubagentProbe(route: EffortPreflightRoute): boolean {
   return route.purpose === undefined;
+}
+
+export function omissionKeepsReasoning(provider: ProviderId): boolean {
+  return provider === "fireworks" || usesLiveCatalog(provider);
 }
 
 export function effortPreflightKey(route: EffortPreflightRoute): string {
@@ -88,76 +101,116 @@ export function effortPreflightKey(route: EffortPreflightRoute): string {
   ].join("|");
 }
 
-export function needsEffortPreflight(route: EffortPreflightRoute): boolean {
-  if (route.purpose === "compaction" || route.purpose === "evaluation" || route.purpose === "auxiliary") {
-    return false;
-  }
-  const key = effortPreflightKey(route);
-  const scopedKnown = isSubagentProbe(route)
+function scopedSubagentKnowledge(route: EffortPreflightRoute): boolean | undefined {
+  return isSubagentProbe(route)
     ? scopedRuntimeReasoningEffortsKnown(route.providerId, route.model)
     : undefined;
+}
+
+export function needsEffortPreflight(route: EffortPreflightRoute): boolean {
+  if (route.purpose && SKIPPED_PURPOSES.has(route.purpose)) return false;
+  const key = effortPreflightKey(route);
+  const scopedKnown = scopedSubagentKnowledge(route);
   if (scopedKnown !== undefined && probeOutcomes.has(key)) {
-    return probeOutcomes.get(key) !== undefined && !scopedKnown;
+    return probeOutcomes.get(key)!.accepted !== undefined && !scopedKnown;
   }
   if (!route.rejectedEffort && probedKeys.has(key)) return false;
-  if (isReasoningUnsupported(route.providerId, route.model)) return false;
-  if (route.providerId === "meta" && displayReasoningEfforts(route.providerId, route.model)?.length === 0) return false;
-  if (!isSubagentProbe(route)) {
-    const { providerId, model, requested } = route;
-    const profile = resolveBuiltInProfile({ provider: providerId, model });
-    if (!isEffortControlDialect(profile.reasoning.control.dialect)) return false;
-    if (modelCatalogFacts(providerId, model)?.reasoning?.supported === false) return false;
-    if (route.rejectedEffort) return true;
-    if (catalogEffortList(modelCatalogFacts(providerId, model)?.reasoning?.supportedEfforts)?.length) return false;
-    if (hasMainEffortKnowledge(providerId, model)) {
-      return resolvedMainEffort(providerId, model, requested) === undefined;
-    }
-  } else if (!modelSupportsThinking(route.providerId, route.model)) return false;
-  if (
-    route.providerId === "cline" &&
-    modelCatalogFacts("cline", route.model)?.reasoning?.supported !== undefined
-  ) return false;
-  return !displayReasoningEfforts(route.providerId, route.model)?.length;
+  if (!probesRoute(route)) return false;
+  return isSubagentProbe(route) ? needsFloorProbe(route) : needsCeilingProbe(route);
+}
+
+function probesRoute({ providerId, model }: EffortPreflightRoute): boolean {
+  if (usesLiveCatalog(providerId) && !liveEffortsUnpublished(providerId, model)) return false;
+  if (isReasoningUnsupported(providerId, model)) return false;
+  return !(providerId === "meta" && displayReasoningEfforts(providerId, model)?.length === 0);
+}
+
+function sendsEffortString({ providerId, model }: EffortPreflightRoute): boolean {
+  if (usesLiveCatalog(providerId)) return true;
+  const profile = resolveBuiltInProfile({ provider: providerId, model });
+  return isEffortControlDialect(profile.reasoning.control.dialect);
+}
+
+function needsCeilingProbe(route: EffortPreflightRoute): boolean {
+  if (!sendsEffortString(route)) return false;
+  const { providerId, model, requested } = route;
+  const published = modelCatalogFacts(providerId, model)?.reasoning;
+  if (published?.supported === false) return false;
+  if (route.rejectedEffort) return true;
+  if (catalogEffortList(published?.supportedEfforts)?.length) return false;
+  if (requested === "none" && omissionKeepsReasoning(providerId)) return needsOffProbe(providerId, model);
+  if (!hasMainEffortKnowledge(providerId, model)) return lacksDeclaredEfforts(providerId, model);
+  return resolvedMainEffort(providerId, model, requested) === undefined && probeOrder(route).length > 0;
+}
+
+function needsOffProbe(providerId: ProviderId, model: string): boolean {
+  return mainEffortVerdict(providerId, model, "none") === undefined &&
+    !routeReasoningIsMandatory(providerId, model);
+}
+
+function needsFloorProbe({ providerId, model, requested }: EffortPreflightRoute): boolean {
+  if (!modelSupportsThinking(providerId, model) && !liveEffortsUnpublished(providerId, model)) return false;
+  if (lacksDeclaredEfforts(providerId, model)) return true;
+  const asksForFloor = rankOf(requested) <= rankOf("low");
+  return asksForFloor && currentIsolatedSessionAffinity() !== undefined && !mainEffortFloorKnown(providerId, model);
+}
+
+function lacksDeclaredEfforts(providerId: ProviderId, model: string): boolean {
+  if (providerId === "cline" && modelCatalogFacts("cline", model)?.reasoning?.supported !== undefined) return false;
+  return !displayReasoningEfforts(providerId, model)?.length;
+}
+
+function ceilingOrder(requested: ReasoningEffort): readonly ReasoningEffort[] {
+  const rank = rankOf(requested);
+  const atOrBelow = CEILING_LADDER.filter((effort) => rankOf(effort) <= rank);
+  const above = CEILING_LADDER.filter((effort) => rankOf(effort) > rank).reverse();
+  return [...atOrBelow, ...above];
+}
+
+function recoveryOrder(route: EffortPreflightRoute, rejected: ReasoningEffort): readonly ReasoningEffort[] {
+  if (rejected === "none") return [];
+  const declared = hasMainEffortKnowledge(route.providerId, route.model)
+    ? undefined : modelReasoningEfforts(route.providerId, route.model);
+  return ceilingOrder(rejected).filter((effort) =>
+    effort !== rejected && (!declared?.length || declared.includes(effort)),
+  );
+}
+
+function candidateEfforts(route: EffortPreflightRoute): readonly ReasoningEffort[] {
+  if (isSubagentProbe(route)) return FLOOR_LADDER;
+  if (route.rejectedEffort) return recoveryOrder(route, route.rejectedEffort);
+  if (route.requested === "none") return ["none"];
+  return ceilingOrder(route.requested);
 }
 
 function probeOrder(route: EffortPreflightRoute): readonly ReasoningEffort[] {
-  if (isSubagentProbe(route)) return SUBAGENT_ORDER;
-  if (route.rejectedEffort) {
-    const declared = hasMainEffortKnowledge(route.providerId, route.model)
-      ? undefined : modelReasoningEfforts(route.providerId, route.model);
-    return TURN_ORDER.filter((effort) =>
-      rankOf(effort) < rankOf(route.rejectedEffort!) && (!declared?.length || declared.includes(effort)),
-    );
-  }
-  if (route.requested === "none") return ["none"];
-  return hasMainEffortKnowledge(route.providerId, route.model)
-    ? TURN_ORDER.filter((effort) => rankOf(effort) <= rankOf(route.requested))
-    : TURN_ORDER;
+  return candidateEfforts(route).filter((effort) =>
+    mainEffortVerdict(route.providerId, route.model, effort) !== false,
+  );
 }
 
 function settleProbedEfforts(
   route: EffortPreflightRoute,
-  accepted: ReasoningEffort,
+  { accepted, rejected }: LadderResult,
 ): void {
-  const index = rankOf(accepted);
-  if (index < 0) return;
-  const observed = isSubagentProbe(route)
-    ? WIRE_EFFORT_SCALE.slice(index)
-    : rememberMainEffort(route.providerId, route.model, route.requested, accepted);
-  registerWireRejectionEfforts(route.providerId, route.model, observed);
-  if (accepted !== "none") {
-    learnModelReasoningSupport(route.providerId, route.model);
+  const { providerId, model } = route;
+  const tracked = !isSubagentProbe(route) || hasMainEffortKnowledge(providerId, model);
+  if (tracked) rememberMainRejections(providerId, model, rejected);
+  if (!accepted) return;
+  const observed = tracked
+    ? rememberMainEffort(providerId, model, route.requested, accepted)
+    : WIRE_EFFORT_SCALE.slice(rankOf(accepted));
+  if (observed.some((effort) => effort !== "none")) {
+    registerWireRejectionEfforts(providerId, model, observed, tracked ? rejectedMainEfforts(providerId, model) : undefined);
   }
+  if (accepted !== "none") learnModelReasoningSupport(providerId, model);
 }
 
-function rememberProbeOutcome(
-  key: string,
-  outcome: ReasoningEffort | undefined,
-): void {
+function rememberProbeOutcome(key: string, result: LadderResult): void {
   probedKeys.delete(key);
   probedKeys.add(key);
   probeOutcomes.delete(key);
-  probeOutcomes.set(key, outcome);
+  probeOutcomes.set(key, result);
   while (probedKeys.size > MAX_PROBED_KEYS) {
     const oldest = probedKeys.keys().next().value!;
     probedKeys.delete(oldest);
@@ -165,37 +218,47 @@ function rememberProbeOutcome(
   }
 }
 
+function advertisedResult(
+  route: EffortPreflightRoute,
+  failed: ReasoningEffort,
+  advertised: readonly string[],
+  rejected: readonly ReasoningEffort[],
+): LadderResult {
+  const accepted = probeOrder(route).find((effort) => effort !== failed && advertised.includes(effort));
+  if (accepted) rememberMainEffort(route.providerId, route.model, route.requested, accepted, advertised);
+  const unadvertised = WIRE_EFFORT_SCALE.filter((effort) => !advertised.includes(effort));
+  return { accepted, rejected: [...rejected, ...unadvertised] };
+}
+
+async function climbLadder(
+  route: EffortPreflightRoute,
+  probe: (effort: ReasoningEffort) => Promise<EffortProbeOutcome>,
+): Promise<LadderResult> {
+  const rejected = route.rejectedEffort ? [route.rejectedEffort] : [];
+  for (const effort of probeOrder(route)) {
+    const known = mainEffortVerdict(route.providerId, route.model, effort);
+    const outcome = known ? "accepted" : await probe(effort);
+    if (outcome === "accepted") return { accepted: effort, rejected };
+    if (outcome === "abort") return { accepted: undefined, rejected };
+    if (typeof outcome === "object" && !isSubagentProbe(route)) {
+      return advertisedResult(route, effort, outcome.acceptedEfforts, rejected);
+    }
+    rejected.push(effort);
+  }
+  if (!isSubagentProbe(route) && route.requested !== "none") {
+    markReasoningUnsupported(route.providerId, route.model);
+  }
+  return { accepted: undefined, rejected };
+}
+
 async function probeEffortLadder(
   route: EffortPreflightRoute,
   probe: (effort: ReasoningEffort) => Promise<EffortProbeOutcome>,
   key: string,
-): Promise<ReasoningEffort | undefined> {
-  let accepted: ReasoningEffort | undefined;
-  let exhausted = true;
-  for (const effort of probeOrder(route)) {
-    const outcome = await probe(effort);
-    if (typeof outcome === "object" && !isSubagentProbe(route)) {
-      accepted = probeOrder(route).find((candidate) =>
-        rankOf(candidate) < rankOf(effort) && outcome.acceptedEfforts.includes(candidate),
-      );
-      if (accepted) rememberMainEffort(route.providerId, route.model, route.requested, accepted, outcome.acceptedEfforts);
-      exhausted = false;
-      break;
-    }
-    if (outcome === "abort") {
-      exhausted = false;
-      break;
-    }
-    if (outcome === "accepted") {
-      accepted = effort;
-      break;
-    }
-  }
-  if (exhausted && !accepted && !isSubagentProbe(route)) {
-    markReasoningUnsupported(route.providerId, route.model);
-  }
-  rememberProbeOutcome(key, accepted);
-  return accepted;
+): Promise<LadderResult> {
+  const result = await climbLadder(route, probe);
+  rememberProbeOutcome(key, result);
+  return result;
 }
 
 export async function runEffortPreflight(
@@ -204,28 +267,22 @@ export async function runEffortPreflight(
 ): Promise<void> {
   if (!needsEffortPreflight(route)) return;
   const key = effortPreflightKey(route);
-  const scopedKnown = isSubagentProbe(route)
-    ? scopedRuntimeReasoningEffortsKnown(route.providerId, route.model)
-    : undefined;
-  if (scopedKnown !== undefined && probeOutcomes.has(key)) {
-    const accepted = probeOutcomes.get(key);
-    if (accepted && !scopedKnown) settleProbedEfforts(route, accepted);
+  const scopedKnown = scopedSubagentKnowledge(route);
+  const settled = scopedKnown === undefined ? undefined : probeOutcomes.get(key);
+  if (settled) {
+    settleProbedEfforts(route, settled);
     return;
   }
   const pending = pendingProbes.get(key);
   if (pending) {
-    await pending;
-    const accepted = probeOutcomes.get(key);
-    if (scopedKnown !== undefined && accepted && !scopedKnown) {
-      settleProbedEfforts(route, accepted);
-    }
+    const result = await pending;
+    if (scopedKnown === false) settleProbedEfforts(route, result);
     return;
   }
   const run = Promise.resolve().then(() => probeEffortLadder(route, probe, key));
   pendingProbes.set(key, run);
   try {
-    const accepted = await run;
-    if (accepted) settleProbedEfforts(route, accepted);
+    settleProbedEfforts(route, await run);
   } finally {
     if (pendingProbes.get(key) === run) pendingProbes.delete(key);
   }

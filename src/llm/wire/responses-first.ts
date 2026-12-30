@@ -98,7 +98,7 @@ function genericResponsesConfig(
     },
     reasoningPayload(reasoning: ReasoningPreference | undefined) {
       if (!reasoning?.enabled) return undefined;
-      const effort = mapResponsesEffort(reasoning.effort);
+      const effort = providerId === "fireworks" ? reasoning.effort : mapResponsesEffort(reasoning.effort);
       return { effort, summary: responsesReasoningSummary(effort) };
     },
     bodyExtras(context: ResponsesBodyExtrasContext) {
@@ -115,7 +115,7 @@ function genericResponsesConfig(
       }
       return {
         store: false,
-        include: ["reasoning.encrypted_content"],
+        ...(providerId === "fireworks" ? {} : { include: ["reasoning.encrypted_content"] }),
         ...(customCache ? cachePolicyFields({
           provider: providerId,
           model: context.model,

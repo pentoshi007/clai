@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearModelCatalogFacts } from "../../src/llm/capabilities.js";
+import { clearModelCatalogFacts, resetReasoningKnowledge } from "../../src/llm/capabilities.js";
 import { resetCatalogPrefetchState } from "../../src/llm/catalog-prefetch.js";
 import { CATALOG_DEFAULT, gateways, gatewayIds } from "../../src/llm/gateways/registry.js";
 import { invalidateModelLists } from "../../src/llm/model-list-cache.js";
+import { completeWithProvider } from "../../src/llm/router.js";
+import { resetEffortPreflightForTesting } from "../../src/llm/wire/effort-preflight.js";
 import { createCompositionRoot, type AppServices } from "../../src/ui-core/bootstrap/composition-root.js";
 import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
 import { handleModel, handleProvider } from "../../src/ui-core/commands/picker-commands.js";
@@ -10,6 +12,8 @@ import { handleReasoning } from "../../src/ui-core/commands/pickers/search-reaso
 import { published } from "../llm/catalog-wire-fixtures.js";
 
 const apps: AppServices[] = [];
+const CHECKED_LADDER = ["off", "low", "medium", "high", "xhigh", "max", "ultra"];
+const ULTRA = { enabled: true, effort: "max", ultra: true };
 
 function setup(provider: "openkodo" | "fireworks-nexus" = "openkodo") {
   vi.stubEnv(gateways[provider].envVar, "picker-test-key");
@@ -32,6 +36,8 @@ afterEach(() => {
   resetCatalogPrefetchState();
   invalidateModelLists();
   clearModelCatalogFacts();
+  resetReasoningKnowledge();
+  resetEffortPreflightForTesting();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -52,7 +58,7 @@ describe("shared classic and native gateway pickers", () => {
     expect(options).toContainEqual(expect.objectContaining({ value: "fireworks" }));
   });
 
-  it("renders the live default and only the server's effort choices, including after refresh", async () => {
+  it("renders the server's effort choices, then the checked ladder once a refresh drops them", async () => {
     let data: Record<string, unknown>[] = [published, { id: "plain-model" }];
     vi.stubGlobal("fetch", async () => Response.json({ data }));
     const app = setup();
@@ -67,7 +73,7 @@ describe("shared classic and native gateway pickers", () => {
     });
     app.overlay.close();
     await handleReasoning(app, { name: "effort", args: "" });
-    expect(picker(app).options.map((option) => option.value)).toEqual(["off", "high"]);
+    expect(picker(app).options.map((option) => option.value)).toEqual(["off", "high", "ultra"]);
     app.overlay.close();
     await handleReasoning(app, { name: "effort", args: "low" });
     expect(notice).toHaveBeenCalledWith("warn", "Supported OpenKodo efforts: off, high");
@@ -76,8 +82,8 @@ describe("shared classic and native gateway pickers", () => {
     expect(picker(app).options[0]?.description).toBeUndefined();
     app.overlay.close();
     await handleReasoning(app, { name: "effort", args: "" });
-    expect(notice).toHaveBeenCalledWith("info", expect.stringContaining("no advertised effort controls"));
-    expect(app.overlay.getState().kind).not.toBe("picker");
+    expect(picker(app).title).toBe("Reasoning · OpenKodo · checked on use");
+    expect(picker(app).options.map((option) => option.value)).toEqual(CHECKED_LADDER);
   });
 });
 
@@ -130,7 +136,7 @@ it("shows every Nexus coding page, router and alias next to Auto and sends the s
   expect(app.session.getState().model).toBe("auto");
 });
 
-it("shows only live custom limits and effort choices, dropping removed capabilities on refresh", async () => {
+it("shows live custom limits and effort choices, then the checked ladder once a refresh drops them", async () => {
   const { addCustomProvider, removeCustomProvider } = await import("../../src/store/config.js");
   const { invalidateCustomProviderCache } = await import("../../src/llm/custom-providers.js");
   const provider = "private-catalog" as import("../../src/types.js").ProviderId;
@@ -153,19 +159,56 @@ it("shows only live custom limits and effort choices, dropping removed capabilit
     });
     app.overlay.close();
     await handleReasoning(app, { name: "effort", args: "" });
-    expect(picker(app).options.map((option) => option.value)).toEqual(["off", "high"]);
+    expect(picker(app).options.map((option) => option.value)).toEqual(["off", "high", "ultra"]);
     app.overlay.close();
     await handleReasoning(app, { name: "effort", args: "ultra" });
-    expect(notice).toHaveBeenCalledWith("warn", "Supported Private catalog efforts: off, high");
+    expect(notice).toHaveBeenCalledWith("info", `thinking → ultra · high for ${provider}/${published.id} · orchestration on`);
+    expect(app.session.getState().thinking).toEqual(ULTRA);
+    expect(app.session.subagents.enabled).toBe(true);
     data = [{ id: published.id }];
     await handleModel(app, { name: "model", args: "refresh" });
     expect(picker(app).options[0]?.description).toBeUndefined();
     app.overlay.close();
     await handleReasoning(app, { name: "effort", args: "" });
-    expect(notice).toHaveBeenCalledWith("info", expect.stringContaining("no advertised effort controls"));
+    expect(picker(app).title).toBe("Reasoning · Private catalog · checked on use");
+    expect(picker(app).options.map((option) => option.value)).toEqual(CHECKED_LADDER);
+    expect(picker(app).options.find((option) => option.active)?.value).toBe("ultra");
   } finally {
     app.dispose();
     removeCustomProvider(provider);
     invalidateCustomProviderCache(provider);
   }
+});
+
+it("runs ultra at the highest effort an unpublished route accepts", async () => {
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (String(input).includes("/models")) return Response.json({ data: [{ id: "plain-model" }] });
+    const effort = String((JSON.parse(String(init?.body)) as Record<string, unknown>).reasoning_effort);
+    sent.push(effort);
+    if (effort === "max" || effort === "xhigh") {
+      return Response.json({ error: { message: "Invalid request. Check the request parameters." } }, { status: 400 });
+    }
+    return Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
+  });
+  const app = setup();
+  app.session.setModel("plain-model");
+  const notice = vi.spyOn(app.session, "notice");
+  const pick = async (level: string) => {
+    notice.mockClear();
+    await handleReasoning(app, { name: "effort", args: level });
+    return notice.mock.calls[0]?.[1];
+  };
+  const turn = () => completeWithProvider({
+    provider: "openkodo", model: "plain-model", purpose: "turn",
+    messages: [{ role: "user", content: "hi" }], thinking: app.session.getState().thinking,
+  });
+
+  await pick("low");
+  await turn();
+  expect(await pick("ultra")).toContain("ultra · highest that works for openkodo/plain-model");
+  await turn();
+  expect(sent).toEqual(["low", "low", "max", "xhigh", "high", "high"]);
+  expect(await pick("ultra")).toContain("ultra · high for openkodo/plain-model");
+  expect(app.session.subagents.enabled).toBe(true);
 });

@@ -54,6 +54,18 @@ function cachePolicy(id: GatewayId, wire: GatewayWire, facts?: CatalogFacts): Pr
   return { kind: "automatic-prefix", cacheAffectingFields: fields };
 }
 
+function gatewayControl(
+  dialect: (typeof compatibleProtocols)[GatewayWire]["control"],
+  published: CatalogFacts["reasoning"],
+  efforts: readonly string[],
+  evidence: ProviderProfileLayer["evidence"],
+) {
+  const probeable = published?.supported !== false && !Array.isArray(published?.supportedEfforts);
+  return efforts.length || probeable
+    ? { dialect, status: "supported" as const, evidence }
+    : { dialect: "none" as const, status: "unsupported" as const, evidence };
+}
+
 export function gatewayProfile(id: GatewayId, model: string, facts?: CatalogFacts): ProviderProfileLayer {
   const wire = gatewayWire(id, model, facts);
   const protocol = compatibleProtocols[wire];
@@ -79,9 +91,7 @@ export function gatewayProfile(id: GatewayId, model: string, facts?: CatalogFact
     },
     reasoning: {
       generation: published?.supported === false ? "none" : published?.mandatory ? "mandatory" : "optional",
-      control: efforts.length
-        ? { dialect: protocol.control, status: "supported", evidence }
-        : { dialect: "none", status: "unsupported", evidence },
+      control: gatewayControl(protocol.control, published, efforts, evidence),
       acceptedEfforts: efforts,
       disable: efforts.includes("none") ? "supported" : "unsupported",
       disableForm: efforts.includes("none") ? "effort-none" : "none-documented",
