@@ -27,7 +27,7 @@ export interface TurnEndMarkup {
   incomplete?: boolean;
 }
 
-function readFields(source: string, start: number) {
+function readAttributeList(source: string, start: number) {
   const fields: TurnFields = {};
   let cursor = start;
   while (cursor < source.length) {
@@ -39,8 +39,22 @@ function readFields(source: string, start: number) {
     fields[name] = decodeAttribute(match[2] ?? match[3] ?? "");
     cursor = ATTRIBUTE.lastIndex;
   }
-  const close = /^\s*(\/?)>/.exec(source.slice(cursor));
-  if (close) return { fields, selfClosing: Boolean(close[1]), cursor: cursor + close[0].length };
+  return { fields, cursor };
+}
+
+function readFields(source: string, start: number) {
+  const parsed = readAttributeList(source, start);
+  if (!parsed) return;
+  const close = /^\s*(\/?)>/.exec(source.slice(parsed.cursor));
+  if (close) return { fields: parsed.fields, selfClosing: Boolean(close[1]), cursor: parsed.cursor + close[0].length };
+}
+
+function readBodyAttributes(body: string): TurnFields | undefined {
+  if (!/^(?:answer|reason|summary)\s*=\s*["']/i.test(body)) return;
+  const source = ` ${body}`;
+  const parsed = readAttributeList(source, 0);
+  if (!parsed || !Object.keys(parsed.fields).length || source.slice(parsed.cursor).trim()) return;
+  return parsed.fields;
 }
 
 const TURN_FIELD_KEYS = new Set(["answer", "summary", "reason"]);
@@ -65,6 +79,8 @@ function bodyFields(body: string): TurnFields | undefined {
   const fenced = /^```(?:json)?\s*(\{[\s\S]*\})\s*```$/i.exec(body);
   if (fenced) return jsonFields(fenced[1]!) ?? { answer: body };
   if (body.startsWith("{")) return jsonFields(body);
+  const attrs = readBodyAttributes(body);
+  if (attrs) return attrs;
   if (!/^<(?:reason|summary|answer)>/i.test(body)) return body ? { answer: body } : {};
   const fields: TurnFields = {};
   const tags = /<(reason|answer|summary)>([\s\S]*?)<\/\1>/gi;

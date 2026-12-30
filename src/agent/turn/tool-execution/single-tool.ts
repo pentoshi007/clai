@@ -758,6 +758,7 @@ export const runSingleTool = async (
       outcomeState: deps.outcomeState,
       maxSteps: deps.maxSteps,
       codingSession: deps.codingSession(),
+      identity: deps.session.identity,
       attemptCount: (attemptedCall) =>
         deps.loopGuard.getAttemptCount(attemptedCall.name, attemptedCall.args),
       moveTurn: deps.moveTurn,

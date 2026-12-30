@@ -54,7 +54,7 @@ const isMandatory = (content: string, hasSelectedSkills: boolean): boolean =>
 
 const outcomeContract: AgentPromptSection = {
   kind: "outcome",
-  content: "OUTCOME CONTRACT\nThe latest user task and subsequent user steering define the goal; internal/system notices are context, not new user tasks. Questions require grounded answers; directives require verified changes. Evidence must prove the requested outcome, otherwise report partial, blocked, failed, aborted, or paused_budget with remaining criteria.",
+  content: "OUTCOME CONTRACT\nThe latest user task and subsequent user steering define the goal; internal/system notices are context, not new user tasks. Questions require grounded answers; directives require verified changes. Evidence must prove the requested outcome, otherwise report partial, blocked, failed, or aborted (use paused_budget only when the user explicitly set a limit or requested a pause) with remaining criteria.",
   mandatory: true,
 };
 

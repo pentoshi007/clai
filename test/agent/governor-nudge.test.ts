@@ -109,4 +109,42 @@ describe("progress governor nudges", () => {
       }
     }
   });
+
+  it("never fires resource budget notices for autonomous hacker or pentest sessions", () => {
+    for (const variant of [
+      { identity: "hacker" as const, kind: "operation" as const },
+      { identity: undefined, kind: "pentest" as const },
+    ]) {
+      const wiring = makeWiring(false);
+      wiring.ports = {
+        ...wiring.ports,
+        identity: variant.identity,
+        attemptCount: () => 1,
+        outcomeState: {
+          ...wiring.ports.outcomeState,
+          outcome: { ...wiring.ports.outcomeState.outcome, kind: variant.kind },
+        },
+      };
+      for (let step = 1; step <= 250; step += 1) runNoDelta(wiring, step);
+      expect(governorNotes(wiring)).toHaveLength(0);
+    }
+  });
+
+  it("tells autonomous hacker sessions to pivot or park a single lead instead of stopping", () => {
+    const wiring = makeWiring(false);
+    wiring.ports = { ...wiring.ports, identity: "hacker" };
+    for (let step = 1; step <= 30; step += 1) runNoDelta(wiring, step);
+    const notes = governorNotes(wiring);
+    expect(notes).toHaveLength(2);
+    expect(notes.every((note) => !/stop and report/i.test(note.content))).toBe(true);
+    expect(notes[0]!.content).toContain("repetitive work requires reflection");
+    expect(notes[1]!.content).toContain("Update the plan");
+
+    wiring.state.lastGovernorReason = undefined;
+    wiring.state.governorReflects = 2;
+    runNoDelta(wiring, 31);
+    const third = governorNotes(wiring)[2]!.content;
+    expect(third).toContain("Pivot to a materially different dimension");
+    expect(third).not.toMatch(/stop and report/i);
+  });
 });

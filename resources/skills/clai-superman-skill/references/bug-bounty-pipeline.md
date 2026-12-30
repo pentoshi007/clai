@@ -51,7 +51,7 @@ See [coverage accounting](coverage-accounting.md#angle-files-and-close-out). Aud
 
 **Lead ledger:** one line per lead appended before spawning: `{id, surface, url/field, class, status: queued|dispatched|confirmed|dead, agent, report}`. Dedupe against it before spawning a duplicate; re-read it after compaction. Subagents return structured verdicts only (confirmed/dead, severity, minimal evidence path, one-line impact, phase/provider/model/effort); they do not write reports.
 
-**Stop condition:** a goal cycle ends at its agreed budget/time limit or when its goal is met (e.g. a target number of confirmed criticals, each with a working PoC, clear impact, and dedup check). Reaching the limit: start no new angle or subagent, collect running verdicts, file what is confirmed, release the browser, and stop.
+**Stop condition:** a goal cycle ends only when its goal is met (e.g. a target number of confirmed criticals, each with a working PoC, clear impact, and dedup check) or at an explicit user-agreed limit — never invent a cycle budget or stop early. Reaching a user-agreed limit: start no new angle or subagent, collect running verdicts, file what is confirmed, release the browser, and stop.
 
 ## Phase 6 — Triage: the So-What gate
 

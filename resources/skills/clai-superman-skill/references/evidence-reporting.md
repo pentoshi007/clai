@@ -215,9 +215,9 @@ Retest the original case on the remediated build with comparable identity, state
 
 ## Final reconciliation
 
-Compare scope and objectives against the ledger: assets, services, identities, tenants, features, states, trust boundaries, versions, observed anomalies and chain edges. Every material unresolved item needs a disposition and reason. Make budget exhaustion, absent credentials/hardware, unavailable services and forbidden impact visible.
+Compare scope and objectives against the ledger: assets, services, identities, tenants, features, states, trust boundaries, versions, observed anomalies and chain edges. Every material unresolved item needs a disposition and reason. Make any user-imposed limit exhaustion, absent credentials/hardware, unavailable services and forbidden impact visible.
 
-Declare completion only for the stated assessment boundary and evidence. If stopped early, use an honest status such as `partial`, `blocked` or `paused_budget`, name remaining work and preserve a concrete resumption point. Never hide unfinished testing behind a polished report.
+Declare completion only for the stated assessment boundary and evidence. If stopped early, use an honest status such as `partial` or `blocked` (use `paused_budget` only when the user explicitly set a limit or requested a pause), name remaining work and preserve a concrete resumption point. Never hide unfinished testing behind a polished report.
 
 ## When blocked on proof: research the next step
 

@@ -1,4 +1,5 @@
 import type { ChatMessage, ToolCall, ToolResult } from "../../types.js";
+import type { Identity } from "../../identity.js";
 import type { OutcomeEnvelope } from "../outcomes.js";
 import {
   recordFailedHypothesis,
@@ -25,6 +26,7 @@ export interface OutcomeAccountingPorts {
   readonly outcomeState: OutcomeEnvelope;
   readonly maxSteps: number;
   readonly codingSession: boolean;
+  readonly identity?: Identity | undefined;
   readonly attemptCount: (call: ToolCall) => number;
   readonly moveTurn: (to: "exploring", reason: string) => void;
   readonly deferMessage: (message: ChatMessage) => void;
@@ -71,7 +73,14 @@ const applySuccess = (
     isShellLaunch(input.call.name) && isPackageInstallCommand(command);
 };
 
-const governorMessage = (reason: string, reflects: number): string => {
+const isAutonomousHacker = (ports: OutcomeAccountingPorts): boolean =>
+  ports.identity === "hacker" || ports.outcomeState.outcome.kind === "pentest";
+
+const governorMessage = (
+  reason: string,
+  reflects: number,
+  autonomousHacker: boolean,
+): string => {
   if (reflects <= 1) {
     return `PROGRESS GOVERNOR: ${reason}. Reassess the current premise and choose the next action that can produce criterion-linked evidence.`;
   }
@@ -79,6 +88,12 @@ const governorMessage = (reason: string, reflects: number): string => {
     return (
       `PROGRESS GOVERNOR: ${reason}. Update the plan to match what you now know — ` +
       "task.update the current task, task.add the discovery, or task.update done what the evidence already settles — before running more tools."
+    );
+  }
+  if (autonomousHacker) {
+    return (
+      "PROGRESS GOVERNOR: this exact line of work has stopped producing new evidence. " +
+      "Pivot to a materially different dimension (identity, representation, state, timing, layer, oracle) or park this vector with a reopening condition and continue with the next unblocked in-scope surface."
     );
   }
   return (
@@ -95,17 +110,20 @@ const governActivity = (
   evidenceDelta: number,
   hypothesisDelta: number,
 ): void => {
+  const autonomousHacker = isAutonomousHacker(ports);
+  const extendedLoop = ports.codingSession || autonomousHacker;
   const governed = governProgress(state.governorState, "activity", {
     evidenceDelta,
     hypothesisDelta,
     repetitionScore: ports.attemptCount(input.call) > 1 ? 1 : 0,
+    resourceCost: autonomousHacker ? 0 : 1,
     policy: {
       resourceEnvelope: Math.max(12, ports.maxSteps),
-      emergencyCeiling: ports.codingSession
+      emergencyCeiling: extendedLoop
         ? Math.max(200, ports.maxSteps * 5)
         : Math.max(70, ports.maxSteps * 3),
-      reflectionAfterNoDelta: ports.codingSession ? 5 : 3,
-      pauseAfterNoDelta: ports.codingSession ? 24 : 6,
+      reflectionAfterNoDelta: extendedLoop ? 5 : 3,
+      pauseAfterNoDelta: extendedLoop ? 24 : 6,
       repetitionThreshold: 0.8,
     },
   });
@@ -116,7 +134,11 @@ const governActivity = (
   state.governorReflects += 1;
   ports.deferMessage({
     role: "system",
-    content: governorMessage(governed.reason, state.governorReflects),
+    content: governorMessage(
+      governed.reason,
+      state.governorReflects,
+      autonomousHacker,
+    ),
   });
 };
 

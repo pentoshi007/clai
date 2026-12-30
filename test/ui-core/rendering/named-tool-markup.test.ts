@@ -67,6 +67,7 @@ describe("named tool markup", () => {
     '<turn_end>\n```json\n{"reason":"4","summary":"Done."}\n```\n</turn_end>',
     '<turn.end reason="4">Done.</turn.end>',
     '<turn_end><reason>4</reason><summary>Done.</summary></turn_end>',
+    '<turn_end>\nreason="4"\nsummary="Done."\n</turn_end>',
     'turn.end({"reason":4,"summary":"Done."})',
     'turn_end\n{"reason":"4","answer":"Done."}',
   ])("routes explicit closure through normal turn.end validation %#", raw => {
@@ -150,6 +151,25 @@ describe("named tool markup", () => {
     spaced = pushStripChunk(spaced, `${first}\nHello `).stream;
     spaced = pushStripChunk(spaced, "world.").stream;
     expect(spaced.text).toBe("\nHello world.");
+  });
+
+  it("parses multiline key-value turn_end bodies without treating ordinary prose as attributes", () => {
+    const raw =
+      '<turn_end>\nreason="only_human_blockers"\nsummary="F-01 confirmed.\nRemaining: Akamai sensor data."\n</turn_end>';
+    expect(parseAllToolCalls(raw)).toEqual([
+      {
+        name: "turn.end",
+        args: {
+          reason: "only_human_blockers",
+          summary: "F-01 confirmed.\nRemaining: Akamai sensor data.",
+        },
+      },
+    ]);
+    expect(stripSentinelTokens(raw)).toBe("F-01 confirmed.\nRemaining: Akamai sensor data.");
+    checkStream(raw, "F-01 confirmed.\nRemaining: Akamai sensor data.");
+    const prose = '<turn_end>reason="4" and more plain text</turn_end>';
+    expect(parseAllToolCalls(prose)).toEqual([]);
+    expect(stripSentinelTokens(prose)).toBe('reason="4" and more plain text');
   });
 
   it("releases ordinary withheld prose on turn-aborted without leaking incomplete tool prefixes", async () => {
