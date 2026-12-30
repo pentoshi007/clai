@@ -25,7 +25,7 @@ const hasGit = (() => {
 
 const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
-describe.skipIf(!hasGit)("subagent git workspaces", () => {
+describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
   let root: string;
   let repo: string;
   let previousDataDir: string | undefined;

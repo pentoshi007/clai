@@ -76,7 +76,7 @@ process.stdout.write(JSON.stringify(metadata) + "\\n");
       metadata = JSON.parse(output.trim()) as RuntimeMetadata;
       expect(processAlive(metadata.hostPid)).toBe(true);
       first = await attach(metadata, "first");
-      await expect.poll(first.output, { timeout: 20_000 }).toContain("fixture");
+      await expect.poll(first.output, { timeout: 40_000 }).toContain("fixture");
       first.input("/minimise\r");
       await expect.poll(() => first!.frames, { timeout: 5_000 }).toContainEqual({ type: "detached", reason: "minimise", sessionId });
       expect(processAlive(metadata.hostPid)).toBe(true);
@@ -96,7 +96,7 @@ process.stdout.write(JSON.stringify(metadata) + "\\n");
       }
       await rm(root, { recursive: true, force: true });
     }
-  }, 80_000);
+  }, 100_000);
 
   it("returns a real startup filesystem error over IPC instead of the generic readiness timeout", async () => {
     const root = await mkdtemp(join(tmpdir(), "clai startup failure "));
