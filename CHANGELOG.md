@@ -1,5 +1,28 @@
 # Changelog
 
+## v6.4.0 — 2026-12-30
+
+### Six new providers and native custom APIs
+
+- Add Fireworks/Nexus (`nexus`), RouterPlus, Tarka, OpenKodo, OpenDesign Router and Command Code. Model lists, context and output limits and `/effort` choices come from each provider's live catalog.
+- Keep `fireworks`/`fw` on the credit-based platform route. Nexus has its own saved key, a coding-model catalog with aliases and optional Nexus Auto, and reports exhausted credits separately from rate limits.
+- Give custom providers an API type (Chat Completions, Responses or Anthropic Messages) with model discovery in the picker and manual entry when it is unavailable. Keyless, custom-header and older definitions keep working.
+
+### Effort and reasoning
+
+- Where a live catalog lists no effort levels, try `max`, `xhigh`, `high`, `medium` and `low` from the top and keep the first one the server accepts.
+- Offer `ultra` (highest level plus orchestration) on live routes too, including a typed `/effort ultra`. SubQ still excludes it.
+- On Fireworks, send `max` as `max` instead of `xhigh`.
+- Read Meta model limits and effort levels from Meta's catalog, falling back to documented values for Muse models.
+
+### Kiro parity with `kiro-cli` 3.14.0
+
+- Send requests the way the CLI does: `runtime.kiro.dev` first with its headers and body, `/v1/responses` only when Kiro's feature flag enables it, and the old `q.` and `codewhisperer` hosts only as fallbacks.
+- Replay reasoning from every same-model turn, send the model's default effort when none is chosen, and stop sending effort probes that spent credits.
+- Report mid-stream throttling, validation and service errors that were ignored, honor retry-after hints, and warn after 60 seconds of stream silence, aborting after 300.
+- Stream reasoning summaries live, show a steered prompt before the reply, and repair histories with unanswered tool calls.
+- Use the `management.kiro.dev` control plane for usage, models and profiles, with the old APIs as fallback, send the CLI's headers on device sign-in and token refresh, and count cached and uncached input tokens in `/usage`.
+
 ## v6.3.0 — 2026-12-30
 
 ### Subagents as first-class agent views
