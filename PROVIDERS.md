@@ -109,6 +109,12 @@ Exported environment variables work directly without saving them to disk when no
 | DeepSeek | `deepseek` | `DEEPSEEK_API_KEY` | — |
 | ExpLabs | `explabs` | `EXPLABS_API_KEY` | — |
 | Fireworks | `fireworks` (`fw`) | `FIREWORKS_API_KEY` | — |
+| [Fireworks/Nexus](https://docs.fireworks.ai/nexus/apis-and-sdks) | `fireworks-nexus` (`nexus`, `fireworks/nexus`) | `FIREWORKS_NEXUS_API_KEY` or `FIREWORKS_API_KEY` | `FIREWORKS_NEXUS_BASE_URL` |
+| [RouterPlus](https://app.routerplus.com/docs/api-responses) | `routerplus` | `ROUTERPLUS_API_KEY` or `TM_API_KEY` | `ROUTERPLUS_BASE_URL` |
+| [Tarka](https://tarkahq.com/docs/api/inference/) | `tarka` | `TARKA_API_KEY` | `TARKA_BASE_URL` |
+| [OpenKodo](https://openkodo.ai/docs/api) | `openkodo` | `OPENKODO_API_KEY` or `OPENKODO_KEY` | `OPENKODO_BASE_URL` |
+| [OpenDesign Router](https://router.open-design.ai/docs/) | `opendesign` | `OPENDESIGN_API_KEY` | `OPENDESIGN_BASE_URL` |
+| [Command Code](https://commandcode.ai/docs/provider) | `commandcode` | `COMMANDCODE_API_KEY` or `CMD_API_KEY` | `COMMANDCODE_BASE_URL` |
 | Google Gemini | `gemini` (`google`) | `GEMINI_API_KEY` | — |
 | GLM / Zhipu | `glm` (`zhipu`, `zai`) | `GLM_API_KEY`, `ZHIPU_API_KEY`, or `ZAI_API_KEY` | — |
 | Grok (xAI) | `grok` (`xai`) | `XAI_API_KEY` | `XAI_BASE_URL` |
@@ -141,6 +147,24 @@ Exported environment variables work directly without saving them to disk when no
 | Vercel AI Gateway | `vercel` (`ai-gateway`) | `AI_GATEWAY_API_KEY` | — |
 
 ## Provider-specific notes
+
+### Live model gateways
+
+`clai use nexus` selects **Fireworks/Nexus**. `/model` shows Nexus Auto plus the [coding catalog](https://docs.fireworks.ai/nexus/open-models), including pinned versions and router aliases. Choosing a model bypasses Auto. `clai use fw` still selects the original Fireworks platform API and its saved model.
+
+[Fireworks platform credits and Nexus subscriptions have separate billing](https://docs.fireworks.ai/nexus/plans). Store the platform key with `clai set fireworks` and the Nexus key with `clai set nexus`. Saved keys rotate separately. If no Nexus key is saved, `FIREWORKS_NEXUS_API_KEY` takes precedence over `FIREWORKS_API_KEY`. A platform key does not grant a Nexus subscription.
+
+RouterPlus, Tarka, OpenKodo, OpenDesign Router and Command Code default to the first chat model in the live catalog that supports tools or does not rule them out. Use `/model <id>` to choose a specific model.
+
+`/model refresh` reloads the catalog. Context, output limits and `/effort` choices appear only when the server reports them. A missing effort list does not prevent CLAI from displaying streamed reasoning. OpenKodo and Command Code publish public model lists: listing models does not verify a key or entitlement. RouterPlus augments authorized model IDs with limits from its public catalog, without sending your key to that catalog.
+
+CLAI uses the advertised endpoints when available. To select a compatible protocol explicitly, set the provider's `_API` variable (for example `OPENKODO_API=responses` or `FIREWORKS_NEXUS_API=chat`) to `auto`, `chat`, `responses` or `messages`. Tarka supports `chat` and `responses` only. Cache reuse depends on the provider, model and shared prompt prefix; usage shows reads and writes when reported by the server.
+
+### Custom providers
+
+In `/provider`, choose **Add custom provider**, select Chat Completions, Responses, or Anthropic Messages, and enter the base URL and key. The picker queries `/models` and shows the reported context, output and effort levels. If discovery is unavailable, enter a model ID manually. Leaving the key blank defers setup to `/set <id>`.
+
+The selected protocol is used for both streaming and non-streaming requests. Messages uses `x-api-key` by default; Chat and Responses use bearer authentication. A custom profile can declare keyless or custom-header authentication, limits and supported controls. `/model refresh` reloads the active catalog. Credentials and endpoint overrides have separate catalog caches. Older definitions without an explicit API keep their compatible discovery behavior.
 
 ### Keyless Free
 

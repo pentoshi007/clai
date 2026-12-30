@@ -1,3 +1,4 @@
+import { gatewayDefaultModel, gateways, mapGateways } from "./gateways/registry.js";
 import type { ProviderId } from "../types.js";
 import { antigravityDefaultModel } from "./antigravity/antigravity-models.js";
 import { supergrokDefaultModel } from "./supergrok/supergrok-default.js";
@@ -18,6 +19,23 @@ export const providerAliases: Record<string, ProviderId> = {
   "opencode go": "opencode-go",
   ocgo: "opencode-go",
   go: "opencode-go",
+  ...mapGateways((id) => id),
+  "router-plus": "routerplus",
+  "routerplus.com": "routerplus",
+  nexus: "fireworks-nexus",
+  "fireworks/nexus": "fireworks-nexus",
+  fireworksnexus: "fireworks-nexus",
+  "fireworks nexus": "fireworks-nexus",
+  tarkahq: "tarka",
+  "tarka.rest": "tarka",
+  "open-kodo": "openkodo",
+  "openkodo.ai": "openkodo",
+  "open-design": "opendesign",
+  "opendesign-router": "opendesign",
+  "router.open-design.ai": "opendesign",
+  "command-code": "commandcode",
+  "command code": "commandcode",
+  "commandcode.ai": "commandcode",
   gemini: "gemini",
   google: "gemini",
   openrouter: "openrouter",
@@ -250,6 +268,7 @@ export const defaultModels: Record<ProviderId, string> = {
   silkcompute: "deepseek-v4.1-flash-1017-uncensored",
   subq: "subq-savant-1.4",
   "opencode-go": "glm-5.3",
+  ...mapGateways(gatewayDefaultModel),
   get supergrok() {
     return supergrokDefaultModel();
   },
@@ -348,4 +367,5 @@ export const envVars: Record<ProviderId, string | undefined> = {
   antigravity: "ANTIGRAVITY_API_KEY",
   supergrok: "SUPERGROK_ACCESS_TOKEN",
   "opencode-go": "OPENCODE_API_KEY",
+  ...mapGateways((id) => gateways[id].envVar),
 };

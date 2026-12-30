@@ -1,6 +1,9 @@
 import chalk from "chalk";
 import { askChoice, askLine, askSecret } from "../noninteractive/readline-prompts.js";
 import { prefetchProviderCatalog } from "../llm/catalog-prefetch.js";
+import { usesCustomAuth, usesLiveCatalog } from "../llm/custom-profile-resolver.js";
+import { modelCatalogFacts } from "../llm/capabilities.js";
+import { CATALOG_DEFAULT, gateways, isGateway } from "../llm/gateways/registry.js";
 import { isGrokProvider } from "../llm/grok-family.js";
 import { getProvider, pingProvider } from "../llm/router.js";
 import { brandHex } from "../ui-core/rendering/theme.js";
@@ -205,6 +208,7 @@ function invalidFormatHint(provider: ProviderId): string {
     return "GLM keys are alphanumeric or id.secret (from https://open.bigmodel.cn or https://z.ai)";
   if (provider === "minimax")
     return "MiniMax keys are alphanumeric (from https://intl.minimaxi.com or https://api.minimax.chat)";
+  if (isGateway(provider)) return `Use your ${gateways[provider].displayName} API key (${gateways[provider].envVar})`;
   if (provider === "opencode-go")
     return "OpenCode Go keys start with oc_sk_ (create one at https://opencode.ai/auth)";
   if (provider === "antigravity")
@@ -518,8 +522,10 @@ export async function ensureProviderConfigured(
     return;
   }
   const secret = await getProviderSecret(provider);
-  if (secret.value || envValue(provider) || provider === "ollama" || provider === "free") {
-    if (isGrokProvider(provider) || provider === "subq" || provider === "antigravity" || provider === "opencode-go") await prefetchProviderCatalog(provider);
+  if (secret.value || envValue(provider) || usesCustomAuth(provider) || provider === "ollama" || provider === "free") {
+    if (usesLiveCatalog(provider) || isGrokProvider(provider) || provider === "subq" || provider === "antigravity" || provider === "opencode-go") {
+      await prefetchProviderCatalog(provider, { beforeTurn: true });
+    }
     return;
   }
   if (!process.stdin.isTTY) return;
@@ -551,7 +557,7 @@ export async function useProvider(providerValue: string): Promise<void> {
     return;
   }
   const secret = await getProviderSecret(provider);
-  if (!secret.value && !envValue(provider) && provider !== "ollama" && provider !== "free") {
+  if (!secret.value && !envValue(provider) && !usesCustomAuth(provider) && provider !== "ollama" && provider !== "free") {
     if (provider === "cline") {
       const tokens = await resolveClineTokensInteractive();
       if (!tokens) {
@@ -613,7 +619,12 @@ export async function useProvider(providerValue: string): Promise<void> {
     }
   }
   setDefaultProvider(provider);
-  console.log(`now using ${label} · model=${getProviderModel(provider)}`);
+  let model = getProviderModel(provider);
+  if (isGateway(provider) && model === CATALOG_DEFAULT) {
+    await prefetchProviderCatalog(provider);
+    model = modelCatalogFacts(provider, model)?.canonicalModel ?? "automatic (catalog unavailable)";
+  }
+  console.log(`now using ${label} · model=${model}`);
 }
 
 async function resolveFreebuffTokenInteractive(options: {

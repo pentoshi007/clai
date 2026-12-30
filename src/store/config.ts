@@ -1,5 +1,6 @@
 
 import type { ProviderId } from "../types.js";
+import { gatewayIds, mapGateways } from "../llm/gateways/registry.js";
 import type { ExaSearchType, SearchProviderId } from "../tools/web/types.js";
 import { DEFAULT_EXA_SEARCH_TYPE } from "../tools/web/types.js";
 import type { CustomProviderDef } from "../llm/custom-providers.js";
@@ -24,6 +25,7 @@ export const endpointProviders: readonly ProviderId[] = [
   "silkcompute",
   "subq",
   "opencode-go",
+  ...gatewayIds,
 ];
 
 export function providerUsesEndpoints(provider: ProviderId): boolean {
@@ -81,6 +83,7 @@ export const providerCategory: Record<ProviderId, ProviderCategory> = {
   antigravity: "free-cloud",
   supergrok: "free-cloud",
   "opencode-go": "paid-cloud",
+  ...mapGateways(() => "paid-cloud" as const),
 };
 
 export function resolveProviderCategory(provider: ProviderId): ProviderCategory {
@@ -88,7 +91,7 @@ export function resolveProviderCategory(provider: ProviderId): ProviderCategory 
 }
 
 import { setCustomDefaultModelResolver, setCustomProviderInfoResolver, setCustomProviderResolver, setEnvVarResolver } from "../llm/provider.js";
-import { setCustomProfileSpecResolver } from "../llm/custom-profile-resolver.js";
+import { setCustomDefinitionResolver } from "../llm/custom-profile-resolver.js";
 import { ClaiConfig, findCustomProviderDefSync, getConfig, knownProviderId, store, updateConfig } from "./config/endpoints.js";
 export { getDefaultIdentity, getProviderModel, hasExplicitConfigKey, setActiveSearchProvider, setDefaultIdentity, setDefaultProvider, setExaSearchType, setProviderModel, setThinking } from "./config/settings.js";
 export { MAX_PROVIDER_ENDPOINTS, appendProviderEndpoint, getActiveProviderEndpoint, getProviderEndpoints, setActiveProviderEndpoint, setProviderEndpointDisabled, setProviderEndpoints } from "./config/endpoints.js";
@@ -111,14 +114,20 @@ setCustomProviderResolver((id: string): boolean => {
   const list = getConfig().customProviders ?? [];
   return list.some((d) => d.id === id);
 });
-setEnvVarResolver((provider) => findCustomProviderDefSync(provider)?.envVar);
+setEnvVarResolver((provider) => {
+  const def = findCustomProviderDefSync(provider);
+  return def?.keyEnv ?? def?.profile?.keyEnv ?? def?.envVar;
+});
 setCustomDefaultModelResolver((provider) => findCustomProviderDefSync(provider)?.defaultModel);
-setCustomProfileSpecResolver((provider) => findCustomProviderDefSync(provider)?.profile);
+setCustomDefinitionResolver(findCustomProviderDefSync);
 setCustomProviderInfoResolver((provider) => {
   const def = findCustomProviderDefSync(provider);
   if (!def) return undefined;
-  const env = def.envVar ? `\nENVIRONMENT VARIABLE\n  ${def.envVar}  API key (used when nothing is stored)\n` : "";
-  return `${def.displayName} — custom OpenAI-compatible provider
+  const keyEnv = def.keyEnv ?? def.profile?.keyEnv ?? def.envVar;
+  const env = keyEnv ? `\nENVIRONMENT VARIABLE\n  ${keyEnv}  API key (used when nothing is stored)\n` : "";
+  const protocol = def.api === "anthropic-messages" ? "Anthropic Messages (/messages)"
+    : def.api === "responses" ? "OpenAI Responses (/responses)" : "OpenAI Chat Completions (/chat/completions)";
+  return `${def.displayName} — custom ${protocol}
 
 CONFIGURATION
   id:            ${def.id}
@@ -131,10 +140,8 @@ MANAGING KEYS
   /set ${def.id}                 multi-key editor
   clai unset ${def.id}           remove every stored key
 
-This provider was added manually via the /provider picker. It speaks the
-standard OpenAI Chat Completions API (/chat/completions, /models, SSE
-streaming, native tool calling, reasoning_effort). Use /model to pick from
-the live catalogue fetched from ${def.baseUrl}/models.`;
+Use /model refresh to reload ${def.baseUrl}/models, or /model <id> if
+this endpoint does not publish a catalog. Use /effort for reasoning controls.`;
 });
 
 

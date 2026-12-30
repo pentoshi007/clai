@@ -1,3 +1,4 @@
+import { mapGateways } from "../gateways/registry.js";
 import type { ProviderId } from "../../types.js";
 import { SUBQ_SAVANT_PATTERNS } from "../subq-models.js";
 
@@ -60,6 +61,7 @@ export const universalVisionPatterns: RegExp[] = [
 ];
 
 export const visionPatterns: Record<ProviderId, RegExp[]> = {
+  ...mapGateways<RegExp[]>(() => []),
   "opencode-go": [],
   hinoki: [/^hinoki-offensive$/i],
   constellation: [],

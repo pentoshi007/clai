@@ -1,9 +1,6 @@
 import type { CompletionRequest, ReasoningPreference } from "../types.js";
-import { anthropicMaxTokens, anthropicSystemBlocks } from "./anthropic.js";
-import {
-  anthropicToolBodyFields,
-  toAnthropicToolMessages,
-} from "./adapters/anthropic-tools.js";
+import { anthropicMaxTokens } from "./anthropic.js";
+import { cachedMessagesBody } from "./wire/cached-messages.js";
 import { cacheAffinityKey, sessionCacheAffinityKey } from "./cache-affinity.js";
 import type { CatalogFacts } from "./catalog-facts.js";
 import {
@@ -18,11 +15,9 @@ import {
   opencodeGoReasoningFacts,
   opencodeGoReasoningWanted,
 } from "./opencode-go-profile.js";
-import { compileRequestPlan, type RequestPlanV1 } from "./request-plan.js";
+import type { RequestPlanV1 } from "./request-plan.js";
 import type { ResponsesDialectConfig } from "./responses-config.js";
 import { META_STREAM_TERMINAL } from "./stream-terminal.js";
-import { firstSystemPrompt } from "./system-messages.js";
-import { imageCapableMessages } from "./wire/capability-errors.js";
 
 export function opencodeGoResponsesReasoning(
   reasoning: ReasoningPreference | undefined,
@@ -131,15 +126,6 @@ export function opencodeGoAnthropicThinking(
   return {};
 }
 
-function cachedAnthropicTools({ definitions, choice }: RequestPlanV1["tools"]) {
-  const fields = anthropicToolBodyFields({ tools: [...definitions], toolChoice: choice });
-  const tools = fields.tools;
-  if (!Array.isArray(tools) || !tools.length) return fields;
-  const last = tools[tools.length - 1];
-  tools[tools.length - 1] = { ...last, cache_control: { type: "ephemeral" } };
-  return fields;
-}
-
 function anthropicOutput(plan: RequestPlanV1, model: string) {
   const { thinking, outputConfig } = opencodeGoAnthropicThinking(plan.controls.reasoning, model);
   const requested = anthropicMaxTokens(plan.controls.requestedMaxTokens, thinking);
@@ -166,39 +152,7 @@ export function buildOpenCodeGoAnthropicBody(
   stream: boolean,
   endpoint: string,
 ): string {
-  const model = request.model ?? "";
-  const plan = compileRequestPlan({
-    provider: "opencode-go",
-    model,
-    messages: request.messages,
-    stream,
-    endpoint,
-    reasoning: request.thinking,
-    tools: request.tools,
-    toolChoice: request.toolChoice,
-    temperature: request.temperature,
-    maxTokens: request.maxTokens,
-  });
-  const system = anthropicSystemBlocks(firstSystemPrompt(request.messages));
-  const toolFields = cachedAnthropicTools(plan.tools);
-  const systemCached = Array.isArray(system) && system.some((block) => "cache_control" in block);
-  const messages = toAnthropicToolMessages(
-    imageCapableMessages("opencode-go", model, [...plan.timeline.messages]),
-    {
-      target: plan.replay.target,
-      observe: request.onReasoningArtifactReplayDecision,
-      cacheConversation: true,
-      maxBreakpoints: 4 - (toolFields.tools ? 1 : 0) - (systemCached ? 1 : 0),
-    },
-  );
-  return JSON.stringify({
-    model,
-    system,
-    messages,
-    ...anthropicOutput(plan, model),
-    ...(stream ? { stream: true } : {}),
-    ...toolFields,
-  });
+  return cachedMessagesBody("opencode-go", request, stream, endpoint, anthropicOutput);
 }
 
 export function opencodeGoGeminiThinkingConfig(

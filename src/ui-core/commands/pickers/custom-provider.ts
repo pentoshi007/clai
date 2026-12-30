@@ -7,135 +7,104 @@ import type { ProviderId } from "../../../types.js";
 import type { AppServices } from "../../bootstrap/composition-root.js";
 import { isSubagentSession } from "../../agents/subagent-session.js";
 import { redactSecrets } from "../../../llm/provider.js";
+import { pickAuthMethod as pickOption } from "../keys/auth-picker.js";
+import { modelPickerDetails } from "./model-details.js";
 
-export async function addCustomProviderFlow(services: AppServices): Promise<void> {
-  services.overlay.close();
-
-  const existingBuiltins = providerIds as readonly string[];
-  const existingCustom = getCustomProviders().map((d) => d.id);
-  const existing = [...existingBuiltins, ...existingCustom];
-
-  const idAnswer = await services.overlay.openSecret({
-    title: "New custom provider · 1 of 6 · id",
-    prompt:
-      "Enter a short id (lowercase, a-z 0-9 and hyphens, e.g. myllm). This is how clai names the provider internally.",
-    reveal: true,
+async function pickApi(services: AppServices): Promise<CustomProviderApi | undefined> {
+  const api = await pickOption(services, {
+    title: "New custom provider · 3 of 6 · API type",
+    options: [
+      { value: "chat-completions", label: "OpenAI Chat Completions", description: "/chat/completions" },
+      { value: "responses", label: "OpenAI Responses", description: "/responses" },
+      { value: "anthropic-messages", label: "Anthropic Messages", description: "/messages" },
+    ],
   });
-  const id = normalizeCustomProviderId(idAnswer?.trim() ?? "", existing);
-  if (!id) {
-    services.session.notice(
-      "info",
-      idAnswer?.trim()
-        ? `"${idAnswer!.trim()}" is not a unique provider id (use lowercase a-z 0-9 hyphens)`
-        : "cancelled · provider unchanged",
-    );
-    return;
-  }
+  if (api === "chat-completions" || api === "responses" || api === "anthropic-messages") return api;
+  return undefined;
+}
 
-  const nameAnswer = await services.overlay.openSecret({
-    title: `New custom provider · 2 of 6 · name`,
-    prompt: `Enter a display name for "${id}" (shown in pickers), e.g. My LLM Gateway:`,
-    reveal: true,
-  });
-  const displayName = nameAnswer?.trim() || id;
-
-  const api = await new Promise<CustomProviderApi | undefined>((resolve) => {
-    const opened = services.overlay.openPicker(
-      {
-        title: `New custom provider · 3 of 6 · API type`,
-        options: [
-          { value: "chat-completions", label: "OpenAI Chat Completions", description: "/chat/completions" },
-          { value: "responses", label: "OpenAI Responses", description: "/responses" },
-          { value: "anthropic-messages", label: "Anthropic Messages", description: "/messages" },
-        ],
-      },
-      (value) => resolve(value as CustomProviderApi),
-    );
-    if (!opened) resolve(undefined);
-  });
-  services.overlay.close();
-  if (!api) {
-    services.session.notice("info", "cancelled · provider unchanged");
-    return;
-  }
-
-  const urlAnswer = await services.overlay.openSecret({
-    title: `New custom provider · 4 of 6 · base URL`,
-    prompt: `Paste the base URL for ${displayName}. e.g. https://api.example.com/v1`,
-    reveal: true,
-  });
-  const baseUrl = normalizeCustomBaseUrl(urlAnswer?.trim() ?? "");
-  if (!baseUrl) {
-    services.session.notice("info", "cancelled · provider unchanged");
-    return;
-  }
-
-  const keyAnswer = await services.overlay.openSecret({
-    title: `New custom provider · 5 of 6 · API key`,
-    prompt: `Enter the API key / bearer token for ${displayName} (input hidden). Leave blank to skip and set it later with /set ${id}.`,
-  });
-  const apiKey = keyAnswer?.trim() ?? "";
-
-  const tempDef: CustomProviderDef = {
-    id,
-    displayName,
-    baseUrl,
-    defaultModel: "",
-    api,
-  };
-  const tempProvider = materializeCustomProvider(tempDef);
-  const fetchingToastId = services.toast.info(`fetching ${displayName} models…`, {
-    key: "model-fetch",
-    sticky: true,
-  });
-  let models: string[] = [];
+async function discoverOptions(services: AppServices, def: CustomProviderDef, apiKey: string) {
+  const provider = materializeCustomProvider(def);
+  const auth = { apiKey: apiKey || undefined };
+  const toast = services.toast.info(`fetching ${def.displayName} models…`, { key: "model-fetch", sticky: true });
   try {
-    const list = tempProvider.listModels;
-    if (list) models = await list({ apiKey: apiKey || undefined });
+    const models = await provider.listModels?.(auth);
+    if (!models?.length) return [];
+    const options = async () => models.map((value) => ({
+      value, label: value, description: modelPickerDetails(provider.id, value),
+    }));
+    return await (provider.withModelMetadata?.(models[0]!, auth, undefined, options) ?? options());
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const detail = redactSecrets(apiKey ? message.replaceAll(apiKey, "[redacted]") : message);
-    services.session.notice(
-      "warn",
-      `could not fetch models from ${displayName}: ${detail} · you can set one manually with /model <name>`,
-    );
+    services.session.notice("warn", `could not fetch models from ${def.displayName}: ${detail} · you can set one manually with /model <name>`);
+    return [];
   } finally {
-    services.toast.dismiss(fetchingToastId);
+    services.toast.dismiss(toast);
   }
+}
 
-  let defaultModel = "";
-  if (models.length > 0) {
-    services.overlay.close();
-    const picked = await new Promise<string | undefined>((resolve) => {
-      const opened = services.overlay.openPicker(
-        {
-          title: `Models · ${displayName} · live`,
-          options: models.map((value) => ({ value, label: value })),
-        },
-        (value) => resolve(value),
-      );
-      if (!opened) resolve(undefined);
+async function pickModel(services: AppServices, def: CustomProviderDef, apiKey: string) {
+  const options = await discoverOptions(services, def, apiKey);
+  if (options.length) {
+    return pickOption(services, {
+      title: `Models · ${def.displayName} · live`,
+      twoLine: options.some((option) => Boolean(option.description)),
+      options,
     });
-    services.overlay.close();
-    defaultModel = picked?.trim() ?? "";
-    if (!defaultModel) {
-      services.session.notice("info", "cancelled · provider unchanged");
-      return;
-    }
-  } else {
-    const modelAnswer = await services.overlay.openSecret({
-      title: `New custom provider · 6 of 6 · default model`,
-      prompt: `Model discovery is unavailable or returned no models. Enter the default model id for ${displayName} (you can change it later with /model <name>):`,
-      reveal: true,
-    });
-    defaultModel = modelAnswer?.trim() ?? "";
-    if (!defaultModel) {
-      services.session.notice("info", "cancelled · provider unchanged");
-      return;
-    }
   }
+  return services.overlay.openSecret({
+    title: "New custom provider · 6 of 6 · default model",
+    prompt: `Model discovery is unavailable or returned no models. Enter the default model id for ${def.displayName} (you can change it later with /model <name>):`,
+    reveal: true,
+  });
+}
 
-  const def: CustomProviderDef = { id, displayName, baseUrl, defaultModel, api };
+export async function addCustomProviderFlow(services: AppServices): Promise<void> {
+  services.overlay.close();
+  const cancel = () => services.session.notice("info", "cancelled · provider unchanged");
+  const existing = [...providerIds, ...getCustomProviders().map((d) => d.id)];
+  const idAnswer = await services.overlay.openSecret({
+    title: "New custom provider · 1 of 6 · id",
+    prompt: "Enter a short id (lowercase, a-z 0-9 and hyphens, e.g. myllm). This is how clai names the provider internally.",
+    reveal: true,
+  });
+  if (!idAnswer?.trim()) return cancel();
+  const id = normalizeCustomProviderId(idAnswer, existing);
+  if (!id) {
+    services.session.notice("info", `"${idAnswer.trim()}" is not a unique provider id (use lowercase a-z 0-9 hyphens)`);
+    return;
+  }
+  const nameAnswer = await services.overlay.openSecret({
+    title: "New custom provider · 2 of 6 · name",
+    prompt: `Enter a display name for "${id}" (shown in pickers), e.g. My LLM Gateway:`,
+    reveal: true,
+  });
+  if (nameAnswer === undefined) return cancel();
+  const displayName = nameAnswer.trim() || id;
+  const api = await pickApi(services);
+  if (!api) return cancel();
+  const urlAnswer = await services.overlay.openSecret({
+    title: "New custom provider · 4 of 6 · base URL",
+    prompt: `Paste the base URL for ${displayName}. e.g. https://api.example.com/v1`,
+    reveal: true,
+  });
+  if (!urlAnswer?.trim()) return cancel();
+  const baseUrl = normalizeCustomBaseUrl(urlAnswer);
+  if (!baseUrl) {
+    services.session.notice("warn", "Invalid base URL · use an HTTP(S) URL without credentials, query or fragment.");
+    return;
+  }
+  const keyAnswer = await services.overlay.openSecret({
+    title: "New custom provider · 5 of 6 · API key",
+    prompt: `Enter the API key / bearer token for ${displayName} (input hidden). Leave blank to skip and set it later with /set ${id}.`,
+  });
+  if (keyAnswer === undefined) return cancel();
+  const apiKey = keyAnswer.trim();
+  const draft = { id, displayName, baseUrl, defaultModel: "", api };
+  const defaultModel = (await pickModel(services, draft, apiKey))?.trim();
+  if (!defaultModel) return cancel();
+  const def: CustomProviderDef = { ...draft, defaultModel };
   addCustomProvider(def);
   invalidateCustomProviderCache(id);
   if (apiKey) {

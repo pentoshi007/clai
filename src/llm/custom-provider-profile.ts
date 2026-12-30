@@ -12,7 +12,10 @@ import {
   type ReasoningGeneration,
   type ReasoningOutputShape,
 } from "./provider-profile.js";
-import { customProfileSpecFor } from "./custom-profile-resolver.js";
+import { customDefinitionFor } from "./custom-profile-resolver.js";
+import type { CustomProviderApi } from "./custom-providers.js";
+import { modelCatalogFacts } from "./capabilities.js";
+import { compatibleProtocols } from "./gateways/profile.js";
 import {
   catalogLayerFor,
   directDeepSeekV4Layer,
@@ -96,10 +99,36 @@ function isDirectDeepSeekRoute(baseUrl: string, model: string): boolean {
   );
 }
 
+function protocolLayer(id: string, model: string, api: CustomProviderApi): ProviderProfileLayer {
+  const protocol = compatibleProtocols[api];
+  const facts = modelCatalogFacts(id, model);
+  const efforts = facts?.reasoning?.supportedEfforts;
+  const evidence = { source: "builtin", confidence: "high" } as const;
+  const disabled = facts?.reasoning?.supported === false;
+  const cacheKey = facts?.acceptedParameters?.includes("prompt_cache_key");
+  return {
+    evidence,
+    capabilities: { tools: facts?.tools === false ? "unsupported" : "supported" },
+    reasoning: {
+      control: { dialect: protocol.control, status: disabled ? "unsupported" : "supported", evidence },
+      outputShapes: protocol.outputShapes,
+      replayScope: api === "anthropic-messages" ? "tool-turn" : "all-history",
+      finalTurnPreservation: "supported",
+      ...(Array.isArray(efforts) && efforts.includes("none") ? { disableForm: "effort-none" } : {}),
+    },
+    terminal: protocol.terminal,
+    usage: protocol.usage,
+    cache: api === "anthropic-messages"
+      ? { kind: "explicit-breakpoint", cacheAffectingFields: ["system", "messages", "tools", "cache_control"] }
+      : { kind: "automatic-prefix", ...(cacheKey ? { affinityField: "prompt_cache_key" } : {}) },
+  };
+}
+
 export function resolveCustomProviderProfile(input: {
   id: string;
   model: string;
   baseUrl: string;
+  api?: CustomProviderApi | undefined;
   profile?: CustomProviderProfileSpec | undefined;
 }): ProviderProfile {
   const layers: {
@@ -110,17 +139,18 @@ export function resolveCustomProviderProfile(input: {
   } = {};
   const userLayer = customProfileLayer(input.profile);
   if (userLayer) layers.userConfig = userLayer;
-  if (isDirectDeepSeekRoute(input.baseUrl, input.model)) {
+  if (input.api) layers.builtin = protocolLayer(input.id, input.model, input.api);
+  if ((!input.api || input.api === "chat-completions") && isDirectDeepSeekRoute(input.baseUrl, input.model)) {
     layers.builtin = directDeepSeekV4Layer();
   }
   const catalog = catalogLayerFor(input.id, input.model);
   if (catalog) layers.catalog = catalog;
-  const modelFamily = modelFamilyLayerFor(input.id, input.model);
+  const modelFamily = !input.api ? modelFamilyLayerFor(input.id, input.model) : undefined;
   if (modelFamily) layers.modelFamily = modelFamily;
   return resolveProviderProfile({
     provider: input.id,
     model: input.model,
-    wireApi: "chat-completions",
+    wireApi: input.api ?? "chat-completions",
     endpointHash: endpointPrivacyHash(input.baseUrl),
     layers,
   });
@@ -131,12 +161,13 @@ export function customProviderProfileFor(input: {
   model: string;
   baseUrl: string;
 }): ProviderProfile | undefined {
-  const spec = customProfileSpecFor(input.provider);
+  const def = customDefinitionFor(input.provider);
   return resolveCustomProviderProfile({
     id: input.provider,
     model: input.model,
     baseUrl: input.baseUrl,
-    ...(spec ? { profile: spec } : {}),
+    api: def?.api,
+    profile: def?.profile,
   });
 }
 

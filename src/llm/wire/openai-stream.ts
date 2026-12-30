@@ -312,7 +312,7 @@ export async function openAiCompatibleStream(request: {
       const nativeContent = options.providerId === "mistral" ? mistralContentText(message?.content) : undefined;
       const text = nativeContent?.text ?? (typeof message?.content === "string" ? message.content : "");
       const jsonUsage =
-        options.providerId === "fireworks"
+        options.providerId === "fireworks" || options.providerId === "fireworks-nexus"
           ? parseFireworksUsage(
               data.usage,
               (data as { perf_metrics?: unknown }).perf_metrics,
@@ -449,7 +449,7 @@ export async function openAiCompatibleStream(request: {
     };
   };
   let streamUsage: TokenUsage | undefined =
-    options.providerId === "fireworks"
+    options.providerId === "fireworks" || options.providerId === "fireworks-nexus"
       ? parseFireworksUsage(undefined, undefined, response.headers)
       : undefined;
   const toolCallState = new Map<
@@ -751,7 +751,7 @@ export async function openAiCompatibleStream(request: {
         }
         {
           const chunkUsage =
-            options.providerId === "fireworks"
+            options.providerId === "fireworks" || options.providerId === "fireworks-nexus"
               ? parseFireworksUsage(
                   parsed.usage,
                   (parsed as { perf_metrics?: unknown }).perf_metrics,

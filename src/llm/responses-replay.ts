@@ -1,12 +1,18 @@
 import type { ChatMessage, ReasoningArtifactReplayTarget, ResponsesReplay } from "../types.js";
 import { isGrokProvider } from "./grok-family.js";
+import { isGateway } from "./gateways/registry.js";
+import { customDefinitionFor } from "./custom-profile-resolver.js";
 import { fromWireName } from "./tool-protocol.js";
 import { createReasoningArtifactProvenance, reasoningArtifactItems, reasoningArtifactsForMessage } from "./reasoning-artifacts.js";
 
 import type { ResponsesDialectConfig } from "./responses-config.js";
 
+function bindsReplayToEndpoint(provider: string): boolean {
+  return isGrokProvider(provider) || isGateway(provider) || customDefinitionFor(provider)?.api === "responses";
+}
+
 export function preservesResponsesOutput(provider: string): boolean {
-  return provider === "codex" || isGrokProvider(provider) || provider === "opencode-go";
+  return provider === "codex" || provider === "opencode-go" || bindsReplayToEndpoint(provider);
 }
 
 const REDACTED_CONTENT = /••••|\[REDACTED\]/i;
@@ -51,7 +57,7 @@ export function captureResponsesReplay(config: ResponsesDialectConfig, model: st
       && ["message", "reasoning", "function_call"].includes(item.type)),
   );
   if (items.length !== output.length) return undefined;
-  const endpointHash = isGrokProvider(provider) ? createReasoningArtifactProvenance({
+  const endpointHash = bindsReplayToEndpoint(provider) ? createReasoningArtifactProvenance({
     provider, model, dialect: config.artifactDialect, endpoint: config.baseUrl,
   }).endpointHash : undefined;
   return { provider, model, ...(endpointHash ? { endpointHash } : {}), items: structuredClone(items) };
@@ -68,7 +74,7 @@ export function responsesReplayItems(message: ChatMessage, target: ReasoningArti
   const replay = restoreResponsesReplay(message).responsesReplay;
   if (!replay || replay.provider !== target.provider || replay.model !== target.model) return undefined;
   if (!preservesResponsesOutput(replay.provider) || !Array.isArray(replay.items)) return undefined;
-  if (isGrokProvider(replay.provider) && replay.endpointHash !== target.endpointHash) return undefined;
+  if (bindsReplayToEndpoint(replay.provider) && replay.endpointHash !== target.endpointHash) return undefined;
   let text = "";
   const calls: Array<{ id: unknown; name: string; args: unknown }> = [];
   for (const item of replay.items) {

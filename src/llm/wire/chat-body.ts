@@ -1,3 +1,4 @@
+import { usesLiveCatalog } from "../custom-profile-resolver.js";
 import type {
   ChatMessage,
   ProviderId,
@@ -353,7 +354,7 @@ function emitChatCompletionsBody(options: ChatCompletionsBodyOptions): string {
   const claudeFloored = claudeThinking
     ? Math.max(requestedMaxTokens, 32_000)
     : requestedMaxTokens;
-  const effectiveMaxTokens = options.providerId === "sarvam"
+  const effectiveMaxTokens = options.providerId === "sarvam" || (options.providerId && usesLiveCatalog(options.providerId))
     ? Math.min(requestedMaxTokens, options.outputTokenLimit ?? requestedMaxTokens)
     : reasoningOn
       ? outputBudgetWithReasoning(claudeFloored, options)

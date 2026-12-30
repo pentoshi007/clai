@@ -1,3 +1,4 @@
+import { customDefinitionFor } from "../custom-profile-resolver.js";
 import { getConfig } from "../../store/config.js";
 import { providerIds } from "../../types.js";
 import type { ProviderId } from "../../types.js";
@@ -126,7 +127,11 @@ export function modelVisionSupport(
   loadLearnedCapabilities();
   let cached = visionCapabilityCache.get(capabilityKey(provider, model));
   if (cached && cached.source === "user") return cached.vision ? "yes" : "no";
+  const custom = customDefinitionFor(provider);
+  const declared = custom?.profile?.images;
+  if (declared && declared !== "unknown") return declared === "supported" ? "yes" : "no";
   const scope = scopedModelCatalogFacts(provider);
+  if (custom?.api && !scope && cached) return cached.vision ? "yes" : "no";
   if (provider === "sarvam") {
     const facts = scope
       ? scope.get(model.trim().toLowerCase())

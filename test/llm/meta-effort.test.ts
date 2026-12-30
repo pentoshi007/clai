@@ -10,8 +10,15 @@ import { resetReasoningKnowledge } from "../../src/llm/capabilities.js";
 const messages = [{ role: "user" as const, content: "hi" }];
 
 function responsesMock() {
-  return vi.fn(async () =>
-    new Response(
+  return vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/models")) {
+      return new Response(JSON.stringify({ object: "list", data: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(
       JSON.stringify({
         status: "completed",
         output: [
@@ -24,8 +31,8 @@ function responsesMock() {
         usage: { input_tokens: 5, output_tokens: 2, total_tokens: 7 },
       }),
       { status: 200, headers: { "content-type": "application/json" } },
-    ),
-  );
+    );
+  });
 }
 
 async function metaWireEffort(model: string, effort: string) {
@@ -35,7 +42,8 @@ async function metaWireEffort(model: string, effort: string) {
     { model, messages, thinking: { enabled: true, effort: effort as never } },
     { apiKey: "test-key-12345" },
   );
-  const request = fetchMock.mock.calls[0]![1] as RequestInit;
+  const call = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/responses"));
+  const request = call![1] as RequestInit;
   return JSON.parse(String(request.body)) as {
     reasoning?: { effort?: string; summary?: string };
   };

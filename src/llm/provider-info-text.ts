@@ -6,7 +6,10 @@ import {
   SUPERGROK_DISPLAY_NAME,
 } from "./provider-identity.js";
 
+import { gatewayInfo, mapGateways } from "./gateways/registry.js";
+
 export const providerInfo: Record<string, string> = {
+  ...mapGateways(gatewayInfo),
   subq: `SubQ — native Responses API for Savant
 
   API          https://api.subq.ai/v1/responses
@@ -861,19 +864,27 @@ WHAT IT IS
 
   Base URL   https://api.meta.ai/v1
   Auth       Authorization: Bearer <key>
-  Endpoints  /models · /chat/completions
-  Context    1,048,576 tokens (1M)
+  Endpoints  /models · /responses · /chat/completions · /messages
+  Context    1,048,576 tokens (1M) for documented Muse Wonder, Spark and Ember models
 
 MODELS
-  muse-spark-1.2             current general model (clai default)
-  muse-spark-1.1             previous generation
-  muse-spark-1.2-contributor contributor tier (see /model for the live list)
+  muse-wonder-1.0            long-horizon coding and agentic model
+  muse-spark-1.3             current general coding model (recommended)
+  muse-spark-1.2             previous generation (clai default)
+  muse-spark-1.1             earlier generation
+  muse-ember-1.1             efficient execution model (524,288 max output)
+  muse-ember-1.0             original Ember model (524,288 max output)
 
-  Muse Spark is a reasoning-first model: it always thinks internally before
-  answering. /effort maps clai's effort onto the API's reasoning_effort
-  (minimal/low/medium/high/xhigh, plus max on Standard-tier muse-spark-1.3;
-  max degrades to xhigh on Contributor-tier models). "off" degrades to minimal
-  because Muse does not support disabling reasoning — "none" returns HTTP 400.
+  clai discovers models from /v1/models and enriches limits and reasoning
+  efforts automatically from Meta's Muse Code catalog when available for your
+  key, falling back to documented defaults for known models when omitted.
+
+  Muse Wonder, Spark and Ember are reasoning-first models: they always think
+  internally before answering. /effort maps clai's effort onto the API's
+  reasoning effort (minimal/low/medium/high/xhigh, plus max on muse-wonder-1.0,
+  muse-spark-1.3, muse-ember-1.1 and muse-ember-1.0). "off" degrades to the
+  lowest supported level because Muse does not support disabling reasoning —
+  "none" returns HTTP 400.
 
 COST
   Pay-as-you-go per token. Cached input tokens bill at a lower rate than

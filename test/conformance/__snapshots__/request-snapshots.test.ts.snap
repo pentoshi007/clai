@@ -3743,6 +3743,424 @@ exports[`serialized request snapshots > codex / tools 1`] = `
 }
 `;
 
+exports[`serialized request snapshots > commandcode / images 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "text": "describe this image",
+            "type": "text",
+          },
+          {
+            "cache_control": {
+              "type": "ephemeral",
+            },
+            "source": {
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+              "media_type": "image/png",
+              "type": "base64",
+            },
+            "type": "image",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "claude-test",
+    "system": "stable system prefix for cache reuse",
+    "temperature": 0.2,
+  },
+  "headers": {
+    "anthropic-version": "2023-06-01",
+    "authorization": "<redacted>",
+    "commandcode-session-id": "clai-bb5c40fe99c991e75215661bb6aac2ae3390c94e",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://api.commandcode.ai/provider/v1/messages",
+}
+`;
+
+exports[`serialized request snapshots > commandcode / minimal 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "cache_control": {
+              "type": "ephemeral",
+            },
+            "text": "second user turn",
+            "type": "text",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "claude-test",
+    "system": "stable system prefix for cache reuse",
+    "temperature": 0.2,
+  },
+  "headers": {
+    "anthropic-version": "2023-06-01",
+    "authorization": "<redacted>",
+    "commandcode-session-id": "clai-bb5c40fe99c991e75215661bb6aac2ae3390c94e",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://api.commandcode.ai/provider/v1/messages",
+}
+`;
+
+exports[`serialized request snapshots > commandcode / reasoning-control 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "cache_control": {
+              "type": "ephemeral",
+            },
+            "text": "second user turn",
+            "type": "text",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "claude-test",
+    "system": "stable system prefix for cache reuse",
+    "temperature": 0.2,
+  },
+  "headers": {
+    "anthropic-version": "2023-06-01",
+    "authorization": "<redacted>",
+    "commandcode-session-id": "clai-bb5c40fe99c991e75215661bb6aac2ae3390c94e",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://api.commandcode.ai/provider/v1/messages",
+}
+`;
+
+exports[`serialized request snapshots > commandcode / tool-loop-replay 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "read the example file",
+        "role": "user",
+      },
+      {
+        "content": [
+          {
+            "id": "call_replay_1",
+            "input": {
+              "path": "docs/example.md",
+            },
+            "name": "fs_read",
+            "type": "tool_use",
+          },
+        ],
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "cache_control": {
+              "type": "ephemeral",
+            },
+            "content": "example file contents",
+            "is_error": false,
+            "tool_use_id": "call_replay_1",
+            "type": "tool_result",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "claude-test",
+    "system": "stable system prefix for cache reuse",
+    "temperature": 0.2,
+    "tool_choice": {
+      "type": "auto",
+    },
+    "tools": [
+      {
+        "description": "read a file",
+        "input_schema": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "name": "fs_read",
+      },
+      {
+        "cache_control": {
+          "type": "ephemeral",
+        },
+        "description": "run a shell command",
+        "input_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "name": "shell_run",
+      },
+    ],
+  },
+  "headers": {
+    "anthropic-version": "2023-06-01",
+    "authorization": "<redacted>",
+    "commandcode-session-id": "clai-bb5c40fe99c991e75215661bb6aac2ae3390c94e",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://api.commandcode.ai/provider/v1/messages",
+}
+`;
+
+exports[`serialized request snapshots > commandcode / tool-loop-replay-unsigned 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "read the example file",
+        "role": "user",
+      },
+      {
+        "content": [
+          {
+            "id": "call_replay_1",
+            "input": {
+              "path": "docs/example.md",
+            },
+            "name": "fs_read",
+            "type": "tool_use",
+          },
+        ],
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "cache_control": {
+              "type": "ephemeral",
+            },
+            "content": "example file contents",
+            "is_error": false,
+            "tool_use_id": "call_replay_1",
+            "type": "tool_result",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "claude-test",
+    "system": "stable system prefix for cache reuse",
+    "temperature": 0.2,
+    "tool_choice": {
+      "type": "auto",
+    },
+    "tools": [
+      {
+        "description": "read a file",
+        "input_schema": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "name": "fs_read",
+      },
+      {
+        "cache_control": {
+          "type": "ephemeral",
+        },
+        "description": "run a shell command",
+        "input_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "name": "shell_run",
+      },
+    ],
+  },
+  "headers": {
+    "anthropic-version": "2023-06-01",
+    "authorization": "<redacted>",
+    "commandcode-session-id": "clai-bb5c40fe99c991e75215661bb6aac2ae3390c94e",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://api.commandcode.ai/provider/v1/messages",
+}
+`;
+
+exports[`serialized request snapshots > commandcode / tools 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "cache_control": {
+              "type": "ephemeral",
+            },
+            "text": "second user turn",
+            "type": "text",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "claude-test",
+    "system": "stable system prefix for cache reuse",
+    "temperature": 0.2,
+    "tool_choice": {
+      "type": "auto",
+    },
+    "tools": [
+      {
+        "description": "read a file",
+        "input_schema": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "name": "fs_read",
+      },
+      {
+        "cache_control": {
+          "type": "ephemeral",
+        },
+        "description": "run a shell command",
+        "input_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "name": "shell_run",
+      },
+    ],
+  },
+  "headers": {
+    "anthropic-version": "2023-06-01",
+    "authorization": "<redacted>",
+    "commandcode-session-id": "clai-bb5c40fe99c991e75215661bb6aac2ae3390c94e",
+    "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://api.commandcode.ai/provider/v1/messages",
+}
+`;
+
 exports[`serialized request snapshots > constellation / images 1`] = `
 {
   "body": {
@@ -5839,6 +6257,434 @@ exports[`serialized request snapshots > fireworks / tools 1`] = `
     "accept": "application/json",
     "authorization": "<redacted>",
     "content-type": "application/json",
+  },
+  "method": "POST",
+  "url": "https://api.fireworks.ai/inference/v1/chat/completions",
+}
+`;
+
+exports[`serialized request snapshots > fireworks-nexus / images 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "stable system prefix for cache reuse",
+        "role": "system",
+      },
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "text": "describe this image",
+            "type": "text",
+          },
+          {
+            "image_url": {
+              "detail": "high",
+              "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+            },
+            "type": "image_url",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "auto",
+    "perf_metrics_in_response": true,
+    "prompt_cache_isolation_key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "prompt_cache_key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "stream": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-prompt-cache-isolation-key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "x-session-affinity": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.fireworks.ai/inference/v1/chat/completions",
+}
+`;
+
+exports[`serialized request snapshots > fireworks-nexus / minimal 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "stable system prefix for cache reuse",
+        "role": "system",
+      },
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "second user turn",
+        "role": "user",
+      },
+    ],
+    "model": "auto",
+    "perf_metrics_in_response": true,
+    "prompt_cache_isolation_key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "prompt_cache_key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "stream": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-prompt-cache-isolation-key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "x-session-affinity": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.fireworks.ai/inference/v1/chat/completions",
+}
+`;
+
+exports[`serialized request snapshots > fireworks-nexus / reasoning-control 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "stable system prefix for cache reuse",
+        "role": "system",
+      },
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "second user turn",
+        "role": "user",
+      },
+    ],
+    "model": "auto",
+    "perf_metrics_in_response": true,
+    "prompt_cache_isolation_key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "prompt_cache_key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "stream": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-prompt-cache-isolation-key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "x-session-affinity": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.fireworks.ai/inference/v1/chat/completions",
+}
+`;
+
+exports[`serialized request snapshots > fireworks-nexus / tool-loop-replay 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "stable system prefix for cache reuse",
+        "role": "system",
+      },
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "read the example file",
+        "role": "user",
+      },
+      {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{"path":"docs/example.md"}",
+              "name": "fs_read",
+            },
+            "id": "call_replay_1",
+            "type": "function",
+          },
+        ],
+      },
+      {
+        "content": "example file contents",
+        "name": "fs_read",
+        "role": "tool",
+        "tool_call_id": "call_replay_1",
+      },
+    ],
+    "model": "auto",
+    "perf_metrics_in_response": true,
+    "prompt_cache_isolation_key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "prompt_cache_key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "stream": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "function": {
+          "description": "read a file",
+          "name": "fs_read",
+          "parameters": {
+            "properties": {
+              "limit": {
+                "type": "number",
+              },
+              "path": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "path",
+            ],
+            "type": "object",
+          },
+        },
+        "type": "function",
+      },
+      {
+        "function": {
+          "description": "run a shell command",
+          "name": "shell_run",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "command",
+            ],
+            "type": "object",
+          },
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-prompt-cache-isolation-key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "x-session-affinity": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.fireworks.ai/inference/v1/chat/completions",
+}
+`;
+
+exports[`serialized request snapshots > fireworks-nexus / tool-loop-replay-unsigned 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "stable system prefix for cache reuse",
+        "role": "system",
+      },
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "read the example file",
+        "role": "user",
+      },
+      {
+        "content": null,
+        "reasoning_content": "the file must be inspected first",
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{"path":"docs/example.md"}",
+              "name": "fs_read",
+            },
+            "id": "call_replay_1",
+            "type": "function",
+          },
+        ],
+      },
+      {
+        "content": "example file contents",
+        "name": "fs_read",
+        "role": "tool",
+        "tool_call_id": "call_replay_1",
+      },
+    ],
+    "model": "auto",
+    "perf_metrics_in_response": true,
+    "prompt_cache_isolation_key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "prompt_cache_key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "stream": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "function": {
+          "description": "read a file",
+          "name": "fs_read",
+          "parameters": {
+            "properties": {
+              "limit": {
+                "type": "number",
+              },
+              "path": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "path",
+            ],
+            "type": "object",
+          },
+        },
+        "type": "function",
+      },
+      {
+        "function": {
+          "description": "run a shell command",
+          "name": "shell_run",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "command",
+            ],
+            "type": "object",
+          },
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-prompt-cache-isolation-key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "x-session-affinity": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.fireworks.ai/inference/v1/chat/completions",
+}
+`;
+
+exports[`serialized request snapshots > fireworks-nexus / tools 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "stable system prefix for cache reuse",
+        "role": "system",
+      },
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "second user turn",
+        "role": "user",
+      },
+    ],
+    "model": "auto",
+    "perf_metrics_in_response": true,
+    "prompt_cache_isolation_key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "prompt_cache_key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "stream": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "function": {
+          "description": "read a file",
+          "name": "fs_read",
+          "parameters": {
+            "properties": {
+              "limit": {
+                "type": "number",
+              },
+              "path": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "path",
+            ],
+            "type": "object",
+          },
+        },
+        "type": "function",
+      },
+      {
+        "function": {
+          "description": "run a shell command",
+          "name": "shell_run",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "command",
+            ],
+            "type": "object",
+          },
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-prompt-cache-isolation-key": "clai-d9643b78bd6a478b9d4363b027073e1c0e461a7d",
+    "x-session-affinity": "<generated>",
   },
   "method": "POST",
   "url": "https://api.fireworks.ai/inference/v1/chat/completions",
@@ -16237,6 +17083,828 @@ exports[`serialized request snapshots > opencode-go / tools 1`] = `
 }
 `;
 
+exports[`serialized request snapshots > opendesign / images 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "text": "describe this image",
+            "type": "text",
+          },
+          {
+            "cache_control": {
+              "type": "ephemeral",
+            },
+            "source": {
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+              "media_type": "image/png",
+              "type": "base64",
+            },
+            "type": "image",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "claude-test",
+    "system": "stable system prefix for cache reuse",
+    "temperature": 0.2,
+  },
+  "headers": {
+    "anthropic-version": "2023-06-01",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://amr-link.open-design.ai/v1/messages",
+}
+`;
+
+exports[`serialized request snapshots > opendesign / minimal 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "cache_control": {
+              "type": "ephemeral",
+            },
+            "text": "second user turn",
+            "type": "text",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "claude-test",
+    "system": "stable system prefix for cache reuse",
+    "temperature": 0.2,
+  },
+  "headers": {
+    "anthropic-version": "2023-06-01",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://amr-link.open-design.ai/v1/messages",
+}
+`;
+
+exports[`serialized request snapshots > opendesign / reasoning-control 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "cache_control": {
+              "type": "ephemeral",
+            },
+            "text": "second user turn",
+            "type": "text",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "claude-test",
+    "system": "stable system prefix for cache reuse",
+    "temperature": 0.2,
+  },
+  "headers": {
+    "anthropic-version": "2023-06-01",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://amr-link.open-design.ai/v1/messages",
+}
+`;
+
+exports[`serialized request snapshots > opendesign / tool-loop-replay 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "read the example file",
+        "role": "user",
+      },
+      {
+        "content": [
+          {
+            "id": "call_replay_1",
+            "input": {
+              "path": "docs/example.md",
+            },
+            "name": "fs_read",
+            "type": "tool_use",
+          },
+        ],
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "cache_control": {
+              "type": "ephemeral",
+            },
+            "content": "example file contents",
+            "is_error": false,
+            "tool_use_id": "call_replay_1",
+            "type": "tool_result",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "claude-test",
+    "system": "stable system prefix for cache reuse",
+    "temperature": 0.2,
+    "tool_choice": {
+      "type": "auto",
+    },
+    "tools": [
+      {
+        "description": "read a file",
+        "input_schema": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "name": "fs_read",
+      },
+      {
+        "cache_control": {
+          "type": "ephemeral",
+        },
+        "description": "run a shell command",
+        "input_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "name": "shell_run",
+      },
+    ],
+  },
+  "headers": {
+    "anthropic-version": "2023-06-01",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://amr-link.open-design.ai/v1/messages",
+}
+`;
+
+exports[`serialized request snapshots > opendesign / tool-loop-replay-unsigned 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "read the example file",
+        "role": "user",
+      },
+      {
+        "content": [
+          {
+            "id": "call_replay_1",
+            "input": {
+              "path": "docs/example.md",
+            },
+            "name": "fs_read",
+            "type": "tool_use",
+          },
+        ],
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "cache_control": {
+              "type": "ephemeral",
+            },
+            "content": "example file contents",
+            "is_error": false,
+            "tool_use_id": "call_replay_1",
+            "type": "tool_result",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "claude-test",
+    "system": "stable system prefix for cache reuse",
+    "temperature": 0.2,
+    "tool_choice": {
+      "type": "auto",
+    },
+    "tools": [
+      {
+        "description": "read a file",
+        "input_schema": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "name": "fs_read",
+      },
+      {
+        "cache_control": {
+          "type": "ephemeral",
+        },
+        "description": "run a shell command",
+        "input_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "name": "shell_run",
+      },
+    ],
+  },
+  "headers": {
+    "anthropic-version": "2023-06-01",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://amr-link.open-design.ai/v1/messages",
+}
+`;
+
+exports[`serialized request snapshots > opendesign / tools 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "cache_control": {
+              "type": "ephemeral",
+            },
+            "text": "second user turn",
+            "type": "text",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "claude-test",
+    "system": "stable system prefix for cache reuse",
+    "temperature": 0.2,
+    "tool_choice": {
+      "type": "auto",
+    },
+    "tools": [
+      {
+        "description": "read a file",
+        "input_schema": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "name": "fs_read",
+      },
+      {
+        "cache_control": {
+          "type": "ephemeral",
+        },
+        "description": "run a shell command",
+        "input_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "name": "shell_run",
+      },
+    ],
+  },
+  "headers": {
+    "anthropic-version": "2023-06-01",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://amr-link.open-design.ai/v1/messages",
+}
+`;
+
+exports[`serialized request snapshots > openkodo / images 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "stable system prefix for cache reuse",
+        "role": "system",
+      },
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": [
+          {
+            "text": "describe this image",
+            "type": "text",
+          },
+          {
+            "image_url": {
+              "detail": "high",
+              "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+            },
+            "type": "image_url",
+          },
+        ],
+        "role": "user",
+      },
+    ],
+    "model": "test-chat",
+    "stream": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.openkodo.ai/v1/chat/completions",
+}
+`;
+
+exports[`serialized request snapshots > openkodo / minimal 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "stable system prefix for cache reuse",
+        "role": "system",
+      },
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "second user turn",
+        "role": "user",
+      },
+    ],
+    "model": "test-chat",
+    "stream": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.openkodo.ai/v1/chat/completions",
+}
+`;
+
+exports[`serialized request snapshots > openkodo / reasoning-control 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "stable system prefix for cache reuse",
+        "role": "system",
+      },
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "second user turn",
+        "role": "user",
+      },
+    ],
+    "model": "test-chat",
+    "stream": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.openkodo.ai/v1/chat/completions",
+}
+`;
+
+exports[`serialized request snapshots > openkodo / tool-loop-replay 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "stable system prefix for cache reuse",
+        "role": "system",
+      },
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "read the example file",
+        "role": "user",
+      },
+      {
+        "content": null,
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{"path":"docs/example.md"}",
+              "name": "fs_read",
+            },
+            "id": "call_replay_1",
+            "type": "function",
+          },
+        ],
+      },
+      {
+        "content": "example file contents",
+        "name": "fs_read",
+        "role": "tool",
+        "tool_call_id": "call_replay_1",
+      },
+    ],
+    "model": "test-chat",
+    "stream": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "function": {
+          "description": "read a file",
+          "name": "fs_read",
+          "parameters": {
+            "properties": {
+              "limit": {
+                "type": "number",
+              },
+              "path": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "path",
+            ],
+            "type": "object",
+          },
+        },
+        "type": "function",
+      },
+      {
+        "function": {
+          "description": "run a shell command",
+          "name": "shell_run",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "command",
+            ],
+            "type": "object",
+          },
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.openkodo.ai/v1/chat/completions",
+}
+`;
+
+exports[`serialized request snapshots > openkodo / tool-loop-replay-unsigned 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "stable system prefix for cache reuse",
+        "role": "system",
+      },
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "read the example file",
+        "role": "user",
+      },
+      {
+        "content": null,
+        "reasoning_content": "the file must be inspected first",
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{"path":"docs/example.md"}",
+              "name": "fs_read",
+            },
+            "id": "call_replay_1",
+            "type": "function",
+          },
+        ],
+      },
+      {
+        "content": "example file contents",
+        "name": "fs_read",
+        "role": "tool",
+        "tool_call_id": "call_replay_1",
+      },
+    ],
+    "model": "test-chat",
+    "stream": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "function": {
+          "description": "read a file",
+          "name": "fs_read",
+          "parameters": {
+            "properties": {
+              "limit": {
+                "type": "number",
+              },
+              "path": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "path",
+            ],
+            "type": "object",
+          },
+        },
+        "type": "function",
+      },
+      {
+        "function": {
+          "description": "run a shell command",
+          "name": "shell_run",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "command",
+            ],
+            "type": "object",
+          },
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.openkodo.ai/v1/chat/completions",
+}
+`;
+
+exports[`serialized request snapshots > openkodo / tools 1`] = `
+{
+  "body": {
+    "max_tokens": 1024,
+    "messages": [
+      {
+        "content": "stable system prefix for cache reuse",
+        "role": "system",
+      },
+      {
+        "content": "first user turn",
+        "role": "user",
+      },
+      {
+        "content": "first assistant answer",
+        "role": "assistant",
+      },
+      {
+        "content": "second user turn",
+        "role": "user",
+      },
+    ],
+    "model": "test-chat",
+    "stream": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "function": {
+          "description": "read a file",
+          "name": "fs_read",
+          "parameters": {
+            "properties": {
+              "limit": {
+                "type": "number",
+              },
+              "path": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "path",
+            ],
+            "type": "object",
+          },
+        },
+        "type": "function",
+      },
+      {
+        "function": {
+          "description": "run a shell command",
+          "name": "shell_run",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "command",
+            ],
+            "type": "object",
+          },
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.openkodo.ai/v1/chat/completions",
+}
+`;
+
 exports[`serialized request snapshots > openrouter / images 1`] = `
 {
   "body": {
@@ -19703,6 +21371,465 @@ exports[`serialized request snapshots > river-glm / tools 1`] = `
 }
 `;
 
+exports[`serialized request snapshots > routerplus / images 1`] = `
+{
+  "body": {
+    "include": [
+      "reasoning.encrypted_content",
+    ],
+    "input": [
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "describe this image",
+            "type": "input_text",
+          },
+          {
+            "detail": "high",
+            "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+            "type": "input_image",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "gpt-test",
+    "prompt_cache_key": "clai-f53774c867316b6d06a07ab82f85731044bf29a0",
+    "store": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.routerplus.com/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > routerplus / minimal 1`] = `
+{
+  "body": {
+    "include": [
+      "reasoning.encrypted_content",
+    ],
+    "input": [
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "second user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "gpt-test",
+    "prompt_cache_key": "clai-f53774c867316b6d06a07ab82f85731044bf29a0",
+    "store": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.routerplus.com/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > routerplus / reasoning-control 1`] = `
+{
+  "body": {
+    "include": [
+      "reasoning.encrypted_content",
+    ],
+    "input": [
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "second user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "gpt-test",
+    "prompt_cache_key": "clai-f53774c867316b6d06a07ab82f85731044bf29a0",
+    "store": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.routerplus.com/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > routerplus / tool-loop-replay 1`] = `
+{
+  "body": {
+    "include": [
+      "reasoning.encrypted_content",
+    ],
+    "input": [
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "read the example file",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "arguments": "{"path":"docs/example.md"}",
+        "call_id": "call_replay_1",
+        "name": "fs_read",
+        "type": "function_call",
+      },
+      {
+        "call_id": "call_replay_1",
+        "output": "example file contents",
+        "type": "function_call_output",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "gpt-test",
+    "parallel_tool_calls": true,
+    "prompt_cache_key": "clai-f53774c867316b6d06a07ab82f85731044bf29a0",
+    "store": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "description": "read a file",
+        "name": "fs_read",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+      {
+        "description": "run a shell command",
+        "name": "shell_run",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.routerplus.com/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > routerplus / tool-loop-replay-unsigned 1`] = `
+{
+  "body": {
+    "include": [
+      "reasoning.encrypted_content",
+    ],
+    "input": [
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "read the example file",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "arguments": "{"path":"docs/example.md"}",
+        "call_id": "call_replay_1",
+        "name": "fs_read",
+        "type": "function_call",
+      },
+      {
+        "call_id": "call_replay_1",
+        "output": "example file contents",
+        "type": "function_call_output",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "gpt-test",
+    "parallel_tool_calls": true,
+    "prompt_cache_key": "clai-f53774c867316b6d06a07ab82f85731044bf29a0",
+    "store": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "description": "read a file",
+        "name": "fs_read",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+      {
+        "description": "run a shell command",
+        "name": "shell_run",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.routerplus.com/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > routerplus / tools 1`] = `
+{
+  "body": {
+    "include": [
+      "reasoning.encrypted_content",
+    ],
+    "input": [
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "second user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "gpt-test",
+    "parallel_tool_calls": true,
+    "prompt_cache_key": "clai-f53774c867316b6d06a07ab82f85731044bf29a0",
+    "store": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "description": "read a file",
+        "name": "fs_read",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+      {
+        "description": "run a shell command",
+        "name": "shell_run",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://api.routerplus.com/v1/responses",
+}
+`;
+
 exports[`serialized request snapshots > sarvam / images 1`] = `
 {
   "body": {
@@ -21406,6 +23533,441 @@ exports[`serialized request snapshots > supergrok / tools 1`] = `
   },
   "method": "POST",
   "url": "https://cli-chat-proxy.grok.com/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > tarka / images 1`] = `
+{
+  "body": {
+    "input": [
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "describe this image",
+            "type": "input_text",
+          },
+          {
+            "detail": "high",
+            "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+            "type": "input_image",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "server-alias",
+    "store": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://tarka.rest/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > tarka / minimal 1`] = `
+{
+  "body": {
+    "input": [
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "second user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "server-alias",
+    "store": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://tarka.rest/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > tarka / reasoning-control 1`] = `
+{
+  "body": {
+    "input": [
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "second user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "server-alias",
+    "store": false,
+    "temperature": 0.2,
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://tarka.rest/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > tarka / tool-loop-replay 1`] = `
+{
+  "body": {
+    "input": [
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "read the example file",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "arguments": "{"path":"docs/example.md"}",
+        "call_id": "call_replay_1",
+        "name": "fs_read",
+        "type": "function_call",
+      },
+      {
+        "call_id": "call_replay_1",
+        "output": "example file contents",
+        "type": "function_call_output",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "server-alias",
+    "parallel_tool_calls": true,
+    "store": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "description": "read a file",
+        "name": "fs_read",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+      {
+        "description": "run a shell command",
+        "name": "shell_run",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://tarka.rest/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > tarka / tool-loop-replay-unsigned 1`] = `
+{
+  "body": {
+    "input": [
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "read the example file",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "arguments": "{"path":"docs/example.md"}",
+        "call_id": "call_replay_1",
+        "name": "fs_read",
+        "type": "function_call",
+      },
+      {
+        "call_id": "call_replay_1",
+        "output": "example file contents",
+        "type": "function_call_output",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "server-alias",
+    "parallel_tool_calls": true,
+    "store": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "description": "read a file",
+        "name": "fs_read",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+      {
+        "description": "run a shell command",
+        "name": "shell_run",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://tarka.rest/v1/responses",
+}
+`;
+
+exports[`serialized request snapshots > tarka / tools 1`] = `
+{
+  "body": {
+    "input": [
+      {
+        "content": [
+          {
+            "text": "first user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+      {
+        "content": "first assistant answer",
+        "id": "msg_0944600c7487f237",
+        "role": "assistant",
+        "type": "message",
+      },
+      {
+        "content": [
+          {
+            "text": "second user turn",
+            "type": "input_text",
+          },
+        ],
+        "role": "user",
+        "type": "message",
+      },
+    ],
+    "instructions": "stable system prefix for cache reuse",
+    "max_output_tokens": 1024,
+    "model": "server-alias",
+    "parallel_tool_calls": true,
+    "store": false,
+    "temperature": 0.2,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "description": "read a file",
+        "name": "fs_read",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "type": "number",
+            },
+            "path": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "path",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+      {
+        "description": "run a shell command",
+        "name": "shell_run",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string",
+            },
+          },
+          "required": [
+            "command",
+          ],
+          "type": "object",
+        },
+        "type": "function",
+      },
+    ],
+  },
+  "headers": {
+    "accept": "application/json",
+    "authorization": "<redacted>",
+    "content-type": "application/json",
+    "x-session-id": "<generated>",
+  },
+  "method": "POST",
+  "url": "https://tarka.rest/v1/responses",
 }
 `;
 

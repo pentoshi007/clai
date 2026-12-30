@@ -58,6 +58,7 @@ import { attachmentDisplayText } from "../../attachments/labels.js";
 import { resolveTurnInput } from "../../attachments/service.js";
 import { clearTextOnlyModels } from "../../llm/tool-protocol.js";
 import { prefetchProviderCatalog } from "../../llm/catalog-prefetch.js";
+import { usesLiveCatalog } from "../../llm/custom-profile-resolver.js";
 import { publishRouteReasoningVocabulary } from "../../llm/route-vocabulary.js";
 import { getConfig, getDefaultIdentity, getProviderModel, setDefaultIdentity } from "../../store/config.js";
 import { resolveIdentity, type Identity } from "../../identity.js";
@@ -1490,8 +1491,8 @@ export class SessionController implements Disposable {
     const provider = this.provider ?? config.defaultProvider;
     const model = this.model ?? getProviderModel(provider);
     this.refreshProviderCatalog(provider);
-    if (provider === "opencode-go") {
-      await prefetchProviderCatalog(provider).catch(() => undefined);
+    if (provider === "opencode-go" || usesLiveCatalog(provider)) {
+      await prefetchProviderCatalog(provider, { beforeTurn: true }).catch(() => undefined);
     }
     this.setContextSnapshot(this.resolveContextSnapshot());
     const providerReportedContextTokens = this.providerReportedContextTokens();

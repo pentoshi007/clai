@@ -131,3 +131,34 @@ it("falls back cleanly after the discovery deadline", async () => {
   expect(state.add).toHaveBeenCalledWith(expect.objectContaining({ defaultModel: "manual-model" }));
   expect(flow.dismiss).toHaveBeenCalledTimes(1);
 });
+
+it("shows live limits and effort in onboarding without leaking unconfirmed metadata", async () => {
+  const flow = setup("anthropic-messages");
+  flow.secret.mockResolvedValueOnce("fixture-custom").mockResolvedValueOnce("Fixture Gateway")
+    .mockResolvedValueOnce("https://fixture.example/v1/messages/").mockResolvedValueOnce("fixture-custom-key");
+  const fetchMock = vi.fn(async () => Response.json({ data: [
+    { id: "live-model", max_input_tokens: 123456, max_output_tokens: 7890, capabilities: { effort: { low: { supported: true }, high: { supported: true } } } },
+  ] }));
+  vi.stubGlobal("fetch", fetchMock);
+  await addCustomProviderFlow(flow.services);
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("https://fixture.example/v1/models"), expect.anything());
+  expect(flow.picker.mock.calls.at(-1)?.[0]).toMatchObject({
+    twoLine: true, options: [{ value: "live-model", description: "123,456 context · 7,890 output · effort low, high" }],
+  });
+  const { modelCatalogFacts } = await import("../../src/llm/capabilities.js");
+  expect(modelCatalogFacts("fixture-custom", "live-model")).toBeUndefined();
+});
+
+it.each([
+  ["nexus"], ["fw"], ["fixture-custom", undefined], ["fixture-custom", "Fixture", "https://name:pass@example.org"],
+  ["fixture-custom", "Fixture", "http://localhost:8080/v1", undefined],
+])("stops on reserved names, invalid URLs or cancellation before discovery: %s", async (...answers) => {
+  const flow = setup("responses");
+  for (const answer of answers) flow.secret.mockResolvedValueOnce(answer);
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  await addCustomProviderFlow(flow.services);
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(state.add).not.toHaveBeenCalled();
+  expect(state.saveKey).not.toHaveBeenCalled();
+});

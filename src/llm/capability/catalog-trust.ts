@@ -1,3 +1,4 @@
+import { gatewayIds } from "../gateways/registry.js";
 import type { ProviderId } from "../../types.js";
 
 const CATALOG_VISION_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>([
@@ -14,10 +15,11 @@ const CATALOG_VISION_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>([
   "subq",
   "antigravity",
   "opencode-go",
+  ...gatewayIds,
 ]);
 
 const CATALOG_MANDATORY_REASONING_PROVIDERS: ReadonlySet<ProviderId> =
-  new Set<ProviderId>(["cline", "river", "sarvam", "hinoki", "refuseless", "silkcompute", "subq", "grok", "supergrok", "antigravity"]);
+  new Set<ProviderId>([...gatewayIds, "cline", "river", "sarvam", "hinoki", "refuseless", "silkcompute", "subq", "grok", "supergrok", "antigravity"]);
 
 const CATALOG_REASONING_SUPPORT_PROVIDERS: ReadonlySet<string> = new Set<ProviderId>([
   "cline",
@@ -29,6 +31,7 @@ const CATALOG_REASONING_SUPPORT_PROVIDERS: ReadonlySet<string> = new Set<Provide
   "subq",
   "antigravity",
   "opencode-go",
+  ...gatewayIds,
 ]);
 
 const CATALOG_EFFORT_LAYER_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>([

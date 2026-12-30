@@ -1,3 +1,6 @@
+import { isGateway } from "./gateways/registry.js";
+import { customDefinitionFor } from "./custom-profile-resolver.js";
+import { gatewayWire } from "./gateways/routes.js";
 import type { ProviderId } from "../types.js";
 import {
   applyObservedControlRejections,
@@ -53,12 +56,13 @@ const NATIVE_WIRE_API: Partial<Record<ProviderId, WireApi>> = {
 export function providerWireApi(provider: ProviderId, model: string): WireApi {
   if (provider === "sarvam") return sarvamWireApi();
   if (provider === "opencode-go") return opencodeGoWireApi(model);
+  if (isGateway(provider)) return gatewayWire(provider, model, modelCatalogFacts(provider, model));
   if (provider === "aws-mantle" || provider === "copilot") {
     return /(?:^|[./-])(?:anthropic|claude)(?:[./-]|$)/i.test(model)
       ? "anthropic-messages"
       : "chat-completions";
   }
-  return NATIVE_WIRE_API[provider] ?? "chat-completions";
+  return NATIVE_WIRE_API[provider] ?? customDefinitionFor(provider)?.api ?? "chat-completions";
 }
 
 export function catalogProfileLayer(
@@ -155,6 +159,7 @@ export function modelFamilyLayerFor(
   model: string,
   endpointDialect?: ReasoningControlDialect | undefined,
 ): ProviderProfileLayer | undefined {
+  if (isGateway(provider)) return undefined;
   if (provider === "mistral" || provider === "river" || provider === "sarvam" || provider === "constellation" || provider === "hinoki" || provider === "opencode-go") return undefined;
   const family = modelFamilyFor(model);
   if (!family) return undefined;
@@ -268,7 +273,7 @@ export function builtInProfileLayers(
 
 function observedReasoningOverlay(profile: ProviderProfile): ProviderProfile {
   const { provider, model } = profile.route;
-  if (!isBuiltInProviderId(provider)) return profile;
+  if (!isBuiltInProviderId(provider) || isGateway(provider)) return profile;
   const mandatory = routeReasoningIsMandatory(provider, model);
   const suppressed = !mandatory && isReasoningUnsupported(provider, model);
   const wireEfforts = learnedRouteEfforts(provider, model);

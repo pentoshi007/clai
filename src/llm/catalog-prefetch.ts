@@ -1,5 +1,7 @@
 import type { ProviderId } from "../types.js";
 import { listProviderModels } from "./model-discovery.js";
+import { customDefinitionFor, usesLiveCatalog } from "./custom-profile-resolver.js";
+import { MODEL_LIST_TTL_MS } from "./model-list-cache.js";
 
 const CATALOG_PREFETCH_TTL_MS = 30 * 60 * 1000;
 const CATALOG_PREFETCH_FAILURE_RETRY_MS = 60 * 1000;
@@ -14,14 +16,25 @@ function isDue(provider: ProviderId, now: number): boolean {
 
 export function prefetchProviderCatalog(
   provider: ProviderId | undefined,
-  options?: { now?: number } | undefined,
+  options?: { now?: number; beforeTurn?: boolean } | undefined,
 ): Promise<void> {
   if (!provider) return Promise.resolve();
-  const now = options?.now ?? Date.now();
+  const task = prefetch(provider, options?.now ?? Date.now());
+  if (!options?.beforeTurn || !customDefinitionFor(provider)?.api) return task;
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 1_500);
+    void task.then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+function prefetch(provider: ProviderId, now: number): Promise<void> {
   const pending = inFlight.get(provider);
   if (pending) return pending;
   if (!isDue(provider, now)) return Promise.resolve();
-  nextPrefetchAt.set(provider, now + CATALOG_PREFETCH_TTL_MS);
+  nextPrefetchAt.set(provider, now + (usesLiveCatalog(provider) ? MODEL_LIST_TTL_MS : CATALOG_PREFETCH_TTL_MS));
   const task = listProviderModels(provider)
     .catch(() => {
       nextPrefetchAt.set(provider, now + CATALOG_PREFETCH_FAILURE_RETRY_MS);

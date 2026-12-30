@@ -67,8 +67,9 @@ describe("Meta model capabilities", () => {
 
   it("refreshes published efforts, then falls back when the next catalog omits them", async () => {
     let entries: object[] = [{ id: "muse-wonder-1.0", context_length: 262_144, supported_reasoning_efforts: ["low", "high"] }];
-    const fetchMock = vi.fn(async () => catalog(entries));
+    const fetchMock = vi.fn(async (_url: string) => catalog(entries));
     vi.stubGlobal("fetch", fetchMock);
+    const listingCalls = () => fetchMock.mock.calls.filter(([url]) => url === "https://api.meta.ai/v1/models");
     await metaProvider.listModels!(auth);
     expect(displayReasoningEfforts("meta", "muse-wonder-1.0")).toEqual(["low", "high"]);
     entries = [{ id: "muse-wonder-1.0", context_length: 1_048_576, supported_reasoning_efforts: ["minimal", "max"] }];
@@ -79,28 +80,30 @@ describe("Meta model capabilities", () => {
     invalidateModelLists("meta");
     await metaProvider.listModels!(auth);
     expect(displayReasoningEfforts("meta", "muse-wonder-1.0")).toEqual(allEfforts);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(listingCalls()).toHaveLength(3);
   });
 
   it("keeps catalogs separated by credential and refreshes after the TTL", async () => {
     let now = 1_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
-    const fetchMock = vi.fn(async () => catalog([{ id: "muse-wonder-1.0" }]));
+    const fetchMock = vi.fn(async (_url: string) => catalog([{ id: "muse-wonder-1.0" }]));
     vi.stubGlobal("fetch", fetchMock);
+    const listingCalls = () => fetchMock.mock.calls.filter(([url]) => url === "https://api.meta.ai/v1/models");
     await metaProvider.listModels!(auth);
     await metaProvider.listModels!(auth);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(listingCalls()).toHaveLength(1);
     await metaProvider.listModels!({ apiKey: "another-fixture-key" });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(listingCalls()).toHaveLength(2);
     now += MODEL_LIST_TTL_MS;
     await metaProvider.listModels!(auth);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(listingCalls()).toHaveLength(3);
   });
 
   it("replays each credential's capability metadata on a cache hit", async () => {
     let entries = [{ id: "muse-wonder-1.0", context_length: 262_144, supported_reasoning_efforts: ["low", "max"] }];
-    const fetchMock = vi.fn(async () => catalog(entries));
+    const fetchMock = vi.fn(async (_url: string) => catalog(entries));
     vi.stubGlobal("fetch", fetchMock);
+    const listingCalls = () => fetchMock.mock.calls.filter(([url]) => url === "https://api.meta.ai/v1/models");
     await metaProvider.listModels!(auth);
     entries = [{ id: "muse-wonder-1.0", context_length: 2_097_152, supported_reasoning_efforts: ["minimal", "high"] }];
     await metaProvider.listModels!({ apiKey: "another-fixture-key" });
@@ -108,7 +111,7 @@ describe("Meta model capabilities", () => {
     await metaProvider.listModels!(auth);
     expect(displayReasoningEfforts("meta", "muse-wonder-1.0")).toEqual(["low", "max"]);
     expect(resolveContextWindow({ provider: "meta", model: "muse-wonder-1.0" }).tokens).toBe(262_144);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(listingCalls()).toHaveLength(2);
   });
 
   it("refreshes an already-created auxiliary reasoning snapshot", async () => {

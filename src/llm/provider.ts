@@ -49,7 +49,7 @@ export interface LlmProvider {
     model: string,
     auth: ProviderAuth,
     signal: AbortSignal | undefined,
-    run: () => Promise<T>,
+    run: (resolvedModel?: string) => Promise<T>,
   ): Promise<T>;
   sortModels?(models: string[]): string[];
 }
