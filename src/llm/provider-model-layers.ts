@@ -1,3 +1,5 @@
+import { isGateway } from "./gateways/registry.js";
+import { gatewayProfile } from "./gateways/profile.js";
 import type { ProviderId } from "../types.js";
 import { classifyBynaraModel } from "./model-families.js";
 import type { ProviderProfileLayer } from "./provider-profile.js";
@@ -266,6 +268,7 @@ export function modelLayerFor(
   provider: ProviderId,
   model: string,
 ): ProviderProfileLayer | undefined {
+  if (isGateway(provider)) return gatewayProfile(provider, model, modelCatalogFacts(provider, model));
   if (provider === "antigravity") return antigravityModelLayer(model);
   if (provider === "meta") return metaModelLayer(model);
   if (provider === "constellation") return constellationModelLayer(modelCatalogFacts(provider, model));

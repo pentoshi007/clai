@@ -6,7 +6,10 @@ import {
   SUPERGROK_DISPLAY_NAME,
 } from "./provider-identity.js";
 
+import { gatewayInfo, mapGateways } from "./gateways/registry.js";
+
 export const providerInfo: Record<string, string> = {
+  ...mapGateways(gatewayInfo),
   subq: `SubQ — native Responses API for Savant
 
   API          https://api.subq.ai/v1/responses

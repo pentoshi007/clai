@@ -1,3 +1,5 @@
+import { usesCustomAuth } from '../llm/custom-profile-resolver.js';
+import { gateways, isGateway } from '../llm/gateways/registry.js';
 
 import type { ProviderId, ProviderStatus } from '../types.js';
 import { providerIds } from '../types.js';
@@ -47,6 +49,10 @@ export function envValue(provider: ProviderId): string | undefined {
     const key = process.env.GLM_API_KEY?.trim() || process.env.ZHIPU_API_KEY?.trim() || process.env.ZAI_API_KEY?.trim();
     return key && key.length > 0 ? key : undefined;
   }
+  if (isGateway(provider)) {
+    const { envVar, alternateEnv } = gateways[provider];
+    return process.env[envVar]?.trim() || (alternateEnv && process.env[alternateEnv]?.trim()) || undefined;
+  }
   if (provider === 'opencode-go') {
     const key = process.env.OPENCODE_API_KEY?.trim() || process.env.OPENCODE_GO_API_KEY?.trim();
     return key && key.length > 0 ? key : undefined;
@@ -69,6 +75,7 @@ export function envValue(provider: ProviderId): string | undefined {
  * `ollama` returns the host URL as a single local "key" for listing only.
  */
 export async function getProviderKeys(provider: ProviderId): Promise<ProviderKeysResult> {
+  if (usesCustomAuth(provider)) return keylessProviderKeys();
   if (provider === 'ollama') {
     const local = envValue(provider) ?? getConfig().ollamaHost;
     if (!local) return { keys: [], activeIndex: 0, source: 'missing' };
@@ -98,15 +105,16 @@ export async function getProviderKeys(provider: ProviderId): Promise<ProviderKey
     };
   }
 
-  if (provider === 'free') {
-    return {
-      keys: [{ id: 'keyless', value: '', createdAt: 0 }],
-      activeIndex: 0,
-      source: 'local',
-    };
-  }
-
+  if (provider === 'free') return keylessProviderKeys();
   return { keys: [], activeIndex: 0, source: 'missing' };
+}
+
+function keylessProviderKeys(): ProviderKeysResult {
+  return {
+    keys: [{ id: 'keyless', value: '', createdAt: 0 }],
+    activeIndex: 0,
+    source: 'local',
+  };
 }
 
 /**
@@ -354,7 +362,7 @@ export async function listProviderStatuses(activeProvider: ProviderId): Promise<
   const allIds: ProviderId[] = [...providerIds, ...customIds];
   for (const provider of allIds) {
     const multi = await getProviderKeys(provider);
-    const keyless = provider === 'ollama' || provider === 'free';
+    const keyless = provider === 'ollama' || provider === 'free' || usesCustomAuth(provider);
     const configured = multi.keys.length > 0 || provider === 'ollama';
     const activeIdx = clampActiveIndex(multi.activeIndex, multi.keys.length);
     const activeValue = multi.keys[activeIdx]?.value;

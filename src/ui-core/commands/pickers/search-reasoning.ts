@@ -4,6 +4,8 @@ import { getConfig, getExaSearchType, getProviderModel, setActiveSearchProvider,
 import { saveSessionModel as saveSessionThinking } from "../../../store/session-model.js";
 import { isGrokProvider, type GrokProviderId } from "../../../llm/grok-family.js";
 import { listProviderModels } from "../../../llm/model-discovery.js";
+import { gateways, mapGateways, type GatewayId } from "../../../llm/gateways/registry.js";
+import { customDefinitionFor, usesLiveCatalog } from "../../../llm/custom-profile-resolver.js";
 import { hasMainEffortKnowledge, resolvedMainEffort } from "../../../llm/main-effort-discovery.js";
 import { getSearchProviderKey, setSecret } from "../../../store/keys.js";
 import { assertSearchProvider, searchProviders } from "../../../tools/web/providers/provider.js";
@@ -122,7 +124,7 @@ function applyExaSearchType(services: AppServices, type: ExaSearchType): void {
 
 function reasoningOptions(provider: ProviderId, model: string, values: readonly string[], current: ReasoningPreference): PickerOption[] {
   const effective = effectiveThinkingEffort(provider, model, current);
-  const showUltra = provider !== "subq" && values.some((value) => EFFORT_LEVELS.includes(value));
+  const showUltra = !usesLiveCatalog(provider) && provider !== "subq" && values.some((value) => EFFORT_LEVELS.includes(value));
   const usesUltra = showUltra && current.enabled && current.ultra;
   const displayedEffort = effective === "none" ? "off" : effective ?? "off";
   const activeEffort = usesUltra ? "ultra" : displayedEffort;
@@ -136,9 +138,10 @@ function reasoningOptions(provider: ProviderId, model: string, values: readonly 
   }));
 }
 
-type RefreshingEffortProvider = GrokProviderId | "subq" | "antigravity" | "opencode-go";
+type RefreshingEffortProvider = GatewayId | GrokProviderId | "subq" | "antigravity" | "opencode-go";
 
 const REFRESHING_EFFORT_LABELS: Readonly<Record<RefreshingEffortProvider, string>> = {
+  ...mapGateways((id) => gateways[id].displayName),
   grok: "Grok",
   supergrok: "Grok subscription",
   subq: "SubQ",
@@ -149,17 +152,22 @@ const REFRESHING_EFFORT_LABELS: Readonly<Record<RefreshingEffortProvider, string
 export function handleReasoning(services: AppServices, invocation: CommandInvocation): void | Promise<void> {
   const state = services.session.getState();
   const provider = state.provider ?? getConfig().defaultProvider;
-  if (isGrokProvider(provider) || provider === "subq" || provider === "antigravity" || provider === "opencode-go") {
+  if (usesLiveCatalog(provider) || isGrokProvider(provider) || provider === "subq" || provider === "antigravity" || provider === "opencode-go") {
     const model = state.model ?? getProviderModel(provider);
-    if (isGrokProvider(provider) || !modelCatalogFacts(provider, model)) return refreshEffortPicker(services, invocation, provider, model);
+    if (usesLiveCatalog(provider) || isGrokProvider(provider) || !modelCatalogFacts(provider, model)) return refreshEffortPicker(services, invocation, provider, model);
     return showReasoningPicker(services, invocation, provider, model);
   }
   showReasoningPicker(services, invocation, provider, state.model ?? "");
 }
 
-async function refreshEffortPicker(services: AppServices, invocation: CommandInvocation, provider: RefreshingEffortProvider, model: string): Promise<void> {
+function effortProviderLabel(provider: ProviderId): string {
+  const labels: Partial<Record<ProviderId, string>> = REFRESHING_EFFORT_LABELS;
+  return customDefinitionFor(provider)?.displayName ?? labels[provider] ?? provider;
+}
+
+async function refreshEffortPicker(services: AppServices, invocation: CommandInvocation, provider: ProviderId, model: string): Promise<void> {
   await listProviderModels(provider).catch(() => {
-    services.session.notice("warn", `Could not refresh ${REFRESHING_EFFORT_LABELS[provider]} model capabilities · using known information`);
+    services.session.notice("warn", `Could not refresh ${effortProviderLabel(provider)} model capabilities · using known information`);
   });
   const current = services.session.getState();
   if ((current.provider ?? getConfig().defaultProvider) !== provider || (current.model ?? getProviderModel(provider)) !== model) return;
@@ -168,6 +176,10 @@ async function refreshEffortPicker(services: AppServices, invocation: CommandInv
 
 function effortWarning(provider: ProviderId, values: readonly string[], value: string): string | undefined {
   if (values.includes(value)) return undefined;
+  if (usesLiveCatalog(provider)) {
+    const label = effortProviderLabel(provider);
+    return values.length ? `Supported ${label} efforts: ${values.join(", ")}` : `${label} reported no effort levels for this model. Try /model refresh.`;
+  }
   if (provider === "subq") return values.length ? `Supported SubQ efforts: ${values.join(", ")}` : "This SubQ model has no adjustable effort controls.";
   if (provider === "antigravity") return values.length ? `Supported Antigravity efforts: ${values.join(", ")}` : "This Antigravity model has no adjustable effort controls.";
   if (provider === "opencode-go") return values.length ? `Supported OpenCode Go efforts: ${values.join(", ")}` : "This OpenCode Go model has no adjustable effort controls.";
@@ -180,7 +192,7 @@ function showReasoningPicker(services: AppServices, invocation: CommandInvocatio
   const values = reasoningOptionValues(provider, model);
   if (invocation.args) {
     const arg = invocation.args.trim().toLowerCase();
-    const value = isGrokProvider(provider) && arg === "none" ? "off" : arg;
+    const value = (usesLiveCatalog(provider) || isGrokProvider(provider)) && arg === "none" ? "off" : arg;
     const warning = effortWarning(provider, values, value);
     if (warning) {
       services.session.notice("warn", warning);
@@ -192,7 +204,7 @@ function showReasoningPicker(services: AppServices, invocation: CommandInvocatio
   const options = reasoningOptions(provider, model, values, services.session.getState().thinking)
     .filter((option) => option.value !== "ultra" || !isSubagentSession(services.session));
   if (options.length === 0) {
-    const detail = isGrokProvider(provider) || provider === "subq" || provider === "antigravity" || provider === "opencode-go" ? "has no advertised effort controls" : "uses reasoning without adjustable effort controls";
+    const detail = usesLiveCatalog(provider) || Object.hasOwn(REFRESHING_EFFORT_LABELS, provider) ? "has no advertised effort controls · try /model refresh" : "uses reasoning without adjustable effort controls";
     services.session.notice("info", `${provider}/${model} ${detail}`);
     return;
   }
@@ -247,7 +259,7 @@ export function reasoningOptionValues(provider: ProviderId, model: string): read
   }
   const accepted = displayReasoningEfforts(provider, model) ?? [];
   if (provider === "subq") return accepted;
-  if (isGrokProvider(provider)) return accepted.map((effort) => effort === "none" ? "off" : effort).filter((effort) => effort in REASONING_DESCRIPTIONS);
+  if (usesLiveCatalog(provider) || isGrokProvider(provider)) return accepted.map((effort) => effort === "none" ? "off" : effort).filter((effort) => effort in REASONING_DESCRIPTIONS);
   const supportsThinking = modelSupportsThinking(provider, model);
   const evidence = modelReasoningEvidence(provider, model);
   if (provider === "antigravity" && !supportsThinking) return [];
@@ -272,6 +284,7 @@ function familyReasoningIsMandatory(
 }
 
 function reasoningPickerTitle(provider: ProviderId, model: string): string {
+  if (usesLiveCatalog(provider)) return `Reasoning · ${effortProviderLabel(provider)} · via catalog`;
   const evidence = modelReasoningEvidence(provider, model);
   const published = provider === "cline" || provider === "meta" || provider === "sarvam" || provider === "opencode-go"
     ? modelCatalogFacts(provider, model)?.reasoning

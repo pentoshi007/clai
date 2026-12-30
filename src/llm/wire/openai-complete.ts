@@ -184,7 +184,7 @@ export async function openAiCompatibleComplete(options: {
     );
   }
   const usage =
-    options.providerId === "fireworks"
+    options.providerId === "fireworks" || options.providerId === "fireworks-nexus"
       ? parseFireworksUsage(
           data.usage,
           (data as { perf_metrics?: unknown }).perf_metrics,

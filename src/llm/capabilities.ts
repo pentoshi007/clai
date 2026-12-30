@@ -1,3 +1,4 @@
+import { customProfileSpecFor, usesLiveCatalog } from "./custom-profile-resolver.js";
 import type {
   ProviderId,
   ReasoningEffort,
@@ -43,6 +44,7 @@ import {
   reasoningKey,
   reasoningUnsupportedModels,
   resetReasoningKnowledge as resetReasoningKnowledgeFromState,
+  visionCapabilityCache,
   visionSubstitutions,
   wireRejectionEfforts,
 } from "./capability/state.js";
@@ -199,6 +201,13 @@ export function effectiveThinkingEffort(
   if (provider === "antigravity") {
     if (!thinking?.enabled) return antigravityModelEffort(model);
     return enabledThinkingEffort(provider, model, thinking.effort);
+  }
+  if (usesLiveCatalog(provider)) {
+    const efforts = displayReasoningEfforts(provider, model) ?? [];
+    if (!thinking || !efforts.length) return undefined;
+    if (!thinking.enabled || thinking.effort === "none") return efforts.includes("none") ? "none" : undefined;
+    const enabled = efforts.filter((effort) => effort !== "none");
+    return enabled.length ? clampEffortToRoute(thinking.effort, enabled) : undefined;
   }
   if (isGrokProvider(provider)) {
     const efforts = displayReasoningEfforts(provider, model) ?? [];
@@ -396,6 +405,7 @@ export type ReasoningEvidence =
   "rejected" | "observed" | "catalog" | "pattern" | "family" | "endpoint" | "unknown";
 
 function familyForProvider(provider: ProviderId, model: string) {
+  if (usesLiveCatalog(provider)) return undefined;
   if (provider === "mistral" || provider === "river" || provider === "sarvam" || provider === "constellation" || provider === "hinoki" || provider === "opencode-go") return undefined;
   const family = modelFamilyFor(model);
   const providerExcluded =
@@ -441,10 +451,17 @@ export function modelSupportsThinking(
   const key = reasoningKey(provider, model);
   if (!scoped && reasoningUnsupportedModels.has(key)) return false;
   if (!scoped && observedReasoningModels.has(key)) return true;
-  return scoped ? scoped.declaredSupport === true : declaredThinkingSupport(provider, model);
+  if (scoped && !usesLiveCatalog(provider)) return scoped.declaredSupport === true;
+  return declaredThinkingSupport(provider, model);
 }
 
 function declaredThinkingSupport(provider: ProviderId, model: string): boolean {
+  if (usesLiveCatalog(provider)) {
+    const configured = customProfileSpecFor(provider)?.reasoning;
+    const published = modelCatalogFacts(provider, model)?.reasoning;
+    if (configured?.generation === "none" || published?.supported === false) return false;
+    return published?.supported === true || Boolean(configured?.acceptedEfforts?.some((effort) => effort !== "none"));
+  }
   if (provider === "antigravity") return antigravityModelMetadata(model).supportsThinking;
   if (provider === "meta") {
     const supported = metaModelReasoning(model, modelCatalogFacts(provider, model)?.reasoning)?.supported;
@@ -478,9 +495,11 @@ function declaredThinkingSupport(provider: ProviderId, model: string): boolean {
 }
 
 function publishedDisplayEfforts(provider: ProviderId, model: string): readonly string[] | undefined {
-  if (!["meta", "subq", "grok", "supergrok", "opencode-go"].includes(provider)) return undefined;
+  if (!usesLiveCatalog(provider) && !["meta", "subq", "grok", "supergrok", "opencode-go"].includes(provider)) return undefined;
   const published = modelCatalogFacts(provider, model)?.reasoning;
-  if (published?.supported === false) return [];
+  const configured = customProfileSpecFor(provider)?.reasoning;
+  if (published?.supported === false || configured?.generation === "none" || configured?.controlDialect === "none") return [];
+  if (configured?.acceptedEfforts) return configured.acceptedEfforts;
   if (Array.isArray(published?.supportedEfforts)) return published.supportedEfforts;
   return provider === "meta" ? undefined : [];
 }
@@ -594,6 +613,7 @@ export function catalogAdvertisedEfforts(
   provider: ProviderId,
   model: string,
 ): readonly string[] | undefined {
+  if (usesLiveCatalog(provider)) return publishedDisplayEfforts(provider, model);
   if (provider === "meta") {
     const reasoning = modelCatalogFacts(provider, model)?.reasoning;
     if (reasoning?.supported === false) return [];
@@ -682,6 +702,17 @@ export function registerModelCatalog(
   provider: ProviderId,
   models: readonly CatalogModel[],
 ): void {
+  if (usesLiveCatalog(provider)) {
+    providerModelCatalog.delete(provider);
+    for (const key of catalogFactsByRoute.keys()) {
+      if (!key.startsWith(`${provider}:`)) continue;
+      catalogFactsByRoute.delete(key);
+      const route = reasoningKey(provider, key.slice(provider.length + 1));
+      catalogReasoningEfforts.delete(route);
+      catalogReasoningSupport.delete(route);
+      if (visionCapabilityCache.get(key)?.source === "provider") visionCapabilityCache.delete(key);
+    }
+  }
   registerProviderModels(
     provider,
     models.map((model) => model.id).filter((id) => id.length > 0),
@@ -707,10 +738,12 @@ export function registerModelCatalog(
       source: "provider",
     });
   }
-  rememberCatalogLimits(
-    provider,
-    models.flatMap((model) => (model.id && model.facts ? [model.facts] : [])),
-  );
+  if (!usesLiveCatalog(provider)) {
+    rememberCatalogLimits(
+      provider,
+      models.flatMap((model) => (model.id && model.facts ? [model.facts] : [])),
+    );
+  }
 }
 
 export function providerModelIsKnown(

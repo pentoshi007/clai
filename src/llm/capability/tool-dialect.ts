@@ -1,4 +1,7 @@
+import { isGateway, mapGateways } from "../gateways/registry.js";
+import { gatewayWire } from "../gateways/routes.js";
 import { getConfig } from "../../store/config.js";
+import { customDefinitionFor } from "../custom-profile-resolver.js";
 import type { ProviderId } from "../../types.js";
 import { isTextOnlyModel } from "../tool-protocol.js";
 import type { ToolCallingMode, ToolDialect } from "../tool-protocol.js";
@@ -55,6 +58,7 @@ const providerToolDialect: Record<ProviderId, ToolDialect> = {
   subq: "openai",
   antigravity: "gemini",
   "opencode-go": "openai",
+  ...mapGateways(() => "openai" as const),
 };
 
 const nativeToolsDenylist: RegExp[] = [
@@ -87,15 +91,6 @@ function isAwsMantleAnthropicModel(model: string): boolean {
   return /(?:^|[./-])(?:anthropic|claude)(?:[./-]|$)/i.test(model);
 }
 
-function customToolCapability(
-  provider: ProviderId,
-): "supported" | "unsupported" | "unknown" {
-  const def = (getConfig().customProviders ?? []).find(
-    (definition) => definition.id === provider,
-  );
-  return def?.profile?.tools ?? "unknown";
-}
-
 export function resolveToolDialect(
   provider: ProviderId,
   model: string,
@@ -122,6 +117,10 @@ export function resolveToolDialect(
     return isAwsMantleAnthropicModel(model) ? "anthropic" : "openai";
   }
 
+  if (isGateway(provider)) {
+    return gatewayWire(provider, model, facts) === "anthropic-messages" ? "anthropic" : "openai";
+  }
+
   if (provider === "opencode-go") {
     const wire = facts?.wireApi ?? "chat-completions";
     return wire === "anthropic-messages"
@@ -138,7 +137,10 @@ export function resolveToolDialect(
   }
 
   if (providerToolDialect[provider] === undefined) {
-    return customToolCapability(provider) === "supported" ? "openai" : "none";
+    const def = customDefinitionFor(provider);
+    if (!def || def.profile?.tools === "unsupported") return "none";
+    if (!def.api && !facts?.tools && def.profile?.tools !== "supported") return "none";
+    return def.api === "anthropic-messages" ? "anthropic" : "openai";
   }
 
   return providerToolDialect[provider] ?? "none";

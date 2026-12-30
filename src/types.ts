@@ -1,3 +1,5 @@
+import { gatewayIds } from "./llm/gateways/registry.js";
+
 export const providerIds = [
   "free",
   "gemini",
@@ -48,6 +50,7 @@ export const providerIds = [
   "antigravity",
   "supergrok",
   "opencode-go",
+  ...gatewayIds,
 ] as const;
 
 export type ProviderId = (typeof providerIds)[number];

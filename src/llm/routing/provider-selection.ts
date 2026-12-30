@@ -61,6 +61,8 @@ import { subqProvider } from "../subq.js";
 import { unalignedProvider } from "../unaligned.js";
 import { unrestrictedProvider } from "../unrestricted.js";
 import { opencodeGoProvider } from "../opencode-go.js";
+import { gatewayIds, mapGateways } from "../gateways/registry.js";
+import { createGatewayProvider } from "../gateways/provider.js";
 
 export const providers: Record<ProviderId, LlmProvider> = {
   free: freeProvider,
@@ -112,6 +114,7 @@ export const providers: Record<ProviderId, LlmProvider> = {
   antigravity: antigravityProvider,
   supergrok: supergrokProvider,
   "opencode-go": opencodeGoProvider,
+  ...mapGateways(createGatewayProvider),
 };
 
 const fallbackOrder: ProviderId[] = [
@@ -163,6 +166,7 @@ const fallbackOrder: ProviderId[] = [
   "antigravity",
   "supergrok",
   "opencode-go",
+  ...gatewayIds,
 ];
 
 function allFallbackIds(): ProviderId[] {

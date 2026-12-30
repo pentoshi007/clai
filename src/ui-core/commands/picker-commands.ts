@@ -2,17 +2,15 @@
 import { getProvider } from "../../llm/router.js";
 import { listProviderModels } from "../../llm/model-discovery.js";
 import { isFallbackModelList } from "../../llm/model-list-cache.js";
-import { modelMaxOutputTokens, providerAdvertisedContextWindow } from "../../llm/context-windows.js";
+import { usesCustomAuth, usesLiveCatalog } from "../../llm/custom-profile-resolver.js";
 import { GROK_BASE_URL } from "../../llm/grok-catalog.js";
 import { isGrokProvider } from "../../llm/grok-family.js";
 import { SUPERGROK_BASE_URL } from "../../llm/supergrok/supergrok-transport.js";
-import { displayReasoningEfforts } from "../../llm/capabilities.js";
-import {
-  antigravityBaseModelId,
-  antigravityModelMetadata,
-} from "../../llm/antigravity/antigravity-models.js";
+import { modelCatalogFacts } from "../../llm/capabilities.js";
+import { CATALOG_DEFAULT, gateways, isGateway, mapGateways } from "../../llm/gateways/registry.js";
+import { antigravityBaseModelId } from "../../llm/antigravity/antigravity-models.js";
 import { SUBQ_BASE_URL } from "../../llm/subq-catalog.js";
-import { formatTokenCount } from "../../llm/token-usage.js";
+import { hasModelDetails, modelPickerDetails } from "./pickers/model-details.js";
 import { defaultModels, normalizeEndpointUrl, redactSecrets } from "../../llm/provider.js";
 import { assertProvider } from "../../llm/provider.js";
 import { providerIds, type ProviderId } from "../../types.js";
@@ -50,7 +48,7 @@ async function discoverModelChoices(provider: ProviderId, refresh?: boolean): Pr
     if (isFallbackModelList(models)) {
       return { models: models.length ? models : getKnownModels(provider), source: "known", error: FALLBACK_LIST_ERROR };
     }
-    if (models.length || provider === "subq" || isGrokProvider(provider)) return { models, source: "live" };
+    if (models.length || provider === "subq" || isGrokProvider(provider) || isGateway(provider)) return { models, source: "live" };
     return { models: getKnownModels(provider), source: "known" };
   } catch (error) {
     const detail = redactSecrets(error instanceof Error ? error.message : String(error));
@@ -74,28 +72,17 @@ export async function resolveModelsForProvider(
     : { models: getKnownModels(provider), source: "known" };
   let { models } = list;
   if (impl.sortModels && models.length) models = impl.sortModels(models);
+  if (isGateway(provider)) return { ...list, models };
   if (list.source === "known" && currentModel && !models.includes(currentModel) && isStoredModelChoice(provider, currentModel)) {
     models = [currentModel, ...models];
   }
   return { ...list, models };
 }
 
-function modelPickerDetails(provider: ProviderId, model: string): string | undefined {
-  if (provider !== "subq" && !isGrokProvider(provider) && provider !== "antigravity" && provider !== "opencode-go") return undefined;
-  const metadata = provider === "antigravity" ? antigravityModelMetadata(model) : undefined;
-  const context = providerAdvertisedContextWindow(provider, model) ?? metadata?.maxTokens;
-  const output = modelMaxOutputTokens(provider, model, metadata?.maxOutputTokens);
-  const details = [context && `${formatTokenCount(context)} context`, output && `${formatTokenCount(output)} output`];
-  if (isGrokProvider(provider) || provider === "antigravity" || provider === "opencode-go") {
-    const efforts = displayReasoningEfforts(provider, model);
-    details.push(efforts?.length ? `effort ${efforts.map((level) => level === "none" ? "off" : level).join(", ")}` : undefined);
-  }
-  return details.filter(Boolean).join(" · ") || undefined;
-}
-
 function showModelDiscovery(services: AppServices, provider: ProviderId, label: string, result: ModelChoices, refresh: boolean): void {
   if (result.error) {
-    services.session.notice("warn", `could not refresh ${label} models: ${result.error} · showing known models`);
+    const fallback = result.models.length ? " · showing known models" : " · retry with /model refresh";
+    services.session.notice("warn", `could not refresh ${label} models: ${result.error}${fallback}`);
     return;
   }
   if (result.source === "live") {
@@ -143,24 +130,28 @@ async function openModelPicker(services: AppServices, provider: ProviderId, curr
   }
 
   let activeModel = provider === "antigravity" ? antigravityBaseModelId(currentModel) : currentModel;
-  if (action === "activate" && source === "live" && !models.includes(activeModel)) {
-    currentModel = models[0]!;
-    activeModel = currentModel;
-    applyModel(services, provider, currentModel);
+  if (isGateway(provider) && currentModel === CATALOG_DEFAULT) {
+    activeModel = modelCatalogFacts(provider, currentModel)?.canonicalModel ?? currentModel;
   }
+  if (action === "activate" && source === "live" && !usesLiveCatalog(provider) && !models.includes(activeModel)) {
+    activeModel = models[0]!;
+    applyModel(services, provider, activeModel);
+  }
+  const router = provider === "fireworks-nexus" ? defaultModels[provider] : undefined;
+  const choicesWithRouter = router ? [router, ...models.filter((model) => model !== router)] : models;
   services.overlay.openPicker(
     {
       title: `Models · ${label}${source === "live" ? " · live" : ""}`,
-      ...(isGrokProvider(provider) || provider === "subq" || provider === "antigravity" || provider === "opencode-go" ? { twoLine: true } : {}),
-      options: models.map((value) => ({
+      ...(hasModelDetails(provider) ? { twoLine: true } : {}),
+      options: choicesWithRouter.map((value) => ({
         value,
-        label: value,
-        description: modelPickerDetails(provider, value),
+        label: value === router ? "Nexus Auto" : value,
+        description: modelPickerDetails(provider, value) ?? (value === router ? "Choose a model automatically each turn" : undefined),
         active: value === activeModel,
       })),
     },
     (value) => {
-      applyModel(services, provider, value, models);
+      applyModel(services, provider, value, choicesWithRouter);
       services.overlay.close();
     },
   );
@@ -179,7 +170,7 @@ async function configuredProviderIds(): Promise<ProviderId[]> {
   const candidates: ProviderId[] = [...providerIds, ...custom];
   const configured = await Promise.all(
     candidates.map(async (provider) => {
-      if (provider === "ollama" || provider === "free") return provider;
+      if (provider === "ollama" || provider === "free" || usesCustomAuth(provider)) return provider;
       const hasKey =
         Boolean(envValue(provider)) ||
         Boolean((await getProviderSecret(provider)).value);
@@ -368,7 +359,7 @@ function applyModel(
 ): void {
   const index = Number.parseInt(model, 10);
   const next =
-    Number.isInteger(index) && index >= 1 && index <= options.length
+    !options.includes(model) && Number.isInteger(index) && index >= 1 && index <= options.length
       ? options[index - 1]!
       : model;
   services.session.setModel(next);
@@ -428,6 +419,7 @@ const PROVIDER_BASE_URLS: Record<string, string> = {
   subq: SUBQ_BASE_URL,
   antigravity: "https://daily-cloudcode-pa.googleapis.com",
   "opencode-go": "https://opencode.ai/inference/go",
+  ...mapGateways((id) => gateways[id].baseUrl),
 };
 
 function providerBaseUrl(provider: ProviderId): string | undefined {
@@ -477,7 +469,7 @@ export function handleProvider(services: AppServices, invocation: CommandInvocat
       }),
       ...custom.map((def) => ({
         value: def.id,
-        label: def.id,
+        label: def.displayName === def.id ? def.id : `${def.displayName} (${def.id})`,
         description: `(${def.baseUrl})`,
         active: def.id === current,
       })),
@@ -605,7 +597,7 @@ async function signInWithTokens(services: AppServices, next: "cline" | "omnirush
 
 async function ensureProviderCredentials(services: AppServices, next: ProviderId): Promise<boolean> {
   if (next === "modal") return ensureModalCredentials(services);
-  if (next === "ollama" || next === "free" || envValue(next) || (await getProviderSecret(next)).value) return true;
+  if (next === "ollama" || next === "free" || usesCustomAuth(next) || envValue(next) || (await getProviderSecret(next)).value) return true;
   services.overlay.close();
   if (next === "qoder") return signInQoder(services);
   if (next === "supergrok") return signInSupergrok(services);

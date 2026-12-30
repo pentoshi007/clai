@@ -1,5 +1,9 @@
 import { createHash, type Hash } from "node:crypto";
 import { opencodeGoWireApi } from "./opencode-go-catalog.js";
+import { modelCatalogFacts } from "./capabilities.js";
+import { isGateway } from "./gateways/registry.js";
+import { customDefinitionFor } from "./custom-profile-resolver.js";
+import { gatewayWire } from "./gateways/routes.js";
 import { sessionAffinityIdentity } from "./session-affinity.js";
 
 import type {
@@ -200,6 +204,9 @@ function serializerId(
 ): RequestFingerprintSerializerId {
   if (names?.has("contents")) return "gemini-generate-content";
   if (names?.has("input") && !names.has("messages")) return input.provider === "meta" ? "meta-responses" : "responses";
+  if (isGateway(input.provider)) {
+    return gatewayWire(input.provider, input.model, modelCatalogFacts(input.provider, input.model));
+  }
   switch (input.provider) {
     case "anthropic":
       return "anthropic-messages";
@@ -221,7 +228,7 @@ function serializerId(
         ? "anthropic-messages"
         : "chat-completions";
     default:
-      return "chat-completions";
+      return customDefinitionFor(input.provider)?.api ?? "chat-completions";
   }
 }
 

@@ -48,7 +48,7 @@ import { isolatedSessionRoute } from "../session-route.js";
 import { streamAlreadyEmitted } from "../stream-progress.js";
 
 function failureReason(error: unknown): string {
-  if (isRateLimited(error)) return "rate limited";
+  if (error instanceof ProviderError && error.status === 429) return "rate limited";
   if (isQuotaKeyError(error)) {
     const status =
       error instanceof ProviderError && error.status
@@ -56,6 +56,7 @@ function failureReason(error: unknown): string {
         : "";
     return `insufficient credits${status}`;
   }
+  if (isRateLimited(error)) return "rate limited";
   if (error instanceof ProviderError && error.status) {
     if (error.status === 401 || error.status === 403) {
       return `auth failed (${error.status})`;
@@ -187,13 +188,13 @@ export async function runWithKeyRotation<T>(opts: {
       const attemptReason =
         planIdx === 0 && attempt === 0 ? opts.initialAttemptReason : "retry";
       try {
-        const run = () => withRequestPurpose(request.purpose, () =>
+        const run = (resolvedModel = model) => withRequestPurpose(request.purpose, () =>
           opts.mode === "stream"
             ? tryStreamOnce(
                 provider,
                 providerId,
                 request,
-                model,
+                resolvedModel,
                 auth,
                 opts.onToken ?? (() => {}),
                 opts.onStatus,
@@ -205,7 +206,7 @@ export async function runWithKeyRotation<T>(opts: {
                 provider,
                 providerId,
                 request,
-                model,
+                resolvedModel,
                 auth,
                 attemptReason,
                 opts.onStatus,

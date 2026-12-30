@@ -1,3 +1,4 @@
+import { gatewayEnvPrefix, mapGateways } from "../../llm/gateways/registry.js";
 import type { CustomProviderDef } from "../../llm/custom-providers.js";
 import { defaultModels, sanitizeProviderModel } from "../../llm/provider.js";
 import { safeCwd } from "../../os/cwd.js";
@@ -48,6 +49,7 @@ const endpointEnvVars: Partial<Record<ProviderId, string>> = {
   silkcompute: "SILK_BASE_URL",
   subq: "SUBQ_BASE_URL",
   "opencode-go": "OPENCODE_GO_BASE_URL",
+  ...mapGateways((id) => `${gatewayEnvPrefix(id)}_BASE_URL`),
 };
 
 function providerEndpointEnvVar(provider: ProviderId): string | undefined {

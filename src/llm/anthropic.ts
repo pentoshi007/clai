@@ -91,7 +91,7 @@ function requiresAdaptiveThinking(model: string): boolean {
   return /claude-(?:opus|sonnet|haiku)-(?:4-[7-9]|4-\d\d|5(?:-|$))/i.test(model);
 }
 
-function anthropicThinkingField(
+export function anthropicThinkingField(
   reasoning: ReasoningPreference | undefined,
   model: string,
 ): Record<string, unknown> | undefined {
@@ -259,6 +259,7 @@ export const anthropicProvider: LlmProvider = {
 };
 
 export interface AnthropicExecutionOptions {
+  readonly redirect?: RequestRedirect | undefined;
   readonly bodyBuilder?:
     | ((request: CompletionRequest, stream: boolean, endpoint: string) => string)
     | undefined;
@@ -284,6 +285,7 @@ export async function executeAnthropicComplete(
     {
       method: "POST",
       signal: request.signal ?? null,
+      ...(options?.redirect ? { redirect: options.redirect } : {}),
       headers,
       body: (options?.bodyBuilder ?? buildAnthropicBody)(request, false, endpoint),
     },
@@ -359,6 +361,7 @@ export async function executeAnthropicStream(
     {
       method: "POST",
       signal: request.signal ?? null,
+      ...(options?.redirect ? { redirect: options.redirect } : {}),
       headers,
       body: (options?.bodyBuilder ?? buildAnthropicBody)(request, true, endpoint),
     },

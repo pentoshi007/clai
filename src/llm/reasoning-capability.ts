@@ -1,3 +1,4 @@
+import { mapGateways } from "./gateways/registry.js";
 import type { ProviderId } from "../types.js";
 import { FAMILYLESS_ENDPOINT_LAYERS } from "./provider-profile-layers.js";
 import { SUBQ_SAVANT_PATTERNS } from "./subq-models.js";
@@ -36,6 +37,7 @@ const OPEN_WEIGHT_REASONING_PATTERNS: RegExp[] = [
 ];
 
 export const REASONING_PATTERNS: Record<ProviderId, RegExp[]> = {
+  ...mapGateways<RegExp[]>(() => []),
   "opencode-go": [],
   hinoki: [/^hinoki-offensive$/i],
   constellation: [],

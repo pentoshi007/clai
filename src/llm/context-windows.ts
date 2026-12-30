@@ -1,3 +1,4 @@
+import { customProfileSpecFor, usesLiveCatalog } from "./custom-profile-resolver.js";
 import type { ProviderId } from "../types.js";
 import { modelCatalogFacts } from "./capabilities.js";
 import { observedOutputCap, rememberedModelLimits } from "./model-limit-store.js";
@@ -107,6 +108,10 @@ function isZenModel(provider: ProviderId | undefined, model: string): boolean {
 }
 
 function discoveredContextWindowTokens(provider: ProviderId, model: string): number | undefined {
+  if (usesLiveCatalog(provider)) {
+    return positiveTokens(customProfileSpecFor(provider)?.limits?.contextTokens) ??
+      positiveTokens(modelCatalogFacts(provider, model)?.contextTokens);
+  }
   return (
     positiveTokens(modelCatalogFacts(provider, model)?.contextTokens) ??
     positiveTokens(rememberedModelLimits(provider, model)?.contextTokens)
@@ -147,7 +152,7 @@ export function resolveContextWindow(input: {
   if (providerTokens !== undefined) {
     return { tokens: providerTokens, source: "provider", providerTokens, clampedToProvider: false };
   }
-  if (!input.model) {
+  if (!input.model || (input.provider && usesLiveCatalog(input.provider))) {
     return { tokens: DEFAULT_CONTEXT_WINDOW, source: "default", clampedToProvider: false };
   }
   const tableTokens = isZenModel(input.provider, input.model)
@@ -183,6 +188,9 @@ export function modelMaxOutputTokens(
   profileOutputTokens?: number | undefined,
 ): number | undefined {
   if (!provider || !model) return profileOutputTokens;
+  if (usesLiveCatalog(provider)) {
+    return positiveTokens(customProfileSpecFor(provider)?.limits?.outputTokens) ?? modelCatalogFacts(provider, model)?.maxOutputTokens;
+  }
   return (
     observedOutputCap(provider, model) ??
     modelCatalogFacts(provider, model)?.maxOutputTokens ??
