@@ -24,12 +24,18 @@ describe("agent rail", () => {
   });
 
   it("boxes stacked labels with a close button on every agent but main", () => {
-    expect(cells(layout(fleet(1), 13))).toEqual([RULE, ..."main", RULE, ..."sub1", "✖", RULE, ""]);
-    expect(cells(layoutAgentRail({ tabs: fleet(1), height: 12, unicode: false }))).toEqual(["---", ..."main", "---", ..."sub1", "X", "---"]);
+    expect(cells(layout(fleet(1), 12))).toEqual([..."main", RULE, ..."sub1", "✖", RULE, ""]);
+    expect(cells(layoutAgentRail({ tabs: fleet(1), height: 11, unicode: false }))).toEqual([..."main", "---", ..."sub1", "X", "---"]);
+  });
+
+  it("starts the first tab on the top row", () => {
+    for (const [count, height] of [[1, 30], [12, 45], [21, 30], [21, 12], [21, 3]] as const) {
+      expect(layout(fleet(count), height).rows[0]?.tab?.id).toBe("main");
+    }
   });
 
   it("pads stacked labels when the rail has room", () => {
-    expect(cells(layout(fleet(1), 16))).toEqual([RULE, "", ..."main", "", RULE, "", ..."sub1", "", "✖", RULE]);
+    expect(cells(layout(fleet(1), 15))).toEqual(["", ..."main", "", RULE, "", ..."sub1", "", "✖", RULE]);
   });
 
   it("draws each tab as its picture when the terminal can show images", () => {
@@ -38,61 +44,70 @@ describe("agent rail", () => {
       close: () => ({ color: "#000002", cells: ["<x>"] }),
     };
     const rail = layoutAgentRail({ tabs: fleet(1), height: 12, unicode: true, graphics });
-    expect(cells(rail).slice(0, 9)).toEqual([RULE, "<main>", "<>", RULE, "<sub-1>", "<>", "<x>", RULE, ""]);
-    expect(rail.rows.map((row) => row.color).slice(1, 7)).toEqual(["#000001", "#000001", undefined, "#000001", "#000001", "#000002"]);
-    expect(agentRailAction(rail, 5, 2)).toMatchObject({ kind: "activate", id: "child-1" });
-    expect(agentRailAction(rail, 6, 2)).toMatchObject({ kind: "close", id: "child-1" });
-    const crowded = layoutAgentRail({ tabs: fleet(3), height: 14, unicode: true, graphics });
-    expect(cells(crowded).slice(3, 7)).toEqual([RULE, "1", "<x>", RULE]);
+    expect(cells(rail).slice(0, 8)).toEqual(["<main>", "<>", RULE, "<sub-1>", "<>", "<x>", RULE, ""]);
+    expect(rail.rows.map((row) => row.color).slice(0, 6)).toEqual(["#000001", "#000001", undefined, "#000001", "#000001", "#000002"]);
+    expect(agentRailAction(rail, 4, 2)).toMatchObject({ kind: "activate", id: "child-1" });
+    expect(agentRailAction(rail, 5, 2)).toMatchObject({ kind: "close", id: "child-1" });
+    const crowded = layoutAgentRail({ tabs: fleet(3), height: 13, unicode: true, graphics });
+    expect(cells(crowded).slice(2, 6)).toEqual([RULE, "1", "<x>", RULE]);
   });
 
   it("keeps every row as wide as the rail in every layout", () => {
-    for (const [count, height] of [[1, 30], [12, 60], [12, 45], [21, 30], [21, 12], [21, 3]] as const) {
+    for (const [count, height] of [[1, 30], [12, 60], [12, 45], [21, 30], [21, 12], [21, 3], [120, 60], [130, 20]] as const) {
       const { rows } = layout(fleet(count), height);
       expect(rows).toHaveLength(height);
       for (const row of rows) expect(row.left + row.label + row.close + row.right).toHaveLength(AGENT_RAIL_WIDTH);
     }
   });
 
+  it("fits three digit numbers by giving up the right border", () => {
+    expect(layout(fleet(130, 1), 20).rows.at(-1)).toMatchObject({ label: "▼117", right: "" });
+    const rail = layout(fleet(120, 110), 20);
+    const row = cells(rail).indexOf("110✖");
+    expect(rail.rows[row]).toMatchObject({ left: "│", label: "110", close: "✖", right: "" });
+    expect(agentRailAction(rail, row, 2)).toMatchObject({ kind: "activate", id: "child-110" });
+    expect(agentRailAction(rail, row, AGENT_RAIL_WIDTH - 1)).toMatchObject({ kind: "close", id: "child-110" });
+  });
+
   it("shortens labels to numbers, then to one row per agent, before hiding any", () => {
-    expect(cells(layout(fleet(3), 15))).toEqual([RULE, ..."main", RULE, "1", "✖", RULE, "2", "✖", RULE, "3", "✖", RULE]);
+    expect(cells(layout(fleet(3), 14))).toEqual([..."main", RULE, "1", "✖", RULE, "2", "✖", RULE, "3", "✖", RULE]);
     const list = layout(fleet(21), 30);
     expect(listed(list)).toHaveLength(21);
-    expect(cells(list).slice(6, 8)).toEqual(["1✖", "2✖"]);
+    expect(cells(list).slice(5, 7)).toEqual(["1✖", "2✖"]);
     expect(list.lastStart).toBe(0);
     expect(agentRailWheel(list, "down")).toBeUndefined();
   });
 
   it("activates from the label, closes from the button and ignores the gaps", () => {
-    const rail = layout(fleet(1), 13);
+    const rail = layout(fleet(1), 12);
     const text = cells(rail);
     expect(agentRailAction(rail, labelRow(text, "main"), 2)).toMatchObject({ kind: "activate", id: "main" });
     expect(agentRailAction(rail, labelRow(text, "sub-1"), 2)).toMatchObject({ kind: "activate", id: "child-1" });
     for (const column of [0, 2, AGENT_RAIL_WIDTH - 1]) {
       expect(agentRailAction(rail, closeRow(text, "sub-1"), column)).toMatchObject({ kind: "close", id: "child-1" });
     }
-    expect(agentRailAction(rail, 0, 2)).toBeUndefined();
-    expect(agentRailAction(rail, 12, 2)).toBeUndefined();
+    expect(agentRailAction(rail, labelRow(text, "sub-1") - 1, 2)).toBeUndefined();
+    expect(agentRailAction(rail, 11, 2)).toBeUndefined();
     expect(agentRailAction(rail, labelRow(text, "sub-1"), AGENT_RAIL_WIDTH)).toBeUndefined();
     expect(agentRailAction(rail, -1, 2)).toBeUndefined();
   });
 
   it("scrolls a list that does not fit and says how many agents are hidden", () => {
-    const top = layout(fleet(21), 20);
+    const top = layout(fleet(21), 19);
     expect(top).toMatchObject({ start: 0, lastStart: 9 });
-    expect(cells(top)[6]).toBe("");
+    expect(cells(top)[5]).toBe("");
     expect(cells(top).at(-1)).toBe("▼ 9");
-    expect(agentRailAction(top, 6, 2)).toBeUndefined();
-    expect(agentRailAction(top, 19, 2)).toEqual({ kind: "scroll", start: 9 });
+    expect(agentRailAction(top, 5, 2)).toBeUndefined();
+    expect(agentRailAction(top, 18, 2)).toEqual({ kind: "scroll", start: 9 });
     expect(agentRailWheel(top, "up")).toEqual({ kind: "scroll", start: 0 });
     expect(agentRailWheel(top, "down")).toEqual({ kind: "scroll", start: 1 });
 
-    const end = layout(fleet(21), 20, 99);
+    const end = layout(fleet(21), 19, 99);
     expect(end.start).toBe(9);
-    expect(cells(end)[6]).toBe("▲ 9");
+    expect(cells(end)[5]).toBe("▲ 9");
     expect(listed(end).at(-1)).toBe("child-21");
-    expect(agentRailAction(end, 7, 1)).toEqual({ kind: "activate", id: "child-10", start: 9 });
-    expect(agentRailAction(end, 7, AGENT_RAIL_WIDTH - 2)).toEqual({ kind: "close", id: "child-10", start: 9 });
+    expect(agentRailAction(end, 6, 1)).toEqual({ kind: "activate", id: "child-10", start: 9 });
+    expect(agentRailAction(end, 6, AGENT_RAIL_WIDTH - 2)).toEqual({ kind: "close", id: "child-10", start: 9 });
   });
 
   it("keeps the active agent in view until the list is scrolled", () => {
