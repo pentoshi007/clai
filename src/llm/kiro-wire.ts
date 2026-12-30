@@ -274,6 +274,70 @@ function appendToolTurn(turns: KiroTurn[], message: ChatMessage): void {
  * system message becomes the request-level system prompt; later system messages
  * are demoted into user turns so the model still sees them in order.
  */
+function syntheticMissingToolResult(toolUseId: string): KiroToolResult {
+  return {
+    toolUseId,
+    content: [{ text: "(No tool result was recorded for the preceding tool call.)" }],
+    status: "error",
+  };
+}
+
+function sanitizeKiroTurns(rawTurns: KiroTurn[]): KiroTurn[] {
+  const turns = rawTurns[0]?.role === "assistant"
+    ? [{ role: "user" as const, content: "Hello" }, ...rawTurns]
+    : rawTurns;
+  const sanitized: KiroTurn[] = [];
+  for (let index = 0; index < turns.length; index += 1) {
+    const turn = turns[index]!;
+    if (turn.role === "user") {
+      if (turn.toolResults?.length) {
+        const cleaned = { ...turn };
+        delete cleaned.toolResults;
+        sanitized.push(cleaned);
+      } else {
+        sanitized.push(turn);
+      }
+      continue;
+    }
+    sanitized.push(turn);
+    if (!turn.toolUses?.length) continue;
+    const expectedIds = turn.toolUses.map((use) => use.toolUseId).filter(Boolean);
+    const expectedSet = new Set(expectedIds);
+    const next = turns[index + 1];
+    if (next?.role === "user") {
+      const matched = (next.toolResults ?? []).filter((result) =>
+        expectedSet.has(result.toolUseId),
+      );
+      const answered = new Set(matched.map((result) => result.toolUseId));
+      const missing = expectedIds
+        .filter((id) => !answered.has(id))
+        .map(syntheticMissingToolResult);
+      if (
+        matched.length === (next.toolResults?.length ?? 0) &&
+        missing.length === 0
+      ) {
+        sanitized.push(next);
+      } else {
+        const toolResults = [...matched, ...missing];
+        sanitized.push({
+          ...next,
+          ...(toolResults.length > 0 ? { toolResults } : {}),
+        });
+      }
+      index += 1;
+      continue;
+    }
+    if (expectedIds.length > 0) {
+      sanitized.push({
+        role: "user",
+        content: "",
+        toolResults: expectedIds.map(syntheticMissingToolResult),
+      });
+    }
+  }
+  return sanitized;
+}
+
 export function normalizeKiroTurns(
   request: CompletionRequest,
   upstreamModel: string,
@@ -308,16 +372,17 @@ export function normalizeKiroTurns(
     } else appendToolTurn(turns, message);
   }
 
-  if (turns.length === 0) turns.push({ role: "user", content: "continue" });
-  if (turns[turns.length - 1]?.role !== "user") {
-    turns.push({ role: "user", content: "continue" });
+  const repaired = sanitizeKiroTurns(turns);
+  if (repaired.length === 0) repaired.push({ role: "user", content: "continue" });
+  if (repaired[repaired.length - 1]?.role !== "user") {
+    repaired.push({ role: "user", content: "continue" });
   }
-  for (const turn of turns) {
+  for (const turn of repaired) {
     if (turn.role !== "user" || turn.content.trim()) continue;
     turn.content = turn.toolResults?.length ? "Tool results provided." : "continue";
   }
 
-  return { systemPrompt: systemParts.join("\n\n").trim(), turns };
+  return { systemPrompt: systemParts.join("\n\n").trim(), turns: repaired };
 }
 
 export interface KiroConversationState {
@@ -639,6 +704,7 @@ export function kiroLegacyHeaders(input: KiroRuntimeHeaderInput): Record<string,
     "User-Agent": userAgent,
     "X-Amz-User-Agent": userAgent,
     "x-amzn-kiro-origin": input.origin ?? KIRO_CLI_ORIGIN,
+    "x-amzn-kiro-mode-identifier": KIRO_MODE_IDENTIFIER,
     "x-amzn-codewhisperer-optout": input.contentCollectionEnabled ? "false" : "true",
     ...(input.awsTarget === false
       ? {}

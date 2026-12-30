@@ -683,4 +683,119 @@ describe("Kiro prompt caching", () => {
     ).rejects.toMatchObject({ status: 500 });
     expect(acknowledged).not.toHaveBeenCalled();
   });
+
+  it("parses x-amzn-kiro-ratelimit-retry-after and retryAfterMilliseconds onto ProviderError", async () => {
+    stubGeneration(() => new Response(
+      JSON.stringify({ message: "throttled" }),
+      { status: 429, headers: { "x-amzn-kiro-ratelimit-retry-after": "2500" } },
+    ));
+    await expect(
+      kiroProvider.complete(
+        { model: "claude-opus-5.5", messages: [{ role: "user", content: "hi" }] },
+        { apiKey: KEY },
+      ),
+    ).rejects.toMatchObject({ status: 429, retryAfterSeconds: 2.5 });
+
+    stubGeneration(() => new Response(
+      JSON.stringify({ message: "throttled", retryAfterMilliseconds: 1500 }),
+      { status: 429, headers: { "content-type": "application/json" } },
+    ));
+    await expect(
+      kiroProvider.complete(
+        { model: "claude-opus-5.5", messages: [{ role: "user", content: "hi" }] },
+        { apiKey: KEY },
+      ),
+    ).rejects.toMatchObject({ status: 429, retryAfterSeconds: 1.5 });
+  });
+
+  it("maps compaction_required_for_model_handoff to HTTP 413", async () => {
+    stubGeneration(() => kiroSseResponse([
+      {
+        type: "response.incomplete",
+        response: {
+          status: "incomplete",
+          incomplete_details: { reason: "compaction_required_for_model_handoff" },
+        },
+      },
+    ]));
+    await expect(
+      kiroProvider.complete(
+        { model: "claude-opus-5.5", messages: [{ role: "user", content: "hi" }] },
+        { apiKey: KEY },
+      ),
+    ).rejects.toMatchObject({ status: 413 });
+  });
+
+  it("warns and times out stalled streams via the idle watchdog", async () => {
+    const prevWarn = process.env.KIRO_STREAM_IDLE_WARN_MS;
+    const prevTimeout = process.env.KIRO_STREAM_IDLE_TIMEOUT_MS;
+    process.env.KIRO_STREAM_IDLE_WARN_MS = "15";
+    process.env.KIRO_STREAM_IDLE_TIMEOUT_MS = "50";
+    try {
+      const sse = controllableSse();
+      stubGeneration(() => sseResponse(sse.stream));
+      const statuses: string[] = [];
+      await expect(
+        kiroProvider.stream(
+          { model: "claude-opus-5.5", messages: [{ role: "user", content: "hi" }] },
+          { apiKey: KEY },
+          () => {},
+          (status) => statuses.push(status),
+        ),
+      ).rejects.toMatchObject({ status: 504 });
+      expect(statuses.some((status) => status.includes("stalled"))).toBe(true);
+      sse.close();
+    } finally {
+      if (prevWarn === undefined) delete process.env.KIRO_STREAM_IDLE_WARN_MS;
+      else process.env.KIRO_STREAM_IDLE_WARN_MS = prevWarn;
+      if (prevTimeout === undefined) delete process.env.KIRO_STREAM_IDLE_TIMEOUT_MS;
+      else process.env.KIRO_STREAM_IDLE_TIMEOUT_MS = prevTimeout;
+    }
+  });
+
+  it("repairs orphan tool results, unanswered tool calls, and leading assistant turns", () => {
+    const body = buildKiroRequestBody(
+      {
+        model: "claude-sonnet-4.5",
+        messages: [
+          {
+            role: "assistant",
+            content: "calling",
+            toolCalls: [
+              { id: "call_answered", name: "a", args: {} },
+              { id: "call_missing", name: "b", args: {} },
+            ],
+          },
+          { role: "tool", toolCallId: "call_answered", content: "ok" },
+          { role: "tool", toolCallId: "call_orphan", content: "stale" },
+          { role: "user", content: "next" },
+        ],
+      },
+      { accessToken: "tok", authMethod: "builder-id" },
+      "claude-sonnet-4.5",
+      false,
+      false,
+    );
+    const state = body.conversationState as {
+      history: Array<{
+        userInputMessage?: { content: string };
+        assistantResponseMessage?: { content: string };
+      }>;
+      currentMessage: {
+        userInputMessage: {
+          content: string;
+          userInputMessageContext?: { toolResults?: Array<{ toolUseId: string; status: string; content: Array<{ text: string }> }> };
+        };
+      };
+    };
+    expect(state.history[0]?.userInputMessage?.content).toBe("Hello");
+    expect(state.currentMessage.userInputMessage.userInputMessageContext?.toolResults).toEqual([
+      { toolUseId: "call_answered", content: [{ text: "ok" }], status: "success" },
+      {
+        toolUseId: "call_missing",
+        content: [{ text: "(No tool result was recorded for the preceding tool call.)" }],
+        status: "error",
+      },
+    ]);
+  });
 });

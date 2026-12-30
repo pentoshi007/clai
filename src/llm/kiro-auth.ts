@@ -1,7 +1,7 @@
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
 import { readFile, readdir } from "node:fs/promises";
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import {
   linkedSsoClientRegistration,
@@ -199,6 +199,39 @@ export function decodeKiroKey(value: string): KiroCredential | undefined {
   }
 }
 
+function kiroOidcHeaders(): Record<string, string> {
+  return {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    "Accept-Encoding": "identity",
+    "User-Agent": kiroCliUserAgent(),
+  };
+}
+
+function kiroAwsJsonHeaders(target: string, accessToken: string, tokenType?: string): Record<string, string> {
+  const userAgent = kiroCliUserAgent();
+  return {
+    "Content-Type": "application/x-amz-json-1.0",
+    "X-Amz-Target": target,
+    Accept: "application/json",
+    "Accept-Encoding": "identity",
+    "Amz-Sdk-Request": "attempt=1; max=3",
+    "Amz-Sdk-Invocation-Id": randomUUID(),
+    "User-Agent": userAgent,
+    "X-Amz-User-Agent": userAgent,
+    "x-amzn-kiro-origin": KIRO_CLI_ORIGIN,
+    "x-amzn-codewhisperer-optout": "true",
+    Authorization: `Bearer ${accessToken}`,
+    ...(tokenType ? { TokenType: tokenType } : {}),
+  };
+}
+
+function kiroCredentialTokenType(credential: KiroCredential): string | undefined {
+  if (credential.authMethod === "api_key" && credential.apiKey) return "API_KEY";
+  if (credential.authMethod === "external_idp") return "EXTERNAL_IDP";
+  return undefined;
+}
+
 export async function registerOidcClient(
   region = KIRO_DEFAULT_REGION,
   issuerUrl = KIRO_START_URL,
@@ -211,10 +244,7 @@ export async function registerOidcClient(
   const endpoint = `https://oidc.${safeRegion}.amazonaws.com/client/register`;
   const response = await fetch(endpoint, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    headers: kiroOidcHeaders(),
     body: JSON.stringify({
       clientName: "kiro-cli",
       clientType: "public",
@@ -268,10 +298,7 @@ export async function startKiroDeviceAuth(
   const endpoint = `https://oidc.${region}.amazonaws.com/device_authorization`;
   const response = await fetch(endpoint, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    headers: kiroOidcHeaders(),
     body: JSON.stringify({
       clientId: client.clientId,
       clientSecret: client.clientSecret,
@@ -347,10 +374,7 @@ export async function pollKiroDeviceAuth(
 
     const response = await fetch(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
+      headers: kiroOidcHeaders(),
       body: JSON.stringify({
         clientId: start.clientId,
         clientSecret: start.clientSecret,
@@ -483,6 +507,7 @@ export async function exchangeKiroSocialCode(
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json",
+      "Accept-Encoding": "identity",
       "User-Agent": kiroDesktopUserAgent(),
     },
     body: JSON.stringify({
@@ -755,6 +780,7 @@ export async function exchangeKiroPortalCode(
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json",
+      "Accept-Encoding": "identity",
       "User-Agent": kiroDesktopUserAgent(),
     },
     body: JSON.stringify({
@@ -968,10 +994,7 @@ async function refreshViaOidc(
   const safeRegion = assertValidAwsRegion(options.region);
   const response = await fetch(`https://oidc.${safeRegion}.amazonaws.com/token`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
+    headers: kiroOidcHeaders(),
     body: JSON.stringify({
       clientId: options.clientId,
       clientSecret: options.clientSecret,
@@ -1017,6 +1040,7 @@ async function refreshViaSocial(
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json",
+      "Accept-Encoding": "identity",
       "User-Agent": kiroDesktopUserAgent(),
     },
     body: JSON.stringify({ refreshToken }),
@@ -1147,12 +1171,10 @@ export async function listAvailableProfiles(
 
   const response = await fetch(endpoint, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/x-amz-json-1.0",
-      "x-amz-target": "AmazonCodeWhispererService.ListAvailableProfiles",
-      Authorization: `Bearer ${accessToken}`,
-      Accept: "application/json",
-    },
+    headers: kiroAwsJsonHeaders(
+      "AmazonCodeWhispererService.ListAvailableProfiles",
+      accessToken,
+    ),
     body: JSON.stringify({ maxResults: 10 }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -1539,6 +1561,10 @@ export interface KiroModelInfo {
   readonly supportsImages?: boolean | undefined;
   readonly promptCaching?: KiroPromptCachingInfo | undefined;
   readonly additionalModelRequestFieldsSchema?: Readonly<Record<string, unknown>> | undefined;
+  readonly defaultEffortLevel?: string | undefined;
+  readonly thinkingToggleable?: boolean | undefined;
+  readonly defaultThinkingEnabled?: boolean | undefined;
+  readonly refusalFallbackModels?: readonly string[] | undefined;
 }
 
 export interface KiroUsageBonus {
@@ -1678,6 +1704,42 @@ function parseKiroAddOnMetadata(value: unknown): Pick<
   };
 }
 
+function parseModelSchemaHints(schema: Record<string, unknown> | undefined): Pick<
+  KiroModelInfo,
+  "defaultEffortLevel" | "thinkingToggleable" | "defaultThinkingEnabled"
+> {
+  const properties = asRecord(schema?.properties);
+  const outputEffort = asRecord(asRecord(asRecord(properties?.output_config)?.properties)?.effort);
+  const reasoningEffort = asRecord(asRecord(asRecord(properties?.reasoning)?.properties)?.effort);
+  const defaultEffortLevel =
+    typeof outputEffort?.default === "string"
+      ? outputEffort.default
+      : typeof reasoningEffort?.default === "string"
+        ? reasoningEffort.default
+        : undefined;
+  const thinkingType = asRecord(asRecord(asRecord(properties?.thinking)?.properties)?.type);
+  const thinkingEnum = Array.isArray(thinkingType?.enum)
+    ? thinkingType.enum.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  const toggleable = thinkingEnum.includes("adaptive") && thinkingEnum.includes("disabled");
+  const defaultThinkingEnabled = toggleable && typeof thinkingType?.default === "string"
+    ? thinkingType.default !== "disabled"
+    : undefined;
+  return {
+    ...(defaultEffortLevel ? { defaultEffortLevel } : {}),
+    ...(toggleable ? { thinkingToggleable: true } : {}),
+    ...(defaultThinkingEnabled !== undefined ? { defaultThinkingEnabled } : {}),
+  };
+}
+
+function parseRefusalFallbacks(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const ids = value
+    .map((entry) => asRecord(entry)?.modelId)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+  return ids.length > 0 ? ids : undefined;
+}
+
 function parseModelInfo(value: unknown): KiroModelInfo | undefined {
   const rec = asRecord(value);
   if (!rec) return undefined;
@@ -1694,6 +1756,7 @@ function parseModelInfo(value: unknown): KiroModelInfo | undefined {
     : undefined;
   const promptCaching = asRecord(rec.promptCaching);
   const requestFieldsSchema = asRecord(rec.additionalModelRequestFieldsSchema);
+  const refusalFallbackModels = parseRefusalFallbacks(rec.refusalFallbackModels);
   return {
     modelId,
     modelName:
@@ -1718,6 +1781,8 @@ function parseModelInfo(value: unknown): KiroModelInfo | undefined {
         }
       : undefined,
     additionalModelRequestFieldsSchema: requestFieldsSchema ?? undefined,
+    ...parseModelSchemaHints(requestFieldsSchema),
+    ...(refusalFallbackModels ? { refusalFallbackModels } : {}),
   };
 }
 
@@ -1725,9 +1790,13 @@ function kiroCatalogHeaders(credential: KiroCredential): Record<string, string> 
   const userAgent = kiroCliUserAgent();
   const headers: Record<string, string> = {
     Accept: "application/json",
+    "Accept-Encoding": "identity",
+    "Amz-Sdk-Request": "attempt=1; max=3",
+    "Amz-Sdk-Invocation-Id": randomUUID(),
     "User-Agent": userAgent,
     "X-Amz-User-Agent": userAgent,
     "x-amzn-kiro-origin": KIRO_CLI_ORIGIN,
+    "x-amzn-codewhisperer-optout": "true",
   };
   if (credential.authMethod === "api_key" && credential.apiKey) {
     headers["Authorization"] = `Bearer ${credential.apiKey}`;
@@ -1747,6 +1816,7 @@ export interface KiroModelCatalogResult {
   readonly models: readonly KiroModelInfo[];
   readonly generation: KiroApiGeneration;
   readonly complete: boolean;
+  readonly defaultModel?: string | undefined;
 }
 
 const KIRO_LIST_MODELS_MAX_PAGES = 10;
@@ -1806,6 +1876,7 @@ export async function discoverKiroModelsDetailed(
     const models: KiroModelInfo[] = [];
     const seenTokens = new Set<string>();
     let nextToken: string | undefined;
+    let defaultModel: string | undefined;
     let succeeded = false;
     let complete = false;
     for (let page = 0; page < KIRO_LIST_MODELS_MAX_PAGES; page += 1) {
@@ -1828,6 +1899,10 @@ export async function discoverKiroModelsDetailed(
           break;
         }
         const json = asRecord(await response.json().catch(() => ({})));
+        const pageDefault = asRecord(json?.defaultModel)?.modelId;
+        if (!defaultModel && typeof pageDefault === "string" && pageDefault) {
+          defaultModel = pageDefault;
+        }
         const pageModels = Array.isArray(json?.models) ? json.models : [];
         models.push(
           ...pageModels
@@ -1851,7 +1926,12 @@ export async function discoverKiroModelsDetailed(
       }
     }
     if (succeeded) {
-      return { models, generation, complete };
+      return {
+        models,
+        generation,
+        complete,
+        ...(defaultModel ? { defaultModel } : {}),
+      };
     }
   }
   const detail = lastError instanceof Error ? `: ${lastError.message}` : "";
@@ -1870,35 +1950,33 @@ export async function getKiroUsageLimits(
   credential: KiroCredential,
 ): Promise<KiroUsageLimits> {
   const region = assertValidAwsRegion(credential.region);
-  const body: Record<string, unknown> = {
-    origin: "AI_EDITOR",
-    resourceType: "AGENTIC_REQUEST",
-    isEmailRequired: false,
-  };
-  if (credential.profileArn) body.profileArn = credential.profileArn;
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/x-amz-json-1.0",
-    "x-amz-target": "AmazonCodeWhispererService.GetUsageLimits",
-    Accept: "application/json",
-    "User-Agent": kiroCliUserAgent(),
-    "X-Amz-User-Agent": kiroCliUserAgent(),
-    "x-amzn-kiro-origin": KIRO_CLI_ORIGIN,
-    ...(credential.authMethod === "api_key" && credential.apiKey
-      ? { Authorization: `Bearer ${credential.apiKey}`, TokenType: "API_KEY" }
-      : { Authorization: `Bearer ${credential.accessToken}` }),
-  };
+  const apiRegion = resolveKiroRuntimeRegion(credential);
+  const bearer = credential.authMethod === "api_key" && credential.apiKey
+    ? credential.apiKey
+    : credential.accessToken;
+  const headers = kiroAwsJsonHeaders(
+    "AmazonCodeWhispererService.GetUsageLimits",
+    bearer,
+    kiroCredentialTokenType(credential),
+  );
 
   const endpoints = [
-    `https://q.${region}.amazonaws.com/`,
-    `https://codewhisperer.${region}.amazonaws.com/`,
-    `https://runtime.${region}.kiro.dev/`,
+    { url: `https://management.${apiRegion}.kiro.dev/`, origin: KIRO_CLI_ORIGIN },
+    { url: `https://q.${region}.amazonaws.com/`, origin: "AI_EDITOR" },
+    { url: `https://codewhisperer.${region}.amazonaws.com/`, origin: "AI_EDITOR" },
+    { url: `https://runtime.${apiRegion}.kiro.dev/`, origin: KIRO_CLI_ORIGIN },
   ];
 
   let lastError: Error | undefined;
   for (const endpoint of endpoints) {
+    const body: Record<string, unknown> = {
+      origin: endpoint.origin,
+      resourceType: "AGENTIC_REQUEST",
+      isEmailRequired: false,
+    };
+    if (credential.profileArn) body.profileArn = credential.profileArn;
     try {
-      const response = await fetch(endpoint, {
+      const response = await fetch(endpoint.url, {
         method: "POST",
         headers,
         body: JSON.stringify(body),

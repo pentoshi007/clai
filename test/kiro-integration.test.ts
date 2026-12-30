@@ -364,10 +364,11 @@ describe("Kiro provider integration", () => {
 
     const quota = await fetchKiroUsageLimits({ apiKey: cred });
 
+    expect(captured?.url).toBe("https://management.us-east-1.kiro.dev/");
     expect(captured?.target).toBe(
       "AmazonCodeWhispererService.GetUsageLimits",
     );
-    expect(captured?.body.origin).toBe("AI_EDITOR");
+    expect(captured?.body.origin).toBe("KIRO_CLI");
     expect(captured?.body.resourceType).toBe("AGENTIC_REQUEST");
     expect(quota.subscriptionTitle).toBe("KIRO FREE");
     expect(quota.nextDateReset).toBe(1790812800);

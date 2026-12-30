@@ -536,4 +536,63 @@ describe("Kiro catalog generations and reasoning wire fields", () => {
     expect(bodies[0]?.reasoning).toEqual({ type: "adaptive", effort: "xhigh" });
     expect(bodies[1]?.reasoning).toEqual({ type: "disabled", effort: "low" });
   });
+
+  it("parses defaultModel, schema hints, and refusalFallbackModels and sends Kiro CLI auth headers", async () => {
+    const auth = await import("../../src/llm/kiro-auth.js");
+    const socialDevice = await import("../../src/llm/kiro-social-device.js");
+    const seen: Array<{ url: string; headers: Headers }> = [];
+    installKiroFetch(async (input, init) => {
+      const url = String(input);
+      seen.push({ url, headers: new Headers(init?.headers) });
+      if (url.includes("management.") && init?.headers && new Headers(init.headers).get("x-amz-target")?.includes("ListAvailableModels")) {
+        return new Response(
+          JSON.stringify({
+            defaultModel: { modelId: "claude-opus-5.5" },
+            models: [{
+              modelId: "claude-opus-5.5",
+              refusalFallbackModels: [{ modelId: "claude-sonnet-4.5" }],
+              additionalModelRequestFieldsSchema: {
+                type: "object",
+                properties: {
+                  thinking: {
+                    type: "object",
+                    properties: { type: { type: "string", enum: ["adaptive", "disabled"], default: "adaptive" } },
+                  },
+                  output_config: {
+                    type: "object",
+                    properties: { effort: { type: "string", enum: ["low", "medium", "high"], default: "high" } },
+                  },
+                },
+              },
+            }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("client/register")) {
+        return new Response(JSON.stringify({ clientId: "cid", clientSecret: "csec" }), { status: 200 });
+      }
+      if (url.includes("oauth/device/authorization")) {
+        return new Response(JSON.stringify({ deviceCode: "dc", userCode: "uc", verificationUri: "https://example.invalid" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ profiles: [{ arn: "arn:aws:codewhisperer:us-east-1:123:profile/p" }] }), { status: 200 });
+    });
+
+    const catalog = await auth.discoverKiroModelsDetailed({ accessToken: "tok", authMethod: "builder-id", region: "us-east-1" });
+    expect(catalog.defaultModel).toBe("claude-opus-5.5");
+    expect(catalog.models[0]).toMatchObject({
+      defaultEffortLevel: "high",
+      thinkingToggleable: true,
+      defaultThinkingEnabled: true,
+      refusalFallbackModels: ["claude-sonnet-4.5"],
+    });
+    await auth.registerOidcClient("us-east-1");
+    await socialDevice.startKiroSocialDeviceAuth("google");
+    await auth.listAvailableProfiles("tok", "us-east-1");
+
+    for (const entry of seen) {
+      expect(entry.headers.get("accept-encoding")).toBe("identity");
+      expect(entry.headers.get("user-agent")).toMatch(/^KiroCLI\/3\.14\.0 KAS\/0\.66\.182 /);
+    }
+  });
 });

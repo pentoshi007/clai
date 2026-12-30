@@ -847,14 +847,118 @@ function kiroTokenType(credential: KiroCredential): string | undefined {
   return undefined;
 }
 
-function kiroHttpError(status: number, body: string): ProviderError {
+const KIRO_STREAM_IDLE_WARN_DEFAULT_MS = 60_000;
+const KIRO_STREAM_IDLE_TIMEOUT_DEFAULT_MS = 300_000;
+
+function resolveKiroIdleMs(envName: string, fallback: number): number {
+  const raw = process.env[envName];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : fallback;
+}
+
+async function* withKiroIdleWatchdog<T>(
+  source: AsyncIterable<T>,
+  options: {
+    signal?: AbortSignal | undefined;
+    onStatus?: ((message: string) => void) | undefined;
+  },
+): AsyncGenerator<T> {
+  const warnMs = resolveKiroIdleMs("KIRO_STREAM_IDLE_WARN_MS", KIRO_STREAM_IDLE_WARN_DEFAULT_MS);
+  const timeoutMs = resolveKiroIdleMs("KIRO_STREAM_IDLE_TIMEOUT_MS", KIRO_STREAM_IDLE_TIMEOUT_DEFAULT_MS);
+  const iterator = source[Symbol.asyncIterator]();
+  let warned = false;
+  try {
+    for (;;) {
+      options.signal?.throwIfAborted();
+      const next = iterator.next();
+      let warnTimer: ReturnType<typeof setTimeout> | undefined;
+      let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+      let step: IteratorResult<T>;
+      try {
+        if (warnMs <= 0 && timeoutMs <= 0) {
+          step = await next;
+        } else {
+          step = await new Promise<IteratorResult<T>>((resolve, reject) => {
+            if (warnMs > 0 && !warned && options.onStatus) {
+              warnTimer = setTimeout(() => {
+                warned = true;
+                options.onStatus?.("ℹ Kiro stream stalled — still waiting for response");
+              }, warnMs);
+              warnTimer.unref?.();
+            }
+            if (timeoutMs > 0) {
+              timeoutTimer = setTimeout(() => {
+                reject(new ProviderError(`Kiro stream stalled for ${timeoutMs}ms`, 504));
+              }, timeoutMs);
+              timeoutTimer.unref?.();
+            }
+            next.then(resolve, reject);
+          });
+        }
+      } catch (error) {
+        next.then(() => {}, () => {});
+        throw error;
+      } finally {
+        if (warnTimer) clearTimeout(warnTimer);
+        if (timeoutTimer) clearTimeout(timeoutTimer);
+      }
+      if (step.done) return;
+      warned = false;
+      yield step.value;
+    }
+  } finally {
+    if (iterator.return) {
+      Promise.resolve(iterator.return()).then(() => {}, () => {});
+    }
+  }
+}
+
+function parseKiroRetryAfterSeconds(headers: Headers | undefined, body: string): number | undefined {
+  const kiroMs = headers?.get("x-amzn-kiro-ratelimit-retry-after")?.trim();
+  if (kiroMs) {
+    const value = Number(kiroMs);
+    if (Number.isFinite(value) && value >= 0) return value / 1000;
+  }
+  if (body) {
+    try {
+      const parsed = asKiroRecord(JSON.parse(body));
+      const ms = parsed?.retryAfterMilliseconds;
+      if (typeof ms === "number" && Number.isFinite(ms) && ms >= 0) return ms / 1000;
+    } catch {}
+  }
+  const retryAfter = headers?.get("retry-after")?.trim();
+  if (!retryAfter) return undefined;
+  if (/^\d+$/.test(retryAfter)) return Number(retryAfter);
+  if (/^[-+]?\d*\.?\d+$/.test(retryAfter)) return undefined;
+  const dateMs = Date.parse(retryAfter);
+  return Number.isFinite(dateMs) ? Math.max(0, (dateMs - Date.now()) / 1000) : undefined;
+}
+
+function kiroHttpError(status: number, body: string, headers?: Headers): ProviderError {
+  const retryAfterSeconds = parseKiroRetryAfterSeconds(headers, body);
   if (status === 401 || status === 403) {
-    return new ProviderError(`Kiro authentication failed (${status}): ${body}`, status);
+    return new ProviderError(
+      `Kiro authentication failed (${status}): ${body}`,
+      status,
+      body,
+      retryAfterSeconds,
+    );
   }
   if (status === 400) {
-    return new ProviderError(`Kiro request invalid (${status}): ${body}`, status, body);
+    return new ProviderError(
+      `Kiro request invalid (${status}): ${body}`,
+      status,
+      body,
+      retryAfterSeconds,
+    );
   }
-  return new ProviderError(`Kiro endpoint error (${status}): ${body}`, status);
+  return new ProviderError(
+    `Kiro endpoint error (${status}): ${body}`,
+    status,
+    body,
+    retryAfterSeconds,
+  );
 }
 
 function kiroRuntimeBaseUrl(credential: KiroCredential): string {
@@ -879,10 +983,11 @@ async function tryKiroCreateResponse(
   signal: AbortSignal | undefined,
 ): Promise<KiroCreateResponseAttempt> {
   const capabilityKey = kiroCredentialId(credential);
-  if (createResponseSupport.get(capabilityKey) === false) {
+  const support = createResponseSupport.get(capabilityKey);
+  if (support === false) {
     return { fallback: true };
   }
-  const response = await withUnrecordedTransport(() =>
+  const send = () =>
     generationFetch(
       `${kiroRuntimeBaseUrl(credential)}/v1/responses`,
       {
@@ -896,8 +1001,10 @@ async function tryKiroCreateResponse(
         body: JSON.stringify(plan.responsesBody),
         ...(signal ? { signal } : {}),
       },
-    )
-  );
+    );
+  const response = support === true
+    ? await send()
+    : await withUnrecordedTransport(send);
   if (response.ok) {
     createResponseSupport.set(capabilityKey, true);
     acknowledgeGenerationSubmission();
@@ -913,7 +1020,7 @@ async function tryKiroCreateResponse(
   const body = await response.text().catch(() => "");
   const fallback = isMissingCreateResponseOperation(response.status, body);
   if (fallback) createResponseSupport.set(capabilityKey, false);
-  return { error: kiroHttpError(response.status, body), fallback };
+  return { error: kiroHttpError(response.status, body, response.headers), fallback };
 }
 
 function flushKiroDeltas(
@@ -935,27 +1042,34 @@ interface KiroConsumeInput {
   requestId?: string | undefined;
   request: CompletionRequest;
   onToken: (token: string) => void;
+  onStatus?: ((message: string) => void) | undefined;
   upstream: string;
   requestedModel: string;
   additionalFields: Record<string, unknown> | undefined;
 }
 
 async function consumeKiroResponse(input: KiroConsumeInput): Promise<CompletionResult> {
-  const { response, request, onToken, upstream, requestedModel } = input;
+  const { response, request, onToken, onStatus, upstream, requestedModel } = input;
   if (!response.body) {
     throw new ProviderError("Empty response body from Kiro endpoint", 500);
   }
 
   const accumulator = createKiroStreamAccumulator();
   if (input.api === "create-response") {
-    for await (const event of parseKiroCreateResponseSse(response.body, {
-      requestId: input.requestId,
-    })) {
+    const stream = withKiroIdleWatchdog(
+      parseKiroCreateResponseSse(response.body, { requestId: input.requestId }),
+      { signal: request.signal, onStatus },
+    );
+    for await (const event of stream) {
       accumulator.applySseEvent(event);
       flushKiroDeltas(accumulator, request, onToken);
     }
   } else {
-    for await (const frame of parseEventStream(response.body)) {
+    const stream = withKiroIdleWatchdog(parseEventStream(response.body), {
+      signal: request.signal,
+      onStatus,
+    });
+    for await (const frame of stream) {
       accumulator.applyLegacyFrame(frame);
       flushKiroDeltas(accumulator, request, onToken);
     }
@@ -967,6 +1081,12 @@ async function consumeKiroResponse(input: KiroConsumeInput): Promise<CompletionR
   const toolCalls = accumulator.toolCalls;
   const reasoning = accumulator.reasoning;
   const stopReason = accumulator.stopReason;
+  if (stopReason === "compaction_required_for_model_handoff") {
+    throw new ProviderError(
+      "Kiro requested context compaction for model handoff (compaction_required_for_model_handoff)",
+      413,
+    );
+  }
   const stopDisposition = kiroStopDisposition(stopReason, toolCalls.length > 0);
   if (stopDisposition === "blocked") {
     throw new ProviderError(
@@ -1178,6 +1298,7 @@ export const kiroProvider: LlmProvider = {
               requestId: createResponse.requestId,
               request,
               onToken,
+              onStatus,
               upstream,
               requestedModel,
               additionalFields: plan.additionalFields,
@@ -1220,7 +1341,7 @@ export const kiroProvider: LlmProvider = {
 
             if (!response.ok) {
               const errorText = await response.text().catch(() => "");
-              const error = kiroHttpError(response.status, errorText);
+              const error = kiroHttpError(response.status, errorText, response.headers);
               if (response.status === 401 || response.status === 403) {
                 if (response.status === 401 && credential.refreshToken) throw error;
                 lastError = error;
@@ -1239,6 +1360,7 @@ export const kiroProvider: LlmProvider = {
               api: "generate-assistant-response",
               request,
               onToken,
+              onStatus,
               upstream,
               requestedModel,
               additionalFields: plan.additionalFields,
