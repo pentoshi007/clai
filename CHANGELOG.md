@@ -1,15 +1,33 @@
 # Changelog
 
-## Unreleased
+## v6.3.0 — 2026-12-30
 
 ### Subagents as first-class agent views
 
 - Show every subagent in its own tab on the right edge of Classic and OpenTUI, with the same transcript, tool cards, task pane, composer and context chip as the main agent. Tab labels read top to bottom and are yellow while running or paused, green when completed or stopped, and red when failed. iTerm2 3.7.6 or later, kitty and Ghostty (outside tmux and Zellij) draw the labels rotated, with padded grey chips and a bold cross; other terminals stack the letters. `✖` closes a tab without stopping its agent; `/subagents` or a click on a subagent tool card reopens it. When tabs run out of height they shrink to numbers, then to one row per agent, then to a list that scrolls with the wheel or its arrows, so every agent can still be opened and closed.
+- Remove the top border on the agent tab rail so the first tab starts on the top screen row in both Classic and OpenTUI, and drop the right border for three-digit list rows/scroll arrows so the rail never overflows.
 - Replace the subagent pager views and the strip above the composer with a collapsible details block in the agent's own view.
 - Add two-way messaging: the main agent uses `subagent.send` and `subagent.pause`, subagents use `main.send`, and you can type directly in a subagent's tab. A running agent reads messages at its next step, a settled one continues in a new attempt, and every prompt tells the agent whether you or the main agent sent it.
 - Replace `/subagents steer` and `/subagents restart <id> <direction>` with `/subagents send`, and add `/subagents pause`. `Ctrl+PageUp` and `Ctrl+PageDown` switch agent tabs.
 - Apply `/model`, `/models`, `/provider`, `/effort`, `/context`, `/compact`, `/view-plan`, `/output` and `/think` to the agent in view. A model or effort chosen in a subagent's tab applies from its next step, overrides the `/orchestrator` chain (which stays as its fallback) and is kept when the session is resumed. Mode, identity, goal, plan approval and `/clear` stay with the main agent and show a notice in a subagent's tab.
 - Keep a direction queued by an earlier release when its session is resumed.
+
+### Autonomous Hacker continuity and `turn_end` parsing
+
+- Stop the progress governor from emitting false step-count resource envelope/ceiling notices during autonomous Hacker and pentest sessions, raise repetition thresholds from `3/6` to `5/24`, and instruct pivoting or parking a single stalled vector instead of stopping the engagement.
+- Clarify across Hacker prompts (`system.hacker.md`, compact rules), `OUTCOME CONTRACT`, and `clai-superman-skill` (`SKILL.md` and `references/{operations,evidence-reporting,bug-bounty-pipeline,sweep-methodology,novel-research}.md`) that clai runs autonomously with no turn, step, or time limit, reserving `paused_budget` and wrap-up checkpoints strictly for explicit user-set limits or pauses.
+- Parse quoted multiline key-value bodies (`reason="..."`, `summary="..."`, `answer="..."`) inside `<turn_end>...</turn_end>` so explicit closures route through `turn.end` and render the `turn.end` notice instead of leaking raw markup, while leaving ordinary prose untouched.
+
+### Timeout-to-Responder promotion, tool markup, and job cards
+
+- Promote timed-out foreground `shell.exec` commands to Responder jobs instead of aborting and restarting them, add process-tree zombie cleanup and improved `jobs/stop` handling, and show compact job cards across Classic and OpenTUI.
+- Harden named/XML/vendor tool-call markup parsing and incremental streaming stripping (`named-tools.ts`, `turn-markup.ts`, `incremental-strip.ts`, `turn-end-reasons.ts`).
+- Remove the redundant `http.fetch` tool along with its safety/policy/evidence wiring, keeping `web.fetch` and raw `curl` via `shell.exec`.
+
+### Kiro 3.14.0, `/usage` credits, and reliability
+
+- Align the Kiro provider with `kiro-cli` 3.14.0 (KAS 0.66.182), show bonus/trial/add-on credits and total balance in `/usage`, and catch Kiro `/set` refresh errors cleanly.
+- Guard against 2× prompt-measurement spikes, stabilize the Windows test suite, and verify the signed-in Chrome profile before browser tasks (with diagnostics, local test-account TOTP, test-only Turnstile keys, and manual verification handoff).
 
 ## v6.2.1 — 2026-12-29
 
