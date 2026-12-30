@@ -7,7 +7,7 @@ import { formatTokenCount } from "../../../llm/token-usage.js";
 import type { ProviderId } from "../../../types.js";
 
 export function hasModelDetails(provider: ProviderId): boolean {
-  return usesLiveCatalog(provider) || isGrokProvider(provider) || provider === "antigravity" || provider === "opencode-go" || provider === "subq";
+  return usesLiveCatalog(provider) || isGrokProvider(provider) || provider === "meta" || provider === "antigravity" || provider === "opencode-go" || provider === "subq";
 }
 
 export function modelPickerDetails(provider: ProviderId, model: string): string | undefined {

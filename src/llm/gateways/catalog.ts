@@ -4,7 +4,7 @@ import { registerModelCatalog, registerModelCatalogFacts } from "../capabilities
 import { scopedCatalogRouteKey, withModelCatalogFacts } from "../catalog-context.js";
 import { asRecord, catalogEntriesFromPayload, type CatalogFacts } from "../catalog-facts.js";
 import { ProviderError, readJson } from "../http.js";
-import { modelListCache, onModelListInvalidated } from "../model-list-cache.js";
+import { awaitModelList, modelListLoader, onModelListInvalidated } from "../model-list-cache.js";
 import { normalizeEndpointUrl, type ProviderAuth } from "../provider.js";
 import { currentIsolatedSessionAffinity } from "../session-affinity.js";
 import { enrichRouterPlus, parseGatewayModels } from "./models.js";
@@ -87,45 +87,18 @@ function publish(id: GatewayId, models: readonly CatalogFacts[]): void {
   }
 }
 
-function cancellable<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return task;
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
-    void task.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-    if (signal.aborted) abort();
-  });
-}
-
 export function createGatewayCatalog(id: GatewayId) {
-  const cache = modelListCache<CatalogFacts[]>(id);
-  const pending = new Map<string, Promise<CatalogFacts[]>>();
+  const cache = modelListLoader<CatalogFacts[]>(id);
   let revision = 0;
   onModelListInvalidated(id, () => {
-    pending.clear();
     revision++;
   });
-
-  function load(connection: Connection, key: string): Promise<CatalogFacts[]> {
-    const cached = cache.fresh(key);
-    if (cached) return Promise.resolve(cached);
-    const existing = pending.get(key);
-    if (existing) return existing;
-    const task = fetchModels(id, connection).then((models) => {
-      if (pending.get(key) === task) cache.store(models, key);
-      return models;
-    }).finally(() => {
-      if (pending.get(key) === task) pending.delete(key);
-    });
-    pending.set(key, task);
-    return task;
-  }
 
   async function listModels(auth: ProviderAuth): Promise<string[]> {
     const connection = connectionFor(id, auth, true);
     const key = cacheKey(connection);
     const version = ++revision;
-    const models = await load(connection, key);
+    const models = await cache.load(key, () => fetchModels(id, connection));
     if (version === revision) publish(id, models);
     return models.map((model) => model.id);
   }
@@ -142,7 +115,7 @@ export function createGatewayCatalog(id: GatewayId) {
     if (scopedCatalogRouteKey(id) === key) return run(model);
     const isolated = currentIsolatedSessionAffinity();
     const version = isolated ? revision : ++revision;
-    const models = await cancellable(load(connection, key), signal).catch((error: unknown) => {
+    const models = await awaitModelList(cache.load(key, () => fetchModels(id, connection)), signal).catch((error: unknown) => {
       if (error instanceof ProviderError && (error.status === 401 || error.status === 403)) throw error;
       if (model === CATALOG_DEFAULT) throw error;
       return cache.stale(key) ?? [];

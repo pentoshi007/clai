@@ -45,6 +45,18 @@ function reasoningRequest(maxTokens: number): CompletionRequest {
   };
 }
 
+function mockResponses(handler: (url: unknown, init: { body?: string }) => Response) {
+  return vi.fn(async (url: unknown, init: { body?: string } = {}) => {
+    if (String(url).endsWith("/models")) {
+      return new Response(JSON.stringify({ object: "list", data: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return handler(url, init);
+  });
+}
+
 describe("meta provider response.incomplete handling", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -52,7 +64,7 @@ describe("meta provider response.incomplete handling", () => {
 
   it("surfaces max_output_tokens as a length stop without restarting the request", async () => {
     const bodies: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init: { body?: string }) => {
+    vi.stubGlobal("fetch", mockResponses((_url, init) => {
       bodies.push(String(init?.body ?? ""));
       return sseResponse([
         { type: "response.created", response: { id: "r1" } },
@@ -76,7 +88,7 @@ describe("meta provider response.incomplete handling", () => {
 
   it("never spends hidden retry admissions for repeated budget exhaustion", async () => {
     let calls = 0;
-    vi.stubGlobal("fetch", vi.fn(async () => {
+    vi.stubGlobal("fetch", mockResponses(() => {
       calls += 1;
       return sseResponse([incompleteEvent(8192, 8100)]);
     }));
@@ -93,7 +105,7 @@ describe("meta provider response.incomplete handling", () => {
 
   it("returns partial output instead of throwing when the stream ends incomplete", async () => {
     let calls = 0;
-    vi.stubGlobal("fetch", vi.fn(async () => {
+    vi.stubGlobal("fetch", mockResponses(() => {
       calls += 1;
       return sseResponse([
         { type: "response.output_text.delta", delta: "partial answer" },
@@ -113,7 +125,7 @@ describe("meta provider response.incomplete handling", () => {
 
   it("returns already-streamed reasoning exactly once with the length stop", async () => {
     let calls = 0;
-    vi.stubGlobal("fetch", vi.fn(async () => {
+    vi.stubGlobal("fetch", mockResponses(() => {
       calls += 1;
       return sseResponse([
         { type: "response.created", response: { id: "r-published" } },
@@ -144,7 +156,7 @@ describe("meta provider response.incomplete handling", () => {
   });
 
   it("keeps encrypted reasoning artifacts on an incomplete response", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () =>
+    vi.stubGlobal("fetch", mockResponses(() =>
       sseResponse([
         {
           type: "response.output_item.added",
@@ -174,7 +186,7 @@ describe("meta provider response.incomplete handling", () => {
 
   it("complete() surfaces an incomplete max_output_tokens response without retrying", async () => {
     const bodies: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init: { body?: string }) => {
+    vi.stubGlobal("fetch", mockResponses((_url, init) => {
       bodies.push(String(init?.body ?? ""));
       return new Response(JSON.stringify({
         status: "incomplete",

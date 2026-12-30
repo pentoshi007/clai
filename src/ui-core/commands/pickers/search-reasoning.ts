@@ -138,12 +138,13 @@ function reasoningOptions(provider: ProviderId, model: string, values: readonly 
   }));
 }
 
-type RefreshingEffortProvider = GatewayId | GrokProviderId | "subq" | "antigravity" | "opencode-go";
+type RefreshingEffortProvider = GatewayId | GrokProviderId | "meta" | "subq" | "antigravity" | "opencode-go";
 
 const REFRESHING_EFFORT_LABELS: Readonly<Record<RefreshingEffortProvider, string>> = {
   ...mapGateways((id) => gateways[id].displayName),
   grok: "Grok",
   supergrok: "Grok subscription",
+  meta: "Meta Model API",
   subq: "SubQ",
   antigravity: "Antigravity",
   "opencode-go": "OpenCode Go",
@@ -152,7 +153,7 @@ const REFRESHING_EFFORT_LABELS: Readonly<Record<RefreshingEffortProvider, string
 export function handleReasoning(services: AppServices, invocation: CommandInvocation): void | Promise<void> {
   const state = services.session.getState();
   const provider = state.provider ?? getConfig().defaultProvider;
-  if (usesLiveCatalog(provider) || isGrokProvider(provider) || provider === "subq" || provider === "antigravity" || provider === "opencode-go") {
+  if (usesLiveCatalog(provider) || isGrokProvider(provider) || provider === "meta" || provider === "subq" || provider === "antigravity" || provider === "opencode-go") {
     const model = state.model ?? getProviderModel(provider);
     if (usesLiveCatalog(provider) || isGrokProvider(provider) || !modelCatalogFacts(provider, model)) return refreshEffortPicker(services, invocation, provider, model);
     return showReasoningPicker(services, invocation, provider, model);

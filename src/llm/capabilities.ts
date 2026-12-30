@@ -53,7 +53,7 @@ import { catalogDeclaresMandatoryReasoning, catalogDrivesEffortLayer } from "./c
 import { resolveToolDialect } from "./capability/tool-dialect.js";
 import { currentIsolatedSessionAffinity } from "./session-affinity.js";
 import { documentedMistralReasoning } from "./mistral-models.js";
-import { metaModelReasoning } from "./meta-models.js";
+import { documentedMetaReasoning, metaModelReasoning } from "./meta-models.js";
 import { riverModelFacts } from "./river-models.js";
 import { sarvamModelFacts, sarvamReasoningEfforts } from "./sarvam-models.js";
 import { subqEffectiveEffort, subqModelFacts } from "./subq-models.js";
@@ -430,6 +430,7 @@ export function modelReasoningEvidence(
   const facts = modelCatalogFacts(provider, model);
   if (facts?.reasoning?.supported !== undefined) return "catalog";
   if (catalogAdvertisedEfforts(provider, model) !== undefined) return "catalog";
+  if (provider === "meta" && documentedMetaReasoning(model) !== undefined) return "pattern";
   const patterns = REASONING_PATTERNS[provider] ?? [];
   if (patterns.some((pattern) => pattern.test(model))) return "pattern";
   if (familyForProvider(provider, model)) return "family";
@@ -702,7 +703,7 @@ export function registerModelCatalog(
   provider: ProviderId,
   models: readonly CatalogModel[],
 ): void {
-  if (usesLiveCatalog(provider)) {
+  if (usesLiveCatalog(provider) || (provider === "meta" && models.length > 0)) {
     providerModelCatalog.delete(provider);
     for (const key of catalogFactsByRoute.keys()) {
       if (!key.startsWith(`${provider}:`)) continue;
@@ -738,7 +739,7 @@ export function registerModelCatalog(
       source: "provider",
     });
   }
-  if (!usesLiveCatalog(provider)) {
+  if (!usesLiveCatalog(provider) && provider !== "meta") {
     rememberCatalogLimits(
       provider,
       models.flatMap((model) => (model.id && model.facts ? [model.facts] : [])),

@@ -21,7 +21,7 @@ import { openAiEffortCatalogLayer } from "./catalog-effort-layer.js";
 import { catalogDrivesEffortLayer } from "./capability/catalog-trust.js";
 import { catalogEffortList } from "./catalog-facts.js";
 import { documentedMistralReasoning } from "./mistral-models.js";
-import { metaModelReasoning } from "./meta-models.js";
+import { documentedMetaLimits, metaModelReasoning } from "./meta-models.js";
 import { isRiverDeepSeekModel } from "./river-models.js";
 import { sarvamModelLayer } from "./sarvam-profile.js";
 import { opencodeGoModelLayer } from "./opencode-go-profile.js";
@@ -220,6 +220,7 @@ function openrouterModelLayer(model: string): ProviderProfileLayer | undefined {
 function metaModelLayer(model: string): ProviderProfileLayer {
   const published = modelCatalogFacts("meta", model)?.reasoning;
   const reasoning = metaModelReasoning(model, published);
+  const limits = documentedMetaLimits(model);
   const efforts = Array.isArray(reasoning?.supportedEfforts) ? reasoning.supportedEfforts : [];
   const evidence = published
     ? { source: "catalog" as const, confidence: "high" as const }
@@ -227,6 +228,7 @@ function metaModelLayer(model: string): ProviderProfileLayer {
   const supported = reasoning?.supported;
   return {
     evidence,
+    ...(limits ? { limits: { ...limits, source: "provider-doc" as const } } : {}),
     reasoning: {
       generation: supported === false ? "none" : reasoning?.mandatory === true ? "mandatory"
         : supported === true ? "optional" : "unknown",

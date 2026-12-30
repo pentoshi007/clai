@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   CompletionRequest,
   CompletionResult,
@@ -5,11 +6,10 @@ import type {
 } from "../types.js";
 import { defaultModels, type LlmProvider, type ProviderAuth } from "./provider.js";
 import { cachePolicyFields } from "./cache-policy-fields.js";
-import { readJson } from "./http.js";
+import { ProviderError, readJson } from "./http.js";
 import { displayReasoningEfforts, registerModelCatalog, type CatalogModel } from "./capabilities.js";
-import { catalogEntriesFromPayload } from "./catalog-facts.js";
-import { withModelCatalogFacts } from "./catalog-context.js";
-import { parseModelCatalogEntries } from "./wire/model-catalog.js";
+import { catalogEffortList, type CatalogFacts } from "./catalog-facts.js";
+import { scopedCatalogRouteKey, withModelCatalogFacts } from "./catalog-context.js";
 import { mainEffortProbe } from "./main-effort-discovery.js";
 import { runGenerationAttempt } from "./operation-usage.js";
 import { META_STREAM_TERMINAL } from "./stream-terminal.js";
@@ -17,18 +17,91 @@ import {
   metaReasoningEffort,
   metaReasoningSummary,
 } from "./meta-effort.js";
+import { enrichMetaModels, needsMetaDetails, parseMetaModels } from "./meta-models.js";
 import {
   responsesComplete,
   responsesStream,
   type ResponsesDialectConfig,
 } from "./responses-dialect.js";
-import { modelListCache } from "./model-list-cache.js";
+import { awaitModelList, modelListLoader, onModelListInvalidated } from "./model-list-cache.js";
+import { currentIsolatedSessionAffinity } from "./session-affinity.js";
 
 export { parseResponsesUsage as parseMetaUsage } from "./responses-dialect.js";
 
 const baseUrl = "https://api.meta.ai/v1";
+const clientCatalogUrl = "https://api.meta.ai/muse-code/models";
 
-const modelCache = modelListCache<CatalogModel[]>("meta");
+const modelCache = modelListLoader<CatalogModel[]>("meta");
+let catalogRevision = 0;
+onModelListInvalidated("meta", () => {
+  catalogRevision += 1;
+});
+
+function catalogKey(auth: ProviderAuth): string {
+  return createHash("sha256").update(auth.apiKey?.trim() ?? "").digest("hex");
+}
+
+function toCatalogModel(facts: CatalogFacts): CatalogModel {
+  const reasoning = facts.reasoning?.supported;
+  const reasoningEfforts = catalogEffortList(facts.reasoning?.supportedEfforts);
+  return {
+    id: facts.id,
+    facts,
+    ...(facts.vision === undefined ? {} : { vision: facts.vision }),
+    ...(reasoning === undefined ? {} : { reasoning }),
+    ...(reasoningEfforts === undefined ? {} : { reasoningEfforts }),
+  };
+}
+
+async function fetchCatalogJson(url: string, apiKey: string): Promise<unknown> {
+  const signal = AbortSignal.timeout(10_000);
+  const response = await fetch(url, {
+    headers: {
+      accept: "application/json",
+      ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+    },
+    redirect: "error",
+    signal,
+  });
+  return readJson<unknown>(response, signal);
+}
+
+async function fetchMetaModels(apiKey: string): Promise<CatalogModel[]> {
+  const parsed = parseMetaModels(await fetchCatalogJson(`${baseUrl}/models`, apiKey));
+  const enriched = parsed.some(needsMetaDetails)
+    ? await fetchCatalogJson(clientCatalogUrl, apiKey)
+      .then((details) => enrichMetaModels(parsed, details))
+      .catch(() => parsed)
+    : parsed;
+  return enriched.map(toCatalogModel);
+}
+
+async function withMetaModelMetadata<T>(
+  _model: string,
+  auth: ProviderAuth,
+  signal: AbortSignal | undefined,
+  run: () => Promise<T>,
+): Promise<T> {
+  signal?.throwIfAborted();
+  const apiKey = auth.apiKey?.trim() ?? "";
+  const key = catalogKey(auth);
+  if (scopedCatalogRouteKey("meta") === key) return run();
+  const isolated = currentIsolatedSessionAffinity();
+  const version = isolated ? catalogRevision : ++catalogRevision;
+  const models = await awaitModelList(
+    modelCache.load(key, () => fetchMetaModels(apiKey)),
+    signal,
+  ).catch((error: unknown) => {
+    if (error instanceof ProviderError && (error.status === 401 || error.status === 403)) throw error;
+    return modelCache.stale(key) ?? [];
+  });
+  signal?.throwIfAborted();
+  const result = await withModelCatalogFacts("meta", models, run, key);
+  if (!isolated && version === catalogRevision && models.length > 0 && modelCache.fresh(key) === models) {
+    registerModelCatalog("meta", models);
+  }
+  return result;
+}
 
 function metaReasoningPayload(
   reasoning: ReasoningPreference | undefined,
@@ -83,21 +156,18 @@ export const metaProvider: LlmProvider = {
   defaultModel: defaultModels.meta,
   envVar: "MODEL_API_KEY",
   validateKey: (key: string) => /^[A-Za-z0-9_.-]{8,}$/.test(key),
+  withModelMetadata: withMetaModelMetadata,
   async listModels(auth: ProviderAuth): Promise<string[]> {
-    const cacheKey = auth.apiKey ?? "";
-    const cached = modelCache.fresh(cacheKey);
+    const key = catalogKey(auth);
+    const cached = modelCache.fresh(key);
     if (cached) {
       registerModelCatalog("meta", cached);
       return cached.map((model) => model.id).sort();
     }
+    const version = ++catalogRevision;
     try {
-      const headers: Record<string, string> = {};
-      if (auth.apiKey) headers["authorization"] = `Bearer ${auth.apiKey}`;
-      const response = await fetch(`${baseUrl}/models`, { headers });
-      const data = await readJson<unknown>(response);
-      const models = parseModelCatalogEntries(catalogEntriesFromPayload(data));
-      registerModelCatalog("meta", models);
-      modelCache.store(models, cacheKey);
+      const models = await modelCache.load(key, () => fetchMetaModels(auth.apiKey?.trim() ?? ""));
+      if (version === catalogRevision) registerModelCatalog("meta", models);
       return models.map((model) => model.id).sort();
     } catch {
       return [];
@@ -105,10 +175,7 @@ export const metaProvider: LlmProvider = {
   },
   async ping(auth: ProviderAuth): Promise<void> {
     if (!auth.apiKey) throw new Error("Meta Model API key is required");
-    const response = await fetch(`${baseUrl}/models`, {
-      headers: { authorization: `Bearer ${auth.apiKey}` },
-    });
-    await readJson<unknown>(response);
+    await fetchCatalogJson(`${baseUrl}/models`, auth.apiKey);
   },
   async complete(
     request: CompletionRequest,
@@ -124,7 +191,7 @@ export const metaProvider: LlmProvider = {
         mode: "complete",
         reason: request.attemptReason ?? "initial",
       },
-      () => withModelCatalogFacts("meta", modelCache.fresh(auth.apiKey) ?? [],
+      () => withMetaModelMetadata(model, auth, request.signal,
         () => responsesComplete(META_RESPONSES_CONFIG, request, auth, model)),
     );
   },
@@ -143,7 +210,7 @@ export const metaProvider: LlmProvider = {
         mode: "stream",
         reason: request.attemptReason ?? "initial",
       },
-      () => withModelCatalogFacts("meta", modelCache.fresh(auth.apiKey) ?? [],
+      () => withMetaModelMetadata(model, auth, request.signal,
         () => responsesStream(META_RESPONSES_CONFIG, request, auth, onToken, model)),
     );
   },

@@ -70,3 +70,36 @@ export function fallbackModelList(models: readonly string[]): string[] {
 export function isFallbackModelList(models: readonly string[]): boolean {
   return fallbackLists.has(models);
 }
+
+export function modelListLoader<T>(provider: string) {
+  const cache = modelListCache<T>(provider);
+  const pending = new Map<string, Promise<T>>();
+  onModelListInvalidated(provider, () => pending.clear());
+
+  function load(key: string, fetchModels: () => Promise<T>): Promise<T> {
+    const cached = cache.fresh(key);
+    if (cached !== undefined) return Promise.resolve(cached);
+    const existing = pending.get(key);
+    if (existing) return existing;
+    const task = fetchModels().then((models) => {
+      if (pending.get(key) === task) cache.store(models, key);
+      return models;
+    }).finally(() => {
+      if (pending.get(key) === task) pending.delete(key);
+    });
+    pending.set(key, task);
+    return task;
+  }
+
+  return { load, fresh: cache.fresh, stale: cache.stale };
+}
+
+export function awaitModelList<T>(task: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return task;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    void task.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    if (signal.aborted) abort();
+  });
+}

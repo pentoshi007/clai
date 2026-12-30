@@ -59,7 +59,7 @@ const CONTEXT_WINDOW_RULES: ReadonlyArray<{
   { pattern: /mimo/i, tokens: 128_000 },
   { pattern: /gpt-oss/i, tokens: 128_000 },
   { pattern: /nemotron/i, tokens: 128_000 },
-  { pattern: /muse-spark|muse-wonder-1\.0(?:$|[-/])/i, tokens: 1_048_576 },
+  { pattern: /muse-spark|muse-(?:wonder-1\.0|ember-1\.[01])(?:$|[-/])/i, tokens: 1_048_576 },
 ];
 
 const DEFAULT_CONTEXT_WINDOW = 250_000;
@@ -114,7 +114,7 @@ function discoveredContextWindowTokens(provider: ProviderId, model: string): num
   }
   return (
     positiveTokens(modelCatalogFacts(provider, model)?.contextTokens) ??
-    positiveTokens(rememberedModelLimits(provider, model)?.contextTokens)
+    (provider === "meta" ? undefined : positiveTokens(rememberedModelLimits(provider, model)?.contextTokens))
   );
 }
 
@@ -194,7 +194,7 @@ export function modelMaxOutputTokens(
   return (
     observedOutputCap(provider, model) ??
     modelCatalogFacts(provider, model)?.maxOutputTokens ??
-    rememberedModelLimits(provider, model)?.maxOutputTokens ??
+    (provider === "meta" ? undefined : rememberedModelLimits(provider, model)?.maxOutputTokens) ??
     profileOutputTokens
   );
 }
