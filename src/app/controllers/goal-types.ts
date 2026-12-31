@@ -39,7 +39,6 @@ export type GoalUpdateKind =
   | "resumed"
   | "cleared"
   | "replaced"
-  | "unrecoverable"
   | "retrying"
   | "waiting";
 

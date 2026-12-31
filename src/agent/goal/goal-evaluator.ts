@@ -40,6 +40,7 @@ export interface GoalEvaluationInput {
   readonly thinking?: ReasoningPreference | undefined;
   readonly contextLimitTokens?: number | undefined;
   readonly signal: AbortSignal;
+  readonly reserveExcerptRetry?: (() => boolean) | undefined;
   readonly identity?: Identity | undefined;
   readonly onUsage?: ((result: CompletionResult) => void) | undefined;
 }
@@ -178,11 +179,17 @@ async function complete(request: CompletionRequest, input: GoalEvaluationInput):
 export async function evaluateGoal(input: GoalEvaluationInput): Promise<GoalEvaluation> {
   const replay = buildGoalReplayRequest(input);
   if (replay) {
+    let replayFailure: unknown;
     try {
       const verdict = await complete(replay, input);
       if (verdict) return { verdict, route: "replay" };
     } catch (error) {
       if (input.signal.aborted || !canRetryWithExcerpt(error)) throw error;
+      replayFailure = error;
+    }
+    if (input.reserveExcerptRetry?.() === false) {
+      if (replayFailure !== undefined) throw replayFailure;
+      return { verdict: undefined, route: "replay" };
     }
   }
   input.signal.throwIfAborted();

@@ -25,6 +25,10 @@ export class SessionSubagents {
 
   constructor(private readonly deps: SessionSubagentsDeps) {}
 
+  get pendingDelivery(): Promise<void> | undefined {
+    return this.active ? this.wakeDrain : undefined;
+  }
+
   bind(manager: SubagentManager): void {
     this.deactivate();
     this.unsubscribe?.();

@@ -172,7 +172,7 @@ describe("goal evaluation replay", () => {
 });
 
 describe("goal failure classification", () => {
-  it("clears on errors the user has to fix", () => {
+  it("recognizes unrecoverable errors the user has to fix", () => {
     expect(classifyGoalFailure(new ProviderError("unauthorized", 401)).kind).toBe("unrecoverable");
     expect(classifyGoalFailure(new ProviderError("insufficient credits", 402)).kind).toBe("unrecoverable");
     expect(classifyGoalFailure(new Error("prompt is too long: context window exceeded")).kind).toBe("unrecoverable");

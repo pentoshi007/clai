@@ -23,15 +23,16 @@ import type { TurnResult } from "./turn-controller.js";
 import type { TurnOutcome } from "../../agent/turn-outcome.js";
 
 export const GOAL_MAX_STALLS = 3;
-export const GOAL_MAX_AUTOMATIC_TURNS = 50;
+export const GOAL_MAX_EVALUATIONS = 5;
 export const GOAL_RETRY_DELAYS_MS: readonly number[] = [15_000, 30_000, 60_000];
 export const GOAL_CHECK_IN_MS = 30 * 60_000;
 export const GOAL_MAX_CHECK_IN_MS = GOAL_CHECK_IN_MS * 4;
 export const GOAL_MAX_IDLE_CHECK_INS = 3;
+export const GOAL_BACKGROUND_RECHECK_MS = 15_000;
 
 export interface GoalBackgroundWork {
   readonly running: readonly string[];
-  readonly pendingDeliveries: number;
+  readonly pendingDeliveries: readonly Promise<void>[];
 }
 
 export interface GoalTimers {
@@ -51,7 +52,7 @@ export interface SessionGoalDeps {
   readonly mode: () => Mode;
   readonly background: () => GoalBackgroundWork;
   readonly tokens: () => number;
-  readonly evaluate: (objective: string, signal: AbortSignal) => Promise<GoalVerdict | undefined>;
+  readonly evaluate: (objective: string, signal: AbortSignal, reserveExcerptRetry: () => boolean) => Promise<GoalVerdict | undefined>;
   readonly conditionInContext?: ((objective: string) => boolean) | undefined;
   readonly runTurn: (prompt: string, options: GoalTurnOptions) => Promise<TurnResult>;
   readonly load: () => PersistedGoal | undefined;
@@ -85,7 +86,7 @@ interface GoalRecord {
   status: GoalStatus;
   pause: PersistedGoalPause | undefined;
   turns: number;
-  automaticTurns: number;
+  evaluationAttempts: number;
   stalls: number;
   lastReason: string | undefined;
   kickoffPending: boolean;
@@ -237,7 +238,6 @@ export class SessionGoal {
     goal.retry = undefined;
     goal.retries = 0;
     goal.stalls = 0;
-    goal.automaticTurns = 0;
     goal.idleCheckIns = 0;
     if (goal.status === "paused" && goal.pause?.resumeOnPrompt) {
       this.activate(goal);
@@ -272,26 +272,21 @@ export class SessionGoal {
       this.afterGoalReply(goal, result.outcome, userPrompt);
       return;
     }
-    if (goal.kickoffPending) {
-      this.hold(goal, result.status === "error" ? classifyGoalFailure(result.error).cause : INTERRUPTED, true);
-      return;
-    }
     if (result.status === "error") {
       this.fail(goal, classifyGoalFailure(result.error), "turn");
       return;
     }
-    if (interrupted || !this.deps.hasQueuedWork()) this.hold(goal, INTERRUPTED, true);
+    if (goal.kickoffPending || interrupted || !this.deps.hasQueuedWork()) this.hold(goal, INTERRUPTED, true);
   }
 
   private afterGoalReply(goal: GoalRecord, outcome: TurnOutcome, userPrompt: boolean): void {
     if (goal.kickoffPending) return;
-    if (outcome.status === "blocked") {
-      this.hold(goal, outcome.reason ?? "Waiting for the user.", true);
-      return;
-    }
-    if (outcome.status === "partial" && userPrompt) {
-      this.hold(goal, outcome.reason ?? "Waiting for the next instruction.", true);
-      return;
+    if (outcome.status === "blocked" || (outcome.status === "partial" && userPrompt)) {
+      const userBlocked = userPrompt && (outcome.status === "blocked" || goal.waitingFor !== undefined);
+      if (userBlocked || !this.deps.background().running.length) {
+        this.hold(goal, outcome.reason ?? "Waiting for the user.", true);
+        return;
+      }
     }
     goal.retries = 0;
     goal.evaluationDue = true;
@@ -304,7 +299,7 @@ export class SessionGoal {
       this.abortEvaluation("interrupt");
       return;
     }
-    if (goal.retry) {
+    if (goal.retry || (goal.waitingFor && !turnRunning)) {
       this.hold(goal, INTERRUPTED, true);
       return;
     }
@@ -392,17 +387,43 @@ export class SessionGoal {
       return;
     }
     const background = this.deps.background();
-    if (background.pendingDeliveries > 0) return;
+    if (background.pendingDeliveries.length > 0) {
+      await Promise.all(background.pendingDeliveries);
+      if (this.current(goal, generation)) this.scheduleWake();
+      return;
+    }
     if (background.running.length > 0) {
       await this.waitForBackground(goal, background.running);
       return;
     }
-    this.settleWaiting(goal);
+    if (goal.waitingFor) {
+      this.settleWaiting(goal);
+      this.deps.idle();
+      this.scheduleWake();
+      return;
+    }
     await this.evaluate(goal, generation);
+  }
+
+  private reserveEvaluation(goal: GoalRecord): boolean {
+    if (goal.evaluationAttempts >= GOAL_MAX_EVALUATIONS) return false;
+    goal.evaluationAttempts += 1;
+    this.persist();
+    return true;
+  }
+
+  private pauseAtLimit(goal: GoalRecord, reason = goal.lastReason): void {
+    const detail = reason ?? "No usable verdict was returned.";
+    this.hold(goal, `not met after ${GOAL_MAX_EVALUATIONS} evaluation attempts: ${detail}`, false);
   }
 
   private async evaluate(goal: GoalRecord, generation: number): Promise<void> {
     goal.evaluationDue = false;
+    if (!this.reserveEvaluation(goal)) {
+      this.pauseAtLimit(goal);
+      this.deps.idle();
+      return;
+    }
     const progressed = goal.toolsSinceEvaluation;
     goal.toolsSinceEvaluation = false;
     const evaluation: Evaluation = { goal, controller: new AbortController(), cause: undefined };
@@ -412,7 +433,8 @@ export class SessionGoal {
     let failure: unknown;
     let failed = false;
     try {
-      verdict = await this.deps.evaluate(goal.objective, evaluation.controller.signal);
+      const { signal } = evaluation.controller;
+      verdict = await this.deps.evaluate(goal.objective, signal, () => !signal.aborted && this.reserveEvaluation(goal));
     } catch (error) {
       failure = error;
       failed = true;
@@ -441,7 +463,8 @@ export class SessionGoal {
     }
     goal.turns += 1;
     goal.retries = 0;
-    if (verdict?.kind === "not_met") {
+    if (verdict) goal.lastReason = verdict.reason;
+    if (verdict?.kind === "not_met" && goal.evaluationAttempts < GOAL_MAX_EVALUATIONS) {
       await this.continueGoal(goal, verdict, progressed);
       return;
     }
@@ -450,30 +473,21 @@ export class SessionGoal {
   }
 
   private conclude(goal: GoalRecord, verdict: GoalVerdict | undefined): void {
-    if (!verdict) {
-      this.hold(goal, "the evaluator returned no usable verdict", true);
-      return;
-    }
-    goal.lastReason = verdict.reason;
-    if (verdict.kind === "met") this.finish(goal, "achieved", verdict.reason);
-    else if (verdict.kind === "impossible") this.finish(goal, "failed", verdict.reason);
-    else this.hold(goal, verdict.reason, true);
+    const reason = verdict?.reason ?? "the evaluator returned no usable verdict";
+    if (verdict?.kind === "met") this.finish(goal, "achieved", reason);
+    else if (verdict?.kind === "impossible") this.finish(goal, "failed", reason);
+    else if (goal.evaluationAttempts >= GOAL_MAX_EVALUATIONS) this.pauseAtLimit(goal, reason);
+    else this.hold(goal, reason, true);
   }
 
   private async continueGoal(goal: GoalRecord, verdict: GoalVerdict, progressed: boolean): Promise<void> {
-    goal.lastReason = verdict.reason;
     goal.stalls = progressed ? 0 : goal.stalls + 1;
-    this.persist();
     if (goal.stalls >= GOAL_MAX_STALLS) {
-      this.hold(goal, `no progress: ${GOAL_MAX_STALLS} turns in a row made no tool calls`, true);
+      this.hold(goal, `no progress: ${GOAL_MAX_STALLS} turns in a row made no tool calls. ${verdict.reason}`, true);
       this.deps.idle();
       return;
     }
-    if (goal.automaticTurns >= GOAL_MAX_AUTOMATIC_TURNS) {
-      this.hold(goal, `reached ${GOAL_MAX_AUTOMATIC_TURNS} automatic turns`, true);
-      this.deps.idle();
-      return;
-    }
+    this.persist();
     if (this.deps.isBusy() || this.deps.hasQueuedWork()) {
       goal.evaluationDue = true;
       return;
@@ -490,9 +504,10 @@ export class SessionGoal {
     const now = this.deps.now();
     const checkInAt = goal.checkInAt ?? now + goal.checkInIntervalMs;
     goal.checkInAt = checkInAt;
-    if (goal.idleCheckIns >= GOAL_MAX_IDLE_CHECK_INS) return;
-    if (now < checkInAt) {
-      this.timerAt(checkInAt);
+    const canCheckIn = goal.idleCheckIns < GOAL_MAX_IDLE_CHECK_INS;
+    if (!canCheckIn || now < checkInAt) {
+      const recheckAt = now + GOAL_BACKGROUND_RECHECK_MS;
+      this.timerAt(canCheckIn ? Math.min(checkInAt, recheckAt) : recheckAt);
       return;
     }
     goal.idleCheckIns += 1;
@@ -511,7 +526,8 @@ export class SessionGoal {
   }
 
   private settleWaiting(goal: GoalRecord): void {
-    if (goal.waitingFor === undefined && goal.checkInAt === undefined) return;
+    this.cancelTimer?.();
+    this.cancelTimer = undefined;
     goal.waitingFor = undefined;
     goal.checkInAt = undefined;
     goal.checkInIntervalMs = GOAL_CHECK_IN_MS;
@@ -519,8 +535,8 @@ export class SessionGoal {
   }
 
   private async runGoalTurn(goal: GoalRecord, prompt: string, displayPrompt: string | null = null, kickoff = false): Promise<void> {
-    if (!kickoff) goal.automaticTurns += 1;
     this.changed();
+    if (this.goal !== goal || goal.status !== "active") return;
     await this.deps.runTurn(prompt, { displayPrompt, kickoff });
   }
 
@@ -530,10 +546,14 @@ export class SessionGoal {
       return;
     }
     if (failure.kind === "unrecoverable") {
-      this.drop(goal, failure.cause);
+      this.hold(goal, `unrecoverable error: ${failure.cause}`, false);
       return;
     }
-    if (failure.kind === "limited") {
+    if (source === "evaluation" && goal.evaluationAttempts >= GOAL_MAX_EVALUATIONS) {
+      this.pauseAtLimit(goal, failure.cause);
+      return;
+    }
+    if (goal.kickoffPending || failure.kind === "limited") {
       this.hold(goal, failure.cause, true);
       return;
     }
@@ -569,14 +589,6 @@ export class SessionGoal {
     this.changed();
   }
 
-  private drop(goal: GoalRecord, cause: string): void {
-    this.stopWork("lifecycle");
-    this.goal = undefined;
-    this.persist();
-    this.deps.emit({ kind: "unrecoverable", objective: goal.objective, reason: cause });
-    this.changed();
-  }
-
   private finish(goal: GoalRecord, outcome: "achieved" | "failed", reason: string): void {
     const { elapsedMs: durationMs, tokens } = this.spend(goal);
     this.cancelTimer?.();
@@ -595,7 +607,7 @@ export class SessionGoal {
     goal.status = "active";
     goal.pause = undefined;
     goal.stalls = 0;
-    goal.automaticTurns = 0;
+    goal.evaluationAttempts = 0;
     goal.retries = 0;
     goal.retry = undefined;
     goal.idleCheckIns = 0;
@@ -669,7 +681,7 @@ export class SessionGoal {
       status: source.status,
       pause: source.status === "paused" ? source.pause ?? { reason: "paused", resumeOnPrompt: true } : undefined,
       turns: source.turns ?? 0,
-      automaticTurns: 0,
+      evaluationAttempts: source.evaluationAttempts ?? 0,
       stalls: 0,
       lastReason: source.lastReason,
       kickoffPending: kickoff,
@@ -694,6 +706,7 @@ export class SessionGoal {
           createdAt: goal.createdAt,
           ...(goal.status === "paused" && goal.pause ? { pause: goal.pause } : {}),
           turns: goal.turns,
+          evaluationAttempts: goal.evaluationAttempts,
           ...this.spend(goal),
           ...(goal.lastReason ? { lastReason: goal.lastReason } : {}),
         }

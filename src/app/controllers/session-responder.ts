@@ -59,6 +59,10 @@ export class SessionResponder {
 
   constructor(private readonly deps: SessionResponderDeps) {}
 
+  get pendingDelivery(): Promise<void> | undefined {
+    return this.leaseId ? this.wakeDrain : undefined;
+  }
+
   activate(): void {
     if (this.leaseId) return;
     this.leaseId = this.deps.jobs.activateResponderLease(this.deps.sessionId());

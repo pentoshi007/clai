@@ -76,11 +76,6 @@ export function formatGoalUpdate(update: GoalUpdate): GoalNotice {
       return objectiveNotice("info", "Goal cleared", update.objective);
     case "replaced":
       return objectiveNotice("info", "Goal replaced", update.objective);
-    case "unrecoverable":
-      return {
-        level: "warn",
-        text: `Goal cleared after an unrecoverable error: ${sentence(reason || "unknown error")} Run /goal again to continue`,
-      };
     case "retrying":
       return {
         level: "warn",

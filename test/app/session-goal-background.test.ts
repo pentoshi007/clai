@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  GOAL_BACKGROUND_RECHECK_MS,
   GOAL_CHECK_IN_MS,
   GOAL_MAX_IDLE_CHECK_INS,
   SessionGoal,
@@ -23,7 +24,7 @@ function harness(options: { conditionInContext?: boolean } = {}) {
   let now = 0;
   let tokens = 0;
   let busy = false;
-  let background: GoalBackgroundWork = { running: [], pendingDeliveries: 0 };
+  let background: GoalBackgroundWork = { running: [], pendingDeliveries: [] };
   const timers: { at: number; callback: () => void }[] = [];
   const prompts: string[] = [];
   const updates: GoalUpdate[] = [];
@@ -95,12 +96,12 @@ function harness(options: { conditionInContext?: boolean } = {}) {
 describe("goal background deferral", () => {
   it.each(["blocked", "partial"] as const)("does not automatically restart after %s", async status => {
     const h = harness();
-    h.setBackground({ running: ["test"], pendingDeliveries: 0 });
+    h.setBackground({ running: ["test"], pendingDeliveries: [] });
     h.goal.set("tests pass");
     await h.flush();
     h.goal.noteUserPrompt();
     h.goal.handleTurnEnd({ ...completed, outcome: { ...completed.outcome, status } });
-    h.setBackground({ running: [], pendingDeliveries: 0 });
+    h.setBackground({ running: [], pendingDeliveries: [] });
     h.goal.scheduleWake();
     await h.flush();
     expect(h.evaluations()).toBe(0);
@@ -110,7 +111,7 @@ describe("goal background deferral", () => {
 
   it("skips evaluation while background work runs and evaluates once it finishes", async () => {
     const h = harness();
-    h.setBackground({ running: ["background job npm test"], pendingDeliveries: 0 });
+    h.setBackground({ running: ["background job npm test"], pendingDeliveries: [] });
     h.goal.set("tests pass");
     await h.flush();
     expect(h.prompts).toHaveLength(1);
@@ -118,26 +119,51 @@ describe("goal background deferral", () => {
     expect(h.goal.view()).toMatchObject({ phase: "waiting", waitingFor: ["background job npm test"] });
     expect(h.updates.map((update) => update.kind)).toEqual(["waiting"]);
 
-    h.setBackground({ running: [], pendingDeliveries: 1 });
+    const delivery = Promise.withResolvers<void>();
+    h.setBackground({ running: [], pendingDeliveries: [delivery.promise] });
     h.goal.scheduleWake();
     await h.flush();
     expect(h.evaluations()).toBe(0);
 
-    h.setBackground({ running: [], pendingDeliveries: 0 });
+    h.setBackground({ running: [], pendingDeliveries: [] });
     h.verdicts.push({ kind: "met", reason: "green" });
-    h.goal.scheduleWake();
+    delivery.resolve();
     await h.flush();
     expect(h.evaluations()).toBe(1);
     expect(h.goal.view()).toBeUndefined();
+    expect(h.timers).toHaveLength(0);
+  });
+
+  it.each(["pause", "clear", "interrupt"] as const)("ignores a late delivery after %s", async action => {
+    const h = harness();
+    h.setBackground({ running: ["build"], pendingDeliveries: [] });
+    h.goal.set("green build");
+    await h.flush();
+    const delivery = Promise.withResolvers<void>();
+    h.setBackground({ running: [], pendingDeliveries: [delivery.promise] });
+    h.goal.scheduleWake();
+    await h.flush();
+    if (action === "interrupt") h.goal.interrupt(false);
+    else h.goal[action]();
+    h.setBackground({ running: [], pendingDeliveries: [] });
+    delivery.resolve();
+    h.goal.scheduleWake();
+    await h.advance(GOAL_CHECK_IN_MS);
+    expect(h.evaluations()).toBe(0);
+    expect(h.goal.view()?.status).toBe(action === "clear" ? undefined : "paused");
+    expect(h.timers).toHaveLength(0);
   });
 
   it("checks in after 30 minutes with backoff and stops after the idle cap", async () => {
     const h = harness();
-    h.setBackground({ running: ["subagent research"], pendingDeliveries: 0 });
+    h.setBackground({ running: ["subagent research"], pendingDeliveries: [] });
     h.goal.set("research done");
     await h.flush();
-    expect(h.timers.map((timer) => timer.at)).toEqual([GOAL_CHECK_IN_MS]);
-    await h.advance(GOAL_CHECK_IN_MS);
+    expect(h.timers.map((timer) => timer.at)).toEqual([GOAL_BACKGROUND_RECHECK_MS]);
+    await h.advance(GOAL_BACKGROUND_RECHECK_MS);
+    expect(h.prompts).toHaveLength(1);
+    expect(h.evaluations()).toBe(0);
+    await h.advance(GOAL_CHECK_IN_MS - GOAL_BACKGROUND_RECHECK_MS);
     expect(h.prompts).toHaveLength(2);
     expect(h.prompts[1]).toContain("Goal check-in");
     expect(h.prompts[1]).toContain("- subagent research");
@@ -147,15 +173,21 @@ describe("goal background deferral", () => {
     expect(h.prompts.at(-1)).toContain("last automatic check-in");
     await h.advance(GOAL_CHECK_IN_MS * 4);
     expect(h.prompts).toHaveLength(1 + GOAL_MAX_IDLE_CHECK_INS);
-    expect(h.timers).toHaveLength(0);
     expect(h.evaluations()).toBe(0);
+
+    h.verdicts.push({ kind: "met", reason: "results arrived" });
+    h.setBackground({ running: [], pendingDeliveries: [] });
+    await h.advance(GOAL_BACKGROUND_RECHECK_MS);
+    expect(h.evaluations()).toBe(1);
+    expect(h.goal.report()?.status).toBe("achieved");
+    expect(h.timers).toHaveLength(0);
   });
 });
 
 describe("goal accounting and queued starts", () => {
   it("excludes paused time and tokens from the goal", async () => {
     const h = harness();
-    h.setBackground({ running: ["job"], pendingDeliveries: 0 });
+    h.setBackground({ running: ["job"], pendingDeliveries: [] });
     h.goal.set("tests pass");
     await h.flush();
     h.spend(100);
