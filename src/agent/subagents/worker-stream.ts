@@ -48,7 +48,7 @@ export async function streamSubagentReply(
   input: SubagentWorkerInput,
   history: ChatMessage[],
   reporting: boolean,
-  hooks: { deadline: AbortSignal; activity: ReplyActivity; onHistoryChange: () => void; onOutput: () => void },
+  hooks: { deadline: AbortSignal; activity: ReplyActivity; onHistoryChange: () => void; onOutput: () => void; waitOutTransientErrors: boolean },
 ): Promise<{ value: CompletionResult; streamedBytes: number }> {
   const { signal } = request;
   const { activity } = hooks;
@@ -65,7 +65,8 @@ export async function streamSubagentReply(
       live.push(text);
       activity.onToken(text);
     }, {
-      allowProviderFallback: false, adoptFallback: false, maxRetries: 0, retryRateLimits: false,
+      allowProviderFallback: false, adoptFallback: false,
+      ...(hooks.waitOutTransientErrors ? {} : { maxRetries: 0, retryRateLimits: false }),
       onStatus: (text) => {
         if (!active()) return;
         input.emit({ kind: "notice", text: boundedOutput(text) });
@@ -108,7 +109,7 @@ function liveReplyVisibility(text: string, checkpoint: boolean): "pending" | "vi
   if (newline < 0 && head.length < LIVE_REPLY_PROBE_CHARS) return "pending";
   const first = newline < 0 ? head : head.slice(0, newline);
   if (/^Status:\s*partial\b/i.test(first)) return "hidden";
-  if (checkpoint && !/^Status:\s*complete\b/i.test(first)) return "hidden";
+  if (checkpoint && !/^Status:\s*completed?\b/i.test(first)) return "hidden";
   return "visible";
 }
 

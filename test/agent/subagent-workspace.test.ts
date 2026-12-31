@@ -65,6 +65,14 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
     return workspace;
   };
 
+  it("recreates a child checkout whose directory disappeared", async () => {
+    const first = await prepare("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    rmSync(first.checkout, { recursive: true, force: true });
+    const again = await prepare("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    expect(again.checkout).toBe(first.checkout);
+    expect(readFileSync(join(again.checkout, "c.txt"), "utf8")).toBe("untracked\n");
+  });
+
   it("shares only in-flight snapshots and isolates cancellation between simultaneous consumers", async () => {
     const controller = new AbortController();
     const cancelled = sharedWorkspaceBase(repo, controller.signal);

@@ -45,6 +45,10 @@ export class WorkerSlice {
     return this.deadline.signal;
   }
 
+  get remainingCalls(): number {
+    return this.limit - this.calls;
+  }
+
   private arm(): void {
     const remaining = Math.min(this.idleAt, this.expiresAt) - Date.now();
     if (remaining <= 0) {

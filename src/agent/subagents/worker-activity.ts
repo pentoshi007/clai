@@ -120,7 +120,7 @@ export class WorkerActivity {
 
   startTool(index: number, call: ToolCall): void {
     const id = this.cards[index];
-    if (!id) return;
+    if (!id || this.started.has(id)) return;
     this.started.add(id);
     this.emit({ type: "tool-start", id });
     this.emit({ type: "status", text: call.name });

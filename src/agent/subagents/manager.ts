@@ -4,7 +4,7 @@ import { relative, sep } from "node:path";
 import { isValidSubagentParentId, restoreSubagentRun, sanitizeSubagentRun, sanitizeSubagentText, SUBAGENT_LIMITS } from "../../store/subagents.js";
 import { subagentReportStatus } from "./report.js";
 import { acknowledgedDelivery, PAUSE_DECISION } from "./handoff.js";
-import { settlementNotice, workerSettlement } from "./settlement.js";
+import { rejectsSavedHistory, settlementNotice, workerSettlement } from "./settlement.js";
 import { resolveSubagentModelChain, subagentModelChainBlocked, type SubagentModelRoute } from "./model-chain.js";
 import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 import type { ReasoningPreference } from "../../types.js";
@@ -14,7 +14,7 @@ import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import { attemptSettled, attemptStarted, followupNotice } from "./lifecycle-events.js";
 import { drainMessages, enqueueMessage, MAILBOX_LIMITS, messageToMain, messageToSubagent } from "./mailbox.js";
 import { scopeContains, scopesOverlap, scopeWithin } from "./scope.js";
-import { awaitsPauseDecision, subagentAwaitsIntegration } from "./attention.js";
+import { awaitsPauseDecision, isLiveSubagentRun, readySubagentRun, subagentAwaitsIntegration } from "./attention.js";
 import { workerLimits } from "./worker-budget.js";
 import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY } from "./types.js";
 import { isSubagentContextLimit } from "./context-limit.js";
@@ -75,9 +75,16 @@ const STOP_REASON: Readonly<Record<StopSource, string>> = { main: "Stopped by pa
 const abortReason = (signal: AbortSignal): string => signal.reason instanceof Error ? signal.reason.message : STOP_REASON.main;
 const settledPauseRequest = (run: { readonly pause?: SubagentPause | undefined }): boolean => run.pause?.reason === "requested";
 const terminal = (status: SubagentRun["status"]): boolean => status !== "running" && status !== "stopping";
-const wakesWaiter = (run: SubagentRun): boolean => terminal(run.status) || Boolean(run.outbox?.length);
+const UNDELIVERED_REASON_CHARS = 400;
 const defaultWorker: SubagentWorker = async (input) => (await import("./worker.js")).runSubagent(input);
 const inFlight = new Map<AbortController, string>();
+
+function resumableCheckpoint(saved: SubagentCheckpoint | undefined, identity: Identity, followup: SubagentFollowup | undefined): SubagentCheckpoint | undefined {
+  if (!saved || (saved.identity && saved.identity !== identity)) return undefined;
+  const reusableReport = saved.route && !saved.pending && saved.messages[0]?.role === "system" && saved.messages.at(-1)?.role === "assistant";
+  if (saved.finished && !reusableReport) return undefined;
+  return followup ? { ...saved, pendingFollowup: followup } : saved;
+}
 const fingerprint = (parentSessionId: string, assignment: SubagentAssignment): string => createHash("sha256").update(JSON.stringify([parentSessionId, assignment.prompt, assignment.context ?? "", assignment.cwd, assignment.provider, assignment.model, modeOf(assignment), assignment.scope ?? []])).digest("hex");
 
 export class SubagentManager {
@@ -234,8 +241,9 @@ export class SubagentManager {
     if ([...inFlight.values()].includes(fingerprint(this.parentSessionId, assignment))) throw new Error("Duplicate active subagent assignment");
   }
 
-  private retainCheckpoint(child: Child): void {
+  private retainCheckpoint(child: Child, error: unknown): void {
     if (!child.checkpoint) return;
+    if (rejectsSavedHistory(error)) return this.dropCheckpoint(child);
     this.idleCheckpoints.add(child);
     this.trimCheckpoints();
   }
@@ -248,13 +256,17 @@ export class SubagentManager {
   private evictCheckpoint(): void {
     const oldest = this.idleCheckpoints.values().next().value!;
     this.idleCheckpoints.delete(oldest);
-    oldest.checkpoint = undefined;
-    const run = oldest.run;
+    this.dropCheckpoint(oldest);
+  }
+
+  private dropCheckpoint(child: Child): void {
+    child.checkpoint = undefined;
+    const run = child.run;
     const recovery = run.events.length || run.lastKnownSummary ? "history" : "fresh";
-    oldest.run = this.snapshot({ ...run, recovery });
+    child.run = this.snapshot({ ...run, recovery });
     const key = `${run.id}:${run.attempt}`;
-    this.settledAttempts.set(key, oldest.run);
-    if (this.results.has(key)) this.results.set(key, oldest.run);
+    this.settledAttempts.set(key, child.run);
+    if (this.results.has(key)) this.results.set(key, child.run);
   }
 
   get hasActiveWriters(): boolean {
@@ -523,8 +535,21 @@ export class SubagentManager {
     if (this.disposed || (child.held && child.run.status === "paused") || !child.run.inbox?.length || !this.enabled || this.children.get(child.run.id) !== child) return;
     try {
       this.begin(child, { inbox: child.run.inbox });
-    } catch {
+    } catch (error) {
+      this.reportUndelivered(child, error);
     }
+  }
+
+  private reportUndelivered(child: Child, error: unknown): void {
+    if ((child.run.outbox?.length ?? 0) >= MAILBOX_LIMITS.unread) return;
+    const reason = excerpt(sanitizeSubagentText(error instanceof Error ? error.message : String(error)), UNDELIVERED_REASON_CHARS);
+    this.postToMain(child, `Not delivered: a queued message could not start a new attempt. ${reason} Send it again with subagent.send once resolved.`);
+  }
+
+  private postToMain(child: Child, text: string): void {
+    child.run = { ...child.run, outbox: enqueueMessage(child.run.outbox, messageToMain(text)), updatedAt: Date.now() };
+    this.checkWaiters();
+    this.changed(child, true);
   }
 
   private archiveAttempt(run: SubagentRun): SubagentRun {
@@ -538,12 +563,8 @@ export class SubagentManager {
 
   private startNextAttempt(child: Child, workspace: SubagentWorkspace | undefined, fresh: boolean, followup: SubagentFollowup | undefined, unread: readonly SubagentMessage[]): SubagentRun {
     const previous = this.archiveAttempt(child.run);
-    const saved = child.checkpoint;
     const sameWorkspace = workspace?.checkout === previous.workspace?.checkout && workspace?.base === previous.workspace?.base;
-    const sameIdentity = !saved?.identity || saved.identity === (this.identity?.() ?? DEFAULT_IDENTITY);
-    const reusableReport = saved?.finished && saved.route && !saved.pending && saved.messages[0]?.role === "system" && saved.messages.at(-1)?.role === "assistant";
-    const needsHistory = (saved?.finished || (followup && previous.status !== "paused")) && !reusableReport;
-    if (fresh || !sameWorkspace || !sameIdentity || needsHistory) child.checkpoint = undefined;
+    child.checkpoint = fresh || !sameWorkspace ? undefined : resumableCheckpoint(child.checkpoint, this.identity?.() ?? DEFAULT_IDENTITY, followup);
     child.touched = undefined;
     const now = Date.now();
     const history = fresh ? { events: [], followup: undefined, lastKnownSummary: undefined }
@@ -552,11 +573,14 @@ export class SubagentManager {
     child.run = { ...previous, ...child.assignment, ...history, attempt: previous.attempt + 1, status: "running", recovery, workspace, pause: undefined,
       startedAt: now, updatedAt: now, toolActivity: [], report: undefined, integration: undefined, error: undefined, inbox: unread.length ? unread : undefined,
       resultAcknowledged: false, deliveredReportChars: 0, contextTokens: child.checkpoint ? previous.contextTokens : undefined, activeProvider: undefined, activeModel: undefined };
-    if (followup?.prompt && this.store?.appendActivity) {
-      child.activity.push({ sequence: child.run.events.at(-1)?.sequence ?? 1, kind: "notice", timestamp: now, text: followupNotice(child.run.attempt, followup) });
-    }
+    this.recordFollowup(child, followup, now);
     this.launch(child, followup);
     return this.snapshot(child.run);
+  }
+
+  private recordFollowup(child: Child, followup: SubagentFollowup | undefined, timestamp: number): void {
+    if (!followup?.prompt || !this.store?.appendActivity) return;
+    child.activity.push({ sequence: child.run.events.at(-1)?.sequence ?? 1, kind: "notice", timestamp, text: followupNotice(child.run.attempt, followup) });
   }
 
   private restartWorkspace(run: SubagentRun, fresh: boolean): SubagentWorkspace | undefined {
@@ -634,10 +658,8 @@ export class SubagentManager {
       sendToMain: (text) => {
         if (!this.isCurrent(child, controller)) return;
         if ((child.sent ?? 0) >= MAILBOX_LIMITS.sentPerAttempt) throw new Error("Message limit reached for this attempt. Put the rest in your report.");
-        child.run = { ...child.run, outbox: enqueueMessage(child.run.outbox, messageToMain(text)), updatedAt: Date.now() };
+        this.postToMain(child, text);
         child.sent = (child.sent ?? 0) + 1;
-        this.checkWaiters();
-        this.changed(child, true);
       },
       emit: (event) => {
         if (!this.isCurrent(child, controller)) return;
@@ -840,7 +862,7 @@ export class SubagentManager {
       });
     }
     if (!this.disposed) {
-      this.retainCheckpoint(child);
+      this.retainCheckpoint(child, error);
       if (this.store?.appendActivity) child.activity.push({ sequence: (child.run.events.at(-1)?.sequence ?? 0) + 1, kind: "notice", timestamp: Date.now(), text: settlementNotice(child.run) });
       this.settledAttempts.set(`${child.run.id}:${child.run.attempt}`, this.snapshot(child.run));
       if (!settledPauseRequest(child.run)) this.results.set(`${child.run.id}:${child.run.attempt}`, this.snapshot(child.run));
@@ -869,9 +891,10 @@ export class SubagentManager {
 
   private async waitFor(ids: readonly string[], timeoutMs?: number, signal?: AbortSignal): Promise<SubagentRun | undefined> {
     this.assertWait(timeoutMs, signal);
-    const runs = ids.map((id) => this.get(id));
-    if (runs.some((run) => !run)) throw new Error("Unknown child ID in this session");
-    const ready = runs.find((run) => run && terminal(run.status)) ?? runs.find((run) => run && wakesWaiter(run));
+    const lookup = (): SubagentRun[] => ids.flatMap((id) => this.get(id) ?? []);
+    const runs = lookup();
+    if (runs.length !== ids.length) throw new Error("Unknown child ID in this session");
+    const ready = readySubagentRun(runs);
     if (ready || timeoutMs === 0 || !runs.length) return ready ?? runs[0];
     return new Promise((resolve, reject) => {
       const cleanup = (): void => {
@@ -881,14 +904,15 @@ export class SubagentManager {
       };
       const fail = (error: Error): void => { cleanup(); reject(error); };
       const finish = (): void => {
-        const current = ids.map((id) => this.get(id));
+        const current = lookup();
         cleanup();
-        if (current.some((run) => !run)) reject(new Error("Subagent record was removed"));
-        else resolve(current.find((run) => run && terminal(run.status)) ?? current.find((run) => run && wakesWaiter(run)) ?? current[0]);
+        if (current.length !== ids.length) reject(new Error("Subagent record was removed"));
+        else resolve(readySubagentRun(current) ?? current.find(isLiveSubagentRun) ?? current[0]);
       };
       const abort = (): void => { cleanup(); reject(signal?.reason ?? new DOMException("Aborted", "AbortError")); };
       const waiter: Waiter = { reject: fail, check: () => {
-        if (ids.some((id) => { const run = this.get(id); return !run || wakesWaiter(run); })) finish();
+        const current = lookup();
+        if (current.length !== ids.length || readySubagentRun(current)) finish();
       } };
       const timer = timeoutMs === undefined ? undefined : setTimeout(finish, timeoutMs);
       this.waiters.add(waiter);

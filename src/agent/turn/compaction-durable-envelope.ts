@@ -3,6 +3,7 @@ import type { OutcomeEnvelope } from "../outcomes.js";
 import type { SessionPlan } from "../../store/plan.js";
 import type { SubagentRun } from "../subagents/types.js";
 import { deliveryEvidence, pauseDescription } from "../subagents/handoff.js";
+import { needsSubagentAttention } from "../subagents/attention.js";
 import {
   buildDurableEnvelope,
   isDurableEnvelopeContent,
@@ -135,6 +136,7 @@ const subagentChanges = (run: SubagentRun): string | undefined => {
 const envelopeSubagent = (run: SubagentRun): EnvelopeSubagentState => {
   const result = subagentResult(run);
   let digest = result === "read" ? findingsDigest(deliveryEvidence(run)) : undefined;
+  if (result === "none") digest = run.error;
   if (result === "decision" && run.pause) {
     const calls = run.pause.recentCalls.map((call) => call.replace(/\s+/g, " ").slice(0, 46));
     digest = `${pauseDescription(run.pause)}. Stop or restart action=followup with the remaining question. Last calls: ${JSON.stringify(calls)}`;
@@ -160,7 +162,9 @@ export const collectCompactionEnvelopeInput = async (
   const consumedIds = new Set(consumed.notifications);
   const unread = pending.filter((notification) => !consumedIds.has(notification.id));
   const { liveJobs, finishedJobs } = collectJobs(ports);
-  const subagents = ports.getSubagents().map(envelopeSubagent);
+  const subagents = [...ports.getSubagents()]
+    .sort((a, b) => Number(needsSubagentAttention(a)) - Number(needsSubagentAttention(b)))
+    .map(envelopeSubagent);
   const credentials = collectUserCredentials(ports.messages, isDurableEnvelopeContent);
   return {
     ...(plan ? { plan } : {}),

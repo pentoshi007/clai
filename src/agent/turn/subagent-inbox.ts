@@ -11,7 +11,9 @@ interface SubagentDelivery extends SubagentResultReceipt {
 }
 
 const INVENTORY_PREFIX = "READ-ONLY SUBAGENT INVENTORY";
+const MERGEABLE: ReadonlySet<SubagentRun["status"]> = new Set(["completed", "partial", "error"]);
 const evidence = (run: SubagentRun): string => deliveryEvidence(run) ?? "";
+const attemptKey = (run: Pick<SubagentRun, "id" | "attempt">): string => `${run.id}:${run.attempt}`;
 
 function inventoryResult(run: SubagentRun): string {
   if (run.status === "paused") return awaitsPauseDecision(run) ? "awaiting parent decision" : "paused on request";
@@ -37,6 +39,7 @@ export class SubagentInboxCapacityError extends Error {
 
 export class SubagentInbox {
   private readonly remindedPauses = new Set<string>();
+  private readonly remindedUnmerged = new Set<string>();
   private readonly deliveredMail = new Map<ChatMessage, SubagentMail>();
 
   constructor(
@@ -45,6 +48,7 @@ export class SubagentInbox {
     private readonly messages: ChatMessage[],
   ) {
     if (!this.available) return;
+    this.seedReminders();
     for (const run of this.manager!.settledResults()) {
       if (run.pause || !run.resultAcknowledged || run.deliveredReportChars !== undefined) continue;
       const retainedReceipt = messages.some((message) => {
@@ -57,6 +61,14 @@ export class SubagentInbox {
 
   private get available(): boolean {
     return Boolean(this.manager && this.manager.parentSessionId === this.sessionId);
+  }
+
+  private seedReminders(): void {
+    for (const run of this.manager!.list()) {
+      if (!run.resultAcknowledged) continue;
+      if (subagentAwaitsIntegration(run)) this.remindedUnmerged.add(attemptKey(run));
+      if (awaitsPauseDecision(run)) this.remindedPauses.add(attemptKey(run));
+    }
   }
 
   private prefix(run: SubagentRun): string {
@@ -206,10 +218,20 @@ export class SubagentInbox {
   }
 
   private remindPaused(runs: readonly SubagentRun[]): boolean {
-    const pending = runs.filter(awaitsPauseDecision).map((run) => `${run.id} attempt ${run.attempt}`).filter((key) => !this.remindedPauses.has(key));
+    const pending = runs.filter((run) => awaitsPauseDecision(run) && !this.remindedPauses.has(attemptKey(run)));
     if (!pending.length) return false;
-    for (const key of pending) this.remindedPauses.add(key);
-    this.messages.push({ role: "user", internal: true, content: `Subagents awaiting direction: ${pending.join(", ")}. ${PAUSE_DECISION} If blocked, leave it paused and say why.` });
+    for (const run of pending) this.remindedPauses.add(attemptKey(run));
+    const list = pending.map((run) => `${run.id} attempt ${run.attempt}`).join(", ");
+    this.messages.push({ role: "user", internal: true, content: `Subagents awaiting direction: ${list}. ${PAUSE_DECISION} If blocked, leave it paused and say why.` });
+    return true;
+  }
+
+  private remindUnmerged(runs: readonly SubagentRun[]): boolean {
+    const pending = runs.filter((run) => MERGEABLE.has(run.status) && subagentAwaitsIntegration(run) && !this.remindedUnmerged.has(attemptKey(run)));
+    if (!pending.length) return false;
+    for (const run of pending) this.remindedUnmerged.add(attemptKey(run));
+    const list = pending.map((run) => `"${run.title}" (${run.id} attempt ${run.attempt})`).join(", ");
+    this.messages.push({ role: "user", internal: true, content: `Subagent changes are not merged yet: ${list}. Review them with subagent.read view=changes, then apply or discard with subagent.integrate. If you leave them unmerged, say so and why.` });
     return true;
   }
 
@@ -223,7 +245,7 @@ export class SubagentInbox {
     if (!manager.enabled) return false;
     const runs = manager.list();
     if (this.remindPaused(runs)) return true;
-    if (!runs.some(isLiveSubagentRun)) return false;
+    if (!runs.some(isLiveSubagentRun)) return this.remindUnmerged(runs);
     onWaiting?.();
     const result = await waitUntilSteered(steering, signal, wake => manager.waitAny(undefined, undefined, wake));
     return result.interrupted || unread();

@@ -4,8 +4,8 @@ import { rateLimitWaitMsFor } from "../llm/key-rotation.js";
 import { isHardQuotaError } from "../llm/quota-signals.js";
 import { isContentPolicyError } from "../llm/reasoning-errors.js";
 import { isPartialStreamError } from "../llm/stream-terminal.js";
-import { isEmptyCompletionError } from "../llm/router.js";
 import {
+  isEmptyCompletionError,
   SERVER_ERROR_MAX_ATTEMPTS,
   serverErrorAttemptsFor,
 } from "../llm/routing/error-classification.js";

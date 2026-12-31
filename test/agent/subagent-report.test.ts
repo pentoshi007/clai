@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { subagentReportStatus } from "../../src/agent/subagents/report.js";
+import { subagentReportProblem, subagentReportStatus } from "../../src/agent/subagents/report.js";
 import { SUBAGENT_LIMITS } from "../../src/store/subagents.js";
 
 const report = (citation: string, status = "complete") => `Status: ${status}
@@ -29,6 +29,29 @@ describe("subagent report citations", () => {
 
   it.each(["Dockerfile", "lines 10–20", "src/worker.ts lines zero", "Dockerfile:0", "source file"])("rejects evidence without a source citation: %s", (citation) => {
     expect(subagentReportStatus(report(citation))).toBeUndefined();
+  });
+
+  it.each(["Status: completed", "Status: complete ✅", "**Status: partial** (tests not run)", "Status: partial — no network"])("accepts common status spellings: %s", (line) => {
+    const status = line.includes("partial") ? "partial" : "completed";
+    expect(subagentReportStatus(report("src/worker.ts:42").replace("Status: complete", line))).toBe(status);
+  });
+
+  it.each(["Status: complete is not possible yet", "Status: completely blocked", "Status: unknown"])("still rejects a status that is not a verdict: %s", (line) => {
+    expect(subagentReportStatus(report("src/worker.ts:42").replace("Status: complete", line))).toBeUndefined();
+  });
+
+  it("accepts headings that extend a required section name", () => {
+    const extended = "Status: complete\n## Findings (auth)\nPort 80.\n## Evidence reviewed\nconfig.ts:4\n## Next steps and risks\nNone.\n## Coverage gaps\nNone.";
+    expect(subagentReportStatus(extended)).toBe("completed");
+    expect(subagentReportStatus(extended.replace("## Evidence reviewed", "## Evidentiary notes"))).toBeUndefined();
+  });
+
+  it.each([
+    [report("src/worker.ts:42").replace("Status: complete", "Done."), "first line"],
+    [report("src/worker.ts:42").replace("## Coverage gaps", "## Other notes"), "## Coverage gaps"],
+    [report("a source file"), "file:line or URL"],
+  ])("names what a rejected report is missing", (text, hint) => {
+    expect(subagentReportProblem(text)).toContain(hint);
   });
 
   it("accepts a concise cited answer without asking for filler", () => {

@@ -50,6 +50,7 @@ export interface SubagentModelRotationOptions<T> {
   stream: (
     route: SubagentModelRoute,
     attempt: number,
+    lastResort: boolean,
   ) => Promise<SubagentStreamResult<T>>;
   startIndex?: number | undefined;
   attemptsPerCandidate?: number | undefined;
@@ -91,7 +92,7 @@ export async function runSubagentModelRotation<T>({
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       signal.throwIfAborted();
       try {
-        const result = await stream(route, attempt);
+        const result = await stream(route, attempt, step + 1 >= total);
         signal.throwIfAborted();
         return { value: result.value, route, index };
       } catch (error) {
