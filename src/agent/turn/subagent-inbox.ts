@@ -47,10 +47,7 @@ export class SubagentInbox {
     private readonly messages: ChatMessage[],
   ) {
     if (!this.available) return;
-    for (const run of this.manager!.list()) {
-      if (subagentAwaitsIntegration(run)) this.remindedUnmerged.add(attemptKey(run));
-      if (run.resultAcknowledged && awaitsPauseDecision(run)) this.remindedPauses.add(attemptKey(run));
-    }
+    this.seedReminders();
     for (const run of this.manager!.settledResults()) {
       if (run.pause || !run.resultAcknowledged || run.deliveredReportChars !== undefined) continue;
       const retainedReceipt = messages.some((message) => {
@@ -63,6 +60,13 @@ export class SubagentInbox {
 
   private get available(): boolean {
     return Boolean(this.manager && this.manager.parentSessionId === this.sessionId);
+  }
+
+  private seedReminders(): void {
+    for (const run of this.manager!.list()) {
+      if (subagentAwaitsIntegration(run)) this.remindedUnmerged.add(attemptKey(run));
+      if (run.resultAcknowledged && awaitsPauseDecision(run)) this.remindedPauses.add(attemptKey(run));
+    }
   }
 
   private prefix(run: SubagentRun): string {

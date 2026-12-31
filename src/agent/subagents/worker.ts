@@ -228,13 +228,17 @@ class SubagentAttempt {
     return true;
   }
 
+  private get overBudget(): boolean {
+    return Boolean(this.reportReason) || this.estimate() >= this.researchLimit;
+  }
+
   private async executePending(): Promise<void> {
     if (!this.pending) return;
     let progressed = false;
-    if (!this.reportReason && this.estimate() < this.researchLimit) this.executor.prefetch(this.pending.calls, this.pending.next);
+    if (!this.overBudget) this.executor.prefetch(this.pending.calls, this.pending.next);
     while (this.pending.next < this.pending.calls.length) {
       if (this.applyMessages()) return;
-      if (this.reportReason || this.estimate() >= this.researchLimit) {
+      if (this.overBudget) {
         this.trimPending();
         this.duplicateRounds = 0;
         this.save();
@@ -356,12 +360,8 @@ class SubagentAttempt {
 
   private consume(reply: CompletionResult): string | undefined {
     const status = subagentReportStatus(reply.text, this.profile.mode);
-    this.publish(reply, Boolean(this.reportReason && status !== "completed"));
-    if (reply.finishReason === "length") {
-      if (reply.text.trim()) this.messages.push({ role: "assistant", content: reply.text });
-      this.messages.push({ role: "user", content: "The response was truncated. Use shorter tool arguments or report from retained evidence." });
-      return this.repair();
-    }
+    this.publish(reply, status);
+    if (reply.finishReason === "length") return this.retryTruncated(reply.text);
     const native = nativeCalls(reply);
     const calls = native ?? fencedCalls(reply.text, this.profile.toolNames);
     if (this.reportReason && calls.length) {
@@ -376,7 +376,17 @@ class SubagentAttempt {
       return;
     }
     if (reply.finishReason !== "tool_calls" && status) return this.acceptReport(status, reply.text);
-    const problem = subagentReportProblem(reply.text, this.profile.mode) ?? this.profile.invalid;
+    return this.rejectReport(reply.text);
+  }
+
+  private retryTruncated(text: string): undefined {
+    if (text.trim()) this.messages.push({ role: "assistant", content: text });
+    this.messages.push({ role: "user", content: "The response was truncated. Use shorter tool arguments or report from retained evidence." });
+    return this.repair();
+  }
+
+  private rejectReport(text: string): undefined {
+    const problem = subagentReportProblem(text, this.profile.mode) ?? this.profile.invalid;
     this.messages.push({ role: "user", content: `The response is not a valid report. ${problem} Reformat retained evidence; do not re-search to fix formatting.` });
     return this.repair("invalid report format or missing required evidence");
   }
@@ -394,7 +404,8 @@ class SubagentAttempt {
     return;
   }
 
-  private publish(reply: CompletionResult, internal: boolean): void {
+  private publish(reply: CompletionResult, status: "completed" | "partial" | undefined): void {
+    const internal = Boolean(this.reportReason) && status !== "completed";
     if (!internal) this.activity.reply(reply);
     if (!reply.text) {
       this.input.emit({ kind: "assistant", text: "", live: "drop" });
