@@ -65,8 +65,9 @@ export class SubagentInbox {
 
   private seedReminders(): void {
     for (const run of this.manager!.list()) {
+      if (!run.resultAcknowledged) continue;
       if (subagentAwaitsIntegration(run)) this.remindedUnmerged.add(attemptKey(run));
-      if (run.resultAcknowledged && awaitsPauseDecision(run)) this.remindedPauses.add(attemptKey(run));
+      if (awaitsPauseDecision(run)) this.remindedPauses.add(attemptKey(run));
     }
   }
 

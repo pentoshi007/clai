@@ -139,6 +139,18 @@ describe("parent waits and follow-ups", () => {
     expect(messages.map((message) => message.content).join("\n")).not.toContain("not merged yet");
   });
 
+  it("reminds a turn woken by an undelivered result about its unmerged changes", async () => {
+    const { manager, work, messages } = setup();
+    const run = manager.start({ title: "auth", prompt: "Fix auth", cwd, provider: "openai", model: "test", mode: "implement", scope: normalizeScope(["src/auth"], cwd) });
+    await settle();
+    work[0]!.resolve(HELD);
+    await manager.wait(run.id);
+    const woken = new SubagentInbox(manager, "parent", messages);
+    woken.acknowledge(woken.prepare({ maxRequestTokens: 100_000, estimateTokens: () => 0 }));
+    expect(await woken.beforeFinal()).toBe(true);
+    expect(messages.at(-1)!.content).toContain("not merged yet");
+  });
+
   it("reminds the parent once about unmerged changes before finishing", async () => {
     const { manager, work, messages } = setup();
     const inbox = new SubagentInbox(manager, "parent", messages);
