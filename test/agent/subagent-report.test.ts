@@ -31,6 +31,15 @@ describe("subagent report citations", () => {
     expect(subagentReportStatus(report(citation))).toBeUndefined();
   });
 
+  it.each(["Status: completed", "Status: complete ✅", "**Status: partial** (tests not run)", "Status: partial — no network"])("accepts common status spellings: %s", (line) => {
+    const status = line.includes("partial") ? "partial" : "completed";
+    expect(subagentReportStatus(report("src/worker.ts:42").replace("Status: complete", line))).toBe(status);
+  });
+
+  it.each(["Status: complete is not possible yet", "Status: completely blocked", "Status: unknown"])("still rejects a status that is not a verdict: %s", (line) => {
+    expect(subagentReportStatus(report("src/worker.ts:42").replace("Status: complete", line))).toBeUndefined();
+  });
+
   it("accepts a concise cited answer without asking for filler", () => {
     const short = "Status: complete  \n## Findings\nPort 80.\n## Evidence\nconfig.ts:4\n## Next steps\nNone.\n## Coverage gaps\nNone.";
     expect(subagentReportStatus(short)).toBe("completed");

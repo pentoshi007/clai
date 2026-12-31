@@ -109,7 +109,7 @@ function liveReplyVisibility(text: string, checkpoint: boolean): "pending" | "vi
   if (newline < 0 && head.length < LIVE_REPLY_PROBE_CHARS) return "pending";
   const first = newline < 0 ? head : head.slice(0, newline);
   if (/^Status:\s*partial\b/i.test(first)) return "hidden";
-  if (checkpoint && !/^Status:\s*complete\b/i.test(first)) return "hidden";
+  if (checkpoint && !/^Status:\s*completed?\b/i.test(first)) return "hidden";
   return "visible";
 }
 

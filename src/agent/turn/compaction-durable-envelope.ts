@@ -135,6 +135,7 @@ const subagentChanges = (run: SubagentRun): string | undefined => {
 const envelopeSubagent = (run: SubagentRun): EnvelopeSubagentState => {
   const result = subagentResult(run);
   let digest = result === "read" ? findingsDigest(deliveryEvidence(run)) : undefined;
+  if (result === "none") digest = run.error;
   if (result === "decision" && run.pause) {
     const calls = run.pause.recentCalls.map((call) => call.replace(/\s+/g, " ").slice(0, 46));
     digest = `${pauseDescription(run.pause)}. Stop or restart action=followup with the remaining question. Last calls: ${JSON.stringify(calls)}`;

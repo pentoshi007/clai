@@ -247,3 +247,17 @@ describe("compaction durable envelope builder", () => {
     expect(detectPackageManager).not.toHaveBeenCalled();
   });
 });
+
+describe("subagent failures after compaction", () => {
+  it("keeps why a child failed when it left no report", async () => {
+    const failed: SubagentRun = {
+      id: "sa-9", parentSessionId: "parent", title: "Probe config", prompt: "Probe", cwd: "/tmp", provider: "openai", model: "test",
+      attempt: 1, status: "error", createdAt: 1, updatedAt: 2, events: [], error: "provider rejected the request: invalid tool schema",
+    };
+    const envelope = await createCompactionDurableEnvelopeBuilder({
+      messages: [], loadPlan: async () => undefined, getProjectRoot: () => undefined, detectPackageManager: () => "npm",
+      getPendingNotifications: () => [], getRunningJobs: () => [], getRecentJobs: () => [], getSubagents: () => [failed],
+    })();
+    expect(envelope).toContain("[sa-9] Probe config (error, attempt 1, no usable result) — provider rejected the request: invalid tool schema");
+  });
+});

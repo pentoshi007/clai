@@ -20,13 +20,15 @@ function sections(text: string): Map<string, string> {
   }));
 }
 
+const STATUS_LINE = /^(?:\*\*|__)?Status:(?:\*\*|__)?[ \t]*(?:\*\*|__)?(completed?|partial)\b(?:[ \t]*[^\sA-Za-z0-9][^\r\n]*)?[ \t]*\r?\n/i;
+
 export function subagentReportStatus(text: string, mode: SubagentMode = "research"): "completed" | "partial" | undefined {
-  const status = /^(?:\*\*|__)?Status:(?:\*\*|__)?[ \t]*(?:\*\*|__)?(complete|partial)(?:\*\*|__)?[.;]?[ \t]*\r?\n/i.exec(text.trimStart())?.[1]?.toLowerCase();
+  const status = STATUS_LINE.exec(text.trimStart())?.[1]?.toLowerCase();
   if (!status || Buffer.byteLength(text) > SUBAGENT_LIMITS.report) return undefined;
   const found = sections(text);
   if (!REPORT_SECTIONS[mode].every((heading) => found.get(heading))) return undefined;
   if (mode === "research" && status === "partial") return "partial";
   const supported = mode === "research" ? CITATION.test(found.get("evidence")!) : CHANGE_REFERENCE.test(found.get("changes")!);
   if (!supported) return undefined;
-  return status === "complete" ? "completed" : "partial";
+  return status === "partial" ? "partial" : "completed";
 }
