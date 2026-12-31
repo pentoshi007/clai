@@ -13,10 +13,9 @@ const COPIED_FILE = /^\.env(?:\.[\w.-]+)?$/;
 const MAX_LINKS = 256;
 const MAX_COPIED_BYTES = 1024 * 1024;
 const PATCH_LIMIT = 16_000;
-async function linkDependencies(top: string, checkout: string, signal?: AbortSignal): Promise<string[]> {
+async function linkDependencies(top: string, checkout: string, linked: string[], signal?: AbortSignal): Promise<void> {
   const listed = (await runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { cwd: top, signal }))
     .stdout.toString("utf8").split("\0").filter(Boolean);
-  const linked: string[] = [];
   for (const entry of listed) {
     if (linked.length >= MAX_LINKS) break;
     signal?.throwIfAborted();
@@ -39,7 +38,6 @@ async function linkDependencies(top: string, checkout: string, signal?: AbortSig
     } catch {
     }
   }
-  return linked;
 }
 
 async function sourceRoot(root: string, cwd: string, rel: string): Promise<string> {
@@ -64,9 +62,10 @@ export async function prepareSubagentWorkspace(input: {
   const checkout = join(subagentWorktreeRoot(), createHash("sha256").update(top).digest("hex").slice(0, 12), input.id.replace(/-/g, "").slice(0, 12));
   await rm(checkout, { recursive: true, force: true });
   await mkdir(dirname(checkout), { recursive: true });
+  const linked: string[] = [];
   try {
-    await git(["worktree", "add", "--detach", "--quiet", checkout, base], { cwd: top, signal: input.signal });
-    const linked = await linkDependencies(top, checkout, input.signal);
+    await git(["worktree", "add", "--force", "--detach", "--quiet", checkout, base], { cwd: top, signal: input.signal });
+    await linkDependencies(top, checkout, linked, input.signal);
     input.signal?.throwIfAborted();
     return Object.freeze({
       isolation: "worktree", source: top, checkout, base,
@@ -74,7 +73,7 @@ export async function prepareSubagentWorkspace(input: {
       linked: Object.freeze(linked),
     });
   } catch (error) {
-    await removeSubagentWorkspace({ isolation: "worktree", source: top, checkout, cwd: checkout, base }).catch(() => undefined);
+    await removeSubagentWorkspace({ isolation: "worktree", source: top, checkout, cwd: checkout, base, linked }).catch(() => undefined);
     throw error;
   }
 }
