@@ -29,7 +29,7 @@ export const IDENTITY_META: Readonly<Record<Identity, IdentityMeta>> = {
     label: "Hacker",
     shortLabel: "HACK",
     description: "Autonomous security assessment, bug bounty, VAPT, and red team",
-    taglineWide: "Autonomous security & pentest agent · session findings",
+    taglineWide: "Autonomous security & pentest agent",
     taglineNarrow: "Autonomous security agent",
   },
 };
