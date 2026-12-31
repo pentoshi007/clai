@@ -45,7 +45,7 @@ export const TOOL_DEFINITIONS_SUBAGENTS = [
       length: { type: "integer", minimum: 1, maximum: 24000, description: "Report page size in characters; defaults to 24000." },
     },
   }, { readOnly: true }),
-  def("subagent.wait", "Wait only when blocked. Give id for one child, ids for the first of a subset, or neither for any result. Wakes on settlement, a child message or user input without polling or model calls. With ids, already delivered results do not end the wait while others run. No deadline by default. An optional timeout (10s minimum, 1h maximum) ends only the wait. Use subagent.read for nextOffset.", {
+  def("subagent.wait", "Wait only when blocked. Give id for one child, ids for the first of a subset, or neither for any result. Wakes on settlement, a child message or user input without polling or model calls. No deadline by default. An optional timeout (10s minimum, 1h maximum) ends only the wait. Use subagent.read for nextOffset.", {
     type: "object",
     properties: {
       id, ids: { type: "array", minItems: 1, maxItems: MAX_SUBAGENT_CAPACITY, items: id },
