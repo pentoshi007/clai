@@ -12,6 +12,7 @@ interface SubagentDelivery extends SubagentResultReceipt {
 
 const INVENTORY_PREFIX = "READ-ONLY SUBAGENT INVENTORY";
 const evidence = (run: SubagentRun): string => deliveryEvidence(run) ?? "";
+const attemptKey = (run: Pick<SubagentRun, "id" | "attempt">): string => `${run.id}:${run.attempt}`;
 
 function inventoryResult(run: SubagentRun): string {
   if (run.status === "paused") return awaitsPauseDecision(run) ? "awaiting parent decision" : "paused on request";
@@ -37,6 +38,7 @@ export class SubagentInboxCapacityError extends Error {
 
 export class SubagentInbox {
   private readonly remindedPauses = new Set<string>();
+  private readonly remindedUnmerged = new Set<string>();
   private readonly deliveredMail = new Map<ChatMessage, SubagentMail>();
 
   constructor(
@@ -45,6 +47,7 @@ export class SubagentInbox {
     private readonly messages: ChatMessage[],
   ) {
     if (!this.available) return;
+    for (const run of this.manager!.list().filter(subagentAwaitsIntegration)) this.remindedUnmerged.add(attemptKey(run));
     for (const run of this.manager!.settledResults()) {
       if (run.pause || !run.resultAcknowledged || run.deliveredReportChars !== undefined) continue;
       const retainedReceipt = messages.some((message) => {
@@ -213,6 +216,15 @@ export class SubagentInbox {
     return true;
   }
 
+  private remindUnmerged(runs: readonly SubagentRun[]): boolean {
+    const pending = runs.filter((run) => subagentAwaitsIntegration(run) && !this.remindedUnmerged.has(attemptKey(run)));
+    if (!pending.length) return false;
+    for (const run of pending) this.remindedUnmerged.add(attemptKey(run));
+    const list = pending.map((run) => `"${run.title}" (${run.id} attempt ${run.attempt})`).join(", ");
+    this.messages.push({ role: "user", internal: true, content: `Subagent changes are not merged yet: ${list}. Review them with subagent.read view=changes, then apply or discard with subagent.integrate. If you leave them unmerged, say so and why.` });
+    return true;
+  }
+
   async beforeFinal(signal?: AbortSignal, onWaiting?: () => void, steering?: SteerInbox): Promise<boolean> {
     signal?.throwIfAborted();
     if (steering?.pending()) return true;
@@ -223,7 +235,7 @@ export class SubagentInbox {
     if (!manager.enabled) return false;
     const runs = manager.list();
     if (this.remindPaused(runs)) return true;
-    if (!runs.some(isLiveSubagentRun)) return false;
+    if (!runs.some(isLiveSubagentRun)) return this.remindUnmerged(runs);
     onWaiting?.();
     const result = await waitUntilSteered(steering, signal, wake => manager.waitAny(undefined, undefined, wake));
     return result.interrupted || unread();

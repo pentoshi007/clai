@@ -12,6 +12,8 @@ const POINTER_CHARS = 200;
 const REUSE = "Use the prior evidence. Read a matching file:line or a missing range only if needed; otherwise report.";
 const EXTENSION_FILTER = /(\s--(?:include|exclude|glob|iglob)=)\*\.(?=[\w.-]+(?:\s|$))/g;
 const NUMBERED_HIT = /^.+?:[1-9]\d*:/;
+const CONTENT_READS: ReadonlySet<string> = new Set(["fs.read", "pdf.read", "image.view", "image.ocr", "web.fetch", "skill.load"]);
+const CONTENT = "content:";
 
 type ReadIdentity = { key: string; searchRoot?: string; simpleSearch?: boolean };
 
@@ -40,7 +42,7 @@ function searchIdentity(call: ToolCall): ReadIdentity | undefined {
 export function researchReadIdentity(call: ToolCall): ReadIdentity | undefined {
   if (call.name === "shell.exec") return searchIdentity(call);
   const { timeoutMs: _timeout, ...args } = normalizeOperationArgs(call.name, call.args);
-  return { key: digest([call.name, args]) };
+  return { key: `${CONTENT_READS.has(call.name) ? CONTENT : ""}${digest([call.name, args])}` };
 }
 
 function remember<K, V>(map: Map<K, V>, key: K, value: V, capacity: number): void {
@@ -58,6 +60,7 @@ function scopedResult(result: ToolResult, simpleSearch?: boolean): ToolResult {
 export class ResearchEvidence {
   private readonly reads: Map<string, string>;
   private readonly hits: Map<string, true>;
+  private readonly refreshed = new Set<string>();
 
   constructor(saved?: SubagentCheckpoint["research"]) {
     this.reads = new Map(saved?.reads);
@@ -99,6 +102,14 @@ export class ResearchEvidence {
       remember(this.hits, key, true, HIT_MEMORY);
       return fresh;
     });
+  }
+
+  compacted(): void {
+    for (const key of this.reads.keys()) {
+      if (!key.startsWith(CONTENT) || this.refreshed.has(key)) continue;
+      this.reads.delete(key);
+      this.refreshed.add(key);
+    }
   }
 
   checkpoint(): NonNullable<SubagentCheckpoint["research"]> {

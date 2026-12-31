@@ -1,5 +1,4 @@
 import { realpath, stat } from "node:fs/promises";
-import { createHash } from "node:crypto";
 import { resolveToolDialect } from "../../llm/capability/tool-dialect.js";
 import { modelMaxOutputTokens } from "../../llm/context-windows.js";
 import { profileSystem, PROFILES, FENCED_PROTOCOL, type WorkerProfile } from "./worker-profile.js";
@@ -17,6 +16,7 @@ import { subagentReportStatus } from "./report.js";
 import { adaptSubagentHistory, preferRoute, runSubagentModelRotation, sameRoute, type SubagentModelRoute } from "./model-chain.js";
 import { PauseWorker, WorkerSlice } from "./worker-budget.js";
 import { ResearchEvidence, researchReadIdentity } from "./research-evidence.js";
+import { RepeatGuard } from "./repeat-guard.js";
 import { MODEL_ONLY_REPAIR_LIMIT } from "../turn/turn-counters.js";
 import { settleOperation, streamSubagentReply } from "./worker-stream.js";
 import { WorkerActivity } from "./worker-activity.js";
@@ -64,7 +64,7 @@ class SubagentAttempt {
   private candidates: readonly SubagentModelRoute[];
   private readonly messages: ChatMessage[];
   private readonly implement?: ImplementCallContext | undefined;
-  private readonly repeatedEvidence: Map<string, number>;
+  private readonly repeats: RepeatGuard;
   private native = false;
   private contextLimit = 0;
   private outputLimit = RESERVED_OUTPUT_TOKENS;
@@ -101,7 +101,7 @@ class SubagentAttempt {
     this.toolTokens = estimateToolSchemaTokens(this.tools);
     this.native = checkpoint?.nativeTools ?? false;
     this.reportReason = checkpoint?.reportReason;
-    this.repeatedEvidence = new Map(checkpoint?.repeatedEvidence);
+    this.repeats = new RepeatGuard(checkpoint?.repeatedEvidence);
     this.pending = structuredClone(checkpoint?.pending);
     this.direction = checkpoint?.direction;
     const update = followup ?? checkpoint?.pendingFollowup;
@@ -176,7 +176,7 @@ class SubagentAttempt {
   private restoreHistory(): void {
     const { checkpoint, run } = this.input;
     if (checkpoint?.finished) {
-      this.repeatedEvidence.clear();
+      this.repeats.forget();
       this.reportReason = undefined;
       this.pending = undefined;
       if (!this.pendingFollowup) this.messages.push({ role: "user", content: "The parent explicitly restarted this assignment. Reuse gathered evidence, address only material remaining gaps, and report." });
@@ -195,7 +195,7 @@ class SubagentAttempt {
     this.pendingFollowup = undefined;
     this.reportReason = undefined;
     this.modelOnlyRounds = 0;
-    this.repeatedEvidence.clear();
+    this.repeats.forget();
     this.duplicateRounds = 0;
     this.save();
   }
@@ -204,7 +204,7 @@ class SubagentAttempt {
     this.input.saveCheckpoint?.({
       messages: this.messages.slice(), nativeTools: this.native, route: this.candidates[this.routeIndex], reportReason: this.reportReason, pending: this.pending,
       pendingFollowup: this.pendingFollowup, finished, identity: this.identity, direction: this.direction,
-      repeatedEvidence: [...this.repeatedEvidence], research: this.research?.checkpoint(),
+      repeatedEvidence: this.repeats.checkpoint(), research: this.research?.checkpoint(),
     });
     this.input.noteContextTokens?.(this.estimate());
   }
@@ -249,22 +249,23 @@ class SubagentAttempt {
     this.signal.throwIfAborted();
     const index = this.pending!.next;
     this.activity.startTool(index, call);
-    const result = await this.toolResult(call, index);
+    const { result, ran } = await this.toolResult(call, index);
     this.activity.settleTool(index, call, result);
-    const repeats = this.research ? 0 : this.countImplementationResult(call, result);
-    const progressed = result.ok && (this.research ? !result.suppressedRepeat : repeats === 1);
+    const repeats = this.research ? 0 : this.repeats.record(call, result);
+    const progressed = this.research ? result.ok && !result.suppressedRepeat : ran && repeats === 1;
     this.appendResult(call, result, progressed);
     this.slice.checkAfterTool(progressed);
     if (repeats >= 8) throw new Error("Implementation subagent repeated the same tool with unchanged output eight times.");
     return progressed;
   }
 
-  private async toolResult(call: ToolCall, index: number): Promise<ToolResult> {
+  private async toolResult(call: ToolCall, index: number): Promise<{ result: ToolResult; ran: boolean }> {
     try {
-      return await settleOperation(this.signal, () => this.dispatchTool(call, index), this.implement ? undefined : this.slice.signal);
+      const result = await settleOperation(this.signal, () => this.dispatchTool(call, index), this.implement ? undefined : this.slice.signal);
+      return { result, ran: true };
     } catch (error) {
       this.signal.throwIfAborted();
-      return { ok: false, output: error instanceof Error ? error.message : String(error) };
+      return { result: { ok: false, output: error instanceof Error ? error.message : String(error) }, ran: false };
     }
   }
 
@@ -296,14 +297,6 @@ class SubagentAttempt {
   private noteDispatch(call: ToolCall): void {
     this.slice.noteDispatch(call);
     this.input.emit({ kind: "tool", text: boundedOutput(`Calling ${call.name}: ${JSON.stringify(call.args)}`) });
-  }
-
-  private countImplementationResult(call: ToolCall, result: ToolResult): number {
-    const key = createHash("sha256").update(JSON.stringify([call.name, call.args, boundedOutput(result.output)])).digest("hex");
-    const repeats = (this.repeatedEvidence.get(key) ?? 0) + 1;
-    this.repeatedEvidence.set(key, repeats);
-    if (this.repeatedEvidence.size > 128) this.repeatedEvidence.delete(this.repeatedEvidence.keys().next().value!);
-    return repeats;
   }
 
   private appendResult(call: ToolCall, result: ToolResult, novel: boolean): void {
@@ -367,12 +360,13 @@ class SubagentAttempt {
         const reason = error instanceof Error ? error.message : String(error);
         this.input.emit({ kind: "notice", text: boundedOutput(`switching subagent model → ${route.provider}/${route.model} (${reason})`) });
       },
-      stream: (route) => {
+      stream: (route, attempt, lastResort) => {
         this.prepareRoute(route, this.candidates.indexOf(route));
         this.compact();
         this.slice.checkTime();
         return streamSubagentReply(this.request(route), this.input, this.messages, Boolean(this.reportReason), {
           deadline: this.slice.signal, activity: this.activity.openReply(this.native), onHistoryChange: () => this.meter.invalidate(), onOutput: this.slice.progress,
+          waitOutTransientErrors: lastResort && attempt === 0,
         });
       },
     });
@@ -400,7 +394,8 @@ class SubagentAttempt {
     const status = subagentReportStatus(reply.text, this.profile.mode);
     this.publish(reply, Boolean(this.reportReason && status !== "completed"));
     if (reply.finishReason === "length") {
-      this.messages.push({ role: "assistant", content: reply.text }, { role: "user", content: "The response was truncated. Use shorter tool arguments or report from retained evidence." });
+      if (reply.text.trim()) this.messages.push({ role: "assistant", content: reply.text });
+      this.messages.push({ role: "user", content: "The response was truncated. Use shorter tool arguments or report from retained evidence." });
       return this.repair();
     }
     const native = nativeCalls(reply);
@@ -409,7 +404,7 @@ class SubagentAttempt {
       this.messages.push({ role: "user", content: "Tools are unavailable during compaction. Return the required evidence checkpoint without tools." });
       return this.repair();
     }
-    this.messages.push(assistantMessage(reply, native));
+    if (reply.text.trim() || calls.length) this.messages.push(assistantMessage(reply, native));
     if (calls.length) {
       this.pending = { calls, native: Boolean(native), next: 0 };
       this.activity.announce(calls);
@@ -452,6 +447,8 @@ class SubagentAttempt {
       this.messages.splice(2, this.messages.length - 2,
         { role: "user", content: `${this.profile.checkpoint}\n${report}` }, ...(followup ? [followupMessage(followup)] : []),
         ...(this.direction ? [{ role: "user" as const, content: this.direction }] : []));
+      this.repeats.forget();
+      this.research?.compacted();
       if (this.estimate() + this.compactionReserve >= this.researchLimit) {
         this.messages.push({ role: "user", content: "Compact the evidence: the checkpoint is too large. Keep the citations and gaps; no tools." });
         return;

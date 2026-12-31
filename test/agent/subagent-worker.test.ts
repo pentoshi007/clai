@@ -113,7 +113,8 @@ describe("isolated read-only subagent worker", () => {
     vi.mocked(streamWithProvider).mockImplementation(async (request, onToken, options) => {
       requests.push(request);
       snapshots.push(structuredClone(request.messages));
-      expect(options).toMatchObject({ allowProviderFallback: false, adoptFallback: false, maxRetries: 0, retryRateLimits: false });
+      expect(options).toMatchObject({ allowProviderFallback: false, adoptFallback: false });
+      expect(options?.maxRetries).toBeUndefined();
       expect(options?.singleDispatch).not.toBe(true);
       expect(request).toMatchObject({ thinking: { enabled: false, effort: "none" }, toolChoice: "auto", parallelToolCalls: true });
       onToken(requests.length === 1 ? "Inspecting export" : REPORT);
