@@ -202,7 +202,7 @@ describe("hacker identity completeness", () => {
   it("enforces real company impact, bug-bounty-only pay, and ranked CVSS summaries in hacker prompts", () => {
     expect(flat).toContain("Impact, payout & priority discipline:");
     expect(flat).toContain("Never present intended/documented company behavior");
-    expect(flat).toContain("out-hunt them like a top human researcher");
+    expect(flat).toContain("out-hunt them like a top experienced human security researcher, bug hunter and hacker");
     expect(flat).toContain("Reporting a vulnerability is never enough");
     expect(flat).toContain("real, relevant, and valuable to the company");
     expect(flat).toContain("lower duplicate and informational risk");
