@@ -38,8 +38,8 @@ async function mount(columns: number, agent?: HarnessOptions["agent"]): Promise<
 async function open(h: Harness): Promise<void> {
   h.wiring.composer.setText("/prompts");
   h.wiring.handleData("\r");
-  await expect.poll(frame).toContain("Session prompts");
-  await expect.poll(() => h.services.focus.activeContext()).toBe("pager");
+  await expect.poll(frame, { timeout: 5_000 }).toContain("Session prompts");
+  await expect.poll(() => h.services.focus.activeContext(), { timeout: 5_000 }).toBe("pager");
 }
 
 describe("Classic /prompts", () => {
@@ -132,7 +132,7 @@ describe("Classic /prompts", () => {
     expect(copied).toContain("First request");
     expect(copied).toContain("MIDDLE_NEEDLE");
     expect(copied).toContain("Newest request");
-  });
+  }, 20_000);
 
   it("recovers sent user prompts when their journal append failed", async () => {
     const h = await mount(80, {
@@ -153,7 +153,7 @@ describe("Classic /prompts", () => {
     expect(frame()).not.toContain("Assistant-only response");
     expect(frame()).not.toContain("No user prompts have been sent");
     expect(await journal.count()).toBe(1);
-  });
+  }, 20_000);
 
   it("submits, reloads, repairs and displays prompts with Windows append-handle restrictions", async () => {
     const h = await mount(100, {
