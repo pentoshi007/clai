@@ -15,7 +15,7 @@ const NUMBERED_HIT = /^.+?:[1-9]\d*:/;
 const CONTENT_READS: ReadonlySet<string> = new Set(["fs.read", "pdf.read", "image.view", "image.ocr", "web.fetch", "skill.load"]);
 const CONTENT = "content:";
 
-type ReadIdentity = { key: string; searchRoot?: string; simpleSearch?: boolean };
+export type ReadIdentity = { key: string; searchRoot?: string; simpleSearch?: boolean };
 
 function sortedKeys(_key: string, value: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;

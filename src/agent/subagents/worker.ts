@@ -4,23 +4,23 @@ import { modelMaxOutputTokens } from "../../llm/context-windows.js";
 import { profileSystem, PROFILES, FENCED_PROTOCOL, type WorkerProfile } from "./worker-profile.js";
 import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 import { withSessionAffinity } from "../../llm/session-affinity.js";
-import { runToolCall } from "../../tools/registry.js";
 import type { ChatMessage, CompletionRequest, CompletionResult, NativeToolCall, ToolCall, ToolDefinition, ToolResult } from "../../types.js";
 import { estimateMessagesTokens, estimateToolSchemaTokens, RESERVED_OUTPUT_TOKENS } from "../request-accounting.js";
 import { looksLikeTruncatedToolCall, parseAllToolCalls } from "../tool-call-parser.js";
-import { boundedOutput, executeReadOnlyCall, formatWorkerOutput, prepareReadOnlyCall, TOOL_OUTPUT_LIMIT } from "./read-only-tools.js";
-import { executeImplementCall, prepareImplementCall, type ImplementCallContext } from "./implement-tools.js";
+import { boundedOutput, formatWorkerOutput } from "./read-only-tools.js";
+import type { ImplementCallContext } from "./implement-tools.js";
 import { assignmentMessage, directionText, followupMessage, historyContext, HistoryTokenMeter } from "./worker-history.js";
 import { subagentContextLimit } from "./context-limit.js";
 import { subagentReportStatus } from "./report.js";
 import { adaptSubagentHistory, preferRoute, runSubagentModelRotation, sameRoute, type SubagentModelRoute } from "./model-chain.js";
 import { PauseWorker, WorkerSlice } from "./worker-budget.js";
-import { ResearchEvidence, researchReadIdentity } from "./research-evidence.js";
+import { ResearchEvidence } from "./research-evidence.js";
 import { RepeatGuard } from "./repeat-guard.js";
 import { MODEL_ONLY_REPAIR_LIMIT } from "../turn/turn-counters.js";
 import { settleOperation, streamSubagentReply } from "./worker-stream.js";
 import { WorkerActivity } from "./worker-activity.js";
-import { isSessionTool, SessionTools } from "./session-tools.js";
+import { SessionTools } from "./session-tools.js";
+import { WorkerTools } from "./worker-tools.js";
 import { directionNotice } from "./lifecycle-events.js";
 import { promptBlockText } from "./mailbox.js";
 import { subagentSessionId, type SubagentCheckpoint, type SubagentFollowup, type SubagentWorker, type SubagentWorkerInput } from "./types.js";
@@ -84,14 +84,13 @@ class SubagentAttempt {
   private readonly identity: Identity;
   private readonly sessionId: string;
   private readonly activity: WorkerActivity;
-  private readonly session: SessionTools;
+  private readonly executor: WorkerTools;
 
   constructor(private readonly input: SubagentWorkerInput, private readonly root: string, private readonly signal: AbortSignal, private readonly slice: WorkerSlice) {
     const { run, checkpoint, modelChain, followup } = input;
     this.identity = input.identity ?? DEFAULT_IDENTITY;
     this.sessionId = subagentSessionId(run);
     this.activity = new WorkerActivity((event) => input.observe?.(event));
-    this.session = new SessionTools(this.sessionId, this.identity, { onPlan: (plan) => this.activity.plan(plan), sendToMain: input.sendToMain });
     if (run.mode !== "implement") this.research = new ResearchEvidence(checkpoint?.finished ? undefined : checkpoint?.research);
     this.profile = PROFILES[run.mode ?? "research"];
     this.tools = structuredClone([...this.profile.tools]);
@@ -109,6 +108,11 @@ class SubagentAttempt {
     if (this.profile.mode === "implement") {
       this.implement = { workspace: input.workspace!, scope: run.scope!, authorize: input.authorize, siblings: input.siblings, onMutation: input.recordMutation };
     }
+    this.executor = new WorkerTools({
+      root, signal, slice, sessionId: this.sessionId, implement: this.implement, research: this.research, activity: this.activity,
+      session: new SessionTools(this.sessionId, this.identity, { onPlan: (plan) => this.activity.plan(plan), sendToMain: input.sendToMain }),
+      emit: (event) => input.emit(event), route: () => this.candidates[this.routeIndex]!,
+    });
   }
 
   async run(): Promise<string> {
@@ -227,6 +231,7 @@ class SubagentAttempt {
   private async executePending(): Promise<void> {
     if (!this.pending) return;
     let progressed = false;
+    if (!this.reportReason && this.estimate() < this.researchLimit) this.executor.prefetch(this.pending.calls, this.pending.next);
     while (this.pending.next < this.pending.calls.length) {
       if (this.applyMessages()) return;
       if (this.reportReason || this.estimate() >= this.researchLimit) {
@@ -248,8 +253,7 @@ class SubagentAttempt {
   private async settleTool(call: ToolCall): Promise<boolean> {
     this.signal.throwIfAborted();
     const index = this.pending!.next;
-    this.activity.startTool(index, call);
-    const { result, ran } = await this.toolResult(call, index);
+    const { result, ran } = await this.executor.run(call, index);
     this.activity.settleTool(index, call, result);
     const repeats = this.research ? 0 : this.repeats.record(call, result);
     const progressed = this.research ? result.ok && !result.suppressedRepeat : ran && repeats === 1;
@@ -257,46 +261,6 @@ class SubagentAttempt {
     this.slice.checkAfterTool(progressed);
     if (repeats >= 8) throw new Error("Implementation subagent repeated the same tool with unchanged output eight times.");
     return progressed;
-  }
-
-  private async toolResult(call: ToolCall, index: number): Promise<{ result: ToolResult; ran: boolean }> {
-    try {
-      const result = await settleOperation(this.signal, () => this.dispatchTool(call, index), this.implement ? undefined : this.slice.signal);
-      return { result, ran: true };
-    } catch (error) {
-      this.signal.throwIfAborted();
-      return { result: { ok: false, output: error instanceof Error ? error.message : String(error) }, ran: false };
-    }
-  }
-
-  private async dispatchTool(call: ToolCall, index: number): Promise<ToolResult> {
-    if (isSessionTool(call.name)) {
-      this.noteDispatch(call);
-      return this.session.run(call);
-    }
-    const safe = this.implement ? await prepareImplementCall(this.implement, call) : await prepareReadOnlyCall(this.root, call);
-    this.signal.throwIfAborted();
-    const read = this.research && researchReadIdentity(safe);
-    const cached = this.research?.reuse(read);
-    if (cached) return cached;
-    const route = this.candidates[this.routeIndex]!;
-    this.noteDispatch(call);
-    const options = {
-      signal: this.signal,
-      sessionId: this.sessionId,
-      onOutput: (chunk: string) => { if (!this.signal.aborted) this.activity.toolOutput(index, call, chunk); },
-      llmProvider: route.provider,
-      llmModel: route.model,
-      fetchInlineBytes: TOOL_OUTPUT_LIMIT - 128,
-    };
-    const result = this.implement ? await executeImplementCall(this.implement, safe, runToolCall, options) : await executeReadOnlyCall(this.root, safe, runToolCall, options);
-    this.signal.throwIfAborted();
-    return this.research?.observe(read, result) ?? result;
-  }
-
-  private noteDispatch(call: ToolCall): void {
-    this.slice.noteDispatch(call);
-    this.input.emit({ kind: "tool", text: boundedOutput(`Calling ${call.name}: ${JSON.stringify(call.args)}`) });
   }
 
   private appendResult(call: ToolCall, result: ToolResult, novel: boolean): void {

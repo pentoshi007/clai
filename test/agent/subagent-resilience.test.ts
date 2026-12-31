@@ -130,6 +130,31 @@ describe("subagent worker resilience", () => {
     expect(retried.messages.filter((message) => message.role === "assistant" && !message.content.trim() && !message.toolCalls?.length)).toEqual([]);
   });
 
+  it("overlaps network reads from one research batch and keeps results in order", async () => {
+    const started: string[] = [];
+    const release: (() => void)[] = [];
+    vi.mocked(runToolCall).mockImplementation((call) => new Promise((done) => {
+      started.push(String(call.args.query));
+      release.push(() => done({ ok: true, output: `result for ${String(call.args.query)}` }));
+    }));
+    script(calls(["web.search", { query: "first" }], ["web.search", { query: "second" }]), completion(RESEARCH_REPORT));
+    const emit = vi.fn();
+    const running = runSubagent({ ...base, emit });
+    await vi.waitFor(() => expect(started).toEqual(["first", "second"]));
+    release[1]!();
+    release[0]!();
+    await expect(running).resolves.toBe(RESEARCH_REPORT);
+    const request = vi.mocked(streamWithProvider).mock.calls[1]![0] as CompletionRequest;
+    expect(request.messages.filter((message) => message.role === "tool").map((message) => message.content)).toEqual([
+      expect.stringContaining("result for first"), expect.stringContaining("result for second"),
+    ]);
+    const tools = emit.mock.calls.map(([event]) => event).filter((event) => event.kind === "tool").map((event) => event.text.slice(0, 40));
+    expect(tools).toEqual([
+      expect.stringContaining("Calling web.search"), expect.stringContaining("result for first"),
+      expect.stringContaining("Calling web.search"), expect.stringContaining("result for second"),
+    ]);
+  });
+
   it("lets the router wait out transient errors when there is no other route", async () => {
     script(completion(RESEARCH_REPORT));
     await runSubagent(base);
