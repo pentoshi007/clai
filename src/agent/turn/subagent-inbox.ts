@@ -47,7 +47,10 @@ export class SubagentInbox {
     private readonly messages: ChatMessage[],
   ) {
     if (!this.available) return;
-    for (const run of this.manager!.list().filter(subagentAwaitsIntegration)) this.remindedUnmerged.add(attemptKey(run));
+    for (const run of this.manager!.list()) {
+      if (subagentAwaitsIntegration(run)) this.remindedUnmerged.add(attemptKey(run));
+      if (run.resultAcknowledged && awaitsPauseDecision(run)) this.remindedPauses.add(attemptKey(run));
+    }
     for (const run of this.manager!.settledResults()) {
       if (run.pause || !run.resultAcknowledged || run.deliveredReportChars !== undefined) continue;
       const retainedReceipt = messages.some((message) => {
@@ -209,10 +212,11 @@ export class SubagentInbox {
   }
 
   private remindPaused(runs: readonly SubagentRun[]): boolean {
-    const pending = runs.filter(awaitsPauseDecision).map((run) => `${run.id} attempt ${run.attempt}`).filter((key) => !this.remindedPauses.has(key));
+    const pending = runs.filter((run) => awaitsPauseDecision(run) && !this.remindedPauses.has(attemptKey(run)));
     if (!pending.length) return false;
-    for (const key of pending) this.remindedPauses.add(key);
-    this.messages.push({ role: "user", internal: true, content: `Subagents awaiting direction: ${pending.join(", ")}. ${PAUSE_DECISION} If blocked, leave it paused and say why.` });
+    for (const run of pending) this.remindedPauses.add(attemptKey(run));
+    const list = pending.map((run) => `${run.id} attempt ${run.attempt}`).join(", ");
+    this.messages.push({ role: "user", internal: true, content: `Subagents awaiting direction: ${list}. ${PAUSE_DECISION} If blocked, leave it paused and say why.` });
     return true;
   }
 

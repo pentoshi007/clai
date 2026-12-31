@@ -113,6 +113,18 @@ describe("parent waits and follow-ups", () => {
     expect(manager.get(busy.id)!.inbox).toHaveLength(1);
   });
 
+  it("does not re-nag later turns about a pause the parent already received", async () => {
+    const { manager, work, start, messages } = setup();
+    const run = start("budget");
+    await settle();
+    work[0]!.resolve({ status: "paused", reason: "tool_calls", elapsedMs: 1, toolCalls: 9, recentCalls: [] } as unknown as string);
+    await manager.wait(run.id);
+    const first = new SubagentInbox(manager, "parent", messages);
+    first.acknowledge(first.prepare({ maxRequestTokens: 100_000, estimateTokens: () => 0 }));
+    expect(manager.get(run.id)!.resultAcknowledged).toBe(true);
+    expect(await new SubagentInbox(manager, "parent", messages).beforeFinal()).toBe(false);
+  });
+
   it("reminds the parent once about unmerged changes before finishing", async () => {
     const { manager, work, messages } = setup();
     const inbox = new SubagentInbox(manager, "parent", messages);
