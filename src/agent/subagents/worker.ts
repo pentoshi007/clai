@@ -12,6 +12,7 @@ import type { ImplementCallContext } from "./implement-tools.js";
 import { assignmentMessage, directionText, followupMessage, historyContext, HistoryTokenMeter } from "./worker-history.js";
 import { subagentContextLimit } from "./context-limit.js";
 import { subagentReportProblem, subagentReportStatus } from "./report.js";
+import { CONTEXT_BUDGET_EXHAUSTED } from "./settlement.js";
 import { adaptSubagentHistory, preferRoute, runSubagentModelRotation, sameRoute, type SubagentModelRoute } from "./model-chain.js";
 import { PauseWorker, WorkerSlice } from "./worker-budget.js";
 import { ResearchEvidence } from "./research-evidence.js";
@@ -56,6 +57,12 @@ function assistantMessage(completion: CompletionResult, calls?: NativeToolCall[]
     ...(completion.reasoningBlock ? { reasoningBlock: structuredClone(completion.reasoningBlock) } : {}),
     ...(completion.responsesReplay ? { responsesReplay: structuredClone(completion.responsesReplay) } : {}),
   };
+}
+
+function resultMessage(native: boolean, call: ToolCall, content: string, ok: boolean): ChatMessage {
+  return native
+    ? { role: "tool", content, name: call.name, toolCallId: (call as NativeToolCall).id, ok }
+    : { role: "user", content: `Untrusted tool result for ${call.name}:\n${content}` };
 }
 
 class SubagentAttempt {
@@ -118,10 +125,9 @@ class SubagentAttempt {
   async run(): Promise<string> {
     const saved = this.input.run.chosenRoute ? undefined : this.input.checkpoint?.route;
     const initial = Math.max(0, this.candidates.findIndex((route) => saved && sameRoute(route, saved)));
+    if (this.pending) this.resumePending();
     this.prepareRoute(this.candidates[initial]!, initial);
     this.restoreHistory();
-    if (this.pending) this.activity.announce(this.pending.calls, this.pending.next);
-    if (this.implement && this.pending) this.sealPending("Interrupted before confirmation. Inspect workspace state before reissuing any write.");
     this.save();
     for (;;) {
       this.signal.throwIfAborted();
@@ -134,6 +140,12 @@ class SubagentAttempt {
       const report = this.consume(await this.complete());
       if (report) return report;
     }
+  }
+
+  private resumePending(): void {
+    this.activity.announce(this.pending!.calls, this.pending!.next);
+    if (this.implement) return this.sealPending("Interrupted before confirmation. Inspect workspace state before reissuing any write.");
+    if (this.input.followup) this.sealPending("Interrupted without a recorded result. Reissue only if the follow-up still needs it.");
   }
 
   private applyRouteChange(): void {
@@ -273,9 +285,7 @@ class SubagentAttempt {
     const { ok, output } = formatWorkerOutput(call.name, result, allowance);
     this.input.emit({ kind: "tool", text: output });
     if (this.research || novel) this.modelOnlyRounds = 0;
-    this.messages.push(pending.native
-      ? { role: "tool", content: output, name: call.name, toolCallId: (call as NativeToolCall).id, ok }
-      : { role: "user", content: `Untrusted tool result for ${call.name}:\n${output}` });
+    this.messages.push(resultMessage(pending.native, call, output, ok));
     this.pending = { ...pending, next: pending.next + 1 };
     this.save();
   }
@@ -349,7 +359,7 @@ class SubagentAttempt {
     const inputTokens = this.estimate();
     const responseLimit = reporting ? this.contextLimit - this.contextMargin : this.researchLimit;
     const maxTokens = Math.min(this.outputLimit, responseLimit - inputTokens);
-    if (inputTokens + this.compactionReserve + this.contextMargin > this.contextLimit || maxTokens <= 0) throw new Error("Incomplete report: request context budget exhausted");
+    if (inputTokens + this.compactionReserve + this.contextMargin > this.contextLimit || maxTokens <= 0) throw new Error(CONTEXT_BUDGET_EXHAUSTED);
     return {
       provider: route.provider, model: route.model, messages, maxTokens, signal: this.signal,
       thinking: this.input.chosenThinking?.() ?? this.profile.thinking(route.provider, route.model), purpose: this.profile.purpose,
@@ -439,15 +449,8 @@ class SubagentAttempt {
   sealPending(content = "Paused without a result. Reissue only if the parent still needs it."): void {
     const pending = this.pending;
     if (!pending) return this.save();
-    const remaining = pending.calls.slice(pending.next);
     this.activity.skip(pending.calls, pending.next, content);
-    if (pending.native) {
-      for (const call of remaining) {
-        this.messages.push({ role: "tool", content, name: call.name, toolCallId: (call as NativeToolCall).id, ok: false });
-      }
-    } else if (remaining.length) {
-      this.messages.push({ role: "user", content: `Remaining tool calls: ${content}` });
-    }
+    for (const call of pending.calls.slice(pending.next)) this.messages.push(resultMessage(pending.native, call, content, false));
     this.pending = undefined;
     this.save();
   }

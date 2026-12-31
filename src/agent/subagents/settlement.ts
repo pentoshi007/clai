@@ -1,9 +1,20 @@
 import { SUBAGENT_LIMITS } from "../../store/subagents.js";
+import { ProviderError } from "../../llm/http.js";
+import { classifyStreamFailure } from "../stream-recovery.js";
 import { subagentReportStatus } from "./report.js";
 import { pauseDescription } from "./handoff.js";
 import type { SubagentPause, SubagentRun } from "./types.js";
 
 type Settlement = Pick<SubagentRun, "status" | "report" | "pause" | "error" | "lastKnownSummary">;
+
+export const CONTEXT_BUDGET_EXHAUSTED = "Incomplete report: request context budget exhausted";
+
+export function rejectsSavedHistory(error: unknown): boolean {
+  if (error instanceof ProviderError && [400, 413, 422].includes(error.status ?? 0)) return true;
+  if (error instanceof Error && error.message === CONTEXT_BUDGET_EXHAUSTED) return true;
+  const kind = classifyStreamFailure(error);
+  return kind === "context-overflow" || kind === "content-policy";
+}
 
 export function workerSettlement(run: SubagentRun, outcome: string | SubagentPause | undefined, error: unknown): Settlement {
   if (error !== undefined) return { status: "error", error: error instanceof Error ? error.message : String(error) };

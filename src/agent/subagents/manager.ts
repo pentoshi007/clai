@@ -4,7 +4,7 @@ import { relative, sep } from "node:path";
 import { isValidSubagentParentId, restoreSubagentRun, sanitizeSubagentRun, sanitizeSubagentText, SUBAGENT_LIMITS } from "../../store/subagents.js";
 import { subagentReportStatus } from "./report.js";
 import { acknowledgedDelivery, PAUSE_DECISION } from "./handoff.js";
-import { settlementNotice, workerSettlement } from "./settlement.js";
+import { rejectsSavedHistory, settlementNotice, workerSettlement } from "./settlement.js";
 import { resolveSubagentModelChain, subagentModelChainBlocked, type SubagentModelRoute } from "./model-chain.js";
 import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 import type { ReasoningPreference } from "../../types.js";
@@ -78,6 +78,13 @@ const terminal = (status: SubagentRun["status"]): boolean => status !== "running
 const UNDELIVERED_REASON_CHARS = 400;
 const defaultWorker: SubagentWorker = async (input) => (await import("./worker.js")).runSubagent(input);
 const inFlight = new Map<AbortController, string>();
+
+function resumableCheckpoint(saved: SubagentCheckpoint | undefined, identity: Identity, followup: SubagentFollowup | undefined): SubagentCheckpoint | undefined {
+  if (!saved || (saved.identity && saved.identity !== identity)) return undefined;
+  const reusableReport = saved.route && !saved.pending && saved.messages[0]?.role === "system" && saved.messages.at(-1)?.role === "assistant";
+  if (saved.finished && !reusableReport) return undefined;
+  return followup ? { ...saved, pendingFollowup: followup } : saved;
+}
 const fingerprint = (parentSessionId: string, assignment: SubagentAssignment): string => createHash("sha256").update(JSON.stringify([parentSessionId, assignment.prompt, assignment.context ?? "", assignment.cwd, assignment.provider, assignment.model, modeOf(assignment), assignment.scope ?? []])).digest("hex");
 
 export class SubagentManager {
@@ -234,8 +241,9 @@ export class SubagentManager {
     if ([...inFlight.values()].includes(fingerprint(this.parentSessionId, assignment))) throw new Error("Duplicate active subagent assignment");
   }
 
-  private retainCheckpoint(child: Child): void {
+  private retainCheckpoint(child: Child, error: unknown): void {
     if (!child.checkpoint) return;
+    if (rejectsSavedHistory(error)) return this.dropCheckpoint(child);
     this.idleCheckpoints.add(child);
     this.trimCheckpoints();
   }
@@ -248,13 +256,17 @@ export class SubagentManager {
   private evictCheckpoint(): void {
     const oldest = this.idleCheckpoints.values().next().value!;
     this.idleCheckpoints.delete(oldest);
-    oldest.checkpoint = undefined;
-    const run = oldest.run;
+    this.dropCheckpoint(oldest);
+  }
+
+  private dropCheckpoint(child: Child): void {
+    child.checkpoint = undefined;
+    const run = child.run;
     const recovery = run.events.length || run.lastKnownSummary ? "history" : "fresh";
-    oldest.run = this.snapshot({ ...run, recovery });
+    child.run = this.snapshot({ ...run, recovery });
     const key = `${run.id}:${run.attempt}`;
-    this.settledAttempts.set(key, oldest.run);
-    if (this.results.has(key)) this.results.set(key, oldest.run);
+    this.settledAttempts.set(key, child.run);
+    if (this.results.has(key)) this.results.set(key, child.run);
   }
 
   get hasActiveWriters(): boolean {
@@ -551,12 +563,8 @@ export class SubagentManager {
 
   private startNextAttempt(child: Child, workspace: SubagentWorkspace | undefined, fresh: boolean, followup: SubagentFollowup | undefined, unread: readonly SubagentMessage[]): SubagentRun {
     const previous = this.archiveAttempt(child.run);
-    const saved = child.checkpoint;
     const sameWorkspace = workspace?.checkout === previous.workspace?.checkout && workspace?.base === previous.workspace?.base;
-    const sameIdentity = !saved?.identity || saved.identity === (this.identity?.() ?? DEFAULT_IDENTITY);
-    const reusableReport = saved?.finished && saved.route && !saved.pending && saved.messages[0]?.role === "system" && saved.messages.at(-1)?.role === "assistant";
-    const needsHistory = (saved?.finished || (followup && previous.status !== "paused")) && !reusableReport;
-    if (fresh || !sameWorkspace || !sameIdentity || needsHistory) child.checkpoint = undefined;
+    child.checkpoint = fresh || !sameWorkspace ? undefined : resumableCheckpoint(child.checkpoint, this.identity?.() ?? DEFAULT_IDENTITY, followup);
     child.touched = undefined;
     const now = Date.now();
     const history = fresh ? { events: [], followup: undefined, lastKnownSummary: undefined }
@@ -565,11 +573,14 @@ export class SubagentManager {
     child.run = { ...previous, ...child.assignment, ...history, attempt: previous.attempt + 1, status: "running", recovery, workspace, pause: undefined,
       startedAt: now, updatedAt: now, toolActivity: [], report: undefined, integration: undefined, error: undefined, inbox: unread.length ? unread : undefined,
       resultAcknowledged: false, deliveredReportChars: 0, contextTokens: child.checkpoint ? previous.contextTokens : undefined, activeProvider: undefined, activeModel: undefined };
-    if (followup?.prompt && this.store?.appendActivity) {
-      child.activity.push({ sequence: child.run.events.at(-1)?.sequence ?? 1, kind: "notice", timestamp: now, text: followupNotice(child.run.attempt, followup) });
-    }
+    this.recordFollowup(child, followup, now);
     this.launch(child, followup);
     return this.snapshot(child.run);
+  }
+
+  private recordFollowup(child: Child, followup: SubagentFollowup | undefined, timestamp: number): void {
+    if (!followup?.prompt || !this.store?.appendActivity) return;
+    child.activity.push({ sequence: child.run.events.at(-1)?.sequence ?? 1, kind: "notice", timestamp, text: followupNotice(child.run.attempt, followup) });
   }
 
   private restartWorkspace(run: SubagentRun, fresh: boolean): SubagentWorkspace | undefined {
@@ -851,7 +862,7 @@ export class SubagentManager {
       });
     }
     if (!this.disposed) {
-      this.retainCheckpoint(child);
+      this.retainCheckpoint(child, error);
       if (this.store?.appendActivity) child.activity.push({ sequence: (child.run.events.at(-1)?.sequence ?? 0) + 1, kind: "notice", timestamp: Date.now(), text: settlementNotice(child.run) });
       this.settledAttempts.set(`${child.run.id}:${child.run.attempt}`, this.snapshot(child.run));
       if (!settledPauseRequest(child.run)) this.results.set(`${child.run.id}:${child.run.attempt}`, this.snapshot(child.run));

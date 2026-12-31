@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { CompletionRequest, CompletionResult, NativeToolCall, ToolCall } from "../../src/types.js";
-import type { SubagentRun, SubagentWorkerInput, SubagentWorkspace } from "../../src/agent/subagents/types.js";
+import type { SubagentCheckpoint, SubagentRun, SubagentWorkerInput, SubagentWorkspace } from "../../src/agent/subagents/types.js";
 
 vi.mock("../../src/llm/router.js", () => ({ streamWithProvider: vi.fn() }));
 vi.mock("../../src/tools/registry.js", () => ({ runToolCall: vi.fn() }));
@@ -20,6 +20,7 @@ import { resolveToolDialect } from "../../src/llm/capability/tool-dialect.js";
 import { effectiveContextWindowTokens } from "../../src/llm/context-windows.js";
 import { ProviderError } from "../../src/llm/http.js";
 import { runSubagent } from "../../src/agent/subagents/worker.js";
+import { rejectsSavedHistory } from "../../src/agent/subagents/settlement.js";
 import { normalizeScope } from "../../src/agent/subagents/scope.js";
 
 const IMPLEMENT_REPORT = `Status: complete
@@ -154,6 +155,84 @@ describe("subagent worker resilience", () => {
       expect.stringContaining("Calling web.search"), expect.stringContaining("result for first"),
       expect.stringContaining("Calling web.search"), expect.stringContaining("result for second"),
     ]);
+  });
+
+  it("seals unrecorded calls instead of running them when a follow-up reaches an interrupted child", async () => {
+    const controller = new AbortController();
+    let checkpoint: SubagentCheckpoint | undefined;
+    const saveCheckpoint = (saved: SubagentCheckpoint) => { checkpoint = structuredClone(saved); };
+    vi.mocked(runToolCall).mockImplementation(async () => {
+      controller.abort(new Error("Stopped by the parent"));
+      return { ok: true, output: "contents" };
+    });
+    script(calls(read("src/example.ts"), read("src/other.ts")), completion(RESEARCH_REPORT));
+    await expect(runSubagent({ ...base, signal: controller.signal, saveCheckpoint })).rejects.toThrow("Stopped by the parent");
+    vi.mocked(runToolCall).mockClear();
+
+    const followup = { prompt: "Only check the first file" };
+    await expect(runSubagent({ ...base, run: { ...base.run, attempt: 2 }, checkpoint, followup, saveCheckpoint })).resolves.toBe(RESEARCH_REPORT);
+
+    expect(runToolCall).not.toHaveBeenCalled();
+    const [first, resumed] = vi.mocked(streamWithProvider).mock.calls.map(([request]) => request.messages);
+    expect(resumed!.slice(0, first!.length)).toEqual(first);
+    const results = resumed!.filter((message) => message.role === "tool");
+    expect(results.map((message) => message.toolCallId)).toEqual(resumed![first!.length]!.toolCalls!.map((call) => call.id));
+    expect(results.every((message) => message.content.includes("without a recorded result"))).toBe(true);
+    expect(resumed!.at(-1)!.content).toContain("Only check the first file");
+  });
+
+  it("seals before converting the history when the follow-up runs on a text-only model", async () => {
+    vi.mocked(resolveToolDialect).mockImplementation((_provider, model) => model === "text-only" ? "none" : "openai");
+    const controller = new AbortController();
+    let checkpoint: SubagentCheckpoint | undefined;
+    const saveCheckpoint = (saved: SubagentCheckpoint) => { checkpoint = structuredClone(saved); };
+    vi.mocked(runToolCall).mockImplementation(async () => {
+      controller.abort(new Error("Stopped by the parent"));
+      return { ok: true, output: "contents" };
+    });
+    script(calls(read("src/example.ts"), read("src/other.ts")), { ...completion(RESEARCH_REPORT), model: "text-only" });
+    await expect(runSubagent({ ...base, signal: controller.signal, saveCheckpoint })).rejects.toThrow("Stopped by the parent");
+
+    const run = { ...base.run, attempt: 2, chosenRoute: { provider: "openai" as const, model: "text-only" } };
+    await expect(runSubagent({ ...base, run, checkpoint, followup: { prompt: "Report now" }, saveCheckpoint })).resolves.toBe(RESEARCH_REPORT);
+
+    const resumed = vi.mocked(streamWithProvider).mock.calls[1]![0].messages;
+    expect(resumed.filter((message) => message.role === "tool" || message.toolCalls)).toEqual([]);
+    expect(resumed.filter((message) => message.content.includes("without a recorded result"))).toHaveLength(2);
+    expect(resumed.at(-1)!.content).toContain("Report now");
+  });
+
+  it("answers every call when an interrupted text-only child continues on a native model", async () => {
+    vi.mocked(resolveToolDialect).mockImplementation((_provider, model) => model === "text-only" ? "none" : "openai");
+    const controller = new AbortController();
+    let checkpoint: SubagentCheckpoint | undefined;
+    const saveCheckpoint = (saved: SubagentCheckpoint) => { checkpoint = structuredClone(saved); };
+    vi.mocked(runToolCall).mockImplementation(async () => {
+      controller.abort(new Error("Stopped by the parent"));
+      return { ok: true, output: "contents" };
+    });
+    const fences = ["src/example.ts", "src/other.ts"].map((path) => `\`\`\`tool\n{"name":"fs.read","args":{"path":"${path}"}}\n\`\`\``).join("\n");
+    script({ ...completion(fences), model: "text-only" }, completion(RESEARCH_REPORT));
+    const textOnly = { ...base.run, model: "text-only" };
+    await expect(runSubagent({ ...base, run: textOnly, signal: controller.signal, saveCheckpoint })).rejects.toThrow("Stopped by the parent");
+
+    const run = { ...textOnly, attempt: 2, chosenRoute: { provider: "openai" as const, model: "gpt-4.1" } };
+    await expect(runSubagent({ ...base, run, checkpoint, followup: { prompt: "Report now" }, saveCheckpoint })).resolves.toBe(RESEARCH_REPORT);
+
+    const resumed = vi.mocked(streamWithProvider).mock.calls[1]![0].messages;
+    const asked = resumed.flatMap((message) => message.toolCalls ?? []).map((call) => call.id);
+    const answered = resumed.flatMap((message) => message.role === "tool" ? [message.toolCallId] : []);
+    expect(asked).toHaveLength(2);
+    expect(answered).toEqual(asked);
+    expect(resumed.at(-1)!.content).toContain("Report now");
+  });
+
+  it("reports an over-budget conversation as one that must be rebuilt rather than resumed", async () => {
+    vi.mocked(effectiveContextWindowTokens).mockReturnValue(2000);
+    const failure = await runSubagent(base).then(() => undefined, (error: unknown) => error);
+    expect(failure).toMatchObject({ message: expect.stringContaining("request context budget exhausted") });
+    expect(rejectsSavedHistory(failure)).toBe(true);
+    expect(rejectsSavedHistory(new ProviderError("rate limited", 429))).toBe(false);
   });
 
   it("lets the router wait out transient errors when there is no other route", async () => {
