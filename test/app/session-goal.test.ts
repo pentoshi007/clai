@@ -222,14 +222,88 @@ describe("/goal session loop", () => {
     expect(session.getState().goal).toMatchObject({ status: "paused", pauseReason: "interrupted" });
   });
 
-  it("clears the goal after an unrecoverable turn error", async () => {
-    const { session, updates } = build(() => {
-      throw new ProviderError("unauthorized: invalid api key", 401);
+  it.each(["turn", "evaluation"] as const)("preserves a resumable goal after an unrecoverable %s error", async source => {
+    const error = new ProviderError("unauthorized: invalid api key", 401);
+    const { session, store, updates, timers } = build(() => {
+      if (source === "turn") throw error;
     });
+    if (source === "evaluation") complete.mockRejectedValueOnce(error);
     session.setGoal("deploy");
+    const id = session.getState().goal!.id;
     await settle(session);
-    expect(session.getState().goal).toBeUndefined();
-    expect(updates()).toEqual([expect.objectContaining({ kind: "unrecoverable" })]);
+    const reason = expect.stringContaining("invalid api key");
+    expect(session.goalReport()).toMatchObject({ objective: "deploy", status: "paused", pauseReason: reason, resumeOnPrompt: false });
+    expect(store.get("goal-session")).toMatchObject({ id, status: "paused", pause: { reason, resumeOnPrompt: false } });
+    expect(updates()).toEqual([expect.objectContaining({ kind: "paused", reason })]);
+    expect(timers.pending).toHaveLength(0);
+    verdicts(verdict("met", "deployment verified"));
+    expect(session.resumeGoal()?.id).toBe(id);
+    await settle(session);
+    expect(session.goalReport()?.status).toBe("achieved");
+  });
+
+  it("stops before a sixth attempt, keeps the last reason, and waits for an explicit resume", async () => {
+    const { session, turns, store, updates, timers } = build(useTool);
+    verdicts(...Array.from({ length: 5 }, (_, index) => verdict("not_met", `missing result ${index + 1}`)));
+    session.setGoal("ship");
+    await settle(session);
+    const reason = expect.stringMatching(/not met.*5 evaluation attempts.*missing result 5/i);
+    expect(complete).toHaveBeenCalledTimes(5);
+    expect(turns).toHaveLength(5);
+    expect(timers.pending).toHaveLength(0);
+    expect(updates().at(-1)).toMatchObject({ kind: "paused", reason, resumeOnPrompt: false });
+    expect(session.goalReport()).toMatchObject({ status: "paused", turns: 5, pauseReason: reason, lastReason: "missing result 5" });
+    expect(store.get("goal-session")).toMatchObject({ evaluationAttempts: 5, pause: { reason, resumeOnPrompt: false } });
+    await session.submit("unrelated question");
+    await settle(session);
+    expect(complete).toHaveBeenCalledTimes(5);
+    expect(session.getState().goal?.status).toBe("paused");
+    verdicts(verdict("met", "shipped"));
+    session.resumeGoal();
+    await settle(session);
+    expect(session.goalReport()).toMatchObject({ status: "achieved", turns: 6 });
+  });
+
+  it("accepts success on the fifth evaluation", async () => {
+    const { session } = build(useTool);
+    verdicts(...Array<string>(4).fill(verdict("not_met", "missing tests")), verdict("met", "green"));
+    session.setGoal("green build");
+    await settle(session);
+    expect(complete).toHaveBeenCalledTimes(5);
+    expect(session.goalReport()).toMatchObject({ status: "achieved", turns: 5 });
+  });
+
+  it("counts transient evaluator retries without scheduling a sixth attempt", async () => {
+    const { session, timers } = build(useTool);
+    verdicts(...Array<string>(3).fill(verdict("not_met", "missing tests")));
+    complete.mockRejectedValue(new ProviderError("upstream overloaded", 503));
+    session.setGoal("green build");
+    await settle(session);
+    expect(timers.pending).toHaveLength(1);
+    timers.fire();
+    await settle(session);
+    expect(complete).toHaveBeenCalledTimes(5);
+    expect(timers.pending).toHaveLength(0);
+    expect(session.goalReport()).toMatchObject({ status: "paused", pauseReason: expect.stringContaining("upstream overloaded") });
+  });
+
+  it("honors the stored attempt count even when the last replay would fall back to an excerpt", async () => {
+    const store = new Map<string, PersistedGoal>([
+      ["old", { id: "g1", objective: "deploy", status: "active", createdAt: 1, evaluationAttempts: 4, turns: 9 }],
+    ]);
+    const { session } = build((request, handlers) => {
+      const messages = [{ role: "system" as const, content: "stable" }, { role: "user" as const, content: request.prompt }];
+      handlers.onMessages?.([...messages, { role: "assistant", content: "checking" }]);
+      handlers.onSuccessfulRequest?.({ provider: "openai", model: "gpt-5", messages });
+    }, { store });
+    session.loadHistory([{ role: "user", content: "earlier" }], { sessionId: "old", provider: "openai", model: "gpt-5" });
+    verdicts("unusable", verdict("met", "unexpected fallback"));
+    await session.submit("resume work");
+    await settle(session);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(complete.mock.calls[0]![0].purpose).toBe("evaluation");
+    expect(store.get("old")).toMatchObject({ status: "paused", evaluationAttempts: 5, turns: 10 });
+    expect(session.goalReport()?.pauseReason).toContain("no usable verdict");
   });
 
   it("retries transient failures with backoff, then pauses", async () => {

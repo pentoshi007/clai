@@ -193,9 +193,10 @@ Inside clai:
 | `/goal clear` | Remove the goal (`stop`, `off`, `reset`, `none`, `cancel` are aliases; `/clear` also removes it) |
 
 - Click the `◎ goal active` / `goal paused` strip above the composer to inspect status.
-- Goals pause automatically (and resume on your next message) if you press `Esc`, after 3 consecutive turns with no tool calls, after 50 automatic turns, or on a rate/usage limit.
-- Network/server errors retry after 15 s, 30 s, and 60 s before pausing. Auth errors, exhausted credits, unavailable models, or context overflow clear the goal.
-- While subagents or background jobs run, evaluation waits until results arrive (with periodic check-ins starting at 30 minutes, up to 2 hours, at most 3 times).
+- Each run allows up to 5 evaluator requests, including retries. If another check would be needed, the goal pauses with the last reason instead of starting a sixth attempt. Use `/goal resume` to grant a fresh set of attempts.
+- Auth errors, exhausted credits, unavailable models, and context overflow pause the goal without removing it. Fix the cause, then run `/goal resume`.
+- Pressing `Esc`, 3 consecutive turns with no tool calls, or a rate limit pause the goal until your next message. Network/server errors retry after 15 s, 30 s, and 60 s while attempts remain.
+- Evaluation waits for Responder jobs and subagents to finish delivering their results. Ordinary background services such as dev servers do not block it. Automatic check-ins start after 30 minutes and back off to 2 hours, at most 3 times.
 - In `plan` mode, evaluation pauses until you switch modes.
 - Resumed sessions restore active/paused goals without auto-running until you message or run `/goal resume`.
 

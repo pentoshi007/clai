@@ -16,7 +16,10 @@ describe("session goal storage", () => {
     expect(loadSessionGoal(id)).toEqual(active);
     if (process.platform !== "win32") expect(statSync(sessionGoalPath(id)).mode & 0o777).toBe(0o600);
     expect(readdirSync(dirname(sessionGoalPath(id))).some((name) => name.endsWith(".tmp"))).toBe(false);
-    const paused = { ...active, status: "paused" as const, pause: { reason: "you ran /goal pause", resumeOnPrompt: false } };
+    const paused = {
+      ...active, status: "paused" as const, turns: 8, evaluationAttempts: 5, lastReason: "build failed",
+      pause: { reason: "not met after 5 evaluation attempts: build failed", resumeOnPrompt: false },
+    };
     saveSessionGoal(id, paused);
     expect(loadSessionGoal(id)).toEqual(paused);
     saveSessionGoal(id, undefined);

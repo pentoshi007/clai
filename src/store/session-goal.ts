@@ -19,7 +19,7 @@ function parsePause(value: unknown): PersistedGoalPause | undefined {
   return { reason: value.reason, resumeOnPrompt: value.resumeOnPrompt };
 }
 
-function parseCounter(value: Record<string, unknown>, key: "turns" | "tokens" | "elapsedMs"): number | undefined {
+function parseCounter(value: Record<string, unknown>, key: "turns" | "evaluationAttempts" | "tokens" | "elapsedMs"): number | undefined {
   const raw = value[key];
   if (raw === undefined) return undefined;
   if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) throw new Error(`invalid goal ${key}`);
@@ -37,6 +37,7 @@ function parseGoal(value: unknown): PersistedGoal {
   const pause = parsePause("pause" in value ? value.pause : undefined);
   const fields = value as Record<string, unknown>;
   const turns = parseCounter(fields, "turns");
+  const evaluationAttempts = parseCounter(fields, "evaluationAttempts");
   const tokens = parseCounter(fields, "tokens");
   const elapsedMs = parseCounter(fields, "elapsedMs");
   const lastReason = typeof fields.lastReason === "string" && fields.lastReason ? fields.lastReason : undefined;
@@ -47,6 +48,7 @@ function parseGoal(value: unknown): PersistedGoal {
     createdAt: value.createdAt,
     ...(value.status === "paused" && pause ? { pause } : {}),
     ...(turns === undefined ? {} : { turns }),
+    ...(evaluationAttempts === undefined ? {} : { evaluationAttempts }),
     ...(tokens === undefined ? {} : { tokens }),
     ...(elapsedMs === undefined ? {} : { elapsedMs }),
     ...(lastReason ? { lastReason } : {}),

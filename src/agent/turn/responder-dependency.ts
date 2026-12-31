@@ -48,12 +48,13 @@ const isLiveChild = (
   );
 };
 
+export const isWakeableResponderJob = (job: BackgroundJob): boolean =>
+  job.responder === true && job.wakeOnCompletion !== false;
+
 export const awaitsResponderWake = (
   runningJobs: readonly BackgroundJob[],
   wakeLeaseActive: boolean,
-): boolean =>
-  wakeLeaseActive &&
-  runningJobs.some((job) => job.responder && job.wakeOnCompletion !== false);
+): boolean => wakeLeaseActive && runningJobs.some(isWakeableResponderJob);
 
 export function shouldYieldForDeclaredResponderDependency(
   plan: SessionPlan | undefined,

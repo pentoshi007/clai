@@ -128,6 +128,7 @@ import { randomUUID } from "node:crypto";
 import { evaluateGoal } from "../../agent/goal/goal-evaluator.js";
 import { goalConditionInContext } from "../../agent/goal/goal-prompts.js";
 import type { GoalVerdict } from "../../agent/goal/goal-verdict.js";
+import { isWakeableResponderJob } from "../../agent/turn/responder-dependency.js";
 import { effectiveContextWindowTokens } from "../../llm/context-windows.js";
 import { SessionGoal, type GoalBackgroundWork, type GoalTimers } from "./session-goal.js";
 import type { GoalReport, GoalSetResult, GoalView } from "./goal-types.js";
@@ -349,7 +350,10 @@ export class SessionController implements Disposable {
       isRunning: () => this.turn.running,
       isCompacting: () => this.compactingFlag,
       abort: (reason) => this.abort(reason),
-      notifyState: () => this.notifyState(),
+      notifyState: () => {
+        this.notifyState();
+        if (!this.prompts.hasPending()) this.goal.scheduleWake();
+      },
       notice: (text) => this.notice("info", text),
       runTurn: (prompt, options) => this.runTurn(prompt, options),
       load: () => {
@@ -378,7 +382,7 @@ export class SessionController implements Disposable {
       mode: () => this.mode,
       background: () => this.goalBackgroundWork(),
       tokens: () => this.usageLedger.report().totals.totalTokens,
-      evaluate: (objective, signal) => this.evaluateGoal(objective, signal),
+      evaluate: (objective, signal, reserveExcerptRetry) => this.evaluateGoal(objective, signal, reserveExcerptRetry),
       conditionInContext: (objective) => goalConditionInContext(objective, this.history),
       runTurn: (prompt, options) => {
         if (options.kickoff) this.activateUserWork();
@@ -841,7 +845,8 @@ export class SessionController implements Disposable {
   }
 
   resumeGoal(): GoalView | undefined {
-    if (this.goal.view()?.status === "paused") this.activateUserWork();
+    const goal = this.goal.view();
+    if (goal?.status === "paused" || goal?.phase === "idle") this.activateUserWork();
     return this.goal.resume();
   }
 
@@ -860,21 +865,23 @@ export class SessionController implements Disposable {
   }
 
   private goalBackgroundWork(): GoalBackgroundWork {
-    const sessionId = this.sessionIdValue;
-    const jobs = this.deps.jobs;
+    const jobs = this.deps.jobs?.running(this.sessionIdValue) ?? [];
     const live = this.subagentsValue.list().filter((run) => run.status === "running" || run.status === "stopping");
-    const undeliveredRuns = this.subagentsValue.enabled ? this.subagentsValue.pendingResults().length : 0;
-    const undeliveredJobs = this.responder?.getState().ready ?? 0;
+    const deliveries = [this.responder?.pendingDelivery, this.subagentDelivery.pendingDelivery];
     return {
       running: [
-        ...(jobs?.running(sessionId) ?? []).map((job) => `background job ${job.name ?? job.commandDisplay}`),
+        ...jobs.filter(isWakeableResponderJob).map((job) => `background job ${job.name ?? job.commandDisplay}`),
         ...live.map((run) => `subagent ${run.title}`),
       ],
-      pendingDeliveries: undeliveredRuns + undeliveredJobs,
+      pendingDeliveries: deliveries.filter((delivery) => delivery !== undefined),
     };
   }
 
-  private async evaluateGoal(objective: string, signal: AbortSignal): Promise<GoalVerdict | undefined> {
+  private async evaluateGoal(
+    objective: string,
+    signal: AbortSignal,
+    reserveExcerptRetry: () => boolean,
+  ): Promise<GoalVerdict | undefined> {
     const config = getConfig();
     const base = this.lastMainRequestSnapshot;
     const provider = base?.provider ?? this.provider ?? config.defaultProvider;
@@ -886,6 +893,7 @@ export class SessionController implements Disposable {
     const evaluation = await withSessionAffinity(this.sessionIdValue, () =>
       evaluateGoal({
         objective,
+        reserveExcerptRetry,
         history,
         baseRequest: base,
         stableSystem: capturedStableSystem(base),
