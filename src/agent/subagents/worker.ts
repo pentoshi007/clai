@@ -11,7 +11,7 @@ import { boundedOutput, formatWorkerOutput } from "./read-only-tools.js";
 import type { ImplementCallContext } from "./implement-tools.js";
 import { assignmentMessage, directionText, followupMessage, historyContext, HistoryTokenMeter } from "./worker-history.js";
 import { subagentContextLimit } from "./context-limit.js";
-import { subagentReportStatus } from "./report.js";
+import { subagentReportProblem, subagentReportStatus } from "./report.js";
 import { adaptSubagentHistory, preferRoute, runSubagentModelRotation, sameRoute, type SubagentModelRoute } from "./model-chain.js";
 import { PauseWorker, WorkerSlice } from "./worker-budget.js";
 import { ResearchEvidence } from "./research-evidence.js";
@@ -376,7 +376,8 @@ class SubagentAttempt {
       return;
     }
     if (reply.finishReason !== "tool_calls" && status) return this.acceptReport(status, reply.text);
-    this.messages.push({ role: "user", content: `The response is not a valid report. ${this.profile.invalid} Reformat retained evidence; do not re-search to fix formatting.` });
+    const problem = subagentReportProblem(reply.text, this.profile.mode) ?? this.profile.invalid;
+    this.messages.push({ role: "user", content: `The response is not a valid report. ${problem} Reformat retained evidence; do not re-search to fix formatting.` });
     return this.repair("invalid report format or missing required evidence");
   }
 
