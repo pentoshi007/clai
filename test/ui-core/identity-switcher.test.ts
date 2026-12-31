@@ -19,7 +19,6 @@ import { attachCommandHandlers } from "../../src/ui-core/commands/command-handle
 import { renderIntroHeaderLines } from "../../src/ui-core/rendering/intro-header.js";
 import {
   IDENTITY_SWITCHER_WIDE_COLUMNS,
-  identityStatusBadge,
   identitySwitchHintLabel,
   identitySwitcherFits,
   identitySwitcherPills,
@@ -146,15 +145,6 @@ describe("identity switcher pills and badges", () => {
       leftSegmentsWidth: 0,
     })).toBe(true);
   });
-
-  it("derives the hacker status badge per density and keeps developer clean", () => {
-    expect(identityStatusBadge("developer", "lg", true)).toBeUndefined();
-    expect(identityStatusBadge("hacker", "lg", true)).toEqual({ text: "HACKER", solid: true });
-    expect(identityStatusBadge("hacker", "md", true)).toEqual({ text: "HACK", solid: true });
-    expect(identityStatusBadge("hacker", "sm", true)).toEqual({ text: "HACK", solid: true });
-    expect(identityStatusBadge("hacker", "xs", true)).toEqual({ text: "●", solid: false });
-    expect(identityStatusBadge("hacker", "xs", false)).toEqual({ text: "*", solid: false });
-  });
 });
 
 describe("classic status row identity surfaces", () => {
@@ -239,16 +229,18 @@ describe("classic status row identity surfaces", () => {
     expect(identitySwitcherHitColumns(used)).toBeUndefined();
   });
 
-  it("keeps developer chrome clean and shows HACKER/HACK/tint for hacker sessions", () => {
-    const developer = plainText(statusRows(statusInput(120, { historyLength: 2 }))[0]!);
-    expect(developer).not.toContain("Developer");
-    expect(developer).not.toContain("HACK");
-    expect(plainText(statusRows(statusInput(120, { historyLength: 2, identity: "hacker" }))[0]!)).toContain("HACKER");
-    expect(plainText(statusRows(statusInput(80, { historyLength: 2, identity: "hacker" }))[0]!)).toContain("HACK");
-    const narrow = plainText(statusRows(statusInput(40, { historyLength: 2, identity: "hacker" }))[0]!);
-    expect(narrow).toContain("●");
-    expect(narrow).not.toContain("HACK");
-    expect(plainText(statusRows(statusInput(40, { historyLength: 2, identity: "hacker", ink: asciiInk }))[0]!)).toContain("*");
+  it("keeps the status row clean once history exists for both identities", () => {
+    for (const identity of ["developer", "hacker"] as const) {
+      for (const columns of [120, 80, 40]) {
+        const row = plainText(statusRows(statusInput(columns, { historyLength: 2, identity }))[0]!);
+        expect(row).not.toContain("HACKER");
+        expect(row).not.toContain("HACK");
+        expect(row).not.toContain("Developer");
+        expect(row).not.toContain("Hacker");
+      }
+      const ascii = plainText(statusRows(statusInput(40, { historyLength: 2, identity, ink: asciiInk }))[0]!);
+      expect(ascii).not.toContain("HACK");
+    }
   });
 
   it("omits pills gracefully when the row cannot fit them and keeps one row", () => {

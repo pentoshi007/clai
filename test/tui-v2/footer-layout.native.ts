@@ -168,7 +168,6 @@ try {
     }
   }
   await settle(() => services.session.loadHistory([{ role: "user", content: "hi" }], { identity: "hacker" }));
-  assert.match(setup.captureCharFrame(), /HACKER/);
   assertComposerModeColor("agent", "hacker");
   await settle(() => services.session.setIdentity("developer"));
   assertComposerModeColor("agent", "developer");

@@ -459,7 +459,7 @@ describe("runAgentTurn integration and cache prefix stability", () => {
     await runAgentTurn("continue the authorized pentest", {
       provider: "river",
       model: "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-      contextLimitTokens: 256_000,
+      contextLimitTokens: 1_000_000,
       session,
       identity: "hacker",
       toolCalling: "native",

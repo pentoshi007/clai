@@ -15,7 +15,7 @@ import type { SessionController, SessionState } from "../../../app/controllers/s
 import { useServices } from "../../../ui-core/react/providers.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import { ContextLimitChip } from "./context-limit-chip.js";
-import { IdentityStatusChip, IdentitySwitcherChips } from "./identity-switcher-chips.js";
+import { IdentitySwitcherChips } from "./identity-switcher-chips.js";
 import {
   identitySwitcherFits,
   idleLeftSegmentsWidth,
@@ -439,8 +439,6 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
     });
   const identityNode = showSwitcher ? (
     <IdentitySwitcherChips identity={state.identity} theme={theme} width={width} />
-  ) : state.identity === "hacker" ? (
-    <IdentityStatusChip identity={state.identity} theme={theme} width={width} />
   ) : null;
   const metrics = (
     <box key="status-metrics" style={{
