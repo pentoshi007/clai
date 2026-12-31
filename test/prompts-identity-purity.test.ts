@@ -193,23 +193,30 @@ describe("hacker identity completeness", () => {
     expect(compact).toContain("Impact & priority:");
     expect(compact).toContain("intended behavior or trivial/test/public data");
     expect(compact).toContain("lower duplicate/info risk");
+    expect(compact).toContain("Assume other hackbots/AI already reached the same surface");
     expect(compact).toContain("bug bounty only; never on normal pentest");
-    expect(compact).toContain("severity + pay + impact (bounty) or severity + impact (pentest)");
+    expect(compact).toContain("severity + pay + impact + duplicate/triviality risk (bounty:");
+    expect(compact).toContain("severity + impact (pentest:");
   });
 
   it("enforces real company impact, bug-bounty-only pay, and ranked CVSS summaries in hacker prompts", () => {
     expect(flat).toContain("Impact, payout & priority discipline:");
     expect(flat).toContain("Never present intended/documented company behavior");
+    expect(flat).toContain("out-hunt them like a top human researcher");
+    expect(flat).toContain("Reporting a vulnerability is never enough");
+    expect(flat).toContain("real, relevant, and valuable to the company");
     expect(flat).toContain("lower duplicate and informational risk");
     expect(flat).toContain("Low, Medium, High, Critical, and Excellent tiers");
     expect(flat).toContain("Pay applies to bug bounty only:");
     expect(flat).toContain("Final ranked summary list (end of work):");
-    expect(flat).toContain("Order by `severity + pay + impact` on bug bounty, or `severity + impact` on normal pentests");
+    expect(flat).toContain("On bug bounty order by `severity + pay + impact + duplicate/triviality risk`");
+    expect(flat).toContain("never reorder pentest findings");
     expect(flat).toContain("CVSS");
     const askHacker = renderAskSystemPrompt({ identity: "hacker" });
     expect(askHacker).toContain("without genuine, demonstrable company risk");
     expect(askHacker).toContain("**bug bounty only**");
-    expect(askHacker).toContain("Order by `severity + pay + impact` (bug bounty) or `severity + impact` (normal pentest)");
+    expect(askHacker).toContain("Order by `severity + pay + impact + duplicate/triviality risk`");
+    expect(askHacker).toContain("normal pentest — every bug, highest to lowest severity");
   });
 
   it("treats clean no-finding results as a failure in the full hacker prompt", () => {

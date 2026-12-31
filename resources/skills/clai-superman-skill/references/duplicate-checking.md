@@ -2,6 +2,8 @@
 
 Use when a candidate finding is ready for validation or submission, when a disclosed or known issue resembles it, or when one bug class appears across many endpoints. Separate true duplicates from independent findings so unique in-scope issues are not collapsed and duplicate reports are not filed.
 
+On bug bounty, assume automated hackbots and AI agents running 24/7 have already submitted the trivial, easily-discoverable findings, so an easy bug carries high duplicate/informational risk. Treat triviality and automatability as a duplicate-risk signal when ordering what to submit first: favour the non-obvious, chained, high-impact findings that bots miss, and rank the easy ones lower even when they are valid.
+
 ## Three principles (Bugcrowd)
 
 - **Touch the code (or make a change), pay the bug.** A finding that is in scope and accepted by the program deserves its own reward when it requires a code change. If fixing the original removes the need to touch the code for your finding, yours is a duplicate. Count application-layer fixes for the underlying root cause, not WAF rules or blocking layers: a WAF is a half-measure, not the remediation.

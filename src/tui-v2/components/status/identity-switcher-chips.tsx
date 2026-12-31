@@ -8,11 +8,9 @@ import { useServices } from "../../../ui-core/react/providers.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import {
   IDENTITY_SWITCHER_WIDE_COLUMNS,
-  identityStatusBadge,
   identitySwitcherPills,
   type IdentitySwitcherPill,
 } from "../../../ui-core/rendering/identity-switcher.js";
-import { statusDensityForWidth } from "../../../ui-core/rendering/status-segments.js";
 import { bgColor } from "../../rendering/terminal-color.js";
 
 interface IdentityPillProps {
@@ -79,57 +77,6 @@ export function IdentitySwitcherChips(props: {
       {pills.map((pill) => (
         <IdentityPill key={pill.identity} pill={pill} theme={props.theme} />
       ))}
-    </box>
-  );
-}
-
-export function IdentityStatusChip(props: {
-  readonly identity: Identity;
-  readonly theme: Theme;
-  readonly width: number;
-}): ReactNode {
-  const services = useServices();
-  const badge = identityStatusBadge(
-    props.identity,
-    statusDensityForWidth(props.width),
-    services.capabilities.unicode,
-  );
-  if (!badge) return null;
-  if (!badge.solid) {
-    return (
-      <box
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          flexShrink: 0,
-          paddingRight: 1,
-        }}
-      >
-        <text
-          selectable={false}
-          content={badge.text}
-          style={{ fg: props.theme.aqua, attributes: TextAttributes.BOLD }}
-        />
-      </box>
-    );
-  }
-  return (
-    <box
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        flexShrink: 0,
-        backgroundColor: bgColor(props.theme.chipTeal),
-        paddingLeft: 1,
-        paddingRight: 1,
-        marginRight: 1,
-      }}
-    >
-      <text
-        selectable={false}
-        content={badge.text}
-        style={{ fg: props.theme.white, attributes: TextAttributes.BOLD }}
-      />
     </box>
   );
 }

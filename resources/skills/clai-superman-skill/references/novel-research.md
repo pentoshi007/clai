@@ -6,7 +6,7 @@ Use when observed behavior is unexplained, a mature system resists ordinary test
 
 Scanner-and-checklist work finds known bug shapes in known places. Novel bugs come from a different question. Do not ask "which CVE/payload applies here?" Ask: **what does this system promise, and where could that promise break?** Every component makes guarantees to its neighbors (validated input, bound identity, consumed-once resource, ordered states). Developers test the happy path of each guarantee. Attackers profit where a guarantee is enforced by convention, duplicated inconsistently, checked at the wrong time, or silently dropped across a boundary (async, cache, retry, parser pair, version skew). Your job is to list the guarantees, then break them one at a time with discriminating experiments.
 
-Age, popularity and a clean scan are not security proofs. They mean the easy shapes were already hunted. The remaining bugs are compositional, temporal, and representational — exactly what this method targets.
+Age, popularity and a clean scan are not security proofs. They mean the easy shapes were already hunted — and today they are hunted continuously by automated hackbots and other AI agents, so an easily-discoverable bug is probably already a duplicate or informational for the program. The remaining bugs are compositional, temporal, and representational — the non-obvious depth where a human-grade researcher still out-hunts the bots — exactly what this method targets.
 
 ## Start with an invariant, not an exploit name
 

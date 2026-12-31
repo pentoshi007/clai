@@ -3,10 +3,8 @@ import type { Identity } from "../../identity.js";
 import type { StatusDensity } from "../../ui-core/rendering/context-limit.js";
 import {
   IDENTITY_SWITCHER_WIDE_COLUMNS,
-  identityStatusBadge,
   identitySwitcherPills,
   showIdentitySwitcher,
-  type IdentityStatusBadge,
   type IdentitySwitcherPill,
 } from "../../ui-core/rendering/identity-switcher.js";
 import type { GenerationProgress } from "../../llm/generation-metrics.js";
@@ -239,11 +237,6 @@ function paintIdentityPill(ink: InkTheme, pill: IdentitySwitcherPill): string {
     : ink.fg("muted", text);
 }
 
-function paintIdentityStatusBadge(ink: InkTheme, badge: IdentityStatusBadge): string {
-  if (!badge.solid) return ink.style(badge.text, { fg: "aqua", bold: true });
-  return ink.style(` ${badge.text} `, { fg: "white", bg: "chipTeal", bold: true });
-}
-
 interface IdentityRowModel {
   readonly text: string;
   readonly width: number;
@@ -316,14 +309,7 @@ function resolveIdentityRow(input: StatusViewInput): IdentityRowModel {
     const fit = identitySwitcherFit(input, right, reservedWidth);
     if (fit) return fit;
   }
-  const badge = identityStatusBadge(
-    input.identity,
-    statusDensityForWidth(input.columns),
-    input.ink.unicode,
-  );
-  if (!badge) return EMPTY_IDENTITY_ROW;
-  const text = paintIdentityStatusBadge(input.ink, badge);
-  return { text, width: layoutWidth(text), regions: undefined };
+  return EMPTY_IDENTITY_ROW;
 }
 
 function shiftIdentityRegions(
@@ -408,25 +394,13 @@ function layoutStatusRow(input: StatusViewInput): StatusRowLayout {
     const gap = rightStart - layoutWidth(location);
     const chosen = identity.text !== "" && identity.width + 2 <= gap
       ? identity
-      : resolveIdentityBadgeOnly(input);
+      : EMPTY_IDENTITY_ROW;
     return composeCentered(location, chosen, right, width, rightStart);
   }
 
   const rightGroup = [location, right].filter((part) => part !== "").join(" ".repeat(LOCATION_METRICS_GAP));
   const rightStart = Math.max(0, width - layoutWidth(rightGroup));
   return composeCentered(hints, identity, rightGroup, width, rightStart);
-}
-
-function resolveIdentityBadgeOnly(input: StatusViewInput): IdentityRowModel {
-  if (input.identity === undefined || input.allocatedRows <= 0) return EMPTY_IDENTITY_ROW;
-  const badge = identityStatusBadge(
-    input.identity,
-    statusDensityForWidth(input.columns),
-    input.ink.unicode,
-  );
-  if (!badge) return EMPTY_IDENTITY_ROW;
-  const text = paintIdentityStatusBadge(input.ink, badge);
-  return { text, width: layoutWidth(text), regions: undefined };
 }
 
 export function identitySwitcherHitColumns(

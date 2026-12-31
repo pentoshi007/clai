@@ -1,5 +1,4 @@
 import { identityMeta, nextIdentity, type Identity } from "../../identity.js";
-import type { StatusDensity } from "./context-limit.js";
 import {
   armedCancelHint,
   idleHintIds,
@@ -112,20 +111,4 @@ export function identitySwitcherTotalWidth(
   pills: readonly IdentitySwitcherPill[],
 ): number {
   return pills.reduce((total, pill) => total + identitySwitcherPillWidth(pill), 0);
-}
-
-export interface IdentityStatusBadge {
-  readonly text: string;
-  readonly solid: boolean;
-}
-
-export function identityStatusBadge(
-  identity: Identity,
-  density: StatusDensity,
-  unicode: boolean,
-): IdentityStatusBadge | undefined {
-  if (identity !== "hacker") return undefined;
-  if (density === "lg") return { text: "HACKER", solid: true };
-  if (density === "xs") return { text: unicode ? "●" : "*", solid: false };
-  return { text: "HACK", solid: true };
 }
