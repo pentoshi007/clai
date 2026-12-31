@@ -6,6 +6,8 @@ import type { TaskUpdateWork } from "../../plan/actions/task-update.js";
 import type { PlanToolResult } from "../../plan-tool.js";
 import type { SingleToolResult } from "../contracts.js";
 import { RUNNER_META_TOOL_NAMES, TURN_END_TOOL_NAME } from "../../../tools/definitions.js";
+import { FINDING_TOOL_NAMES } from "../../../tools/definitions/findings.js";
+import { runFindingsTool } from "./findings.js";
 import { USER_ASK_TOOL_NAME } from "../../../tools/user-ask.js";
 import { evaluateTurnEndCall } from "../../turn-end.js";
 import type { UserQuestionResult } from "./user-questions.js";
@@ -23,6 +25,8 @@ export interface MetaToolPorts {
   readonly unreadResponderIds?: () => readonly string[];
   readonly isPlanMode?: boolean;
   readonly identity?: Identity | undefined;
+  readonly sessionId?: string;
+  readonly noHistory?: boolean | undefined;
   readonly mode?: Mode | undefined;
   readonly orchestrationActive?: boolean | undefined;
   readonly markRead: (notificationId: string) => boolean;
@@ -47,7 +51,7 @@ export type MetaToolOutcome =
   | { readonly kind: "handled"; readonly result: SingleToolResult };
 
 export const isRunnerMetaTool = (name: string): boolean =>
-  RUNNER_META_TOOL_NAMES.has(name) || name === TURN_END_TOOL_NAME;
+  RUNNER_META_TOOL_NAMES.has(name) || FINDING_TOOL_NAMES.has(name) || name === TURN_END_TOOL_NAME;
 
 const turnEndRejection = (ports: MetaToolPorts): string | undefined => {
   if (ports.orchestrationActive) return `${TURN_END_TOOL_NAME} is disabled in hacker orchestrated mode; the orchestrator gate tracks completion. Continue with the next orchestration step or report status.`;
@@ -77,12 +81,21 @@ const handleTurnEnd = (
   return { kind: "handled", result: { ok: verdict.ok, call, result, contextOutput: verdict.output } };
 };
 
-const handleUserAsk = async (
+async function sessionAction(ports: MetaToolPorts, call: ToolCall): Promise<UserQuestionResult> {
+  if (call.name === USER_ASK_TOOL_NAME) return ports.askUser(call);
+  const supported = ports.identity === "hacker" && !ports.isPlanMode && (ports.mode ?? "agent") === "agent";
+  if (supported && ports.sessionId && FINDING_TOOL_NAMES.has(call.name)) {
+    return runFindingsTool(ports.sessionId, call, ports.noHistory);
+  }
+  return { ok: false, output: "Tool unavailable in this session." };
+}
+
+const handleSessionAction = async (
   ports: MetaToolPorts,
   call: ToolCall,
 ): Promise<MetaToolOutcome> => {
   ports.showCall(call);
-  const { ok, output } = await ports.askUser(call);
+  const { ok, output } = await sessionAction(ports, call);
   const result: ToolResult = ok ? { ok, output } : { ok, output, exitCode: 1 };
   ports.recordAttempt(call, ok);
   ports.emitToolResult(result, output);
@@ -176,8 +189,8 @@ export const runMetaTool = async (
   if (call.name === TURN_END_TOOL_NAME) {
     return handleTurnEnd(ports, call);
   }
-  if (call.name === USER_ASK_TOOL_NAME) {
-    return handleUserAsk(ports, call);
+  if (ports.identity === "hacker" || FINDING_TOOL_NAMES.has(call.name) || call.name === USER_ASK_TOOL_NAME) {
+    return handleSessionAction(ports, call);
   }
   const planResult = await ports.handlePlanTool(call);
   if (!planResult.handled) return { kind: "not-meta" };

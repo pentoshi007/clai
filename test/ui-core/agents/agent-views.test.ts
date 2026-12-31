@@ -215,3 +215,18 @@ describe("agent views", () => {
     expect(services.agents.activate(id)).toBe(false);
   });
 });
+
+it("limits the findings command and shortcuts to the main hacker view", async () => {
+  services.session.setIdentity("hacker");
+  const { id } = await start("Read documentation");
+  services.agents.activate(id);
+  expect(services.agents.active.session.identity).toBe("hacker");
+  expect(await dispatch("findings")).toBe(false);
+  expect(services.commands.resolve("plan")).toBeUndefined();
+  expect(services.router.resolve("ctrl+h", "composer")).toBeUndefined();
+  expect(services.router.resolve("ctrl+p", "composer")).toBeUndefined();
+  services.agents.activate(MAIN_AGENT_ID);
+  expect(services.commands.resolve("findings")).toBe("findings");
+  expect(services.router.resolve("ctrl+h", "composer")).toBe("app.toggle-plan");
+  expect(services.router.resolve("ctrl+p", "composer")).toBe("plan.toggle-detail");
+});

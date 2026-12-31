@@ -41,7 +41,13 @@ export class CommandRegistry {
   private readonly aliasToName = new Map<string, string>();
   private readonly handlers = new Map<string, CommandHandler>();
 
+  private visible: (name: string) => boolean = () => true;
+
   constructor(private readonly options: CommandRegistryOptions = {}) {}
+
+  filterCommands(visible: (name: string) => boolean): void {
+    this.visible = visible;
+  }
 
   register(definition: CommandDefinition): void {
     const name = normalizeCommandName(definition.name);
@@ -59,6 +65,11 @@ export class CommandRegistry {
   }
 
   resolve(nameOrAlias: string): string | undefined {
+    const name = this.registeredName(nameOrAlias);
+    return name && this.visible(name) ? name : undefined;
+  }
+
+  private registeredName(nameOrAlias: string): string | undefined {
     const name = normalizeCommandName(nameOrAlias);
     if (this.byName.has(name)) return name;
     return this.aliasToName.get(name);
@@ -74,11 +85,11 @@ export class CommandRegistry {
   }
 
   all(): CommandDefinition[] {
-    return [...this.byName.values()];
+    return [...this.byName.values()].filter(def => this.visible(def.name));
   }
 
   setHandler(nameOrAlias: string, handler: CommandHandler): void {
-    const name = this.resolve(nameOrAlias);
+    const name = this.registeredName(nameOrAlias);
     if (!name) throw new Error(`unknown command: ${nameOrAlias}`);
     this.handlers.set(name, handler);
   }
@@ -86,7 +97,7 @@ export class CommandRegistry {
   suggestions(prefix: string): CommandDefinition[] {
     const needle = normalizeCommandName(prefix);
     const matches: CommandDefinition[] = [];
-    for (const def of this.byName.values()) {
+    for (const def of this.all()) {
       const names = [def.name, ...(def.aliases ?? [])];
       if (names.some((n) => n.startsWith(needle))) matches.push(def);
     }
@@ -111,6 +122,7 @@ export class CommandRegistry {
     const { token: rawName, args } = parts;
     const exact = this.resolve(rawName);
     if (exact) return { name: exact, args, context };
+    if (this.registeredName(rawName)) return undefined;
     const matches = this.suggestions(rawName);
     if (matches.length === 1) {
       return { name: matches[0]!.name, args, context };

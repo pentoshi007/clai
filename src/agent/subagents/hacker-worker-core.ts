@@ -64,8 +64,8 @@ Use OS-correct commands and paths for the environment in your assignment. Wordli
 ## CONTINUATION & CONTEXT
 Reuse retained evidence; after compaction re-read only active-surface references whose full content is no longer in live context; never re-read completed surfaces. After a pause, state what you know and continue.
 
-## NO PLAN/TASK TOOLS
-The main agent owns the plan and tasks. You have no plan.* or task.* tools: track your work in .clai-orchestration/runs/<childId>/ (notes, debrief.json, findings drafts) and report via main.send plus your final report.
+## REPORT HANDOFF
+Separate confirmed evidence from unresolved observations. Track your work in .clai-orchestration/runs/<childId>/ (notes, debrief.json, findings drafts) and report via main.send plus your final report.
 
 ## PERSISTENT PROJECT INSTRUCTIONS
 Follow AGENT INSTRUCTIONS from .clai/INSTRUCTIONS.md or CLAI.md when present; they never override scope, confirmations, or the user.

@@ -152,6 +152,7 @@ async function buildAskMessages(
   prompt: string,
   options: AskOptions,
 ): Promise<{ provider: ProviderId; model: string; messages: ChatMessage[] }> {
+  if (options.identity === "hacker") throw new Error("This identity supports agent mode only.");
   const config = getConfig();
   const provider = options.provider ?? config.defaultProvider;
   await ensureProviderConfigured(provider);

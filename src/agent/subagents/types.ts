@@ -3,6 +3,8 @@ import type { RiskDecision } from "../../safety/classifier.js";
 import type { SubagentModelRoute } from "./model-chain.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import type { Identity } from "../../identity.js";
+import type { PromptOrigin } from "../../app/ports/prompt-origin.js";
+import type { SecretPort } from "../../app/ports/secret-port.js";
 import type { QuestionPort } from "../../app/ports/question-port.js";
 import type { McpRuntime } from "../../mcp/runtime.js";
 import type { AgentEvent } from "../events.js";
@@ -96,7 +98,7 @@ export interface SubagentIntegration {
   readonly detail?: string | undefined;
 }
 
-export type SubagentToolAuthorizer = (call: ToolCall, decision: RiskDecision) => Promise<boolean>;
+export type SubagentToolAuthorizer = (call: ToolCall, decision: RiskDecision, origin?: PromptOrigin) => Promise<boolean>;
 
 export interface HackerAssignmentFields {
   readonly role?: HackerSubagentRole | undefined;
@@ -213,8 +215,9 @@ export interface SubagentWorkerInput {
   readonly authorize?: SubagentToolAuthorizer | undefined;
   readonly siblings?: (() => readonly SubagentSibling[]) | undefined;
   readonly recordMutation?: ((path: string) => void) | undefined;
+  readonly requestSecret?: SecretPort["request"] | undefined;
   readonly askUser?: QuestionPort["ask"] | undefined;
-  readonly acquirePrompt?: (() => Promise<() => void>) | undefined;
+  readonly acquirePrompt?: ((signal?: AbortSignal) => Promise<() => void>) | undefined;
   readonly responderLeaseId?: string | undefined;
   readonly scopeContext?: string | undefined;
   readonly mcp?: McpRuntime | undefined;

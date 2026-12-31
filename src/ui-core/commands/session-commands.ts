@@ -61,6 +61,7 @@ function flash(
 }
 
 export function handleMode(services: AppServices, mode: Mode): void {
+  if (services.session.identity === "hacker") return;
   services.session.setMode(mode);
   flash(services, `Mode · ${mode}`, { key: "mode", level: "success" });
 }

@@ -1,6 +1,8 @@
 import type { ToolCall } from "../../types.js";
 
-export interface ToolConfirmationContext {
+import type { PromptOrigin } from "./prompt-origin.js";
+
+export interface ToolConfirmationContext extends PromptOrigin {
   readonly reason: string;
 }
 

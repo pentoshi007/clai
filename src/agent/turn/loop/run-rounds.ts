@@ -25,7 +25,6 @@ import { groupToolCallsForExecution } from "../../tool-call-parser.js";
 import { handleEmptyResponse } from "./empty-response.js";
 import { handleOutputBudgetExhaustion } from "./output-budget.js";
 import { isProviderMeasuredPrompt } from "../../../llm/provider-context-usage.js";
-import { loadPlan } from "../../../store/plan.js";
 import { loadScopeForSession } from "../../../store/scope.js";
 import { looksLikeTruncatedToolCall } from "../../tool-call-parser.js";
 import { outputBudgetExhausted } from "./output-budget.js";

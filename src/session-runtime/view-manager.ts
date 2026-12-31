@@ -52,7 +52,7 @@ export class RuntimeViewManager {
   private readonly waiting = new Set<() => void>();
   private readonly pending = new Set<ManagedView>();
   private readonly teardowns = new Set<Promise<void>>();
-  private generation = 0;
+  private generation = new AbortController();
   private requests: Promise<unknown> = Promise.resolve();
   private currentId: string | undefined;
   private closing = false;
@@ -60,12 +60,18 @@ export class RuntimeViewManager {
   private shared: AppServices | undefined;
 
   readonly confirm: ConfirmationPort = {
-    confirmTool: (call, context) => this.ask((view) => view.ports.confirm!.confirmTool(call, context), false),
+    confirmTool: (call, context) => this.ask(
+      (view, signal) => view.ports.confirm!.confirmTool(call, context && { ...context, signal }), false, context?.signal,
+    ),
     confirmPentest: (call) => this.ask((view) => view.ports.confirm!.confirmPentest(call), false),
     confirmAgentSwitch: (info) => this.ask((view) => view.ports.confirm!.confirmAgentSwitch!(info), false),
   };
-  readonly requestSecret: SecretPort["request"] = (request) => this.ask((view) => view.ports.requestSecret!(request), undefined);
-  readonly askUser: QuestionPort["ask"] = (request) => this.ask((view) => view.ports.askUser!(request), undefined);
+  readonly requestSecret: SecretPort["request"] = request => this.ask(
+    (view, signal) => view.ports.requestSecret!({ ...request, signal }), undefined, request.signal,
+  );
+  readonly askUser: QuestionPort["ask"] = request => this.ask(
+    (view, signal) => view.ports.askUser!({ ...request, signal }), undefined, request.signal,
+  );
 
   constructor(private readonly bridge: Pick<RuntimeChildBridge, "writeView" | "closeView" | "minimise" | "switchSession">, private readonly mount: RuntimeViewMount = mountView) {}
 
@@ -76,24 +82,35 @@ export class RuntimeViewManager {
     return (id ? this.views.get(id) : undefined)?.services ?? [...this.views.values()].at(-1)?.services;
   }
 
-  async ask<T>(request: (view: AppServices) => Promise<T>, fallback: T): Promise<T> {
+  async ask<T>(request: (view: AppServices, signal: AbortSignal) => Promise<T>, fallback: T, operation?: AbortSignal): Promise<T> {
+    if (this.closing || operation?.aborted) return fallback;
     const origin = this.context.getStore();
-    const generation = this.generation;
-    const task = this.requests.catch(() => undefined).then(async () => {
-      while (!this.closing && generation === this.generation) {
-        const view = (origin ? this.views.get(origin) : undefined) ?? (this.currentId ? this.views.get(this.currentId) : undefined) ?? [...this.views.values()].at(-1);
-        if (!view) { await new Promise<void>((resolve) => this.waiting.add(resolve)); continue; }
+    const current = this.generation.signal;
+    const signal = operation ? AbortSignal.any([current, operation]) : current;
+    const task = this.requests.then(async () => {
+      while (!signal.aborted) {
+        const view = this.promptView(origin);
+        if (!view) { await new Promise<void>(resolve => this.waiting.add(resolve)); continue; }
         this.pending.add(view);
         try {
-          const answer = await request(view.services);
-          if (this.closing || generation !== this.generation) return fallback;
-          if (!view.closed) return answer;
+          const answer = await request(view.services, signal);
+          if (!view.closed && !signal.aborted) return answer;
         } finally { this.pending.delete(view); }
       }
       return fallback;
     });
     this.requests = task.catch(() => undefined);
-    return await task;
+    return new Promise<T>((resolve, reject) => {
+      const abort = () => { this.wakeWaiting(); resolve(fallback); };
+      signal.addEventListener("abort", abort, { once: true });
+      task.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    });
+  }
+
+  private promptView(origin: string | undefined): ManagedView | undefined {
+    const preferred = origin ? this.views.get(origin) : undefined;
+    const current = this.currentId ? this.views.get(this.currentId) : undefined;
+    return preferred ?? current ?? [...this.views.values()].at(-1);
   }
 
   receive(frame: RuntimeViewFrame): void {
@@ -153,7 +170,8 @@ export class RuntimeViewManager {
   private wakeWaiting(): void { for (const wake of this.waiting) wake(); this.waiting.clear(); }
 
   private cancelRequests(): void {
-    this.generation += 1;
+    this.generation.abort();
+    this.generation = new AbortController();
     for (const view of this.pending) view.services.overlay.cancelBlockingPrompt();
     this.wakeWaiting();
   }

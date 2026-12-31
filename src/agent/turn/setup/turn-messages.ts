@@ -51,6 +51,8 @@ const REVISIONED_SECTIONS = [
   { id: "mode-guidance", prefixes: ["AGENT MODE", "PLAN MODE"] },
   { id: "plan-protocol", prefixes: ["PLAN PROTOCOL"] },
   { id: "task-protocol", prefixes: ["TASK UPDATES"] },
+  { id: "findings-index", prefixes: ["SESSION FINDINGS INDEX"] },
+  { id: "job-titles", prefixes: ["SHELL JOB TITLES"] },
   { id: "workspace", prefixes: ["WORKSPACE STATUS"] },
   { id: "rea-workflow", prefixes: ["REA WORKFLOW"] },
   { id: "project-notes", prefixes: ["Project context from .clai/context.md:"], clear: "Project context from .clai/context.md:\nNo current project notes; earlier copies are not active context." },
@@ -145,7 +147,7 @@ export const composeTurnMessages = (input: TurnMessagesInput): TurnMessages => {
   if (input.identity === "hacker") {
     attachSupermanSkillToMemory(messages, input.supermanSkillBlock);
   }
-  if (!input.plan) removePlanContextMessage(messages);
+  if (!input.plan || input.identity === "hacker") removePlanContextMessage(messages);
   else if (input.planContextTracker) input.planContextTracker.emit(messages, input.plan, input.planApproved);
   else upsertPlanContextMessage(messages, planContextMessage(input.plan, input.planApproved, input.identity));
   return { messages, requestContextMessage, restoreRequestContext, promptSections };

@@ -1,3 +1,4 @@
+import { paneDocument } from "../../ui-core/controllers/findings-controller.js";
 import { agentRailAction, agentRailWheel, type AgentRailAction } from "../../ui-core/agents/agent-rail.js";
 import type { MouseEvent } from "../input/key-event.js";
 import { cancelTranscriptPointer } from "./wiring-selection.js";
@@ -15,6 +16,11 @@ function attachView(host: WiringHost): () => void {
     session.subscribe(() => host.onSessionChange()),
     transcript.subscribe(() => host.onTranscriptChange()),
     plan.subscribe(() => host.onPlanChange()),
+    host.services.findings.subscribe(show => {
+      if (host.agents.viewingSubagent) return;
+      if (show) host.planVisibleValue = true;
+      host.onPlanChange();
+    }),
   ];
   return () => { for (const dispose of disposers) dispose(); };
 }
@@ -41,7 +47,7 @@ function showView(host: WiringHost, from: string, to: string, saved: SavedView |
   host.selectedFeedItemId = undefined;
   host.queueSelectedValue = 0;
   host.turnStartedAtValue = state.running ? transcript.activeTurnStartedAt ?? host.now() : undefined;
-  host.planKnown = services.plan.current() !== undefined;
+  host.planKnown = paneDocument(services) !== undefined;
   host.planVisibleValue = host.planKnown && saved?.planVisible === true;
   if (!host.planVisibleValue && services.focus.region() === "plan") services.focus.focusRegion("composer");
 }
@@ -77,6 +83,13 @@ function railAction({ agentRailHitRegion: region }: WiringHost, event: MouseEven
   return column >= 0 && region.rail.rows[row] ? agentRailWheel(region.rail, event.scroll) : undefined;
 }
 
+function findingAt(host: WiringHost, event: MouseEvent): number | undefined {
+  const region = host.findingsHitRegion;
+  if (!region || event.x < region.left || event.x >= region.left + region.width) return;
+  const index = region.indices[event.y - region.top];
+  if (index !== undefined && index >= 0) return index;
+}
+
 export function handleAgentMouse(host: WiringHost, event: MouseEvent): boolean {
   if (host.panels.isOpen()) return false;
   const action = railAction(host, event);
@@ -85,6 +98,12 @@ export function handleAgentMouse(host: WiringHost, event: MouseEvent): boolean {
     return true;
   }
   if (!isPress(event)) return false;
+  const index = findingAt(host, event);
+  if (index !== undefined) {
+    host.services.focus.focusRegion("plan");
+    host.panels.toggleFindingAt(index);
+    return true;
+  }
   const info = host.agentInfoHitRegion;
   if (!info || event.y < info.top || event.y >= info.top + info.height || event.x < info.left || event.x >= info.left + info.width) return false;
   host.agents.toggleInfo();

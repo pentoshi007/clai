@@ -43,7 +43,7 @@ function queueSessionWrite<T>(sessionId: string, operation: () => Promise<T>): P
   return run;
 }
 
-async function withSessionLock<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+export async function withSessionLock<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
   return await queueSessionWrite(sessionId, async () => {
     try {
       const release = await acquireStorageWriteLock(sessionLockPath(sessionId), "session history");

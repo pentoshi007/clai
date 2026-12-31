@@ -48,6 +48,7 @@ export interface WorkerToolPorts {
   readonly hacker?: HackerCallContext | undefined;
   readonly research?: ResearchEvidence | undefined;
   readonly session: SessionTools;
+  readonly requestSecret?: SubagentWorkerInput["requestSecret"];
   readonly mcp?: SubagentMcp | undefined;
   readonly activity: WorkerActivity;
   readonly emit: SubagentWorkerInput["emit"];
@@ -111,27 +112,37 @@ export class WorkerTools {
   }
 
   private async dispatch(call: ToolCall, index: number, dispatched: () => void): Promise<Dispatch> {
-    const { root, signal, implement, hacker, research, session } = this.ports;
-    if (isSessionTool(call.name)) {
+    const { signal, hacker, research, session } = this.ports;
+    if (isSessionTool(call.name) || (!hacker && session.handlesCredential(call.name))) {
       dispatched();
       return { result: await session.run(call) };
     }
     const mcpOutcome = await this.mcpDispatch(call, index, dispatched);
     if (mcpOutcome) return mcpOutcome;
-    const safe = implement ? await prepareImplementCall(implement, call) : hacker ? await prepareHackerCall(hacker, call) : await prepareReadOnlyCall(root, call);
+    const safe = await this.prepareScopedCall(call);
     signal.throwIfAborted();
     const read = research && researchReadIdentity(safe);
     const cached = research?.reuse(read);
     if (cached) return { result: cached };
     dispatched();
-    const options = this.runOptions(call, index);
-    const result = implement
-      ? await executeImplementCall(implement, safe, runToolCall, options)
-      : hacker
-        ? await executeHackerCall(hacker, safe, runToolCall, options)
-        : await executeReadOnlyCall(root, safe, runToolCall, options);
+    const result = await this.executeScopedCall(safe, index);
     signal.throwIfAborted();
     return { result, read };
+  }
+
+  private prepareScopedCall(call: ToolCall) {
+    const { implement, hacker, root } = this.ports;
+    if (implement) return prepareImplementCall(implement, call);
+    if (hacker) return prepareHackerCall(hacker, call);
+    return prepareReadOnlyCall(root, call);
+  }
+
+  private executeScopedCall(call: ToolCall, index: number) {
+    const { implement, hacker, root } = this.ports;
+    const options = this.runOptions(call, index);
+    if (implement) return executeImplementCall(implement, call, runToolCall, options);
+    if (hacker) return executeHackerCall(hacker, call, runToolCall, options);
+    return executeReadOnlyCall(root, call, runToolCall, options);
   }
 
   private runOptions(call: ToolCall, index: number) {
@@ -140,6 +151,7 @@ export class WorkerTools {
     return {
       signal,
       sessionId,
+      ...(this.ports.implement && call.name === "shell.exec" ? { requestSecret: this.ports.requestSecret } : {}),
       onOutput: (chunk: string) => { if (!signal.aborted) activity.toolOutput(index, call, chunk); },
       llmProvider: provider,
       llmModel: model,

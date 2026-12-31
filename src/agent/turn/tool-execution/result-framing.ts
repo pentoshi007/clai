@@ -1,4 +1,5 @@
 import type { ChatMessage, ToolCall, ToolResult } from "../../../types.js";
+import { publicToolResult } from "../../../security/known-secrets.js";
 import type { SessionPlan, TaskEvidence } from "../../../store/plan.js";
 import type { LooseWorkReceipt, TaskWorkLedger } from "../../task-evidence.js";
 import { isEvidenceWorkTool } from "../../task-evidence.js";
@@ -60,7 +61,7 @@ export const frameToolResult = async (
   };
   if (artifactPath) ports.setJobArtifact(artifactPath);
   const contextOutput = result.sensitive ? framed.output : ports.formatContext(call, framed);
-  const publicResult = result.sensitive ? { ...framed, output: "[private credential delivered to model; not logged]" } : framed;
+  const publicResult = publicToolResult(framed);
   ports.emitToolResult(publicResult, result.sensitive ? publicResult.output : contextOutput, artifactPath);
   ports.onToolResult?.(call, publicResult);
   await ports.audit("tool.result", {

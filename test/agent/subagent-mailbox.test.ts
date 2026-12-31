@@ -129,7 +129,7 @@ describe("messages to the main agent", () => {
 
 describe("session tools", () => {
   it("offers planning and messaging without any delegation tool", () => {
-    expect(SESSION_TOOLS.map((tool) => tool.name)).toEqual(["plan.create", "task.add", "task.update", "main.send"]);
+    expect(SESSION_TOOLS.map((tool) => tool.name)).toEqual(["plan.create", "task.add", "task.update", "main.send", "user.ask"]);
   });
 
   it("forwards messages and explains when the main agent is unreachable", async () => {

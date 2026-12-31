@@ -117,6 +117,7 @@ export interface AppServices {
   readonly toast: ToastController;
   readonly transcript: TranscriptStore;
   readonly plan: PlanController;
+  readonly findings: import("../controllers/findings-controller.js").FindingsController;
   readonly overlay: OverlayController;
   readonly interruptible: InterruptibleController;
   readonly cancel: CancelCoordinator;

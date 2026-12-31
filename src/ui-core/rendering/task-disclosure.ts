@@ -1,5 +1,6 @@
 import { renderColumns } from "./text-width.js";
-import type { PlanTask, SessionPlan } from "../../store/plan.js";
+import type { PaneDocument } from "../controllers/findings-controller.js";
+import type { PlanTask } from "../../store/plan.js";
 import { activeTaskId, wrapPlanText } from "./plan-view.js";
 
 export const TASK_DISCLOSURE_BUTTON_WIDTH = 1;
@@ -35,12 +36,17 @@ export function wrapTaskDisclosureTitle(title: string, width: number, expandable
   return [...lines.slice(0, -1), ...wrapPlanText(last, finalWidth)];
 }
 
+function disclosureKey(plan: PaneDocument | undefined): string {
+  if (!plan) return "";
+  return JSON.stringify([plan.sessionId, "findings" in plan ? "findings" : plan.createdAt]);
+}
+
 export function reconcileTaskDisclosure(
   state: TaskDisclosureState,
-  plan: SessionPlan | undefined,
+  plan: PaneDocument | undefined,
   displayTasks: readonly PlanTask[],
 ): TaskDisclosureState {
-  const planKey = plan ? JSON.stringify([plan.sessionId, plan.createdAt]) : "";
+  const planKey = disclosureKey(plan);
   const samePlan = state.planKey === planKey;
   const selectedId = samePlan && displayTasks.some((task) => task.id === state.selectedId)
     ? state.selectedId

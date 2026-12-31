@@ -1,6 +1,6 @@
 import type { BackgroundJob } from "../../app/ports/jobs-port.js";
 import type { SessionState } from "../../app/controllers/session-controller.js";
-import type { SessionPlan } from "../../store/plan.js";
+import type { PaneDocument } from "../../ui-core/controllers/findings-controller.js";
 import type { AppServices } from "../../ui-core/bootstrap/composition-root.js";
 import type { AgentRail } from "../../ui-core/agents/agent-rail.js";
 import type { AgentViews, AgentViewSnapshot } from "../../ui-core/agents/agent-views.js";
@@ -47,7 +47,7 @@ export interface ClassicAppSnapshot {
   readonly transcript: TranscriptState;
   readonly composer: ComposerSnapshot;
   readonly panel: PanelSnapshot;
-  readonly plan: SessionPlan | undefined;
+  readonly plan: PaneDocument | undefined;
   readonly toasts: readonly ToastItem[];
   readonly jobs: readonly BackgroundJob[];
   readonly columns: number;
@@ -131,6 +131,7 @@ export interface WiringHost {
   composerPress: ComposerPress | undefined;
   viewFullHitRegions: readonly ViewFullHitRegion[];
   jumpToLatestHitRegion: { readonly left: number; readonly top: number; readonly width: number } | undefined;
+  findingsHitRegion?: { left: number; top: number; width: number; indices: readonly number[] } | undefined;
   agentRailHitRegion: AgentRailHitRegion | undefined;
   agentInfoHitRegion: { readonly left: number; readonly top: number; readonly width: number; readonly height: number } | undefined;
   stickyPromptHitRegion: { readonly left: number; readonly top: number; readonly width: number; readonly blockKey: string } | undefined;
@@ -181,10 +182,6 @@ export interface WiringHost {
   animationDemand(): AnimationDemand;
   itemTitle(item: TranscriptItem): string;
   submit(prompt: string): void;
-  moveQueueSelection(delta: number): void;
-  sendQueuedNow(): void;
-  editQueued(): void;
-  removeQueued(): void;
   handlePanelKey(text: string, chord: string, context: string): void;
   handleMouse(event: import("../input/key-event.js").MouseEvent): void;
   onSessionChange(): void;

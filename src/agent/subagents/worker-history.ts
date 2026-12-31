@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChatMessage } from "../../types.js";
+import { sameRoute, type SubagentModelRoute } from "./model-chain.js";
 import { estimateMessageTokens } from "../request-accounting.js";
 import { detectSystem } from "../../os/detect.js";
 import { currentDateTimeContext, scratchDirFor } from "../../prompts/index.js";
@@ -179,14 +180,29 @@ export function assignmentMessage(input: SubagentWorkerInput, root: string): str
 }
 
 export class HistoryTokenMeter {
+  private privateResults?: WeakMap<ChatMessage, { route: SubagentModelRoute; message: ChatMessage }>;
   private counted = 0;
   private tokens = 0;
 
   constructor(private readonly messages: readonly ChatMessage[]) {}
 
+  attachPrivateResult(placeholder: ChatMessage, message: ChatMessage, route: SubagentModelRoute): void {
+    (this.privateResults ??= new WeakMap()).set(placeholder, { route, message });
+  }
+
+  forRoute(route: SubagentModelRoute): ChatMessage[] {
+    const results = this.privateResults;
+    if (!results) return this.messages.slice();
+    return this.messages.map(message => {
+      const entry = results.get(message);
+      return entry && sameRoute(entry.route, route) ? entry.message : message;
+    });
+  }
+
   estimate(): number {
     while (this.counted < this.messages.length) {
-      this.tokens += estimateMessageTokens(this.messages[this.counted]!);
+      const message = this.messages[this.counted]!;
+      this.tokens += estimateMessageTokens(this.privateResults?.get(message)?.message ?? message);
       this.counted++;
     }
     return this.tokens;

@@ -3,7 +3,9 @@ import { TOOL_DEFINITIONS } from "./aggregate.js";
 import { mcpCodeDefinition, mcpCodeEnabled } from "./mcp-code.js";
 import { mcpSearchDefinition } from "./mcp-search.js";
 
-export const knownDefinitions = [...TOOL_DEFINITIONS, mcpCodeDefinition, mcpSearchDefinition];
+import { FINDING_TOOLS } from "./findings.js";
+
+export const knownDefinitions = [...TOOL_DEFINITIONS, mcpCodeDefinition, mcpSearchDefinition, ...FINDING_TOOLS];
 export const byName = new Map(knownDefinitions.map(d => [d.name, d]));
 
 export function getToolDefinitions(filter?: {

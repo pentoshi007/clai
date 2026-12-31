@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createPromptMutex } from "../../src/agent/turn/tool-call-preparation.js";
+import * as credentials from "../../src/store/credentials.js";
 import type { QuestionAnswer, QuestionRequest } from "../../src/app/ports/question-port.js";
 import { askUserQuestions, type UserQuestionPorts } from "../../src/agent/turn/tool-execution/user-questions.js";
 import { createToolRouting } from "../../src/agent/turn/tool-routing.js";
@@ -129,4 +131,33 @@ describe("user.ask execution", () => {
       });
     }
   });
+});
+
+it("withdraws an aborted waiter without releasing someone else's prompt", async () => {
+  const { acquire } = createPromptMutex();
+  const release = await acquire();
+  const controller = new AbortController();
+  const ask = vi.fn(async () => undefined);
+  const pending = askUserQuestions({ ask, acquirePrompt: acquire, signal: controller.signal }, call({ questions: [question] }));
+  const next = askUserQuestions({ ask, acquirePrompt: acquire }, call({ questions: [question] }));
+  controller.abort();
+  await expect(pending).resolves.toEqual({ ok: true, output: USER_ASK_SKIPPED });
+  expect(ask).not.toHaveBeenCalled();
+  release();
+  await expect(next).resolves.toEqual({ ok: true, output: USER_ASK_SKIPPED });
+  expect(ask).toHaveBeenCalledOnce();
+});
+
+it("returns only the reference for masked input and no developer plan hints to hacker", async () => {
+  const saved = vi.spyOn(credentials, "addCredentials").mockResolvedValue(["fixture-id"]);
+  const masked = { question: "Select value", options: [{ label: "Secret", requiresInput: "secret" }] };
+  const ask = async () => [{ selected: ["Secret"], inputs: [{ label: "Secret", value: "local-only-fixture" }] }];
+  try {
+    const result = await askUserQuestions({ ...ports(ask), identity: "hacker" }, call({ questions: [masked] }));
+    expect(saved).toHaveBeenCalledOnce();
+    expect(result.output).toContain("credentialId=fixture-id");
+    expect(result.output).not.toMatch(/local-only-fixture|plan detail/);
+  } finally {
+    saved.mockRestore();
+  }
 });

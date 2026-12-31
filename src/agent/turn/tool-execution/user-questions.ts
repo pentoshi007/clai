@@ -5,7 +5,9 @@ import { parseUserQuestions, USER_ASK_SKIPPED, USER_ASK_UNAVAILABLE } from "../.
 
 export interface UserQuestionPorts {
   readonly ask: QuestionPort["ask"] | undefined;
-  readonly acquirePrompt: () => Promise<() => void>;
+  readonly identity?: import("../../../identity.js").Identity | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly acquirePrompt: (signal?: AbortSignal) => Promise<() => void>;
 }
 
 export interface UserQuestionResult {
@@ -20,11 +22,13 @@ export const askUserQuestions = async (
   const request = parseUserQuestions(call.args);
   if (typeof request === "string") return { ok: false, output: `user.ask failed: ${request}` };
   if (!ports.ask) return { ok: false, output: USER_ASK_UNAVAILABLE };
-  const release = await ports.acquirePrompt();
+  const { signal } = ports;
+  const release = await ports.acquirePrompt(signal);
   try {
-    const answers = await ports.ask(request);
-    if (!answers) return { ok: true, output: USER_ASK_SKIPPED };
-    return { ok: true, output: await formatUserAnswers(request, answers) };
+    if (signal?.aborted) return { ok: true, output: USER_ASK_SKIPPED };
+    const answers = await ports.ask(signal ? { ...request, signal } : request);
+    if (!answers || signal?.aborted) return { ok: true, output: USER_ASK_SKIPPED };
+    return { ok: true, output: await formatUserAnswers(request, answers, ports.identity !== "hacker") };
   } catch {
     return { ok: false, output: "Could not submit the answers. Check required values and local credential storage. No answers were shared." };
   } finally {

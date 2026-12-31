@@ -3,6 +3,16 @@ import { renderColumns } from "../rendering/text-width.js";
 
 export type ComposerPhase = "idle" | "running" | "suspended";
 
+function idleHints(input: ComposerPlaceholderInput, unicode: boolean): string[] {
+  const hints = [input.subagent ? "message this agent" : "ask anything"];
+  if (input.identitySwitchHint) hints.push(input.identitySwitchHint);
+  hints.push("@ file or folder", input.newlineLabel);
+  if (input.subagent) return hints;
+  const mode = unicode ? "⇧⇥ mode" : "shift+tab mode";
+  hints.push(input.identity === "hacker" ? "/findings" : mode);
+  return hints;
+}
+
 export interface ComposerPlaceholderInput {
   readonly phase: ComposerPhase;
   readonly followUpMode?: FollowUpMode | undefined;
@@ -12,6 +22,7 @@ export interface ComposerPlaceholderInput {
   readonly newlineLabel: string;
   readonly identitySwitchHint?: string | undefined;
   readonly subagent?: boolean | undefined;
+  readonly identity?: import("../../identity.js").Identity | undefined;
   readonly unicode?: boolean | undefined;
 }
 
@@ -26,13 +37,7 @@ export function composerPlaceholder(input: ComposerPlaceholderInput): string {
   if (input.phase === "running") return `type to ${input.followUpMode ?? "steer"} a message${unicode ? "…" : "..."}`;
 
   const separator = unicode ? " · " : " - ";
-  const hints = [
-    input.subagent ? "message this agent" : "ask anything",
-    ...(input.identitySwitchHint ? [input.identitySwitchHint] : []),
-    "@ file or folder",
-    input.newlineLabel,
-    ...(input.subagent ? [] : [unicode ? "⇧⇥ mode" : "shift+tab mode"]),
-  ];
+  const hints = idleHints(input, unicode);
   const width = Math.max(0, Math.floor(input.width));
   let shown = hints[0]!;
   for (const hint of hints.slice(1)) {

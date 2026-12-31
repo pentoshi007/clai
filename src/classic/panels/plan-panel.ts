@@ -1,4 +1,6 @@
-import type { PlanTask, SessionPlan } from "../../store/plan.js";
+import { findingsDetail, type PaneDocument } from "../../ui-core/controllers/findings-controller.js";
+import { findingRows, findingsKey, findingsView } from "./findings-panel.js";
+import type { PlanTask } from "../../store/plan.js";
 import {
   activeTaskId,
   formatPlanPagerDocument,
@@ -21,20 +23,22 @@ import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-f
 import { handled, unhandled, type PanelKeyResult } from "./panel-effect.js";
 
 export interface PlanPanelState {
+  readonly sessionId?: string;
+  readonly expanded?: ReadonlySet<string>;
   readonly cursor: number;
   readonly top: number;
 }
 
 export const PLAN_INITIAL_STATE: PlanPanelState = { cursor: 0, top: 0 };
 
-export function planTasks(plan: SessionPlan): readonly PlanTask[] {
+export function planTasks(plan: PaneDocument): readonly PlanTask[] {
   return orderPlanTasksForDisplay(plan.tasks);
 }
 
 export interface PlanKeyInput {
   readonly state: PlanPanelState;
   readonly chord: string;
-  readonly plan: SessionPlan;
+  readonly plan: PaneDocument;
   readonly rows: number;
   readonly focused: boolean;
 }
@@ -44,17 +48,18 @@ export function planKey(input: PlanKeyInput): PanelKeyResult<PlanPanelState> {
   if (chord === "ctrl+p") {
     return handled(state, {
       kind: "open-pager",
-      title: "Plan",
-      body: formatPlanPagerDocument(input.plan),
+      title: "findings" in input.plan ? "Findings" : "Plan",
+      body: "findings" in input.plan ? findingsDetail(input.plan) : formatPlanPagerDocument(input.plan),
       markdown: "force",
     });
   }
   if (chord === "ctrl+h") return handled(state, { kind: "plan-hide" });
   if (!input.focused) return unhandled(state);
+  if ("findings" in input.plan) return findingsKey(input.plan, state, chord);
 
   const count = planTasks(input.plan).length;
   const height = Math.max(1, panelBodyHeight(input.rows) - 1);
-  if (chord === "up" || chord === "down") {
+  if (["up", "down"].includes(chord)) {
     if (count === 0) return handled(state);
     const cursor = (state.cursor + (chord === "up" ? -1 : 1) + count) % count;
     const window = listWindow({ count, active: cursor, height, previousTop: state.top });
@@ -68,7 +73,7 @@ export interface PlanViewInput {
   readonly session?: { readonly sessionId: string; readonly title?: string | undefined };
   readonly columns: number;
   readonly rows: number;
-  readonly plan: SessionPlan;
+  readonly plan: PaneDocument;
   readonly state: PlanPanelState;
   readonly focused: boolean;
 }
@@ -82,7 +87,8 @@ function taskTitleLines(task: PlanTask, width: number): readonly string[] {
   return wrapPlanText(taskPaneTitle(task), Math.max(8, width - 2));
 }
 
-export function planBodyRowsWanted(plan: SessionPlan, columns: number): number {
+export function planBodyRowsWanted(plan: PaneDocument, columns: number, state = PLAN_INITIAL_STATE): number {
+  if ("findings" in plan) return Math.max(1, findingRows(plan, state, columns).length);
   const width = panelBodyWidth(columns);
   let rows = 1;
   for (const task of planTasks(plan)) {
@@ -109,6 +115,7 @@ function taskRows(input: PlanViewInput, width: number): readonly PlanRow[] {
 }
 
 export function planView(input: PlanViewInput): PanelFrameInput {
+  if ("findings" in input.plan) return findingsView(input, input.plan);
   const { ink, state } = input;
   const width = panelBodyWidth(input.columns);
   const height = panelBodyHeight(input.rows);

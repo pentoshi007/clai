@@ -32,12 +32,7 @@ export interface SingleToolOptions {
   readonly steering?: import("../steering.js").SteerInbox | undefined;
   readonly askUser?: QuestionPort["ask"] | undefined;
   readonly autoConfirm?: boolean | undefined;
-  readonly requestSecret?:
-    | ((request: {
-        title: string;
-        prompt: string;
-      }) => Promise<string | undefined>)
-    | undefined;
+  readonly requestSecret?: import("../../../app/ports/secret-port.js").SecretPort["request"] | undefined;
   readonly onToolResult?: ((call: ToolCall, result: ToolResult) => void) | undefined;
   readonly onToolStart?: ((call: ToolCall) => void) | undefined;
 }

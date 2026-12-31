@@ -8,7 +8,8 @@ import { scratchDirFor } from "../../../prompts/index.js";
 import { REA_SERVER } from "../../../rea/workflow.js";
 import { classifyToolCall, isPentestToolCall } from "../../../safety/classifier.js";
 import { auditLog } from "../../../store/logs.js";
-import { loadPlan, mutatePlan } from "../../../store/plan.js";
+import { loadSessionPlan } from "../../session-plan.js";
+import { mutatePlan } from "../../../store/plan.js";
 import { isScopeActive, loadScopeForSession } from "../../../store/scope.js";
 import { MCP_CONTROL_TOOL_NAMES } from "../../../tools/definitions.js";
 import { jobManager } from "../../../tools/jobs.js";
@@ -278,6 +279,8 @@ export const runSingleTool = async (
       unreadResponderIds: () => deps.responderClaims.ids(),
       isPlanMode: deps.isPlanMode,
       identity: deps.session.identity,
+      sessionId: deps.session.sessionId,
+      noHistory: deps.session.noHistory,
       mode: deps.options.mode,
       orchestrationActive: hackerOrchestration,
       markRead: (id) => jobManager.markRead(id, deps.session.sessionId),
@@ -298,8 +301,8 @@ export const runSingleTool = async (
       askUser: (questionCall) =>
         askUserQuestions(
           {
-            ask: deps.options.askUser,
-            acquirePrompt: () => deps.promptMutex.acquire(),
+            ask: deps.options.askUser, identity: deps.session.identity, signal: parentSignal,
+            acquirePrompt: deps.promptMutex.acquire,
           },
           questionCall,
         ),
@@ -353,7 +356,7 @@ export const runSingleTool = async (
     scope: isScopeActive(scope) ? (scope.name ?? "(unnamed)") : "(none)",
   });
 
-  const livePlanForPreGate = await loadPlan(deps.session.sessionId);
+  const livePlanForPreGate = await loadSessionPlan(deps.session);
 
   const gateDecision = await runToolGates(
     {
@@ -363,7 +366,7 @@ export const runSingleTool = async (
       scratchDir,
       mcpSafe: (gatedCall) =>
         deps.mcpRuntime?.classify(gatedCall.name)?.level === "safe",
-      loadPlan: () => loadPlan(deps.session.sessionId),
+      loadPlan: () => loadSessionPlan(deps.session),
       notify: deps.writeNotice,
       showCall: (shownCall) => {
         if (deps.alreadyPrintedIds.has(toolEventId)) return;
@@ -381,7 +384,7 @@ export const runSingleTool = async (
   if (gateDecision.kind === "stop") return gateDecision.result;
 
   if (deps.session.planApproved.value) {
-    const livePlanForGate = await loadPlan(deps.session.sessionId);
+    const livePlanForGate = await loadSessionPlan(deps.session);
     if (livePlanForGate) {
       const autostartedPlan = await autostartPlanTask(livePlanForGate, call, {
         openTask: async (taskId) => {
@@ -490,7 +493,7 @@ export const runSingleTool = async (
   if (authorization.kind === "stop") return authorization.result;
 
   parentSignal.throwIfAborted();
-  const planAtDispatch = await loadPlan(deps.session.sessionId);
+  const planAtDispatch = await loadSessionPlan(deps.session);
   const dispatch = await resolveToolDispatch(
     {
       mutatePlan: (mutator) => mutatePlan(deps.session.sessionId, mutator),
@@ -592,7 +595,7 @@ export const runSingleTool = async (
         })
         : runToolCall(call, {
       signal: toolAc.signal,
-      requestSecret: (request) => (deps.options.requestSecret ?? stdioSecretRequester)({ ...request, operation: request.operation ?? call }),
+      requestSecret: (request) => (deps.options.requestSecret ?? stdioSecretRequester)({ ...request, operation: request.operation ?? call, signal: toolAc.signal }),
       onOutput: (chunk) => {
         if (toolAc.signal.aborted) return;
         watchdog.resetStallTimer();
@@ -721,7 +724,7 @@ export const runSingleTool = async (
       result = await linkResponderJobToPlan(
         {
           loadPlan: () =>
-            loadPlan(deps.session.sessionId),
+            loadSessionPlan(deps.session),
           mutatePlan: (mutator) => mutatePlan(deps.session.sessionId, mutator),
           linkJob: (jobIdToLink, patch) =>
             jobManager.linkJob(jobIdToLink, patch),
@@ -834,7 +837,7 @@ export const runSingleTool = async (
       },
       bankLooseWork: (receipt) => deps.sessionLooseWork.push(receipt),
       persistTaskEvidence: deps.persistTaskEvidence,
-      loadPlan: () => loadPlan(deps.session.sessionId),
+      loadPlan: () => loadSessionPlan(deps.session),
       creditId: () => dispatchedTaskId,
     },
     call,

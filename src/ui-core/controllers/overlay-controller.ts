@@ -4,6 +4,7 @@ import { pickerOptionText, type PickerOption } from "../rendering/picker-filter.
 import type { ArtifactPagerSource } from "../rendering/artifact-pager-source.js";
 import type { PagerBodyRegions } from "../rendering/pager-regions.js";
 import type { OperationReview } from "../../app/operation-review.js";
+import type { PromptOrigin } from "../../app/ports/prompt-origin.js";
 import type { QuestionAnswer, QuestionRequest } from "../../app/ports/question-port.js";
 import type { ScopeTargetLists } from "../../store/scope.js";
 
@@ -11,7 +12,7 @@ export type ConfirmKind = "tool" | "pentest" | "reset" | "continue" | "plan" | "
 
 export type PlanConfirmResult = "implement" | "discard" | "suggest" | "dismiss";
 
-export interface ConfirmRequest {
+export interface ConfirmRequest extends PromptOrigin {
   readonly kind: ConfirmKind;
   readonly prompt: string;
   readonly reason?: string | undefined;
@@ -48,7 +49,7 @@ export interface SecretAction {
   readonly run: () => void;
 }
 
-export interface SecretRequestView {
+export interface SecretRequestView extends PromptOrigin {
   readonly title: string;
   readonly prompt: string;
   readonly actions?: readonly SecretAction[] | undefined;
@@ -163,6 +164,8 @@ const NONE: OverlayState = { kind: "none" };
 export class OverlayController {
   private state: OverlayState = NONE;
   private dialogId = 0;
+  private disposed = false;
+  private readonly prompts = new Set<() => void>();
   private suspended: OverlayState | undefined;
   private readonly listeners = new Set<OverlayListener>();
   private closeFocus: (() => void) | undefined;
@@ -328,6 +331,41 @@ export class OverlayController {
     });
   }
 
+  hasAgentPrompt(): boolean {
+    return this.state.kind === "question" || !!this.activeSecret() || !!this.activeConfirm()?.request.requester;
+  }
+
+  queuePrompt<T>(request: QuestionRequest | SecretRequestView | ConfirmRequest, open: () => Promise<T | undefined>): Promise<T | undefined> {
+    const { signal } = request;
+    if (this.disposed || signal?.aborted) return Promise.resolve(undefined);
+    return new Promise((resolve, reject) => {
+      const abort = () => {
+        if (this.prompts.delete(start)) return resolve(undefined);
+        if (this.state.kind === "question" && this.state.request === request) return this.answerQuestions(undefined);
+        if (this.activeSecret()?.request === request) return this.answerSecret(undefined);
+        if (this.activeConfirm()?.request === request) this.answerConfirm(false);
+      };
+      const start = async () => {
+        this.prompts.delete(start);
+        try {
+          resolve(this.disposed ? undefined : await open());
+        } catch (error) {
+          reject(error);
+        } finally {
+          signal?.removeEventListener("abort", abort);
+          this.nextPrompt();
+        }
+      };
+      this.prompts.add(start);
+      signal?.addEventListener("abort", abort, { once: true });
+      this.nextPrompt();
+    });
+  }
+
+  private nextPrompt(): void {
+    if (!this.disposed && !this.isOpen()) this.prompts.values().next().value?.();
+  }
+
   openSecret(request: SecretRequestView): Promise<string | undefined> {
     return new Promise((resolve) => {
       const opened = this.open({ kind: "secret", id: ++this.dialogId, request, resolve }, "secret");
@@ -342,8 +380,8 @@ export class OverlayController {
     });
   }
 
-  answerQuestions(answers: readonly QuestionAnswer[] | undefined): void {
-    if (this.state.kind !== "question") return;
+  answerQuestions(answers: readonly QuestionAnswer[] | undefined, request?: QuestionRequest): void {
+    if (this.state.kind !== "question" || (request && this.state.request !== request)) return;
     const { resolve } = this.state;
     this.state = { ...this.state, resolve: () => undefined };
     this.forceClose();
@@ -423,9 +461,9 @@ export class OverlayController {
     else resolve(result === "implement");
   }
 
-  answerSecret(value: string | undefined): void {
+  answerSecret(value: string | undefined, request?: SecretRequestView): void {
     const secret = this.activeSecret();
-    if (!secret) return;
+    if (!secret || (request && secret.request !== request)) return;
     const { resolve } = secret;
     this.suspended = undefined;
     this.forceClose();
@@ -486,31 +524,15 @@ export class OverlayController {
       this.restoreSuspended();
       return;
     }
+    if (this.state.kind === "secret") return this.answerSecret(undefined);
+    if (this.state.kind === "confirm" && this.state.request.requester) return this.answerConfirm(false);
     this.forceClose();
   }
 
   dispose(): void {
-    if (this.suspended?.kind === "confirm") {
-      if (this.suspended.request.kind === "plan" && this.suspended.planResolve) {
-        this.suspended.planResolve("dismiss");
-      } else {
-        this.suspended.resolve(false);
-      }
-    } else if (this.suspended?.kind === "secret") {
-      this.suspended.resolve(undefined);
-    } else if (this.state.kind === "confirm") {
-      if (this.state.request.kind === "plan" && this.state.planResolve) {
-        this.state.planResolve("dismiss");
-      } else {
-        this.state.resolve(false);
-      }
-    } else if (this.state.kind === "secret") this.state.resolve(undefined);
-    else if (this.state.kind === "text-editor") this.state.resolve(undefined);
-    else if (this.state.kind === "scope-editor") this.state.resolve(undefined);
-    else if (this.state.kind === "keys-editor") this.state.resolve(undefined);
-    else if (this.state.kind === "question") this.state.resolve(undefined);
-    this.suspended = undefined;
-    this.forceClose();
+    this.disposed = true;
+    for (const settle of this.prompts) settle();
+    if (!this.cancelBlockingPrompt()) this.forceClose();
     this.listeners.clear();
   }
 
@@ -612,5 +634,6 @@ export class OverlayController {
 
   private notify(): void {
     for (const listener of this.listeners) listener();
+    if (this.prompts.size && !this.isOpen()) queueMicrotask(() => this.nextPrompt());
   }
 }

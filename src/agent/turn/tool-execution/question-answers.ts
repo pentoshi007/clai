@@ -17,7 +17,7 @@ function answerParts(question: UserQuestion, answer: QuestionAnswer | undefined)
   return parts;
 }
 
-export async function formatUserAnswers(request: QuestionRequest, answers: readonly QuestionAnswer[]): Promise<string> {
+export async function formatUserAnswers(request: QuestionRequest, answers: readonly QuestionAnswer[], developer = true): Promise<string> {
   const parts = request.questions.map((question, index) => answerParts(question, answers[index]));
   const secrets = parts.flat().filter((part) => typeof part !== "string");
   const ids = await addCredentials(secrets);
@@ -28,6 +28,6 @@ export async function formatUserAnswers(request: QuestionRequest, answers: reado
     ...request.questions.flatMap((question, index) => [
       `${index + 1}. ${question.question}`, `   → ${lines[index] || "(no answer)"}`,
     ]),
-    "Treat these answers as decisions. When planning, record them under USER DECISIONS in the plan detail.",
+    developer ? "Treat these answers as decisions. When planning, record them under USER DECISIONS in the plan detail." : "Treat these answers as decisions.",
   ].join("\n");
 }

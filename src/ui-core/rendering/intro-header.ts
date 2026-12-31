@@ -179,7 +179,7 @@ function hintText(card: CardModel, entries: readonly [string, string][]): string
 function welcomeLine(card: CardModel, budget: number): string {
   const greetings = [`Welcome to clai v${card.version}!`, `clai v${card.version}`];
   const candidates: [string, string][][] = [
-    [["/help", "commands"], ["/history", "past chats"], ["shift+tab", "switch mode"]],
+    [["/help", "commands"], ["/history", "past chats"], card.identity === "hacker" ? ["/findings", "confirmed"] : ["shift+tab", "switch mode"]],
     [["/help", "commands"], ["/history", "past chats"]],
     [["/help", ""], ["/history", ""]],
     [["/help", ""]],
@@ -188,10 +188,8 @@ function welcomeLine(card: CardModel, budget: number): string {
   for (const greeting of greetings) {
     for (const entries of candidates) {
       const hints = hintText(card, entries);
-      const total = greeting.length + (entries.length > 0 ? 2 + visibleWidth(hints) : 0);
-      if (total <= budget) {
-        return chalk.hex(card.theme.success).bold(greeting) + (entries.length > 0 ? `  ${hints}` : "");
-      }
+      const suffix = hints ? `  ${hints}` : "";
+      if (greeting.length + visibleWidth(suffix) <= budget) return chalk.hex(card.theme.success).bold(greeting) + suffix;
     }
   }
   return chalk.hex(card.theme.success).bold(middleClipText(greetings[1]!, Math.max(1, budget)));

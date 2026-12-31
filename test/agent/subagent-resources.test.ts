@@ -12,6 +12,19 @@ import type { ChatMessage } from "../../src/types.js";
 const assignment: SubagentAssignment = { title: "Inspect", prompt: "Read a module", cwd: process.cwd(), provider: "openai", model: "test" };
 
 describe("subagent resource bounds", () => {
+  it("counts private tool output but keeps it off fallback routes and out of retained history", () => {
+    const placeholder: ChatMessage = { role: "tool", toolCallId: "c", content: "hidden" };
+    const message = { ...placeholder, content: "fixture".repeat(200) };
+    const route = { provider: "openai", model: "a" } as const;
+    const history = [placeholder];
+    const meter = new HistoryTokenMeter(history);
+    meter.attachPrivateResult(placeholder, message, route);
+    expect(meter.estimate()).toBe(estimateMessagesTokens([message]));
+    expect(meter.forRoute(route)).toEqual([message]);
+    expect(meter.forRoute({ ...route, model: "b" })).toEqual([placeholder]);
+    expect(history[0]!.content).toBe("hidden");
+  });
+
   it("only accounts for appended messages until a history rewrite", () => {
     const read = vi.fn(() => "shared prefix");
     const messages: ChatMessage[] = [{ role: "system", get content() { return read(); } }];

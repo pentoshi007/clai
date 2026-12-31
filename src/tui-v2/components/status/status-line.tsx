@@ -372,7 +372,7 @@ function useStatusSegments(props: StatusLineProps, state: SessionState): Segment
   if (hasActivePlan && !planVisible) {
     segments.push({
       key: "tasks",
-      render: (first) => <ClickableHint id="status-tasks-toggle" short="ctrl+H" label="tasks" active={planVisible} theme={theme} flushLeft={first} onClick={onTogglePlan} />,
+      render: (first) => <ClickableHint id="status-tasks-toggle" short="ctrl+H" label={state.identity === "hacker" ? "findings" : "tasks"} active={planVisible} theme={theme} flushLeft={first} onClick={onTogglePlan} />,
     });
   }
   const queued = state.queued.length;
@@ -419,6 +419,7 @@ export const StatusLine = memo(function StatusLine(props: StatusLineProps): Reac
   const contextGap = ctxChip || rateLabel ? 3 : 0;
   const rightMetrics = `${rateLabel ? (ctxChip ? `${rateLabel} · ` : rateLabel) : ""}${ctxChip ?? ""}`;
   const leftSegmentsWidth = idleLeftSegmentsWidth({
+    identity: state.identity,
     width,
     hasDraft: props.hasDraft === true,
     cancelArmed: props.cancelArmed === true,

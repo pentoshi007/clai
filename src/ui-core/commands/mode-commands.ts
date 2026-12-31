@@ -12,7 +12,7 @@ export function settingBelongsToMainAgent(services: AppServices, setting: string
 }
 
 export function cycleMode(services: AppServices): void {
-  if (settingBelongsToMainAgent(services, "Mode")) return;
+  if (services.session.identity === "hacker" || settingBelongsToMainAgent(services, "Mode")) return;
   const mode = nextMode(services.session.getState().mode);
   services.session.setMode(mode);
   notify(services, `Mode · ${mode.toUpperCase()} — ${modeSwitchSummary(mode)} · ⇧⇥`, {

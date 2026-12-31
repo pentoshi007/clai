@@ -1,3 +1,4 @@
+import type { PromptOrigin } from "./prompt-origin.js";
 export interface QuestionOption {
   readonly label: string;
   readonly description?: string | undefined;
@@ -18,7 +19,7 @@ export interface QuestionAnswer {
   readonly custom?: string | undefined;
 }
 
-export interface QuestionRequest {
+export interface QuestionRequest extends PromptOrigin {
   readonly questions: readonly UserQuestion[];
 }
 

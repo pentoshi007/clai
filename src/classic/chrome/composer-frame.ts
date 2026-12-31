@@ -78,6 +78,7 @@ export function composerFrame(input: ComposerFrameInput): ComposerFrame {
     mark: input.unicode ? "❯" : ">",
     mode: input.mode,
     placeholder: composerPlaceholder({
+      identity: input.identity,
       phase: input.phase,
       followUpMode: delivery,
       width: textWidth,

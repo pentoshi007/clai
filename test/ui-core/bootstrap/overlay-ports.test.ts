@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FocusController } from "../../../src/ui-core/controllers/focus-controller.js";
 import { OverlayController } from "../../../src/ui-core/controllers/overlay-controller.js";
-import { createOverlayConfirmPort, createOverlaySecretPort } from "../../../src/ui-core/bootstrap/overlay-ports.js";
+import { createOverlayConfirmPort, createOverlayQuestionPort, createOverlaySecretPort } from "../../../src/ui-core/bootstrap/overlay-ports.js";
 
 describe("overlay-backed confirm/secret ports (CORE-002, V2-073)", () => {
   it("confirmTool describes a shell.exec call and resolves on answer", async () => {
@@ -87,4 +87,17 @@ describe("overlay-backed confirm/secret ports (CORE-002, V2-073)", () => {
     overlay.answerSecret(undefined);
     expect(await cancelled).toBeUndefined();
   });
+});
+
+it("disposes suspended and queued agent dialogs without transferring an answer", async () => {
+  const overlay = new OverlayController(new FocusController());
+  const requester = { number: 2, title: "Build" };
+  const secret = createOverlaySecretPort(overlay)({ title: "Administrator access", prompt: "Password", requester });
+  overlay.openOperationReview();
+  expect(overlay.getState().kind).toBe("pager");
+  const confirm = createOverlayConfirmPort(overlay).confirmTool({ name: "creds.get", args: { id: "fixture" } }, { requester });
+  const question = createOverlayQuestionPort(overlay)({ questions: [{ question: "Which?", options: [{ label: "A" }], multiSelect: false }] });
+  overlay.dispose();
+  await expect(Promise.all([secret, confirm, question])).resolves.toEqual([undefined, false, undefined]);
+  expect(overlay.getState().kind).toBe("none");
 });

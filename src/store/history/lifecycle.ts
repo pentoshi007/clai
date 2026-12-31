@@ -12,6 +12,28 @@ import { join } from "node:path";
 import { removeSessionPrompts } from "../session-prompts.js";
 import { forgetMigrationMarker, migrateUnderLegacyLock, refreshMigrationMarkerUnderLegacyLock } from "./legacy-migration.js";
 import { clearSessionStore, removeSessionStore } from "./session-store.js";
+import { forgetPrivateFindings } from "../findings.js";
+
+async function removeHistoryFiles(): Promise<void> {
+  const names = await readdir(historyDirPath()).catch(() => [] as string[]);
+  const removable = names.filter(
+    (name) =>
+      name === "sessions" ||
+      name === "history.jsonl" ||
+      name === "history.index.json" ||
+      name === "history-archive.jsonl" ||
+      name === "history-backups" ||
+      name === "subagents" ||
+      name === "prompts" ||
+      name.startsWith("history-cleared-") ||
+      (name.startsWith("history.jsonl.") && name.endsWith(".tmp")),
+  );
+  await Promise.all(
+    removable.map((name) =>
+      rm(join(historyDirPath(), name), { recursive: true, force: true }),
+    ),
+  );
+}
 
 export async function clearAllHistory(): Promise<{
   cleared: boolean;
@@ -39,25 +61,9 @@ export async function clearAllHistory(): Promise<{
   try {
     releaseLock = await acquireJsonlWriteLock();
     await clearSessionStore();
+    forgetPrivateFindings();
     forgetMigrationMarker();
-    const names = await readdir(historyDirPath()).catch(() => [] as string[]);
-    const removable = names.filter(
-      (name) =>
-        name === "sessions" ||
-        name === "history.jsonl" ||
-        name === "history.index.json" ||
-        name === "history-archive.jsonl" ||
-        name === "history-backups" ||
-        name === "subagents" ||
-        name === "prompts" ||
-        name.startsWith("history-cleared-") ||
-        (name.startsWith("history.jsonl.") && name.endsWith(".tmp")),
-    );
-    await Promise.all(
-      removable.map((name) =>
-        rm(join(historyDirPath(), name), { recursive: true, force: true }),
-      ),
-    );
+    await removeHistoryFiles();
     details.push("history, index, archives, and backups deleted");
   } catch (error) {
     details.push(
@@ -244,47 +250,46 @@ async function removeSessionFromActiveHistory(
   return true;
 }
 
+async function deleteSqliteSession(id: string): Promise<boolean> {
+  const db = await loadDatabase();
+  if (!db) return false;
+  db.prepare("DELETE FROM tool_calls WHERE session_id = ?").run(id);
+  const result = db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+  try {
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+  } catch {}
+  invalidateSessionListCache();
+  return typeof result === "object" && result !== null && "changes" in result && Number(result.changes) > 0;
+}
+
+async function deleteHistoryFiles(id: string): Promise<boolean | undefined> {
+  let deleted = false;
+  let failed = false;
+  await queueJsonlWrite(async () => {
+    await migrateUnderLegacyLock();
+    deleted = await removeSessionStore(id);
+    forgetPrivateFindings(id);
+    deleted = await removeSessionFromActiveHistory(id) || deleted;
+    deleted = await removeSessionFromHistoryFile(archiveFilePath(), id) || deleted;
+    const names = await readdir(backupDirPath()).catch(() => [] as string[]);
+    for (const name of names) {
+      if (!name.startsWith("history-") || !name.endsWith(".jsonl")) continue;
+      deleted = await removeSessionFromHistoryFile(join(backupDirPath(), name), id) || deleted;
+    }
+    await refreshMigrationMarkerUnderLegacyLock();
+  }, () => { failed = true; });
+  if (!failed) return deleted;
+}
+
 export async function deleteSession(sessionId: string): Promise<{ deleted: boolean; detail: string }> {
   const id = sessionId.trim();
   if (!id) return { deleted: false, detail: "missing session id" };
-  let deletedFromStore = false;
-  let deletedFromJsonl = false;
-  let deletedFromArchive = false;
-  let deletedFromBackup = false;
+  const files = await deleteHistoryFiles(id);
+  if (files === undefined) return { deleted: false, detail: "could not remove the session from history files" };
   let deletedFromSqlite = false;
   let deletedPrompts = false;
-  let historyWriteFailed = false;
-  await queueJsonlWrite(async () => {
-    await migrateUnderLegacyLock();
-    deletedFromStore = await removeSessionStore(id);
-    deletedFromJsonl = await removeSessionFromActiveHistory(id);
-    deletedFromArchive = await removeSessionFromHistoryFile(archiveFilePath(), id);
-    const backupNames = (await readdir(backupDirPath()).catch(() => [] as string[]))
-      .filter((name) => name.startsWith("history-") && name.endsWith(".jsonl"));
-    for (const name of backupNames) {
-      deletedFromBackup =
-        (await removeSessionFromHistoryFile(join(backupDirPath(), name), id)) ||
-        deletedFromBackup;
-    }
-    await refreshMigrationMarkerUnderLegacyLock();
-  }, () => {
-    historyWriteFailed = true;
-  });
-  if (historyWriteFailed) {
-    return { deleted: false, detail: "could not remove the session from history files" };
-  }
   try {
-    const db = await loadDatabase();
-    if (db) {
-      db.prepare("DELETE FROM tool_calls WHERE session_id = ?").run(id);
-      const result = db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
-      const changes = (result as unknown as { changes: number }).changes ?? 0;
-      if (changes > 0) deletedFromSqlite = true;
-      try {
-        db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-      } catch {}
-      invalidateSessionListCache();
-    }
+    deletedFromSqlite = await deleteSqliteSession(id);
   } catch (error) {
     return {
       deleted: false,
@@ -300,7 +305,7 @@ export async function deleteSession(sessionId: string): Promise<{ deleted: boole
     return { deleted: false, detail: `could not remove session prompt/subagent history: ${error instanceof Error ? error.message : String(error)}` };
   }
   invalidateSessionListCache();
-  if (!deletedFromStore && !deletedFromJsonl && !deletedFromArchive && !deletedFromBackup && !deletedFromSqlite && !deletedPrompts) {
+  if (![files, deletedFromSqlite, deletedPrompts].some(Boolean)) {
     const existing = await getSession(id);
     if (existing) return { deleted: false, detail: "failed to delete" };
     return { deleted: false, detail: "session not found" };

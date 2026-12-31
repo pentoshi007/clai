@@ -62,6 +62,7 @@ export function consumePlanSuggestionInput(
 ): PlanSuggestionSubmit | undefined {
   if (awaitingPlanSuggestion !== services.session) return undefined;
   awaitingPlanSuggestion = undefined;
+  if (services.session.identity === "hacker") return undefined;
   const feedback = text.trim();
   if (!feedback) {
     services.session.notice("info", "no plan changes entered — draft unchanged");
@@ -117,6 +118,7 @@ async function compactResearchForImplement(
 }
 
 export async function implementPlan(services: AppServices): Promise<void> {
+  if (services.session.identity === "hacker") return;
   const plan = services.plan.current();
   if (!plan) return;
   if (isPlanSuccessful(plan)) return;
@@ -145,6 +147,7 @@ export async function implementPlan(services: AppServices): Promise<void> {
 }
 
 export async function discardPlan(services: AppServices): Promise<void> {
+  if (services.session.identity === "hacker") return;
   planDecisionHandled = true;
   awaitingPlanSuggestion = undefined;
   dismissPlanConfirmIfOpen(services, "discard");
@@ -166,13 +169,16 @@ export function beginPlanSuggestion(services: AppServices): void {
   );
 }
 
-export async function promptPlanApprovalIfNeeded(services: AppServices): Promise<void> {
-  if (services.session.isPlanApproved()) return;
-  if (services.overlay.isOpen()) return;
-  if (awaitingPlanSuggestion) return;
-
+function approvalDraft(services: AppServices) {
+  if (services.session.identity === "hacker" || services.session.isPlanApproved()) return;
   const plan = services.plan.current();
-  if (!plan || plan.status !== "draft" || plan.tasks.length === 0) return;
+  if (plan?.status === "draft" && plan.tasks.length > 0) return plan;
+}
+
+export async function promptPlanApprovalIfNeeded(services: AppServices): Promise<void> {
+  if (services.overlay.isOpen() || awaitingPlanSuggestion) return;
+  const plan = approvalDraft(services);
+  if (!plan) return;
 
   planDecisionHandled = false;
 
@@ -195,7 +201,7 @@ export async function promptPlanApprovalIfNeeded(services: AppServices): Promise
     },
   );
 
-  if (planDecisionHandled) return;
+  if (planDecisionHandled || approvalDraft(services) !== plan) return;
 
   if (decision === "implement") await implementPlan(services);
   else if (decision === "discard") await discardPlan(services);

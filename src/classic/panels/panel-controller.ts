@@ -13,6 +13,7 @@ import {
 } from "./pager-panel.js";
 import type { PanelEffect } from "./panel-effect.js";
 import { applyPanelEffects, openPanelJobTail } from "./panel-effects.js";
+import { toggleFinding } from "./findings-panel.js";
 import { planKey } from "./plan-panel.js";
 import { pickerFiltered, pickerInitialState, pickerKey } from "./picker-panel.js";
 import {
@@ -150,6 +151,13 @@ export class PanelController {
     if (overlay.kind === "question") return question.editing && this.handleKey("escape");
     if (overlay.kind !== "pager" || (!pager.finding && pager.query === "")) return false;
     return this.handleKey("escape");
+  }
+
+  toggleFindingAt(index: number): void {
+    const pane = this.deps.plan();
+    if (!pane || !("findings" in pane)) return;
+    const plan = toggleFinding(pane, this.snapshot.plan, index);
+    this.publish({ ...this.snapshot, plan });
   }
 
   handlePlanKey(chord: string, focused: boolean): boolean {
@@ -339,74 +347,64 @@ export class PanelController {
     this.syncOverlay(next);
   }
 
+  private syncPicker(state: Extract<OverlayState, { kind: "picker" }>, base: PanelSnapshot): void {
+    const previous = this.snapshot.overlay;
+    if (state.request.preserveSelection && previous.kind === "picker" && previous.onSelect === state.onSelect) {
+      const picker = this.snapshot.picker;
+      const selected = pickerFiltered(previous.request, picker.query)[picker.cursor]?.value;
+      const options = pickerFiltered(state.request, picker.query);
+      const index = options.findIndex((option) => option.value === selected);
+      const cursor = index >= 0 ? index : Math.min(picker.cursor, Math.max(0, options.length - 1));
+      this.publish({ ...base, picker: { ...picker, cursor } });
+      return;
+    }
+    this.publish({ ...base, picker: pickerInitialState(state.request, state.position) });
+    return;
+  }
+
+  private syncPager(state: Extract<OverlayState, { kind: "pager" }>, base: PanelSnapshot): void {
+    const pagerMarkdown = resolvePagerMarkdownMode(state.body, state.markdown);
+    this.publish({
+      ...base,
+      pager: {
+        ...PAGER_INITIAL_STATE,
+        format: pagerMarkdown === "force" ? "formatted" : "raw",
+        follow: state.source?.isGrowing?.() ?? false,
+      },
+      pagerBody: state.body,
+      pagerMarkdown,
+      pagerLive: state.source?.watch !== undefined,
+      pagerPageOffset: 0,
+    });
+    this.pagerSource.activate(state);
+  }
+
   private syncOverlay(state: OverlayState): void {
     this.pagerSource.deactivate();
+    if (!this.deps.overlay.hasAgentPrompt()) this.snapshot.secret.buffer.clear();
     const base: PanelSnapshot = {
       ...this.snapshot,
+      question: EMPTY_SNAPSHOT_BASE.question,
       overlay: state,
       kind: state.kind,
     };
+    if (state.kind === "picker") return this.syncPicker(state, base);
+    if (state.kind === "pager") return this.syncPager(state, base);
+    this.publish({ ...base, ...this.initialPanelState(state) });
+  }
+
+  private initialPanelState(state: OverlayState): Partial<PanelSnapshot> {
     switch (state.kind) {
-      case "picker": {
-        const previous = this.snapshot.overlay;
-        if (state.request.preserveSelection && previous.kind === "picker" && previous.onSelect === state.onSelect) {
-          const picker = this.snapshot.picker;
-          const selected = pickerFiltered(previous.request, picker.query)[picker.cursor]?.value;
-          const options = pickerFiltered(state.request, picker.query);
-          const index = options.findIndex((option) => option.value === selected);
-          const cursor = index >= 0 ? index : Math.min(picker.cursor, Math.max(0, options.length - 1));
-          this.publish({ ...base, picker: { ...picker, cursor } });
-          return;
-        }
-        this.publish({ ...base, picker: pickerInitialState(state.request, state.position) });
-        return;
-      }
-      case "pager": {
-        const pagerMarkdown = resolvePagerMarkdownMode(state.body, state.markdown);
-        this.publish({
-          ...base,
-          pager: {
-            ...PAGER_INITIAL_STATE,
-            format: pagerMarkdown === "force" ? "formatted" : "raw",
-            follow: state.source?.isGrowing?.() ?? false,
-          },
-          pagerBody: state.body,
-          pagerMarkdown,
-          pagerLive: state.source?.watch !== undefined,
-          pagerPageOffset: 0,
-        });
-        this.pagerSource.activate(state);
-        return;
-      }
-      case "jobs":
-        this.publish({ ...base, jobs: JOBS_INITIAL_STATE });
-        return;
-      case "secret":
-        this.publish({
-          ...base,
-          secret:
-            this.snapshot.overlay.kind === "pager"
-              ? this.snapshot.secret
-              : secretInitialState(state.request.initialValue),
-        });
-        return;
-      case "text-editor":
-        this.publish({ ...base, textEditor: textEditorInitialState(state.request) });
-        return;
-      case "scope-editor":
-        this.publish({ ...base, scope: scopeInitialState(state.request) });
-        return;
-      case "question":
-        this.publish({ ...base, question: questionFlowInitialState(state.request) });
-        return;
-      case "keys-editor":
-        this.publish({ ...base, keys: keysInitialState(state.request) });
-        return;
-      case "prompt-actions":
-        this.publish({ ...base, promptActions: PROMPT_ACTIONS_INITIAL_STATE });
-        return;
-      default:
-        this.publish(base);
+      case "jobs": return { jobs: JOBS_INITIAL_STATE };
+      case "secret": return {
+        secret: this.snapshot.overlay.kind === "pager" ? this.snapshot.secret : secretInitialState(state.request.initialValue),
+      };
+      case "text-editor": return { textEditor: textEditorInitialState(state.request) };
+      case "scope-editor": return { scope: scopeInitialState(state.request) };
+      case "question": return { question: questionFlowInitialState(state.request) };
+      case "keys-editor": return { keys: keysInitialState(state.request) };
+      case "prompt-actions": return { promptActions: PROMPT_ACTIONS_INITIAL_STATE };
+      default: return {};
     }
   }
 

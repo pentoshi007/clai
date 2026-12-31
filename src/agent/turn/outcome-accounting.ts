@@ -84,7 +84,7 @@ const governorMessage = (
   if (reflects <= 1) {
     return `PROGRESS GOVERNOR: ${reason}. Reassess the current premise and choose the next action that can produce criterion-linked evidence.`;
   }
-  if (reflects === 2) {
+  if (reflects === 2 && !autonomousHacker) {
     return (
       `PROGRESS GOVERNOR: ${reason}. Update the plan to match what you now know — ` +
       "task.update the current task, task.add the discovery, or task.update done what the evidence already settles — before running more tools."

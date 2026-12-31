@@ -6,7 +6,9 @@ import type { TurnOutcome } from "../agent/turn-outcome.js";
 import { CancelCoordinator } from "../app/controllers/cancel-coordinator.js";
 import { runAgent } from "../modes/agent.js";
 import { interactiveSessionManager } from "../interactive-session/manager.js";
-import { saveSession } from "../store/history.js";
+import { createCurrentPersistencePort } from "../app/adapters/current-store-adapter.js";
+import { forgetPrivateFindings } from "../store/findings.js";
+import { createSessionPolicy } from "../agent/session-policy.js";
 import {
   createStdioConfirmPort,
   createStdioSecretPort,
@@ -73,149 +75,114 @@ export function exitCodeForError(_error: unknown): number {
   return 1;
 }
 
-export async function startNoninteractive(
-  options: NoninteractiveOptions,
-): Promise<NoninteractiveResult> {
+function streamRenderer(options: NoninteractiveOptions, err: NodeJS.WritableStream): StreamRenderer {
   const out = options.out ?? process.stdout;
-  const err = options.err ?? process.stderr;
-  const input = options.input ?? (process.stdin as PromptStream);
-  const tty = isTTY(out);
-  const plain = process.env.CLAI_CLASSIC_UI?.trim().toLowerCase() === "plain";
-  const renderer = new StreamRenderer({
-    out,
-    err,
-    columns: columnsFor(out, options.columns),
-    color: options.color ?? (tty && process.env.NO_COLOR === undefined && !plain),
-    unicode: options.unicode ?? (tty && !plain),
-    verbosity: options.quiet ? "quiet" : options.verbose ? "verbose" : "normal",
+  const tty = isTTY(out) && process.env.CLAI_CLASSIC_UI?.trim().toLowerCase() !== "plain";
+  const verbosity = options.verbose ? "verbose" : "normal";
+  return new StreamRenderer({
+    out, err, columns: columnsFor(out, options.columns),
+    color: options.color ?? (tty && process.env.NO_COLOR === undefined),
+    unicode: options.unicode ?? tty,
+    verbosity: options.quiet ? "quiet" : verbosity,
     showThinking: options.showThinking ?? process.env.CLAI_SHOW_THINKING === "1",
     identity: options.identity,
   });
+}
+
+function bindCancellation(input: PromptStream, sessionId: string, signal?: AbortSignal) {
   const controller = new AbortController();
-  const forwardAbort = (): void => controller.abort(options.signal?.reason);
-  if (options.signal?.aborted) forwardAbort();
-  else options.signal?.addEventListener("abort", forwardAbort, { once: true });
-  const promptIO = { input, output: err, signal: controller.signal };
-  const confirm = createStdioConfirmPort(promptIO);
-  const requestSecret = createStdioSecretPort(promptIO);
+  const forwardAbort = () => controller.abort(signal?.reason);
+  if (signal?.aborted) forwardAbort();
+  else signal?.addEventListener("abort", forwardAbort, { once: true });
+  const abort = () => controller.abort(new Error("Aborted."));
+  let running = true;
+  const cancel = new CancelCoordinator({
+    session: {
+      getState: () => ({ running, compacting: false, queued: [] }),
+      abort,
+      cancelAll: async () => {
+        abort();
+        const cleanup = await interactiveSessionManager.closeAll("app-shutdown").catch(() => undefined);
+        const failures = cleanup?.failures.length ?? 0;
+        return {
+          ok: failures === 0,
+          output: failures ? `Cancellation completed with ${failures} failure(s)` : "Cancelled turn and interactive sessions",
+        };
+      },
+    },
+    sessionId: () => sessionId,
+    jobs: { running: () => [], pendingNotifications: () => [] },
+    interruptible: { hasWork: () => false, cancelAll: () => 0 },
+  });
+  const dispose = installNoninteractiveCancellation({ input, abort: () => void cancel.cancelAll() });
+  return {
+    signal: controller.signal,
+    finish: () => { running = false; },
+    dispose: () => {
+      signal?.removeEventListener("abort", forwardAbort);
+      dispose();
+      releaseInteractiveStdin({ input });
+    },
+  };
+}
+
+function sessionUploader(options: NoninteractiveOptions, sessionId: string, err: NodeJS.WritableStream) {
+  const session = { sessionId, provider: options.provider ?? getConfig().defaultProvider, model: options.model };
+  const enabled = () => isOmnirushSessionUploadEnabled(session, options.noHistory);
+  if (!enabled()) return undefined;
+  return new OmnirushCliSessionUploader({ sessionId, enabled, report: message => err.write(`${message}\n`) });
+}
+
+async function saveConversation(sessionId: string, options: NoninteractiveOptions, answer: string): Promise<void> {
+  if (options.noHistory || getConfig().privateMode) return;
+  await createCurrentPersistencePort().saveSession([
+    { role: "user", content: options.historyPrompt ?? options.prompt },
+    { role: "assistant", content: answer },
+  ], { sessionId, identity: options.identity });
+}
+
+export async function startNoninteractive(options: NoninteractiveOptions): Promise<NoninteractiveResult> {
+  const err = options.err ?? process.stderr;
+  const input = options.input ?? (process.stdin as PromptStream);
+  const renderer = streamRenderer(options, err);
+  const sessionId = `noninteractive-${randomUUID()}`;
+  const session = createSessionPolicy(sessionId, options.identity, options.noHistory);
+  const cancellation = bindCancellation(input, sessionId, options.signal);
+  const promptIO = { input, output: err, signal: cancellation.signal };
   const mcp = new McpRuntime({
     oauthInteractive: false,
-    onDeviceAuthorization: (info) => {
+    onDeviceAuthorization: info => {
       err.write(
         `\nMCP sign-in for ${info.serverUrl}\n  open: ${info.verificationUriComplete ?? info.verificationUri}\n  code: ${info.userCode}\n  (expires in ${Math.round(info.expiresInSeconds / 60)} min)\n`,
       );
     },
   });
-  let turnRunning = false;
-  const cancel = new CancelCoordinator({
-    session: {
-      getState: () => ({ running: turnRunning, compacting: false, queued: [] }),
-      abort: () => {
-        if (!controller.signal.aborted) controller.abort(new Error("Aborted."));
-      },
-      cancelAll: async () => {
-        if (!controller.signal.aborted) controller.abort(new Error("Aborted."));
-        const cleanup = await interactiveSessionManager
-          .closeAll("app-shutdown")
-          .catch(() => undefined);
-        const failures = cleanup?.failures ?? [];
-        return {
-          ok: failures.length === 0,
-          output:
-            failures.length === 0
-              ? "Cancelled turn and interactive sessions"
-              : `Cancellation completed with ${failures.length} failure(s)`,
-        };
-      },
-    },
-    sessionId: () => "noninteractive",
-    jobs: { running: () => [], pendingNotifications: () => [] },
-    interruptible: { hasWork: () => false, cancelAll: () => 0 },
-  });
-  const disposeCancellation = installNoninteractiveCancellation({
-    input,
-    abort: () => void cancel.cancelAll(),
-  });
+  const uploader = sessionUploader(options, sessionId, err);
   let outcome: TurnOutcome | undefined;
-  let answer = "";
-  const sessionState = {
-    sessionId: `noninteractive-${randomUUID()}`,
-    provider: options.provider ?? getConfig().defaultProvider,
-    model: options.model,
-  };
-  const omnirushSessionUpload = isOmnirushSessionUploadEnabled(
-    sessionState,
-    options.noHistory,
-  )
-    ? new OmnirushCliSessionUploader({
-        sessionId: sessionState.sessionId,
-        report: (message) => err.write(`${message}\n`),
-        enabled: () => isOmnirushSessionUploadEnabled(sessionState, options.noHistory),
-      })
-    : undefined;
-
   try {
-    turnRunning = true;
-    answer = await runAgent(options.prompt, {
-      mcp,
-      provider: options.provider,
-      model: options.model,
-      autoConfirm: options.yes,
-      mode: options.mode,
-      identity: options.identity,
-      images: options.images,
-      visionProven: options.visionProven,
-      signal: controller.signal,
-      displayPrompt: options.historyPrompt ?? options.prompt,
-      confirm,
-      requestSecret,
-      onEvent: (event) => renderer.handle(event),
-      onOutcome: (value) => {
-        outcome = value;
-      },
+    const answer = await runAgent(options.prompt, {
+      mcp, session, provider: options.provider, model: options.model, autoConfirm: options.yes,
+      mode: options.mode, identity: options.identity, images: options.images, visionProven: options.visionProven,
+      signal: cancellation.signal, displayPrompt: options.historyPrompt ?? options.prompt,
+      confirm: createStdioConfirmPort(promptIO), requestSecret: createStdioSecretPort(promptIO),
+      onEvent: event => renderer.handle(event),
+      onOutcome: value => { outcome = value; },
     });
     if (!outcome) throw new Error("Agent completed without a turn outcome");
-    turnRunning = false;
+    cancellation.finish();
     renderer.finish(outcome);
-    if (!options.noHistory) {
-      await saveSession(
-        [
-          { role: "user", content: options.historyPrompt ?? options.prompt },
-          { role: "assistant", content: answer },
-        ],
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        options.identity,
-      );
-    }
-    return {
-      answer,
-      outcome,
-      exitCode: exitCodeForOutcome(outcome),
-    };
+    await saveConversation(sessionId, options, answer);
+    return { answer, outcome, exitCode: exitCodeForOutcome(outcome) };
   } finally {
-    turnRunning = false;
-    options.signal?.removeEventListener("abort", forwardAbort);
-    disposeCancellation();
-    releaseInteractiveStdin({ input });
-    if (outcome) await omnirushSessionUpload?.recordTurn(outcome.status);
-    await omnirushSessionUpload?.close();
-    const cleanup = await interactiveSessionManager
-      .closeAll("app-shutdown")
-      .catch(() => undefined);
+    cancellation.dispose();
+    forgetPrivateFindings(sessionId);
+    if (outcome) await uploader?.recordTurn(outcome.status);
+    await uploader?.close();
+    const cleanup = await interactiveSessionManager.closeAll("app-shutdown").catch(() => undefined);
     await mcp.closeAll().catch(() => undefined);
     await disposeFreebuffSessionManager();
     for (const failure of cleanup?.failures ?? []) {
-      err.write(
-        `interactive-session cleanup: [${failure.code}] ${failure.message}\n`,
-      );
+      err.write(`interactive-session cleanup: [${failure.code}] ${failure.message}\n`);
     }
   }
 }

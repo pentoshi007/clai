@@ -19,7 +19,7 @@ const implement = (title: string, ...scope: string[]): SubagentAssignment => ({
   title, prompt: `Fix ${title}`, cwd, provider: "openai", model: "test", mode: "implement", scope: normalizeScope(scope, cwd),
 });
 
-function harness(integration: SubagentIntegration = { status: "applied", files: [{ path: "src/auth/login.ts", change: "modified" }] }) {
+function harness(integration: SubagentIntegration = { status: "applied", files: [{ path: "src/auth/login.ts", change: "modified" }] }, identity: "developer" | "hacker" = "developer") {
   const work: { input: SubagentWorkerInput; resolve: (report: string) => void; reject: (error: Error) => void }[] = [];
   const ops = {
     prepare: vi.fn(async ({ id }: { id: string }): Promise<SubagentWorkspace> => ({
@@ -30,7 +30,10 @@ function harness(integration: SubagentIntegration = { status: "applied", files: 
     remove: vi.fn(async () => undefined),
     available: vi.fn(async () => true),
   } satisfies SubagentWorkspaceOps;
+  const requestSecret = vi.fn(async () => undefined);
   const manager = new SubagentManager("parent", {
+    identity: () => identity,
+    requestSecret,
     workspaces: ops,
     worker: (input) => new Promise<string>((resolvePromise, reject) => {
       work.push({ input, resolve: resolvePromise, reject });
@@ -39,7 +42,7 @@ function harness(integration: SubagentIntegration = { status: "applied", files: 
   });
   manager.setEnabled(true);
   managers.push(manager);
-  return { manager, work, ops };
+  return { manager, work, ops, requestSecret };
 }
 
 const managers: SubagentManager[] = [];
@@ -198,4 +201,24 @@ it("revokes implementation on mode change without letting late completion merge"
   await expect(manager.integrate(id, "apply")).rejects.toThrow(/agent mode/);
   manager.setImplementationAllowed(true);
   await expect(manager.integrate(id, "discard")).resolves.toMatchObject({ integration: { status: "discarded" } });
+});
+
+it.each(["developer", "hacker"] as const)("does not let a %s worker choose the masked prompt's identity", async identity => {
+  const { manager, work, requestSecret } = harness(undefined, identity);
+  manager.start(implement("Build", "src/auth"));
+  await settle();
+  const child = work[0]!.input;
+  if (identity === "hacker") {
+    expect(child.requestSecret).toBeUndefined();
+    return;
+  }
+  const operation = new AbortController();
+  const prompt = { title: "Administrator access", prompt: "sudo", requester: "main" as const };
+  await child.requestSecret!({ ...prompt, signal: operation.signal });
+  expect(requestSecret).toHaveBeenCalledWith(expect.objectContaining({ requester: { number: 1, title: "Build" } }));
+  operation.abort();
+  expect(requestSecret).toHaveBeenCalledWith(expect.objectContaining({ signal: expect.objectContaining({ aborted: true }) }));
+  await child.requestSecret!({ ...prompt, signal: new AbortController().signal });
+  manager.stop(child.run.id);
+  expect(requestSecret).toHaveBeenLastCalledWith(expect.objectContaining({ signal: expect.objectContaining({ aborted: true }) }));
 });

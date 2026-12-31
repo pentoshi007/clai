@@ -138,7 +138,8 @@ describe("progress governor nudges", () => {
     expect(notes).toHaveLength(2);
     expect(notes.every((note) => !/stop and report/i.test(note.content))).toBe(true);
     expect(notes[0]!.content).toContain("repetitive work requires reflection");
-    expect(notes[1]!.content).toContain("Update the plan");
+    expect(notes[1]!.content).toContain("reopening condition");
+    expect(notes[1]!.content).not.toMatch(/Update the plan|task\.(?:add|update)/);
 
     wiring.state.lastGovernorReason = undefined;
     wiring.state.governorReflects = 2;

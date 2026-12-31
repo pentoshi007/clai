@@ -2,6 +2,7 @@ import type { ToolDefinition } from "../types.js";
 import { toSnakeWireName, toWireName } from "../llm/tool-protocol.js";
 import { byName, knownDefinitions } from "./definitions/selection.js";
 import { USER_ASK_TOOL_NAME } from "./user-ask.js";
+import { FINDING_TOOL_NAMES } from "./definitions/findings.js";
 import { TURN_END_TOOL_NAME } from "../agent/turn-end.js";
 export { TURN_END_TOOL_NAME };
 export { TOOL_DEFINITIONS } from "./definitions/aggregate.js";
@@ -53,6 +54,7 @@ export function mcpAgentToolNames(askMode: boolean): string[] {
 
 export const NON_REGISTRY_TOOL_NAMES = new Set([
   ...RUNNER_META_TOOL_NAMES,
+  ...FINDING_TOOL_NAMES,
   ...MCP_AGENT_TOOL_NAMES,
   TURN_END_TOOL_NAME,
   "agent.handoff",

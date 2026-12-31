@@ -321,6 +321,7 @@ export class SubagentManager {
   private readonly onOperationUsage: ((snapshot: OperationUsageSnapshot, subagentId: string) => void) | undefined;
   private readonly authorize: SubagentToolAuthorizer | undefined;
   private readonly askUser: SubagentWorkerInput["askUser"];
+  private readonly requestSecret: SubagentWorkerInput["requestSecret"];
   private readonly acquirePrompt: SubagentWorkerInput["acquirePrompt"];
   private readonly mcp: McpRuntime | undefined;
   private readonly workspaces: SubagentWorkspaceOps;
@@ -338,6 +339,7 @@ export class SubagentManager {
       onOperationUsage?: (snapshot: OperationUsageSnapshot, subagentId: string) => void;
       authorize?: SubagentToolAuthorizer;
       askUser?: SubagentWorkerInput["askUser"];
+      requestSecret?: SubagentWorkerInput["requestSecret"];
       acquirePrompt?: SubagentWorkerInput["acquirePrompt"];
       mcp?: McpRuntime | undefined;
       workspaces?: SubagentWorkspaceOps;
@@ -351,6 +353,7 @@ export class SubagentManager {
     this.onOperationUsage = options.onOperationUsage;
     this.authorize = options.authorize;
     this.askUser = options.askUser;
+    this.requestSecret = options.requestSecret;
     this.acquirePrompt = options.acquirePrompt;
     this.mcp = options.mcp;
     this.workspaces = options.workspaces ?? DEFAULT_WORKSPACE_OPS;
@@ -1394,6 +1397,22 @@ export class SubagentManager {
     };
   }
 
+  private workerPrompts(child: Child, signal: AbortSignal): Pick<SubagentWorkerInput, "askUser" | "acquirePrompt" | "authorize" | "requestSecret"> {
+    const number = [...this.children.keys()].indexOf(child.run.id) + 1;
+    const requester = { number, title: child.run.title };
+    const origin = (operation?: AbortSignal) => ({ requester, signal: operation ? AbortSignal.any([signal, operation]) : signal });
+    const ask = this.askUser;
+    const authorize = this.authorize;
+    const developer = this.identity?.() === "developer" && !child.run.role;
+    const secret = developer && modeOf(child.run) === "implement" ? this.requestSecret : undefined;
+    return {
+      acquirePrompt: this.acquirePrompt,
+      authorize: authorize && ((call, decision, context) => authorize(call, decision, origin(context?.signal))),
+      requestSecret: secret && (request => secret({ ...request, ...origin(request.signal) })),
+      askUser: ask && (request => ask({ ...request, ...origin(request.signal) })),
+    };
+  }
+
   private launch(child: Child, followup?: SubagentFollowup): void {
     const controller = new AbortController();
     const pauser = new AbortController();
@@ -1420,14 +1439,12 @@ export class SubagentManager {
       return this.workerContext.run(true, () => this.worker({
         ...hooks, run: this.snapshot(child.run), identity: this.identity?.(), signal: controller.signal, followup, modelChain,
         ...(this.mcp ? { mcp: this.mcp } : {}),
-        ...(this.authorize ? { authorize: this.authorize } : {}),
         contextLimitTokens: () => child.run.contextLimitTokens,
         pause: pauser.signal,
-        ...(this.askUser ? { askUser: this.askUser } : {}),
-        ...(this.acquirePrompt ? { acquirePrompt: this.acquirePrompt } : {}),
-        ...(workspace ? { workspace, authorize: this.authorize, siblings: () => this.siblings(id),
+        ...this.workerPrompts(child, AbortSignal.any([controller.signal, pauser.signal])),
+        ...(workspace ? { workspace, siblings: () => this.siblings(id),
           recordMutation: (path: string) => { if (child.controller === controller) (child.touched ??= new Set()).add(path); },
-        } : child.run.role ? { authorize: this.authorize, siblings: () => this.siblings(id) } : {}),
+        } : child.run.role ? { siblings: () => this.siblings(id) } : {}),
         recordOperationUsage: (snapshot) => { if (!this.disposed) this.onOperationUsage?.(snapshot, id); },
         recordPromptCache: (observation) => {
           if (this.disposed) return;

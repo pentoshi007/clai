@@ -1,3 +1,5 @@
+import { classifyToolCall } from "../../safety/classifier.js";
+import { runToolCall } from "../../tools/registry.js";
 import { createSessionPolicy, type SessionPolicy } from "../session-policy.js";
 import { LoopGuard } from "../loop-guard.js";
 import { handlePlanTool } from "../plan/handle-plan-tool.js";
@@ -14,7 +16,7 @@ import type { SessionPlan } from "../../store/plan.js";
 import type { Identity } from "../../identity.js";
 import type { ToolCall, ToolDefinition, ToolResult } from "../../types.js";
 import { MAILBOX_LIMITS } from "./mailbox.js";
-import type { SubagentMessagePriority } from "./types.js";
+import type { SubagentMessagePriority, SubagentToolAuthorizer } from "./types.js";
 
 const titles = { type: "array", minItems: 1, items: { type: "string" } };
 
@@ -48,7 +50,7 @@ const sendTool = def(MAIN_SEND_TOOL, "Send the main agent a short finding or que
 
 const definition = (name: string): ToolDefinition => TOOL_DEFINITIONS.find((tool) => tool.name === name)!;
 
-export const SESSION_TOOLS: readonly ToolDefinition[] = [...PLAN_TOOLS, sendTool];
+export const SESSION_TOOLS: readonly ToolDefinition[] = [...PLAN_TOOLS, sendTool, definition(USER_ASK_TOOL_NAME)];
 
 export const HACKER_SESSION_TOOLS: readonly ToolDefinition[] = [
   sendTool,
@@ -76,15 +78,17 @@ export interface SessionToolPorts {
   readonly onPlan: (plan: SessionPlan) => void;
   readonly allowedTools?: ReadonlySet<string> | undefined;
   readonly sendToMain?: ((text: string, priority?: SubagentMessagePriority) => void) | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly authorize?: SubagentToolAuthorizer | undefined;
   readonly askUser?: QuestionPort["ask"] | undefined;
-  readonly acquirePrompt?: (() => Promise<() => void>) | undefined;
+  readonly acquirePrompt?: ((signal?: AbortSignal) => Promise<() => void>) | undefined;
   readonly responder?: ChildResponderPorts | undefined;
   readonly onLoopReset?: (() => void) | undefined;
 }
 
 let fallbackMutex: PromptMutex | undefined;
 
-const defaultAcquirePrompt = (): Promise<() => void> => (fallbackMutex ??= createPromptMutex()).acquire();
+const defaultAcquirePrompt = (signal?: AbortSignal): Promise<() => void> => (fallbackMutex ??= createPromptMutex()).acquire(signal);
 
 function taskList(plan: SessionPlan): string {
   return plan.tasks.map((task) => `[${task.id}] ${task.state} · ${task.title}`).join("\n");
@@ -101,15 +105,36 @@ export class SessionTools {
 
   async run(call: ToolCall): Promise<ToolResult> {
     if (this.ports.allowedTools && !this.ports.allowedTools.has(call.name)) throw new Error(`Tool denied: ${call.name}`);
+    if (this.handlesCredential(call.name)) return this.credential(call);
     if (call.name === MAIN_SEND_TOOL) return this.send(call);
     if (call.name === USER_ASK_TOOL_NAME) return this.ask(call);
     if (call.name === JOB_READ_TOOL) return this.readJob(call);
     if (call.name === LOOP_RESET_TOOL) return this.resetLoop();
-    if (!PLAN_TOOL_NAMES.has(call.name)) throw new Error(`Tool denied: ${call.name}`);
+    return this.plan(call);
+  }
+
+  private async plan(call: ToolCall): Promise<ToolResult> {
+    if (this.policy.identity === "hacker" || !PLAN_TOOL_NAMES.has(call.name)) throw new Error(`Tool denied: ${call.name}`);
     const result = await handlePlanTool(call, this.policy, { loopGuard: this.guard, step: 0, autoApprove: true });
     if (!result.plan) return { ok: result.ok, output: result.modelNote };
     this.ports.onPlan(result.plan);
     return { ok: result.ok, output: `${result.modelNote}\n${taskList(result.plan)}` };
+  }
+
+  handlesCredential(name: string): boolean {
+    return this.policy.identity === "developer" && (name === "creds.list" || name === "creds.get");
+  }
+
+  private async credential(call: ToolCall): Promise<ToolResult> {
+    const { authorize, signal } = this.ports;
+    signal?.throwIfAborted();
+    const decision = classifyToolCall(call);
+    if (decision.level === "block") return { ok: false, output: decision.reason };
+    if (call.name === "creds.get" && !await authorize?.(call, decision, { signal })) {
+      return { ok: false, output: "Credential access was not approved." };
+    }
+    signal?.throwIfAborted();
+    return runToolCall(call, { signal, sessionId: this.policy.sessionId });
   }
 
   private send(call: ToolCall): ToolResult {
@@ -121,7 +146,10 @@ export class SessionTools {
   }
 
   private async ask(call: ToolCall): Promise<ToolResult> {
-    const result = await askUserQuestions({ ask: this.ports.askUser, acquirePrompt: this.ports.acquirePrompt ?? defaultAcquirePrompt }, call);
+    const result = await askUserQuestions({
+      ask: this.ports.askUser, signal: this.ports.signal, identity: this.policy.identity,
+      acquirePrompt: this.ports.acquirePrompt ?? defaultAcquirePrompt,
+    }, call);
     return { ok: result.ok, output: result.output, ...(result.ok ? {} : { exitCode: 1 }) };
   }
 

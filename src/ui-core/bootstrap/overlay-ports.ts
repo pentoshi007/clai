@@ -8,6 +8,7 @@ import type { ToolCall } from "../../types.js";
 import type { ConfirmationPort, ToolConfirmationContext } from "../../app/ports/confirm-port.js";
 import type { SecretPort } from "../../app/ports/secret-port.js";
 import type { QuestionPort } from "../../app/ports/question-port.js";
+import { promptTitle } from "../rendering/prompt-title.js";
 import type { OverlayController } from "../controllers/overlay-controller.js";
 import {
   PENTEST_PROMPT_TEXT,
@@ -85,12 +86,11 @@ export function createOverlayConfirmPort(overlay: OverlayController): Confirmati
           },
         );
       }
-      return overlay.openConfirm({
-        kind: "tool",
-        prompt: toolPromptText(call),
-        reason,
-        review,
-      });
+      const prompt = toolPromptText(call);
+      if (!context?.requester) return overlay.openConfirm({ kind: "tool", prompt, reason, review });
+      const title = promptTitle(context, call.name);
+      const request = { ...context, kind: "tool" as const, prompt: `${title}\n${reason}\n${prompt}`, review };
+      return await overlay.queuePrompt(request, () => overlay.openConfirm(request)) ?? false;
     },
     async confirmPentest(call?: ToolCall): Promise<boolean> {
       return overlay.openConfirm({
@@ -109,9 +109,16 @@ export function createOverlayConfirmPort(overlay: OverlayController): Confirmati
 }
 
 export function createOverlayQuestionPort(overlay: OverlayController): QuestionPort["ask"] {
-  return (request) => overlay.openQuestions(request);
+  return request => {
+    const view = { ...request, requester: request.requester ?? "main" as const };
+    return overlay.queuePrompt(view, () => overlay.openQuestions(view));
+  };
 }
 
 export function createOverlaySecretPort(overlay: OverlayController): SecretPort["request"] {
-  return (request) => overlay.openSecret({ ...request, review: request.operation ? formatOperationReview(request.operation) : { title: `Review · ${request.title}`, body: reviewDisplayText(request.prompt) } });
+  return request => {
+    const review = request.operation ? formatOperationReview(request.operation) : { title: `Review · ${request.title}`, body: reviewDisplayText(request.prompt) };
+    const view = { ...request, requester: request.requester ?? "main" as const, review };
+    return overlay.queuePrompt(view, () => overlay.openSecret(view));
+  };
 }

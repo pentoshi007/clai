@@ -1,4 +1,5 @@
 import { isAbsolute, resolve } from "node:path";
+import { requiresWorkerConsent } from "./worker-approval.js";
 import { classifyToolCall, isPentestToolCall } from "../../safety/classifier.js";
 import { TOOL_DEFINITIONS } from "../../tools/definitions.js";
 import type { ToolRunOptions } from "../../tools/tool-types.js";
@@ -145,7 +146,7 @@ async function authorize(context: ImplementCallContext, call: ToolCall): Promise
   const subject = sourceView(context, call);
   const decision = classifyToolCall(subject);
   if (decision.level === "block") throw new Error(`Blocked: ${call.name} — ${decision.reason}. Use a safer allowed method.`);
-  const gated = decision.level === "confirm" || isPentestToolCall(subject);
+  const gated = decision.level === "confirm" || requiresWorkerConsent(subject) || isPentestToolCall(subject);
   if (!gated) return;
   if (!context.authorize || !(await context.authorize(subject, decision))) {
     throw new Error(`Denied by the session permission policy: ${call.name} — ${decision.reason}. Report what remains under Handoff.`);

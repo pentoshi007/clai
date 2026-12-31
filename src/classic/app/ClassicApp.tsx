@@ -36,12 +36,14 @@ import { CompletionPanel } from "../panels/CompletionPanel.js";
 import { PanelHost } from "../panels/panel-host.js";
 import { PanelSelectionContext } from "../panels/PanelFrame.js";
 import { PlanPanel } from "../panels/PlanPanel.js";
+import { visibleFindings } from "../panels/findings-panel.js";
+import { panelBodyOrigin, panelBodyHeight, panelBodyWidth } from "../panels/panel-frame.js";
 import { planBodyRowsWanted } from "../panels/plan-panel.js";
 import { completionOverlayRows } from "../panels/completion-rows.js";
 import { overlaySize } from "../../ui-core/layout/overlay-size.js";
 import { footerShowsLocation } from "../../ui-core/layout/compute-layout.js";
-import { createClassicAppWiring, overlayDemandContext, type ClassicAppWiring } from "./app-wiring.js";
-import { introInputFor, useFeed } from "./use-feed.js";
+import { createClassicAppWiring, overlayDemandContext, type ClassicAppWiring, type ClassicAppSnapshot } from "./app-wiring.js";
+import { introInputFor, useFeed, type FeedSnapshot } from "./use-feed.js";
 import { stickyPromptBlock, stickyPromptLine, stickyScrollDirection, type StickyScrollState } from "../feed/sticky-prompt.js";
 import { createStickyVisibility, type StickyPhase } from "../../ui-core/rendering/sticky-visibility.js";
 import { FindBar } from "../panels/FindBar.js";
@@ -62,22 +64,9 @@ export function statusRowText(input: {
   );
 }
 
-export function ClassicApp(
-  { wiring: providedWiring }: { readonly wiring?: ClassicAppWiring } = {},
-): ReactNode {
-  const provided = useServices();
-  const wiring = useMemo(
-    () => providedWiring ?? createClassicAppWiring({ services: provided, mouse: provided.capabilities.mouse }),
-    [providedWiring, provided],
-  );
-  useEffect(() => {
-    if (providedWiring) return;
-    return () => wiring.dispose();
-  }, [providedWiring, wiring]);
-  const snapshot = useSyncExternalStore(wiring.subscribe, wiring.getSnapshot, wiring.getSnapshot);
-  const find = useSyncExternalStore(wiring.find.subscribe, wiring.find.getSnapshot, wiring.find.getSnapshot);
+function useChromeLayout(wiring: ClassicAppWiring, snapshot: ClassicAppSnapshot, bodyTop: number) {
   const { session, composer, panel, plan, columns, rows, agents, agentRun } = snapshot;
-  const { services } = agents;
+  const find = useSyncExternalStore(wiring.find.subscribe, wiring.find.getSnapshot, wiring.find.getSnapshot);
   const contentColumns = columns - agentRailWidth(agents.tabs, columns);
   const expanded = panel.kind === "picker" || panel.kind === "pager";
   const expandedSize = overlaySize(columns, rows);
@@ -86,13 +75,7 @@ export function ClassicApp(
   const completionOpen = panel.kind === "none" && composer.menu.kind !== "none";
   const panelContext = overlayDemandContext(panel);
   const findVisible = !panelContext && !completionOpen && find.open;
-  const overlay = panelContext
-    ? { kind: panelContext, rowsWanted: wiring.panels.rowsWanted() }
-    : completionOpen
-      ? { kind: "picker" as const, rowsWanted: completionOverlayRows(rows) }
-      : findVisible
-        ? { kind: "transcript-search" as const, rowsWanted: FIND_BAR_ROWS, minRows: FIND_BAR_ROWS }
-        : undefined;
+  const overlay = overlayDemand(wiring, panelContext, completionOpen, findVisible, rows);
   const composerTextRows = useMemo(
     () => composerTextRowsWanted({ columns, text: composer.state.text }),
     [columns, composer.state.text],
@@ -109,10 +92,35 @@ export function ClassicApp(
     agentInfoRows: agentRun ? agentInfoHeight(agentRun, agents.infoExpanded, snapshot.now) : 0,
     goalVisible: goalVisible(session.goal),
     planVisible: snapshot.planVisible && plan !== undefined,
-    planRowsWanted: plan ? planBodyRowsWanted(plan, shellWidth) : 0,
+    planRowsWanted: plan ? planBodyRowsWanted(plan, shellWidth, panel.plan) : 0,
     overlay,
   };
   const layout = allocateChrome(demand);
+  const statusTop = bodyTop + layout.total - layout.status;
+  const stickyTop = bodyTop + layout.toast;
+  const composerTop = statusTop - layout.composer + 1;
+  return {
+    contentColumns, shellPadding, shellWidth, expanded, expandedSize, completionOpen, panelContext,
+    findVisible, find, layout, bodyTop, statusTop, stickyTop, composerTop,
+  };
+}
+
+type ChromeGeometry = ReturnType<typeof useChromeLayout>;
+
+function overlayDemand(
+  wiring: ClassicAppWiring, panel: ReturnType<typeof overlayDemandContext>,
+  completion: boolean, find: boolean, rows: number,
+): ChromeDemand["overlay"] {
+  if (panel) return { kind: panel, rowsWanted: wiring.panels.rowsWanted() };
+  if (completion) return { kind: "picker", rowsWanted: completionOverlayRows(rows) };
+  if (find) return { kind: "transcript-search", rowsWanted: FIND_BAR_ROWS, minRows: FIND_BAR_ROWS };
+  return undefined;
+}
+
+function useTranscript(wiring: ClassicAppWiring, snapshot: ClassicAppSnapshot, geometry: ChromeGeometry) {
+  const { agents, session } = snapshot;
+  const { services } = agents;
+  const { shellWidth, expanded, layout, find, shellPadding, stickyTop } = geometry;
   const cfg = getConfig();
   const intro = useMemo(
     () => (agents.id === MAIN_AGENT_ID ? introInputFor(services) : undefined),
@@ -154,21 +162,18 @@ export function ClassicApp(
     () => (find.open && findMatches.length > 0 ? feedHighlight(findMatches, findActive) : undefined),
     [find.open, findMatches, findActive],
   );
-  const standaloneLabel = providedWiring === undefined ? "clai classic · ctrl+C twice to exit" : undefined;
-  const phase = wiring.contextLimitEditingValue ? "suspended" : session.running ? "running" : "idle";
-  const metaLabel = formatComposerMeta(
-    session.provider ?? cfg.defaultProvider,
-    session.model ?? cfg.defaultModel,
-    cfg.permissions,
-    composerEffortLabel(
-      session.provider ?? cfg.defaultProvider,
-      session.model ?? cfg.defaultModel,
-      session.thinking,
-    ),
-  );
-  const statusInput: StatusViewInput = {
+  useEffect(() => wiring.observeFeed(feed, selectionDocument), [wiring, feed, selectionDocument]);
+  useEffect(() => wiring.setTranscriptSelectionGeometry({ left: shellPadding, top: stickyTop }), [wiring, shellPadding, stickyTop]);
+  return { feed, selection, selectionDocument, findMatches, findActive, highlight, cfg };
+}
+
+function statusView(
+  wiring: ClassicAppWiring, snapshot: ClassicAppSnapshot, feed: FeedSnapshot, geometry: ChromeGeometry,
+): StatusViewInput {
+  const { session, composer, columns, plan } = snapshot;
+  const { layout } = geometry;
+  return {
     ink: feed.ink,
-    // Full terminal width, like the composer above it and the OpenTUI status line.
     columns,
     allocatedRows: layout.status,
     contextChip: session.contextChip,
@@ -193,20 +198,47 @@ export function ClassicApp(
     identity: session.identity,
     historyLength: session.historyLength,
   };
+}
+
+function useComposerFrame(
+  wiring: ClassicAppWiring, snapshot: ClassicAppSnapshot, geometry: ChromeGeometry,
+  transcript: ReturnType<typeof useTranscript>, statusInput: StatusViewInput,
+) {
+  const { session, columns, agentRun, composer, agents: { services } } = snapshot;
+  const { expanded, layout, composerTop, statusTop } = geometry;
+  const { feed, cfg } = transcript;
+  const provider = session.provider ?? cfg.defaultProvider;
+  const model = session.model ?? cfg.defaultModel;
+  const metaLabel = formatComposerMeta(provider, model, cfg.permissions, composerEffortLabel(provider, model, session.thinking));
   const switcherColumns = expanded ? undefined : identitySwitcherHitColumns(statusInput);
   const identitySwitchHint = switcherColumns === undefined
     ? undefined
     : identitySwitchHintLabel(session.identity, { kittyKeyboard: services.capabilities.kittyKeyboard });
+  const currentPhase = wiring.contextLimitEditingValue ? "suspended" : session.running ? "running" : "idle";
   const frame = useMemo(
-    () => composerFrame({ columns, allocatedRows: layout.composer, text: composer.state.text, mode: session.mode, followUpMode: session.followUpMode, phase, unicode: feed.ink.unicode, metaLabel, themeHint: services.capabilities.themeHint, identity: session.identity, identitySwitchHint, subagent: agentRun !== undefined }),
-    [columns, layout.composer, composer.state.text, session.mode, session.followUpMode, phase, feed.ink.unicode, metaLabel, services.capabilities.themeHint, session.identity, identitySwitchHint, agentRun !== undefined],
+    () => composerFrame({ columns, allocatedRows: layout.composer, text: composer.state.text, mode: session.mode, followUpMode: session.followUpMode, phase: currentPhase, unicode: feed.ink.unicode, metaLabel, themeHint: services.capabilities.themeHint, identity: session.identity, identitySwitchHint, subagent: agentRun !== undefined }),
+    [columns, layout.composer, composer.state.text, session.mode, session.followUpMode, currentPhase, feed.ink.unicode, metaLabel, services.capabilities.themeHint, session.identity, identitySwitchHint, agentRun !== undefined],
   );
   const blinkOn = Math.floor(snapshot.animationTick / 2) % 2 === 0;
   const frameWithBlink = useMemo(() => ({ ...frame, showCaret: frame.showCaret && blinkOn }), [frame, blinkOn]);
-  const chipColumns = expanded ? undefined : contextLimitChipColumns(statusInput);
+  useEffect(() => wiring.setComposerTextWidth(frame.textWidth), [wiring, frame.textWidth]);
+  useEffect(() => {
+    wiring.composerPointerGeometry = expanded ? undefined : { left: COMPOSER_TEXT_LEFT, top: composerTop };
+    return () => { wiring.composerPointerGeometry = undefined; };
+  }, [wiring, expanded, composerTop]);
+  useStatusControls(wiring, expanded ? undefined : statusInput, switcherColumns, statusTop);
+  return frameWithBlink;
+}
+
+function useStatusControls(
+  wiring: ClassicAppWiring,
+  status: StatusViewInput | undefined,
+  switcherColumns: ReturnType<typeof identitySwitcherHitColumns> | undefined,
+  statusTop: number,
+) {
+  const chipColumns = status && contextLimitChipColumns(status);
   const chipLeft = chipColumns?.left;
   const chipWidth = chipColumns?.width ?? 0;
-  const statusTop = (standaloneLabel === undefined ? 0 : 1) + layout.total - layout.status;
   useEffect(() => {
     wiring.contextLimitHitRegion = chipLeft === undefined
       ? undefined
@@ -229,17 +261,10 @@ export function ClassicApp(
     };
     return () => { wiring.identitySwitcherHitRegions = undefined; };
   }, [wiring, developerLeft, developerWidth, hackerLeft, hackerWidth, statusTop]);
+}
 
-  useEffect(() => wiring.observeFeed(feed, selectionDocument), [wiring, feed, selectionDocument]);
-  useEffect(
-    () => wiring.setTranscriptSelectionGeometry({
-      left: shellPadding,
-      top: (standaloneLabel === undefined ? 0 : 1) + layout.toast,
-    }),
-    [wiring, shellPadding, standaloneLabel, layout.toast],
-  );
-  useEffect(() => wiring.setComposerTextWidth(frame.textWidth), [wiring, frame.textWidth]);
-  const composerTop = statusTop - layout.composer + 1;
+function useStickyPrompt(wiring: ClassicAppWiring, geometry: ChromeGeometry, feed: FeedSnapshot) {
+  const { expanded, shellWidth, shellPadding, stickyTop } = geometry;
   const stickyDirection = useRef<StickyScrollState>({ scrollAbove: 0, totalRows: 0, up: false, moves: 0 });
   stickyDirection.current = stickyScrollDirection(stickyDirection.current, feed.window);
   const stickyMoves = stickyDirection.current.moves;
@@ -250,12 +275,16 @@ export function ClassicApp(
   const stickyBlock = expanded || stickyPhase === "hidden" ? undefined : stickyPromptBlock(feed.window, feed.blocks, stickyDirection.current.up);
   const stickyItem = stickyBlock ? feed.context.state.byId.get(stickyBlock.itemId) : undefined;
   const stickyLine = stickyItem?.kind === "user" ? stickyPromptLine(feed.ink, stickyItem.text, shellWidth, stickyPhase === "fading") : undefined;
-  const stickyTop = (standaloneLabel === undefined ? 0 : 1) + layout.toast;
   const stickyKey = stickyLine !== undefined ? stickyBlock?.key : undefined;
   useEffect(() => {
     wiring.stickyPromptHitRegion = stickyKey === undefined ? undefined : { left: shellPadding, top: stickyTop, width: shellWidth, blockKey: stickyKey };
     return () => { wiring.stickyPromptHitRegion = undefined; };
   }, [wiring, stickyKey, shellPadding, stickyTop, shellWidth]);
+  return stickyLine;
+}
+
+function useJumpToLatest(wiring: ClassicAppWiring, geometry: ChromeGeometry, feed: FeedSnapshot) {
+  const { expanded, layout, shellWidth, shellPadding, stickyTop } = geometry;
   const jumpVisible = !expanded && !wiring.contextLimitEditingValue && feed.window.offset > 0 && layout.liveTail > 0;
   const jump = jumpVisible
     ? jumpToLatestOverlay({ ink: feed.ink, columns: shellWidth, row: feed.window.rows[layout.liveTail - 1]?.line ?? "" })
@@ -267,6 +296,18 @@ export function ClassicApp(
     wiring.jumpToLatestHitRegion = jumpLeft === undefined ? undefined : { left: jumpLeft, top: jumpTop, width: jumpWidth };
     return () => { wiring.jumpToLatestHitRegion = undefined; };
   }, [wiring, jumpLeft, jumpTop, jumpWidth]);
+  return jump;
+}
+
+function useFeedOverlays(wiring: ClassicAppWiring, geometry: ChromeGeometry, feed: FeedSnapshot) {
+  const stickyLine = useStickyPrompt(wiring, geometry, feed);
+  const jump = useJumpToLatest(wiring, geometry, feed);
+  return { stickyLine, jump };
+}
+
+function useNotices(wiring: ClassicAppWiring, snapshot: ClassicAppSnapshot, geometry: ChromeGeometry, feed: FeedSnapshot) {
+  const { panel, agents: { services } } = snapshot;
+  const { expanded, expandedSize, layout, shellWidth, shellPadding, bodyTop, composerTop } = geometry;
   const toasts = toastLayout({
     ink: feed.ink, columns: shellWidth, allocatedRows: expanded ? 0 : layout.toast, toasts: snapshot.toasts,
     viewFull: services.overlay.canOpenPager() ? { chord: panel.kind === "none" } : undefined,
@@ -274,16 +315,18 @@ export function ClassicApp(
   useEffect(() => {
     wiring.viewFullHitRegions = viewFullHitRegions({
       services, panels: wiring.panels, ink: feed.ink, panel, size: expandedSize,
-      toasts: { buttons: toasts.buttons, left: shellPadding, top: standaloneLabel === undefined ? 0 : 1 },
+      toasts: { buttons: toasts.buttons, left: shellPadding, top: bodyTop },
       goalStrip: !expanded && layout.goal > 0 ? { left: shellPadding, top: composerTop - 1 - layout.goal, width: shellWidth } : undefined,
     });
     return () => { wiring.viewFullHitRegions = []; };
   });
-  useEffect(() => {
-    wiring.composerPointerGeometry = expanded ? undefined : { left: COMPOSER_TEXT_LEFT, top: composerTop };
-    return () => { wiring.composerPointerGeometry = undefined; };
-  }, [wiring, expanded, composerTop]);
-  const bodyTop = standaloneLabel === undefined ? 0 : 1;
+  return toasts;
+}
+
+function useAgentRail(wiring: ClassicAppWiring, snapshot: ClassicAppSnapshot, geometry: ChromeGeometry, feed: FeedSnapshot) {
+  const { agents, columns, agentRun } = snapshot;
+  const { services } = agents;
+  const { expanded, layout, shellWidth, shellPadding, contentColumns, bodyTop } = geometry;
   const bodyRows = chromeBodyRows(layout);
   const { stdout } = useStdout();
   const railGraphics = useMemo(
@@ -309,22 +352,66 @@ export function ClassicApp(
       : { left: shellPadding, top: agentInfoTop, width: shellWidth, height: layout.agentInfo };
     return () => { wiring.agentInfoHitRegion = undefined; };
   }, [wiring, expanded, layout.agentInfo, agentInfoTop, shellPadding, shellWidth]);
+  return { railLines, agentLines };
+}
 
+function usePanelSlot(
+  wiring: ClassicAppWiring, snapshot: ClassicAppSnapshot, geometry: ChromeGeometry, transcript: ReturnType<typeof useTranscript>,
+): ReactNode {
+  const { plan, panel, composer } = snapshot;
+  const { expanded, expandedSize, layout, shellWidth, shellPadding, stickyTop, panelContext, completionOpen, find, findVisible } = geometry;
+  const { feed, findActive, findMatches } = transcript;
   const panelLeft = expanded ? expandedSize.marginX : shellPadding;
   const panelTop = expanded ? expandedSize.marginTop : stickyTop + layout.liveTail + layout.plan;
+  useEffect(() => {
+    if (expanded || !layout.plan || !plan || !("findings" in plan)) return;
+    const origin = panelBodyOrigin(shellWidth, layout.plan);
+    const visible = visibleFindings(plan, panel.plan, shellWidth, panelBodyHeight(layout.plan));
+    wiring.findingsHitRegion = {
+      left: shellPadding + origin.left, top: panelTop - layout.plan + origin.top,
+      width: panelBodyWidth(shellWidth), indices: visible.map(row => row.detail ? -1 : row.index),
+    };
+    return () => { wiring.findingsHitRegion = undefined; };
+  }, [wiring, expanded, layout.plan, plan, panel.plan, shellWidth, shellPadding, panelTop]);
   const panelSelectionTarget = useMemo(
     () => ({ selection: wiring.panelSelection, left: panelLeft, top: panelTop }),
     [wiring, panelLeft, panelTop],
   );
-  const panelSlot = panelContext ? (
+  if (panelContext) return (
     <PanelSelectionContext.Provider value={panelSelectionTarget}>
       <PanelHost controller={wiring.panels} ink={feed.ink} columns={expanded ? expandedSize.width : shellWidth} rows={expanded ? expandedSize.height : layout.overlay} jobs={snapshot.jobs} now={snapshot.now} />
     </PanelSelectionContext.Provider>
-  ) : completionOpen ? (
-    <CompletionPanel ink={feed.ink} menu={composer.menu} active={composer.active} columns={shellWidth} rows={layout.overlay} />
-  ) : findVisible ? (
-    <FindBar ink={feed.ink} columns={shellWidth} rows={layout.overlay} find={find} matchCount={findMatches.length} activeIndex={findActive} />
-  ) : undefined;
+  );
+  if (completionOpen) return <CompletionPanel ink={feed.ink} menu={composer.menu} active={composer.active} columns={shellWidth} rows={layout.overlay} />;
+  if (findVisible) return <FindBar ink={feed.ink} columns={shellWidth} rows={layout.overlay} find={find} matchCount={findMatches.length} activeIndex={findActive} />;
+  return undefined;
+}
+
+export function ClassicApp(
+  { wiring: providedWiring }: { readonly wiring?: ClassicAppWiring } = {},
+): ReactNode {
+  const provided = useServices();
+  const wiring = useMemo(
+    () => providedWiring ?? createClassicAppWiring({ services: provided, mouse: provided.capabilities.mouse }),
+    [providedWiring, provided],
+  );
+  useEffect(() => {
+    if (providedWiring) return;
+    return () => wiring.dispose();
+  }, [providedWiring, wiring]);
+  const snapshot = useSyncExternalStore(wiring.subscribe, wiring.getSnapshot, wiring.getSnapshot);
+  const { session, composer, panel, plan, columns, rows, agents: { services } } = snapshot;
+  const standaloneLabel = providedWiring === undefined ? "clai classic · ctrl+C twice to exit" : undefined;
+  const geometry = useChromeLayout(wiring, snapshot, standaloneLabel === undefined ? 0 : 1);
+  const { expanded, expandedSize, shellWidth, shellPadding, layout } = geometry;
+  const transcript = useTranscript(wiring, snapshot, geometry);
+  const { feed, selectionDocument, selection, highlight } = transcript;
+  const statusInput = statusView(wiring, snapshot, feed, geometry);
+  const frameWithBlink = useComposerFrame(wiring, snapshot, geometry, transcript, statusInput);
+  const { stickyLine, jump } = useFeedOverlays(wiring, geometry, feed);
+  const toasts = useNotices(wiring, snapshot, geometry, feed);
+  const { railLines, agentLines } = useAgentRail(wiring, snapshot, geometry, feed);
+  const panelSlot = usePanelSlot(wiring, snapshot, geometry, transcript);
 
   if (expanded) return <Box width={columns} height={rows} paddingX={expandedSize.marginX} paddingTop={expandedSize.marginTop}>{panelSlot}</Box>;
 

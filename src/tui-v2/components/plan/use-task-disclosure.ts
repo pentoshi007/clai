@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useState, type Dispatch, type Ref, type RefObject, type SetStateAction } from "react";
 import type { Renderable, ScrollBoxRenderable } from "@opentui/core";
-import type { PlanTask, SessionPlan } from "../../../store/plan.js";
+import type { PaneDocument } from "../../../ui-core/controllers/findings-controller.js";
+import type { PlanTask } from "../../../store/plan.js";
 import {
   moveTaskSelection,
   reconcileTaskDisclosure,
@@ -18,7 +19,7 @@ export interface TaskDisclosureBinding {
   readonly setState: Dispatch<SetStateAction<TaskDisclosureState>>;
 }
 
-export function useTaskDisclosureBinding(plan: SessionPlan | undefined, inherited?: TaskDisclosureBinding): TaskDisclosureBinding {
+export function useTaskDisclosureBinding(plan: PaneDocument | undefined, inherited?: TaskDisclosureBinding): TaskDisclosureBinding {
   const tasks = useMemo(() => inherited?.tasks ?? (plan ? orderPlanTasksForDisplay(plan.tasks) : []), [inherited?.tasks, plan?.tasks]);
   const [stored, setStored] = useState<TaskDisclosureState>(() => reconcileTaskDisclosure({ planKey: "", selectedId: undefined, expanded: new Set() }, plan, tasks));
   const state = inherited?.state ?? reconcileTaskDisclosure(stored, plan, tasks);
@@ -48,16 +49,10 @@ export function revealTaskHeader(scroll: ScrollBoxRenderable | null, taskId: str
   else if (bottom > scroll.scrollTop + scroll.viewport.height) scroll.scrollTo(bottom - scroll.viewport.height);
 }
 
-export function useTaskDisclosure(
-  plan: SessionPlan | undefined,
-  scrollRef: RefObject<ScrollBoxRenderable | null>,
-  interactionRef: Ref<PlanInteractionPort> | undefined,
-  inherited?: TaskDisclosureBinding,
-) {
-  const { state, tasks, setState } = useTaskDisclosureBinding(plan, inherited);
+function useHeaderAlignment(scrollRef: RefObject<ScrollBoxRenderable | null>, tasks: readonly PlanTask[], expandedCount: number): void {
   useEffect(() => {
     const scroll = scrollRef.current;
-    if (!scroll || state.expanded.size > 0) return;
+    if (!scroll || expandedCount > 0) return;
     let previous = scroll.scrollTop;
     let aligning = false;
     const alignTitle = (): void => {
@@ -90,7 +85,17 @@ export function useTaskDisclosure(
       scroll.viewport.off("resized", alignTitle);
       scroll.content.off("resized", alignTitle);
     };
-  }, [scrollRef, tasks, state.expanded.size]);
+  }, [scrollRef, tasks, expandedCount]);
+}
+
+export function useTaskDisclosure(
+  plan: PaneDocument | undefined,
+  scrollRef: RefObject<ScrollBoxRenderable | null>,
+  interactionRef: Ref<PlanInteractionPort> | undefined,
+  inherited?: TaskDisclosureBinding,
+) {
+  const { state, tasks, setState } = useTaskDisclosureBinding(plan, inherited);
+  useHeaderAlignment(scrollRef, tasks, state.expanded.size);
   const update = useCallback((operation: (current: TaskDisclosureState) => TaskDisclosureState, keyboardFocusVisible: boolean): void => {
     setState((current) => {
       const next = operation(reconcileTaskDisclosure(current, plan, tasks));

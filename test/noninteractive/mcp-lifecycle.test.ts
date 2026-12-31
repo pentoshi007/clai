@@ -42,9 +42,8 @@ vi.mock("../../src/interactive-session/manager.js", () => ({
   },
 }));
 
-vi.mock("../../src/store/history.js", () => ({
-  saveSession: async () => undefined,
-}));
+const upsertSession = vi.hoisted(() => vi.fn());
+vi.mock("../../src/store/history.js", () => ({ upsertSession }));
 
 vi.mock("../../src/noninteractive/readline-prompts.js", () => ({
   releaseInteractiveStdin: () => undefined,
@@ -74,6 +73,18 @@ describe("noninteractive MCP lifecycle", () => {
     expect(result.answer).toBe("done");
     expect(receivedOptions).toHaveLength(1);
     expect(receivedOptions[0]?.mcp).toBeDefined();
+    expect(receivedOptions[0]?.session?.noHistory).toBe(true);
+    expect(upsertSession).not.toHaveBeenCalled();
     expect(lifecycle).toEqual(["agent:run", "mcp:close"]);
   });
+});
+
+it("uses the same one-shot session ID for the tool runtime and the saved record", async () => {
+  const input = new PassThrough();
+  await startNoninteractive({ prompt: "answer", mode: "agent", identity: "hacker", input, out: new PassThrough(), err: new PassThrough() });
+  const session = receivedOptions.at(-1)?.session;
+  expect(session?.sessionId).toMatch(/^noninteractive-/);
+  expect(upsertSession).toHaveBeenCalledOnce();
+  expect(upsertSession.mock.calls[0]?.[0]).toBe(session?.sessionId);
+  expect(upsertSession.mock.calls[0]?.at(-1)).toBe("hacker");
 });

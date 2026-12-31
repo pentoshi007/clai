@@ -42,7 +42,7 @@ try {
     answers = services.ports.askUser!(request);
   });
   assert.ok(setup.renderer.root.findDescendantById("question-modal"), frame);
-  assert.match(frame, /STORAGE 1\/2/);
+  assert.match(frame, /MAIN · STORAGE 1\/2/);
   assert.match(frame, /Which session store should the API use\?/);
   assert.match(frame, /1\. Postgres \(Recommended\)/);
   assert.match(frame, /3\. Type your own answer/);
@@ -93,6 +93,34 @@ try {
     await settle(() => setup.mockInput.pressEnter());
     assert.deepEqual(await answers, [{ selected: ["Enter value"], inputs: [{ label: "Enter value", value: "fixture123" }] }]);
   }
+  const cancel = new AbortController();
+  const child = { questions: request.questions.slice(0, 1), requester: { number: 2, title: "Review docs" } };
+  const active = await settle(() => {
+    skipped = services.ports.askUser!({ ...child, signal: cancel.signal });
+    answers = services.ports.askUser!({ ...child, requester: { number: 3, title: "Review UI" } });
+  });
+  assert.match(active, /SUB-2 · STORAGE · REVIEW DOCS/);
+  await settle(() => setup.mockInput.pressKey("3"));
+  await settle(() => setup.mockInput.pasteBracketedText("old draft"));
+  const next = await settle(() => cancel.abort());
+  assert.equal(await skipped, undefined);
+  assert.match(next, /SUB-3 · STORAGE · REVIEW UI/);
+  assert.doesNotMatch(next, /old draft/);
+  await settle(() => setup.mockInput.pressKey("2"));
+  assert.deepEqual(await answers, [{ selected: ["Redis"] }]);
+  let password!: Promise<string | undefined>;
+  const masked = await settle(() => {
+    password = services.ports.requestSecret!({ requester: child.requester, title: "Administrator access", prompt: "Password for sudo" });
+    answers = services.ports.askUser!(request);
+  });
+  assert.match(masked, /SUB-2 · ADMINISTRATOR ACCESS · REVIEW DOCS/);
+  const typed = await settle(() => setup.mockInput.pasteBracketedText("dummy-password"));
+  assert.doesNotMatch(typed, /dummy-password/);
+  const after = await settle(() => setup.mockInput.pressEnter());
+  assert.equal(await password, "dummy-password");
+  assert.match(after, /MAIN · STORAGE 1\/2/);
+  await settle(() => setup.mockInput.pressEscape());
+  assert.equal(await answers, undefined);
   console.log("Native question modal passed");
 } finally {
   setup.renderer.destroy();

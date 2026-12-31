@@ -8,6 +8,7 @@ import { startSnappedSelection } from "../transcript/selection-snap.js";
 import { patchOpenTuiSelection } from "../../bootstrap/patch-opentui-selection.js";
 
 patchOpenTuiSelection();
+import type { PaneDocument } from "../../../ui-core/controllers/findings-controller.js";
 import type { PlanTask, SessionPlan } from "../../../store/plan.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
@@ -32,7 +33,7 @@ import type { PlanInteractionPort } from "./plan-interaction.js";
 
 export interface PlanViewProps {
   readonly theme: Theme;
-  readonly plan: SessionPlan | undefined;
+  readonly plan: PaneDocument | undefined;
   readonly services: AppServices;
   readonly onHide: () => void;
   readonly width?: number | undefined;
@@ -98,9 +99,8 @@ function ActionChip(props: {
   );
 }
 
-function PlanViewImpl(props: PlanViewProps): ReactNode {
-  countRender("PlanView");
-  const { theme, plan, services, onHide, width: widthProp, interactionRef } = props;
+function usePaneInteraction(props: PlanViewProps) {
+  const { plan, services, width: widthProp, interactionRef } = props;
   const focused = props.focused ?? services.focus.activeContext() === "plan";
   const scrollRef = useRef<ScrollBoxRenderable>(null);
   const paneRef = useRef<BoxRenderable>(null);
@@ -147,6 +147,39 @@ function PlanViewImpl(props: PlanViewProps): ReactNode {
     startSnappedSelection<Renderable>(renderer, event, regions);
   }
 
+  return { paneRef, scrollRef, disclosure, headerWidth, taskWidth, displayTasks, activeId, focused, toggleTask, trapWheel, onPaneMouseDown };
+}
+
+function EmptyPlan({ theme, hacker }: Pick<PlanViewProps, "theme"> & { readonly hacker: boolean }): ReactNode {
+  return (
+    <box style={{ flexDirection: "column", flexGrow: 1, justifyContent: "center", alignItems: "center", paddingLeft: 1, paddingRight: 1 }}>
+      <text selectable={false} content="◇" style={{ fg: theme.magenta, height: 1, attributes: TextAttributes.BOLD }} />
+      <text selectable content={hacker ? "No confirmed findings yet" : "No tasks yet"} style={{ fg: theme.foreground, height: 1, attributes: TextAttributes.BOLD, marginTop: 1 }} />
+      <text selectable content={hacker ? "Findings appear here" : "Plan a multi-step job,"} style={{ fg: theme.muted, height: 1, marginTop: 1 }} />
+      <text selectable content={hacker ? "once confirmed." : "then /implement."} style={{ fg: theme.muted, height: 1 }} />
+      <text selectable content="ctrl+H toggle · ctrl+P detail" style={{ fg: theme.cyan, height: 1, marginTop: 1 }} />
+    </box>
+  );
+}
+
+function FindingsHeader(props: { theme: Theme; count: number; width: number; onHide: () => void }): ReactNode {
+  const { theme, count, width, onHide } = props;
+  return (
+    <box id="plan-header" style={{ flexDirection: "column", width: "100%", flexShrink: 0, paddingLeft: 1, paddingRight: 1, paddingTop: 1 }}>
+      <box style={{ flexDirection: "row", width: "100%", height: 1, alignItems: "center", flexShrink: 0, gap: 1 }}>
+        <text selectable content={`Findings · ${count}`} style={{ fg: theme.foreground, height: 1, flexGrow: 1, attributes: TextAttributes.BOLD }} />
+        <ActionChip id="plan-hide" label="Hide" fg={theme.cyan} bg={theme.background.hex} onClick={onHide} />
+      </box>
+      <text selectable={false} content={"─".repeat(width)} style={{ fg: theme.border, height: 1, marginTop: 1, marginBottom: 1 }} />
+    </box>
+  );
+}
+
+function PlanViewImpl(props: PlanViewProps): ReactNode {
+  countRender("PlanView");
+  const { theme, plan, services, onHide } = props;
+  const hacker = services.session.identity === "hacker";
+  const { paneRef, scrollRef, disclosure, headerWidth, taskWidth, displayTasks, activeId, focused, toggleTask, trapWheel, onPaneMouseDown } = usePaneInteraction(props);
   return (
     <box
       id="plan-pane"
@@ -162,7 +195,9 @@ function PlanViewImpl(props: PlanViewProps): ReactNode {
       ) : null}
       {plan ? (
         <>
-          <PlanHeader theme={theme} plan={plan} services={services} width={headerWidth} onHide={onHide} />
+          {"findings" in plan
+            ? <FindingsHeader theme={theme} count={plan.tasks.length} width={headerWidth} onHide={onHide} />
+            : <PlanHeader theme={theme} plan={plan} services={services} width={headerWidth} onHide={onHide} />}
           <scrollbox
             id="plan-tasks"
             ref={scrollRef}
@@ -178,6 +213,7 @@ function PlanViewImpl(props: PlanViewProps): ReactNode {
               <TaskRow
                 key={task.id}
                 task={task}
+                finding={"findings" in plan}
                 theme={theme}
                 width={taskWidth}
                 active={task.id === activeId}
@@ -187,17 +223,11 @@ function PlanViewImpl(props: PlanViewProps): ReactNode {
                 onToggle={toggleTask}
               />
             ))}
-            {displayTasks.length === 0 ? <text selectable content="No tasks yet" style={{ fg: theme.muted, height: 1 }} /> : null}
+            {displayTasks.length === 0 ? <text selectable content={"findings" in plan ? plan.emptyText : "No tasks yet"} style={{ fg: theme.muted, height: 1 }} /> : null}
           </scrollbox>
         </>
       ) : (
-        <box style={{ flexDirection: "column", flexGrow: 1, justifyContent: "center", alignItems: "center", paddingLeft: 1, paddingRight: 1 }}>
-          <text selectable={false} content="◇" style={{ fg: theme.magenta, height: 1, attributes: TextAttributes.BOLD }} />
-          <text selectable content="No tasks yet" style={{ fg: theme.foreground, height: 1, attributes: TextAttributes.BOLD, marginTop: 1 }} />
-          <text selectable content="Plan a multi-step job," style={{ fg: theme.muted, height: 1, marginTop: 1 }} />
-          <text selectable content="then /implement." style={{ fg: theme.muted, height: 1 }} />
-          <text selectable content="ctrl+H toggle · ctrl+P detail" style={{ fg: theme.cyan, height: 1, marginTop: 1 }} />
-        </box>
+        <EmptyPlan theme={theme} hacker={hacker} />
       )}
     </box>
   );
@@ -284,6 +314,7 @@ function taskPanePrefix(task: PlanTask): string {
 }
 
 const TaskRow = memo(function TaskRow(props: {
+  finding: boolean;
   task: PlanTask;
   theme: Theme;
   width: number;
@@ -297,11 +328,11 @@ const TaskRow = memo(function TaskRow(props: {
   const stateColor = tokenFg(theme, taskRowColor(task));
   const titleColor = task.state === "pending" || task.state === "skipped" ? theme.foreground : stateColor;
   const bg = index % 2 === 0 ? theme.rowB : theme.background.hex;
-  const title = taskPaneTitle(task);
+  const title = props.finding ? task.title : taskPaneTitle(task);
   const expandable = hasTaskDetails(task);
   const titleLines = wrapTaskDisclosureTitle(title, width, expandable);
   const titleAttributes = task.state === "in_progress" || active ? TextAttributes.BOLD : TextAttributes.NONE;
-  const prefix = taskPanePrefix(task);
+  const prefix = props.finding ? "" : taskPanePrefix(task);
   const continuation = " ".repeat(prefix.length);
 
   return (

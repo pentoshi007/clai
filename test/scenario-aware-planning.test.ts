@@ -18,11 +18,11 @@ describe("pentestWorkflowDirective", () => {
     expect(directive).toContain("expected impact");
   });
 
-  it("uses an attack-surface ledger and branches discoveries without a fixed sequence", () => {
+  it("uses an evidence ledger without a fixed sequence or developer tasks", () => {
     const directive = pentestWorkflowDirective();
     expect(directive).toContain("attack-surface ledger");
-    expect(directive).toContain("tested/untested");
-    expect(directive).toContain("task.add/reprioritization");
+    expect(directive).toContain("tested/untested with evidence");
+    expect(directive).not.toMatch(/\btask\.(?:add|move|update)/);
     expect(directive).toContain("options—not a mandatory checklist or sequence");
     expect(directive).toContain("hypotheses");
   });
@@ -37,11 +37,8 @@ describe("pentestWorkflowDirective", () => {
     expect(directive.toLowerCase()).toMatch(/flag.*out-of-scope/);
   });
 
-  it("bases durable plans on evidence instead of a recon gate", () => {
-    const directive = pentestWorkflowDirective();
-    expect(directive).toContain("plan.create");
-    expect(directive).toContain("base it on evidence rather than a fixed recon gate");
-    expect(directive).toContain("preserve completed evidence");
+  it("leaves planning tools out of the hacker workflow", () => {
+    expect(pentestWorkflowDirective()).not.toMatch(/\bplan\.(?:create|update|clear)|plan mode/i);
   });
 });
 
@@ -49,7 +46,7 @@ describe("narrowNmapOperationDirective", () => {
   it("requires one scan and forbids automatic pentest expansion", () => {
     const directive = narrowNmapOperationDirective();
     expect(directive).toMatch(/exactly one nmap command via shell\.exec/i);
-    expect(directive).toMatch(/Do NOT call plan\.create/i);
+    expect(directive).not.toMatch(/plan\.create|task\.update/i);
     expect(directive).toMatch(/WHOIS, DNS, HTTP/i);
     expect(directive).toMatch(/backgroundJob\.id/i);
     expect(directive).toMatch(/Stop after reporting/i);
@@ -71,8 +68,7 @@ describe("looksLikePentestTask", () => {
 });
 
 describe("renderAgentSystemPrompt — pentest planning guidance", () => {
-  const toolList =
-    "shell.exec, fs.read, shell.exec, http.fetch, plan.create, task.update";
+  const toolList = "shell.exec, fs.read, http.fetch";
 
   it("renders evidence-driven pentest guidance without a fixed tool sequence", () => {
     const prompt = renderAgentSystemPrompt(toolList, { pentest: true });
@@ -80,7 +76,8 @@ describe("renderAgentSystemPrompt — pentest planning guidance", () => {
     expect(flat).toContain("Choose each next action by expected information or access gain");
     expect(flat).toContain("candidate dimensions—not a compulsory sequence");
     expect(flat).toContain("optional techniques");
-    expect(flat).toContain("Use plan.create when a durable roadmap adds value");
+    expect(flat).toContain("# SESSION FINDINGS");
+    expect(flat).not.toMatch(/plan\.create|task\.update|plan mode|ask mode/i);
     expect(flat).toContain("Continue while a realistic in-scope action can materially improve the result");
   });
 

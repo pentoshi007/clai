@@ -200,6 +200,7 @@ export function agentModeDirective(options?: {
   executionRulesInSystem?: boolean;
   identity?: Identity;
 }): string {
+  if (options?.identity === "hacker") return "AGENT MODE — answer questions without making changes. Act only on clear directives within scope. Report results, evidence and gaps.";
   if (!options?.executionRulesInSystem) {
     return detailedAgentModeDirective(options?.identity ?? "developer");
   }

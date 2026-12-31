@@ -6,6 +6,7 @@ import { deleteCredential, getCredential, getMachineSudoPassword, listCredential
 import { resetKnownSecrets } from "../src/security/known-secrets.js";
 import { redactSecretsCached, resetRedactionCache } from "../src/store/redaction-cache.js";
 import { credentialTools } from "../src/tools/credentials.js";
+import { SessionTools } from "../src/agent/subagents/session-tools.js";
 import { formatUserAnswers } from "../src/agent/turn/tool-execution/question-answers.js";
 import { getToolDefinitions } from "../src/tools/definitions/selection.js";
 
@@ -130,4 +131,20 @@ describe("encrypted credential vault", { timeout: process.platform === "win32" ?
     await expect(setMachineSudoPassword("two\nlines")).rejects.toThrow(/single/);
     expect((await getCredential(id))?.content).toBe(body);
   });
+});
+
+it("shares the encrypted /creds store with a developer worker only after individual consent", async () => {
+  const id = await saveCredential({ title: "Fixture entry", content: "sensitive-fixture" });
+  await setMachineSudoPassword("machine-fixture");
+  const input = { name: "creds.get", args: { id } };
+  const tools = new SessionTools("child", "developer", { onPlan() {} });
+  const list = await tools.run({ name: "creds.list", args: {} });
+  expect(list.output).toContain("Fixture entry");
+  expect(list.output).not.toMatch(/sensitive-fixture|machine-fixture/);
+  expect((await tools.run(input)).ok).toBe(false);
+  const approved = new SessionTools("child", "developer", { onPlan() {}, authorize: async () => true });
+  const entry = await approved.run(input);
+  expect(entry.sensitive).toBe(true);
+  expect(entry.output).toContain("sensitive-fixture");
+  expect((await approved.run({ name: "creds.get", args: { id: machineSudoId() } })).ok).toBe(false);
 });

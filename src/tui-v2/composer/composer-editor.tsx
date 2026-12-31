@@ -748,6 +748,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
   const rightMetrics = `${footer.rate ? (footer.context ? `${footer.rate} · ` : footer.rate) : ""}${footer.context ?? ""}`;
   const contextGap = footer.context || footer.rate ? 3 : 0;
   const leftSegmentsWidth = idleLeftSegmentsWidth({
+    identity: session.identity,
     width: props.width,
     hasDraft: props.hasDraft === true,
     cancelArmed: props.cancelArmed === true,
@@ -849,6 +850,7 @@ export const ComposerEditor = memo(function ComposerEditor(props: ComposerEditor
         editorRef={editorRef}
         focused={shouldOwnKeyboard}
         placeholder={composerPlaceholder({
+          identity: session.identity,
           phase: props.inputSuspended ? "suspended" : props.running ? "running" : "idle",
           followUpMode: delivery,
           width: inputWidth - COMPOSER_CHROME_COLUMNS,

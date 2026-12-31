@@ -287,8 +287,12 @@ async function syncDirectory(path: string): Promise<void> {
 }
 
 export async function rewriteSessionLog(sessionId: string, line: string): Promise<LogStamp> {
+  return replaceSessionFile(sessionId, SESSION_LOG_NAME, line);
+}
+
+export async function replaceSessionFile(sessionId: string, name: string, line: string): Promise<LogStamp> {
   await ensureSessionDir(sessionId);
-  const path = sessionLogPath(sessionId);
+  const path = join(sessionDirPath(sessionId), name);
   const temporary = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   const handle = await open(temporary, "wx", 0o600);
   let committed = false;

@@ -185,7 +185,7 @@ export function fitSegments(
 
 function tasksSegment(input: StatusViewInput): string {
   if (!(input.hasActivePlan || input.planVisible)) return "";
-  const action = tasksToggleLabel(input.planVisible, "lg").toLowerCase();
+  const action = input.identity === "hacker" ? "findings" : tasksToggleLabel(input.planVisible, "lg").toLowerCase();
   return paintKeyHint(input.ink, { key: "ctrl+H", action }, input.planVisible);
 }
 

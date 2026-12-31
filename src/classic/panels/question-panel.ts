@@ -1,3 +1,4 @@
+import { promptTitle } from "../../ui-core/rendering/prompt-title.js";
 import type { QuestionRequest } from "../../app/ports/question-port.js";
 import { currentQuestion, questionCancelHint, questionFlowKey, questionRowCount, type QuestionFlowState } from "../../ui-core/question/question-flow.js";
 import { questionRows, type QuestionRow } from "../../ui-core/question/question-rows.js";
@@ -88,7 +89,7 @@ export function questionView(input: QuestionViewInput): PanelFrameInput {
     ...rows.flatMap((row) => blockRows(ink, row, row.index === state.cursor))];
   return {
     ink, columns: input.columns, rows: input.rows,
-    title: `? ${question.header ?? "Question"}`,
+    title: `? ${promptTitle(request, question.header ?? "Question")}`,
     counter: request.questions.length > 1 ? `${state.index + 1}/${request.questions.length}` : undefined,
     borderColor: "accent", titlePlate: "accent", metaColor: "muted", hints: questionHints(input), body: body.slice(0, panelBodyHeight(input.rows)),
     source: question.question,

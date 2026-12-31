@@ -140,13 +140,7 @@ export async function resolveResumeTarget(
   }
 }
 
-export async function applySessionResume(
-  services: AppServices,
-  record: HistoryRecord,
-  identityOverride?: Identity,
-): Promise<ResumeOutcome> {
-  const plan = await services.plan.load(record.id);
-  clearActiveProjectRoot();
+async function restoredModel(record: HistoryRecord) {
   const fallback = await loadModelForSession(record.id);
   const provider = record.provider ?? fallback.provider;
   const model =
@@ -157,6 +151,11 @@ export async function applySessionResume(
   const storedThinking =
     record.thinking ??
     (await loadSessionModelBinding(record.id).catch(() => undefined))?.thinking;
+  return { provider, model, storedThinking };
+}
+
+async function restoreSessionState(services: AppServices, record: HistoryRecord, identity: Identity): Promise<void> {
+  const { provider, model, storedThinking } = await restoredModel(record);
   services.session.loadHistory(record.messages, {
     sessionId: record.id,
     title: record.name,
@@ -164,7 +163,7 @@ export async function applySessionResume(
     persistenceRevision: record.revision,
     provider,
     model,
-    identity: identityOverride ?? record.identity,
+    identity,
     transcript: record.transcript,
     ...(record.changes ? { changes: record.changes } : {}),
     ...(record.unsyncedItemIds?.length ? { unsyncedItemIds: record.unsyncedItemIds } : {}),
@@ -178,6 +177,24 @@ export async function applySessionResume(
         }
       : {}),
   });
+}
+
+function incompleteTranscript(record: HistoryRecord, state: TranscriptState, planTasks: number): boolean {
+  const length = record.transcript?.length ?? 0;
+  if (transcriptLooksIncomplete(length, record.messages)) return true;
+  return planTasks > 0 && length < 8 && ![...state.byId.values()].some(item => item.kind === "tool");
+}
+
+export async function applySessionResume(
+  services: AppServices,
+  record: HistoryRecord,
+  identityOverride?: Identity,
+): Promise<ResumeOutcome> {
+  const identity = identityOverride ?? record.identity ?? services.session.identity;
+  if (identity === "hacker") services.plan.clear();
+  const plan = identity === "hacker" ? undefined : await services.plan.load(record.id);
+  clearActiveProjectRoot();
+  await restoreSessionState(services, record, identity);
 
   const visual = prepareSessionVisualInput(record.transcript, record.messages);
   const hydrated = hydrateSessionVisual(visual.transcript, visual.messages);
@@ -194,21 +211,15 @@ export async function applySessionResume(
   );
 
   const itemCount = conversationItemCount(hydrated.state);
-  const toolCards = [...hydrated.state.byId.values()].filter(
-    (item) => item.kind === "tool",
-  ).length;
-  const incomplete =
-    transcriptLooksIncomplete(record.transcript?.length ?? 0, record.messages) ||
-    (Boolean(plan?.tasks?.length) &&
-      toolCards === 0 &&
-      (record.transcript?.length ?? 0) < 8);
+  const planTasks = plan?.tasks.length ?? 0;
+  const incomplete = incompleteTranscript(record, hydrated.state, planTasks);
 
   return {
     sessionId: record.id,
     title: record.name,
     itemCount,
     hasPlan: Boolean(plan),
-    planTasks: plan?.tasks?.length ?? 0,
+    planTasks,
     incomplete,
   };
 }

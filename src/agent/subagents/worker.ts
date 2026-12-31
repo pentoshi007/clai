@@ -1,4 +1,5 @@
 import { realpath, stat } from "node:fs/promises";
+import { publicToolResult } from "../../security/known-secrets.js";
 import { join } from "node:path";
 import { resolveToolDialect } from "../../llm/capability/tool-dialect.js";
 import { modelSupportsVision } from "../../llm/capabilities.js";
@@ -34,7 +35,8 @@ import { executeHackerCall, formatHackerOutput, hackerToolsForRoute, prepareHack
 import { jobManager } from "../../tools/jobs.js";
 import { loadScopeForSession } from "../../store/scope.js";
 import { scopeContextMessage } from "../scope-context.js";
-import { MCP_AGENT_TOOL_NAMES } from "../../tools/definitions.js";
+import { hackerToolDescription } from "../../tools/definitions/identity-descriptions.js";
+import { MCP_AGENT_TOOL_NAMES, PLAN_TOOL_NAMES } from "../../tools/definitions.js";
 import { mcpSearchDefinition } from "../../tools/definitions/mcp-search.js";
 import { MCP_CONTEXT_PREFIX, upsertKeyed } from "../injected-blocks.js";
 import type { McpRuntimeState } from "../../mcp/runtime.js";
@@ -200,17 +202,20 @@ class SubagentAttempt {
     if (run.role) this.hacker = this.hackerContext(run, checkpoint);
     this.subagentMcp = subagentMcpFor(input, this.hacker?.scopeGuard);
     if (input.responderLeaseId) this.responder = { leaseId: input.responderLeaseId, claimed: new Set(checkpoint?.responderClaimed ?? []) };
-    this.executor = new WorkerTools({
-      root, signal, slice, sessionId: this.sessionId, implement: this.implement, hacker: this.hacker, research: this.research, activity: this.activity,
-      session: this.buildSessionTools(input), mcp: this.subagentMcp, emit: (event) => input.emit(event), route: () => this.candidates[this.routeIndex]!,
-    });
+    this.executor = this.buildWorkerTools();
   }
 
-  private buildSessionTools(input: SubagentWorkerInput): SessionTools {
-    return new SessionTools(this.sessionId, this.identity, {
-      onPlan: (plan) => this.activity.plan(plan), allowedTools: this.profile.toolNames, sendToMain: input.sendToMain,
-      askUser: input.askUser, acquirePrompt: input.acquirePrompt, responder: this.responderPorts(),
+  private buildWorkerTools(): WorkerTools {
+    const { input, root, signal, slice, sessionId, implement, hacker, research, activity } = this;
+    const session = new SessionTools(sessionId, this.identity, {
+      signal, onPlan: plan => activity.plan(plan), allowedTools: this.profile.toolNames, sendToMain: input.sendToMain,
+      askUser: input.askUser, acquirePrompt: input.acquirePrompt, authorize: input.authorize, responder: this.responderPorts(),
       onLoopReset: () => this.repeats.forget(),
+    });
+    return new WorkerTools({
+      root, signal, slice, sessionId, implement, hacker, research, activity, session, mcp: this.subagentMcp,
+      requestSecret: this.identity === "developer" && !hacker ? input.requestSecret : undefined,
+      emit: event => input.emit(event), route: () => this.candidates[this.routeIndex]!,
     });
   }
 
@@ -365,17 +370,16 @@ class SubagentAttempt {
     const key = `${this.profile.role ?? this.profile.mode}|${route.provider}|${route.model}`;
     if (key === this.toolsRouteKey) return;
     this.toolsRouteKey = key;
-    const base = this.profile.role
-      ? hackerToolsForRoute(this.profile.role, route.provider, route.model)
-      : { tools: this.profile.tools, toolNames: this.profile.toolNames };
+    const { role } = this.profile;
+    const core = role
+      ? hackerToolsForRoute(role, route.provider, route.model).tools.filter(tool => !MCP_AGENT_TOOL_NAMES.has(tool.name))
+      : this.profile.tools;
     const extra = this.subagentMcp?.schemasForRoute(route.provider, route.model) ?? [];
-    const core = this.profile.role
-      ? base.tools.filter((tool) => !MCP_AGENT_TOOL_NAMES.has(tool.name))
-      : [...base.tools];
-    this.tools = [...structuredClone(core), ...extra];
-    this.allowedToolNames = !this.profile.role && !extra.length
-      ? base.toolNames
-      : new Set(this.tools.map((tool) => tool.name));
+    const tools = [...structuredClone(core), ...extra];
+    const hacker = this.identity === "hacker" || role;
+    const visible = (tool: ToolDefinition) => !PLAN_TOOL_NAMES.has(tool.name) && (role || !tool.name.startsWith("creds."));
+    this.tools = hacker ? tools.filter(visible).map(hackerToolDescription) : tools;
+    this.allowedToolNames = new Set(this.tools.map(tool => tool.name));
     this.toolTokens = estimateToolSchemaTokens(this.tools);
   }
 
@@ -481,9 +485,10 @@ class SubagentAttempt {
     this.signal.throwIfAborted();
     const index = this.pending!.next;
     const { result, ran } = await this.executor.run(call, index);
-    this.activity.settleTool(index, call, result);
+    const visible = publicToolResult(result);
+    this.activity.settleTool(index, call, visible);
     this.toolCalls += 1;
-    const repeats = this.research ? 0 : this.repeats.record(call, result);
+    const repeats = this.research ? 0 : this.repeats.record(call, visible);
     const progressed = this.research ? result.ok && !result.suppressedRepeat : ran && repeats === 1;
     this.appendResult(call, result, progressed);
     this.slice.checkAfterTool(progressed);
@@ -496,9 +501,15 @@ class SubagentAttempt {
     const allowance = Math.max(256, Math.floor((this.researchLimit - this.estimate()) * 3.3) - 1024);
     const formatted = this.profile.role ? formatHackerOutput(call.name, result, allowance) : formatWorkerOutput(call.name, result, allowance);
     const content = nativeSearchContent(call, result, pending.native, allowance) ?? formatted.output;
-    this.input.emit({ kind: "tool", text: formatted.output });
+    const output = result.sensitive ? publicToolResult(result).output : formatted.output;
+    this.input.emit({ kind: "tool", text: output });
     if (this.research || novel) this.modelOnlyRounds = 0;
-    this.messages.push(resultMessage(pending.native, call, content, formatted.ok));
+    const message = resultMessage(pending.native, call, content, formatted.ok);
+    if (result.sensitive) {
+      const placeholder = resultMessage(pending.native, call, output, formatted.ok);
+      this.meter.attachPrivateResult(placeholder, message, this.candidates[this.routeIndex]!);
+      this.messages.push(placeholder);
+    } else this.messages.push(message);
     const images = mcpImageMessage(call, result);
     if (images) this.messages.push(images);
     this.pending = { ...pending, next: pending.next + 1 };
@@ -573,11 +584,11 @@ class SubagentAttempt {
     const wrapUp = this.wrapUp;
     const tools = wrapUp ? this.wrapUpTools() : this.tools;
     const toolChoice = reporting || (wrapUp && wrapUp.callsLeft <= 0) ? "none" as const : "auto" as const;
-    const messages = this.messages.slice();
+    const messages = this.meter.forRoute(route);
     const inputTokens = this.estimate();
     const responseLimit = reporting ? this.contextLimit - this.contextMargin : this.researchLimit;
     const maxTokens = Math.min(this.outputLimit, responseLimit - inputTokens);
-    if (inputTokens + this.compactionReserve + this.contextMargin > this.contextLimit || maxTokens <= 0) throw new Error(CONTEXT_BUDGET_EXHAUSTED);
+    if (maxTokens <= 0) throw new Error(CONTEXT_BUDGET_EXHAUSTED);
     return {
       provider: route.provider, model: route.model, messages, maxTokens, signal: this.signal,
       thinking: this.input.chosenThinking?.() ?? this.profile.thinking(route.provider, route.model), purpose: this.profile.purpose,

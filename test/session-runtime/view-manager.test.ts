@@ -191,6 +191,42 @@ describe("independent attachment views", () => {
     await turn;
   });
 
+  it("drops cancelled questions with no terminal and resumes the next one after reattachment", async () => {
+    const f = fixture();
+    const controller = new AbortController();
+    const questions = [{ question: "Which store?", options: [{ label: "Redis" }], multiSelect: false }];
+    const first = f.manager.askUser({ questions, signal: controller.signal });
+    const next = f.manager.askUser({ questions, requester: { number: 4, title: "Docs" } });
+    await Promise.resolve();
+    controller.abort();
+    await expect(first).resolves.toBeUndefined();
+    f.attach("laptop");
+    await vi.waitFor(() => expect(f.mounted[0]?.services.overlay.getState()).toMatchObject({ kind: "question", request: { requester: { number: 4 } } }));
+    f.manager.receive({ type: "view-detach", clientId: "laptop" });
+    f.attach("phone");
+    await vi.waitFor(() => expect(f.mounted[1]?.services.overlay.getState()).toMatchObject({ kind: "question", request: { requester: { number: 4 } } }));
+    f.mounted[1]!.services.overlay.answerQuestions([{ selected: ["Redis"] }]);
+    await expect(next).resolves.toEqual([{ selected: ["Redis"] }]);
+  });
+
+  it("cancels a worker password request waiting behind a pager without surfacing it later", async () => {
+    const f = fixture();
+    f.attach("desktop");
+    await vi.waitFor(() => expect(f.mounted).toHaveLength(1));
+    const { overlay, session } = f.mounted[0]!.services;
+    overlay.openPager("Readme", "Documentation");
+    const pending = f.manager.requestSecret({ title: "Administrator access", prompt: "Password", requester: { number: 3, title: "Build" } });
+    await Promise.resolve();
+    session.abort();
+    await expect(pending).resolves.toBeUndefined();
+    expect(overlay.getState().kind).toBe("pager");
+    overlay.close();
+    const next = f.manager.askUser({ questions: [{ question: "Which?", options: [{ label: "A" }], multiSelect: false }] });
+    await vi.waitFor(() => expect(overlay.getState().kind).toBe("question"));
+    overlay.answerQuestions(undefined);
+    await expect(next).resolves.toBeUndefined();
+  });
+
   it("keeps unanswered requests pending across zero attachments and cancels them on shutdown", async () => {
     const f = fixture();
     let settled = false;

@@ -63,7 +63,7 @@ import { prefetchProviderCatalog } from "../../llm/catalog-prefetch.js";
 import { usesLiveCatalog } from "../../llm/custom-profile-resolver.js";
 import { publishRouteReasoningVocabulary } from "../../llm/route-vocabulary.js";
 import { getConfig, getDefaultIdentity, getProviderModel, isHackerOrchestrationFeatureEnabled, setDefaultIdentity } from "../../store/config.js";
-import { resolveIdentity, type Identity } from "../../identity.js";
+import { identityMode, resolveIdentity, type Identity } from "../../identity.js";
 import { beginSessionWorkspace, getActiveSessionWorkspace, type SessionWorkspace } from "../../store/session-workspace.js";
 import { safeCwd } from "../../os/cwd.js";
 import { materializeHistoryImages } from "../../store/history.js";
@@ -90,7 +90,9 @@ import { createPromptMutex } from "../../agent/turn/tool-call-preparation.js";
 import { isPentestToolCall } from "../../safety/classifier.js";
 import { DEFAULT_PERMISSION_MODE } from "../../safety/permission-mode.js";
 import type { ReasoningPreference, ToolCall } from "../../types.js";
-import type { SecretPort } from "../ports/secret-port.js";
+import type { PromptOrigin } from "../ports/prompt-origin.js";
+import type { SecretPort, SecretRequest } from "../ports/secret-port.js";
+import { requiresWorkerConsent } from "../../agent/subagents/worker-approval.js";
 import type { QuestionPort } from "../ports/question-port.js";
 import { TurnController, type TurnResult, type TurnRunOptions } from "./turn-controller.js";
 import { SessionLoopRecovery } from "./session-loop-recovery.js";
@@ -121,6 +123,7 @@ import {
 } from "./session-usage-ledger.js";
 import { completeForSessionNaming, SessionNamer } from "./session-naming.js";
 import { SessionPromptStore, type SessionPromptInput } from "../../store/session-prompts.js";
+import { forgetPrivateFindings } from "../../store/findings.js";
 import { legacySessionPrompts } from "./session-prompt-history.js";
 import { SessionChanges, type FileLineChanges, type SessionChangesReport } from "./session-changes.js";
 import { SessionLateWork } from "./session-late-work.js";
@@ -311,9 +314,9 @@ export class SessionController implements Disposable {
     this.provider = deps.provider;
     this.model = deps.model;
     this.identityValue = deps.identity ?? getDefaultIdentity();
-    this.mode = deps.mode ?? "agent";
+    this.mode = identityMode(this.identityValue, deps.mode);
     this.thinkingValue = sessionThinking(deps.thinking);
-    this.policy = createSessionPolicy(this.sessionIdValue, this.identityValue);
+    this.policy = createSessionPolicy(this.sessionIdValue, this.identityValue, this.deps.noHistory);
     this.subagentsValue = this.createSubagents();
     this.policy.subagents = this.subagentsValue;
     void this.deps.interactiveSessions?.activateOwner(this.sessionIdValue).catch(() => undefined);
@@ -745,6 +748,7 @@ export class SessionController implements Disposable {
   }
 
   setMode(mode: Mode): void {
+    if (mode !== identityMode(this.identityValue, mode)) return;
     this.mode = mode;
     this.subagentsValue.setImplementationAllowed(mode === "agent");
     this.reconcileSubagentCapacity();
@@ -765,7 +769,10 @@ export class SessionController implements Disposable {
       return false;
     }
     this.identityValue = identity;
+    this.mode = identityMode(identity, this.mode);
+    this.subagentsValue.setImplementationAllowed(this.mode === "agent");
     this.policy.identity = identity;
+    this.policy.planApproved.value = false;
     delete this.policy.planContextTracker;
     this.lastMainRequestSnapshot = undefined;
     if (identity === "developer") this.policy.securityReminder = undefined;
@@ -790,6 +797,7 @@ export class SessionController implements Disposable {
     this.beginLifecycleGeneration();
     if (options.identity !== undefined) {
       this.identityValue = resolveIdentity(options.identity);
+      this.mode = identityMode(this.identityValue, this.mode);
       this.reconcileSubagentCapacity();
     }
     this.applyRestoredModel(options);
@@ -811,19 +819,13 @@ export class SessionController implements Disposable {
     this.usageLedger.restore(
       (options.contextUsage as { routeUsage?: unknown } | undefined)?.routeUsage,
     );
-    if (restored) {
-      this.setContextSnapshot(restored);
-    } else {
-      this.setContextSnapshot(undefined);
-    }
+    this.setContextSnapshot(restored);
     if (options.sessionId) {
       const nextSessionId = asSessionId(options.sessionId);
-      if (nextSessionId !== this.sessionIdValue) {
-        this.fenceInteractiveOwner(this.sessionIdValue);
-      }
+      if (nextSessionId !== this.sessionIdValue) this.releaseSessionResources();
       this.sessionIdValue = nextSessionId;
       this.sequencer.rebind(this.sessionIdValue);
-      this.policy = createSessionPolicy(this.sessionIdValue, this.identityValue);
+      this.policy = createSessionPolicy(this.sessionIdValue, this.identityValue, this.deps.noHistory);
       this.persistence.rebind(options.persistenceRevision);
       void this.deps.interactiveSessions?.activateOwner(this.sessionIdValue).catch(() => undefined);
     } else {
@@ -1078,10 +1080,11 @@ export class SessionController implements Disposable {
       identity: () => this.identityValue,
       ...(this.deps.noHistory ? {} : { store: createSubagentStore() }),
       onOperationUsage: (snapshot, subagentId) => this.recordAuxiliaryOperation(snapshot, subagentId),
-      authorize: (call, decision) => this.authorizeSubagentTool(call, decision.reason),
+      authorize: (call, decision, origin) => this.authorizeSubagentTool(call, decision.reason, origin),
+      requestSecret: this.deps.requestSecret && (request => this.requestSecret(request)),
       mcp: this.deps.mcp,
       askUser: this.deps.askUser,
-      acquirePrompt: () => (this.policy.promptMutex ??= createPromptMutex()).acquire(),
+      acquirePrompt: signal => (this.policy.promptMutex ??= createPromptMutex()).acquire(signal),
     });
     manager.setImplementationAllowed(this.mode === "agent");
     this.ultraOrchestration = this.thinkingValue.ultra === true;
@@ -1096,16 +1099,26 @@ export class SessionController implements Disposable {
     return manager;
   }
 
-  private async authorizeSubagentTool(call: ToolCall, reason: string): Promise<boolean> {
+  private async requestSecret(request: SecretRequest): Promise<string | undefined> {
+    const release = await (this.policy.promptMutex ??= createPromptMutex()).acquire(request.signal);
+    try {
+      if (request.signal?.aborted) return;
+      return await this.deps.requestSecret?.(request);
+    } finally {
+      release();
+    }
+  }
+
+  private async authorizeSubagentTool(call: ToolCall, reason: string, origin: PromptOrigin = {}): Promise<boolean> {
     const config = getConfig();
     if (isPentestToolCall(call) && !config.pentestAuthorized && !this.policy.pentestAuthorized.value) return false;
+    const consent = requiresWorkerConsent(call);
     const confirm = this.deps.confirm;
-    if (!confirm) {
-      const mode = config.permissions ?? DEFAULT_PERMISSION_MODE;
-      return mode === "full-access" || mode === "allow-all";
-    }
-    const release = await (this.policy.promptMutex ??= createPromptMutex()).acquire();
+    if (!confirm) return !consent && ["full-access", "allow-all"].includes(config.permissions ?? DEFAULT_PERMISSION_MODE);
+    const release = await (this.policy.promptMutex ??= createPromptMutex()).acquire(origin.signal);
     try {
+      if (origin.signal?.aborted) return false;
+      if (consent) return await confirm.confirmTool(call, { ...origin, reason });
       return await confirmToolExecution(call, false, this.policy, confirm, { reason: `Requested by a ${this.subagentRoleLabel()} subagent: ${reason}` });
     } finally {
       release();
@@ -1133,6 +1146,7 @@ export class SessionController implements Disposable {
   reset(options: { mintNewId?: boolean; identity?: Identity } = {}): void {
     this.beginLifecycleGeneration();
     if (options.identity !== undefined) this.identityValue = resolveIdentity(options.identity);
+    this.mode = identityMode(this.identityValue, this.mode);
     this.sequencer.rebind(this.sessionIdValue);
     this.history = [];
     this.contentVersion = 0;
@@ -1146,7 +1160,7 @@ export class SessionController implements Disposable {
     this.usageLedger.clear();
     this.spool.clear();
     if (options.mintNewId) {
-      this.fenceInteractiveOwner(this.sessionIdValue);
+      this.releaseSessionResources();
       this.sessionIdValue = asSessionId(mintSessionId());
       this.sequencer.rebind(this.sessionIdValue);
       this.persistence.newSession();
@@ -1161,7 +1175,7 @@ export class SessionController implements Disposable {
     this.resetPromptHistory();
     this.changeLedger.restore();
     this.lateWork.clear();
-    this.policy = createSessionPolicy(this.sessionIdValue, this.identityValue);
+    this.policy = createSessionPolicy(this.sessionIdValue, this.identityValue, this.deps.noHistory);
     this.replaceSubagents();
     this.notifyState();
   }
@@ -1473,9 +1487,10 @@ export class SessionController implements Disposable {
       : result;
   }
 
-  private fenceInteractiveOwner(ownerId: string): void {
+  private releaseSessionResources(): void {
+    forgetPrivateFindings(this.sessionIdValue);
     void this.deps.interactiveSessions
-      ?.beginCloseOwner(ownerId)
+      ?.beginCloseOwner(this.sessionIdValue)
       .catch(() => undefined);
   }
 
@@ -1527,7 +1542,7 @@ export class SessionController implements Disposable {
   }
 
   setPlanApproved(value: boolean): void {
-    this.policy.planApproved.value = value;
+    this.policy.planApproved.value = value && this.identityValue !== "hacker";
   }
 
   isPlanApproved(): boolean {
@@ -1625,7 +1640,7 @@ export class SessionController implements Disposable {
         return lateWorkNote ? { ...built.request, prompt: `${lateWorkNote}\n\n${built.request.prompt}` } : built.request;
       },
       confirm: this.deps.confirm,
-      requestSecret: this.deps.requestSecret,
+      requestSecret: this.deps.requestSecret && (request => this.requestSecret(request)),
       askUser: this.deps.askUser,
       session: this.policy,
       onMessages: (messages) => {
@@ -1756,7 +1771,7 @@ export class SessionController implements Disposable {
     this.namer.reset();
     this.subagentDelivery.dispose();
     this.subagentsValue.dispose();
-    this.fenceInteractiveOwner(this.sessionIdValue);
+    this.releaseSessionResources();
     this.turnEndListeners.clear();
     this.stateListeners.clear();
     this.lateWork.dispose();

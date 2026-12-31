@@ -1,5 +1,5 @@
 import { auditLog } from "../../../store/logs.js";
-import { loadPlan } from "../../../store/plan.js";
+import { loadSessionPlan } from "../../session-plan.js";
 import { saveOutcomeState } from "../../outcomes.js";
 import { collapseRepeatedText, stripSentinelTokens } from "../../tool-call-parser.js";
 import { resolveFinalOutcome } from "../../turn/loop/final-outcome.js";
@@ -95,7 +95,7 @@ async function checkTurnIntent(deps: TurnLoopDeps, input: AnswerPathInput, visib
     {
       assistantVisible: visible,
       consecutiveModelOnlyRounds,
-      plan: deps.responderClaims.size ? await loadPlan(deps.session.sessionId) : undefined,
+      plan: deps.responderClaims.size ? await loadSessionPlan(deps.session) : undefined,
       requireTurnEnd,
       turnEndReminders,
       onTurnEndReminder: () => {
@@ -156,7 +156,7 @@ export const finishWithAnswer = async (
       outcomeState: deps.outcomeState,
       planApproved: deps.session.planApproved.value,
       loadPlan: () =>
-        loadPlan(deps.session.sessionId),
+        loadSessionPlan(deps.session),
       saveOutcomeState,
     },
     input.answer,

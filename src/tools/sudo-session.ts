@@ -49,83 +49,77 @@ export interface SudoAuthDependencies {
 let cachedPassword: { value: string; expiresAt: number } | undefined;
 let inFlightAuth: Promise<SudoAuthOutcome> | undefined;
 
+function awaitSharedAuth(task: Promise<SudoAuthOutcome>, signal?: AbortSignal): Promise<SudoAuthOutcome> {
+  if (!signal) return task;
+  return new Promise((resolve, reject) => {
+    const abort = () => resolve({ status: "cancelled" });
+    signal.addEventListener("abort", abort, { once: true });
+    task.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+async function validateSudoPassword(
+  password: string,
+  stored: boolean,
+  options: SudoAuthOptions,
+  runAuth: NonNullable<SudoAuthDependencies["runAuth"]>,
+): Promise<SudoAuthOutcome> {
+  registerKnownSecret(password);
+  let auth: ToolResult;
+  try {
+    auth = await runAuth({
+      command: "sudo", argv: ["-S", "-p", "", "-v"], stdinText: formatSudoStdinPassword(password),
+      timeoutMs: 30_000, signal: options.signal, onOutput: options.onOutput, noArtifact: true, interactiveStdin: false,
+    });
+  } catch (error) {
+    if (options.signal?.aborted) return { status: "cancelled" };
+    const reason = error instanceof Error ? error.message : String(error);
+    return { status: "failed", detail: redactKnownSecrets(`sudo authentication could not start: ${reason}`) };
+  }
+  if (options.signal?.aborted || auth.exitCode === 130) return { status: "cancelled" };
+  if (auth.ok) return { status: "granted", password, fromCache: false };
+  const prefix = stored ? "Stored machine sudo password was rejected; update or remove it in /creds. " : "";
+  return { status: "failed", detail: prefix + redactKnownSecrets(auth.output).trim().slice(0, 400) };
+}
+
+async function authenticate(options: SudoAuthOptions, dependencies: SudoAuthDependencies): Promise<SudoAuthOutcome> {
+  const { signal, title, prompt, operation, requestSecret } = options;
+  let stored: string | undefined;
+  try {
+    stored = await (dependencies.getStoredPassword ?? getMachineSudoPassword)();
+  } catch {
+    return { status: "failed", detail: "The machine credential could not be unlocked. Check /creds; no password prompt was opened." };
+  }
+  if (signal?.aborted) return { status: "cancelled" };
+  if (stored === undefined && !requestSecret) {
+    return { status: "failed", detail: "No machine sudo credential or secure password prompt is available. Configure /creds or use an interactive terminal." };
+  }
+  const password = stored ?? await requestSecret?.({ title, prompt, operation, signal }).catch(() => undefined);
+  if (password === undefined || signal?.aborted) return { status: "cancelled" };
+  return validateSudoPassword(password, stored !== undefined, options, dependencies.runAuth ?? spawnArgv);
+}
+
 export function obtainSudoPassword(
   options: SudoAuthOptions,
   dependencies: SudoAuthDependencies = {},
 ): Promise<SudoAuthOutcome> {
-  const now = dependencies.now ?? (() => Date.now());
-  const ttlMs = dependencies.ttlMs ?? SUDO_SESSION_TTL_MS;
-
+  if (options.signal?.aborted) return Promise.resolve({ status: "cancelled" });
+  const now = dependencies.now ?? Date.now;
   if (cachedPassword && now() < cachedPassword.expiresAt) {
-    return Promise.resolve({
-      status: "granted",
-      password: cachedPassword.value,
-      fromCache: true,
-    });
+    return Promise.resolve({ status: "granted", password: cachedPassword.value, fromCache: true });
   }
-  if (inFlightAuth) return inFlightAuth;
-
-  const task = (async (): Promise<SudoAuthOutcome> => {
-    if (options.signal?.aborted) return { status: "cancelled" };
-    let stored: string | undefined;
-    let password: string | undefined;
-    try {
-      stored = await (dependencies.getStoredPassword ?? getMachineSudoPassword)();
-      if (stored === undefined && !options.requestSecret) {
-        return { status: "failed", detail: "No machine sudo credential or secure password prompt is available. Configure /creds or use an interactive terminal." };
-      }
-      password = stored ?? await options.requestSecret?.({
-        title: options.title,
-        prompt: options.prompt,
-        operation: options.operation,
-      });
-    } catch {
-      return { status: "failed", detail: "The machine credential could not be unlocked. Check /creds; no password prompt was opened." };
+  if (inFlightAuth) return awaitSharedAuth(inFlightAuth, options.signal);
+  cachedPassword = undefined;
+  const task = authenticate(options, dependencies).then((outcome): SudoAuthOutcome => {
+    if (inFlightAuth !== task || options.signal?.aborted) return { status: "cancelled" };
+    if (outcome.status === "granted") {
+      cachedPassword = { value: outcome.password, expiresAt: now() + (dependencies.ttlMs ?? SUDO_SESSION_TTL_MS) };
     }
-    if (password === undefined || options.signal?.aborted) {
-      return { status: "cancelled" };
-    }
-    registerKnownSecret(password);
-    const stdinText = formatSudoStdinPassword(password);
-    const runAuth = dependencies.runAuth ?? spawnArgv;
-    let auth: ToolResult;
-    try {
-      auth = await runAuth({
-        command: "sudo",
-        argv: ["-S", "-p", "", "-v"],
-        stdinText,
-        timeoutMs: 30_000,
-        signal: options.signal,
-        onOutput: options.onOutput,
-        noArtifact: true,
-        interactiveStdin: false,
-      });
-    } catch (error) {
-      return {
-        status: "failed",
-        detail: redactKnownSecrets(`sudo authentication could not start: ${
-          error instanceof Error ? error.message : String(error)
-        }`),
-      };
-    }
-    if (options.signal?.aborted || auth.exitCode === 130) {
-      return { status: "cancelled" };
-    }
-    if (!auth.ok) {
-      return {
-        status: "failed",
-        detail: `${stored !== undefined ? "Stored machine sudo password was rejected; update or remove it in /creds. " : ""}${redactKnownSecrets(auth.output ?? "").trim().slice(0, 400)}`,
-      };
-    }
-    cachedPassword = { value: password, expiresAt: now() + ttlMs };
-    return { status: "granted", password, fromCache: false };
-  })();
-
-  inFlightAuth = task;
-  const clear = (): void => {
+    return outcome;
+  }).finally(() => {
     if (inFlightAuth === task) inFlightAuth = undefined;
-  };
-  void task.then(clear, clear);
+  });
+  inFlightAuth = task;
   return task;
 }
 

@@ -93,6 +93,22 @@ describe("isolated read-only subagent worker", () => {
     await rm(temporary, { recursive: true, force: true });
   });
 
+  it.each([true, false])("gates vault contents without saving them to checkpoints or activity (approved=%s)", async approved => {
+    const observe = vi.fn();
+    const authorize = vi.fn(async () => approved);
+    const calls = [call("creds.list", {}, "list"), call("creds.get", { id: "fixture" }, "read")];
+    vi.mocked(runToolCall).mockResolvedValueOnce({ ok: true, output: "fixture" })
+      .mockResolvedValueOnce({ ok: true, output: "private-test-content", sensitive: true });
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", calls)).mockResolvedValueOnce(completion());
+    await expect(runSubagent({ ...input, authorize, observe })).resolves.toBe(REPORT);
+    expect(authorize).toHaveBeenCalledOnce();
+    expect(runToolCall).toHaveBeenCalledTimes(approved ? 2 : 1);
+    const next = vi.mocked(streamWithProvider).mock.calls[1]![0];
+    const result = next.messages.find(message => message.toolCallId === "read");
+    expect(result?.content).toContain(approved ? "private-test-content" : "not approved");
+    expect(JSON.stringify([checkpoint, observe.mock.calls, vi.mocked(input.emit).mock.calls])).not.toContain("private-test-content");
+  });
+
   it("sizes its budget from the subagent's own context limit", async () => {
     const limit = vi.fn(() => 60_000);
     vi.mocked(streamWithProvider).mockResolvedValue(completion());
@@ -127,7 +143,7 @@ describe("isolated read-only subagent worker", () => {
     expect(requests[0]!.messages).toEqual(snapshots[0]);
     expect(requests[1]!.messages.slice(0, 2)).toEqual(snapshots[0]);
     expect(requests[0]!.tools).toBe(requests[1]!.tools);
-    expect(requests[0]!.tools!.map((tool) => tool.name).sort()).toEqual(["fs.read", "image.ocr", "image.view", "main.send", "pdf.read", "plan.create", "shell.exec", "skill.list", "skill.load", "task.add", "task.update", "web.fetch", "web.search"]);
+    expect(requests[0]!.tools!.map((tool) => tool.name).sort()).toEqual(["creds.get", "creds.list", "fs.read", "image.ocr", "image.view", "main.send", "pdf.read", "plan.create", "shell.exec", "skill.list", "skill.load", "task.add", "task.update", "user.ask", "web.fetch", "web.search"]);
     expect(requests[0]!.messages[0]!.content).not.toContain(input.run.prompt);
     expect(requests[0]!.messages[0]!.content).not.toContain(cwd);
     expect(requests[0]!.messages[0]!.content.length).toBeLessThan(1800);
@@ -1122,6 +1138,17 @@ describe("isolated read-only subagent worker", () => {
     expect(vi.mocked(input.emit).mock.calls.filter(([event]) => event.kind === "assistant")).toEqual([
       [{ kind: "assistant", text: REPORT, live: "commit" }],
     ]);
+  });
+
+  it("passes a decision through the session port rather than accepting a tool-supplied requester", async () => {
+    const askUser = vi.fn(async () => [{ selected: ["Markdown"] }]);
+    const questions = [{ question: "Document format?", options: [{ label: "Markdown" }] }];
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", [call("user.ask", { questions, requester: "pretend" })]))
+      .mockResolvedValueOnce(completion());
+    await expect(runSubagent({ ...input, askUser })).resolves.toBe(REPORT);
+    expect(askUser).toHaveBeenCalledWith({ questions: [{ ...questions[0], multiSelect: false }], signal: expect.any(AbortSignal) });
+    const followup = vi.mocked(streamWithProvider).mock.calls[1]![0];
+    expect(followup.messages.some(message => message.content.includes("→ Markdown"))).toBe(true);
   });
 
   it("recompacts an oversized checkpoint without retaining the context it replaces", async () => {

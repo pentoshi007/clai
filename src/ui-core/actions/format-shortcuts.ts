@@ -1,4 +1,6 @@
 
+import type { Identity } from "../../identity.js";
+import { actionAvailable } from "./action-router.js";
 import type { ActionContext, ActionId } from "./action-id.js";
 import { defaultKeymap, type KeyBinding } from "./keymap.js";
 
@@ -215,11 +217,32 @@ const COMPOSER_TEXTAREA_NOTES: readonly { chord: string; label: string }[] = [
   },
 ];
 
+function shortcutSection(ctx: ActionContext, list: readonly KeyBinding[], identity: Identity, child: boolean): string[] {
+  const out = [`## ${ctx === "plan" && identity === "hacker" ? "Findings" : CONTEXT_TITLES[ctx]}`, ""];
+  const blurb = CONTEXT_BLURBS[ctx];
+  if (blurb) out.push(`*${paneLabel(blurb, identity, child)}*`, "");
+  out.push("| Keys | Action |", "| --- | --- |");
+  const byAction = new Map<ActionId, string[]>();
+  for (const b of list) {
+    const chords = byAction.get(b.action) ?? [];
+    chords.push(humanizeChord(b.chord));
+    byAction.set(b.action, chords);
+  }
+  for (const [action, chords] of byAction) {
+    const keys = chords.map(c => `\`${c}\``).join(" · ");
+    out.push(`| ${escapeCell(keys)} | ${escapeCell(paneLabel(labelFor(action), identity, child))} |`);
+  }
+  return [...out, ""];
+}
+
 export function formatShortcutsReference(
   bindings: readonly KeyBinding[] = defaultKeymap,
+  identity: Identity = "developer",
+  child = false,
 ): string {
   const byContext = new Map<ActionContext, KeyBinding[]>();
   for (const b of bindings) {
+    if (!actionAvailable(b.action, identity, child)) continue;
     const list = byContext.get(b.context) ?? [];
     list.push(b);
     byContext.set(b.context, list);
@@ -236,7 +259,7 @@ export function formatShortcutsReference(
     "",
     "Status chips under the input are clickable: `ctrl+T` · `ctrl+O` · `ctrl+U` · `ctrl+D` · `ctrl+X` · `ctrl+Q`.",
     "",
-    "Classic only: `ctrl+Z` (Control, not Command, on macOS) shows or hides queued-message blocks without removing queued messages. The count and visibility appear beside the tasks hint above the composer. `Alt+Q` remains a compatibility alias.",
+    "Classic only: `ctrl+Z` (Control, not Command, on macOS) shows or hides queued-message blocks without removing queued messages. The count and visibility appear above the composer. `Alt+Q` remains a compatibility alias.",
     "",
   ];
 
@@ -244,28 +267,7 @@ export function formatShortcutsReference(
     const list = byContext.get(ctx);
     if (!list || list.length === 0) continue;
 
-    out.push(`## ${CONTEXT_TITLES[ctx]}`);
-    out.push("");
-    const blurb = CONTEXT_BLURBS[ctx];
-    if (blurb) {
-      out.push(`*${blurb}*`);
-      out.push("");
-    }
-
-    out.push("| Keys | Action |");
-    out.push("| --- | --- |");
-
-    const byAction = new Map<ActionId, string[]>();
-    for (const b of list) {
-      const chords = byAction.get(b.action) ?? [];
-      chords.push(humanizeChord(b.chord));
-      byAction.set(b.action, chords);
-    }
-    for (const [action, chords] of byAction) {
-      const keys = chords.map((c) => `\`${c}\``).join(" · ");
-      out.push(`| ${escapeCell(keys)} | ${escapeCell(labelFor(action))} |`);
-    }
-    out.push("");
+    out.push(...shortcutSection(ctx, list, identity, child));
   }
 
   out.push("## Composer editing");
@@ -285,4 +287,10 @@ export function formatShortcutsReference(
   out.push("Tip: run `/help` for slash commands · `q` or `Esc` closes this pager.");
 
   return out.join("\n");
+}
+
+function paneLabel(text: string, identity: Identity, child: boolean): string {
+  if (identity !== "hacker") return text;
+  if (child) return text.replace(" → plan", "").replace(" / plan detail", "");
+  return text.replace("plan / tasks", "findings").replace(/\b(tasks|plan)\b/g, "findings").replace(/\btask\b/g, "finding");
 }

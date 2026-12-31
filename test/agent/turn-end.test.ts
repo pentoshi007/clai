@@ -96,6 +96,14 @@ describe("turn.end execution gating", () => {
     ...overrides,
   });
 
+  it("rejects cross-identity calls even when supplied manually", async () => {
+    const hacker = metaPorts({ identity: "hacker", mode: "agent", sessionId: "test-hacker", handlePlanTool: async () => { throw Error("unexpected execution"); } });
+    const developer = metaPorts({ identity: "developer", mode: "agent", sessionId: "test-dev" });
+    expect(await runMetaTool(hacker, { name: "task.update", args: {} })).toMatchObject({ kind: "handled", result: { ok: false } });
+    expect(await runMetaTool(developer, { name: "findings.add", args: {} })).toMatchObject({ kind: "handled", result: { ok: false, contextOutput: "Tool unavailable in this session." } });
+    expect(await runMetaTool(hacker, { name: "findings.list", args: {} })).toMatchObject({ kind: "handled", result: { ok: true } });
+  });
+
   const call: ToolCall = { name: "turn.end", args: { reason: "1", summary: "done" } };
 
   it("accepts turn.end only for the hacker identity in agent mode", async () => {

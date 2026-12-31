@@ -1,3 +1,5 @@
+import type { Mode } from "./types.js";
+
 export const IDENTITIES = ["developer", "hacker"] as const;
 
 export type Identity = (typeof IDENTITIES)[number];
@@ -27,10 +29,14 @@ export const IDENTITY_META: Readonly<Record<Identity, IdentityMeta>> = {
     label: "Hacker",
     shortLabel: "HACK",
     description: "Autonomous security assessment, bug bounty, VAPT, and red team",
-    taglineWide: "Autonomous security & pentest agent · ask, plan & agent modes",
+    taglineWide: "Autonomous security & pentest agent · session findings",
     taglineNarrow: "Autonomous security agent",
   },
 };
+
+export function identityMode(identity: Identity, mode: Mode = "agent"): Mode {
+  return identity === "hacker" ? "agent" : mode;
+}
 
 export function isIdentity(value: unknown): value is Identity {
   return typeof value === "string" && (IDENTITIES as readonly string[]).includes(value);

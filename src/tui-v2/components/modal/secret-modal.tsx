@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/react */
 
-import { useRef, useState, type ReactNode } from "react";
+import { promptTitle } from "../../../ui-core/rendering/prompt-title.js";
+import { useReducer, type ReactNode } from "react";
 import { useKeyboard, usePaste } from "@opentui/react";
 import {
   TextAttributes,
@@ -13,6 +14,7 @@ import {
   chordFromKeyEvent,
   consumeCancellationKeyRepeat,
   isKeyEventRelease,
+  type KeyEventLike,
 } from "../../input/chord-from-opentui-key.js";
 import type { SecretRequestView } from "../../../ui-core/controllers/overlay-controller.js";
 import { SecretBuffer } from "../../../ui-core/composer/secret-buffer.js";
@@ -49,60 +51,52 @@ function isPrintableSequence(seq: string): boolean {
   return true;
 }
 
-export function SecretModal(props: SecretModalProps): ReactNode {
-  const { services, theme, request, draft, docked } = props;
-  const buffer = draft.buffer;
-  const cursorRef = useRef(draft.cursor);
-  const [cursor, setCursor] = useState(cursorRef.current);
-  const revealed = request.reveal === true;
-  const [mask, setMask] = useState(() =>
-    revealed ? buffer.reveal() : buffer.masked(),
-  );
+function printableKey(key: KeyEventLike): string {
+  if (key.ctrl || key.meta || key.option || key.super) return "";
+  const reportedSequence = key.sequence ?? "";
+  if (isPrintableSequence(reportedSequence)) return reportedSequence;
+  return key.name.length === 1 && isPrintableSequence(key.name) ? key.name : "";
+}
 
-  function refreshMask(): void {
-    setMask(revealed ? buffer.reveal() : buffer.masked());
-  }
+function editDraft({ buffer, cursor }: SecretDraft, chord: string, key: KeyEventLike): number | undefined {
+  const unit = deletionUnit(chord);
+  if (unit) return buffer.deleteBefore(cursor, unit);
+  if (chord === "delete") return buffer.deleteForward(cursor);
+  if (chord === "left") return Math.max(0, cursor - 1);
+  if (chord === "right") return Math.min(buffer.length, cursor + 1);
+  if (chord === "home") return 0;
+  if (chord === "end") return buffer.length;
+  if (["up", "down", "tab", "escape"].includes(key.name)) return cursor;
+  const text = printableKey(key);
+  return text ? buffer.insert(text, cursor) : undefined;
+}
 
-  function moveCursor(next: number): void {
-    cursorRef.current = next;
+function useSecretInput({ services, request, draft }: SecretModalProps): number {
+  const [, refresh] = useReducer(value => value + 1, 0);
+  const move = (next: number) => {
     draft.cursor = next;
-    setCursor(next);
-  }
-
-  function cancel(): void {
-    buffer.clear();
-    moveCursor(0);
-    services.overlay.answerSecret(undefined);
-  }
-
-  function submit(): void {
-    const value = buffer.reveal();
-    buffer.clear();
-    moveCursor(0);
-    services.overlay.answerSecret(value.length > 0 ? value : undefined);
-  }
-
-  useKeyboard((key) => {
+    refresh();
+  };
+  const finish = (submit: boolean) => {
+    const value = submit && draft.buffer.length ? draft.buffer.reveal() : undefined;
+    draft.buffer.clear();
+    move(0);
+    services.overlay.answerSecret(value, request);
+  };
+  useKeyboard(key => {
     if (isKeyEventRelease(key)) return;
     const chord = chordFromKeyEvent(key);
     if (consumeCancellationKeyRepeat(key, chord)) return;
-
-    if (chord === "escape") {
+    if (["escape", "ctrl+c"].includes(chord)) {
       key.preventDefault();
-      cancel();
+      finish(false);
+      if (chord === "ctrl+c") services.cancel.abortForeground();
       return;
     }
-    if (chord === "ctrl+c") {
-      key.preventDefault();
-      cancel();
-      services.cancel.abortForeground();
-      return;
-    }
-    const action = request.actions?.find((candidate) => candidate.chord === chord);
+    const action = request.actions?.find(candidate => candidate.chord === chord);
     if (action) {
       key.preventDefault();
-      action.run();
-      return;
+      return action.run();
     }
     if (chord === "ctrl+o" && request.review) {
       key.preventDefault();
@@ -111,92 +105,50 @@ export function SecretModal(props: SecretModalProps): ReactNode {
     }
     if (chord === "enter") {
       key.preventDefault();
-      submit();
-      return;
+      return finish(true);
     }
-    const unit = deletionUnit(chord);
-    if (unit) {
-      key.preventDefault();
-      moveCursor(buffer.deleteBefore(cursorRef.current, unit));
-      refreshMask();
-      return;
-    }
-    if (chord === "delete") {
-      key.preventDefault();
-      moveCursor(buffer.deleteForward(cursorRef.current));
-      refreshMask();
-      return;
-    }
-    if (chord === "left" || chord === "home") {
-      key.preventDefault();
-      moveCursor(chord === "left" ? Math.max(0, cursorRef.current - 1) : 0);
-      return;
-    }
-    if (chord === "right" || chord === "end") {
-      key.preventDefault();
-      const end = buffer.length;
-      moveCursor(chord === "right" ? Math.min(end, cursorRef.current + 1) : end);
-      return;
-    }
-    if (key.ctrl || key.meta || key.option || key.super) return;
-    if (["up", "down", "tab", "escape"].includes(key.name)) {
-      key.preventDefault();
-      return;
-    }
-
-    const reportedSequence =
-      typeof key.sequence === "string" ? key.sequence : "";
-    const seq = isPrintableSequence(reportedSequence)
-      ? reportedSequence
-      : key.name.length === 1 && isPrintableSequence(key.name)
-        ? key.name
-        : "";
-    if (!seq) return;
+    const next = editDraft(draft, chord, key);
+    if (next === undefined) return;
     key.preventDefault();
-    moveCursor(buffer.insert(seq, cursorRef.current));
-    refreshMask();
+    move(next);
   });
-
-  usePaste((event) => {
+  usePaste(event => {
     try {
-      const text = sanitizeDisplayText(decodePasteBytes(event.bytes));
-      if (!text || !isPrintableSequence(text.replace(/\r?\n/g, ""))) return;
+      const text = sanitizeDisplayText(decodePasteBytes(event.bytes)).replace(/\r?\n/g, "");
+      if (!isPrintableSequence(text)) return;
       event.preventDefault();
-      const cleaned = text.replace(/\r?\n/g, "");
-      if (!cleaned) return;
-      const buf = buffer;
-      moveCursor(buf.insert(cleaned, cursorRef.current));
-      refreshMask();
-    } catch {
-    }
+      move(draft.buffer.insert(text, draft.cursor));
+    } catch {}
   });
+  return draft.cursor;
+}
 
+function inputHint(revealed: boolean, length: number): string {
+  if (revealed) return length ? "" : "  type or paste the value";
+  return length ? `  (${length} chars · not shown)` : "  type password — bullets appear as you type";
+}
+
+export function SecretModal(props: SecretModalProps): ReactNode {
+  const { theme, request, draft: { buffer }, docked } = props;
+  const cursor = useSecretInput(props);
+  const revealed = request.reveal === true;
+  const mask = revealed ? buffer.reveal() : buffer.masked();
+  const title = promptTitle(request, request.title).toUpperCase();
+  const hints = [
+    "enter submit",
+    ...(request.review ? ["ctrl+O view operation"] : []),
+    ...(request.actions ?? []).map(action => action.hint),
+    "esc cancel",
+    "ctrl+C cancel (again to quit)",
+  ];
   return (
-    <box
-      border
-      borderStyle="rounded"
-      style={{
-        flexDirection: "column",
-        width: docked ? "100%" : "70%",
-        borderColor: ACCENT,
-        backgroundColor: theme.statusBackground,
-        paddingLeft: 1,
-        paddingRight: 1,
-        paddingTop: 0,
-        paddingBottom: 0,
-      }}
-    >
+    <box border borderStyle="rounded" style={{
+      flexDirection: "column", width: docked ? "100%" : "70%", borderColor: ACCENT,
+      backgroundColor: theme.statusBackground, paddingLeft: 1, paddingRight: 1, paddingTop: 0, paddingBottom: 0,
+    }}>
       <box style={{ flexDirection: "row", width: "100%" }}>
-        <text
-          style={{
-            fg: colorHex(theme.background),
-            bg: ACCENT,
-            attributes: TextAttributes.BOLD,
-          }}
-        >
-          {revealed
-            ? ` ${request.title.toUpperCase()} `
-            : ` SECURE · ${request.title.toUpperCase()} `}
+        <text style={{ fg: colorHex(theme.background), bg: ACCENT, attributes: TextAttributes.BOLD }}>
+          {revealed ? ` ${title} ` : ` SECURE · ${title} `}
         </text>
         <text content=" " />
         <text style={{ fg: theme.muted, attributes: TextAttributes.DIM }}>
@@ -205,33 +157,15 @@ export function SecretModal(props: SecretModalProps): ReactNode {
       </box>
       <text style={{ fg: theme.foreground }}>{request.prompt}</text>
       <box style={{ flexDirection: "row", width: "100%" }}>
-        <text style={{ fg: ACCENT, attributes: TextAttributes.BOLD }}>
-          {revealed ? "value › " : "password › "}
-        </text>
+        <text style={{ fg: ACCENT, attributes: TextAttributes.BOLD }}>{revealed ? "value › " : "password › "}</text>
         <text style={{ fg: theme.foreground }}>{mask.slice(0, cursor)}</text>
         <text style={{ fg: ACCENT, attributes: TextAttributes.BOLD }}>▎</text>
         <text style={{ fg: theme.foreground }}>{mask.slice(cursor)}</text>
-        <text style={{ fg: theme.muted, attributes: TextAttributes.DIM }}>
-          {mask.length > 0
-            ? revealed
-              ? ""
-              : `  (${String(mask.length)} chars · not shown)`
-            : revealed
-              ? "  type or paste the value"
-              : "  type password — bullets appear as you type"}
-        </text>
+        <text style={{ fg: theme.muted, attributes: TextAttributes.DIM }}>{inputHint(revealed, mask.length)}</text>
       </box>
       <box style={{ flexDirection: "row", width: "100%" }}>
         <text style={{ fg: theme.cyan, attributes: TextAttributes.BOLD }}>› </text>
-        <text style={{ fg: theme.cyan }}>
-          {[
-            "enter submit",
-            ...(request.review ? ["ctrl+O view operation"] : []),
-            ...(request.actions ?? []).map((action) => action.hint),
-            "esc cancel",
-            "ctrl+C cancel (again to quit)",
-          ].join("  ·  ")}
-        </text>
+        <text style={{ fg: theme.cyan }}>{hints.join("  ·  ")}</text>
       </box>
     </box>
   );

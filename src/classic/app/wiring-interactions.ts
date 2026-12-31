@@ -1,3 +1,4 @@
+import { paneDocument } from "../../ui-core/controllers/findings-controller.js";
 import { submitComposerPrompt } from "../../ui-core/composer/submit-composer-prompt.js";
 import { notify } from "../../ui-core/notify.js";
 import { backgroundShell } from "../../ui-core/actions/background-shell.js";
@@ -271,10 +272,16 @@ export function submit(host: WiringHost, prompt: string): void {
 }
 
 export function togglePlan(host: WiringHost): void {
-  if (!host.services.plan.current()) {
+  const hacker = host.services.session.identity === "hacker";
+  if (!paneDocument(host.services)) {
+    if (hacker) {
+      void host.services.findings.refresh(true);
+      return;
+    }
     void host.openPlanDetail();
     return;
   }
+  if (hacker && !host.planVisibleValue) void host.services.findings.refresh();
   setPlanVisible(host, !host.planVisibleValue);
 }
 
@@ -282,7 +289,7 @@ export function setPlanVisible(host: WiringHost, visible: boolean): void {
   if (visible && host.services.overlay.isOpen()) {
     host.services.overlay.close();
   }
-  const hasPlan = host.services.plan.current() !== undefined;
+  const hasPlan = paneDocument(host.services) !== undefined;
   host.planVisibleValue = visible && hasPlan;
   if (hasPlan) host.planKnown = true;
   if (!host.planVisibleValue && host.services.focus.region() === "plan") {
@@ -292,11 +299,16 @@ export function setPlanVisible(host: WiringHost, visible: boolean): void {
 }
 
 export async function openPlanDetail(host: WiringHost): Promise<void> {
-  const plan =
-    host.services.plan.current() ??
-    (await host.services.plan.load(host.services.session.sessionId).catch(() => undefined));
+  const hacker = host.services.session.identity === "hacker";
+  if (host.agents.viewingSubagent && hacker) return;
+  let plan = paneDocument(host.services);
   if (!plan) {
-    notify(host.services, "No active plan", { key: "plan" });
+    plan = hacker
+      ? await host.services.findings.refresh()
+      : await host.services.plan.load(host.services.session.sessionId).catch(() => undefined);
+  }
+  if (!plan) {
+    notify(host.services, hacker ? "No confirmed findings yet" : "No active plan", { key: "plan" });
     return;
   }
   const { title, body } = planPagerContent(plan, sessionSnapshot(host));

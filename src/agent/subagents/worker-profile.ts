@@ -4,6 +4,7 @@ import type { ProviderId, ReasoningPreference, ToolDefinition } from "../../type
 import { READ_ONLY_TOOLS, READ_ONLY_TOOL_NAMES } from "./read-only-tools.js";
 import { IMPLEMENT_TOOL_NAMES, IMPLEMENT_TOOLS } from "./implement-tools.js";
 import { subagentReasoning } from "./reasoning.js";
+import { TOOL_DEFINITIONS_CREDENTIALS } from "../../tools/definitions/credentials.js";
 import { SESSION_RULES, SESSION_TOOLS } from "./session-tools.js";
 import type { SubagentMode } from "./types.js";
 import type { HackerSubagentRole } from "./hacker-types.js";
@@ -38,8 +39,8 @@ export interface WorkerProfile {
 }
 
 const withSessionTools = (tools: readonly ToolDefinition[], names: ReadonlySet<string>) => ({
-  tools: [...tools, ...SESSION_TOOLS],
-  toolNames: new Set([...names, ...SESSION_TOOLS.map((tool) => tool.name)]),
+  tools: [...tools, ...SESSION_TOOLS, ...TOOL_DEFINITIONS_CREDENTIALS],
+  toolNames: new Set([...names, ...SESSION_TOOLS.map(tool => tool.name), ...TOOL_DEFINITIONS_CREDENTIALS.map(tool => tool.name)]),
 });
 
 export const PROFILES: Readonly<Record<SubagentMode, WorkerProfile>> = {

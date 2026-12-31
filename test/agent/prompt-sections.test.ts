@@ -69,14 +69,10 @@ describe("prompt sections", () => {
       identity: "hacker",
     });
 
-    expect(sections.map((section) => section.kind)).toEqual([
-      "outcome",
-      "plan",
-      "scope",
-    ]);
-    expect(sections[2]!.content).toContain(
-      "No active remote-security scope applies to this turn.",
-    );
+    expect(sections.map((section) => section.kind)).toEqual(["outcome", "scope", "context"]);
+    expect(sections[1]!.content).toContain("No active remote-security scope applies to this turn.");
+    expect(sections[2]!.content).toContain("SHELL JOB TITLES");
+    expect(sections.map(section => section.content).join("\n")).not.toMatch(/PLAN PROTOCOL|TASK UPDATES/);
     expect(sections.map((section) => section.content).join("\n")).not.toContain("explain this");
     expect(sections.every((section) => section.mandatory)).toBe(true);
   });

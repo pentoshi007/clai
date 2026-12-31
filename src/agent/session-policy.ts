@@ -12,6 +12,7 @@ export interface SessionPolicy {
   allow: Set<string>;
   pentestAuthorized: { value: boolean };
   sessionId: string;
+  readonly noHistory?: boolean;
   compactPromptModes?: Map<string, boolean>;
   planContextTracker?: PlanContextTracker;
   securityReminder?: SecurityReminderState | undefined;
@@ -19,9 +20,10 @@ export interface SessionPolicy {
   planApproved: { value: boolean };
 }
 
-export function createSessionPolicy(sessionId?: string, identity?: Identity): SessionPolicy {
+export function createSessionPolicy(sessionId?: string, identity?: Identity, noHistory = false): SessionPolicy {
   return {
     allow: new Set(),
+    noHistory,
     ...(identity ? { identity } : {}),
     compactPromptModes: new Map(),
     pentestAuthorized: { value: false },

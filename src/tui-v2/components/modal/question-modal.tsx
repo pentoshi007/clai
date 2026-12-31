@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/react */
 
+import { promptTitle } from "../../../ui-core/rendering/prompt-title.js";
 import { useRef, useState, type ReactNode } from "react";
 import { useKeyboard, usePaste } from "@opentui/react";
 import { TextAttributes, decodePasteBytes } from "@opentui/core";
@@ -41,7 +42,7 @@ function useQuestionFlow({ request, services }: QuestionModalProps) {
   }
   function apply(outcome: QuestionFlowOutcome): void {
     if (outcome.kind === "continue") update(outcome.state);
-    else services.overlay.answerQuestions(outcome.kind === "submit" ? outcome.answers : undefined);
+    else services.overlay.answerQuestions(outcome.kind === "submit" ? outcome.answers : undefined, request);
   }
   useKeyboard((key) => {
     if (isKeyEventRelease(key) || key.defaultPrevented) return;
@@ -94,7 +95,7 @@ export function QuestionModal(props: QuestionModalProps): ReactNode {
       borderColor: theme.accent, backgroundColor: theme.statusBackground, paddingLeft: 1, paddingRight: 1 }}>
       <box style={{ flexDirection: "row", width: "100%", height: 1, flexShrink: 0, overflow: "hidden" }}>
         <text wrapMode="none" style={{ fg: colorHex(theme.background), bg: theme.accent, attributes: TextAttributes.BOLD, height: 1 }}>
-          {` ${(question.header ?? "Question").toUpperCase()}${counter} `}
+          {` ${promptTitle(request, `${question.header ?? "Question"}${counter}`).toUpperCase()} `}
         </text>
       </box>
       {prompt.map((line, index) => (

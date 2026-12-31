@@ -1,11 +1,10 @@
-
 import { useSyncExternalStore } from "react";
-import type { PlanController } from "../../app/controllers/plan-controller.js";
-import type { SessionPlan } from "../../store/plan.js";
+import type { AppServices } from "../bootstrap/composition-root.js";
+import { paneDocument, type PaneDocument } from "../controllers/findings-controller.js";
 
-export function usePlan(controller: PlanController): SessionPlan | undefined {
-  return useSyncExternalStore(
-    (listener) => controller.subscribe(listener),
-    () => controller.current(),
-  );
+export function usePaneDocument(services: AppServices): PaneDocument | undefined {
+  return useSyncExternalStore(listener => {
+    const unsubscribe = [services.plan.subscribe(listener), services.findings.subscribe(listener)];
+    return () => { for (const off of unsubscribe) off(); };
+  }, () => paneDocument(services));
 }

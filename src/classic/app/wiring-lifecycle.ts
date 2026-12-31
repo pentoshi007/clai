@@ -1,3 +1,4 @@
+import { paneDocument } from "../../ui-core/controllers/findings-controller.js";
 import { execFile as execFileCallback } from "node:child_process";
 import { promisify } from "node:util";
 import { safeCwd } from "../../os/cwd.js";
@@ -167,7 +168,7 @@ export function onSessionChange(host: WiringHost): void {
     host.cwdValue = safeCwd();
     host.branchValue = undefined;
     void refreshBranch(host);
-    void host.services.plan.load(state.sessionId).catch(() => undefined);
+    if (state.identity !== "hacker") void host.services.plan.load(state.sessionId).catch(() => undefined);
   }
   if (state.running) host.turnStartedAtValue ??= host.now();
   else if (host.agents.viewingSubagent) host.turnStartedAtValue = undefined;
@@ -204,7 +205,7 @@ export function onTranscriptChange(host: WiringHost): void {
 }
 
 export function onPlanChange(host: WiringHost): void {
-  const plan = host.services.plan.current();
+  const plan = paneDocument(host.services);
   if (!plan) host.planVisibleValue = false;
   host.planKnown = plan !== undefined;
   host.schedulePaint();
@@ -224,7 +225,7 @@ export function buildSnapshot(host: WiringHost): ClassicAppSnapshot {
     transcript: host.services.transcript.getState(),
     composer: host.composer.getSnapshot(),
     panel: host.panels.getSnapshot(),
-    plan: host.services.plan.current(),
+    plan: paneDocument(host.services),
     toasts: host.services.toast.getToasts(),
     jobs,
     columns: host.columns,

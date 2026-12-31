@@ -1,5 +1,6 @@
 import { supportsMcpSearch } from "../../llm/mcp-search.js";
 import { mcpSearchDefinition } from "../../tools/definitions/mcp-search.js";
+import { FINDING_TOOLS, FINDING_TOOL_NAMES } from "../../tools/definitions/findings.js";
 import type { Mode, ProviderId, ToolDefinition } from "../../types.js";
 import type { ToolCallingMode } from "../../llm/tool-protocol.js";
 import { modelSupportsVision, resolveToolDialect } from "../../llm/capabilities.js";
@@ -7,6 +8,7 @@ import { availableToolNames } from "../../tools/registry.js";
 import {
   getToolDefinitions,
   mcpAgentToolNames,
+  PLAN_TOOL_NAMES,
   RUNNER_META_TOOL_NAMES,
   TURN_END_TOOL_NAME,
 } from "../../tools/definitions.js";
@@ -91,12 +93,18 @@ function hackerToolAllowed(name: string, hacker: boolean): boolean {
   return true;
 }
 
+function metaTools(input: ToolRoutingInput, orchestrated: boolean): string[] {
+  const names = [...RUNNER_META_TOOL_NAMES];
+  if (input.identity !== "hacker") return names;
+  const shared = names.filter(name => !PLAN_TOOL_NAMES.has(name));
+  if (input.mode === "ask") return shared;
+  if (!orchestrated) shared.push(TURN_END_TOOL_NAME);
+  return [...shared, ...FINDING_TOOL_NAMES];
+}
+
 function toolNames(input: ToolRoutingInput, provider: ProviderId, model: string): string[] {
-  const names = [...availableToolNames(), ...RUNNER_META_TOOL_NAMES];
   const hacker = hackerOrchestrationActive(input);
-  if ((input.identity ?? DEFAULT_IDENTITY) === "hacker" && input.mode !== "ask" && !hacker) {
-    names.push(TURN_END_TOOL_NAME);
-  }
+  const names = [...availableToolNames(), ...metaTools(input, hacker)];
   if (input.mcpPresent) {
     names.push(...mcpAgentToolNames(input.mode === "ask"));
     if (input.mode === "agent" && mcpCodeEnabled()) names.push("mcp.execute");
@@ -123,7 +131,9 @@ function createToolDefSelector(
     if (cached) return cached.slice();
     const allow = new Set(routeToolNames(provider, model));
     const hacker = hackerOrchestrationActive(input);
-    const catalog = hacker ? [...getToolDefinitions(), ...HACKER_ORCHESTRATION_CONTROL_DEFINITIONS] : getToolDefinitions();
+    const catalog = getToolDefinitions();
+    if (identity === "hacker") catalog.push(...FINDING_TOOLS);
+    if (hacker) catalog.push(...HACKER_ORCHESTRATION_CONTROL_DEFINITIONS);
     const tools = catalog
       .filter(definition => allow.has(definition.name))
       .map(definition => (hacker ? hackerSubagentOverrides.get(definition.name) ?? definition : definition))

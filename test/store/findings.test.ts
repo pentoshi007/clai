@@ -1,0 +1,114 @@
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { findingDetails, findingTitle } from "../../src/store/finding-record.js";
+import { forgetPrivateFindings, loadFindings, onFindingsSaved, saveFinding } from "../../src/store/findings.js";
+import { sessionDirPath } from "../../src/store/history/session-paths.js";
+import { removeSessionStore } from "../../src/store/history/session-store.js";
+import * as config from "../../src/store/config.js";
+
+let dir: string;
+const session = "sample/session";
+const base = { title: "Bookings", cvss: 5.6, impact: "Recorded impact", evidence: "report 1", impactLevel: "moderate", trivial: false };
+const add = (title: string, fields: Record<string, unknown> = {}) => saveFinding(session, "findings.add", { ...base, title, ...fields });
+const titles = async () => (await loadFindings(session)).entries.map(entry => entry.title);
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "clai-findings-"));
+  vi.stubEnv("CLAI_HISTORY_DIR", dir);
+});
+
+afterEach(async () => {
+  forgetPrivateFindings();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  await rm(dir, { recursive: true, force: true });
+});
+
+it("serializes concurrent writes and ranks severity, impact, payout, triviality, then score", async () => {
+  await Promise.all([
+    add("easy", { trivial: true }), add("normal"), add("major", { impactLevel: "major" }),
+    add("critical", { cvss: 9 }), add("higher", { cvss: 6.9 }), add("reward", { payout: 300 }),
+  ]);
+  expect(await titles()).toEqual(["critical", "major", "reward", "higher", "normal", "easy"]);
+  const { entries, revision } = await loadFindings(session);
+  expect(revision).toBe(6);
+  expect(findingTitle(entries[4]!)).toBe("normal [MEDIUM 5.6]");
+  expect(findingDetails(entries[2]!)).toContain("Payout: 300");
+  expect(new Set(entries.map(entry => entry.id)).size).toBe(6);
+});
+
+it("supports one-based insertion, stable IDs and explicit order across detail-only edits", async () => {
+  await add("a");
+  await add("b", { position: 1 });
+  expect(await titles()).toEqual(["b", "a"]);
+  await saveFinding(session, "findings.move", { id: "f2", position: 2 });
+  await saveFinding(session, "findings.update", { id: "f1", description: "detail", title: "edited" });
+  expect(await titles()).toEqual(["edited", "b"]);
+  await saveFinding(session, "findings.update", { id: "f2", cvss: 8.2 });
+  expect(await titles()).toEqual(["b", "edited"]);
+  expect((await loadFindings(session)).entries[1]).toMatchObject({ description: "detail", evidence: "report 1", id: "f1" });
+});
+
+it("refuses malformed changes, missing evidence and duplicate records without writes", async () => {
+  const { board } = await add("One");
+  for (const fields of [{ title: "one" }, { id: "f1" }, { cvss: 10.1 }, { cvss: 5.68 }, { position: 3 }, { evidence: " " }, { payout: -1 }]) {
+    await expect(add("two", fields)).rejects.toThrow();
+  }
+  await expect(saveFinding(session, "findings.move", { id: "f1", title: "change", position: 1 })).rejects.toThrow();
+  await expect(saveFinding(session, "findings.update", { id: "f3", trivial: true })).rejects.toThrow();
+  expect(await loadFindings(session)).toEqual(board);
+});
+
+it("recovers the latest durable edit and refuses to overwrite two broken copies", async () => {
+  await add("one");
+  const { board } = await add("two");
+  const path = join(sessionDirPath(session), "findings.json");
+  if (process.platform !== "win32") expect((await stat(path)).mode & 0o077).toBe(0);
+  await writeFile(path, (await readFile(path, "utf8")).replace("two", "bad"));
+  expect(await loadFindings(session)).toEqual(board);
+  await writeFile(join(sessionDirPath(session), "findings.backup.json"), "{");
+  await expect(add("three")).rejects.toThrow("Cannot recover");
+  expect(await readFile(path, "utf8")).toContain("bad");
+});
+
+it("isolates sessions, sanitizes control codes, and follows history removal", async () => {
+  await add("\u001b[31mone\nentry");
+  expect(await titles()).toEqual(["one entry"]);
+  expect((await loadFindings("other")).entries).toEqual([]);
+  await removeSessionStore(session);
+  expect(await titles()).toEqual([]);
+});
+
+it("keeps private edits in memory without creating a directory", async () => {
+  vi.spyOn(config, "getConfig").mockReturnValue({ ...config.getConfig(), privateMode: true });
+  await add("private");
+  expect(await titles()).toEqual(["private"]);
+  await expect(stat(sessionDirPath(session))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("keeps --no-history isolated from persisted findings even with the same session ID", async () => {
+  const record = await saveFinding(session, "findings.add", base, true);
+  expect(record.warning).toContain("memory only");
+  await expect(stat(sessionDirPath(session))).rejects.toMatchObject({ code: "ENOENT" });
+  await add("disk");
+  expect(await titles()).toEqual(["disk"]);
+  expect(await loadFindings(session, true)).toEqual(record.board);
+  forgetPrivateFindings(session);
+  expect((await loadFindings(session, true)).entries).toHaveLength(0);
+});
+
+it("does not report a failed edit or skip other views when one subscriber throws", async () => {
+  const observer = vi.fn();
+  const removeBad = onFindingsSaved(() => { throw new Error("detached"); });
+  const removeGood = onFindingsSaved(observer);
+  try {
+    const { board } = await add("one");
+    expect(observer).toHaveBeenCalledWith(board, false);
+    expect(await loadFindings(session)).toEqual(board);
+  } finally {
+    removeBad();
+    removeGood();
+  }
+});

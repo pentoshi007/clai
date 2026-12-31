@@ -5,6 +5,8 @@ import type { AppServices } from "../bootstrap/composition-root.js";
 import type { AgentRailAction } from "./agent-rail.js";
 import { subagentTone, type AgentTone } from "./agent-tone.js";
 import type { SubagentFeeds } from "./subagent-feeds.js";
+import { actionAvailable } from "../actions/action-router.js";
+import { FindingsController } from "../controllers/findings-controller.js";
 import { MAIN_AGENT_ID } from "./agent-id.js";
 import { createSubagentSession } from "./subagent-session.js";
 
@@ -53,6 +55,9 @@ export class AgentViews {
     this.disposers = [
       feeds.onStart((id) => this.reveal(id)),
       root.session.subscribe(() => this.refresh()),
+      root.overlay.subscribe(() => {
+        if (this.viewingSubagent && root.overlay.hasAgentPrompt()) this.activate(MAIN_AGENT_ID);
+      }),
     ];
   }
 
@@ -91,7 +96,7 @@ export class AgentViews {
 
   activate(id: string, railStart = id === this.activeId ? this.railStart : undefined): boolean {
     if (id !== MAIN_AGENT_ID) {
-      if (!this.manager.has(id)) return false;
+      if (this.root.overlay.hasAgentPrompt() || !this.manager.has(id)) return false;
       this.add(id);
     }
     this.activeId = id;
@@ -218,12 +223,24 @@ export class AgentViews {
   }
 }
 
-export function attachAgentViews(base: Omit<AppServices, "agents">, feeds: SubagentFeeds): AppServices {
+const developerCommands = new Set(["ask", "agent", "plan", "view-plan", "implement", "discard"]);
+
+export function attachAgentViews(base: Omit<AppServices, "agents" | "findings">, feeds: SubagentFeeds): AppServices {
+  const findings = new FindingsController(base.session);
   const dispose = (): void => {
+    findings.dispose();
     services.agents.dispose();
     base.dispose();
   };
-  const services: AppServices = { ...base, dispose, get agents() { return agents; } };
+  const services: AppServices = { ...base, findings, dispose, get agents() { return agents; } };
   const agents = new AgentViews(services, feeds);
+  base.router.filterActions(action => actionAvailable(action, base.session.identity, agents.viewingSubagent));
+  base.commands.register({ name: "findings", description: "show confirmed session findings · ctrl+H" });
+  base.commands.setHandler("findings", () => { void findings.refresh(true); });
+  base.commands.filterCommands(name => {
+    const hacker = base.session.identity === "hacker";
+    if (name === "findings") return hacker && !agents.viewingSubagent;
+    return !hacker || !developerCommands.has(name);
+  });
   return services;
 }

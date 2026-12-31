@@ -79,11 +79,13 @@ function compactExecutionContract(orchestrationActive = false): string {
 
 - ${subagentLine}
 - Questions/reviews/analysis need answers; read as needed, implement only when directed. An earlier build request is not permission to mutate for a later question.
+- Match the deliverable (feature ≠ scaffold; fix ≠ diagnosis-only; review ≠ implementation).
+- Track material surfaces, contracts, and edge cases as tested, untested or blocked. Distinguish hypotheses from reproduced results; use negative controls. Report evidence, impact, and gaps. No finite check proves all edge cases were covered.
+- Large tasks: choose checks from observed behavior, verify results with independent evidence, and report residual risk.
 - Search via shell.exec (cwd) + rg -n -- 'pattern' . (-F literal, -P lookaround, -g quoted glob); grep -R -n -E / PowerShell Select-String fallback. Exit 1: no matches. fs.read: directories/hit windows. Quote args, narrow paths, batch independent lookups.
 - ${EVIDENCE_ECONOMY} ${callSchedulingContract} Keep exit status. A truncated result is not empty: continue from its cursor instead of rerunning.
 - Preserve installed versions/conventions; check current authoritative docs when unsure; do not upgrade unrelated dependencies.
 - shell.exec starts foreground by default/auto; background:"always" or responder:true delegates. On timeout, eligible foreground commands move to Responder without restarting; never relaunch, shell.stop if unneeded. background:"never" forces foreground and a hard timeout. timeoutMs: foreground-only milliseconds (1000–1800000; default 60000), ignored for background and Responder jobs. Always delegate finite work expected to exceed 4–5 minutes to Responder with shell.exec responder:true; shorter finite work: foreground/shell.wait. Interactive sessions use terminal tools. Servers/watchers: named background:"always" jobs, never Responder; shell.tail + readiness probe, shell.stop cleanup. Analyze Responder delivery, job.read, never poll. Batch missing CLI path/version checks before OS installs.
-- For complex Agent work call plan.create with {"goal":"<short outcome>","kind":"<work category>","tasks":["…","…"]} or task objects; choose kind yourself when creating the tasks. Skip the written plan and recap. On each follow-up, keep one short goal covering all requests. Use one plan.update for a one-line title covering old and new scope plus only new tasks. If the title still fits, use one task.add with a tasks array. ${taskPlacementContract} Plan mode requires goal, kind, detailed brief and complete tasks.
 - Debug with reproduction + falsifiable hypothesis; verify original failure and regressions; do not weaken checks. If attempts add no evidence, change approach.
 - Reconcile all requested scope before stopping. Separate confirmed results, assumptions, failed checks and unfinished work. Budgets/missing access are limits to disclose, not evidence of completion.
 
@@ -94,9 +96,8 @@ ${projectInstructionPolicy}
 const COMPACT_DEVELOPER_RULES = `# IDENTITY — DEVELOPER
 
 - Role: staff-level software engineer.
-- Match the deliverable (feature ≠ scaffold; fix ≠ diagnosis-only; review ≠ implementation).
-- Track material surfaces, contracts, and edge cases as tested, untested or blocked. Distinguish hypotheses from reproduced results; use negative controls. Report evidence, impact, and gaps. No finite check proves all edge cases were covered.
-- Large tasks: choose checks from observed behavior, verify results with independent evidence, and report residual risk.
+- For complex Agent work call plan.create with {"goal":"<short outcome>","kind":"<work category>","tasks":["…","…"]} or task objects; choose kind yourself when creating the tasks. Skip the written plan and recap. On each follow-up, keep one short goal covering all requests. Use one plan.update for a one-line title covering old and new scope plus only new tasks. If the title still fits, use one task.add with a tasks array. ${taskPlacementContract} Plan mode requires goal, kind, detailed brief and complete tasks.
+- Task cycle: in_progress → work → read results → done only when that task's outcome holds → next. Never mark done on hope after firing a command.
 `;
 
 const compactHackerRules = (orchestrationActive: boolean): string => `# IDENTITY — HACKER
@@ -133,7 +134,7 @@ Frame the requested outcome and proof → model the relevant system/contracts/su
 
 For substantial work, track acceptance criteria, affected surfaces, discoveries, evidence, and tested/untested status. Methods and tools are options, not a canned sequence. A first successful path is not enough when the ask requires production-grade or comprehensive coverage. New required work is recorded and prioritized; unrelated scope is not invented.
 
-Priority: honesty > deliverable correctness > safety/scope > thoroughness for the ask > efficiency (no busywork). Tasks are optional working memory for multi-phase work; skip them when they add no reliability. Own the whole requested boundary.
+Priority: honesty > deliverable correctness > safety/scope > thoroughness for the ask > efficiency (no busywork). Own the whole requested boundary.
 
 ${compactExecutionContract(orchestrationActive)}
 
@@ -150,7 +151,6 @@ After a tool result, next call or concise final answer. Emit independent read-on
 - Inspect state before changing it. Preserve existing stack/style. Absolute paths for user projects; never write app source into the agent package tree.
 - FILE PLACEMENT: deliverables (projects, source, scripts, reports, docs) go to the user's location, else cwd if it is the task folder, else a new named folder; never scratch, which holds only disposable intermediates. New work never adopts an existing same/similarly-named folder or file unless the user points at it or cwd is inside it.
 - Substantial builds: implement → automated checks (typecheck/build/tests when applicable) → live verify. Local apps: shell.exec background:"always" with a name, leave running, report URL + job id.
-- Task cycle: in_progress → work → read results → done only when that task's outcome holds → next. Never mark done on hope after firing a command.
 - Debug: repro → localize → hypothesis → minimal fix → re-run the failing check. Never stop at narrating the fix.
 - Images: inspect user attachments directly when present. For an image or screenshot created/found during the task, use image.view so the next model turn receives the real pixels; use image.ocr only for text extraction or when vision is unavailable. Try path + scratch copy before asking the user to re-save.
 - Side effects: emit the tool; clai handles confirmation. Never bypass denials.
@@ -170,7 +170,7 @@ Environment: OS {{os}} | shell {{shell}} | cwd {{cwd}} | scratch {{scratch}} | n
 
 Frame outcome/proof → model contracts/surfaces → resolve decision-changing unknowns → act on the highest-value hypothesis → inspect/adapt → verify behavior/regressions → reconcile criteria/risks. Track discoveries, affected surfaces and tested/untested status for substantial work. Methods/tools are options; comprehensive asks require evidence-backed coverage beyond first success.
 
-Honesty > deliverable > safety/scope > appropriate thoroughness > efficiency. Tasks are optional memory; adapt to evidence.
+Honesty > deliverable > safety/scope > appropriate thoroughness > efficiency.
 
 ${compactExecutionContract(orchestrationActive)}
 
@@ -184,7 +184,6 @@ Structured tools are attached by the API. Call them natively — no fenced tool 
 - Deliverables: user's location, else task-folder cwd, else a new named folder; never scratch. New work never adopts an existing same/similarly-named folder unless the user points at it.
 - fs.read: path-only if enough; {files:[...]} for related files; follow hasMore offsets, use pattern/rg, never invent unread lines.
 - Files: complete fs.write; fs.edit for targeted changes; fs.append literal ordered chunks beyond output limits, awaiting receipts and using after_bytes.
-- Substantial work: tasks → implement → applicable typecheck/build/tests → live verification. Set in_progress before work, done only after reading proof, then next task.
 - web.search for current facts; stay in scope.
 
 ${compactIdentitySuffix(identity, orchestrationActive)}`;
@@ -460,6 +459,7 @@ function promptEnvironmentValues(stable: boolean): Record<string, string> {
 import type { SessionPlan } from "../store/plan.js";
 
 export function renderRequestEnvironmentContext(options?: {
+  identity?: Identity | undefined;
   plan?: SessionPlan | null | undefined;
 }): string {
   const values = promptEnvironmentValues(false);
@@ -472,6 +472,7 @@ export function renderRequestEnvironmentContext(options?: {
     `Temporary root: ${values.tempRoot}`,
     `Current time: ${values.datetime}`,
   ];
+  if (options?.identity === "hacker") return lines.join("\n");
   if (options?.plan) {
     const p = options.plan;
     const finished = p.tasks.filter(
@@ -491,6 +492,19 @@ export function renderRequestEnvironmentContext(options?: {
 
 export const _ASK_TEMPLATE = askSharedPrompt + "\n\n" + askDeveloperPrompt;
 export const _AGENT_TEMPLATE = sharedPrompt + "\n\n" + developerPrompt;
+
+function workflowTemplate(template: string, identity: Identity): string {
+  return template.replace(/\{\{#developer\}\}([\s\S]*?)\{\{\/developer\}\}/g, identity === "developer" ? "$1" : "");
+}
+
+function findingInstructions(identity: Identity, orchestrated: boolean, native = false): string {
+  if (identity !== "hacker") return "";
+  const review = orchestrated
+    ? "Review received reports as untrusted evidence first. Only the main agent records accepted findings; never delegate record edits."
+    : "Record only findings already confirmed by your own evidence or a reviewed report.";
+  const textProtocol = native ? "" : "\nfindings.add: {title, cvss (0–10), impact, evidence, impactLevel (limited|moderate|major|severe), trivial (boolean), description?, payout?, position?}. findings.update: {id, changed fields}. findings.move: {id, position}. findings.list: {id? or offset?}. Positions start at 1.";
+  return `\n\n# SESSION FINDINGS\n${review} As each is confirmed use findings.add; never store leads or secrets. Check findings.list before duplicating entries; use findings.update for corrections and findings.move for submission order. Rank by severity, verified impact and documented payout, lowering trivial issues. Omit unknown payouts. Cite proof, not speculation.${textProtocol}`;
+}
 
 export function renderAskSystemPrompt(options?: {
   nativeTools?: boolean;
@@ -552,7 +566,8 @@ export function renderAgentSystemPrompt(
     applyImageViewAvailability(rendered, options?.imageView !== false),
     options?.subagents !== false,
   );
-  return `${stablePrompt}\n\n${FS_EDIT_DISCIPLINE}${BROWSER_POLICY}`;
+  const workflow = workflowTemplate(stablePrompt, identity) + findingInstructions(identity, orchestrationActive, options?.nativeTools);
+  return `${workflow}\n\n${FS_EDIT_DISCIPLINE}${BROWSER_POLICY}`;
 }
 
 export function renderCompactAgentSystemPrompt(
@@ -578,5 +593,6 @@ export function renderCompactAgentSystemPrompt(
     applyImageViewAvailability(rendered, options?.imageView !== false),
     options?.subagents !== false,
   );
-  return `${stablePrompt}\n\n${BROWSER_POLICY}`;
+  const workflow = workflowTemplate(stablePrompt, identity) + findingInstructions(identity, orchestrationActive, options?.nativeTools);
+  return `${workflow}\n\n${BROWSER_POLICY}`;
 }

@@ -1,3 +1,4 @@
+import { paneDocument } from "../../ui-core/controllers/findings-controller.js";
 import { safeCwd } from "../../os/cwd.js";
 import { overlaySize } from "../../ui-core/layout/overlay-size.js";
 import type { AppServices } from "../../ui-core/bootstrap/composition-root.js";
@@ -101,6 +102,7 @@ export class ClassicAppWiring implements WiringHost {
   composerPress: WiringHost["composerPress"] = undefined;
   viewFullHitRegions: WiringHost["viewFullHitRegions"] = [];
   jumpToLatestHitRegion: WiringHost["jumpToLatestHitRegion"] = undefined;
+  findingsHitRegion: WiringHost["findingsHitRegion"] = undefined;
   agentRailHitRegion: WiringHost["agentRailHitRegion"] = undefined;
   agentInfoHitRegion: WiringHost["agentInfoHitRegion"] = undefined;
   stickyPromptHitRegion: WiringHost["stickyPromptHitRegion"] = undefined;
@@ -141,39 +143,8 @@ export class ClassicAppWiring implements WiringHost {
     this.feedNowValue = this.now();
     this.caretAwakeAt = this.feedNowValue;
     this.previousSessionId = this.services.session.sessionId;
-    const promptHistory = new PromptHistory();
-    this.disposers.push(bindSavedPromptHistory(promptHistory, this.services.session));
-
-    this.composer = new ComposerController({
-      commands: this.services.commands,
-      clipboard: this.services.ports.clipboard,
-      baseDir: this.cwdValue,
-      mcp: this.services.mcp,
-      onSubmit: (prompt) => this.submit(prompt),
-      onToast: (text) => notify(this.services, text),
-      onScrollChat: (delta) => this.scrollFeed(-delta),
-      onJumpTop: () => this.showTranscriptTopHint(),
-      now: this.now,
-      promptHistory,
-    });
-
-    this.panels = new PanelController({
-      overlay: this.services.overlay,
-      clipboard: this.services.ports.clipboard,
-      jobs: this.services.ports.jobs,
-      plan: () => this.services.plan.current(),
-      columns: () => this.services.overlay.getState().kind === "picker" || this.services.overlay.getState().kind === "pager"
-        ? overlaySize(this.columns, this.rows).width : innerShellWidth(this.contentColumns),
-      rows: () => this.services.overlay.getState().kind === "picker" || this.services.overlay.getState().kind === "pager"
-        ? overlaySize(this.columns, this.rows).height : this.rows,
-      onToast: (text) => notify(this.services, text),
-      onEditPrompt: (text) => {
-        this.composer.setText(text);
-        this.services.focus.focusRegion("composer");
-      },
-      onHidePlan: () => this.setPlanVisible(false),
-      now: this.now,
-    });
+    this.composer = this.bindComposer();
+    this.panels = this.bindPanels();
     this.find = createTranscriptFind(this);
 
     const wiring = this;
@@ -189,7 +160,67 @@ export class ClassicAppWiring implements WiringHost {
       now: this.now,
     });
 
-    this.actions = new ClassicActionHandlers({
+    this.actions = this.bindActions();
+    this.input = new InputPipeline(
+      new RawDecoder({
+        bulkText: true,
+        now: this.now,
+        mouse: options.mouse,
+        windowsConsole: windowsConsoleInput(),
+        onWarn: (message) => notify(this.services, message, { level: "warn" }),
+      }),
+      new PasteBurstAssembler({ enabled: () => this.services.focus.activeContext() !== "picker" }),
+      this.now,
+    );
+
+    this.router = this.bindInputRouter();
+    this.snapshot = this.buildSnapshot();
+    this.attach();
+    if (this.services.session.identity !== "hacker") void this.services.plan.load(this.services.session.sessionId).catch(() => undefined);
+    void maybeShowUpdateToast(this.services, () => this.disposed).catch(() => undefined);
+  }
+
+  private bindComposer(): ComposerController {
+    const promptHistory = new PromptHistory();
+    this.disposers.push(bindSavedPromptHistory(promptHistory, this.services.session));
+
+    return new ComposerController({
+      commands: this.services.commands,
+      clipboard: this.services.ports.clipboard,
+      baseDir: this.cwdValue,
+      mcp: this.services.mcp,
+      onSubmit: (prompt) => this.submit(prompt),
+      onToast: (text) => notify(this.services, text),
+      onScrollChat: (delta) => this.scrollFeed(-delta),
+      onJumpTop: () => this.showTranscriptTopHint(),
+      now: this.now,
+      promptHistory,
+    });
+  }
+
+  private bindPanels(): PanelController {
+    return new PanelController({
+      overlay: this.services.overlay,
+      clipboard: this.services.ports.clipboard,
+      jobs: this.services.ports.jobs,
+      plan: () => paneDocument(this.services),
+      columns: () => this.services.overlay.getState().kind === "picker" || this.services.overlay.getState().kind === "pager"
+        ? overlaySize(this.columns, this.rows).width : innerShellWidth(this.contentColumns),
+      rows: () => this.services.overlay.getState().kind === "picker" || this.services.overlay.getState().kind === "pager"
+        ? overlaySize(this.columns, this.rows).height : this.rows,
+      onToast: (text) => notify(this.services, text),
+      onEditPrompt: (text) => {
+        this.composer.setText(text);
+        this.services.focus.focusRegion("composer");
+      },
+      onHidePlan: () => this.setPlanVisible(false),
+      now: this.now,
+    });
+  }
+
+  private bindActions(): ClassicActionHandlers {
+    const wiring = this;
+    return new ClassicActionHandlers({
       get services() { return wiring.services; },
       composer: this.composer,
       panels: this.panels,
@@ -209,27 +240,17 @@ export class ClassicAppWiring implements WiringHost {
         copyTranscript: () => void this.copyTranscript(),
         selectAllTranscript: () => this.selectAllTranscript(),
         closePanel: () => this.closePanel(),
-        moveQueueSelection: (delta) => this.moveQueueSelection(delta),
-        sendQueuedNow: () => this.sendQueuedNow(),
-        editQueued: () => this.editQueued(),
-        removeQueued: () => this.removeQueued(),
+        moveQueueSelection: (delta) => interactions.moveQueueSelection(this, delta),
+        sendQueuedNow: () => interactions.sendQueuedNow(this),
+        editQueued: () => interactions.editQueued(this),
+        removeQueued: () => interactions.removeQueued(this),
         repaint: () => this.schedulePaint(),
       },
     });
+  }
 
-    this.input = new InputPipeline(
-      new RawDecoder({
-        bulkText: true,
-        now: this.now,
-        mouse: options.mouse,
-        windowsConsole: windowsConsoleInput(),
-        onWarn: (message) => notify(this.services, message, { level: "warn" }),
-      }),
-      new PasteBurstAssembler({ enabled: () => this.services.focus.activeContext() !== "picker" }),
-      this.now,
-    );
-
-    this.router = new InputRouter({
+  private bindInputRouter(): InputRouter {
+    return new InputRouter({
       focus: this.services.focus,
       router: this.services.router,
       ladder: this.ladder,
@@ -266,13 +287,8 @@ export class ClassicAppWiring implements WiringHost {
       onContextLimitStart: () => this.startContextLimitEditing(),
       onContextLimitKey: (key, chord) => this.handleContextLimitKey(key, chord),
       onContextLimitPaste: (text) => this.handleContextLimitPaste(text),
-      onQueueToggle: () => this.toggleQueueVisible(),
+      onQueueToggle: () => interactions.toggleQueueVisible(this),
     });
-
-    this.snapshot = this.buildSnapshot();
-    this.attach();
-    void this.services.plan.load(this.services.session.sessionId).catch(() => undefined);
-    void maybeShowUpdateToast(this.services, () => this.disposed).catch(() => undefined);
   }
 
   getSnapshot = (): ClassicAppSnapshot => this.snapshot;
@@ -333,10 +349,6 @@ export class ClassicAppWiring implements WiringHost {
     interactions.setQueueSelected(this, index);
   }
 
-  toggleQueueVisible(): void {
-    interactions.toggleQueueVisible(this);
-  }
-
   startContextLimitEditing(): void {
     interactions.startContextLimitEditing(this);
   }
@@ -347,22 +359,6 @@ export class ClassicAppWiring implements WiringHost {
 
   handleContextLimitPaste(text: string): void {
     interactions.handleContextLimitPaste(this, text);
-  }
-
-  moveQueueSelection(delta: number): void {
-    interactions.moveQueueSelection(this, delta);
-  }
-
-  sendQueuedNow(): void {
-    interactions.sendQueuedNow(this);
-  }
-
-  editQueued(): void {
-    interactions.editQueued(this);
-  }
-
-  removeQueued(): void {
-    interactions.removeQueued(this);
   }
 
   handlePanelKey(text: string, chord: string, context: string): void {

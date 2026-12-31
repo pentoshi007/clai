@@ -134,11 +134,16 @@ export function attachCommandHandlers(services: AppServices): void {
   c.setHandler("new", () => void handleNew(services));
   c.setHandler("think", () => handleThink(services.agents.active));
   c.setHandler("context", perAgent(() => handleContext(services), showSubagentContext));
+  c.setHandler("compact", perAgent(() => void handleCompact(services), compactSubagent));
+  attachUtilityCommands(services);
+}
+
+function attachUtilityCommands(services: AppServices): void {
+  const c = services.commands;
   c.setHandler("usage", () => handleUsage(services));
   c.setHandler("prompts", () => handlePrompts(services));
   c.setHandler("creds", () => handleCreds(services));
   c.setHandler("changes", () => handleChanges(services));
-  c.setHandler("compact", perAgent(() => void handleCompact(services), compactSubagent));
   c.setHandler("skills", (i) => void handleSkills(services, i));
   c.setHandler("mcp", (i) => handleMcp(services, i));
   c.setHandler("save", (i) => void handleSave(services, i));

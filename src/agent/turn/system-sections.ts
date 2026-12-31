@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { ChatMessage, Mode } from "../../types.js";
 import type { BackgroundJob } from "../../tools/jobs.js";
+import { findingsIndex } from "./tool-execution/findings.js";
 import type { SessionPlan } from "../../store/plan.js";
 import type { SkillMeta } from "../../skills/types.js";
 import { renderRequestEnvironmentContext } from "../../prompts/index.js";
@@ -35,7 +36,7 @@ import {
 import { scopeContextMessage } from "../scope-context.js";
 import { localSecurityToolsBlock } from "../security-tool-availability.js";
 import { hackerOrchestrationOverlay } from "../subagents/hacker-orchestrator-prompt.js";
-import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
+import { DEFAULT_IDENTITY, identityMode, type Identity } from "../../identity.js";
 
 export interface SystemSectionInput {
   readonly prompt: string;
@@ -46,6 +47,7 @@ export interface SystemSectionInput {
   readonly history: readonly ChatMessage[] | undefined;
   readonly previousTurn: PreviousTurnSignal | undefined;
   readonly sessionId: string;
+  readonly noHistory?: boolean | undefined;
   readonly projectContext: string | undefined;
   readonly destinationHint: string | undefined;
   readonly workIntent: WorkIntent;
@@ -150,35 +152,17 @@ const isPentestSession = (input: SystemSectionInput): boolean =>
 const workflowSections = (input: SystemSectionInput): string[] => {
   const identity = input.identity ?? DEFAULT_IDENTITY;
   const hacker = identity === "hacker";
+  const mode = identityMode(identity, input.mode);
   const sections: string[] = [];
-  const workNotIdle =
-    input.buildLikeTurn && !input.informationalQuery && !input.idleOrSocialPrompt;
-  if (input.isPlanMode) {
-    sections.push(planModeDirective({ identity }));
-  } else if (input.mode === "agent") {
+  if (mode === "plan") sections.push(planModeDirective({ identity }));
+  else if (mode === "agent") {
     sections.push(agentModeDirective({ executionRulesInSystem: input.executionRulesInSystem === true, identity }));
   }
-  if (workNotIdle && !input.isPlanMode) sections.push(buildWorkflowDirective());
-  if (input.isPlanMode && workNotIdle) sections.push(buildWorkflowDirective());
-  if (
-    hacker &&
-    input.narrowNmapOperation &&
-    !input.informationalQuery &&
-    !input.idleOrSocialPrompt &&
-    !input.isPlanMode
-  ) {
-    sections.push(narrowNmapOperationDirective());
-  }
-  if (
-    hacker &&
-    input.pentestLikeTurn &&
-    !input.narrowNmapOperation &&
-    !input.plan &&
-    !input.informationalQuery &&
-    !input.idleOrSocialPrompt
-  ) {
-    sections.push(pentestWorkflowDirective());
-  }
+  if (!shouldPushContinuation(input)) return sections;
+  if (input.buildLikeTurn) sections.push(buildWorkflowDirective());
+  if (!hacker) return sections;
+  if (input.narrowNmapOperation) sections.push(narrowNmapOperationDirective());
+  else if (input.pentestLikeTurn && !input.plan) sections.push(pentestWorkflowDirective());
   return sections;
 };
 
@@ -232,20 +216,14 @@ export const buildSystemSections = async (
   readonly pentestSession: boolean;
 }> => {
   const sections: string[] = [
-    renderRequestEnvironmentContext({ plan: input.plan }),
+    renderRequestEnvironmentContext({ plan: input.plan, identity: input.identity }),
   ];
   const push = (section: string | undefined): void => {
     if (section) sections.push(section);
   };
   push(input.getMcpContext());
-  if (
-    input.identity === "hacker" &&
-    !input.idleOrSocialPrompt &&
-    !input.informationalQuery &&
-    !input.narrowNmapOperation
-  ) {
-    push(localSecurityToolsBlock());
-  }
+  const hacker = input.identity === "hacker";
+  if (hacker && shouldPushContinuation(input) && !input.narrowNmapOperation) push(localSecurityToolsBlock());
   if (input.projectContext) {
     push(`Project context from .clai/context.md:\n${input.projectContext}`);
   }
@@ -256,6 +234,7 @@ export const buildSystemSections = async (
   const pentestSession = isPentestSession(input);
   if (pentestSession && !input.idleOrSocialPrompt) push(pentestNoLocalServerDirective(input.orchestrationActive === true));
   push(scopeContextMessage(await loadScopeForSession(input.sessionId)));
+  if (hacker) push(await findingsIndex(input.sessionId, input.noHistory));
   push(taskAnalysisSection(input));
   push(skillCatalogSection(input));
   return { sections, pentestSession };

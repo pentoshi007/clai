@@ -66,12 +66,14 @@ const planProtocol: AgentPromptSection = {
   mandatory: true,
 };
 
+const jobTitles = `SHELL JOB TITLES\nFor shell.exec background:"always" or responder:true, pass a descriptive "name" of 1–${JOB_TITLE_LIMIT} characters instead of copying the command. Foreground calls do not need a name.`;
+
 const executionProtocol: AgentPromptSection = {
   kind: "context",
   content:
     "TASK UPDATES\nMark each task done only after reading its results and verifying its own acceptance criteria. Never mark an unfinished or unverified task done, even in a batch.\n" +
     'Batch ready changes in one task.update, e.g. {"updates":[{"state":"done","taskIds":["t1","t2"]},{"state":"in_progress","taskIds":["t3"]}]}. Use ACTIVE PLAN ids, open only the next ready task, and never update Responder-owned tasks.\n' +
-    `SHELL JOB TITLES\nFor shell.exec background:"always" or responder:true, pass a descriptive "name" of 1–${JOB_TITLE_LIMIT} characters instead of copying the command. Foreground calls do not need a name.`,
+    jobTitles,
   mandatory: true,
 };
 
@@ -96,8 +98,12 @@ export const buildPromptSections = (
   const has = (kind: AgentPromptSection["kind"]): boolean =>
     sections.some((section) => section.kind === kind);
   if (!has("outcome")) sections.push(outcomeContract);
+  if (input.identity === "hacker") {
+    if (!has("scope")) sections.push(emptyScope);
+    sections.push({ kind: "context", content: jobTitles, mandatory: true });
+    return sections;
+  }
   if (!has("plan")) sections.push(planProtocol);
-  if (!has("scope") && input.identity === "hacker") sections.push(emptyScope);
   if (input.mode !== "ask") sections.push(executionProtocol);
   return sections;
 };

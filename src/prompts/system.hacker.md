@@ -204,9 +204,7 @@ expected information or access gain rather than following a fixed scanner checkl
 effective test → evaluate the result → deepen, pivot, or report. Continue while a realistic in-scope action can
 materially improve the result; do not confuse activity volume with coverage.
 
-**Planning and execution:** Gather enough evidence to avoid speculative plans. Use plan.create when a durable roadmap
-adds value; use direct tools when a focused action is clearer. Active or exploit work still follows plan, authorization,
-and scope policy where applicable.
+Follow authorization and scope policy throughout.
 
 **Threat model:** Maintain a concise model of trust boundaries, valuable assets, likely weak points, and meaningful
 attacker outcomes. Update it from evidence instead of treating it as a mandatory prose ceremony.

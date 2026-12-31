@@ -68,3 +68,48 @@ describe("automatic machine sudo", () => {
     expect(runAuth).not.toHaveBeenCalled();
   });
 });
+
+it.each(["darwin", "linux", "win32"] as const)("routes the sudo dialog and cache correctly on %s", async platform => {
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const run = vi.fn(async () => OK);
+  const requestSecret = vi.fn(async () => "masked-fixture");
+  const dependencies = { isRoot: () => false, available: async () => true, run };
+  const controller = new AbortController();
+  const options = { requestSecret, signal: controller.signal };
+  try {
+    Object.defineProperty(process, "platform", { ...descriptor, value: platform });
+    const result = await tryRunElevatedWithoutTty("sudo id", options, dependencies);
+    if (platform === "win32") {
+      expect(result).toMatchObject({ ok: false, output: expect.stringContaining("Windows") });
+      expect(requestSecret).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+      return;
+    }
+    expect(result).toMatchObject({ ok: true });
+    expect(requestSecret).toHaveBeenCalledWith(expect.objectContaining({ title: "Administrator access", signal: controller.signal }));
+    expect(await tryRunElevatedWithoutTty("sudo id", options, dependencies)).toMatchObject({ ok: true });
+    expect(requestSecret).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ stdinText: "masked-fixture\n" }));
+  } finally {
+    Object.defineProperty(process, "platform", descriptor);
+  }
+});
+
+it("cancels an individual waiter without waiting for the active sudo prompt or exposing its cache", async () => {
+  const controller = new AbortController();
+  let answer!: (value: string) => void;
+  const requestSecret = vi.fn(() => new Promise<string>(resolve => { answer = resolve; }));
+  const options = { title: "Administrator access", prompt: "Password", requestSecret };
+  const dependencies = { runAuth: vi.fn(async () => OK) };
+  const owner = obtainSudoPassword(options, dependencies);
+  const waiter = { ...options, signal: controller.signal };
+  const outcome = obtainSudoPassword(waiter, dependencies);
+  controller.abort();
+  await expect(outcome).resolves.toEqual({ status: "cancelled" });
+  await vi.waitFor(() => expect(requestSecret).toHaveBeenCalledOnce());
+  answer("masked-fixture");
+  await expect(owner).resolves.toMatchObject({ status: "granted", fromCache: false });
+  await expect(obtainSudoPassword(waiter, dependencies)).resolves.toEqual({ status: "cancelled" });
+  expect(dependencies.runAuth).toHaveBeenCalledOnce();
+});

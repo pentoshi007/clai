@@ -1,3 +1,10 @@
+import type { ToolResult } from "../types.js";
+
+export function publicToolResult(result: ToolResult): ToolResult {
+  if (!result.sensitive) return result;
+  return { ok: result.ok, sensitive: true, output: "[private credential delivered to model; not logged]" };
+}
+
 const values = new Set<string>();
 let revision = 0;
 let ordered: readonly string[] = [];

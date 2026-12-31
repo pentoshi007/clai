@@ -1,3 +1,4 @@
+import type { StatusDensity } from "./context-limit.js";
 import { identityMeta, nextIdentity, type Identity } from "../../identity.js";
 import {
   armedCancelHint,
@@ -16,6 +17,7 @@ const IDLE_HINT_WIDTHS: Readonly<Record<IdleHintId, number>> = {
 };
 
 export interface IdleLeftSegmentsInput {
+  readonly identity?: Identity | undefined;
   readonly width: number;
   readonly hasDraft: boolean;
   readonly cancelArmed: boolean;
@@ -25,13 +27,19 @@ export interface IdleLeftSegmentsInput {
   readonly queued: number;
 }
 
+function toggleHintWidth(input: IdleLeftSegmentsInput, density: StatusDensity): number {
+  if (density === "xs" || !input.hasActivePlan || input.planVisible) return 0;
+  return input.identity === "hacker" ? 15 : 12;
+}
+
 export function idleLeftSegmentsWidth(input: IdleLeftSegmentsInput): number {
   const density = statusDensityForWidth(input.width);
   const widths: number[] = [];
   if (input.cancelArmed) widths.push(armedCancelHint().length);
   else if (input.runningSubagents > 0) widths.push(stopSubagentsHint().length);
   for (const id of idleHintIds(density, input.hasDraft)) widths.push(IDLE_HINT_WIDTHS[id]);
-  if (density !== "xs" && input.hasActivePlan && !input.planVisible) widths.push(12);
+  const toggleWidth = toggleHintWidth(input, density);
+  if (toggleWidth > 0) widths.push(toggleWidth);
   if (density !== "xs" && input.queued > 0) {
     widths.push(density === "sm" ? `${input.queued}q`.length : `${input.queued} queued`.length);
   }

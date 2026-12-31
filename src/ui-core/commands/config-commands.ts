@@ -106,7 +106,7 @@ function openPrivacyOptions(services: AppServices): void {
     },
     (value) => {
       services.overlay.close();
-      void applyPrivacy(services, value);
+      void applyPrivacy(services, value).then(() => services.findings.refresh());
     },
   );
 }
@@ -121,6 +121,7 @@ export async function handlePrivacy(
     return;
   }
   await applyPrivacy(services, raw);
+  await services.findings.refresh();
 }
 
 async function applyPrivacy(services: AppServices, raw: string): Promise<void> {
@@ -330,7 +331,7 @@ export function handleHelp(services: AppServices): void {
 export function handleShortcuts(services: AppServices): void {
   services.overlay.openPager(
     "Keyboard shortcuts",
-    formatShortcutsReference(),
+    formatShortcutsReference(undefined, services.session.identity, services.agents.viewingSubagent),
     undefined,
     undefined,
     "force",

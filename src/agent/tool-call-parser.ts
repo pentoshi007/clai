@@ -359,7 +359,7 @@ export function narrowNmapOperationDirective(): string {
   return [
     "NARROW NMAP OPERATION (the user requested one bounded scan, not a broader pentest):",
     "- Run exactly one nmap command via shell.exec with the requested target and options. You choose the flags that match the request (port spec, scan type, timing, service detection, scripts).",
-    "- Do NOT call plan.create or task.update. Do NOT add WHOIS, DNS, HTTP fetching, crawling, vulnerability checks, reconnaissance, or attack-surface analysis unless the user explicitly requested them.",
+    "- Do NOT add WHOIS, DNS, HTTP fetching, crawling, vulnerability checks, reconnaissance, or attack-surface analysis unless the user explicitly requested them.",
     "- A delivered background result must still be acknowledged with job.read; this receipt operation does not create or require a plan.",
     "- If the scan needs administrator access, use the secure sudo flow (the shell can open a managed password prompt). Never place a password in command text.",
     "- For a background result, use only backgroundJob.id as the shell.tail id. Report the canonical job ID and current/terminal status; do not mistake the artifact filename for the ID.",
@@ -371,10 +371,9 @@ export function pentestWorkflowDirective(): string {
   return [
     "PENTEST FOCUS (security / pentest / VAPT specialization — pursue the objective with verified coverage, not activity theater):",
     "This is a soft classification. Derive each action from the authorized scope, attacker objective, observed system, current evidence, and expected impact. Reconnaissance, manual validation, content discovery, service expansion, client analysis, and scanners are options—not a mandatory checklist or sequence.",
-    "Maintain a proportional attack-surface ledger across observed hosts, services, routes/parameters, identities/roles, assets, and trust boundaries. Mark material entries tested/untested with evidence. When a new surface or privilege boundary appears, branch it into task.add/reprioritization instead of ignoring it or erasing completed work.",
+    "Maintain a proportional attack-surface ledger across observed hosts, services, routes/parameters, identities/roles, assets, and trust boundaries. Mark material entries tested/untested with evidence.",
     "Develop and update hypotheses and a threat model from behavior. Prioritize high-impact authentication, authorization, business-flow, injection, and feature-specific paths only when the surface supports them; use safe controls to reject false positives and validate exploitability/impact with a reproducible PoC.",
     "A first finding or clean scanner run is not completion. Continue while an in-scope test can materially improve coverage, confidence, or impact; deepen and chain findings proportionally, but do not pad the engagement with equivalent tools or destructive proof.",
-    "Use plan.create only when a durable outcome roadmap improves execution, and base it on evidence rather than a fixed recon gate. Record discoveries as outcome tasks, preserve completed evidence, and move any required report artifact behind unresolved material work.",
     "Before closing, reconcile the ledger with scope and objective. Report severity, affected asset, evidence, reproduction, impact, remediation, and every material residual/untested surface with its reason. Never infer mature posture from untested classes. Flag out-of-scope assets; no local dev server for remote targets.",
   ].join("\n");
 }

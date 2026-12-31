@@ -56,22 +56,35 @@ export const invalidToolCall = (
 };
 
 export interface PromptMutex {
-  readonly acquire: () => Promise<() => void>;
+  readonly acquire: (signal?: AbortSignal) => Promise<() => void>;
 }
 
 export const createPromptMutex = (): PromptMutex => {
-  let queue: Promise<void> = Promise.resolve();
+  const waiting = new Set<() => void>();
+  let busy = false;
   return {
-    acquire: async () => {
-      let release = (): void => undefined;
-      const next = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const current = queue;
-      queue = current.then(() => next);
-      await current;
-      return release;
-    },
+    acquire: signal => new Promise(resolve => {
+      const cancel = () => {
+        waiting.delete(grant);
+        resolve(() => undefined);
+      };
+      const grant = () => {
+        signal?.removeEventListener("abort", cancel);
+        waiting.delete(grant);
+        busy = true;
+        let released = false;
+        resolve(() => {
+          if (released) return;
+          released = true;
+          busy = false;
+          waiting.values().next().value?.();
+        });
+      };
+      if (signal?.aborted) return cancel();
+      if (!busy) return grant();
+      waiting.add(grant);
+      signal?.addEventListener("abort", cancel, { once: true });
+    }),
   };
 };
 

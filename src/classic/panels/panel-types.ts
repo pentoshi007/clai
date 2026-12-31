@@ -1,6 +1,6 @@
 import type { ClipboardPort } from "../../app/ports/clipboard-port.js";
 import type { JobsPort } from "../../app/ports/jobs-port.js";
-import type { SessionPlan } from "../../store/plan.js";
+import type { PaneDocument } from "../../ui-core/controllers/findings-controller.js";
 import type {
   OverlayController,
   OverlayState,
@@ -41,7 +41,7 @@ export interface PanelControllerDeps {
   readonly overlay: OverlayController;
   readonly clipboard: ClipboardPort;
   readonly jobs?: JobsPort | undefined;
-  readonly plan: () => SessionPlan | undefined;
+  readonly plan: () => PaneDocument | undefined;
   readonly columns: () => number;
   readonly rows: () => number;
   readonly onToast: (text: string) => void;

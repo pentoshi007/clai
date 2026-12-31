@@ -38,7 +38,7 @@ import { orchestrationContext } from "./subagents/tools.js";
 import { resolveSubagentStrategy } from "./subagents/strategy.js";
 import { isHackerOrchestrationActive } from "./subagents/hacker-types.js";
 import { createToolRouting, shouldUseCompactSystemPrompt } from "./turn/tool-routing.js";
-import { DEFAULT_IDENTITY, type Identity } from "../identity.js";
+import { DEFAULT_IDENTITY, identityMode, type Identity } from "../identity.js";
 import { runSingleTool } from "./turn/tool-execution/single-tool.js";
 import { runTurnRounds } from "./turn/loop/run-rounds.js";
 import type { TurnLoopDeps } from "./turn/loop/deps.js";
@@ -104,8 +104,9 @@ import { safeCwd } from "../os/cwd.js";
 import { WorkLedger } from "./durable-envelope.js";
 import { LoopGuard } from "./loop-guard.js";
 import { CompactionAttemptLedger } from "./compaction-attempt.js";
+import { identityHistory } from "./turn/identity-history.js";
+import { loadSessionPlan } from "./session-plan.js";
 import {
-  loadPlan,
   mutatePlan,
   type SessionPlan,
 } from "../store/plan.js";
@@ -182,12 +183,7 @@ export interface AgentRunOptions {
   onOutcome?:
     ((outcome: import("./turn-outcome.js").TurnOutcome) => void) | undefined;
   confirm?: ConfirmPort | undefined;
-  requestSecret?:
-    | ((request: {
-        title: string;
-        prompt: string;
-      }) => Promise<string | undefined>)
-    | undefined;
+  requestSecret?: import("../app/ports/secret-port.js").SecretPort["request"] | undefined;
   askUser?: QuestionPort["ask"] | undefined;
   session?: SessionPolicy | undefined;
   mode?: Mode | undefined;
@@ -294,14 +290,15 @@ function turnRouting(
 }
 
 async function configureSession(options: AgentRunOptions, config: ReturnType<typeof getConfig>) {
-  const mode = options.mode ?? "agent";
   const provider = options.provider ?? config.defaultProvider;
   const loop = createTurnLoopState({
     provider, model: options.model ?? getProviderModel(provider), previousSuccessfulRequest: options.previousSuccessfulRequest,
   });
   const session = options.session ?? createSessionPolicy();
   const identity = options.identity ?? session.identity ?? DEFAULT_IDENTITY;
+  const mode = identityMode(identity, options.mode);
   session.identity = identity;
+  if (identity === "hacker") session.planApproved.value = false;
   await ensureProviderConfigured(loop.provider);
   const route = turnRouting(options, mode, session, loop, options.toolCalling ?? config.toolCalling);
   return { mode, identity, loop, session, route, thinking: options.thinking ?? config.thinking, maxSteps: options.maxSteps ?? 70 };
@@ -322,7 +319,7 @@ async function prepareTurn(prompt: string, options: AgentRunOptions, output: Tur
     ? classification
     : { ...classification, pentestLikeTurn: false, narrowNmapOperation: false };
   if (!getActiveSessionWorkspace()) beginSessionWorkspace();
-  const activePlan = await loadPlan(session.sessionId);
+  const activePlan = await loadSessionPlan(session);
   const toolState = createToolExecutionState(activePlan, createGovernorState());
   if (activePlan && isPlanApprovedByStatus(activePlan.status)) session.planApproved.value = true;
   output.state.diagnostics &&= session.planApproved.value;
@@ -380,7 +377,7 @@ async function composeConversation(turn: Turn, reaContext: string | undefined) {
   const { sections, pentestSession } = await buildSystemSections({
     ...turn.classification, prompt, mode, identity: turn.identity, plan: activePlan, isPlanMode: turn.isPlanMode,
     orchestrationActive,
-    history: options.history, previousTurn: options.previousTurn, sessionId: session.sessionId,
+    history: options.history, previousTurn: options.previousTurn, sessionId: session.sessionId, noHistory: session.noHistory,
     projectContext: turn.projectContext, destinationHint: turn.workspace.destinationHint, workIntent: turn.workspace.workIntent,
     executionRulesInSystem: route.executionRulesInSystem, inputTokenBudget: route.inputTokenBudget,
     skillsAvailable: turn.skillsAvailable, skillIndex: turn.skillIndex, selectedSkillNames: instructions.selectedSkillNames,
@@ -389,7 +386,7 @@ async function composeConversation(turn: Turn, reaContext: string | undefined) {
   });
   sections.push(orchestrationSection(turn, orchestrating, orchestrationActive));
   if (reaContext) sections.push(reaContext);
-  const planContextTracker = getReliabilityPolicy().planDeltas
+  const planContextTracker = turn.identity === "developer" && getReliabilityPolicy().planDeltas
     ? (session.planContextTracker ??= createPlanContextTracker(turn.identity)) : undefined;
   let block = instructions.block;
   const needsSupermanAttach =
@@ -491,7 +488,7 @@ function turnCompaction(turn: Turn, conversation: Conversation, progress: Progre
   const { loop, options, session, route, thinking } = turn;
   const { messages } = conversation;
   const { selectToolDefs, nativeToolsActive, useCompactSystemPrompt, currentContextLimitTokens } = route;
-  const readPlan = () => loadPlan(session.sessionId);
+  const readPlan = () => loadSessionPlan(session);
   const services = createCompactionServices({
     ...compactionEvents(turn.output),
     identity: turn.identity,
@@ -635,6 +632,9 @@ export async function runAgentTurn(
   prompt: string,
   options: AgentRunOptions = {},
 ): Promise<import("./turn-outcome.js").TurnOutcome> {
+  const identity = options.identity ?? options.session?.identity ?? DEFAULT_IDENTITY;
+  if (options.mode && options.mode !== identityMode(identity, options.mode)) throw new Error("This identity supports agent mode only.");
+  options = { ...options, history: identityHistory(options.history, identity) };
   const output = turnOutput(options);
   let lease: McpTurnLease | undefined;
   try {

@@ -1,3 +1,4 @@
+import { promptTitle } from "../../ui-core/rendering/prompt-title.js";
 import { deletionUnit } from "../../ui-core/input/draft-deletion.js";
 import { SecretBuffer } from "../../ui-core/composer/secret-buffer.js";
 import type { SecretRequestView } from "../../ui-core/controllers/overlay-controller.js";
@@ -158,7 +159,7 @@ export function secretView(input: SecretViewInput): PanelFrameInput {
     ink,
     columns: input.columns,
     rows: input.rows,
-    title: `${ink.glyphs.lock} ${input.request.title}`,
+    title: `${ink.glyphs.lock} ${promptTitle(input.request, input.request.title)}`,
     borderColor: "secretAccent",
     titlePlate: "secretAccent",
     hintColor: "cyan",

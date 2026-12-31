@@ -16,6 +16,8 @@ vi.mock("../../src/llm/context-windows.js", async (importOriginal) => ({
 
 import { streamWithProvider } from "../../src/llm/router.js";
 import { runToolCall } from "../../src/tools/registry.js";
+import { obtainSudoPassword, resetSudoSession } from "../../src/tools/sudo-session.js";
+import { resetKnownSecrets } from "../../src/security/known-secrets.js";
 import { resolveToolDialect } from "../../src/llm/capability/tool-dialect.js";
 import { effectiveContextWindowTokens } from "../../src/llm/context-windows.js";
 import { highestReasoningPreference } from "../../src/llm/lowest-reasoning.js";
@@ -63,7 +65,43 @@ describe("implementation subagent worker", () => {
   });
 
   afterEach(async () => {
+    resetSudoSession();
+    resetKnownSecrets();
     await rm(temporary, { recursive: true, force: true });
+  });
+
+  it("keeps per-command consent separate from the shared masked sudo prompt", async () => {
+    const workspace = { ...input.workspace!, isolation: "worktree" as const };
+    const requestSecret = vi.fn(async () => "local-sudo-fixture");
+    const runAuth = vi.fn(async () => ({ ok: true, output: "" }));
+    const calls = ["a", "b"].map(id => ({ id, name: "shell.exec", args: { command: "sudo whoami" } }));
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", calls)).mockResolvedValueOnce(completion(REPORT));
+    vi.mocked(runToolCall).mockImplementation(async (_call, options) => {
+      const auth = await obtainSudoPassword({ requestSecret: options?.requestSecret, title: "Access", prompt: "Password?" }, {
+        getStoredPassword: async () => undefined, runAuth,
+      });
+      return { ok: auth.status === "granted", output: auth.status };
+    });
+    await expect(runSubagent({ ...input, workspace, requestSecret })).resolves.toBe(REPORT);
+    expect(input.authorize).toHaveBeenCalledTimes(2);
+    expect(requestSecret).toHaveBeenCalledOnce();
+    expect(runAuth).toHaveBeenCalledOnce();
+    expect(JSON.stringify(vi.mocked(streamWithProvider).mock.calls)).not.toContain("local-sudo-fixture");
+    const reuse = await obtainSudoPassword({ requestSecret, title: "Access", prompt: "Password?" }, { getStoredPassword: async () => undefined, runAuth });
+    expect(reuse).toMatchObject({ status: "granted", fromCache: true });
+    expect(requestSecret).toHaveBeenCalledOnce();
+  });
+
+  it.each(["worktree", "shared"] as const)("never prompts or executes a rejected %s command", async isolation => {
+    const workspace = { ...input.workspace!, isolation };
+    const requestSecret = vi.fn(async () => undefined);
+    const authorize = vi.fn(async () => false);
+    const calls = [{ id: "denied", name: "shell.exec", args: { command: "sudo whoami" } }];
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", calls)).mockResolvedValueOnce(completion(REPORT));
+    await runSubagent({ ...input, workspace, requestSecret, authorize });
+    expect(runToolCall).not.toHaveBeenCalled();
+    expect(requestSecret).not.toHaveBeenCalled();
+    expect(authorize).toHaveBeenCalledTimes(isolation === "worktree" ? 1 : 0);
   });
 
   it("uses a lean, cache-stable prefix with coding tools only and maximum reasoning", async () => {
@@ -78,7 +116,8 @@ describe("implementation subagent worker", () => {
     const names = requests[0]!.tools!.map((tool) => tool.name);
     expect(names).toEqual(expect.arrayContaining(["fs.read", "fs.edit", "fs.write", "fs.delete", "shell.exec", "web.search"]));
     expect(names.filter((name) => /^(?:plan|task|main)\./.test(name))).toEqual(["plan.create", "task.add", "task.update", "main.send"]);
-    expect(names.some((name) => /^(?:subagent|mcp|terminal|job|turn|user|agent|creds|rea)\./.test(name))).toBe(false);
+    expect(names.filter(name => /^(user|creds)\./.test(name))).toEqual(["user.ask", "creds.list", "creds.get"]);
+    expect(names.some(name => /^(?:subagent|mcp|terminal|job|turn|agent|rea)\./.test(name))).toBe(false);
     const system = requests[0]!.messages[0]!.content;
     expect(system).toMatch(/^You are an isolated implementation subagent/);
     expect(system).toContain("without compromising correctness, performance, or verification");

@@ -37,7 +37,7 @@ import {
   escapeCancellationAction,
   preserveEscapeArmAfterTurn,
 } from "../input/escape-cancellation.js";
-import { usePlan } from "../../ui-core/react/use-plan.js";
+import { usePaneDocument } from "../../ui-core/react/use-plan.js";
 import { useOverlayState } from "../../ui-core/react/use-overlay.js";
 import {
   useSessionField,
@@ -101,7 +101,13 @@ function AgentWorkspace({ view }: { readonly view: AgentViewSnapshot }): ReactNo
   setDefaultSelectionColors(theme.selection, theme.white);
   const [focusContext, setFocusContext] = useState(services.focus.activeContext());
   const [planVisibility, setPlanVisibility] = useState<boolean | "auto">("auto");
-  const plan = usePlan(services.plan);
+  const plan = usePaneDocument(services);
+  const hacker = useSessionField(services.session, state => state.identity === "hacker");
+  const hidePane = hacker && services.agents.viewingSubagent;
+  const paneLabel = hacker ? "Findings" : "Tasks";
+  useEffect(() => services.findings.subscribe(show => {
+    if (show && !services.agents.viewingSubagent) setPlanVisibility(true);
+  }), [services]);
   const hasPlan = plan !== undefined;
   const planDisclosure = useTaskDisclosureBinding(plan);
   const planInteractionRef = useRef<PlanInteractionPort>(null);
@@ -185,11 +191,11 @@ function AgentWorkspace({ view }: { readonly view: AgentViewSnapshot }): ReactNo
   const layout = computeLayout({
     columns: terminalWidth,
     rows: height,
-    planVisible: hasPlan ? planVisibility : planVisibility === true,
+    planVisible: !hidePane && (hasPlan ? planVisibility : planVisibility === true),
     splitEnabled: true,
   });
   const panePresence = usePanePresence(layout.plan.placement !== "hidden");
-  const planPresent = panePresence.mounted;
+  const planPresent = !hidePane && panePresence.mounted;
 
   const queuedCount = useSessionField(services.session, (state) => state.queued.length);
   const queueRows = queuedCount > 0 ? 2 + Math.min(4, queuedCount) + (queuedCount > 4 ? 1 : 0) : 0;
@@ -361,11 +367,14 @@ function AgentWorkspace({ view }: { readonly view: AgentViewSnapshot }): ReactNo
       case "plan.toggle-detail":
         key.preventDefault();
         void (async () => {
-          let live = services.plan.current() ?? plan;
+          if (hidePane) return;
+          let live = plan;
           if (!live) {
-            live = await services.plan
-              .load(services.session.sessionId)
-              .catch(() => undefined);
+            live = hacker
+              ? await services.findings.refresh()
+              : await services.plan
+                .load(services.session.sessionId)
+                .catch(() => undefined);
           }
           if (live) {
             const { planPagerContent } = await import(
@@ -373,9 +382,9 @@ function AgentWorkspace({ view }: { readonly view: AgentViewSnapshot }): ReactNo
             );
             const { title, body } = planPagerContent(live, services.session.getState());
             services.overlay.openPager(title, body, undefined, undefined, "force");
-            notify(services, "Plan detail", { key: "plan-detail", durationMs: 1200 });
+            notify(services, hacker ? "Findings" : "Plan detail", { key: "plan-detail", durationMs: 1200 });
           } else {
-            notify(services, "No active plan yet", {
+            notify(services, hacker ? "No confirmed findings yet" : "No active plan yet", {
               key: "plan-detail",
               level: "warn",
             });
@@ -428,8 +437,8 @@ function AgentWorkspace({ view }: { readonly view: AgentViewSnapshot }): ReactNo
     if (services.overlay.isOpen()) return;
     setPlanVisibility(false);
     services.focus.focusRegion("composer");
-    notify(services, "Tasks hidden · ctrl+H", { key: "tasks", durationMs: 1400 });
-  }, [services]);
+    notify(services, `${paneLabel} hidden · ctrl+H`, { key: "tasks", durationMs: 1400 });
+  }, [services, paneLabel]);
 
   const overlayRestTop = Math.max(1, Math.floor(height * 0.08));
   const overlayPaneHeight = Math.max(12, Math.floor(height * 0.72));
@@ -437,7 +446,7 @@ function AgentWorkspace({ view }: { readonly view: AgentViewSnapshot }): ReactNo
   const planPanel = planRendered ? (
     <box
       id="tasks-pane"
-      title=" Tasks "
+      title={` ${paneLabel} `}
       titleColor={theme.inputBorder}
       border
       borderStyle="rounded"
@@ -639,7 +648,7 @@ function AgentWorkspace({ view }: { readonly view: AgentViewSnapshot }): ReactNo
   function openShortcutsPager(): void {
     services.overlay.openPager(
       "Keyboard shortcuts",
-      formatShortcutsReference(OPEN_TUI_KEYMAP),
+      formatShortcutsReference(OPEN_TUI_KEYMAP, services.session.identity, services.agents.viewingSubagent),
       undefined,
       undefined,
       "force",
@@ -648,7 +657,18 @@ function AgentWorkspace({ view }: { readonly view: AgentViewSnapshot }): ReactNo
   }
 
   const toggleTasksPane = useCallback((): void => {
+    if (hidePane) return;
     const next = !planPresent;
+    if (next && hacker) {
+      if (plan) {
+        setPlanVisibility(true);
+        void services.findings.refresh();
+        notify(services, `${paneLabel} shown · ctrl+H`, { key: "tasks", durationMs: 1400 });
+      } else {
+        void services.findings.refresh(true);
+      }
+      return;
+    }
     setPlanVisibility(next);
     if (next && !services.plan.current()) {
       void services.plan
@@ -660,10 +680,10 @@ function AgentWorkspace({ view }: { readonly view: AgentViewSnapshot }): ReactNo
     }
     notify(
       services,
-      next ? "Tasks shown · ctrl+H" : "Tasks hidden · ctrl+H",
+      `${paneLabel} ${next ? "shown" : "hidden"} · ctrl+H`,
       { key: "tasks", durationMs: 1400 },
     );
-  }, [planPresent, services]);
+  }, [planPresent, plan, services, hacker, hidePane, paneLabel]);
 
   const editComposerDraft = useCallback(
     (text: string): void => {

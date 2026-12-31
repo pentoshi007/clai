@@ -136,7 +136,13 @@ describe("tool routing identity cache invariants", () => {
     expect(developer.systemPrompt).not.toBe(hacker.systemPrompt);
     expect(developer.toolNames).not.toContain("turn.end");
     expect(hacker.toolNames).toContain("turn.end");
-    expect(hacker.toolNames.filter((name) => name !== "turn.end")).toEqual(developer.toolNames);
+    expect(hacker.toolNames.filter(name => name.startsWith("findings."))).toEqual([
+      "findings.add", "findings.update", "findings.move", "findings.list",
+    ]);
+    expect(hacker.toolNames.filter(name => name !== "turn.end" && !name.startsWith("findings.")))
+      .toEqual(developer.toolNames.filter(name => !/^(plan|task)\./.test(name)));
+    expect(hacker.systemPrompt + hacker.toolsJson).not.toMatch(/plan\.create|task\.update|ask mode|plan mode|parentTaskId/i);
+    expect(developer.systemPrompt + developer.toolsJson).not.toContain("findings.");
     expect(developer.toolsJson).not.toBe(hacker.toolsJson);
     expect(developer.toolsJson).toContain("Owned SSH/Python/interactive REPL");
     expect(developer.toolsJson).not.toContain("msfconsole");

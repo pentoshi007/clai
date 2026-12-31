@@ -273,7 +273,7 @@ describe("native tool loop integration", () => {
       )?.content ?? "";
       expect(requestContext).toContain("CURRENT MODE: AGENT");
       expect(requestContext).toContain("OUTCOME CONTRACT");
-      expect(requestContext).toContain("PLAN PROTOCOL");
+      expect(requestContext).not.toContain("PLAN PROTOCOL");
       expect(requestContext).toContain("ENGAGEMENT SCOPE");
       expect(requestContext).toContain("latest user task");
       expect(requestContext).not.toContain("write hello.ts with n=42");
