@@ -1,5 +1,29 @@
 # Changelog
 
+## v6.5.0 — 2026-12-31
+
+### Hacker orchestration and isolated per-child MCP
+
+- Add Hacker orchestration with specialized `hacker_recon`, `hacker_tester`, `hacker_reviewer`, `hacker_validator`, and `hacker_reporter` roles, single-review queue (`subagent.reviewDone`), `orchestration.status`, disjoint `targetScope` leases, shard merging, submission linting, and compact status/cards across Classic and OpenTUI.
+- Give each subagent its own isolated MCP selection scope on the shared `McpRuntime` across developer and all five hacker roles, with scope guards enforced on `mcp.call` and direct canonical MCP tool names.
+- Enable `turn.end` (`1`–`4`) for the orchestrated main agent (blocking reasons `1`–`3` while live children, queued reviews, pending partitions, unvalidated findings, or stale reports remain, while allowing reason `4` for follow-ups), yield without `turn.end` only while live children run with an empty review queue, and answer light follow-ups directly while delegating significant new testing.
+- Fix shell redirect/fd parsing (`2>&1`, `>/dev/null)`, `&>`), loosen shard write guards to allow `evidence/` drafts (except `index.jsonl`), `findings/` drafts (except `F-NN*`), container `mkdir`, and session scratch while protecting canonical files and paths outside `targetDir`/scratch, and stop treating exact `/` as overlapping disjoint subpaths like `/downloads` or `/clai`.
+- Auto-attach the hidden `clai-superman-skill` core/metadata in the backend for hacker subagents without modifying `run.prompt`, inject target folder snapshots and writable path lists, and clarify `Status: complete` vs `Status: partial`.
+
+### Identity isolation, session findings, and attributed prompts
+
+- Restrict Hacker identity to `agent` mode (excluding plan/ask tools, commands, shortcuts, and prompts) and remove the `· session findings` suffix from the wide Hacker tagline.
+- Add ranked, durable session findings (`findings.*` tools; memory-only in private/`--no-history` mode) and a main-only expandable Findings pane matching Tasks pane disclosure behavior in Classic and OpenTUI (`ctrl+H`, `/findings`).
+- Serialize and attribute main and child `user.ask`, consent, and masked `sudo` prompts through the main UI queue with clean cancellation handling.
+
+### Subagents: Responder, reasoning effort, compaction, cards, and `/goal`
+
+- Enable `ctrl+B` foreground backgrounding, timeout-to-Responder promotion, `job.read` (added to `SESSION_TOOLS`), Responder leases, and live Responder state inside subagent views for both identities.
+- Match subagent reasoning effort to the main agent (without leaking `ultra`) when provider and model match, otherwise use the highest supported effort for the child's model, while honoring explicit per-tab overrides.
+- Retain child `role`, assigned `targetScope`/prompt, and debrief `files`/`spinoffs` in compacted durable envelopes (keeping unread report bodies withheld), and fix `HACKER SUBAGENT RESULT` card parsing plus compact cards for `subagent.reviewDone` (`Reviewed agent`) and `orchestration.status` (`Orchestration status`).
+- Prevent `/goal` from evaluating prematurely while an owed subagent wake is pending in either identity, and improve `/goal` delivery resume and evaluation-limit pausing.
+- Harden subagent continuity across follow-ups, rate limits, overlapped research web reads, extended report headings/status spellings, capped compaction envelopes, missing checkout recovery, and bounty submission prioritization.
+
 ## v6.4.0 — 2026-12-30
 
 ### Six new providers and native custom APIs
