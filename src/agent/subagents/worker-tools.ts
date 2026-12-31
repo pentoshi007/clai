@@ -13,6 +13,15 @@ import type { SubagentWorkerInput } from "./types.js";
 const NETWORK_READS: ReadonlySet<string> = new Set(["web.search", "web.fetch"]);
 const NETWORK_READ_CONCURRENCY = 6;
 
+function distinctNetworkReads(calls: readonly ToolCall[]): ToolCall[] {
+  const distinct = new Map<string, ToolCall>();
+  for (const call of calls) {
+    const key = JSON.stringify([call.name, call.args]);
+    if (NETWORK_READS.has(call.name) && !distinct.has(key)) distinct.set(key, call);
+  }
+  return [...distinct.values()].slice(0, NETWORK_READ_CONCURRENCY);
+}
+
 export interface ToolExecution {
   readonly result: ToolResult;
   readonly ran: boolean;
@@ -48,7 +57,7 @@ export class WorkerTools {
 
   prefetch(calls: readonly ToolCall[], next: number): void {
     if (!this.ports.research) return;
-    const reads = calls.slice(next).filter((call) => NETWORK_READS.has(call.name)).slice(0, NETWORK_READ_CONCURRENCY);
+    const reads = distinctNetworkReads(calls.slice(next));
     if (reads.length < 2 || this.ports.slice.remainingCalls <= calls.length - next) return;
     for (const call of reads) {
       const index = calls.indexOf(call);

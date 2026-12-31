@@ -125,6 +125,20 @@ describe("parent waits and follow-ups", () => {
     expect(await new SubagentInbox(manager, "parent", messages).beforeFinal()).toBe(false);
   });
 
+  it.each(["paused", "stopped"] as const)("does not push the parent to merge a %s child's unfinished changes", async (outcome) => {
+    const { manager, work, messages } = setup();
+    const inbox = new SubagentInbox(manager, "parent", messages);
+    const run = manager.start({ title: "auth", prompt: "Fix auth", cwd, provider: "openai", model: "test", mode: "implement", scope: normalizeScope(["src/auth"], cwd) });
+    await settle();
+    if (outcome === "stopped") manager.stop(run.id, undefined, "user");
+    work[0]!.resolve(outcome === "paused" ? { status: "paused", reason: "requested", elapsedMs: 1, toolCalls: 1, recentCalls: [] } as unknown as string : HELD);
+    await settle();
+    expect(manager.get(run.id)).toMatchObject({ status: outcome, integration: { status: "held" } });
+    acknowledge(manager);
+    await inbox.beforeFinal();
+    expect(messages.map((message) => message.content).join("\n")).not.toContain("not merged yet");
+  });
+
   it("reminds the parent once about unmerged changes before finishing", async () => {
     const { manager, work, messages } = setup();
     const inbox = new SubagentInbox(manager, "parent", messages);

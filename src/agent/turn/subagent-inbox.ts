@@ -11,6 +11,7 @@ interface SubagentDelivery extends SubagentResultReceipt {
 }
 
 const INVENTORY_PREFIX = "READ-ONLY SUBAGENT INVENTORY";
+const MERGEABLE: ReadonlySet<SubagentRun["status"]> = new Set(["completed", "partial", "error"]);
 const evidence = (run: SubagentRun): string => deliveryEvidence(run) ?? "";
 const attemptKey = (run: Pick<SubagentRun, "id" | "attempt">): string => `${run.id}:${run.attempt}`;
 
@@ -225,7 +226,7 @@ export class SubagentInbox {
   }
 
   private remindUnmerged(runs: readonly SubagentRun[]): boolean {
-    const pending = runs.filter((run) => subagentAwaitsIntegration(run) && !this.remindedUnmerged.has(attemptKey(run)));
+    const pending = runs.filter((run) => MERGEABLE.has(run.status) && subagentAwaitsIntegration(run) && !this.remindedUnmerged.has(attemptKey(run)));
     if (!pending.length) return false;
     for (const run of pending) this.remindedUnmerged.add(attemptKey(run));
     const list = pending.map((run) => `"${run.title}" (${run.id} attempt ${run.attempt})`).join(", ");
