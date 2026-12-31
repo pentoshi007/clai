@@ -148,9 +148,12 @@ export class WorkerTools {
   private runOptions(call: ToolCall, index: number) {
     const { signal, sessionId, activity } = this.ports;
     const { provider, model } = this.ports.route();
+    const toolEventId = activity.toolEventId(index);
     return {
       signal,
       sessionId,
+      wakeOnCompletion: true,
+      ...(call.name === "shell.exec" && toolEventId ? { monitor: { toolName: call.name, toolEventId } } : {}),
       ...(this.ports.implement && call.name === "shell.exec" ? { requestSecret: this.ports.requestSecret } : {}),
       onOutput: (chunk: string) => { if (!signal.aborted) activity.toolOutput(index, call, chunk); },
       llmProvider: provider,

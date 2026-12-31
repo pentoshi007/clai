@@ -222,6 +222,12 @@ export class AgentEventAdapter {
         });
         return;
       }
+      case "foreground-shell":
+        this.push("foreground-shell", {
+          toolEventId: event.toolEventId,
+          jobId: event.jobId,
+        });
+        return;
       case "tool-output": {
         const id = this.toolCallId(event.id);
         const ref = event.replace

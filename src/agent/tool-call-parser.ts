@@ -380,10 +380,10 @@ export function pentestWorkflowDirective(): string {
 
 export function pentestNoLocalServerDirective(orchestrationActive = false): string {
   const closing = orchestrationActive
-    ? "- When closing, emit your final evidence summary; the orchestrator gate tracks completion — no local-server follow-up."
+    ? "- When closing, emit your final evidence summary together with turn.end (1/2/3/4) — no local-server follow-up. Yield without turn.end only while live children are running with an empty review queue."
     : "- When closing, emit your final evidence summary together with turn.end — no local-server follow-up.";
   const stop = orchestrationActive
-    ? "- Target is remote (or remote-style). Do not stop while orchestration work remains (never after a first finding or partial pass during active testing)."
+    ? "- Target is remote (or remote-style). Stop only when one of the 4 turn.end conditions genuinely applies (or yield while live children run with an empty review queue)."
     : "- Target is remote (or remote-style). Stop only when one of the 4 turn.end conditions applies (never after a first finding or partial pass during active testing).";
   return [
     "REMOTE / PENTEST SESSION RULE (always on for this engagement):",

@@ -24,9 +24,9 @@ describe("implementation tool confinement", () => {
     await expect(prepareImplementCall(ctx, { name: "fs.write", args: { path: "node_modules/x/index.js", content: "x" } })).rejects.toThrow(/dependency directory/);
   });
 
-  it("rewrites shell roots, caps timeouts, and never backgrounds", async () => {
+  it("rewrites shell roots and caps timeouts without forcing foreground-only mode", async () => {
     const call = await prepareImplementCall(context(), { name: "shell.exec", args: { command: `cd ${source} && npm test`, timeoutMs: 9_999_999 } });
-    expect(call.args).toEqual({ command: `cd ${checkout} && npm test`, cwd: checkout, timeoutMs: 600_000, background: "never" });
+    expect(call.args).toEqual({ command: `cd ${checkout} && npm test`, cwd: checkout, timeoutMs: 600_000 });
   });
 
   it.each(["git commit -am change", "git status && git push", "npm install", "pnpm add package", "echo value > file", "rm -f src/db.ts"])("rejects direct repository changes from shell: %s", async command => {

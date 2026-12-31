@@ -17,6 +17,7 @@ import { subagentContextLimit } from "./context-limit.js";
 import { subagentReportProblem, subagentReportStatus } from "./report.js";
 import { CONTEXT_BUDGET_EXHAUSTED } from "./settlement.js";
 import { adaptSubagentHistory, preferRoute, runSubagentModelRotation, sameRoute, type SubagentModelRoute } from "./model-chain.js";
+import { resolveSubagentThinking } from "./reasoning.js";
 import { PauseWorker, WRAP_UP_CALLS, WRAP_UP_MS, WorkerSlice } from "./worker-budget.js";
 import { ResearchEvidence } from "./research-evidence.js";
 import { RepeatGuard } from "./repeat-guard.js";
@@ -30,7 +31,8 @@ import { promptBlockText } from "./mailbox.js";
 import { HACKER_PROFILES, hackerSystemFor } from "./hacker-profiles.js";
 import { HACKER_WORKER_REMINDER, buildWrapUpPrompt, childResponderContextMessage } from "./hacker-worker-core.js";
 import { HackerScopeGuard } from "./hacker-scope-guard.js";
-import { HackerReferenceGate, ensureSupermanSkillMaterialized, resolveRequiredReferences } from "./hacker-references.js";
+import { HackerReferenceGate, ensureSupermanSkillMaterialized, resolveRequiredReferences, supermanSkillMeta } from "./hacker-references.js";
+import { loadSupermanSkillContextBlock, SUPERMAN_HIDDEN_END, SUPERMAN_HIDDEN_START, SUPERMAN_SKILL_NAME } from "../../skills/superman-auto.js";
 import { executeHackerCall, formatHackerOutput, hackerToolsForRoute, prepareHackerCall, type HackerCallContext } from "./hacker-tools.js";
 import { jobManager } from "../../tools/jobs.js";
 import { loadScopeForSession } from "../../store/scope.js";
@@ -255,20 +257,29 @@ class SubagentAttempt {
     this.prepareRoute(this.candidates[initial]!, initial);
     this.restoreHistory();
     this.save();
-    for (;;) {
-      this.signal.throwIfAborted();
-      this.slice.checkTime();
-      this.applyRouteChange();
-      this.applyBudget(this.candidates[this.routeIndex]!);
-      await this.executePending();
-      this.applyFollowup();
-      this.applyMessages();
-      this.refreshMcpContext();
-      this.refreshResponderInbox();
-      this.maybeRemind();
-      this.maybeWrapUp();
-      const report = this.consume(await this.complete());
-      if (report) return report;
+    const unsubscribeForeground = jobManager.subscribe((change) => {
+      if (change.type === "foreground" && change.ownerSessionId === this.sessionId) {
+        this.activity.foregroundShell(change.toolEventId, change.jobId);
+      }
+    });
+    try {
+      for (;;) {
+        this.signal.throwIfAborted();
+        this.slice.checkTime();
+        this.applyRouteChange();
+        this.applyBudget(this.candidates[this.routeIndex]!);
+        await this.executePending();
+        this.applyFollowup();
+        this.applyMessages();
+        this.refreshMcpContext();
+        this.refreshResponderInbox();
+        this.maybeRemind();
+        this.maybeWrapUp();
+        const report = this.consume(await this.complete());
+        if (report) return report;
+      }
+    } finally {
+      unsubscribeForeground();
     }
   }
 
@@ -387,7 +398,27 @@ class SubagentAttempt {
     const base = this.profile.role
       ? hackerSystemFor(this.profile.role, this.contextLimit)
       : profileSystem(this.profile, this.identity);
-    return base + (native ? "" : `\n${FENCED_PROTOCOL}\nAvailable tool schemas:\n${JSON.stringify(this.tools)}`);
+    const hiddenSkill = this.hiddenSupermanAppendix();
+    return base + hiddenSkill + (native ? "" : `\n${FENCED_PROTOCOL}\nAvailable tool schemas:\n${JSON.stringify(this.tools)}`);
+  }
+
+  private hiddenSupermanAppendix(): string {
+    if (this.profile.role) {
+      const { supermanDir, supermanFile } = this.input;
+      if (!supermanDir || !supermanFile) return "";
+      return [
+        "",
+        "",
+        SUPERMAN_HIDDEN_START,
+        `## Auto-attached skill: ${SUPERMAN_SKILL_NAME}`,
+        `Directory: ${supermanDir} (core file: ${supermanFile}). The core body is preloaded above; do NOT call skill.load for this core. Use fs.read for matching references/*.md before testing any surface.`,
+        SUPERMAN_HIDDEN_END,
+      ].join("\n");
+    }
+    if (this.identity === "hacker" && this.input.supermanSkillBlock) {
+      return `\n\n${this.input.supermanSkillBlock}`;
+    }
+    return "";
   }
 
   private applyBudget(route: SubagentModelRoute): void {
@@ -589,9 +620,18 @@ class SubagentAttempt {
     const responseLimit = reporting ? this.contextLimit - this.contextMargin : this.researchLimit;
     const maxTokens = Math.min(this.outputLimit, responseLimit - inputTokens);
     if (maxTokens <= 0) throw new Error(CONTEXT_BUDGET_EXHAUSTED);
+    const main = this.input.mainThinking?.();
+    const thinking = resolveSubagentThinking({
+      provider: route.provider,
+      model: route.model,
+      mainProvider: main?.provider,
+      mainModel: main?.model,
+      mainThinking: main?.thinking,
+      chosenThinking: this.input.chosenThinking?.(),
+    });
     return {
       provider: route.provider, model: route.model, messages, maxTokens, signal: this.signal,
-      thinking: this.input.chosenThinking?.() ?? this.profile.thinking(route.provider, route.model), purpose: this.profile.purpose,
+      thinking, purpose: this.profile.purpose,
       allowModelFallback: false, preferModelFallback: false,
       ...(this.native ? { tools, toolChoice, parallelToolCalls: toolChoice === "auto" } : {}),
     };
@@ -737,10 +777,15 @@ async function resolveRoot(input: SubagentWorkerInput): Promise<string> {
 
 async function buildAttemptWorkerInput(input: SubagentWorkerInput, leaseId: string | undefined): Promise<SubagentWorkerInput> {
   const scopeContext = input.run.role ? scopeContextMessage(await loadScopeForSession(input.run.parentSessionId)) : undefined;
+  const hacker = Boolean(input.run.role) || input.identity === "hacker";
+  const meta = hacker ? supermanSkillMeta() : undefined;
+  const supermanSkillBlock = hacker && !input.run.role ? await loadSupermanSkillContextBlock() : undefined;
   return {
     ...input,
     ...(leaseId ? { responderLeaseId: leaseId } : {}),
     ...(scopeContext ? { scopeContext } : {}),
+    ...(meta ? { supermanDir: meta.dir, supermanFile: meta.file } : {}),
+    ...(supermanSkillBlock ? { supermanSkillBlock } : {}),
   };
 }
 
@@ -752,9 +797,9 @@ async function runAttempt(input: SubagentWorkerInput): ReturnType<SubagentWorker
   const signal = AbortSignal.any([input.signal, slice.signal]);
   let attempt: SubagentAttempt | undefined;
   const childSessionId = subagentSessionId(run);
-  const leaseId = run.role ? jobManager.activateResponderLease(childSessionId) : undefined;
+  const leaseId = jobManager.activateResponderLease(childSessionId);
   try {
-    if (run.role) await settleOperation(signal, () => ensureSupermanSkillMaterialized(), slice.signal);
+    if (run.role || input.identity === "hacker") await settleOperation(signal, () => ensureSupermanSkillMaterialized(), slice.signal);
     const root = await settleOperation(signal, () => resolveRoot(input), slice.signal);
     attempt = new SubagentAttempt(await buildAttemptWorkerInput(input, leaseId), root, signal, slice);
     return await attempt.run();

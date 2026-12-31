@@ -15,7 +15,7 @@ export const DURABLE_ENVELOPE_PREFIX = "DURABLE WORK ENVELOPE";
 
 const MAX_LIST_ENTRIES = 20;
 const MAX_STATEMENT_CHARS = 180;
-const SUBAGENT_DIGEST_CHARS = 240;
+const SUBAGENT_DIGEST_CHARS = 360;
 
 export type FileMutationKind = "created" | "modified" | "deleted";
 
@@ -90,6 +90,8 @@ export interface EnvelopeSubagentState {
   readonly status: string;
   readonly attempt: number;
   readonly result: "running" | "decision" | "read" | "unread" | "none";
+  readonly role?: string | undefined;
+  readonly assignment?: string | undefined;
   readonly digest?: string | undefined;
   readonly changes?: string | undefined;
 }
@@ -211,9 +213,11 @@ function subagentLines(
     'Subagents (each result stays recoverable by id as a summary or a paged full report):',
     ...(omitted ? [`- ${omitted}`] : []),
     ...shown.map((run) => {
+      const role = run.role ? `, ${run.role}` : "";
       const digest = run.digest ? ` — ${clip(run.digest, SUBAGENT_DIGEST_CHARS)}` : "";
       const changes = run.changes ? ` · ${clip(run.changes, 160)}` : "";
-      return `- [${run.id}] ${clip(run.title, 90)} (${run.status}, attempt ${run.attempt}${SUBAGENT_RESULT_NOTE[run.result]})${changes}${digest}`;
+      const assignment = run.assignment ? ` · work: ${clip(run.assignment, 140)}` : "";
+      return `- [${run.id}] ${clip(run.title, 90)} (${run.status}${role}, attempt ${run.attempt}${SUBAGENT_RESULT_NOTE[run.result]})${changes}${digest}${assignment}`;
     }),
   );
 }

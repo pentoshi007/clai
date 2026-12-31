@@ -73,6 +73,7 @@ async function checkTurnIntent(deps: TurnLoopDeps, input: AnswerPathInput, visib
     messages: deps.messages,
   });
   const summary = orchestrationActive ? deps.session.subagents?.orchestrationSummary() : undefined;
+  const waitingOnChildren = Boolean(summary && summary.liveChildren > 0 && !summary.activeReviewKey && summary.queuedReviews === 0);
   const gate = summary
     ? evaluateOrchestratorGate({
         ...summary,
@@ -96,7 +97,7 @@ async function checkTurnIntent(deps: TurnLoopDeps, input: AnswerPathInput, visib
       assistantVisible: visible,
       consecutiveModelOnlyRounds,
       plan: deps.responderClaims.size ? await loadSessionPlan(deps.session) : undefined,
-      requireTurnEnd,
+      requireTurnEnd: waitingOnChildren ? false : requireTurnEnd,
       turnEndReminders,
       onTurnEndReminder: () => {
         deps.counters.turnEndReminders += 1;

@@ -7,6 +7,8 @@ import {
   engagementActionsForToolCall,
   evaluateEngagementAction,
 } from "../../safety/engagement-policy.js";
+import { isIgnorableRedirectPath } from "../../safety/shell-filesystem-effects.js";
+import { scratchDirFor } from "../../prompts/index.js";
 import { loadScopeForSession, scopeHasRules, scopeTargetStatus, type EngagementScope } from "../../store/scope.js";
 import { outOfScopeToolMessage } from "../scope-context.js";
 import { isCanonicalToolName } from "../../mcp/names.js";
@@ -112,7 +114,32 @@ function shellCommandCall(call: ToolCall): ToolCall {
 }
 
 function ignorableShellTarget(target: { path: string; dynamic: boolean }): boolean {
-  return target.dynamic || target.path === "/dev/null" || target.path === "NUL";
+  return target.dynamic || isIgnorableRedirectPath(target.path);
+}
+
+const CANONICAL_FINDING_FILE = /^f-\d+(?:-|\.|$)/i;
+const CONTAINER_DIRS: ReadonlySet<string> = new Set(["surfaces", "evidence", "findings", "shared"]);
+const WORKING_ROLES: ReadonlySet<HackerSubagentRole> = new Set(["hacker_recon", "hacker_tester", "hacker_validator"]);
+
+function isDraftEvidencePath(parts: readonly string[]): boolean {
+  if (parts[0]?.toLowerCase() !== "evidence") return false;
+  if (parts.length === 2 && parts[1]?.toLowerCase() === "index.jsonl") return false;
+  return true;
+}
+
+function isDraftFindingsPath(parts: readonly string[]): boolean {
+  if (parts[0]?.toLowerCase() !== "findings") return false;
+  if (parts.length < 2) return false;
+  return !CANONICAL_FINDING_FILE.test(parts[1] ?? "");
+}
+
+function isAllowedContainerMkdir(parts: readonly string[]): boolean {
+  const head = parts[0]?.toLowerCase() ?? "";
+  if (!CONTAINER_DIRS.has(head)) return false;
+  if (head === "surfaces") return parts.length === 1;
+  if (head === "evidence") return isDraftEvidencePath(parts);
+  if (head === "findings") return parts.length === 1 || isDraftFindingsPath(parts);
+  return true;
 }
 
 function shellTargetAbsolutePath(target: { path: string; cwd: string; homeExpansion?: boolean }, fallbackRoot: string): string {
@@ -186,8 +213,8 @@ export class HackerScopeGuard {
     for (const target of shellWrites(shellCommandCall(call), this.options.targetDir)) {
       if (ignorableShellTarget(target)) continue;
       const resolved = shellTargetAbsolutePath(target, this.options.targetDir);
-      if (!this.allowedWrite(resolveReal(resolved))) {
-        throw new Error(`Write denied: ${target.path} is outside the shard owned by ${this.options.role}.`);
+      if (!this.allowedWrite(resolveReal(resolved), target.mkdir === true)) {
+        throw new Error(this.writeDeniedMessage(target.path));
       }
     }
   }
@@ -246,21 +273,39 @@ export class HackerScopeGuard {
   private checkWritePaths(call: ToolCall): void {
     for (const path of mutationPaths(call)) {
       const resolved = resolve(this.options.targetDir, path);
-      if (!this.allowedWrite(resolveReal(resolved))) {
-        throw new Error(`Write denied: ${path} is outside the shard owned by ${this.options.role}.`);
+      if (!this.allowedWrite(resolveReal(resolved), false)) {
+        throw new Error(this.writeDeniedMessage(path));
       }
     }
   }
 
-  private allowedWrite(realTarget: string): boolean {
+  private writeDeniedMessage(path: string): string {
+    if (this.options.role === "hacker_reporter") {
+      return `Write denied: ${path} is outside the shard owned by ${this.options.role}. Allowed: ${this.options.runDir}, owned submission/F-NN-*/, and session scratch.`;
+    }
+    if (this.options.role === "hacker_reviewer") {
+      return `Write denied: ${path} is outside the shard owned by ${this.options.role}. Allowed: ${this.options.runDir} and session scratch.`;
+    }
+    return `Write denied: ${path} is protected or outside the shard owned by ${this.options.role}. Allowed: ${this.options.runDir}, shared/, evidence/ (except index.jsonl), findings/ drafts (except F-NN*), owned surfaces/S-*.md, and session scratch.`;
+  }
+
+  private allowedWorkingWrite(realTarget: string, parts: readonly string[], mkdir: boolean): boolean {
+    if (mkdir && isAllowedContainerMkdir(parts)) return true;
+    if (within(resolveReal(this.options.sharedDir), realTarget)) return true;
+    if (isDraftEvidencePath(parts) || isDraftFindingsPath(parts)) return true;
+    return this.ownsSurfaceFile(realTarget);
+  }
+
+  private allowedWrite(realTarget: string, mkdir: boolean): boolean {
+    if (within(resolveReal(this.options.runDir), realTarget)) return true;
+    if (within(resolveReal(scratchDirFor(this.options.targetDir)), realTarget)) return true;
     const realRoot = resolveReal(this.options.targetDir);
     if (!within(realRoot, realTarget)) return false;
-    if (within(resolveReal(this.options.runDir), realTarget)) return true;
-    if (this.options.role === "hacker_recon" || this.options.role === "hacker_tester") {
-      if (within(resolveReal(this.options.sharedDir), realTarget)) return true;
-      if (this.ownsSurfaceFile(realTarget)) return true;
-    }
-    return this.options.role === "hacker_reporter" && this.inSubmission(realTarget);
+    const parts = relative(realRoot, realTarget).split(sep).filter(Boolean);
+    const head = parts[0]?.toLowerCase() ?? "";
+    if (head === ".git" || head === ".clai-orchestration") return false;
+    if (this.options.role === "hacker_reporter") return this.inSubmission(realTarget);
+    return WORKING_ROLES.has(this.options.role) && this.allowedWorkingWrite(realTarget, parts, mkdir);
   }
 
   private ownsSurfaceFile(realTarget: string): boolean {

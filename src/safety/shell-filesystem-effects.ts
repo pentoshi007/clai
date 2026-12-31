@@ -16,6 +16,16 @@ export interface FilesystemTarget {
   readonly cwd: string;
   readonly dynamic: boolean;
   readonly homeExpansion?: boolean;
+  readonly mkdir?: boolean;
+}
+
+const IGNORABLE_DEVICES: ReadonlySet<string> = new Set([
+  "/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/zero",
+]);
+const REDIRECT_OUTPUT_OPS: ReadonlySet<string> = new Set([">", ">>", ">|", ">&", "&>", "&>>"]);
+
+export function isIgnorableRedirectPath(value: string): boolean {
+  return /^\d+$/.test(value) || IGNORABLE_DEVICES.has(value) || /^\/dev\/fd\/\d+$/.test(value) || /^nul$/i.test(value);
 }
 
 export interface ShellFilesystemEffects {
@@ -46,8 +56,12 @@ function operands(words: readonly PermissionWord[]): PermissionWord[] {
   return values;
 }
 
-function target(word: PermissionWord, cwd: string): FilesystemTarget {
-  return { path: word.value, cwd, dynamic: word.dynamic, ...(word.homeExpansion ? { homeExpansion: true } : {}) };
+function target(word: PermissionWord, cwd: string, mkdir = false): FilesystemTarget {
+  return {
+    path: word.value, cwd, dynamic: word.dynamic,
+    ...(word.homeExpansion ? { homeExpansion: true } : {}),
+    ...(mkdir ? { mkdir: true } : {}),
+  };
 }
 
 function mergeEffects(into: ShellFilesystemEffects, nested: ShellFilesystemEffects): void {
@@ -64,7 +78,8 @@ function collectWriteTargets(command: string, args: readonly PermissionWord[], c
   const directoryInstall = command === "install" && args.some(({ value }) => /^-[a-z]*d|^--directory$/.test(value));
   if ((command === "cp" || command === "mv" || command === "install") && !directoryInstall) destinations = files.slice(-1);
   if (command === "chmod" || command === "chown" || command === "chgrp") destinations = files.slice(1);
-  effects.writes.push(...destinations.map((word) => target(word, cwd)));
+  const isMkdir = command === "mkdir" || directoryInstall;
+  effects.writes.push(...destinations.map((word) => target(word, cwd, isMkdir)));
   effects.uncertainWrite ||= destinations.length === 0 || args.some(({ dynamic, value }) => dynamic || /^-t|^--(?:target-directory|reference|size)(?:=|$)/.test(value));
 }
 
@@ -161,9 +176,9 @@ export function shellFilesystemEffects(command: string, cwd: string, depth = 0):
     const withoutRedirects: PermissionWord[] = [];
     for (let i = 0; i < words.length; i++) {
       const word = words[i]!;
-      if (word.operator && [">", ">>", ">|", ">&"].includes(word.value)) {
+      if (word.operator && REDIRECT_OUTPUT_OPS.has(word.value)) {
         const destination = words[++i];
-        if (destination && !/^\d+$/.test(destination.value) && destination.value !== "/dev/null") effects.writes.push(target(destination, currentCwd));
+        if (destination && !isIgnorableRedirectPath(destination.value)) effects.writes.push(target(destination, currentCwd));
         else if (!destination) effects.uncertainWrite = true;
         continue;
       }

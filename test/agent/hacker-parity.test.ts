@@ -123,7 +123,7 @@ describe("solo hacker parity — worker core and cache guards", () => {
 describe("solo hacker parity — tools, prompts and reports", () => {
   it("keeps HACKER_SESSION_TOOLS exact and excludes main-agent coordination tools", () => {
     expect(HACKER_SESSION_TOOLS.map((tool) => tool.name)).toEqual(["main.send", "user.ask", "job.read", "loop.reset"]);
-    expect(SESSION_TOOLS.map((tool) => tool.name)).toEqual(["plan.create", "task.add", "task.update", "main.send", "user.ask"]);
+    expect(SESSION_TOOLS.map((tool) => tool.name)).toEqual(["plan.create", "task.add", "task.update", "main.send", "user.ask", "job.read"]);
     for (const role of HACKER_ROLES) {
       const names = HACKER_ROLE_TOOL_NAMES[role];
       for (const tool of ["plan.create", "task.add", "task.update", "subagent.start", "agent.handoff", "turn.end", "orchestration.status", "subagent.reviewDone"]) {

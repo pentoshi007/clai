@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+const O_NOFOLLOW = constants.O_NOFOLLOW ?? 0;
+const O_NONBLOCK = constants.O_NONBLOCK ?? 0;
 const PRIVATE_DIR_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
 
@@ -29,7 +31,7 @@ export function writeAtomicBytes(path: string, content: string | Buffer): void {
   const temporary = join(dir, `.${randomUUID()}.tmp`);
   let fd: number | undefined;
   try {
-    fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, PRIVATE_FILE_MODE);
+    fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW, PRIVATE_FILE_MODE);
     if (typeof content === "string") writeFileSync(fd, content, "utf8");
     else writeFileSync(fd, content);
     fsyncSync(fd);
@@ -54,7 +56,7 @@ export function writeAtomicJson(path: string, value: unknown): void {
 export function readSafeFile(path: string, maxBytes: number): string | undefined {
   let fd: number | undefined;
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    fd = openSync(path, constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size > maxBytes) return undefined;
     const buffer = Buffer.alloc(stat.size + 1);
@@ -86,7 +88,7 @@ export function readSafeJson<T>(path: string, maxBytes: number, valid: (value: u
 
 export function appendJsonlLine(path: string, entry: unknown): void {
   ensurePrivateDir(dirname(path));
-  const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, PRIVATE_FILE_MODE);
+  const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | O_NOFOLLOW | O_NONBLOCK, PRIVATE_FILE_MODE);
   try {
     const info = fstatSync(fd);
     if (!info.isFile()) throw new Error("Unsafe append target");

@@ -1,11 +1,12 @@
 import type { OutputSpool } from "../../app/events/event-buffer.js";
 import { asSessionId } from "../../app/events/app-event.js";
 import type { SessionController, SessionState } from "../../app/controllers/session-controller.js";
-import { IDLE_RESPONDER_STATE } from "../../app/controllers/session-responder.js";
+import { IDLE_RESPONDER_STATE, type ResponderRuntimeState } from "../../app/controllers/session-responder.js";
+import type { JobsPort } from "../../app/ports/jobs-port.js";
 import { isLiveSubagentRun } from "../../agent/subagents/attention.js";
 import { subagentContextLimit } from "../../agent/subagents/context-limit.js";
 import type { SubagentModelRoute } from "../../agent/subagents/model-chain.js";
-import { subagentReasoning } from "../../agent/subagents/reasoning.js";
+import { resolveSubagentThinking } from "../../agent/subagents/reasoning.js";
 import { subagentSessionId, type SubagentMessage, type SubagentRun } from "../../agent/subagents/types.js";
 import { prefetchProviderCatalog } from "../../llm/catalog-prefetch.js";
 import { publishRouteReasoningVocabulary } from "../../llm/route-vocabulary.js";
@@ -24,8 +25,23 @@ export function subagentRoute(run: SubagentRun): SubagentModelRoute {
   };
 }
 
-function subagentState(base: SessionState, run: SubagentRun, queued: readonly string[]): SessionState {
+function subagentResponderState(sessionId: string, jobs: JobsPort | undefined, live: boolean): ResponderRuntimeState {
+  if (!jobs) return IDLE_RESPONDER_STATE;
+  const running = jobs.running(sessionId).filter((job) => job.responder).length;
+  const notifications = jobs.pendingNotifications(sessionId).filter((notification) => notification.responder);
+  if (!running && !notifications.length) return IDLE_RESPONDER_STATE;
+  const ready = notifications.filter((n) => !n.archivedAt && !n.deliveredAt && !n.readAt && !n.analyzedAt).length;
+  const delivered = notifications.filter((n) => !n.archivedAt && n.deliveredAt && !n.readAt && !n.analyzedAt).length;
+  const archived = notifications.filter((n) => Boolean(n.archivedAt)).length;
+  const failed = notifications.filter((n) => n.status !== "exited").length;
+  const mode = !live && !running ? "off" : running > 0 || ready > 0 || delivered > 0 ? "listening" : "idle";
+  return { mode, running, ready, delivered, archived, failed };
+}
+
+function subagentState(base: SessionState, run: SubagentRun, queued: readonly string[], jobs?: JobsPort): SessionState {
   const { provider, model } = subagentRoute(run);
+  const live = isLiveSubagentRun(run);
+  const sessionId = subagentSessionId(run);
   const contextUsage = {
     contextTokens: run.contextTokens ?? 0,
     contextLimit: subagentContextLimit(provider, model, run.contextLimitTokens),
@@ -33,13 +49,20 @@ function subagentState(base: SessionState, run: SubagentRun, queued: readonly st
   };
   return {
     ...base, provider, model, contextUsage, queued,
-    sessionId: asSessionId(subagentSessionId(run)),
+    sessionId: asSessionId(sessionId),
     title: run.title,
-    running: isLiveSubagentRun(run),
+    running: live,
     compacting: false,
     followUpMode: undefined,
-    thinking: run.chosenThinking ?? subagentReasoning(run.mode ?? "research")(provider, model),
-    responder: IDLE_RESPONDER_STATE,
+    thinking: resolveSubagentThinking({
+      provider,
+      model,
+      mainProvider: base.provider,
+      mainModel: base.model,
+      mainThinking: base.thinking,
+      chosenThinking: run.chosenThinking,
+    }),
+    responder: subagentResponderState(sessionId, jobs, live),
     subagents: { ...base.subagents, running: 0, settled: 0, total: 0, pendingDelivery: 0, implementing: 0, awaitingIntegration: 0 },
     contextSnapshot: undefined,
     contextLimit: undefined,
@@ -49,7 +72,7 @@ function subagentState(base: SessionState, run: SubagentRun, queued: readonly st
   };
 }
 
-export function createSubagentSession(base: SessionController, id: string, spool: OutputSpool): SessionController {
+export function createSubagentSession(base: SessionController, id: string, spool: OutputSpool, jobs?: JobsPort): SessionController {
   const run = (): SubagentRun | undefined => base.subagents.get(id);
   const queue = new WeakMap<readonly SubagentMessage[], readonly string[]>();
   const queued = (inbox: readonly SubagentMessage[] = []): readonly string[] => {
@@ -81,7 +104,7 @@ export function createSubagentSession(base: SessionController, id: string, spool
     spool,
     getState: () => {
       const current = run();
-      return current ? subagentState(base.getState(), current, queued(current.inbox)) : base.getState();
+      return current ? subagentState(base.getState(), current, queued(current.inbox), jobs) : base.getState();
     },
     setProvider: (provider: ProviderId | undefined) => { if (provider) chooseRoute({ provider, model: getProviderModel(provider) }); },
     setModel: (model: string | undefined) => { if (model) chooseRoute({ model }); },

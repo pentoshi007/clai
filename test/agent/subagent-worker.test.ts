@@ -21,6 +21,7 @@ import { effectiveContextWindowTokens, modelMaxOutputTokens } from "../../src/ll
 import { customContextLimit } from "../../src/store/context-limits.js";
 import { currentSessionAffinity, withSessionAffinity } from "../../src/llm/session-affinity.js";
 import { createReasoningArtifact } from "../../src/llm/reasoning-artifacts.js";
+import { highestReasoningPreference } from "../../src/llm/lowest-reasoning.js";
 import { runSubagent } from "../../src/agent/subagents/worker.js";
 import { WORKER_IDLE_MS } from "../../src/agent/subagents/worker-budget.js";
 import { estimateMessagesTokens, estimateToolSchemaTokens } from "../../src/agent/request-accounting.js";
@@ -132,7 +133,7 @@ describe("isolated read-only subagent worker", () => {
       expect(options).toMatchObject({ allowProviderFallback: false, adoptFallback: false });
       expect(options?.maxRetries).toBeUndefined();
       expect(options?.singleDispatch).not.toBe(true);
-      expect(request).toMatchObject({ thinking: { enabled: false, effort: "none" }, toolChoice: "auto", parallelToolCalls: true });
+      expect(request).toMatchObject({ thinking: highestReasoningPreference("openai", "gpt-4.1"), toolChoice: "auto", parallelToolCalls: true });
       onToken(requests.length === 1 ? "Inspecting export" : REPORT);
       return requests.length === 1
         ? { ...completion("Inspecting export", [call("fs.read", { path: "src/example.ts" }, "native-42")]), reasoningBlock, reasoningArtifacts }
@@ -143,7 +144,7 @@ describe("isolated read-only subagent worker", () => {
     expect(requests[0]!.messages).toEqual(snapshots[0]);
     expect(requests[1]!.messages.slice(0, 2)).toEqual(snapshots[0]);
     expect(requests[0]!.tools).toBe(requests[1]!.tools);
-    expect(requests[0]!.tools!.map((tool) => tool.name).sort()).toEqual(["creds.get", "creds.list", "fs.read", "image.ocr", "image.view", "main.send", "pdf.read", "plan.create", "shell.exec", "skill.list", "skill.load", "task.add", "task.update", "user.ask", "web.fetch", "web.search"]);
+    expect(requests[0]!.tools!.map((tool) => tool.name).sort()).toEqual(["creds.get", "creds.list", "fs.read", "image.ocr", "image.view", "job.read", "main.send", "pdf.read", "plan.create", "shell.exec", "skill.list", "skill.load", "task.add", "task.update", "user.ask", "web.fetch", "web.search"]);
     expect(requests[0]!.messages[0]!.content).not.toContain(input.run.prompt);
     expect(requests[0]!.messages[0]!.content).not.toContain(cwd);
     expect(requests[0]!.messages[0]!.content.length).toBeLessThan(1800);
@@ -1314,6 +1315,31 @@ describe("isolated read-only subagent worker", () => {
     expect(requests.map(isCompacting)).toEqual([false, true, false]);
     expect(requests[1]!.messages.at(-1)!.content).toContain("requested by the user");
     expect(requests[2]!.messages.some(({ role }) => role === "tool")).toBe(false);
+  });
+
+  it("matches main reasoning on the same route and attaches hidden superman only for hacker identity", async () => {
+    const requests: CompletionRequest[] = [];
+    vi.mocked(streamWithProvider).mockImplementation(async (request) => {
+      requests.push(request);
+      return completion();
+    });
+    await expect(runSubagent({
+      ...input,
+      identity: "developer",
+      mainThinking: () => ({ provider: "openai", model: "gpt-4.1", thinking: { enabled: true, effort: "medium", ultra: true } }),
+    })).resolves.toBe(REPORT);
+    expect(requests[0]!.thinking).toEqual({ enabled: true, effort: "medium" });
+    expect(requests[0]!.messages[0]!.content).not.toContain("clai:hidden-superman-skill:start");
+
+    await expect(runSubagent({
+      ...input,
+      identity: "hacker",
+      mainThinking: () => ({ provider: "anthropic", model: "claude-sonnet-4-5", thinking: { enabled: false, effort: "none" } }),
+    })).resolves.toBe(REPORT);
+    expect(requests[1]!.thinking).toEqual(highestReasoningPreference("openai", "gpt-4.1"));
+    expect(requests[1]!.messages[0]!.content).toContain("clai:hidden-superman-skill:start");
+    expect(requests[1]!.messages[1]!.content).not.toContain("clai:hidden-superman-skill:start");
+    expect(input.run.prompt).not.toContain("superman");
   });
 
 });

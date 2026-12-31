@@ -50,6 +50,10 @@ export class SessionSubagents {
     return this.active ? this.wakeDrain : undefined;
   }
 
+  get pendingWake(): boolean {
+    return this.active && !this.disposed && this.wakeRequested && Boolean(this.manager?.enabled);
+  }
+
   bind(manager: SubagentManager): void {
     this.deactivate();
     this.unsubscribe?.();

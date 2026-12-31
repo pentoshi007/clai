@@ -466,8 +466,10 @@ function reviewDoneChild(manager: SubagentManager, args: ToolCall["args"], hacke
   const note = args.note === undefined ? undefined : text(args.note, "note", 2000);
   const phase = reviewPhaseArg(args.phase);
   const state = manager.completeReview(id, attempt, verdict, note, phase);
+  const run = manager.get(id);
   return childResult({
     id, attempt, verdict,
+    ...(run ? { title: run.title, mode: modeOf(run), status: run.status, ...(run.role ? { role: run.role } : {}) } : {}),
     ...(state
       ? { phase: state.phase, activeReviewKey: state.activeReviewKey ?? null, queued: state.reviewQueue.filter((entry) => entry.state === "queued").length }
       : { note: "No orchestration state is stored for this child." }),

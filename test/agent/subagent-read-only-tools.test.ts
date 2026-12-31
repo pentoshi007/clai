@@ -84,7 +84,8 @@ describe("child tools for context gathering", () => {
       "git describe --tags --always",
     ]) {
       const safe = await prepareReadOnlyCall(root, { name: "shell.exec", args: { command, timeoutMs: 60_000 } });
-      expect(safe.args).toMatchObject({ command, timeoutMs: 60_000, background: "never" });
+      expect(safe.args).toMatchObject({ command, timeoutMs: 60_000 });
+      expect((safe.args as Record<string, unknown>).background).toBeUndefined();
       expect(String((safe.args as Record<string, unknown>).cwd)).toContain("child-read-tools-");
     }
     const safe = await prepareReadOnlyCall(root, { name: "shell.exec", args: { command: 'grep -rn "answer" src | head -20' } });

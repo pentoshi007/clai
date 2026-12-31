@@ -121,7 +121,7 @@ describe("hacker orchestration tools", () => {
     expect(names).toContain("subagent.reviewDone");
     expect(names).toContain("orchestration.status");
     expect(names).not.toContain("subagent.integrate");
-    expect(names).not.toContain("turn.end");
+    expect(names).toContain("turn.end");
     const developer = createToolRouting({ mode: "agent", identity: "developer", mcpPresent: false, subagents: true, toolCalling: "native", useCompactSystemPrompt: () => false });
     const devNames = developer.routeToolNames("openai", "gpt-5");
     expect(devNames).toContain("subagent.integrate");

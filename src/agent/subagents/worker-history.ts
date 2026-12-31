@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChatMessage } from "../../types.js";
 import { sameRoute, type SubagentModelRoute } from "./model-chain.js";
@@ -98,6 +98,42 @@ function contextEnvelope(input: SubagentWorkerInput, run: SubagentWorkerInput["r
   return `${envelope.intro()}\n${envelope.wrap("assignment_context", context)}`;
 }
 
+const WORKSPACE_SUBDIRS = ["surfaces", "evidence", "findings", "shared", "submission"] as const;
+const MAX_LISTED_FILES = 24;
+
+function listNames(dir: string, limit: number): string[] {
+  try {
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.name !== ".git" && entry.name !== ".clai-orchestration")
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, limit)
+      .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name));
+  } catch {
+    return [];
+  }
+}
+
+function workspaceSnapshotBlock(targetDir: string): string | undefined {
+  const top = listNames(targetDir, MAX_LISTED_FILES);
+  const lines = top.length ? [`[Existing files in targetDir] ${top.join(", ")}`] : [];
+  for (const subdir of WORKSPACE_SUBDIRS) {
+    const entries = listNames(join(targetDir, subdir), 16);
+    if (entries.length) lines.push(`- ${subdir}/: ${entries.join(", ")}`);
+  }
+  return lines.length ? lines.join("\n") : undefined;
+}
+
+function writablePathsLine(role: HackerSubagentRole, runDir: string, sharedDir: string): string {
+  if (role === "hacker_reporter") {
+    return `[Writable paths] ${runDir}, owned submission/F-NN-*/, session scratch. Protected: everything else.`;
+  }
+  if (role === "hacker_reviewer") {
+    return `[Writable paths] ${runDir}, session scratch. Protected: target folder canonical/shared files.`;
+  }
+  return `[Writable paths] ${runDir}, ${sharedDir}, evidence/ (except index.jsonl), findings/ drafts (except F-NN*), owned surfaces/S-*.md, session scratch. Protected: ledger.md, scope.md, summary.json, *.jsonl indexes, surfaces/index.md, findings/F-NN*, reports/, other run dirs, and anything outside targetDir/scratch.`;
+}
+
 function hackerAssignmentMessage(input: SubagentWorkerInput, root: string): string {
   const { run } = input;
   const role = run.role!;
@@ -115,6 +151,8 @@ function hackerAssignmentMessage(input: SubagentWorkerInput, root: string): stri
     instructionsBlock(targetDir),
     projectContextBlock(targetDir),
     `[Role] ${role} (${HACKER_ROLE_LABELS[role]}) | [Target dir] ${targetDir} | [Run dir] ${runDir} | [Shared] ${sharedDir}`,
+    writablePathsLine(role, runDir, sharedDir),
+    workspaceSnapshotBlock(targetDir),
     referencesLine(role, run.requiredReferences ?? []),
     targetScopeLine(run.targetScope),
     run.parentFindingIds?.length ? `[Parent findings] ${run.parentFindingIds.join(", ")}${run.cleanRoom ? " (clean-room: finding title, report and severity withheld)" : ""}` : undefined,

@@ -164,7 +164,7 @@ export class AgentViews {
     const feed = this.feeds.get(id);
     if (!feed) return undefined;
     const { main } = this;
-    const session = createSubagentSession(main.session, id, feed.spool);
+    const session = createSubagentSession(main.session, id, feed.spool, main.ports.jobs);
     const { transcript, dispose } = feed.transcript.fork();
     const cancel = new CancelCoordinator({
       session: { getState: () => session.getState(), abort: () => session.abort(), cancelAll: () => session.cancelAll() },

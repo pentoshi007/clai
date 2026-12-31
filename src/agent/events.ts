@@ -23,6 +23,7 @@ export type AgentEvent =
   | { type: "tool-call-pending"; id: string; name: string }
   | { type: "tool-call"; id: string; name: string; argsDisplay: string }
   | { type: "tool-start"; id: string }
+  | { type: "foreground-shell"; toolEventId?: string | undefined; jobId?: string | undefined }
   | { type: "tool-output"; id: string; chunk: string; replace?: boolean }
   | {
       type: "tool-result";

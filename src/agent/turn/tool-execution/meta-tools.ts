@@ -9,7 +9,8 @@ import { RUNNER_META_TOOL_NAMES, TURN_END_TOOL_NAME } from "../../../tools/defin
 import { FINDING_TOOL_NAMES } from "../../../tools/definitions/findings.js";
 import { runFindingsTool } from "./findings.js";
 import { USER_ASK_TOOL_NAME } from "../../../tools/user-ask.js";
-import { evaluateTurnEndCall } from "../../turn-end.js";
+import { evaluateTurnEndCall, type TurnEndReason } from "../../turn-end.js";
+import type { OrchestrationSummary } from "../../subagents/hacker-orchestrator-gate.js";
 import type { UserQuestionResult } from "./user-questions.js";
 import {
   decideResponderRead,
@@ -29,6 +30,8 @@ export interface MetaToolPorts {
   readonly noHistory?: boolean | undefined;
   readonly mode?: Mode | undefined;
   readonly orchestrationActive?: boolean | undefined;
+  readonly orchestrationSummary?: (() => OrchestrationSummary | undefined) | undefined;
+  readonly onOrchestratedTurnEnd?: ((reason: TurnEndReason) => void) | undefined;
   readonly markRead: (notificationId: string) => boolean;
   readonly releaseClaim: (notificationId: string) => void;
   readonly queueResponderLedger: (notification: ResponderNotification) => void;
@@ -54,7 +57,6 @@ export const isRunnerMetaTool = (name: string): boolean =>
   RUNNER_META_TOOL_NAMES.has(name) || FINDING_TOOL_NAMES.has(name) || name === TURN_END_TOOL_NAME;
 
 const turnEndRejection = (ports: MetaToolPorts): string | undefined => {
-  if (ports.orchestrationActive) return `${TURN_END_TOOL_NAME} is disabled in hacker orchestrated mode; the orchestrator gate tracks completion. Continue with the next orchestration step or report status.`;
   if (ports.identity !== "hacker") return `${TURN_END_TOOL_NAME} is only available in the hacker identity.`;
   if (ports.mode === "ask") return `${TURN_END_TOOL_NAME} is only available in agent mode.`;
   if (ports.isPlanMode) return "turn.end is only used in hacker agent mode; in plan mode finish with plan.create.";
@@ -66,9 +68,13 @@ const handleTurnEnd = (
   call: ToolCall,
 ): MetaToolOutcome => {
   const rejection = turnEndRejection(ports);
+  const summary = ports.orchestrationActive ? ports.orchestrationSummary?.() : undefined;
   const verdict = rejection
     ? { ok: false, output: rejection }
-    : evaluateTurnEndCall(call, ports.unreadResponderIds?.() ?? []);
+    : evaluateTurnEndCall(call, ports.unreadResponderIds?.() ?? [], summary);
+  if (verdict.ok && verdict.reason && ports.orchestrationActive) {
+    ports.onOrchestratedTurnEnd?.(verdict.reason);
+  }
   ports.showCall(call);
   const result: ToolResult = {
     ok: verdict.ok,

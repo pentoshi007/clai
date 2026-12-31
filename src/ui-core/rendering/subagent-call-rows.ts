@@ -5,7 +5,7 @@ import { statusTone, type AgentTone } from "../agents/agent-tone.js";
 
 /** Tools whose transcript card shows compact child rows instead of their raw JSON result. */
 export function isSubagentCallTool(name: string): boolean {
-  return name.startsWith("subagent.") || name === "main.send";
+  return name.startsWith("subagent.") || name === "main.send" || name === "orchestration.status";
 }
 
 export type SubagentCallTone = "id" | "title" | "meta" | "ok" | "active" | "failed";
@@ -21,7 +21,7 @@ export interface SubagentCallRow {
   readonly segments: readonly SubagentCallSegment[];
 }
 
-const EVIDENCE_HEADER = /^(READ-ONLY SUBAGENT EVIDENCE|SUBAGENT RESULT)\b[^\n]*\n?/;
+const EVIDENCE_HEADER = /^(READ-ONLY SUBAGENT EVIDENCE|SUBAGENT RESULT|HACKER SUBAGENT RESULT)\b[^\n]*\n?/;
 const MAX_RUN_ROWS = 4;
 const MAX_TEXT = 240;
 
@@ -42,17 +42,57 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
+function verdictTone(verdict: string): SubagentCallTone {
+  if (verdict === "accepted") return "ok";
+  if (verdict === "reject") return "failed";
+  return "active";
+}
+
 function runSegments(run: Record<string, unknown>): SubagentCallSegment[] {
   const segments: SubagentCallSegment[] = [];
   const id = flat(run.id);
-  const mode = flat(run.mode);
+  const kind = flat(run.role) || flat(run.mode);
   const status = flat(run.status);
+  const verdict = flat(run.verdict);
   const integration = flat(record(run.integration)?.status ?? run.integration);
   if (id) segments.push({ text: id, tone: "id" });
-  if (mode) segments.push({ text: mode, tone: "meta" });
+  if (kind) segments.push({ text: kind, tone: "meta" });
   if (status) segments.push({ text: status, tone: callTone(status) });
+  if (verdict) segments.push({ text: verdict, tone: verdictTone(verdict) });
   if (integration) segments.push({ text: integration, tone: integration === "conflict" || integration === "failed" ? "failed" : "meta" });
   return segments;
+}
+
+function countLabel(value: unknown, noun: string, alwaysShow = false): string {
+  if (typeof value !== "number") return "";
+  return alwaysShow || value > 0 ? `${value} ${noun}` : "";
+}
+
+function orchestrationStatusSegments(value: Record<string, unknown>): SubagentCallSegment[] {
+  const phase = flat(value.phase);
+  const live = typeof value.liveChildren === "number" ? value.liveChildren : 0;
+  const free = typeof value.freeSlots === "number" ? value.freeSlots : 0;
+  const queued = countLabel(value.queuedReviews, "queued");
+  const pending = countLabel(value.pendingPartitions, "pending");
+  return [
+    ...(phase ? [{ text: phase, tone: "active" as const }] : []),
+    { text: `${live} live / ${free} free`, tone: "meta" as const },
+    ...(queued ? [{ text: queued, tone: "active" as const }] : []),
+    ...(pending ? [{ text: pending, tone: "meta" as const }] : []),
+  ];
+}
+
+function orchestrationRows(value: Record<string, unknown>): SubagentCallRow[] {
+  const rows: SubagentCallRow[] = [{ label: "status", segments: orchestrationStatusSegments(value) }];
+  const review = flat(value.activeReviewKey);
+  if (review) rows.push({ label: "review", segments: [{ text: review, tone: "id" }] });
+  const counts = [
+    countLabel(value.findings, "findings", true),
+    countLabel(value.unvalidatedFindings, "unvalidated"),
+    countLabel(value.staleReports, "stale"),
+  ].filter(Boolean);
+  if (counts.length) rows.push({ label: "counts", segments: [{ text: counts.join(" · "), tone: "meta" }] });
+  return rows;
 }
 
 function runRows(label: string, run: Record<string, unknown>): SubagentCallRow[] {
@@ -104,6 +144,7 @@ export function subagentCallRows(name: string, output: string, input = ""): read
   }
   const run = record(value);
   if (!run) return undefined;
+  if (name === "orchestration.status") return orchestrationRows(run);
   if (run.id === undefined) {
     const message = flat(run.message) || flat(run.status);
     return message ? [{ label: "agent", segments: [{ text: message, tone: "meta" }] }] : undefined;

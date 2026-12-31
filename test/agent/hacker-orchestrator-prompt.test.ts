@@ -28,58 +28,73 @@ describe("hacker orchestration overlay", () => {
     expect(developer.sections.join("\n\n")).not.toContain("HACKER ORCHESTRATION — ACTIVE");
   });
 
-  it("drops turn.end from the pentest directive when orchestration is active", async () => {
+  it("keeps turn.end in the pentest directive for both solo and orchestrated main agent", async () => {
     expect(pentestNoLocalServerDirective(false)).toContain("turn.end");
-    expect(pentestNoLocalServerDirective(true)).not.toContain("turn.end");
+    expect(pentestNoLocalServerDirective(true)).toContain("turn.end");
     const active = await buildSystemSections(sectionInput({ orchestrationActive: true }));
-    expect(active.sections.join("\n\n")).not.toMatch(/turn\.end conditions/);
+    expect(active.sections.join("\n\n")).toMatch(/turn\.end conditions/);
   });
 
-  it("keeps the solo hacker prompt byte-identical and transforms only the orchestrated variant", () => {
+  it("keeps the solo hacker prompt byte-identical and enables main turn.end on the orchestrated variant", () => {
     const solo = renderAgentSystemPrompt("fs.read", { identity: "hacker", subagents: false });
     expect(solo).toBe(renderAgentSystemPrompt("fs.read", { identity: "hacker", subagents: false, orchestrationActive: false }));
     expect(solo).toContain("Stop ONLY via `turn.end`");
     const orchestrated = renderAgentSystemPrompt("fs.read", { identity: "hacker", subagents: true, orchestrationActive: true });
-    expect(orchestrated).not.toContain("Stop ONLY via `turn.end`");
-    expect(orchestrated).toContain("Do NOT call `turn.end`");
+    expect(orchestrated).not.toContain("Do NOT call `turn.end`");
+    expect(orchestrated).toContain("Never instruct subagents to call `turn.end`");
     expect(orchestrated).toContain("# AUTONOMOUS PERSISTENCE & ORCHESTRATION STOP CONDITIONS");
     expect(orchestrated).toContain("# SKILL & RESOURCE-FIRST PROTOCOL");
     const native = renderAgentSystemPrompt("fs.read", { identity: "hacker", nativeTools: true, subagents: true, orchestrationActive: true });
-    expect(native).not.toContain("Stop ONLY via `turn.end`");
+    expect(native).toContain("uses `turn.end`");
     const compact = renderCompactAgentSystemPrompt("fs.read", { identity: "hacker", subagents: true, orchestrationActive: true });
     expect(compact).toContain("Hacker orchestration is active");
     expect(compact).not.toContain("Keep the critical path local");
-    expect(compact).not.toContain("Stop ONLY by emitting turn.end");
+    expect(compact).toContain("turn.end");
     const compactSolo = renderCompactAgentSystemPrompt("fs.read", { identity: "hacker", subagents: false });
     expect(compactSolo).toContain("Stop ONLY by emitting turn.end");
   });
 
-  it("omits turn.end from hacker orchestrated tool routing while keeping solo and developer routes", () => {
+  it("exposes turn.end on both hacker orchestrated and solo routing while keeping developer routes without it", () => {
     const orchestrated = createToolRouting({ mode: "agent", identity: "hacker", mcpPresent: false, subagents: true, toolCalling: "native", useCompactSystemPrompt: () => false });
-    expect(orchestrated.routeToolNames("openai", "gpt-5")).not.toContain("turn.end");
-    expect(orchestrated.buildStableSystemContent(true, "openai", "gpt-5")).not.toContain("Stop ONLY via `turn.end`");
+    expect(orchestrated.routeToolNames("openai", "gpt-5")).toContain("turn.end");
+    expect(orchestrated.buildStableSystemContent(true, "openai", "gpt-5")).toContain("Never instruct subagents to call `turn.end`");
     const solo = createToolRouting({ mode: "agent", identity: "hacker", mcpPresent: false, subagents: false, toolCalling: "native", useCompactSystemPrompt: () => false });
     expect(solo.routeToolNames("openai", "gpt-5")).toContain("turn.end");
     const developer = createToolRouting({ mode: "agent", identity: "developer", mcpPresent: false, subagents: true, toolCalling: "native", useCompactSystemPrompt: () => false });
     expect(developer.routeToolNames("openai", "gpt-5")).not.toContain("turn.end");
   });
 
-  it("suppresses the turn.end requirement and rejects hallucinated calls when orchestration is active", async () => {
+  it("enforces turn.end in hacker orchestration, blocks reasons 1-3 while work remains, and allows follow-up reason 4", async () => {
     const base = {
       identity: "hacker" as const, isPlanMode: false, mode: "agent" as const, informationalQuery: false, idleOrSocialPrompt: false,
       narrowNmapOperation: false, pentestLikeTurn: true, pentestSession: true, messages: [],
     };
     expect(requiresHackerTurnEnd(base)).toBe(true);
-    expect(requiresHackerTurnEnd({ ...base, orchestrationActive: true })).toBe(false);
-    const ports = {
+    expect(requiresHackerTurnEnd({ ...base, orchestrationActive: true })).toBe(true);
+    let recorded: string | undefined;
+    const busyPorts = {
       orchestrationActive: true, identity: "hacker", mode: "agent", isPlanMode: false,
+      orchestrationSummary: () => ({ phase: "testing", liveChildren: 1, freeSlots: 2, queuedReviews: 1, pendingPartitions: 1, unvalidatedFindings: 1, staleReports: 0 }),
+      onOrchestratedTurnEnd: (reason: string) => { recorded = reason; },
       showCall: () => undefined, recordAttempt: () => undefined, emitToolResult: () => undefined, writeToolOutput: () => undefined,
     } as unknown as MetaToolPorts;
-    const outcome = await runMetaTool(ports, { name: "turn.end", args: { reason: "1", summary: "done" } });
-    expect(outcome.kind).toBe("handled");
-    if (outcome.kind === "handled") {
-      expect(outcome.result.ok).toBe(false);
-      expect(outcome.result.contextOutput).toContain("disabled in hacker orchestrated mode");
+    const blocked = await runMetaTool(busyPorts, { name: "turn.end", args: { reason: "1", summary: "done" } });
+    expect(blocked.kind).toBe("handled");
+    if (blocked.kind === "handled") {
+      expect(blocked.result.ok).toBe(false);
+      expect(blocked.result.contextOutput).toContain("while orchestration work remains");
     }
+    const followup = await runMetaTool(busyPorts, { name: "turn.end", args: { reason: "4", summary: "answered" } });
+    expect(followup.kind).toBe("handled");
+    if (followup.kind === "handled") expect(followup.result.ok).toBe(true);
+    expect(recorded).toBe("followup_on_existing_work");
+    const cleanPorts = {
+      ...busyPorts,
+      orchestrationSummary: () => ({ phase: "complete", liveChildren: 0, freeSlots: 3, queuedReviews: 0, pendingPartitions: 0, unvalidatedFindings: 0, staleReports: 0 }),
+    } as unknown as MetaToolPorts;
+    const closed = await runMetaTool(cleanPorts, { name: "turn.end", args: { reason: "3", summary: "turnstile only" } });
+    expect(closed.kind).toBe("handled");
+    if (closed.kind === "handled") expect(closed.result.ok).toBe(true);
+    expect(recorded).toBe("only_human_blockers");
   });
 });

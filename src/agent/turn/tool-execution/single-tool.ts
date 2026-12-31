@@ -283,6 +283,8 @@ export const runSingleTool = async (
       noHistory: deps.session.noHistory,
       mode: deps.options.mode,
       orchestrationActive: hackerOrchestration,
+      orchestrationSummary: () => deps.session.subagents?.orchestrationSummary(),
+      onOrchestratedTurnEnd: (reason) => deps.session.subagents?.recordTurnEnd(reason),
       markRead: (id) => jobManager.markRead(id, deps.session.sessionId),
       releaseClaim: (id) => deps.responderClaims.delete(id),
       queueResponderLedger: (notification) =>

@@ -96,7 +96,7 @@ function prepareShell(context: ImplementCallContext, call: ToolCall): ToolCall {
   const requested = typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs) && args.timeoutMs > 0 ? args.timeoutMs : SHELL_DEFAULT_TIMEOUT_MS;
   const prepared = { name: call.name, args: {
     command: rewriteWorkspaceCommand(workspace, command), cwd,
-    timeoutMs: Math.min(Math.max(1000, Math.trunc(requested)), SHELL_MAX_TIMEOUT_MS), background: "never",
+    timeoutMs: Math.min(Math.max(1000, Math.trunc(requested)), SHELL_MAX_TIMEOUT_MS),
   } };
   if (workspace.isolation === "shared" && !isWorkerInspection(prepared)) {
     throw new Error("Shared workspace: use inspection commands only. Hand off executable checks to the parent.");

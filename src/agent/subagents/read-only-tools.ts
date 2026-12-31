@@ -122,7 +122,7 @@ function prepareShellExec(root: string, args: Record<string, unknown>): Record<s
   const timeoutMs = typeof args.timeoutMs === "number" && args.timeoutMs > 0
     ? Math.min(args.timeoutMs, 60_000)
     : 30_000;
-  return { ...args, command: raw, cwd, timeoutMs, background: "never" };
+  return { ...args, command: raw, cwd, timeoutMs };
 }
 
 export async function prepareReadOnlyCall(root: string, call: ToolCall): Promise<ToolCall> {

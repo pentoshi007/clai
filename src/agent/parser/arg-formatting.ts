@@ -82,20 +82,22 @@ function subagentTitle(value: unknown): string {
 
 function formatSubagentArgs(call: ToolCall): string | undefined {
   const id = displayText(call.args.id);
-  if (call.name === "subagent.start") return subagentTitle(call.args);
-  if (call.name === "subagent.start_many") {
-    const assignments = Array.isArray(call.args.assignments) ? call.args.assignments : [];
-    return assignments.map(subagentTitle).filter(Boolean).join(", ");
+  switch (call.name) {
+    case "subagent.start": return subagentTitle(call.args);
+    case "subagent.start_many": return (Array.isArray(call.args.assignments) ? call.args.assignments : []).map(subagentTitle).filter(Boolean).join(", ");
+    case "subagent.list":
+    case "orchestration.status": return "";
+    case "subagent.wait": return id || "any child";
+    case "subagent.stop":
+    case "subagent.pause":
+    case "subagent.restart": return id;
+    case "subagent.send":
+    case "main.send": return displayText(call.args.message);
+    case "subagent.integrate": return `${id} ${call.args.action === "discard" ? "discard" : "apply"}`;
+    case "subagent.reviewDone": return [id, displayText(call.args.verdict)].filter(Boolean).join(" · ");
+    case "subagent.read": return [id, displayText(call.args.view)].filter(Boolean).join(" · ");
+    default: return undefined;
   }
-  if (call.name === "subagent.list") return "";
-  if (call.name === "subagent.wait") return id || "any child";
-  if (call.name === "subagent.stop" || call.name === "subagent.pause" || call.name === "subagent.restart") return id;
-  if (call.name === "subagent.send" || call.name === "main.send") return displayText(call.args.message);
-  if (call.name === "subagent.integrate") return `${id} ${call.args.action === "discard" ? "discard" : "apply"}`;
-  if (call.name === "subagent.read") {
-    return [id, displayText(call.args.view)].filter(Boolean).join(" · ");
-  }
-  return undefined;
 }
 
 export function formatToolArgs(call: ToolCall): string {

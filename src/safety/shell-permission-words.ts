@@ -16,89 +16,154 @@ export interface PermissionSyntax {
   readonly successChain: boolean;
 }
 
-export function permissionShellSyntax(command: string): PermissionSyntax {
-  const segments: PermissionSegment[] = [];
-  let words: PermissionWord[] = [];
-  let word = "";
-  let started = false;
-  let dynamic = false;
-  let homeExpansion = false;
-  let quote = "";
-  let uncertain = false;
-  let successChain = true;
-  let piped = false;
-  const pushWord = () => {
-    if (started) words.push({ value: word, dynamic, ...(homeExpansion ? { homeExpansion: true } : {}) });
-    word = "";
-    started = false;
-    dynamic = false;
-    homeExpansion = false;
-  };
-  const pushSegment = (nextPiped: boolean) => {
-    pushWord();
-    if (words.length) segments.push({ words, piped });
-    words = [];
-    piped = nextPiped;
-  };
+interface LexState {
+  segments: PermissionSegment[];
+  words: PermissionWord[];
+  word: string;
+  started: boolean;
+  dynamic: boolean;
+  homeExpansion: boolean;
+  quote: string;
+  uncertain: boolean;
+  successChain: boolean;
+  piped: boolean;
+}
 
+const DYNAMIC_CHARS = new Set(["$", "`", "*", "?", "["]);
+const SEPARATOR_CHARS = new Set([";", "\n", "|", "&"]);
+
+function flushWord(state: LexState): void {
+  if (state.started) {
+    state.words.push({
+      value: state.word,
+      dynamic: state.dynamic,
+      ...(state.homeExpansion ? { homeExpansion: true } : {}),
+    });
+  }
+  state.word = "";
+  state.started = false;
+  state.dynamic = false;
+  state.homeExpansion = false;
+}
+
+function flushSegment(state: LexState, nextPiped: boolean): void {
+  flushWord(state);
+  if (state.words.length) state.segments.push({ words: state.words, piped: state.piped });
+  state.words = [];
+  state.piped = nextPiped;
+}
+
+function dropLeadingFd(state: LexState): void {
+  if (!state.started || !/^\d+$/.test(state.word)) {
+    flushWord(state);
+    return;
+  }
+  state.word = "";
+  state.started = false;
+  state.dynamic = false;
+  state.homeExpansion = false;
+}
+
+function readRedirect(command: string, index: number, state: LexState): number {
+  const char = command[index]!;
+  const next = command[index + 1];
+  if (char === "&" && next === ">") {
+    flushWord(state);
+    const operator = command[index + 2] === ">" ? "&>>" : "&>";
+    state.words.push({ value: operator, dynamic: false, operator: true });
+    return index + operator.length - 1;
+  }
+  dropLeadingFd(state);
+  let operator = char;
+  let end = index;
+  if (next === char || next === "&" || next === "|") {
+    operator += command[++end];
+  }
+  if (char === "<" && operator === "<<") state.uncertain = true;
+  state.words.push({ value: operator, dynamic: false, operator: true });
+  return end;
+}
+
+function consumeQuoted(state: LexState, char: string): void {
+  if (char === state.quote) {
+    state.quote = "";
+    return;
+  }
+  state.word += char;
+  if (state.quote === '"' && (char === "$" || char === "`")) state.dynamic = true;
+}
+
+function consumeComment(command: string, index: number, state: LexState): number {
+  let end = index;
+  while (end < command.length && command[end] !== "\n") end++;
+  state.successChain = false;
+  flushSegment(state, false);
+  return end;
+}
+
+function consumeSeparator(char: string, next: string | undefined, index: number, state: LexState): number {
+  if (char !== "&" || next !== "&") state.successChain = false;
+  flushSegment(state, char === "|" && next !== "|");
+  return next === char || (char === "|" && next === "&") ? index + 1 : index;
+}
+
+function appendWordChar(char: string, next: string | undefined, state: LexState): void {
+  if (char === "{" || char === "}") state.uncertain = true;
+  if (char === "~" && !state.started) {
+    state.homeExpansion = true;
+    state.dynamic ||= Boolean(next && next !== "/" && !/\s/.test(next));
+  }
+  if (DYNAMIC_CHARS.has(char)) state.dynamic = true;
+  state.started = true;
+  state.word += char;
+}
+
+function consumeUnquotedChar(command: string, index: number, state: LexState): number {
+  const char = command[index]!;
+  const next = command[index + 1];
+  if (char === "'" || char === '"') {
+    state.started = true;
+    state.quote = char;
+    return index;
+  }
+  if (char === "#" && !state.started) return consumeComment(command, index, state);
+  if (char === ">" || char === "<" || (char === "&" && next === ">")) return readRedirect(command, index, state);
+  if (SEPARATOR_CHARS.has(char)) return consumeSeparator(char, next, index, state);
+  if (/\s/.test(char)) {
+    flushWord(state);
+    return index;
+  }
+  if (char === "(" || char === ")") {
+    state.uncertain = true;
+    flushSegment(state, false);
+    return index;
+  }
+  appendWordChar(char, next, state);
+  return index;
+}
+
+function consumeEscape(next: string | undefined, state: LexState): void {
+  state.started = true;
+  if (next === undefined) state.uncertain = true;
+  else if (next !== "\n") state.word += next;
+}
+
+export function permissionShellSyntax(command: string): PermissionSyntax {
+  const state: LexState = {
+    segments: [], words: [], word: "", started: false, dynamic: false,
+    homeExpansion: false, quote: "", uncertain: false, successChain: true, piped: false,
+  };
   for (let i = 0; i < command.length; i++) {
     const char = command[i]!;
-    const next = command[i + 1];
-    if (char === "\\" && quote !== "'") {
-      started = true;
-      if (next === undefined) uncertain = true;
-      else if (next !== "\n") word += next;
-      i++;
-      continue;
+    if (char === "\\" && state.quote !== "'") {
+      consumeEscape(command[++i], state);
+    } else if (state.quote) {
+      consumeQuoted(state, char);
+    } else {
+      i = consumeUnquotedChar(command, i, state);
     }
-    if (quote) {
-      if (char === quote) quote = "";
-      else {
-        word += char;
-        if (quote === '"' && (char === "$" || char === "`")) dynamic = true;
-      }
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      started = true;
-      quote = char;
-      continue;
-    }
-    if (char === "#" && !started) {
-      while (i < command.length && command[i] !== "\n") i++;
-      successChain = false;
-      pushSegment(false);
-      continue;
-    }
-    if (char === ";" || char === "\n" || char === "|" || char === "&") {
-      if (char !== "&" || next !== "&") successChain = false;
-      pushSegment(char === "|" && next !== "|");
-      if (next === char || (char === "|" && next === "&")) i++;
-      continue;
-    }
-    if (/\s/.test(char)) {
-      pushWord();
-      continue;
-    }
-    if (char === ">" || char === "<") {
-      pushWord();
-      let operator = char;
-      if (next === char || next === "&" || next === "|") operator += command[++i];
-      if (char === "<" && operator === "<<") uncertain = true;
-      words.push({ value: operator, dynamic: false, operator: true });
-      continue;
-    }
-    if ("(){}".includes(char)) uncertain = true;
-    if (char === "~" && !started) {
-      homeExpansion = true;
-      if (next && next !== "/" && !/\s/.test(next)) dynamic = true;
-    }
-    if (char === "$" || char === "`") dynamic = true;
-    if ("*?[".includes(char)) dynamic = true;
-    started = true;
-    word += char;
   }
-  if (quote) uncertain = true;
-  pushSegment(false);
-  return { segments, uncertain, successChain };
+  if (state.quote) state.uncertain = true;
+  flushSegment(state, false);
+  return { segments: state.segments, uncertain: state.uncertain, successChain: state.successChain };
 }

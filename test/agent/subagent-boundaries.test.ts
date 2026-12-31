@@ -28,7 +28,8 @@ describe("worker tool boundaries", () => {
   it.each(["git status --short", "git tag --sort=-version:refname | head -10", "grep -rn answer src 2>/dev/null | head -20"])("allows bounded inspection: %s", async command => {
     const execute = vi.fn(async () => ({ ok: true, output: "result" }));
     await executeReadOnlyCall(assignment.cwd, shell(command), execute, {});
-    expect(execute).toHaveBeenCalledWith({ name: "shell.exec", args: expect.objectContaining({ command, background: "never" }) }, {});
+    expect(execute).toHaveBeenCalledWith({ name: "shell.exec", args: expect.objectContaining({ command }) }, {});
+    expect((execute.mock.calls[0]?.[0] as { args: Record<string, unknown> }).args.background).toBeUndefined();
   });
 
   it("strips undeclared arguments from read-only web fetches", async () => {

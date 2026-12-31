@@ -118,6 +118,14 @@ export class WorkerActivity {
     }
   }
 
+  toolEventId(index: number): string | undefined {
+    return this.cards[index];
+  }
+
+  foregroundShell(toolEventId?: string, jobId?: string): void {
+    this.emit({ type: "foreground-shell", toolEventId, jobId });
+  }
+
   startTool(index: number, call: ToolCall): void {
     const id = this.cards[index];
     if (!id || this.started.has(id)) return;

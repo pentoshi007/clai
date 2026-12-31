@@ -93,18 +93,18 @@ function hackerToolAllowed(name: string, hacker: boolean): boolean {
   return true;
 }
 
-function metaTools(input: ToolRoutingInput, orchestrated: boolean): string[] {
+function metaTools(input: ToolRoutingInput): string[] {
   const names = [...RUNNER_META_TOOL_NAMES];
   if (input.identity !== "hacker") return names;
   const shared = names.filter(name => !PLAN_TOOL_NAMES.has(name));
   if (input.mode === "ask") return shared;
-  if (!orchestrated) shared.push(TURN_END_TOOL_NAME);
+  shared.push(TURN_END_TOOL_NAME);
   return [...shared, ...FINDING_TOOL_NAMES];
 }
 
 function toolNames(input: ToolRoutingInput, provider: ProviderId, model: string): string[] {
   const hacker = hackerOrchestrationActive(input);
-  const names = [...availableToolNames(), ...metaTools(input, hacker)];
+  const names = [...availableToolNames(), ...metaTools(input)];
   if (input.mcpPresent) {
     names.push(...mcpAgentToolNames(input.mode === "ask"));
     if (input.mode === "agent" && mcpCodeEnabled()) names.push("mcp.execute");

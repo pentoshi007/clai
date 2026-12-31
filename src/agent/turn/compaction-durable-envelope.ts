@@ -133,22 +133,51 @@ const subagentChanges = (run: SubagentRun): string | undefined => {
   return `changes ${integration.status}${files}`;
 };
 
+const subagentAssignment = (run: SubagentRun): string | undefined => {
+  const scope = run.targetScope;
+  if (scope) {
+    const parts = [
+      scope.surfaceIds.length ? `surfaces=[${scope.surfaceIds.slice(0, 6).join(",")}]` : "",
+      scope.hosts.length ? `hosts=[${scope.hosts.slice(0, 4).join(",")}]` : "",
+      scope.routePrefixes.length ? `routes=[${scope.routePrefixes.slice(0, 4).join(",")}]` : "",
+      scope.vulnFamilies.length ? `families=[${scope.vulnFamilies.slice(0, 4).join(",")}]` : "",
+    ].filter(Boolean);
+    if (parts.length) return parts.join(" ");
+  }
+  const prompt = run.prompt.replace(/\s+/g, " ").trim();
+  return prompt && prompt !== run.title.trim() ? prompt : undefined;
+};
+
+const subagentReadDigest = (run: SubagentRun): string | undefined => {
+  const findings = findingsDigest(deliveryEvidence(run));
+  const debriefParts = [
+    run.debrief?.createdFiles.length ? `files: ${run.debrief.createdFiles.slice(0, 4).join(", ")}` : "",
+    run.debrief?.spinoffSurfaces.length ? `spinoffs: ${run.debrief.spinoffSurfaces.slice(0, 3).join(", ")}` : "",
+  ].filter(Boolean);
+  const combined = [findings, ...debriefParts].filter(Boolean).join(" · ");
+  return combined || undefined;
+};
+
 const envelopeSubagent = (run: SubagentRun): EnvelopeSubagentState => {
   const result = subagentResult(run);
-  let digest = result === "read" ? findingsDigest(deliveryEvidence(run)) : undefined;
+  let digest = result === "read" ? subagentReadDigest(run) : undefined;
   if (result === "none") digest = run.error;
   if (result === "decision" && run.pause) {
     const calls = run.pause.recentCalls.map((call) => call.replace(/\s+/g, " ").slice(0, 46));
     digest = `${pauseDescription(run.pause)}. Stop or restart action=followup with the remaining question. Last calls: ${JSON.stringify(calls)}`;
   }
+  const assignment = subagentAssignment(run);
+  const changes = subagentChanges(run);
   return {
     id: run.id,
     title: run.title,
     status: run.status,
     attempt: run.attempt,
     result,
+    ...(run.role ? { role: run.role } : {}),
+    ...(assignment ? { assignment } : {}),
     ...(digest ? { digest } : {}),
-    ...(subagentChanges(run) ? { changes: subagentChanges(run) } : {}),
+    ...(changes ? { changes } : {}),
   };
 };
 

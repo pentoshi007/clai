@@ -36,18 +36,40 @@ const intersection = (left: readonly string[], right: readonly string[]): string
   return right.filter((entry) => keys.has(normalized(entry)));
 };
 
-const prefixesOverlap = (left: readonly string[], right: readonly string[]): boolean => {
-  if (!left.length || !right.length) return false;
-  return left.some((a) => right.some((b) => {
-    const x = normalized(a);
-    const y = normalized(b);
-    return x === y || x.startsWith(y.endsWith("/") ? y : `${y}/`) || y.startsWith(x.endsWith("/") ? x : `${x}/`);
-  }));
+const normalizePrefix = (value: string): string => {
+  const raw = normalized(value);
+  if (!raw || raw === "/") return "/";
+  if (raw === "/*") return "/*";
+  return raw.replace(/\/+$/, "") || "/";
 };
 
-const familiesOverlap = (left: readonly string[], right: readonly string[]): boolean => {
-  if (!left.length || !right.length) return false;
-  return intersection(left, right).length > 0;
+const singlePrefixOverlaps = (a: string, b: string): boolean => {
+  const x = normalizePrefix(a);
+  const y = normalizePrefix(b);
+  if (x === "/*" || y === "/*" || x === y) return true;
+  if (x === "/" || y === "/") return false;
+  return x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+};
+
+const firstOverlappingPrefix = (
+  left: readonly string[],
+  right: readonly string[],
+): { readonly left: string; readonly right: string } | undefined => {
+  if (!left.length || !right.length) return undefined;
+  for (const a of left) {
+    for (const b of right) {
+      if (singlePrefixOverlaps(a, b)) return { left: a, right: b };
+    }
+  }
+  return undefined;
+};
+
+const prefixesOverlap = (left: readonly string[], right: readonly string[]): boolean =>
+  firstOverlappingPrefix(left, right) !== undefined;
+
+const familiesOverlap = (left: readonly string[], right: readonly string[]): string | undefined => {
+  if (!left.length || !right.length) return undefined;
+  return intersection(left, right)[0];
 };
 
 function sharedFindingConflict(left: ScopeClaimOwner, right: ScopeClaimOwner): string | undefined {
@@ -68,8 +90,20 @@ export function hackerScopeConflict(left: ScopeClaimOwner, right: ScopeClaimOwne
 function hostConflict(left: TargetScopeClaim, right: TargetScopeClaim): string | undefined {
   const hosts = intersection(left.hosts, right.hosts);
   if (!hosts.length) return undefined;
-  if (prefixesOverlap(left.routePrefixes, right.routePrefixes) && familiesOverlap(left.vulnFamilies, right.vulnFamilies)) {
-    return `host:${hosts[0]}`;
+  const pair = firstOverlappingPrefix(left.routePrefixes, right.routePrefixes);
+  const family = familiesOverlap(left.vulnFamilies, right.vulnFamilies);
+  if (pair && family) {
+    return `host:${hosts[0]} (route ${pair.left} vs ${pair.right}, family ${family})`;
+  }
+  return undefined;
+}
+
+function mutatingHostConflict(left: TargetScopeClaim, right: TargetScopeClaim, hosts: readonly string[]): string | undefined {
+  if (left.accountIds.length || right.accountIds.length || !hosts.length) return undefined;
+  const disruptive = left.leaseMode === "disruptive" || right.leaseMode === "disruptive";
+  const wholeHost = !left.routePrefixes.length || !right.routePrefixes.length;
+  if (disruptive || wholeHost || prefixesOverlap(left.routePrefixes, right.routePrefixes)) {
+    return `host-state:${hosts[0]}`;
   }
   return undefined;
 }
@@ -84,8 +118,7 @@ export function targetScopesOverlap(left: TargetScopeClaim, right: TargetScopeCl
   const hosts = intersection(left.hosts, right.hosts);
   const accounts = intersection(left.accountIds, right.accountIds);
   if (accounts.length) return `account:${accounts[0]}`;
-  if (!left.accountIds.length && !right.accountIds.length && hosts.length) return `host-state:${hosts[0]}`;
-  return undefined;
+  return mutatingHostConflict(left, right, hosts);
 }
 
 function sameAccountSet(scope: TargetScopeClaim, accountIds: readonly string[]): boolean {

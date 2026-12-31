@@ -206,6 +206,7 @@ export interface SubagentWorkerInput {
   readonly takeRoute?: (() => SubagentModelRoute | undefined) | undefined;
   readonly takeCompaction?: (() => boolean) | undefined;
   readonly chosenThinking?: (() => ReasoningPreference | undefined) | undefined;
+  readonly mainThinking?: (() => { readonly provider: ProviderId; readonly model: string; readonly thinking?: ReasoningPreference | undefined } | undefined) | undefined;
   readonly noteRoute?: ((route: SubagentModelRoute) => void) | undefined;
   readonly contextLimitTokens?: (() => number | undefined) | undefined;
   readonly noteContextTokens?: ((tokens: number) => void) | undefined;
@@ -220,6 +221,9 @@ export interface SubagentWorkerInput {
   readonly acquirePrompt?: ((signal?: AbortSignal) => Promise<() => void>) | undefined;
   readonly responderLeaseId?: string | undefined;
   readonly scopeContext?: string | undefined;
+  readonly supermanSkillBlock?: string | undefined;
+  readonly supermanDir?: string | undefined;
+  readonly supermanFile?: string | undefined;
   readonly mcp?: McpRuntime | undefined;
   readonly emit: (event: {
     kind: SubagentEvent["kind"];

@@ -88,4 +88,18 @@ describe("hacker scope guard", () => {
     await expect(guard.authorize({ name: "mcp.call", args: { name: "proxy.replay", arguments: { url: "https://other.example.test/" } } })).rejects.toThrow(/OUT_OF_SCOPE/);
     await expect(guard.authorize({ name: "mcp.call", args: { name: "proxy.search", arguments: { query: "api.example.test" } } })).resolves.toBeTypeOf("function");
   });
+
+  it("ignores shell redirections and allows evidence, candidate findings, container mkdir, and scratch while blocking canonical files and outside paths", async () => {
+    const recon = fixture("hacker_recon");
+    await expect(recon.guard.authorize({ name: "shell.exec", args: { command: `mkdir -p evidence/recon surfaces "${join(recon.runDir, "evidence")}" 2>/dev/null)` } })).resolves.toBeTypeOf("function");
+    await expect(recon.guard.authorize({ name: "shell.exec", args: { command: "(echo hi >/dev/null)" } })).resolves.toBeTypeOf("function");
+    const tester = fixture("hacker_tester");
+    await expect(tester.guard.authorize({ name: "shell.exec", args: { command: "cp $R/evidence/p3-probe1.txt evidence/p3-probe1.txt 2>&1; ls -l evidence/p3-probe1.txt 2>&1" } })).resolves.toBeTypeOf("function");
+    await expect(tester.guard.authorize({ name: "shell.exec", args: { command: "echo hi &> evidence/out.txt" } })).resolves.toBeTypeOf("function");
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.targetDir, "findings", "CAND-P3-login-stacktrace-leak.md") } })).resolves.toBeTypeOf("function");
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.targetDir, "evidence", "index.jsonl") } })).rejects.toThrow(/Write denied/);
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.targetDir, "findings", "F-01-confirmed.md") } })).rejects.toThrow(/Write denied/);
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.targetDir, ".clai-orchestration", "state.json") } })).rejects.toThrow(/Write denied/);
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.targetDir, "..", "outside-settings.json") } })).rejects.toThrow(/Write denied/);
+  });
 });

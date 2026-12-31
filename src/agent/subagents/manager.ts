@@ -8,6 +8,7 @@ import { abortedSettlement, rejectsSavedHistory, settlementNotice, workerSettlem
 import { resolveSubagentModelChain, subagentModelChainBlocked, type SubagentModelRoute } from "./model-chain.js";
 import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 import type { ReasoningPreference } from "../../types.js";
+import type { MainThinkingContext } from "./reasoning.js";
 import type { SubagentActivity, SubagentPause, SubagentAssignment, SubagentCheckpoint, SubagentEvent, SubagentFollowup, SubagentIntegration, SubagentMessage, SubagentMessageDraft, SubagentMessagePriority, SubagentRun, SubagentSibling, SubagentStore, SubagentToolAuthorizer, SubagentWorker, SubagentWorkerInput, SubagentWorkspace } from "./types.js";
 import type { AgentEvent } from "../events.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
@@ -317,6 +318,7 @@ export class SubagentManager {
   private notificationTimer?: ReturnType<typeof setTimeout> | undefined;
   private readonly worker: SubagentWorker;
   private readonly identity: (() => Identity | undefined) | undefined;
+  private readonly mainThinking: (() => MainThinkingContext | undefined) | undefined;
   private readonly store: SubagentStore | undefined;
   private readonly onOperationUsage: ((snapshot: OperationUsageSnapshot, subagentId: string) => void) | undefined;
   private readonly authorize: SubagentToolAuthorizer | undefined;
@@ -344,11 +346,13 @@ export class SubagentManager {
       mcp?: McpRuntime | undefined;
       workspaces?: SubagentWorkspaceOps;
       identity?: () => Identity | undefined;
+      mainThinking?: () => MainThinkingContext | undefined;
     } = {},
   ) {
     if (!isValidSubagentParentId(parentSessionId)) throw new Error("Invalid parent session ID");
     this.worker = options.worker ?? defaultWorker;
     this.identity = options.identity;
+    this.mainThinking = options.mainThinking;
     this.store = options.store;
     this.onOperationUsage = options.onOperationUsage;
     this.authorize = options.authorize;
@@ -557,6 +561,15 @@ export class SubagentManager {
   orchestrationState(): OrchestrationState | undefined {
     const states = [...this.stores.values()].map((store) => store.loadState()).filter((value): value is OrchestrationState => Boolean(value));
     return states.sort((left, right) => right.updatedAt - left.updatedAt)[0];
+  }
+
+  recordTurnEnd(reason: "exhaustive_no_findings" | "exhaustive_all_found" | "only_human_blockers" | "followup_on_existing_work"): void {
+    if (reason === "followup_on_existing_work") return;
+    const targetDir = this.orchestrationState()?.targetDir;
+    if (!targetDir) return;
+    const phase: OrchestrationPhase = reason === "only_human_blockers" ? "partial_blocked" : "complete";
+    const next = this.updateState(targetDir, (state) => ({ ...state, phase }));
+    this.writeEngagementSummary(this.orchestrationStoreFor(targetDir), next);
   }
 
   private stateStoreFor(childId: string): OrchestrationStore | undefined {
@@ -1323,10 +1336,11 @@ export class SubagentManager {
     return !this.disposed && this.children.get(child.run.id) === child && child.controller === controller && !controller.signal.aborted;
   }
 
-  private workerHooks(child: Child, controller: AbortController): Pick<Parameters<SubagentWorker>[0], "emit" | "observe" | "takeMessages" | "takeRoute" | "takeCompaction" | "chosenThinking" | "sendToMain" | "noteRoute" | "noteContextTokens" | "saveSummary" | "saveCheckpoint"> {
+  private workerHooks(child: Child, controller: AbortController): Pick<Parameters<SubagentWorker>[0], "emit" | "observe" | "takeMessages" | "takeRoute" | "takeCompaction" | "chosenThinking" | "mainThinking" | "sendToMain" | "noteRoute" | "noteContextTokens" | "saveSummary" | "saveCheckpoint"> {
     return {
       observe: (event) => { if (this.isCurrent(child, controller)) this.publish(child, event); },
       chosenThinking: () => child.run.chosenThinking,
+      mainThinking: () => this.mainThinking?.(),
       takeRoute: () => {
         const route = this.isCurrent(child, controller) ? child.routeChange : undefined;
         if (route) child.routeChange = undefined;

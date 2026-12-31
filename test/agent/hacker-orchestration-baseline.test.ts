@@ -7,7 +7,7 @@ import { settlementThreshold, workerLimits, WorkerSlice } from "../../src/agent/
 import { HACKER_CALL_LIMITS, HACKER_ROLES, isHackerOrchestrationActive, isHackerRole, type TargetScopeClaim } from "../../src/agent/subagents/hacker-types.js";
 import { isHackerOrchestrationFeatureEnabled } from "../../src/store/config/endpoints.js";
 import { createSubagentStore } from "../../src/store/subagents.js";
-import { highestReasoningPreference, lowestReasoningPreference } from "../../src/llm/lowest-reasoning.js";
+import { highestReasoningPreference } from "../../src/llm/lowest-reasoning.js";
 import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY, SUBAGENT_CALL_LIMITS, type SubagentAssignment, type SubagentWorkerInput } from "../../src/agent/subagents/types.js";
 
 const managers: SubagentManager[] = [];
@@ -70,8 +70,8 @@ describe("hacker orchestration feature flag", () => {
 });
 
 describe("developer and solo hacker invariants", () => {
-  it("keeps developer reasoning, call limits and capacity untouched", () => {
-    expect(subagentReasoning("research")).toBe(lowestReasoningPreference);
+  it("uses highest reasoning by default and matches main when route matches in both identities", () => {
+    expect(subagentReasoning("research")).toBe(highestReasoningPreference);
     expect(subagentReasoning("implement")).toBe(highestReasoningPreference);
     expect(SUBAGENT_CALL_LIMITS).toEqual({ research: 150, implement: 300 });
     expect(DEFAULT_SUBAGENT_CAPACITY).toBe(3);

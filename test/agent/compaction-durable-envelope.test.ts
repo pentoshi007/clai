@@ -276,4 +276,24 @@ describe("subagent inventory in the envelope", () => {
     })();
     expect(envelope).toContain("[still-running] still-running (running, attempt 1)");
   });
+
+  it("retains hacker role, assigned targetScope, and debrief files while keeping unread reports withheld", async () => {
+    const readRun: SubagentRun = {
+      id: "hk-1", parentSessionId: "parent", title: "Test downloads", prompt: "Audit downloads", cwd: "/tmp",
+      provider: "openai", model: "test", attempt: 1, status: "completed", createdAt: 1, updatedAt: 2, events: [],
+      role: "hacker_tester", resultAcknowledged: true,
+      targetScope: { surfaceIds: ["S-04"], hosts: ["example.test"], routePrefixes: ["/downloads"], vulnFamilies: ["idor"], accountIds: [], leaseMode: "read_only", requiresBrowser: false, requiresOtpMail: false },
+      report: "Status: complete\n## Findings\n- Confirmed path traversal on /downloads",
+      debrief: { falsifiedClaims: [], observedDeltas: [], adjacentPivots: [], spinoffSurfaces: ["S-09"], createdFiles: ["evidence/dl.txt"], excludedEntries: 0 },
+    };
+    const envelope = (await createCompactionDurableEnvelopeBuilder({
+      messages: [], loadPlan: async () => undefined, getProjectRoot: () => undefined, detectPackageManager: () => "npm",
+      getPendingNotifications: () => [], getRunningJobs: () => [], getRecentJobs: () => [], getSubagents: () => [readRun],
+    })()) ?? "";
+    expect(envelope).toContain("[hk-1] Test downloads (completed, hacker_tester, attempt 1, result read)");
+    expect(envelope).toContain("Confirmed path traversal on /downloads");
+    expect(envelope).toContain("files: evidence/dl.txt");
+    expect(envelope).toContain("spinoffs: S-09");
+    expect(envelope).toContain("work: surfaces=[S-04] hosts=[example.test] routes=[/downloads] families=[idor]");
+  });
 });

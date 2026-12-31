@@ -122,7 +122,7 @@ const hackerStartAssignment = {
   properties: {
     title: startAssignment.properties.title,
     prompt: startAssignment.properties.prompt,
-    context: startAssignment.properties.context,
+    context: { type: "string", maxLength: 24000, description: "Task-relevant facts, decisions, targetDir layout and files already created (e.g. scope.md, ledger.md, surfaces/, evidence/), plus sibling partitions; never paste the conversation or skill core boilerplate." },
     maxToolCalls: { type: "integer", minimum: 1, maximum: 600, description: "Optional smaller dispatch budget per attempt (recon ≤400, tester ≤300, reviewer ≤200, validator ≤150, reporter ≤100)." },
     maxRuntimeMs: startAssignment.properties.maxRuntimeMs,
     role: { type: "string", enum: [...HACKER_ROLES], description: "Hacker orchestration role. Children operate directly in targetDir with single-writer shards (no worktrees)." },

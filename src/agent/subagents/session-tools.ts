@@ -50,7 +50,7 @@ const sendTool = def(MAIN_SEND_TOOL, "Send the main agent a short finding or que
 
 const definition = (name: string): ToolDefinition => TOOL_DEFINITIONS.find((tool) => tool.name === name)!;
 
-export const SESSION_TOOLS: readonly ToolDefinition[] = [...PLAN_TOOLS, sendTool, definition(USER_ASK_TOOL_NAME)];
+export const SESSION_TOOLS: readonly ToolDefinition[] = [...PLAN_TOOLS, sendTool, definition(USER_ASK_TOOL_NAME), definition(JOB_READ_TOOL)];
 
 export const HACKER_SESSION_TOOLS: readonly ToolDefinition[] = [
   sendTool,

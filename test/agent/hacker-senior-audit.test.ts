@@ -395,7 +395,7 @@ describe("hacker orchestration senior audit — schemas, pacer, engines, and sum
     expect(getToolDefinitions().some((tool) => tool.name === "subagent.reviewDone" || tool.name === "orchestration.status")).toBe(false);
     const hacker = createToolRouting({ mode: "agent", identity: "hacker", mcpPresent: false, subagents: true, toolCalling: undefined, useCompactSystemPrompt: () => false });
     const hackerNames = hacker.routeToolNames("openai", "gpt-5");
-    expect(hackerNames).not.toContain("turn.end");
+    expect(hackerNames).toContain("turn.end");
     expect(hackerNames).not.toContain("subagent.integrate");
     expect(hackerNames).toContain("subagent.reviewDone");
     const hackerDefs = hacker.selectToolDefs(true, false, "openai", "gpt-5")!;

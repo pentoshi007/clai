@@ -71,4 +71,15 @@ describe("hacker lease registry", () => {
     expect(registry.list().map((lease) => lease.childId)).toEqual(["live"]);
     expect(targetScopesOverlap(scope(), scope({ surfaceIds: ["S-9"], hosts: ["x.test"], routePrefixes: ["/x"], vulnFamilies: ["x"] }))).toBeUndefined();
   });
+
+  it("does not treat exact root / as overlapping disjoint subpaths and reports exact conflict details", () => {
+    const apex = scope({ surfaceIds: ["S-1"], hosts: ["aniketpandey.website"], routePrefixes: ["/"], vulnFamilies: ["auth"], accountIds: [], leaseMode: "read_only" });
+    const downloads = scope({ surfaceIds: ["S-4"], hosts: ["aniketpandey.website"], routePrefixes: ["/downloads", "/clai"], vulnFamilies: ["auth"], accountIds: [], leaseMode: "read_only" });
+    expect(targetScopesOverlap(apex, downloads)).toBeUndefined();
+    expect(targetScopesOverlap(apex, scope({ surfaceIds: ["S-5"], hosts: ["aniketpandey.website"], routePrefixes: ["/"], vulnFamilies: ["auth"], accountIds: [] }))).toContain("route / vs /, family auth");
+    expect(targetScopesOverlap(scope({ surfaceIds: ["S-6"], hosts: ["aniketpandey.website"], routePrefixes: ["/*"], vulnFamilies: ["auth"], accountIds: [] }), downloads)).toContain("route /* vs /downloads, family auth");
+    const mutA = scope({ surfaceIds: ["S-7"], hosts: ["aniketpandey.website"], routePrefixes: ["/blogs"], vulnFamilies: ["csrf"], accountIds: [], leaseMode: "mutating" });
+    const mutB = scope({ surfaceIds: ["S-8"], hosts: ["aniketpandey.website"], routePrefixes: ["/downloads"], vulnFamilies: ["idor"], accountIds: [], leaseMode: "mutating" });
+    expect(targetScopesOverlap(mutA, mutB)).toBeUndefined();
+  });
 });

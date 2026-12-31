@@ -896,6 +896,10 @@ export class SessionController implements Disposable {
   }
 
   private goalBackgroundWork(): GoalBackgroundWork {
+    const idleForWake = !this.turn.running && !this.compactingFlag && this.unsettledTurns === 0 && !this.goal.evaluating && !this.prompts.hasPending();
+    if (idleForWake && this.subagentDelivery.pendingWake && !this.subagentDelivery.pendingDelivery) {
+      this.subagentDelivery.scheduleWake();
+    }
     const jobs = this.deps.jobs?.running(this.sessionIdValue) ?? [];
     const live = this.subagentsValue.list().filter((run) => run.status === "running" || run.status === "stopping");
     const deliveries = [this.responder?.pendingDelivery, this.subagentDelivery.pendingDelivery];
@@ -1078,6 +1082,7 @@ export class SessionController implements Disposable {
   private createSubagents(): SubagentManager {
     const manager = new SubagentManager(this.sessionIdValue, {
       identity: () => this.identityValue,
+      mainThinking: () => (this.provider && this.model ? { provider: this.provider, model: this.model, thinking: this.thinkingValue } : undefined),
       ...(this.deps.noHistory ? {} : { store: createSubagentStore() }),
       onOperationUsage: (snapshot, subagentId) => this.recordAuxiliaryOperation(snapshot, subagentId),
       authorize: (call, decision, origin) => this.authorizeSubagentTool(call, decision.reason, origin),
