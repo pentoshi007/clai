@@ -19,6 +19,7 @@ export interface AgentInfoPanelProps {
   readonly width: number;
   readonly expanded: boolean;
   readonly blockingOverlay: boolean;
+  readonly unicode?: boolean | undefined;
 }
 
 function useSecondClock(enabled: boolean): number {
@@ -35,12 +36,13 @@ function useSecondClock(enabled: boolean): number {
 
 export const AgentInfoPanel = memo(function AgentInfoPanel(props: AgentInfoPanelProps): ReactNode {
   countRender("AgentInfoPanel");
-  const { agents, theme, width, expanded, blockingOverlay } = props;
+  const { agents, theme, width, expanded, blockingOverlay, unicode = true } = props;
   const run = useActiveAgentRun(agents);
   const now = useSecondClock(expanded && !blockingOverlay && run !== undefined && isLiveSubagentRun(run));
   if (!run || blockingOverlay) return null;
   const tone = theme[AGENT_TONE_TOKEN[subagentTone(run)]];
   const inner = Math.max(1, width - CHROME_COLUMNS);
+  const [collapsedMark, expandedMark] = unicode ? ["▸", "▾"] : [">", "v"];
 
   function toggle(event: MouseEvent): void {
     if (event.button !== 0) return;
@@ -60,7 +62,7 @@ export const AgentInfoPanel = memo(function AgentInfoPanel(props: AgentInfoPanel
       <text
         selectable={false}
         wrapMode="none"
-        content={`${expanded ? "▾" : "▸"} ${clipEndText(agentInfoTitle(run), inner - 2)}`}
+        content={`${expanded ? expandedMark : collapsedMark} ${clipEndText(agentInfoTitle(run), inner - 2)}`}
         style={{ width: "100%", height: 1, fg: tone, attributes: TextAttributes.BOLD }}
       />
       {expanded ? agentInfoRows(run, now).map(({ label, value }) => (

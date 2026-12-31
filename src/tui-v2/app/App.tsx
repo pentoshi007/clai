@@ -763,6 +763,7 @@ function AgentWorkspace({ view }: { readonly view: AgentViewSnapshot }): ReactNo
               width={transcriptContentWidth}
               expanded={view.infoExpanded}
               blockingOverlay={blockingOverlay}
+              unicode={services.capabilities.unicode}
             />
             <GoalPanel
               services={services}

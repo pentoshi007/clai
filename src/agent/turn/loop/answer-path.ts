@@ -4,6 +4,9 @@ import { saveOutcomeState } from "../../outcomes.js";
 import { collapseRepeatedText, stripSentinelTokens } from "../../tool-call-parser.js";
 import { resolveFinalOutcome } from "../../turn/loop/final-outcome.js";
 import { requiresHackerTurnEnd, type TurnEndSummary } from "../../turn-end.js";
+import { isHackerOrchestrationActive } from "../../subagents/hacker-types.js";
+import { evaluateOrchestratorGate } from "../../subagents/hacker-orchestrator-gate.js";
+import { getConfig, isHackerOrchestrationFeatureEnabled } from "../../../store/config.js";
 import { handleModelOnlyRound, type ModelOnlyRoundDecision } from "./model-only-rounds.js";
 import { recoverMissingToolCall } from "../../turn/loop/tool-call-recovery.js";
 import type { TurnOutcome } from "../../turn-outcome.js";
@@ -49,10 +52,18 @@ function recoverToolCall(deps: TurnLoopDeps, input: AnswerPathInput, visible: st
 
 async function checkTurnIntent(deps: TurnLoopDeps, input: AnswerPathInput, visible: string) {
   const { consecutiveModelOnlyRounds, turnEndReminders } = deps.counters;
+  const orchestrationActive = isHackerOrchestrationActive({
+    identity: deps.identity,
+    mode: deps.options.mode ?? "agent",
+    isPlanMode: deps.isPlanMode,
+    orchestrationEnabled: deps.session.subagents?.enabled === true,
+    featureEnabled: isHackerOrchestrationFeatureEnabled(getConfig()),
+  });
   const requireTurnEnd = requiresHackerTurnEnd({
     identity: deps.identity,
     isPlanMode: deps.isPlanMode,
     mode: deps.options.mode,
+    orchestrationActive,
     informationalQuery: deps.informationalQuery,
     idleOrSocialPrompt: deps.idleOrSocialPrompt,
     narrowNmapOperation: deps.narrowNmapOperation,
@@ -61,6 +72,15 @@ async function checkTurnIntent(deps: TurnLoopDeps, input: AnswerPathInput, visib
     prompt: deps.prompt,
     messages: deps.messages,
   });
+  const summary = orchestrationActive ? deps.session.subagents?.orchestrationSummary() : undefined;
+  const gate = summary
+    ? evaluateOrchestratorGate({
+        ...summary,
+        informationalQuery: deps.informationalQuery || deps.idleOrSocialPrompt,
+        userAborted: deps.options.signal?.aborted === true,
+        nudgesUsed: deps.counters.orchestratorNudges,
+      })
+    : undefined;
   return handleModelOnlyRound(
     {
       messages: deps.messages,
@@ -80,6 +100,10 @@ async function checkTurnIntent(deps: TurnLoopDeps, input: AnswerPathInput, visib
       turnEndReminders,
       onTurnEndReminder: () => {
         deps.counters.turnEndReminders += 1;
+      },
+      orchestratorNudge: gate && !gate.allowEnd ? gate.nudge : undefined,
+      onOrchestratorNudge: () => {
+        deps.counters.orchestratorNudges += 1;
       },
     },
   );

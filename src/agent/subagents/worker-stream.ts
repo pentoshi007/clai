@@ -6,6 +6,7 @@ import { markStreamEmittedBytes } from "../../llm/stream-progress.js";
 import { SUBAGENT_LIMITS } from "../../store/subagents.js";
 import type { ChatMessage, CompletionRequest, CompletionResult } from "../../types.js";
 import { markSubagentRouteFailure } from "./model-chain.js";
+import { sharedProviderPacer } from "./provider-pacer.js";
 import { boundedOutput } from "./read-only-tools.js";
 import type { SubagentWorkerInput } from "./types.js";
 import type { ReplyActivity } from "./worker-activity.js";
@@ -43,6 +44,14 @@ function checkResponse(value: CompletionResult, request: CompletionRequest): voi
   }
 }
 
+function recordWorkerCache(value: CompletionResult, history: ChatMessage[], input: SubagentWorkerInput): void {
+  const cache = observePromptCache(value, history, history);
+  if (!cache) return;
+  const payload = input.run.role ? { ...cache, role: input.run.role, childId: input.run.id } : cache;
+  void auditLog("subagent.prompt.cache", payload).catch(() => {});
+  input.recordPromptCache?.(payload);
+}
+
 export async function streamSubagentReply(
   request: CompletionRequest & { signal: AbortSignal },
   input: SubagentWorkerInput,
@@ -53,13 +62,15 @@ export async function streamSubagentReply(
   const { signal } = request;
   const { activity } = hooks;
   let streamedBytes = 0;
+  let emittedOutput = false;
   let responseOpen = true;
   const active = (): boolean => !signal.aborted && responseOpen;
   const live = liveReply((event) => { if (active() || event.live === "drop") input.emit(event); }, reporting);
   try {
-    const value = await settleOperation(signal, () => streamWithProvider(request, (text) => {
+    const stream = () => streamWithProvider(request, (text) => {
       if (!active() || !text) return;
       hooks.onOutput();
+      emittedOutput = true;
       streamedBytes += Buffer.byteLength(text);
       if (streamedBytes > SUBAGENT_LIMITS.report) throw new Error("Incomplete report: response exceeds the transport safety limit");
       live.push(text);
@@ -74,7 +85,7 @@ export async function streamSubagentReply(
       },
       onStreamEvent: (event) => {
         if (!active()) return;
-        if (event.type === "reasoning_delta") hooks.onOutput();
+        if (event.type === "reasoning_delta") { emittedOutput = true; hooks.onOutput(); }
         activity.onStreamEvent(event);
       },
       onSuccessfulRequest: (snapshot) => {
@@ -84,10 +95,12 @@ export async function streamSubagentReply(
         }
       },
       ...(input.recordOperationUsage ? { onOperationUsage: input.recordOperationUsage } : {}),
-    }), hooks.deadline);
+    });
+    const value = await settleOperation(signal, () => input.run.role
+      ? sharedProviderPacer().run(request.provider ?? input.run.provider, signal, stream, 3, () => !emittedOutput)
+      : stream(), hooks.deadline);
     checkResponse(value, request);
-    const cache = observePromptCache(value, history, history);
-    if (cache) void auditLog("subagent.prompt.cache", cache).catch(() => {});
+    recordWorkerCache(value, history, input);
     activity.finish(value);
     return { value, streamedBytes };
   } catch (error) {

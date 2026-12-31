@@ -5,6 +5,7 @@ import { resolveSubagentStrategy, subagentStrategySetting, type SubagentStrategy
 import { subagentContextLimit } from "../../agent/subagents/context-limit.js";
 import { openSubagentModelEditor } from "./subagent-models-editor.js";
 import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY, type SubagentRun, type SubagentStatus } from "../../agent/subagents/types.js";
+import { HACKER_ROLE_DEFAULTS, HACKER_ROLES } from "../../agent/subagents/hacker-types.js";
 import type { PickerOption, PickerOptionTone } from "../rendering/picker-filter.js";
 import {
   isLiveSubagentRun,
@@ -135,7 +136,9 @@ const orchestrationOptions = (enabled: boolean, services: AppServices): PickerOp
       label: "Worker limit…",
       icon: "◇",
       tone: "accent",
-      description: `${services.session.subagents.capacity} concurrent · this session only`,
+      description: services.session.subagents.capacity > services.session.subagents.userCapacity
+        ? `${services.session.subagents.userCapacity} testers (+${services.session.subagents.capacity - services.session.subagents.userCapacity} headroom) · this session only`
+        : `${services.session.subagents.userCapacity} concurrent · this session only`,
     },
   ];
 };
@@ -158,7 +161,7 @@ function workerLimit(services: AppServices, value?: string): void {
     options: Array.from({ length: MAX_SUBAGENT_CAPACITY }, (_, index) => {
       const count = index + 1;
       const hint = count === DEFAULT_SUBAGENT_CAPACITY ? " · default" : "";
-      return { value: String(count), active: count === manager.capacity, label: `${count} worker${count === 1 ? "" : "s"}${hint}` };
+      return { value: String(count), active: count === manager.userCapacity, label: `${count} worker${count === 1 ? "" : "s"}${hint}` };
     }),
   }, selected => {
     overlay.close();
@@ -176,6 +179,60 @@ function applyOrchestration(
   services.session.notice("info", orchestrationNotice(enabled));
 }
 
+function hackerCachePart(services: AppServices): string | undefined {
+  const cache = services.session.usageReport?.().latestMainCache;
+  if (cache && cache.promptTokens > 0) {
+    return `main cache ${Math.round((cache.cachedPromptTokens / cache.promptTokens) * 100)}% (${cache.cachedPromptTokens}/${cache.promptTokens})`;
+  }
+  return undefined;
+}
+
+function hackerSlotText(summary: ReturnType<OrchestrationManager["orchestrationSummary"]>, capacity: number): string {
+  const live = summary?.liveChildren ?? 0;
+  const free = summary?.freeSlots ?? Math.max(0, capacity - live);
+  return `live ${live}/${capacity} · free ${free}`;
+}
+
+function hackerStatusBase(summary: ReturnType<OrchestrationManager["orchestrationSummary"]>, state: ReturnType<OrchestrationManager["orchestrationState"]>, manager: OrchestrationManager): string[] {
+  const phase = summary?.phase ?? state?.phase ?? "idle";
+  return [
+    manager.enabled ? `Hacker orchestration · phase ${phase}` : `Hacker orchestration off (solo mode) · phase ${phase}`,
+    `active review ${summary?.activeReviewKey ?? state?.activeReviewKey ?? "none"}`,
+    `queued ${summary?.queuedReviews ?? 0}`, hackerSlotText(summary, manager.capacity),
+    `pending partitions ${summary?.pendingPartitions ?? 0}`, `unvalidated ${summary?.unvalidatedFindings ?? 0}`, `stale reports ${summary?.staleReports ?? 0}`,
+  ];
+}
+
+function hackerStatus(services: AppServices, manager: OrchestrationManager): string | undefined {
+  if (services.session.identity !== "hacker") return undefined;
+  const summary = manager.orchestrationSummary();
+  const state = manager.orchestrationState();
+  const parts = hackerStatusBase(summary, state, manager);
+  if (state) parts.push(`epoch ${state.coverageEpoch} · reviewer rounds ${state.reviewerRounds} · findings ${state.findings.length}`);
+  parts.push(`role effort ${HACKER_ROLES.map((role) => `${role.replace("hacker_", "")}=${HACKER_ROLE_DEFAULTS[role].effort}`).join(" · ")}`);
+  parts.push(hackerCachePart(services) ?? "");
+  return parts.filter(Boolean).join(" · ");
+}
+
+function showOrchestrationStatus(services: AppServices, manager: OrchestrationManager): void {
+  const hacker = hackerStatus(services, manager);
+  services.session.notice("info", hacker ?? `${orchestrationNotice(manager.enabled)} · worker limit ${manager.capacity} · strategy ${strategySummary(services)}`);
+}
+
+function handleStrategyCommand(services: AppServices, value: string | undefined): void {
+  if (value === undefined) openStrategyPicker(services);
+  else if (value === "auto" || value === "peer" || value === "tiered") applyStrategy(services, value);
+  else services.session.notice("warn", "usage: /orchestrator strategy [auto|peer|tiered]");
+}
+
+function applyOrchestrationPickerChoice(services: AppServices, manager: OrchestrationManager, value: string): void {
+  services.overlay.close();
+  if (value === "models") void openSubagentModelEditor(services);
+  else if (value === "strategy") openStrategyPicker(services);
+  else if (value === "limit" && services.session.subagents === manager) workerLimit(services);
+  else applyOrchestration(services, manager, value === "on");
+}
+
 export function handleOrchestration(services: AppServices, invocation: CommandInvocation): void {
   const manager = services.session.subagents;
   const action = invocation.args.trim().toLowerCase();
@@ -184,17 +241,14 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
     return;
   }
   if (action === "status") {
-    services.session.notice("info", `${orchestrationNotice(manager.enabled)} · worker limit ${manager.capacity} · strategy ${strategySummary(services)}`);
+    showOrchestrationStatus(services, manager);
     return;
   }
   const limit = /^limit(?:\s+(.+))?$/.exec(action);
   if (limit) return workerLimit(services, limit[1]);
   const strategy = /^strategy(?:\s+(\S+))?$/.exec(action);
   if (strategy) {
-    const value = strategy[1];
-    if (value === undefined) openStrategyPicker(services);
-    else if (value === "auto" || value === "peer" || value === "tiered") applyStrategy(services, value);
-    else services.session.notice("warn", "usage: /orchestrator strategy [auto|peer|tiered]");
+    handleStrategyCommand(services, strategy[1]);
     return;
   }
   if (action === "models") {
@@ -212,13 +266,7 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
       searchDescription: true,
       options: orchestrationOptions(manager.enabled, services),
     },
-    (value) => {
-      services.overlay.close();
-      if (value === "models") void openSubagentModelEditor(services);
-      else if (value === "strategy") openStrategyPicker(services);
-      else if (value === "limit" && services.session.subagents === manager) workerLimit(services);
-      else applyOrchestration(services, manager, value === "on");
-    },
+    (value) => applyOrchestrationPickerChoice(services, manager, value),
   );
 }
 

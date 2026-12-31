@@ -16,10 +16,12 @@ import {
 } from "../../prompts/index.js";
 import { getReliabilityPolicy } from "../reliability-policy.js";
 import { withCallScheduling } from "./loop/call-scheduling.js";
-import { SUBAGENT_TOOL_NAMES } from "../../tools/definitions/subagents.js";
+import { ALL_SUBAGENT_TOOL_NAMES, HACKER_ORCHESTRATION_CONTROL_DEFINITIONS, HACKER_SUBAGENT_DEFINITIONS } from "../../tools/definitions/subagents.js";
 import { mcpCodeEnabled } from "../../tools/definitions/mcp-code.js";
 import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 import { applyIdentityToolDescriptions } from "../../tools/definitions/identity-descriptions.js";
+import { getConfig, isHackerOrchestrationFeatureEnabled } from "../../store/config.js";
+import { isHackerOrchestrationActive } from "../subagents/hacker-types.js";
 
 export interface ToolRoutingInput {
   readonly mode: Mode;
@@ -54,7 +56,8 @@ export interface ToolRouting {
   ) => boolean;
 }
 
-const subagentToolNames: ReadonlySet<string> = new Set(SUBAGENT_TOOL_NAMES);
+const subagentToolNames: ReadonlySet<string> = new Set(ALL_SUBAGENT_TOOL_NAMES);
+const hackerSubagentOverrides = new Map(HACKER_SUBAGENT_DEFINITIONS.map((tool) => [tool.name, tool]));
 
 const nameAllowed = (
   name: string,
@@ -72,16 +75,64 @@ export const shouldUseCompactSystemPrompt = (
   effectiveLimit: number,
 ): boolean => inputTokenBudget !== undefined || effectiveLimit <= 65_536;
 
+function hackerOrchestrationActive(input: ToolRoutingInput): boolean {
+  return isHackerOrchestrationActive({
+    identity: input.identity ?? DEFAULT_IDENTITY,
+    mode: input.mode,
+    isPlanMode: input.mode === "plan",
+    orchestrationEnabled: input.subagents,
+    featureEnabled: isHackerOrchestrationFeatureEnabled(getConfig()),
+  });
+}
+
+function hackerToolAllowed(name: string, hacker: boolean): boolean {
+  if (name === "subagent.reviewDone" || name === "orchestration.status") return hacker;
+  if (name === "subagent.integrate") return !hacker;
+  return true;
+}
+
 function toolNames(input: ToolRoutingInput, provider: ProviderId, model: string): string[] {
   const names = [...availableToolNames(), ...RUNNER_META_TOOL_NAMES];
-  if ((input.identity ?? DEFAULT_IDENTITY) === "hacker" && input.mode !== "ask") {
+  const hacker = hackerOrchestrationActive(input);
+  if ((input.identity ?? DEFAULT_IDENTITY) === "hacker" && input.mode !== "ask" && !hacker) {
     names.push(TURN_END_TOOL_NAME);
   }
   if (input.mcpPresent) {
     names.push(...mcpAgentToolNames(input.mode === "ask"));
     if (input.mode === "agent" && mcpCodeEnabled()) names.push("mcp.execute");
   }
-  return names.filter(name => nameAllowed(name, provider, model, input.subagents));
+  if (hacker) names.push("subagent.reviewDone", "orchestration.status");
+  return names.filter(name => nameAllowed(name, provider, model, input.subagents) && hackerToolAllowed(name, hacker));
+}
+
+function createToolDefSelector(
+  input: ToolRoutingInput,
+  identity: Identity,
+  schemas: Map<string, ToolDefinition[]>,
+  routeToolNames: (provider: ProviderId, model: string) => string[],
+) {
+  return (
+    native: boolean,
+    _compact: boolean,
+    provider: ProviderId,
+    model: string,
+  ): ToolDefinition[] | undefined => {
+    if (!native) return undefined;
+    const key = JSON.stringify([provider, model, modelSupportsVision(provider, model)]);
+    const cached = schemas.get(key);
+    if (cached) return cached.slice();
+    const allow = new Set(routeToolNames(provider, model));
+    const hacker = hackerOrchestrationActive(input);
+    const catalog = hacker ? [...getToolDefinitions(), ...HACKER_ORCHESTRATION_CONTROL_DEFINITIONS] : getToolDefinitions();
+    const tools = catalog
+      .filter(definition => allow.has(definition.name))
+      .map(definition => (hacker ? hackerSubagentOverrides.get(definition.name) ?? definition : definition))
+      .map(withCallScheduling);
+    if (input.mcpPresent && supportsMcpSearch(provider, model)) tools.push(mcpSearchDefinition);
+    const definitions = applyIdentityToolDescriptions(tools, identity);
+    schemas.set(key, definitions);
+    return definitions.slice();
+  };
 }
 
 export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
@@ -99,23 +150,7 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
     return { dialect, native: dialect !== "none" };
   };
 
-  const selectToolDefs = (
-    native: boolean,
-    _compact: boolean,
-    provider: ProviderId,
-    model: string,
-  ): ToolDefinition[] | undefined => {
-    if (!native) return undefined;
-    const key = JSON.stringify([provider, model, modelSupportsVision(provider, model)]);
-    const cached = schemas.get(key);
-    if (cached) return cached.slice();
-    const allow = new Set(routeToolNames(provider, model));
-    const tools = getToolDefinitions().filter(definition => allow.has(definition.name)).map(withCallScheduling);
-    if (input.mcpPresent && supportsMcpSearch(provider, model)) tools.push(mcpSearchDefinition);
-    const definitions = applyIdentityToolDescriptions(tools, identity);
-    schemas.set(key, definitions);
-    return definitions.slice();
-  };
+  const selectToolDefs = createToolDefSelector(input, identity, schemas, routeToolNames);
 
   const compactPromptFor = (provider: ProviderId, model: string): boolean => {
     const route = JSON.stringify([identity, provider, model]);
@@ -142,6 +177,7 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
       imageView,
       subagents: input.subagents,
       identity,
+      orchestrationActive: hackerOrchestrationActive(input),
       ...(native ? { slimNative: getReliabilityPolicy().slimNativePrompt } : {}),
     });
     systems.set(key, system);

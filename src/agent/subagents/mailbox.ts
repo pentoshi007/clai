@@ -11,8 +11,13 @@ function messageText(value: unknown, name: string, maximum: number): string {
   return clean;
 }
 
-function createMessage(from: SubagentMessageSource, text: string, context?: string): SubagentMessage {
-  return Object.freeze({ id: randomUUID(), from, text, ...(context ? { context } : {}), timestamp: Date.now() });
+function createMessage(from: SubagentMessageSource, text: string, context?: string, priority?: SubagentMessage["priority"]): SubagentMessage {
+  return Object.freeze({
+    id: randomUUID(), from, text,
+    ...(context ? { context } : {}),
+    ...(priority ? { priority } : {}),
+    timestamp: Date.now(),
+  });
 }
 
 export function messageToSubagent(draft: SubagentMessageDraft): SubagentMessage {
@@ -20,11 +25,12 @@ export function messageToSubagent(draft: SubagentMessageDraft): SubagentMessage 
     draft.from ?? "main",
     messageText(draft.text, "message", SUBAGENT_LIMITS.prompt),
     draft.context === undefined ? undefined : messageText(draft.context, "context", SUBAGENT_LIMITS.context),
+    draft.priority,
   );
 }
 
-export function messageToMain(text: string): SubagentMessage {
-  return createMessage("subagent", messageText(text, "message", MAILBOX_LIMITS.toMain));
+export function messageToMain(text: string, priority?: SubagentMessage["priority"]): SubagentMessage {
+  return createMessage("subagent", messageText(text, "message", MAILBOX_LIMITS.toMain), undefined, priority);
 }
 
 export function enqueueMessage(unread: readonly SubagentMessage[] | undefined, message: SubagentMessage): readonly SubagentMessage[] {

@@ -109,10 +109,17 @@ export function parseTurnEndFromSummary(text: string): TurnEndSummary | undefine
   return { reason, summary: (match[3] ?? "").trim() };
 }
 
+function turnEndGateSuppressed(input: Parameters<typeof requiresHackerTurnEnd>[0]): boolean {
+  if (input.orchestrationActive) return true;
+  if (input.identity !== "hacker" || input.isPlanMode || input.mode !== "agent") return true;
+  return input.informationalQuery || input.idleOrSocialPrompt || input.narrowNmapOperation;
+}
+
 export function requiresHackerTurnEnd(input: {
   readonly identity: Identity;
   readonly isPlanMode: boolean;
   readonly mode?: Mode | undefined;
+  readonly orchestrationActive?: boolean | undefined;
   readonly informationalQuery: boolean;
   readonly idleOrSocialPrompt: boolean;
   readonly narrowNmapOperation: boolean;
@@ -121,8 +128,7 @@ export function requiresHackerTurnEnd(input: {
   readonly prompt?: string | undefined;
   readonly messages: readonly ChatMessage[];
 }): boolean {
-  if (input.identity !== "hacker" || input.isPlanMode || input.mode !== "agent") return false;
-  if (input.informationalQuery || input.idleOrSocialPrompt || input.narrowNmapOperation) return false;
+  if (turnEndGateSuppressed(input)) return false;
   const lastUserIndex = latestNonInternalUserIndex(input.messages);
   const lastUserText = lastUserIndex >= 0 ? normalizePrompt(input.messages[lastUserIndex]!.content) : "";
   const currentPrompt = normalizePrompt(input.prompt ?? lastUserText);

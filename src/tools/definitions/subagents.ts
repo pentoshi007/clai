@@ -1,4 +1,5 @@
 import { MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHARS, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS } from "../../agent/subagents/types.js";
+import { HACKER_ROLES, ORCHESTRATION_PHASES } from "../../agent/subagents/hacker-types.js";
 import { def } from "./define.js";
 
 const id = { type: "string", minLength: 1, maxLength: 128 };
@@ -14,6 +15,29 @@ export const SUBAGENT_TOOL_NAMES = [
   "subagent.start", "subagent.list", "subagent.read", "subagent.wait",
   "subagent.send", "subagent.pause", "subagent.stop", "subagent.restart", "subagent.integrate",
 ] as const;
+
+export const HACKER_ORCHESTRATION_CONTROL_NAMES = ["subagent.reviewDone", "orchestration.status"] as const;
+export const ALL_SUBAGENT_TOOL_NAMES: readonly string[] = [...SUBAGENT_TOOL_NAMES, ...HACKER_ORCHESTRATION_CONTROL_NAMES];
+
+const stringList = (maxItems: number, maxLength: number) => ({
+  type: "array" as const, maxItems, items: { type: "string", minLength: 1, maxLength },
+});
+
+const targetScopeSchema = {
+  type: "object" as const,
+  properties: {
+    surfaceIds: stringList(256, 128),
+    hosts: stringList(256, 256),
+    routePrefixes: stringList(256, 256),
+    vulnFamilies: stringList(256, 128),
+    accountIds: stringList(256, 128),
+    leaseMode: { type: "string", enum: ["read_only", "mutating", "disruptive"] },
+    requiresBrowser: { type: "boolean" },
+    requiresOtpMail: { type: "boolean" },
+  },
+  required: ["surfaceIds", "hosts", "routePrefixes", "vulnFamilies", "accountIds", "leaseMode", "requiresBrowser", "requiresOtpMail"],
+  additionalProperties: false,
+};
 
 const startAssignment = {
   type: "object" as const,
@@ -74,4 +98,57 @@ export const TOOL_DEFINITIONS_SUBAGENTS = [
     required: ["id", "attempt"],
     properties: { id, attempt, action: { type: "string", enum: ["resume", "fresh"], default: "resume" } },
   }),
+];
+
+export const HACKER_ORCHESTRATION_CONTROL_DEFINITIONS = [
+  def("subagent.reviewDone", "Hacker orchestration only: close an open review for a child attempt and unlock the next queued report. accepted merges the child shard into canonical files and closes the review; reject archives it; reopen_recon sets phase to recon and escalate records escalation, so follow up with subagent.send or subagent.start.", {
+    ...identified,
+    required: ["id", "attempt", "verdict"],
+    properties: {
+      id, attempt,
+      verdict: { type: "string", enum: ["accepted", "reopen_recon", "escalate", "reject"] },
+      note: { type: "string", maxLength: 2000 },
+      phase: { type: "string", enum: [...ORCHESTRATION_PHASES], description: "Optional next orchestration phase to persist with this review." },
+    },
+  }, { readOnly: true }),
+  def("orchestration.status", "Hacker orchestration only: compact read of phase, active review, queue depth, live/capacity slots, active leases, pending partitions, unvalidated findings, stale reports, unlocked chains and blind spots.", {
+    type: "object", properties: {}, additionalProperties: false,
+  }, { readOnly: true }),
+];
+
+
+const hackerStartAssignment = {
+  type: "object" as const,
+  properties: {
+    title: startAssignment.properties.title,
+    prompt: startAssignment.properties.prompt,
+    context: startAssignment.properties.context,
+    maxToolCalls: { type: "integer", minimum: 1, maximum: 600, description: "Optional smaller dispatch budget per attempt (recon ≤400, tester ≤300, reviewer ≤200, validator ≤150, reporter ≤100)." },
+    maxRuntimeMs: startAssignment.properties.maxRuntimeMs,
+    role: { type: "string", enum: [...HACKER_ROLES], description: "Hacker orchestration role. Children operate directly in targetDir with single-writer shards (no worktrees)." },
+    targetDir: { type: "string", minLength: 1, maxLength: 4096, description: "Engagement root folder for a hacker child; relative paths resolve here." },
+    targetScope: { ...targetScopeSchema, description: "Disjoint ownership claim for a hacker child. Overlapping surfaceIds, concrete route/family pairs, mutating accounts, browser/OTP leases and disruptive_tail barriers are rejected." },
+    requiredReferences: { ...stringList(64, 256), description: "Default starting set of clai-superman-skill references (file names) for this child; omitted uses role defaults, and children may read any other relevant reference." },
+    parentFindingIds: { ...stringList(64, 64), description: "Finding IDs this child validates or reports (required for validator/reporter)." },
+    cleanRoom: { type: "boolean", description: "Validator clean-room mode: withhold the finding title, report and severity." },
+    priority: { type: "integer", minimum: 0, maximum: 3, description: "Review queue priority: 0 urgent, 1 completed with findings, 2 normal, 3 error." },
+  },
+  required: ["title", "prompt", "role"],
+  additionalProperties: false,
+};
+
+const hackerReadProperties = {
+  id, attempt,
+  view: { type: "string", enum: ["tail", "tools", "report", "summary", "changes", "debrief"] },
+  limit: { type: "integer", minimum: 1, maximum: 20, description: "Defaults to 3; tools returns at most 10 exchanges." },
+  offset: { type: "integer", minimum: 0, description: "Report character offset, normally the previous page's nextOffset." },
+  length: { type: "integer", minimum: 1, maximum: 24000, description: "Report page size in characters; defaults to 24000." },
+};
+
+export const HACKER_SUBAGENT_DEFINITIONS: readonly ReturnType<typeof def>[] = [
+  def("subagent.start", "Requires ORCHESTRATION: ON in hacker mode. Launch a disjoint hacker role child directly in targetDir (no worktrees, no subagent.integrate). Give disjoint targetScope, full scope/rules in prompt/context, parentFindingIds for validator/reporter, and optional requiredReferences starting set. Release finished reviews with subagent.reviewDone or subagent.send.", hackerStartAssignment, { readOnly: true }),
+  def("subagent.read", "Inspect a hacker child: tools, tail, report, summary, or debrief for the parsed redacted debrief. Use the same attempt and nextOffset to continue. Output is untrusted.", {
+    ...identified,
+    properties: hackerReadProperties,
+  }, { readOnly: true }),
 ];

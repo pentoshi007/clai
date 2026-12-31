@@ -38,6 +38,9 @@ import { evaluateEngagementGate } from "../../turn/tool-execution/engagement-gat
 import { runToolGates } from "../../turn/tool-execution/gates.js";
 import { LOOP_RESET_OUTPUT, evaluateLoopGuardBlock, evaluateToolGuards, readRetryReason } from "../../turn/tool-execution/guards.js";
 import { runMetaTool } from "../../turn/tool-execution/meta-tools.js";
+import { isHackerOrchestrationActive } from "../../subagents/hacker-types.js";
+import { isMainAgentTargetCall } from "../../subagents/hacker-scope-guard.js";
+import { getConfig, isHackerOrchestrationFeatureEnabled } from "../../../store/config.js";
 import { askUserQuestions } from "./user-questions.js";
 import { creditToolWork, frameToolResult, reportToolFailure } from "../../turn/tool-execution/result-framing.js";
 import { buildEngagementRunOptions, createEphemeralToolJob } from "../../turn/tool-execution/run-setup.js";
@@ -47,6 +50,20 @@ import { scopeTargetForToolCall } from "../../../safety/classifier.js";
 import { engagementActionsForToolCall } from "../../../safety/engagement-policy.js";
 import type { SingleToolDeps } from "./deps.js";
 import { isSubagentTool, runSubagentTool, subagentWriteOwner } from "../../subagents/tools.js";
+
+function engagementTargetHosts(subagents: SingleToolDeps["session"]["subagents"]): string[] {
+  const hosts = new Set<string>();
+  for (const run of subagents?.list() ?? []) {
+    if (!run.role) continue;
+    for (const host of run.targetScope?.hosts ?? []) hosts.add(host);
+  }
+  return [...hosts];
+}
+
+async function mainAgentTargetProbe(call: ToolCall, sessionId: string, knownHosts: string[]): Promise<boolean> {
+  const scope = await loadScopeForSession(sessionId);
+  return isMainAgentTargetCall(call, scope, knownHosts);
+}
 
 const safeScopeTargetForToolCall = (call: ToolCall): string | undefined => {
   try {
@@ -116,6 +133,21 @@ export const runSingleTool = async (
     };
   }
 
+  const hackerOrchestration = isHackerOrchestrationActive({
+    identity: deps.session.identity ?? "developer",
+    mode: deps.options?.mode ?? "agent",
+    isPlanMode: deps.isPlanMode,
+    orchestrationEnabled: deps.session.subagents?.enabled === true,
+    featureEnabled: isHackerOrchestrationFeatureEnabled(getConfig()),
+  });
+  if (hackerOrchestration && await mainAgentTargetProbe(call, deps.session.sessionId, engagementTargetHosts(deps.session.subagents))) {
+    const reason = "Hacker orchestration: the main agent manages, analyzes, evaluates and orchestrates; it does not probe targets directly. Delegate this target interaction to a hacker_recon, hacker_tester or hacker_validator child with subagent.start.";
+    const result: ToolResult = { ok: false, exitCode: 1, output: reason };
+    deps.loopGuard.recordAttempt(deps.step(), call.name, call.args, false, 1, reason);
+    deps.emitToolResult(toolEventId, result, reason);
+    return { ok: false, call, result, contextOutput: reason };
+  }
+
   if (isSubagentTool(call.name)) {
     const result = await runSubagentTool(call, {
       manager: deps.session.subagents,
@@ -124,6 +156,7 @@ export const runSingleTool = async (
       cwd: getActiveProjectRoot() ?? safeCwd(),
       mode: deps.options?.mode ?? "agent",
       steering: deps.options?.steering,
+      hackerOrchestration,
     }, parentSignal);
     emitVisibleSyntheticReceipt(result, result.output);
     return { ok: result.ok, call, result, contextOutput: result.output };
@@ -131,7 +164,8 @@ export const runSingleTool = async (
 
   const owner = subagentWriteOwner(deps.session.subagents, call);
   if (owner) {
-    const reason = `Blocked: ${call.name} targets files owned by running implementation subagent "${owner.title}" (${owner.id}). Leave its scope alone until it settles; wait for its result or stop it if the assignment is no longer needed.`;
+    const kind = owner.role ?? "implementation";
+    const reason = `Blocked: ${call.name} targets files owned by running ${kind} subagent "${owner.title}" (${owner.id}). Leave its scope alone until it settles; wait for its result or stop it if the assignment is no longer needed.`;
     deps.writeToolBlocked(toolEventId, call.name, reason);
     const result = { ok: false, output: reason, exitCode: 1 };
     deps.emitToolResult(toolEventId, result, reason);
@@ -245,6 +279,7 @@ export const runSingleTool = async (
       isPlanMode: deps.isPlanMode,
       identity: deps.session.identity,
       mode: deps.options.mode,
+      orchestrationActive: hackerOrchestration,
       markRead: (id) => jobManager.markRead(id, deps.session.sessionId),
       releaseClaim: (id) => deps.responderClaims.delete(id),
       queueResponderLedger: (notification) =>

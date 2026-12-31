@@ -23,6 +23,8 @@ export interface ModelOnlyRoundInput {
   readonly requireTurnEnd?: boolean | undefined;
   readonly turnEndReminders?: number | undefined;
   readonly onTurnEndReminder?: (() => void) | undefined;
+  readonly orchestratorNudge?: string | undefined;
+  readonly onOrchestratorNudge?: (() => void) | undefined;
 }
 
 export interface ModelOnlyStop {
@@ -100,6 +102,12 @@ export const handleModelOnlyRound = (
 ): ModelOnlyRoundDecision => {
   const unread = ports.unreadResponderIds();
   if (unread.length) return requestResponderReview(ports, input, unread);
+  if (input.orchestratorNudge) {
+    ports.commitAssistantRetry(input.assistantVisible);
+    input.onOrchestratorNudge?.();
+    ports.messages.push(ports.recoveryUserMessage(input.orchestratorNudge));
+    return { kind: "continue-round" };
+  }
   if (input.requireTurnEnd) return requestTurnEndOrContinue(ports, input);
   return { kind: "proceed" };
 };

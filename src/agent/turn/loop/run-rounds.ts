@@ -40,7 +40,7 @@ import {
   isTextOnlyModel,
   markDegradedToolModel,
 } from "../../../llm/tool-protocol.js";
-import { getConfig } from "../../../store/config.js";
+import { getConfig, isHackerOrchestrationFeatureEnabled } from "../../../store/config.js";
 import { auditLog } from "../../../store/logs.js";
 import { jobManager } from "../../../tools/jobs.js";
 import { rememberThinking } from "../../../ui/thinking.js";
@@ -56,6 +56,7 @@ import type { TurnLoopDeps } from "./deps.js";
 import { resolveAnswerPath, finishWithAnswer } from "./answer-path.js";
 import { TURN_END_TOOL_NAME, turnEndFallbackText } from "../../turn-end.js";
 import { SubagentInbox, SubagentInboxCapacityError } from "../subagent-inbox.js";
+import { isHackerOrchestrationActive } from "../../subagents/hacker-types.js";
 import { retireRejectedReasoningReplay } from "../../../llm/routing/attempt-request.js";
 import { resolveEffectiveContextLimit } from "../../request-accounting.js";
 import { reconcileProviderMeasurement } from "../provider-measurement.js";
@@ -68,10 +69,18 @@ export const runTurnRounds = async (
   deps: TurnLoopDeps,
   input: { readonly delay: (ms: number) => Promise<void> },
 ): Promise<TurnOutcome> => {
+  const hackerMode = isHackerOrchestrationActive({
+    identity: deps.identity,
+    mode: deps.options.mode ?? "agent",
+    isPlanMode: deps.isPlanMode,
+    orchestrationEnabled: deps.session.subagents?.enabled === true,
+    featureEnabled: isHackerOrchestrationFeatureEnabled(getConfig()),
+  });
   const subagentInbox = new SubagentInbox(
     deps.session.subagents,
     deps.session.sessionId,
     deps.messages,
+    { hackerMode },
   );
   clearDegradedToolModels();
   for (let iteration = 0; iteration < deps.maxIterations; iteration += 1) {

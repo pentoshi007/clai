@@ -1,0 +1,91 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { HackerScopeGuard } from "../../src/agent/subagents/hacker-scope-guard.js";
+import type { EngagementScope } from "../../src/store/scope.js";
+import type { HackerSubagentRole } from "../../src/agent/subagents/hacker-types.js";
+
+const dirs: string[] = [];
+
+function fixture(role: HackerSubagentRole, scope?: EngagementScope) {
+  const targetDir = mkdtempSync(join(tmpdir(), "clai-scope-"));
+  dirs.push(targetDir);
+  const runDir = join(targetDir, ".clai-orchestration", "runs", "child-1");
+  const sharedDir = join(targetDir, "shared");
+  mkdirSync(runDir, { recursive: true });
+  mkdirSync(sharedDir, { recursive: true });
+  mkdirSync(join(targetDir, "surfaces"), { recursive: true });
+  mkdirSync(join(targetDir, "submission", "F-01-login"), { recursive: true });
+  const guard = new HackerScopeGuard({
+    role, targetDir, runDir, sharedDir, ownedSurfaceIds: ["S-001"], parentFindingIds: ["F-01"],
+    sessionId: "sess-1", loadScope: async () => scope,
+  });
+  return { targetDir, runDir, sharedDir, guard };
+}
+
+const activeScope: EngagementScope = { authorizedTargets: ["api.example.test"], excludedTargets: ["excluded.example.test"] };
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("hacker scope guard", () => {
+  it("blocks out-of-scope and excluded hosts when the engagement scope is active", async () => {
+    const { guard } = fixture("hacker_tester", activeScope);
+    await expect(guard.authorize({ name: "shell.exec", args: { command: "curl https://api.example.test/v1/users" } })).resolves.toBeTypeOf("function");
+    await expect(guard.authorize({ name: "shell.exec", args: { command: "curl https://other.example.test/" } })).rejects.toThrow(/OUT_OF_SCOPE/);
+    await expect(guard.authorize({ name: "shell.exec", args: { command: "curl https://excluded.example.test/" } })).rejects.toThrow(/explicitly excluded/);
+    await expect(guard.authorize({ name: "web.fetch", args: { url: "https://excluded.example.test/" } })).rejects.toThrow(/explicitly excluded/);
+    await expect(guard.authorize({ name: "web.fetch", args: { url: "https://other.example.test/" } })).resolves.toBeTypeOf("function");
+    await expect(guard.authorize({ name: "web.fetch", args: { url: "https://api.example.test/" } })).resolves.toBeTypeOf("function");
+  });
+
+  it("preserves CLAI semantics when no scope rules are configured", async () => {
+    const { guard } = fixture("hacker_tester", undefined);
+    await expect(guard.authorize({ name: "shell.exec", args: { command: "curl https://anything.example.test/" } })).resolves.toBeTypeOf("function");
+    await expect(guard.authorize({ name: "web.fetch", args: { url: "https://anything.example.test/" } })).resolves.toBeTypeOf("function");
+  });
+
+  it("keeps the reviewer offline while allowing public documentation fetches", async () => {
+    const { guard } = fixture("hacker_reviewer", activeScope);
+    await expect(guard.authorize({ name: "shell.exec", args: { command: "curl https://api.example.test/" } })).rejects.toThrow(/offline/);
+    await expect(guard.authorize({ name: "shell.exec", args: { command: "python3 analyze.py" } })).resolves.toBeTypeOf("function");
+    await expect(guard.authorize({ name: "web.fetch", args: { url: "https://api.example.test/" } })).rejects.toThrow(/offline/);
+    await expect(guard.authorize({ name: "web.fetch", args: { url: "https://docs.example.org/advisory" } })).resolves.toBeTypeOf("function");
+    await expect(guard.authorize({ name: "mcp.call", args: { name: "proxy.search", arguments: {} } })).resolves.toBeTypeOf("function");
+    await expect(guard.authorize({ name: "mcp.call", args: { name: "proxy.replay", arguments: { url: "https://api.example.test/" } } })).rejects.toThrow(/offline/);
+    await expect(guard.authorize({ name: "mcp.call", args: { name: "docs.fetch", arguments: { url: "https://docs.example.org/advisory" } } })).resolves.toBeTypeOf("function");
+    await expect(guard.authorize({ name: "mcp.call", args: { name: "proxy.replay", arguments: { url: "https://excluded.example.test/" } } })).rejects.toThrow(/explicitly excluded/);
+  });
+
+  it("enforces role-specific write containment and blocks canonical files", async () => {
+    const tester = fixture("hacker_tester");
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.targetDir, "surfaces", "S-001-login.md") } })).resolves.toBeTypeOf("function");
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.targetDir, "surfaces", "S-002-admin.md") } })).rejects.toThrow(/Write denied/);
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.targetDir, "ledger.md") } })).rejects.toThrow(/Write denied/);
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.runDir, "notes.md") } })).resolves.toBeTypeOf("function");
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.sharedDir, "login.sh") } })).resolves.toBeTypeOf("function");
+    const reviewer = fixture("hacker_reviewer");
+    await expect(reviewer.guard.authorize({ name: "fs.write", args: { path: join(reviewer.runDir, "review-round-1.md") } })).resolves.toBeTypeOf("function");
+    await expect(reviewer.guard.authorize({ name: "fs.write", args: { path: join(reviewer.sharedDir, "x.md") } })).rejects.toThrow(/Write denied/);
+    const reporter = fixture("hacker_reporter");
+    await expect(reporter.guard.authorize({ name: "fs.write", args: { path: join(reporter.targetDir, "submission", "F-01-login", "report.md") } })).resolves.toBeTypeOf("function");
+    await expect(reporter.guard.authorize({ name: "fs.write", args: { path: join(reporter.targetDir, "submission", "F-02-other", "report.md") } })).rejects.toThrow(/Write denied/);
+    await expect(reporter.guard.authorize({ name: "fs.write", args: { path: join(reporter.targetDir, "findings", "F-01.md") } })).rejects.toThrow(/Write denied/);
+  });
+
+  it("rejects symlink escapes outside the target root", async () => {
+    const { guard, runDir } = fixture("hacker_tester");
+    const outside = mkdtempSync(join(tmpdir(), "clai-outside-"));
+    dirs.push(outside);
+    symlinkSync(outside, join(runDir, "escape"));
+    await expect(guard.authorize({ name: "fs.write", args: { path: join(runDir, "escape", "pwned.txt") } })).rejects.toThrow(/Write denied/);
+  });
+
+  it("evaluates URLs inside mcp.call arguments", async () => {
+    const { guard } = fixture("hacker_tester", activeScope);
+    await expect(guard.authorize({ name: "mcp.call", args: { name: "proxy.replay", arguments: { url: "https://other.example.test/" } } })).rejects.toThrow(/OUT_OF_SCOPE/);
+    await expect(guard.authorize({ name: "mcp.call", args: { name: "proxy.search", arguments: { query: "api.example.test" } } })).resolves.toBeTypeOf("function");
+  });
+});

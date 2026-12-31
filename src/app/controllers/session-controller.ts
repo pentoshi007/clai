@@ -39,6 +39,7 @@ import { promptCacheReading } from "../../llm/prompt-cache-observation.js";
 import { SubagentManager } from "../../agent/subagents/manager.js";
 import { claimDiscardedAttemptUsage, knownAttemptUsage, type OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import { getActiveProjectRoot } from "../../agent/project-root.js";
+import type { McpRuntime } from "../../mcp/runtime.js";
 import {
   collectCompactionEnvelopeInput,
   createCompactionDurableEnvelopeBuilder,
@@ -48,7 +49,8 @@ import { summarizeCarriedWork } from "../../agent/durable-envelope.js";
 import { detectPackageManager } from "../../agent/workspace-orient.js";
 import { createSubagentStore } from "../../store/subagents.js";
 import { SessionSubagents } from "./session-subagents.js";
-import { awaitsPauseDecision } from "../../agent/subagents/attention.js";
+import { awaitsPauseDecision, isLiveSubagentRun } from "../../agent/subagents/attention.js";
+import { isHackerOrchestrationActive } from "../../agent/subagents/hacker-types.js";
 import type { SubagentRun } from "../../agent/subagents/types.js";
 import { subagentAwaitsIntegration } from "../../ui-core/rendering/subagent-source.js";
 import { previousTurnSignal } from "./turn-continuation.js";
@@ -60,7 +62,7 @@ import { clearTextOnlyModels } from "../../llm/tool-protocol.js";
 import { prefetchProviderCatalog } from "../../llm/catalog-prefetch.js";
 import { usesLiveCatalog } from "../../llm/custom-profile-resolver.js";
 import { publishRouteReasoningVocabulary } from "../../llm/route-vocabulary.js";
-import { getConfig, getDefaultIdentity, getProviderModel, setDefaultIdentity } from "../../store/config.js";
+import { getConfig, getDefaultIdentity, getProviderModel, isHackerOrchestrationFeatureEnabled, setDefaultIdentity } from "../../store/config.js";
 import { resolveIdentity, type Identity } from "../../identity.js";
 import { beginSessionWorkspace, getActiveSessionWorkspace, type SessionWorkspace } from "../../store/session-workspace.js";
 import { safeCwd } from "../../os/cwd.js";
@@ -195,6 +197,7 @@ export interface SessionControllerDeps {
   readonly notifyResponderDelivery?: ((summary: string) => void) | undefined;
   readonly titleCompleter?: ((messages: ChatMessage[]) => Promise<string>) | undefined;
   readonly goalTimers?: GoalTimers | undefined;
+  readonly mcp?: McpRuntime | undefined;
 }
 
 export type TurnEndListener = (result: TurnResult) => void;
@@ -406,6 +409,13 @@ export class SessionController implements Disposable {
       isBusy: () => this.turn.running || this.compactingFlag || this.unsettledTurns > 0 || this.goal.evaluating,
       hasQueuedWork: () => this.prompts.hasPending(),
       continueQueue: () => this.prompts.continue(),
+      hackerOrchestration: () => isHackerOrchestrationActive({
+        identity: this.identityValue,
+        mode: this.mode,
+        isPlanMode: this.mode === "plan",
+        orchestrationEnabled: this.subagentsValue.enabled,
+        featureEnabled: isHackerOrchestrationFeatureEnabled(getConfig()),
+      }),
       runTurn: (prompt) => this.runTurn(prompt, {
         displayPrompt: null,
         materializeHistoryImages: false,
@@ -737,6 +747,7 @@ export class SessionController implements Disposable {
   setMode(mode: Mode): void {
     this.mode = mode;
     this.subagentsValue.setImplementationAllowed(mode === "agent");
+    this.reconcileSubagentCapacity();
     this.notifyState();
     this.goal.scheduleWake();
   }
@@ -748,21 +759,39 @@ export class SessionController implements Disposable {
   setIdentity(identity: Identity, options?: { persistDefault?: boolean }): boolean {
     if (identity === this.identityValue) return false;
     if (this.turn.running || this.compactingFlag || this.activeCompactions.size > 0) return false;
+    const blocker = this.identitySwitchBlocker();
+    if (blocker) {
+      this.notice("warn", blocker);
+      return false;
+    }
     this.identityValue = identity;
     this.policy.identity = identity;
     delete this.policy.planContextTracker;
     this.lastMainRequestSnapshot = undefined;
     if (identity === "developer") this.policy.securityReminder = undefined;
     if (options?.persistDefault) setDefaultIdentity(identity);
+    this.reconcileSubagentCapacity();
     this.contentVersion += 1;
     this.notifyState();
     void this.persistNow().catch(() => undefined);
     return true;
   }
 
+  private identitySwitchBlocker(): string | undefined {
+    const runs = this.subagentsValue.list();
+    const live = runs.filter(isLiveSubagentRun).length;
+    const paused = runs.filter((run) => run.status === "paused" && (run.recovery === "exact" || Boolean(run.role))).length;
+    const queued = this.subagentsValue.pendingResults().length;
+    if (!live && !paused && !queued) return undefined;
+    return `Cannot switch identity while subagent work remains: ${live} live, ${paused} paused with checkpoints, ${queued} unacknowledged report(s). Stop or finish them and acknowledge the reports first.`;
+  }
+
   loadHistory(messages: readonly ChatMessage[], options: HistoryLoadOptions = {}): void {
     this.beginLifecycleGeneration();
-    if (options.identity !== undefined) this.identityValue = resolveIdentity(options.identity);
+    if (options.identity !== undefined) {
+      this.identityValue = resolveIdentity(options.identity);
+      this.reconcileSubagentCapacity();
+    }
     this.applyRestoredModel(options);
     const healed: ChatMessage[] = messages.map((m) => ({ ...m }));
     repairToolProtocol(healed);
@@ -994,7 +1023,19 @@ export class SessionController implements Disposable {
   private applyOrchestration(enabled: boolean): void {
     if (!enabled) this.subagentDelivery.deactivate();
     this.subagentsValue.setEnabled(enabled);
+    this.reconcileSubagentCapacity();
     if (enabled) this.subagentDelivery.activate();
+  }
+
+  private reconcileSubagentCapacity(): void {
+    const active = isHackerOrchestrationActive({
+      identity: this.identityValue,
+      mode: this.mode,
+      isPlanMode: this.mode === "plan",
+      orchestrationEnabled: this.subagentsValue.enabled,
+      featureEnabled: isHackerOrchestrationFeatureEnabled(getConfig()),
+    });
+    this.subagentsValue.reconcileHackerCapacity(active);
   }
 
   private actionableSubagent(id: string): SubagentRun {
@@ -1038,10 +1079,20 @@ export class SessionController implements Disposable {
       ...(this.deps.noHistory ? {} : { store: createSubagentStore() }),
       onOperationUsage: (snapshot, subagentId) => this.recordAuxiliaryOperation(snapshot, subagentId),
       authorize: (call, decision) => this.authorizeSubagentTool(call, decision.reason),
+      mcp: this.deps.mcp,
+      askUser: this.deps.askUser,
+      acquirePrompt: () => (this.policy.promptMutex ??= createPromptMutex()).acquire(),
     });
     manager.setImplementationAllowed(this.mode === "agent");
     this.ultraOrchestration = this.thinkingValue.ultra === true;
     if (this.ultraOrchestration) manager.setEnabled(true);
+    manager.reconcileHackerCapacity(isHackerOrchestrationActive({
+      identity: this.identityValue,
+      mode: this.mode,
+      isPlanMode: this.mode === "plan",
+      orchestrationEnabled: manager.enabled,
+      featureEnabled: isHackerOrchestrationFeatureEnabled(getConfig()),
+    }));
     return manager;
   }
 
@@ -1055,10 +1106,14 @@ export class SessionController implements Disposable {
     }
     const release = await (this.policy.promptMutex ??= createPromptMutex()).acquire();
     try {
-      return await confirmToolExecution(call, false, this.policy, confirm, { reason: `Requested by an implementation subagent: ${reason}` });
+      return await confirmToolExecution(call, false, this.policy, confirm, { reason: `Requested by a ${this.subagentRoleLabel()} subagent: ${reason}` });
     } finally {
       release();
     }
+  }
+
+  private subagentRoleLabel(): string {
+    return this.identityValue === "hacker" ? "hacker" : "implementation";
   }
 
   private recordAuxiliaryOperation(snapshot: OperationUsageSnapshot, subagentId: string): void {

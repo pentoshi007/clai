@@ -119,6 +119,11 @@ export interface ClaiConfig {
   planDeltas?: boolean;
   contextLimitTokens?: Record<string, number>;
   customProviders?: CustomProviderDef[];
+  hackerOrchestration?: boolean;
+}
+
+export function isHackerOrchestrationFeatureEnabled(config: Pick<ClaiConfig, "hackerOrchestration">): boolean {
+  return config.hackerOrchestration !== false;
 }
 
 const defaults: ClaiConfig = {

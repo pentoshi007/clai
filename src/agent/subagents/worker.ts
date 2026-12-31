@@ -1,5 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
+import { join } from "node:path";
 import { resolveToolDialect } from "../../llm/capability/tool-dialect.js";
+import { modelSupportsVision } from "../../llm/capabilities.js";
 import { modelMaxOutputTokens } from "../../llm/context-windows.js";
 import { profileSystem, PROFILES, FENCED_PROTOCOL, type WorkerProfile } from "./worker-profile.js";
 import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
@@ -14,25 +16,53 @@ import { subagentContextLimit } from "./context-limit.js";
 import { subagentReportProblem, subagentReportStatus } from "./report.js";
 import { CONTEXT_BUDGET_EXHAUSTED } from "./settlement.js";
 import { adaptSubagentHistory, preferRoute, runSubagentModelRotation, sameRoute, type SubagentModelRoute } from "./model-chain.js";
-import { PauseWorker, WorkerSlice } from "./worker-budget.js";
+import { PauseWorker, WRAP_UP_CALLS, WRAP_UP_MS, WorkerSlice } from "./worker-budget.js";
 import { ResearchEvidence } from "./research-evidence.js";
 import { RepeatGuard } from "./repeat-guard.js";
 import { MODEL_ONLY_REPAIR_LIMIT } from "../turn/turn-counters.js";
 import { settleOperation, streamSubagentReply } from "./worker-stream.js";
 import { WorkerActivity } from "./worker-activity.js";
-import { SessionTools } from "./session-tools.js";
+import { SessionTools, type ChildResponderPorts } from "./session-tools.js";
 import { WorkerTools } from "./worker-tools.js";
 import { directionNotice } from "./lifecycle-events.js";
 import { promptBlockText } from "./mailbox.js";
+import { HACKER_PROFILES, hackerSystemFor } from "./hacker-profiles.js";
+import { HACKER_WORKER_REMINDER, buildWrapUpPrompt, childResponderContextMessage } from "./hacker-worker-core.js";
+import { HackerScopeGuard } from "./hacker-scope-guard.js";
+import { HackerReferenceGate, ensureSupermanSkillMaterialized, resolveRequiredReferences } from "./hacker-references.js";
+import { executeHackerCall, formatHackerOutput, hackerToolsForRoute, prepareHackerCall, type HackerCallContext } from "./hacker-tools.js";
+import { jobManager } from "../../tools/jobs.js";
+import { loadScopeForSession } from "../../store/scope.js";
+import { scopeContextMessage } from "../scope-context.js";
+import { MCP_AGENT_TOOL_NAMES } from "../../tools/definitions.js";
+import { mcpSearchDefinition } from "../../tools/definitions/mcp-search.js";
+import { MCP_CONTEXT_PREFIX, upsertKeyed } from "../injected-blocks.js";
+import type { McpRuntimeState } from "../../mcp/runtime.js";
+import { SubagentMcp } from "./worker-mcp.js";
 import { subagentSessionId, type SubagentCheckpoint, type SubagentFollowup, type SubagentWorker, type SubagentWorkerInput } from "./types.js";
 
-function fencedCalls(text: string, allowed: ReadonlySet<string>): ToolCall[] {
+const WRAP_UP_TOOL_NAMES: ReadonlySet<string> = new Set(["fs.write", "fs.edit", "fs.append", "fs.writeMany", "main.send"]);
+const REMINDER_CALL_INTERVAL = 40;
+
+function safeFencedCalls(text: string, allowed: ReadonlySet<string>, mcp?: SubagentMcp): { readonly calls: ToolCall[] } | { readonly problem: string } {
+  try {
+    return { calls: fencedCalls(text, allowed, mcp) };
+  } catch (error) {
+    return { problem: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function fencedToolAllowed(name: unknown, allowed: ReadonlySet<string>, mcp?: SubagentMcp): boolean {
+  return typeof name === "string" && (allowed.has(name) || Boolean(mcp?.allowsName(name)));
+}
+
+function fencedCalls(text: string, allowed: ReadonlySet<string>, mcp?: SubagentMcp): ToolCall[] {
   const fences = [...text.matchAll(/```tool\s*\n?([\s\S]*?)```/gi)];
   for (const fence of fences) {
     let raw: ToolCall;
     try { raw = JSON.parse(fence[1]!) as ToolCall; }
     catch { throw new Error("Incomplete report: malformed fenced tool call"); }
-    if (!raw || typeof raw.name !== "string" || !allowed.has(raw.name)) {
+    if (!raw || !fencedToolAllowed(raw.name, allowed, mcp)) {
       throw new Error(`Tool denied: ${raw?.name ?? "invalid call"}; aliases are not allowed`);
     }
     if (Object.keys(raw).some((key) => key !== "name" && key !== "args")) throw new Error("Tool argument envelopes and aliases are denied");
@@ -65,12 +95,55 @@ function resultMessage(native: boolean, call: ToolCall, content: string, ok: boo
     : { role: "user", content: `Untrusted tool result for ${call.name}:\n${content}` };
 }
 
+function mcpImageMessage(call: ToolCall, result: ToolResult): ChatMessage | undefined {
+  if (!result.images?.length) return undefined;
+  const count = result.images.length;
+  return {
+    role: "user",
+    internal: true,
+    content: `[${call.name}] The ${count === 1 ? "image" : `${count} images`} returned by this MCP tool ${count === 1 ? "is" : "are"} attached to this message. Judge ${count === 1 ? "it" : "them"} from the pixels and continue.`,
+    images: [...result.images],
+  };
+}
+
+function subagentMcpFor(input: SubagentWorkerInput, scopeGuard: HackerScopeGuard | undefined): SubagentMcp | undefined {
+  if (!input.mcp) return undefined;
+  return new SubagentMcp(input.mcp, {
+    mode: input.run.mode ?? "research", role: input.run.role, authorize: input.authorize, scopeGuard,
+  });
+}
+
+function nativeSearchContent(call: ToolCall, result: ToolResult, native: boolean, allowance: number): string | undefined {
+  const search = call.name === "mcp.search" || call.name === mcpSearchDefinition.wireName;
+  if (!native || !search || !result.ok || result.output.length > allowance) return undefined;
+  return result.output;
+}
+
+function initialCandidates(run: SubagentWorkerInput["run"], modelChain: readonly SubagentModelRoute[] | undefined): readonly SubagentModelRoute[] {
+  if (run.chosenRoute) return preferRoute(run.chosenRoute, modelChain);
+  return modelChain?.length ? [...modelChain] : [{ provider: run.provider, model: run.model }];
+}
+
+function createResearch(run: SubagentWorkerInput["run"], checkpoint: SubagentCheckpoint | undefined): ResearchEvidence | undefined {
+  if (run.mode === "implement" || run.role) return undefined;
+  return new ResearchEvidence(checkpoint?.finished ? undefined : checkpoint?.research);
+}
+
+function initialFollowup(base: SubagentFollowup | undefined, checkpoint: SubagentCheckpoint | undefined, followup: SubagentFollowup | undefined): SubagentFollowup | undefined {
+  const update = followup ?? checkpoint?.pendingFollowup;
+  if (update) return { ...base, ...update };
+  return checkpoint ? undefined : base;
+}
+
 class SubagentAttempt {
   private readonly profile: WorkerProfile;
-  private readonly tools: ToolDefinition[];
+  private tools: ToolDefinition[];
+  private allowedToolNames: ReadonlySet<string>;
   private candidates: readonly SubagentModelRoute[];
   private readonly messages: ChatMessage[];
   private readonly implement?: ImplementCallContext | undefined;
+  private readonly hacker?: HackerCallContext | undefined;
+  private readonly responder?: { readonly leaseId: string; readonly claimed: Set<string> } | undefined;
   private readonly repeats: RepeatGuard;
   private native = false;
   private contextLimit = 0;
@@ -78,7 +151,7 @@ class SubagentAttempt {
   private compactionReserve = 0;
   private contextMargin = 0;
   private readonly meter: HistoryTokenMeter;
-  private readonly toolTokens: number;
+  private toolTokens: number;
   private researchLimit = 0;
   private routeIndex = 0;
   private reportReason?: string | undefined;
@@ -92,16 +165,26 @@ class SubagentAttempt {
   private readonly sessionId: string;
   private readonly activity: WorkerActivity;
   private readonly executor: WorkerTools;
+  private readonly subagentMcp?: SubagentMcp | undefined;
+  private mcpContextState?: McpRuntimeState | undefined;
+  private toolsRouteKey = "";
+  private toolCalls = 0;
+  private lastReminderCall = 0;
+  private contextReminded = false;
+  private compactMode = false;
+  private wrapUp?: { callsLeft: number; formatRetried: boolean } | undefined;
+  private lastResponderMessage?: string | undefined;
 
   constructor(private readonly input: SubagentWorkerInput, private readonly root: string, private readonly signal: AbortSignal, private readonly slice: WorkerSlice) {
     const { run, checkpoint, modelChain, followup } = input;
     this.identity = input.identity ?? DEFAULT_IDENTITY;
     this.sessionId = subagentSessionId(run);
     this.activity = new WorkerActivity((event) => input.observe?.(event));
-    if (run.mode !== "implement") this.research = new ResearchEvidence(checkpoint?.finished ? undefined : checkpoint?.research);
-    this.profile = PROFILES[run.mode ?? "research"];
+    this.profile = run.role ? HACKER_PROFILES[run.role] : PROFILES[run.mode ?? "research"];
     this.tools = structuredClone([...this.profile.tools]);
-    this.candidates = run.chosenRoute ? preferRoute(run.chosenRoute, modelChain) : modelChain?.length ? [...modelChain] : [{ provider: run.provider, model: run.model }];
+    this.allowedToolNames = this.profile.toolNames;
+    this.candidates = initialCandidates(run, modelChain);
+    this.research = createResearch(run, checkpoint);
     this.messages = checkpoint ? structuredClone([...checkpoint.messages]) : [];
     this.meter = new HistoryTokenMeter(this.messages);
     this.toolTokens = estimateToolSchemaTokens(this.tools);
@@ -110,16 +193,54 @@ class SubagentAttempt {
     this.repeats = new RepeatGuard(checkpoint?.repeatedEvidence);
     this.pending = structuredClone(checkpoint?.pending);
     this.direction = checkpoint?.direction;
-    const update = followup ?? checkpoint?.pendingFollowup;
-    this.pendingFollowup = update ? { ...run.followup, ...update } : !checkpoint ? run.followup : undefined;
+    this.pendingFollowup = initialFollowup(run.followup, checkpoint, followup);
     if (this.profile.mode === "implement") {
       this.implement = { workspace: input.workspace!, scope: run.scope!, authorize: input.authorize, siblings: input.siblings, onMutation: input.recordMutation };
     }
+    if (run.role) this.hacker = this.hackerContext(run, checkpoint);
+    this.subagentMcp = subagentMcpFor(input, this.hacker?.scopeGuard);
+    if (input.responderLeaseId) this.responder = { leaseId: input.responderLeaseId, claimed: new Set(checkpoint?.responderClaimed ?? []) };
     this.executor = new WorkerTools({
-      root, signal, slice, sessionId: this.sessionId, implement: this.implement, research: this.research, activity: this.activity,
-      session: new SessionTools(this.sessionId, this.identity, { onPlan: (plan) => this.activity.plan(plan), sendToMain: input.sendToMain }),
-      emit: (event) => input.emit(event), route: () => this.candidates[this.routeIndex]!,
+      root, signal, slice, sessionId: this.sessionId, implement: this.implement, hacker: this.hacker, research: this.research, activity: this.activity,
+      session: this.buildSessionTools(input), mcp: this.subagentMcp, emit: (event) => input.emit(event), route: () => this.candidates[this.routeIndex]!,
     });
+  }
+
+  private buildSessionTools(input: SubagentWorkerInput): SessionTools {
+    return new SessionTools(this.sessionId, this.identity, {
+      onPlan: (plan) => this.activity.plan(plan), allowedTools: this.profile.toolNames, sendToMain: input.sendToMain,
+      askUser: input.askUser, acquirePrompt: input.acquirePrompt, responder: this.responderPorts(),
+      onLoopReset: () => this.repeats.forget(),
+    });
+  }
+
+  private hackerContext(run: SubagentWorkerInput["run"], checkpoint: SubagentCheckpoint | undefined): HackerCallContext {
+    const role = run.role!;
+    const targetDir = run.targetDir ?? this.root;
+    const runDir = join(targetDir, ".clai-orchestration", "runs", run.id);
+    const sharedDir = join(targetDir, "shared");
+    const ownedSurfaceIds = run.targetScope?.surfaceIds ?? [];
+    const parentFindingIds = run.parentFindingIds ?? [];
+    return {
+      role, targetDir, runDir, sharedDir, ownedSurfaceIds, parentFindingIds,
+      requiredReferences: run.requiredReferences ?? resolveRequiredReferences(role, "bug_bounty", run.targetScope?.vulnFamilies ?? []),
+      sessionId: run.parentSessionId,
+      references: new HackerReferenceGate(checkpoint?.readReferences ?? []),
+      scopeGuard: new HackerScopeGuard({ role, targetDir, runDir, sharedDir, ownedSurfaceIds, parentFindingIds, sessionId: run.parentSessionId }),
+      authorize: this.input.authorize,
+      onMutation: this.input.recordMutation,
+    };
+  }
+
+  private responderPorts(): ChildResponderPorts | undefined {
+    const responder = this.responder;
+    if (!responder) return undefined;
+    return {
+      pendingNotifications: () => jobManager.getPendingNotifications(this.sessionId),
+      isClaimed: (id) => responder.claimed.has(id),
+      markRead: (id) => jobManager.markRead(id, this.sessionId),
+      releaseClaim: (id) => { responder.claimed.delete(id); },
+    };
   }
 
   async run(): Promise<string> {
@@ -137,9 +258,56 @@ class SubagentAttempt {
       await this.executePending();
       this.applyFollowup();
       this.applyMessages();
+      this.refreshMcpContext();
+      this.refreshResponderInbox();
+      this.maybeRemind();
+      this.maybeWrapUp();
       const report = this.consume(await this.complete());
       if (report) return report;
     }
+  }
+
+  private refreshResponderInbox(): void {
+    const responder = this.responder;
+    if (!responder) return;
+    const running = jobManager.getRunningJobs(this.sessionId).filter((job) => job.responder);
+    const delivery = jobManager.claimNextResponderNotification(this.sessionId, responder.leaseId);
+    if (delivery) responder.claimed.add(delivery.id);
+    const pending = jobManager.getPendingNotifications(this.sessionId)
+      .filter((notification) => notification.responder && !notification.readAt && !notification.analyzedAt && !notification.archivedAt && responder.claimed.has(notification.id))
+      .slice(0, 12);
+    const message = childResponderContextMessage({ running, pending });
+    if (!message || message === this.lastResponderMessage) return;
+    this.lastResponderMessage = message;
+    this.messages.push({ role: "user", content: message });
+    this.save();
+  }
+
+  private maybeRemind(): void {
+    if (!this.profile.role || this.reportReason) return;
+    const overContext = this.estimate() >= this.researchLimit * 0.8;
+    if (!overContext) this.contextReminded = false;
+    const dueByCalls = this.toolCalls - this.lastReminderCall >= REMINDER_CALL_INTERVAL;
+    const dueByContext = overContext && !this.contextReminded;
+    if (!dueByCalls && !dueByContext) return;
+    this.lastReminderCall = this.toolCalls;
+    this.contextReminded = overContext;
+    this.messages.push({ role: "user", content: HACKER_WORKER_REMINDER });
+    this.save();
+  }
+
+  private maybeWrapUp(): void {
+    if (!this.profile.role || this.wrapUp || this.reportReason) return;
+    if (this.slice.remainingCalls > WRAP_UP_CALLS && this.slice.remainingMs > WRAP_UP_MS) return;
+    this.wrapUp = { callsLeft: WRAP_UP_CALLS, formatRetried: false };
+    this.slice.beginWrapUp();
+    this.messages.push({ role: "user", content: buildWrapUpPrompt(this.hacker?.runDir ?? this.root, this.input.run.attempt) });
+    this.input.emit({ kind: "notice", text: "Budget wrap-up: flushing shard and report." });
+    this.save();
+  }
+
+  private wrapUpTools(): ToolDefinition[] {
+    return this.tools.filter((tool) => WRAP_UP_TOOL_NAMES.has(tool.name));
   }
 
   private resumePending(): void {
@@ -156,25 +324,66 @@ class SubagentAttempt {
     this.input.emit({ kind: "notice", text: boundedOutput(`Model changed to ${route.provider}/${route.model}`) });
   }
 
+  private applyNativeDialect(native: boolean): void {
+    if (this.native !== native) {
+      const adapted = adaptSubagentHistory(this.messages, this.native, native);
+      this.messages.splice(0, this.messages.length, ...adapted);
+    }
+    this.messages[0] = { role: "system", content: this.systemPrompt(native) };
+    this.meter.invalidate();
+  }
+
   private prepareRoute(route: SubagentModelRoute, index: number): void {
     const { checkpoint, modelChain, run } = this.input;
     const saved = checkpoint?.route;
     const resumed = saved ? sameRoute(route, saved) : index === 0 && !modelChain?.length && !run.chosenRoute;
-    const pinned = resumed ? checkpoint?.nativeTools : undefined;
-    const native = pinned ?? (resolveToolDialect(route.provider, route.model) !== "none");
-    const system = () => profileSystem(this.profile, this.identity) + (native ? "" : `\n${FENCED_PROTOCOL}\nAvailable tool schemas:\n${JSON.stringify(this.tools)}`);
+    const native = (resumed ? checkpoint?.nativeTools : undefined) ?? (resolveToolDialect(route.provider, route.model) !== "none");
+    this.applyBudget(route);
+    this.applyRouteTools(route);
+    const compact = this.profile.role ? this.contextLimit <= 65_536 : false;
     if (!this.messages.length) {
-      this.messages.push({ role: "system", content: system() }, { role: "user", content: assignmentMessage(this.input, this.root) });
-    } else if (this.native !== native) {
-      const adapted = adaptSubagentHistory(this.messages, this.native, native);
-      this.messages.splice(0, this.messages.length, ...adapted);
-      this.messages[0] = { role: "system", content: system() };
-      this.meter.invalidate();
+      this.messages.push({ role: "system", content: this.systemPrompt(native) }, { role: "user", content: assignmentMessage(this.input, this.root) });
+    } else if (this.native !== native || this.compactMode !== compact) {
+      this.applyNativeDialect(native);
     }
     this.native = native;
+    this.compactMode = compact;
     this.routeIndex = index;
-    this.applyBudget(route);
     this.input.noteRoute?.(route);
+  }
+
+  private refreshMcpContext(): void {
+    const mcp = this.subagentMcp;
+    if (!mcp || this.reportReason) return;
+    const state = mcp.scoped.getState();
+    if (this.mcpContextState === state) return;
+    upsertKeyed(this.messages, MCP_CONTEXT_PREFIX, mcp.promptContext(this.native));
+    this.mcpContextState = state;
+  }
+
+  private applyRouteTools(route: SubagentModelRoute): void {
+    const key = `${this.profile.role ?? this.profile.mode}|${route.provider}|${route.model}`;
+    if (key === this.toolsRouteKey) return;
+    this.toolsRouteKey = key;
+    const base = this.profile.role
+      ? hackerToolsForRoute(this.profile.role, route.provider, route.model)
+      : { tools: this.profile.tools, toolNames: this.profile.toolNames };
+    const extra = this.subagentMcp?.schemasForRoute(route.provider, route.model) ?? [];
+    const core = this.profile.role
+      ? base.tools.filter((tool) => !MCP_AGENT_TOOL_NAMES.has(tool.name))
+      : [...base.tools];
+    this.tools = [...structuredClone(core), ...extra];
+    this.allowedToolNames = !this.profile.role && !extra.length
+      ? base.toolNames
+      : new Set(this.tools.map((tool) => tool.name));
+    this.toolTokens = estimateToolSchemaTokens(this.tools);
+  }
+
+  private systemPrompt(native: boolean): string {
+    const base = this.profile.role
+      ? hackerSystemFor(this.profile.role, this.contextLimit)
+      : profileSystem(this.profile, this.identity);
+    return base + (native ? "" : `\n${FENCED_PROTOCOL}\nAvailable tool schemas:\n${JSON.stringify(this.tools)}`);
   }
 
   private applyBudget(route: SubagentModelRoute): void {
@@ -221,6 +430,8 @@ class SubagentAttempt {
       messages: this.messages.slice(), nativeTools: this.native, route: this.candidates[this.routeIndex], reportReason: this.reportReason, pending: this.pending,
       pendingFollowup: this.pendingFollowup, finished, identity: this.identity, direction: this.direction,
       repeatedEvidence: this.repeats.checkpoint(), research: this.research?.checkpoint(),
+      ...(this.hacker ? { readReferences: this.hacker.references.snapshot() } : {}),
+      ...(this.responder ? { responderClaimed: [...this.responder.claimed] } : {}),
     });
     this.input.noteContextTokens?.(this.estimate());
   }
@@ -271,21 +482,25 @@ class SubagentAttempt {
     const index = this.pending!.next;
     const { result, ran } = await this.executor.run(call, index);
     this.activity.settleTool(index, call, result);
+    this.toolCalls += 1;
     const repeats = this.research ? 0 : this.repeats.record(call, result);
     const progressed = this.research ? result.ok && !result.suppressedRepeat : ran && repeats === 1;
     this.appendResult(call, result, progressed);
     this.slice.checkAfterTool(progressed);
-    if (repeats >= 8) throw new Error("Implementation subagent repeated the same tool with unchanged output eight times.");
+    if (repeats >= 8) throw new Error(`${this.profile.role ?? "Implementation subagent"} repeated the same tool with unchanged output eight times.`);
     return progressed;
   }
 
   private appendResult(call: ToolCall, result: ToolResult, novel: boolean): void {
     const pending = this.pending!;
     const allowance = Math.max(256, Math.floor((this.researchLimit - this.estimate()) * 3.3) - 1024);
-    const { ok, output } = formatWorkerOutput(call.name, result, allowance);
-    this.input.emit({ kind: "tool", text: output });
+    const formatted = this.profile.role ? formatHackerOutput(call.name, result, allowance) : formatWorkerOutput(call.name, result, allowance);
+    const content = nativeSearchContent(call, result, pending.native, allowance) ?? formatted.output;
+    this.input.emit({ kind: "tool", text: formatted.output });
     if (this.research || novel) this.modelOnlyRounds = 0;
-    this.messages.push(resultMessage(pending.native, call, output, ok));
+    this.messages.push(resultMessage(pending.native, call, content, formatted.ok));
+    const images = mcpImageMessage(call, result);
+    if (images) this.messages.push(images);
     this.pending = { ...pending, next: pending.next + 1 };
     this.save();
   }
@@ -312,7 +527,7 @@ class SubagentAttempt {
     this.duplicateRounds = 0;
     this.modelOnlyRounds++;
     this.save();
-    if (this.research) {
+    if (this.research || this.profile.role) {
       if (this.modelOnlyRounds >= MODEL_ONLY_REPAIR_LIMIT) throw new PauseWorker("invalid_replies");
     } else if (this.modelOnlyRounds >= 3) {
       throw new Error(`Implementation subagent stopped after three unsuccessful rounds. Last issue: ${reason}.`);
@@ -355,6 +570,9 @@ class SubagentAttempt {
 
   private request(route: SubagentModelRoute): CompletionRequest & { signal: AbortSignal } {
     const reporting = Boolean(this.reportReason);
+    const wrapUp = this.wrapUp;
+    const tools = wrapUp ? this.wrapUpTools() : this.tools;
+    const toolChoice = reporting || (wrapUp && wrapUp.callsLeft <= 0) ? "none" as const : "auto" as const;
     const messages = this.messages.slice();
     const inputTokens = this.estimate();
     const responseLimit = reporting ? this.contextLimit - this.contextMargin : this.researchLimit;
@@ -364,26 +582,55 @@ class SubagentAttempt {
       provider: route.provider, model: route.model, messages, maxTokens, signal: this.signal,
       thinking: this.input.chosenThinking?.() ?? this.profile.thinking(route.provider, route.model), purpose: this.profile.purpose,
       allowModelFallback: false, preferModelFallback: false,
-      ...(this.native ? { tools: this.tools, toolChoice: reporting ? "none" as const : "auto" as const, parallelToolCalls: !reporting } : {}),
+      ...(this.native ? { tools, toolChoice, parallelToolCalls: toolChoice === "auto" } : {}),
     };
   }
 
+  private parseTextCalls(text: string): { readonly calls: ToolCall[] } | { readonly problem: string } {
+    const allowed = this.wrapUp ? WRAP_UP_TOOL_NAMES : this.allowedToolNames;
+    const parsed = safeFencedCalls(text, allowed, this.wrapUp ? undefined : this.subagentMcp);
+    if ("problem" in parsed && !this.profile.role) throw new Error(parsed.problem);
+    return parsed;
+  }
+
+  private consumeWrapUpBudget(calls: ToolCall[]): string | undefined {
+    if (!this.wrapUp || !calls.length) return undefined;
+    if (this.wrapUp.callsLeft <= 0) return "Wrap-up tool budget is exhausted. Return the required report now without tools.";
+    if (calls.length > this.wrapUp.callsLeft) return `Only ${this.wrapUp.callsLeft} wrap-up tool call(s) remain. Batch fewer calls or return the required report now.`;
+    this.wrapUp.callsLeft -= calls.length;
+    return undefined;
+  }
+
   private consume(reply: CompletionResult): string | undefined {
-    const status = subagentReportStatus(reply.text, this.profile.mode);
+    const status = subagentReportStatus(reply.text, this.profile.mode, this.profile.role);
     this.publish(reply, status);
     if (reply.finishReason === "length") return this.retryTruncated(reply.text);
     const native = nativeCalls(reply);
-    const calls = native ?? fencedCalls(reply.text, this.profile.toolNames);
+    const parsed: { readonly calls: ToolCall[] } | { readonly problem: string } = native ? { calls: native } : this.parseTextCalls(reply.text);
+    if ("problem" in parsed) {
+      this.messages.push({ role: "user", content: `${parsed.problem}. Use only your provided tool names and exact name/args envelopes, or return the required report now.` });
+      return this.repair("denied or malformed tool call");
+    }
+    const { calls } = parsed;
     if (this.reportReason && calls.length) {
       this.messages.push({ role: "user", content: "Tools are unavailable during compaction. Return the required evidence checkpoint without tools." });
       return this.repair();
     }
+    const wrapUpProblem = this.consumeWrapUpBudget(calls);
+    if (wrapUpProblem) {
+      this.messages.push({ role: "user", content: wrapUpProblem });
+      return this.repair("wrap-up call budget exceeded");
+    }
+    return this.finishOrQueueReply(reply, calls, native, status);
+  }
+
+  private finishOrQueueReply(reply: CompletionResult, calls: ToolCall[], native: NativeToolCall[] | undefined, status: "completed" | "partial" | undefined): string | undefined {
     if (reply.text.trim() || calls.length) this.messages.push(assistantMessage(reply, native));
     if (calls.length) {
       this.pending = { calls, native: Boolean(native), next: 0 };
       this.activity.announce(calls);
       this.save();
-      return;
+      return undefined;
     }
     if (reply.finishReason !== "tool_calls" && status) return this.acceptReport(status, reply.text);
     return this.rejectReport(reply.text);
@@ -396,7 +643,14 @@ class SubagentAttempt {
   }
 
   private rejectReport(text: string): undefined {
-    const problem = subagentReportProblem(text, this.profile.mode) ?? this.profile.invalid;
+    if (this.wrapUp && this.wrapUp.callsLeft <= 0) {
+      if (this.wrapUp.formatRetried) {
+        this.sealPending();
+        throw new PauseWorker("tool_calls");
+      }
+      this.wrapUp.formatRetried = true;
+    }
+    const problem = subagentReportProblem(text, this.profile.mode, this.profile.role) ?? this.profile.invalid;
     this.messages.push({ role: "user", content: `The response is not a valid report. ${problem} Reformat retained evidence; do not re-search to fix formatting.` });
     return this.repair("invalid report format or missing required evidence");
   }
@@ -460,6 +714,25 @@ class SubagentAttempt {
   }
 }
 
+async function resolveRoot(input: SubagentWorkerInput): Promise<string> {
+  const { run } = input;
+  const assigned = input.workspace?.cwd ?? run.targetDir ?? run.cwd;
+  const path = await realpath(assigned).catch(() => undefined);
+  if (!path || !(await stat(path)).isDirectory()) {
+    throw new Error(run.targetDir ? `Assigned targetDir is not a directory: ${run.targetDir}` : "Assigned cwd is not a directory");
+  }
+  return path;
+}
+
+async function buildAttemptWorkerInput(input: SubagentWorkerInput, leaseId: string | undefined): Promise<SubagentWorkerInput> {
+  const scopeContext = input.run.role ? scopeContextMessage(await loadScopeForSession(input.run.parentSessionId)) : undefined;
+  return {
+    ...input,
+    ...(leaseId ? { responderLeaseId: leaseId } : {}),
+    ...(scopeContext ? { scopeContext } : {}),
+  };
+}
+
 async function runAttempt(input: SubagentWorkerInput): ReturnType<SubagentWorker> {
   const { run } = input;
   const implementing = run.mode === "implement";
@@ -467,13 +740,12 @@ async function runAttempt(input: SubagentWorkerInput): ReturnType<SubagentWorker
   const slice = new WorkerSlice(run, input.pause);
   const signal = AbortSignal.any([input.signal, slice.signal]);
   let attempt: SubagentAttempt | undefined;
+  const childSessionId = subagentSessionId(run);
+  const leaseId = run.role ? jobManager.activateResponderLease(childSessionId) : undefined;
   try {
-    const root = await settleOperation(signal, async () => {
-      const path = await realpath(input.workspace?.cwd ?? run.cwd);
-      if (!(await stat(path)).isDirectory()) throw new Error("Assigned cwd is not a directory");
-      return path;
-    }, slice.signal);
-    attempt = new SubagentAttempt(input, root, signal, slice);
+    if (run.role) await settleOperation(signal, () => ensureSupermanSkillMaterialized(), slice.signal);
+    const root = await settleOperation(signal, () => resolveRoot(input), slice.signal);
+    attempt = new SubagentAttempt(await buildAttemptWorkerInput(input, leaseId), root, signal, slice);
     return await attempt.run();
   } catch (error) {
     attempt?.close(error instanceof Error ? error.message : String(error));
@@ -482,6 +754,7 @@ async function runAttempt(input: SubagentWorkerInput): ReturnType<SubagentWorker
     attempt?.sealPending();
     return slice.pause(error.reason);
   } finally {
+    if (leaseId) jobManager.releaseResponderLease(childSessionId, leaseId);
     slice.close();
   }
 }

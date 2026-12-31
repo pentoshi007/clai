@@ -1,0 +1,126 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { executeHackerCall, formatHackerOutput, HACKER_ROLE_TOOL_NAMES, prepareHackerCall, type HackerCallContext } from "../../src/agent/subagents/hacker-tools.js";
+import { HackerScopeGuard } from "../../src/agent/subagents/hacker-scope-guard.js";
+import { HackerReferenceGate, supermanReferencePath } from "../../src/agent/subagents/hacker-references.js";
+import { HACKER_ROLES, type HackerSubagentRole } from "../../src/agent/subagents/hacker-types.js";
+import type { ToolCall, ToolResult } from "../../src/types.js";
+
+const dirs: string[] = [];
+
+function context(role: HackerSubagentRole, overrides: Partial<HackerCallContext> = {}): HackerCallContext {
+  const targetDir = mkdtempSync(join(tmpdir(), "clai-htools-"));
+  dirs.push(targetDir);
+  const runDir = join(targetDir, ".clai-orchestration", "runs", "child-1");
+  const sharedDir = join(targetDir, "shared");
+  mkdirSync(runDir, { recursive: true });
+  mkdirSync(sharedDir, { recursive: true });
+  return {
+    role, targetDir, runDir, sharedDir, ownedSurfaceIds: ["S-001"], parentFindingIds: ["F-01"],
+    requiredReferences: ["operations.md"], sessionId: "sess-1",
+    references: new HackerReferenceGate(),
+    scopeGuard: new HackerScopeGuard({ role, targetDir, runDir, sharedDir, ownedSurfaceIds: ["S-001"], parentFindingIds: ["F-01"], sessionId: "sess-1", loadScope: async () => undefined }),
+    ...overrides,
+  };
+}
+
+const ok = (output = "ok"): ToolResult => ({ ok: true, output });
+const execute = vi.fn(async () => ok());
+
+afterEach(() => {
+  execute.mockClear();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("hacker role tool sets", () => {
+  it("gives offensive roles terminal, creds, MCP and session tools", () => {
+    for (const role of ["hacker_recon", "hacker_tester", "hacker_validator"] as const) {
+      const names = HACKER_ROLE_TOOL_NAMES[role];
+      for (const tool of ["terminal.start", "terminal.send", "creds.list", "creds.get", "mcp.call", "mcp.list", "rea.manage", "web.fetch", "shell.exec", "fs.write", "instructions.record", "main.send", "user.ask", "job.read", "loop.reset"]) {
+        expect(names.has(tool), `${role} ${tool}`).toBe(true);
+      }
+    }
+  });
+
+  it("restricts reviewer and reporter tool sets", () => {
+    const reviewer = HACKER_ROLE_TOOL_NAMES.hacker_reviewer;
+    expect(reviewer.has("web.fetch")).toBe(true);
+    expect(reviewer.has("terminal.start")).toBe(false);
+    expect(reviewer.has("creds.get")).toBe(false);
+    expect(reviewer.has("mcp.call")).toBe(false);
+    const reporter = HACKER_ROLE_TOOL_NAMES.hacker_reporter;
+    expect(reporter.has("fs.write")).toBe(true);
+    expect(reporter.has("shell.exec")).toBe(true);
+    expect(reporter.has("web.fetch")).toBe(false);
+    expect(reporter.has("terminal.start")).toBe(false);
+    expect(reporter.has("mcp.call")).toBe(false);
+  });
+
+  it("never exposes main-agent coordination or turn.end tools to any hacker role", () => {
+    for (const role of HACKER_ROLES) {
+      const names = HACKER_ROLE_TOOL_NAMES[role];
+      for (const tool of ["plan.create", "plan.update", "plan.clear", "task.add", "task.update", "task.move", "subagent.start", "subagent.integrate", "agent.handoff", "turn.end", "orchestration.status", "subagent.reviewDone"]) {
+        expect(names.has(tool), `${role} ${tool}`).toBe(false);
+      }
+    }
+  });
+});
+
+describe("hacker tool preparation and execution", () => {
+  it("resolves paths and cwd against the target directory and denies unknown tools", async () => {
+    const ctx = context("hacker_tester");
+    const read = await prepareHackerCall(ctx, { name: "fs.read", args: { path: "surfaces/S-001.md" } });
+    expect(read.args.path).toBe(join(ctx.targetDir, "surfaces", "S-001.md"));
+    const shell = await prepareHackerCall(ctx, { name: "shell.exec", args: { command: "curl https://api.example.test", timeoutMs: 5_000_000 } });
+    expect(shell.args.cwd).toBe(ctx.targetDir);
+    expect(shell.args.timeoutMs).toBe(1_800_000);
+    await expect(prepareHackerCall(ctx, { name: "plan.create", args: {} })).rejects.toThrow(/Tool denied: plan.create/);
+    await expect(prepareHackerCall(ctx, { name: "turn.end", args: {} })).rejects.toThrow(/Tool denied: turn.end/);
+  });
+
+  it("reminds about unread required references without blocking the probe", async () => {
+    const ctx = context("hacker_tester");
+    const probe: ToolCall = { name: "web.fetch", args: { url: "https://api.example.test/" } };
+    const first = await executeHackerCall(ctx, probe, execute, {});
+    expect(first.ok).toBe(true);
+    expect(first.output).toContain("[Reference reminder]");
+    expect(first.output).toContain("operations.md");
+    expect(execute).toHaveBeenCalledTimes(1);
+    const referencePath = supermanReferencePath("operations.md")!;
+    await executeHackerCall(ctx, { name: "fs.read", args: { path: referencePath } }, async () => ok("# hasMore=false"), {});
+    const second = await executeHackerCall(ctx, probe, execute, {});
+    expect(second.output).not.toContain("[Reference reminder]");
+  });
+
+  it("does not count a clipped reference read as complete", async () => {
+    const ctx = context("hacker_tester");
+    const referencePath = supermanReferencePath("operations.md")!;
+    await executeHackerCall(ctx, { name: "fs.read", args: { path: referencePath } }, async () => ok("# hasMore=true next={}"), {});
+    const result = await executeHackerCall(ctx, { name: "web.fetch", args: { url: "https://api.example.test/" } }, execute, {});
+    expect(result.output).toContain("[Reference reminder]");
+  });
+
+  it("requires authorization for pentest tools and creds.get", async () => {
+    const authorize = vi.fn(async () => false);
+    const ctx = context("hacker_tester", { authorize, references: new HackerReferenceGate(["operations.md"]) });
+    await expect(executeHackerCall(ctx, { name: "shell.exec", args: { command: "sqlmap -u https://api.example.test/?id=1" } }, execute, {})).rejects.toThrow(/Denied by the session permission policy/);
+    expect(authorize).toHaveBeenCalled();
+    await expect(executeHackerCall(ctx, { name: "creds.get", args: { id: "c1" } }, execute, {})).rejects.toThrow(/Denied by the session permission policy/);
+    const allowed = context("hacker_tester", { authorize: async () => true, references: new HackerReferenceGate(["operations.md"]) });
+    await expect(executeHackerCall(allowed, { name: "creds.get", args: { id: "c1" } }, execute, {})).resolves.toMatchObject({ ok: true });
+  });
+
+  it("records mutations and formats large reference reads without the 12k bound", async () => {
+    const onMutation = vi.fn();
+    const ctx = context("hacker_tester", { onMutation, authorize: async () => true });
+    await executeHackerCall(ctx, { name: "fs.write", args: { path: join(ctx.runDir, "notes.md"), content: "x" } }, execute, {});
+    expect(onMutation).toHaveBeenCalledWith(join(ctx.runDir, "notes.md"));
+    const big = "y".repeat(30_000);
+    const formatted = formatHackerOutput("fs.read", ok(big), 100_000);
+    expect(formatted.output.length).toBeGreaterThan(29_000);
+    const bounded = formatHackerOutput("shell.exec", ok(big), 20_000);
+    expect(bounded.output.length).toBeLessThanOrEqual(20_000);
+  });
+});

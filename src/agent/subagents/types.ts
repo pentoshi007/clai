@@ -3,7 +3,10 @@ import type { RiskDecision } from "../../safety/classifier.js";
 import type { SubagentModelRoute } from "./model-chain.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import type { Identity } from "../../identity.js";
+import type { QuestionPort } from "../../app/ports/question-port.js";
+import type { McpRuntime } from "../../mcp/runtime.js";
 import type { AgentEvent } from "../events.js";
+import type { DebriefPayload, HackerSubagentRole, ReviewQueuePriority, ReviewState, TargetScopeClaim } from "./hacker-types.js";
 
 export type SubagentStatus = "running" | "stopping" | "paused" | "completed" | "partial" | "stopped" | "error";
 
@@ -39,17 +42,21 @@ export interface SubagentEvent {
 
 export type SubagentMessageSource = "main" | "user" | "subagent";
 
+export type SubagentMessagePriority = "urgent" | "normal";
+
 export interface SubagentMessage {
   readonly id: string;
   readonly from: SubagentMessageSource;
   readonly text: string;
   readonly context?: string | undefined;
+  readonly priority?: SubagentMessagePriority | undefined;
   readonly timestamp: number;
 }
 
 export interface SubagentMessageDraft {
   readonly text: string;
   readonly context?: string | undefined;
+  readonly priority?: SubagentMessagePriority | undefined;
   readonly from?: Exclude<SubagentMessageSource, "subagent"> | undefined;
 }
 
@@ -91,7 +98,20 @@ export interface SubagentIntegration {
 
 export type SubagentToolAuthorizer = (call: ToolCall, decision: RiskDecision) => Promise<boolean>;
 
-export interface SubagentAssignment {
+export interface HackerAssignmentFields {
+  readonly role?: HackerSubagentRole | undefined;
+  readonly targetDir?: string | undefined;
+  readonly targetScope?: TargetScopeClaim | undefined;
+  readonly requiredReferences?: readonly string[] | undefined;
+  readonly parentFindingIds?: readonly string[] | undefined;
+  readonly cleanRoom?: boolean | undefined;
+  readonly debrief?: DebriefPayload | undefined;
+  readonly reviewState?: ReviewState | undefined;
+  readonly reviewPriority?: ReviewQueuePriority | undefined;
+  readonly lintRetries?: number | undefined;
+}
+
+export interface SubagentAssignment extends HackerAssignmentFields {
   readonly title: string;
   readonly maxToolCalls?: number | undefined;
   readonly maxRuntimeMs?: number | undefined;
@@ -162,6 +182,8 @@ export interface SubagentCheckpoint {
     readonly native: boolean;
     readonly next: number;
   } | undefined;
+  readonly readReferences?: readonly string[] | undefined;
+  readonly responderClaimed?: readonly string[] | undefined;
 }
 
 export type SubagentLiveStep = "delta" | "commit" | "drop";
@@ -174,7 +196,7 @@ export interface SubagentWorkerInput {
   readonly checkpoint?: SubagentCheckpoint | undefined;
   readonly pause?: AbortSignal | undefined;
   readonly takeMessages?: (() => readonly SubagentMessage[]) | undefined;
-  readonly sendToMain?: ((text: string) => void) | undefined;
+  readonly sendToMain?: ((text: string, priority?: SubagentMessagePriority) => void) | undefined;
   readonly observe?: ((event: AgentEvent) => void) | undefined;
   readonly saveCheckpoint?: ((checkpoint: SubagentCheckpoint) => void) | undefined;
   readonly saveSummary?: ((report: string) => void) | undefined;
@@ -186,10 +208,16 @@ export interface SubagentWorkerInput {
   readonly contextLimitTokens?: (() => number | undefined) | undefined;
   readonly noteContextTokens?: ((tokens: number) => void) | undefined;
   readonly recordOperationUsage?: ((snapshot: OperationUsageSnapshot) => void) | undefined;
+  readonly recordPromptCache?: ((observation: { readonly role?: string | undefined; readonly promptTokens?: number | undefined; readonly cacheReadTokens?: number | undefined; readonly hitRatio?: number | undefined }) => void) | undefined;
   readonly workspace?: SubagentWorkspace | undefined;
   readonly authorize?: SubagentToolAuthorizer | undefined;
   readonly siblings?: (() => readonly SubagentSibling[]) | undefined;
   readonly recordMutation?: ((path: string) => void) | undefined;
+  readonly askUser?: QuestionPort["ask"] | undefined;
+  readonly acquirePrompt?: (() => Promise<() => void>) | undefined;
+  readonly responderLeaseId?: string | undefined;
+  readonly scopeContext?: string | undefined;
+  readonly mcp?: McpRuntime | undefined;
   readonly emit: (event: {
     kind: SubagentEvent["kind"];
     text: string;
@@ -202,6 +230,8 @@ export interface SubagentSibling {
   readonly title: string;
   readonly mode: SubagentMode;
   readonly scope: readonly string[];
+  readonly role?: HackerSubagentRole | undefined;
+  readonly targetScope?: TargetScopeClaim | undefined;
 }
 
 export type SubagentWorker = (input: SubagentWorkerInput) => Promise<string | SubagentPause>;

@@ -34,6 +34,7 @@ import {
 } from "../workspace-orient.js";
 import { scopeContextMessage } from "../scope-context.js";
 import { localSecurityToolsBlock } from "../security-tool-availability.js";
+import { hackerOrchestrationOverlay } from "../subagents/hacker-orchestrator-prompt.js";
 import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 
 export interface SystemSectionInput {
@@ -49,6 +50,7 @@ export interface SystemSectionInput {
   readonly destinationHint: string | undefined;
   readonly workIntent: WorkIntent;
   readonly isPlanMode: boolean;
+  readonly orchestrationActive?: boolean | undefined;
   readonly buildLikeTurn: boolean;
   readonly informationalQuery: boolean;
   readonly idleOrSocialPrompt: boolean;
@@ -210,6 +212,19 @@ const skillCatalogSection = (
       })
     : undefined;
 
+function pushWorkflowAndOverlay(sections: string[], input: SystemSectionInput): void {
+  sections.push(...workflowSections(input));
+  if (input.orchestrationActive) sections.push(hackerOrchestrationOverlay());
+}
+
+function shouldPushWorkspace(input: SystemSectionInput): boolean {
+  return input.buildLikeTurn && !input.informationalQuery && !input.idleOrSocialPrompt;
+}
+
+function shouldPushContinuation(input: SystemSectionInput): boolean {
+  return !input.informationalQuery && !input.idleOrSocialPrompt;
+}
+
 export const buildSystemSections = async (
   input: SystemSectionInput,
 ): Promise<{
@@ -235,21 +250,11 @@ export const buildSystemSections = async (
     push(`Project context from .clai/context.md:\n${input.projectContext}`);
   }
   push(locationSection(input, input.getProjectRoot()));
-  if (
-    input.buildLikeTurn &&
-    !input.informationalQuery &&
-    !input.idleOrSocialPrompt
-  ) {
-    sections.push(workspaceSection(input));
-  }
-  if (!input.informationalQuery && !input.idleOrSocialPrompt) {
-    push(continuationSection(input));
-  }
-  sections.push(...workflowSections(input));
+  if (shouldPushWorkspace(input)) sections.push(workspaceSection(input));
+  if (shouldPushContinuation(input)) push(continuationSection(input));
+  pushWorkflowAndOverlay(sections, input);
   const pentestSession = isPentestSession(input);
-  if (pentestSession && !input.idleOrSocialPrompt) {
-    sections.push(pentestNoLocalServerDirective());
-  }
+  if (pentestSession && !input.idleOrSocialPrompt) push(pentestNoLocalServerDirective(input.orchestrationActive === true));
   push(scopeContextMessage(await loadScopeForSession(input.sessionId)));
   push(taskAnalysisSection(input));
   push(skillCatalogSection(input));

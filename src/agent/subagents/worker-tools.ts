@@ -2,8 +2,10 @@ import { runToolCall } from "../../tools/registry.js";
 import type { ToolCall, ToolResult } from "../../types.js";
 import { boundedOutput, executeReadOnlyCall, prepareReadOnlyCall, TOOL_OUTPUT_LIMIT } from "./read-only-tools.js";
 import { executeImplementCall, prepareImplementCall, type ImplementCallContext } from "./implement-tools.js";
+import { executeHackerCall, prepareHackerCall, type HackerCallContext } from "./hacker-tools.js";
 import { researchReadIdentity, type ReadIdentity, type ResearchEvidence } from "./research-evidence.js";
 import { isSessionTool, type SessionTools } from "./session-tools.js";
+import { isSubagentMcpCallName, type SubagentMcp } from "./worker-mcp.js";
 import { settleOperation } from "./worker-stream.js";
 import type { WorkerActivity } from "./worker-activity.js";
 import type { WorkerSlice } from "./worker-budget.js";
@@ -43,8 +45,10 @@ export interface WorkerToolPorts {
   readonly slice: WorkerSlice;
   readonly sessionId: string;
   readonly implement?: ImplementCallContext | undefined;
+  readonly hacker?: HackerCallContext | undefined;
   readonly research?: ResearchEvidence | undefined;
   readonly session: SessionTools;
+  readonly mcp?: SubagentMcp | undefined;
   readonly activity: WorkerActivity;
   readonly emit: SubagentWorkerInput["emit"];
   readonly route: () => SubagentModelRoute;
@@ -93,20 +97,39 @@ export class WorkerTools {
     }
   }
 
+  private async mcpDispatch(call: ToolCall, index: number, dispatched: () => void): Promise<Dispatch | undefined> {
+    const { mcp } = this.ports;
+    if (mcp && mcp.handles(call)) {
+      dispatched();
+      return { result: await mcp.run(call, this.runOptions(call, index)) };
+    }
+    if (!mcp && isSubagentMcpCallName(call.name)) {
+      dispatched();
+      return { result: { ok: false, exitCode: 1, output: "MCP tools are not available in this subagent session (no MCP runtime attached). Use shell.exec, web.search or web.fetch instead." } };
+    }
+    return undefined;
+  }
+
   private async dispatch(call: ToolCall, index: number, dispatched: () => void): Promise<Dispatch> {
-    const { root, signal, implement, research, session } = this.ports;
+    const { root, signal, implement, hacker, research, session } = this.ports;
     if (isSessionTool(call.name)) {
       dispatched();
       return { result: await session.run(call) };
     }
-    const safe = implement ? await prepareImplementCall(implement, call) : await prepareReadOnlyCall(root, call);
+    const mcpOutcome = await this.mcpDispatch(call, index, dispatched);
+    if (mcpOutcome) return mcpOutcome;
+    const safe = implement ? await prepareImplementCall(implement, call) : hacker ? await prepareHackerCall(hacker, call) : await prepareReadOnlyCall(root, call);
     signal.throwIfAborted();
     const read = research && researchReadIdentity(safe);
     const cached = research?.reuse(read);
     if (cached) return { result: cached };
     dispatched();
     const options = this.runOptions(call, index);
-    const result = implement ? await executeImplementCall(implement, safe, runToolCall, options) : await executeReadOnlyCall(root, safe, runToolCall, options);
+    const result = implement
+      ? await executeImplementCall(implement, safe, runToolCall, options)
+      : hacker
+        ? await executeHackerCall(hacker, safe, runToolCall, options)
+        : await executeReadOnlyCall(root, safe, runToolCall, options);
     signal.throwIfAborted();
     return { result, read };
   }

@@ -7,6 +7,27 @@ interface SessionSubagentsDeps {
   readonly continueQueue: () => Promise<void>;
   readonly runTurn: (prompt: string) => Promise<{ readonly status: "completed" | "aborted" | "error" }>;
   readonly notifyState: () => void;
+  readonly hackerOrchestration?: (() => boolean) | undefined;
+}
+
+const DEV_WAKE_PROMPT = "Subagent results or messages arrived while the model was idle. Review the delivered evidence and any integrated or held changes, answer messages that need a reply, resolve remaining dependencies, and report the outcome. Do not repeat completed work or stop healthy children.";
+
+function hackerWakePrompt(manager: SubagentManager): string {
+  const summary = manager.orchestrationSummary();
+  const pending = manager.pendingResults().length;
+  const mail = manager.pendingMail().length;
+  const capacity = summary ? summary.liveChildren + summary.freeSlots : manager.capacity;
+  const parts = [
+    "Hacker orchestration wake: child results or messages arrived while the model was idle.",
+    summary ? `phase=${summary.phase} · active_review=${summary.activeReviewKey ? 1 : 0} · queued=${summary.queuedReviews} · live=${summary.liveChildren}/${capacity} · free_slots=${summary.freeSlots} · pending_partitions=${summary.pendingPartitions}` : undefined,
+    pending ? `Review the next queued report (${pending} pending) with subagent.read, merge canonical files, and release it with subagent.reviewDone or subagent.send.` : undefined,
+    summary && summary.freeSlots > 0 && summary.pendingPartitions > 0
+      ? `A worker slot is free and ${summary.pendingPartitions} partition(s) are queued: dispatch the next disjoint partition with subagent.start in the same turn.`
+      : undefined,
+    mail ? "Answer messages that need a reply." : undefined,
+    "Do not repeat completed work, do not probe targets directly, and do not stop healthy children.",
+  ].filter((part): part is string => Boolean(part));
+  return parts.join(" ");
 }
 
 const undelivered = (manager: SubagentManager): readonly string[] => [
@@ -82,10 +103,13 @@ export class SessionSubagents {
       await this.deps.continueQueue();
       return;
     }
+    await this.runWakeTurn(manager, generation);
+  }
+
+  private async runWakeTurn(manager: SubagentManager, generation: number): Promise<void> {
     const pending = new Set(undelivered(manager));
-    const result = await this.deps.runTurn(
-      "Subagent results or messages arrived while the model was idle. Review the delivered evidence and any integrated or held changes, answer messages that need a reply, resolve remaining dependencies, and report the outcome. Do not repeat completed work or stop healthy children.",
-    );
+    const prompt = this.deps.hackerOrchestration?.() ? hackerWakePrompt(manager) : DEV_WAKE_PROMPT;
+    const result = await this.deps.runTurn(prompt);
     if (generation !== this.generation) return;
     this.wakeRequested = result.status === "completed" && undelivered(manager).some((key) => !pending.has(key));
   }

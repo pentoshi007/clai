@@ -2,7 +2,7 @@ import type { ToolCall, ToolResult } from "../../types.js";
 import { selectsAllMcpServers, type McpRuntime } from "../../mcp/runtime.js";
 import type { SingleToolResult } from "./contracts.js";
 import { formatToolContext, saveToolOutput } from "../tool-output-formatting.js";
-import { canManageRea, manageRea } from "../../rea/runtime.js";
+import { canManageRea } from "../../rea/runtime.js";
 import { reaConnection } from "../../rea/connection.js";
 import { REA_SERVER } from "../../rea/workflow.js";
 import { mcpCodeEnabled } from "../../tools/definitions/mcp-code.js";
@@ -52,8 +52,22 @@ function catalogQuery(args: ToolCall["args"]) {
   };
 }
 
+export type McpAgentToolRuntime = Pick<
+  McpRuntime,
+  | "agentList"
+  | "agentSearch"
+  | "agentEnable"
+  | "agentTools"
+  | "agentAdd"
+  | "agentConnect"
+  | "agentLogin"
+  | "agentRea"
+  | "currentTool"
+  | "callTool"
+>;
+
 export const runMcpAgentTool = async (
-  mcp: McpRuntime,
+  mcp: McpAgentToolRuntime,
   call: ToolCall,
   options: { readonly askMode?: boolean; readonly planMode?: boolean; readonly signal?: AbortSignal | undefined } = {},
 ): Promise<ToolResult> => {
@@ -77,10 +91,10 @@ export const runMcpAgentTool = async (
   return configureServer(mcp, call, signal);
 };
 
-function configureServer(mcp: McpRuntime, { name, args }: ToolCall, signal?: AbortSignal): Promise<ToolResult> {
+function configureServer(mcp: McpAgentToolRuntime, { name, args }: ToolCall, signal?: AbortSignal): Promise<ToolResult> {
   if (name === "rea.manage") {
     const action = typeof args.action === "string" ? args.action : "status";
-    return manageRea(mcp, action, signal ? { signal } : {});
+    return mcp.agentRea(action, signal);
   }
   if (name === "mcp.add") {
     return mcp.agentAdd({

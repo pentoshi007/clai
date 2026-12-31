@@ -342,6 +342,7 @@ export function createCompositionRoot(
 
   const session = new SessionController({
     agent: ports.agent,
+    mcp,
     persistence: ports.persistence,
     jobs: ports.jobs,
     interactiveSessions: ports.interactiveSessions,

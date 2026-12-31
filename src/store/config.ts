@@ -94,7 +94,7 @@ import { setCustomDefaultModelResolver, setCustomProviderInfoResolver, setCustom
 import { setCustomDefinitionResolver } from "../llm/custom-profile-resolver.js";
 import { ClaiConfig, findCustomProviderDefSync, getConfig, knownProviderId, store, updateConfig } from "./config/endpoints.js";
 export { getDefaultIdentity, getProviderModel, hasExplicitConfigKey, setActiveSearchProvider, setDefaultIdentity, setDefaultProvider, setExaSearchType, setProviderModel, setThinking } from "./config/settings.js";
-export { MAX_PROVIDER_ENDPOINTS, appendProviderEndpoint, getActiveProviderEndpoint, getProviderEndpoints, setActiveProviderEndpoint, setProviderEndpointDisabled, setProviderEndpoints } from "./config/endpoints.js";
+export { MAX_PROVIDER_ENDPOINTS, appendProviderEndpoint, getActiveProviderEndpoint, getProviderEndpoints, isHackerOrchestrationFeatureEnabled, setActiveProviderEndpoint, setProviderEndpointDisabled, setProviderEndpoints } from "./config/endpoints.js";
 export { findCustomProviderDefSync, getConfig, knownProviderId, updateConfig };
 export {
   clearSubagentModelChain,

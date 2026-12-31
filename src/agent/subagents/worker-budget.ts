@@ -1,18 +1,31 @@
 import type { ToolCall } from "../../types.js";
 import { sanitizeSubagentText } from "../../store/subagents.js";
 import { excerpt } from "./diagnostics.js";
+import { HACKER_CALL_LIMITS, isHackerRole } from "./hacker-types.js";
 import { MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, validWorkerRuntime, type SubagentAssignment, type SubagentPause } from "./types.js";
 
 export const WORKER_IDLE_MS = 30 * 60_000;
+export const WRAP_UP_CALLS = 3;
+export const WRAP_UP_MS = 60_000;
 
-export function workerLimits(run: Pick<SubagentAssignment, "mode" | "maxToolCalls" | "maxRuntimeMs">) {
-  const limit = SUBAGENT_CALL_LIMITS[run.mode ?? "research"];
+export function callLimitFor(run: Pick<SubagentAssignment, "mode" | "role">): number {
+  if (run.role === undefined) return SUBAGENT_CALL_LIMITS[run.mode ?? "research"];
+  if (!isHackerRole(run.role)) throw new Error("role must be a hacker subagent role.");
+  return HACKER_CALL_LIMITS[run.role];
+}
+
+export function workerLimits(run: Pick<SubagentAssignment, "mode" | "maxToolCalls" | "maxRuntimeMs" | "role">) {
+  const limit = callLimitFor(run);
   const calls = run.maxToolCalls ?? limit;
   if (!Number.isSafeInteger(calls) || calls < 1 || calls > limit) throw new Error(`maxToolCalls must be an integer from 1 to ${limit}.`);
   if (run.maxRuntimeMs !== undefined && !validWorkerRuntime(run.maxRuntimeMs)) {
     throw new Error(`maxRuntimeMs must be an integer from 1000 to ${MAX_SUBAGENT_RUNTIME_MS}.`);
   }
   return { calls, duration: run.maxRuntimeMs ?? Infinity };
+}
+
+export function settlementThreshold(limit: number): { readonly calls: number; readonly remainingMs: number } {
+  return { calls: Math.max(1, limit - WRAP_UP_CALLS), remainingMs: WRAP_UP_MS };
 }
 
 export class PauseWorker extends Error {
@@ -29,6 +42,7 @@ export class WorkerSlice {
   private idleAt = this.startedAt + WORKER_IDLE_MS;
   private timer?: ReturnType<typeof setTimeout>;
   private calls = 0;
+  private wrappingUp = false;
   private recentCalls: string[] = [];
   private readonly requestPause = (): void => this.deadline.abort(new PauseWorker("requested"));
 
@@ -47,6 +61,10 @@ export class WorkerSlice {
 
   get remainingCalls(): number {
     return this.limit - this.calls;
+  }
+
+  get remainingMs(): number {
+    return Math.max(0, Math.min(this.idleAt, this.expiresAt) - Date.now());
   }
 
   private arm(): void {
@@ -75,10 +93,14 @@ export class WorkerSlice {
     this.recentCalls = [...this.recentCalls.slice(-1), excerpt(label, 160)];
   }
 
+  beginWrapUp(): void {
+    this.wrappingUp = true;
+  }
+
   checkAfterTool(progressed: boolean): void {
     this.checkTime();
     if (progressed) this.progress();
-    if (this.calls >= this.limit) throw new PauseWorker("tool_calls");
+    if (!this.wrappingUp && this.calls >= this.limit) throw new PauseWorker("tool_calls");
   }
 
   pause(reason: SubagentPause["reason"]): SubagentPause {

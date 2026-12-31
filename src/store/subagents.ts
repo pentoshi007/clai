@@ -7,6 +7,8 @@ import { needsSubagentAttention } from "../agent/subagents/attention.js";
 import { excerpt, TOOL_ACTIVITY_CHARS, TOOL_ACTIVITY_LIMIT } from "../agent/subagents/diagnostics.js";
 import { deliveryEvidence } from "../agent/subagents/handoff.js";
 import { SUBAGENT_CALL_LIMITS, validWorkerRuntime } from "../agent/subagents/types.js";
+import { HACKER_CALL_LIMITS } from "../agent/subagents/hacker-types.js";
+import { sanitizeHackerFields, validHackerFields } from "../agent/subagents/hacker-assignment.js";
 import type { SubagentPause, SubagentEvent, SubagentIntegration, SubagentMessage, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
 import { redactSecrets } from "../llm/provider.js";
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
@@ -134,10 +136,11 @@ function cleanDelivery(run: SubagentRun) {
 const sanitized = new WeakSet<SubagentRun>();
 
 function cleanMessages(messages: readonly SubagentMessage[]): readonly SubagentMessage[] {
-  return Object.freeze(messages.map(({ id, from, text, context, timestamp }) => Object.freeze({
+  return Object.freeze(messages.map(({ id, from, text, context, priority, timestamp }) => Object.freeze({
     id, from, timestamp,
     text: sanitizeSubagentText(text).slice(0, SUBAGENT_LIMITS.prompt),
     ...(context ? { context: sanitizeSubagentText(context).slice(0, SUBAGENT_LIMITS.context) } : {}),
+    ...(priority ? { priority } : {}),
   })));
 }
 
@@ -181,6 +184,7 @@ export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
     ...(validTokenCount(run.contextTokens) ? { contextTokens: run.contextTokens } : {}),
     error: cleanOptional(run.error, 4096),
     ...(run.mode === "implement" ? { mode: "implement" as const, scope: Object.freeze([...(run.scope ?? [])]) } : {}),
+    ...sanitizeHackerFields(run, clean),
     ...(run.workspace ? { workspace: sanitizeWorkspace(run.workspace) } : {}),
     ...(run.integration ? { integration: sanitizeIntegration(run.integration) } : {}),
   };
@@ -249,14 +253,20 @@ function validFollowup(followup: NonNullable<SubagentRun["followup"]>): boolean 
 function validMessages(messages: readonly SubagentMessage[]): boolean {
   return Array.isArray(messages) && messages.length <= SUBAGENT_LIMITS.messages && messages.every((message: SubagentMessage) => message
     && nonblank(message.id, 128) && ["main", "user", "subagent"].includes(message.from) && Number.isFinite(message.timestamp)
-    && nonblank(message.text, SUBAGENT_LIMITS.prompt) && optional(message.context, (text) => bounded(text, SUBAGENT_LIMITS.context)));
+    && nonblank(message.text, SUBAGENT_LIMITS.prompt) && optional(message.context, (text) => bounded(text, SUBAGENT_LIMITS.context))
+    && optional(message.priority, (value) => value === "urgent" || value === "normal"));
+}
+
+function callLimit(run: SubagentRun): number {
+  return run.role ? HACKER_CALL_LIMITS[run.role] : SUBAGENT_CALL_LIMITS[run.mode ?? "research"];
 }
 
 function validAssignment(run: SubagentRun): boolean {
   return nonblank(run.title, SUBAGENT_LIMITS.title) && nonblank(run.prompt, SUBAGENT_LIMITS.prompt) && nonblank(run.cwd, 4096)
-    && optional(run.maxToolCalls, calls => Number.isSafeInteger(calls) && calls > 0 && calls <= SUBAGENT_CALL_LIMITS[run.mode ?? "research"])
+    && optional(run.maxToolCalls, calls => Number.isSafeInteger(calls) && calls > 0 && calls <= callLimit(run))
     && optional(run.maxRuntimeMs, validWorkerRuntime) && optional(run.inbox, validMessages) && optional(run.outbox, validMessages)
-    && optional(run.context, (text) => bounded(text, SUBAGENT_LIMITS.context)) && optional(run.followup, validFollowup);
+    && optional(run.context, (text) => bounded(text, SUBAGENT_LIMITS.context)) && optional(run.followup, validFollowup)
+    && validHackerFields(run);
 }
 
 function validRoute(run: SubagentRun): boolean {
@@ -315,7 +325,7 @@ export function restoreSubagentRun(value: unknown, parentSessionId: string): Sub
   const run: SubagentRun = { ...value, ...restoredInbox(value), recovery: value.events.length || value.report || value.lastKnownSummary ? "history" : "fresh" };
   if (run.status !== "running" && run.status !== "stopping") return sanitizeSubagentRun(run);
   return sanitizeSubagentRun({
-    ...run, status: "stopped", report: undefined, resultAcknowledged: false, deliveredReportChars: 0, error: "Interrupted before completion; restart explicitly.",
+    ...run, status: "stopped", resultAcknowledged: false, deliveredReportChars: 0, error: "Interrupted before completion; restart explicitly.",
     events: [...run.events, { sequence: Math.max(0, ...run.events.map((event) => event.sequence)) + 1, kind: "notice", text: "Interrupted before completion; restart explicitly.", timestamp: Date.now() }],
   });
 }
@@ -393,7 +403,7 @@ export class FileSubagentStore implements SubagentStore {
     }
     let settled = 0;
     return runs.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
-      .filter((run) => needsRetention(run) || settled++ < SUBAGENT_LIMITS.records)
+      .filter((run) => needsRetention(run) || run.role !== undefined || settled++ < SUBAGENT_LIMITS.records)
       .flatMap((run) => restoreSubagentRun(run, parentSessionId) ?? []);
   }
 
@@ -413,7 +423,7 @@ export class FileSubagentStore implements SubagentStore {
     if (names.length <= SUBAGENT_LIMITS.records) return;
     const files = names.map((name) => {
       const record = this.read(directory, name, run.parentSessionId);
-      return { name, active: !!record && needsRetention(record), updatedAt: record?.updatedAt ?? -Infinity, createdAt: record?.createdAt ?? -Infinity, id: record?.id ?? "" };
+      return { name, active: !!record && (needsRetention(record) || record.role !== undefined), updatedAt: record?.updatedAt ?? -Infinity, createdAt: record?.createdAt ?? -Infinity, id: record?.id ?? "" };
     });
     files.sort((a, b) => Number(b.active) - Number(a.active) || Number(b.name === `${hash(run.id)}.json`) - Number(a.name === `${hash(run.id)}.json`) || b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || b.id.localeCompare(a.id));
     for (const file of files.filter((file) => !file.active).slice(SUBAGENT_LIMITS.records)) {
@@ -447,7 +457,7 @@ export class FileSubagentStore implements SubagentStore {
     if (names.length <= MAX_ARCHIVED_ATTEMPTS) return;
     const files = names.map((name) => {
       const record = this.read(directory, name, run.parentSessionId);
-      return { name, retained: !!record && !record.resultAcknowledged, updatedAt: record?.updatedAt ?? -Infinity, attempt: record?.attempt ?? -Infinity, id: record?.id ?? "" };
+      return { name, retained: !!record && (!record.resultAcknowledged || record.role !== undefined), updatedAt: record?.updatedAt ?? -Infinity, attempt: record?.attempt ?? -Infinity, id: record?.id ?? "" };
     });
     files.sort((a, b) => Number(b.retained) - Number(a.retained) || Number(b.name === savedName) - Number(a.name === savedName) || b.updatedAt - a.updatedAt || b.attempt - a.attempt || b.id.localeCompare(a.id));
     for (const file of files.filter((file) => !file.retained).slice(MAX_ARCHIVED_ATTEMPTS)) rmSync(join(directory, file.name), { force: true });

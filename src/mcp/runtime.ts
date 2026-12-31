@@ -89,7 +89,7 @@ function emptySnapshot(): McpSnapshot {
   });
 }
 
-function serverSelected(selection: McpRuntimeSelection, name: string): boolean {
+export function serverSelected(selection: McpRuntimeSelection, name: string): boolean {
   return selection.mode === "all" || (selection.mode === "servers" && selection.serverNames.includes(name));
 }
 
@@ -97,7 +97,7 @@ export function selectsAllMcpServers(target: string | readonly string[] | undefi
   return target === undefined || target === "all" || (typeof target === "string" && target.trim() === "");
 }
 
-function activeTools(snapshot: McpSnapshot, selection: McpRuntimeSelection): McpToolMetadata[] {
+export function activeTools(snapshot: McpSnapshot, selection: McpRuntimeSelection): McpToolMetadata[] {
   if (selection.mode === "off") return [];
   return snapshot.tools
     .filter((tool) => serverSelected(selection, tool.serverName))
@@ -105,7 +105,7 @@ function activeTools(snapshot: McpSnapshot, selection: McpRuntimeSelection): Mcp
     .sort((a, b) => a.canonicalName.localeCompare(b.canonicalName));
 }
 
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
   if (error instanceof McpTransportError) return `${error.kind}: ${error.message}`;
   if (error instanceof Error) return error.message;
   return String(error);
@@ -139,12 +139,12 @@ export function mcpSelectionLabel(selection: McpRuntimeSelection): string {
     : `servers ${selection.serverNames.join(", ")}`;
 }
 
-interface McpView {
+export interface McpView {
   readonly snapshot: McpSnapshot;
   readonly selection: McpRuntimeSelection;
 }
 
-interface McpAgentMode {
+export interface McpAgentMode {
   readonly askMode?: boolean;
   readonly planMode?: boolean;
 }
@@ -161,6 +161,28 @@ export interface McpTurnLease {
 
 function foldToolName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function fallbackToolMetadata(tools: readonly McpToolMetadata[], folded: readonly string[]): McpToolMetadata | undefined {
+  const exact = tools.filter(
+    (tool) => folded.includes(foldToolName(tool.canonicalName)) || folded.includes(foldToolName(tool.wireName)),
+  );
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return undefined;
+  const bare = tools.filter((tool) => folded.some((value) => bareSpellings(tool).includes(value)));
+  return bare.length === 1 ? bare[0] : undefined;
+}
+
+function resolveToolMetadata(view: McpView, name: string, mapped: string): McpToolMetadata | undefined {
+  const direct =
+    view.snapshot.toolsByCanonicalName.get(mapped) ??
+    view.snapshot.toolsByCanonicalName.get(name) ??
+    view.snapshot.toolsByWireName.get(name) ??
+    view.snapshot.toolsByWireName.get(mapped);
+  if (direct) return direct;
+  if (isClientOwnedToolName(name) || isClientOwnedToolName(mapped)) return undefined;
+  const folded = [foldToolName(name), foldToolName(mapped)].filter((value) => value.length > 0);
+  return folded.length === 0 ? undefined : fallbackToolMetadata(view.snapshot.tools, folded);
 }
 
 function bareSpellings(tool: McpToolMetadata): string[] {
@@ -542,11 +564,14 @@ export class McpRuntime {
   }
 
   currentTool(name: string): McpToolMetadata | undefined {
-    const { snapshot, selection } = this.promptView();
-    const tool = snapshot.toolsByCanonicalName.get(name);
-    if (!tool || !serverSelected(selection, tool.serverName)) return;
+    return this.currentToolInView(this.promptView(), name);
+  }
+
+  currentToolInView(view: McpView, name: string): McpToolMetadata | undefined {
+    const tool = view.snapshot.toolsByCanonicalName.get(name);
+    if (!tool || !serverSelected(view.selection, tool.serverName)) return undefined;
     const live = this.state.snapshot.toolsByCanonicalName.get(name);
-    if (!live || !sameToolContract(live, tool) || this.getTool(name) !== tool) return;
+    if (!live || !sameToolContract(live, tool) || this.getToolInView(view, name) !== tool) return undefined;
     return tool;
   }
 
@@ -562,58 +587,43 @@ export class McpRuntime {
     return activeTools(snapshot, selection).filter(tool => !options.askMode || tool.readOnly).map(tool => tool.canonicalName);
   }
 
-  private resolveMetadata(
+  getToolInView(
     view: McpView,
     name: string,
-    mapped: string,
+    options: { includeUnselected?: boolean } = {},
   ): McpToolMetadata | undefined {
-    const direct =
-      view.snapshot.toolsByCanonicalName.get(mapped) ??
-      view.snapshot.toolsByCanonicalName.get(name) ??
-      view.snapshot.toolsByWireName.get(name) ??
-      view.snapshot.toolsByWireName.get(mapped);
-    if (direct) return direct;
-    if (isClientOwnedToolName(name) || isClientOwnedToolName(mapped)) return undefined;
-    const folded = [foldToolName(name), foldToolName(mapped)].filter((value) => value.length > 0);
-    if (folded.length === 0) return undefined;
-    const exact = view.snapshot.tools.filter(
-      (tool) =>
-        folded.includes(foldToolName(tool.canonicalName)) ||
-        folded.includes(foldToolName(tool.wireName)),
-    );
-    if (exact.length === 1) return exact[0];
-    if (exact.length > 1) return undefined;
-    const bare = view.snapshot.tools.filter((tool) =>
-      folded.some((value) => bareSpellings(tool).includes(value)),
-    );
-    return bare.length === 1 ? bare[0] : undefined;
+    const mapped = fromWireName(name) ?? name;
+    const tool = resolveToolMetadata(view, name, mapped);
+    if (!tool) return undefined;
+    if (registeredCanonicalForWire(tool.wireName) !== tool.canonicalName) return undefined;
+    if (!options.includeUnselected && !serverSelected(view.selection, tool.serverName)) return undefined;
+    return tool;
   }
 
   getTool(
     name: string,
     options: { includeUnselected?: boolean } = {},
   ): McpToolMetadata | undefined {
-    const mapped = fromWireName(name) ?? name;
     for (const view of this.views()) {
-      const tool = this.resolveMetadata(view, name, mapped);
-      if (!tool) continue;
-      if (registeredCanonicalForWire(tool.wireName) !== tool.canonicalName) {
-        continue;
-      }
-      if (options.includeUnselected || serverSelected(view.selection, tool.serverName)) return tool;
+      const tool = this.getToolInView(view, name, options);
+      if (tool) return tool;
     }
     return undefined;
   }
 
   unavailableToolMessage(name: string, readOnly = false): string {
-    const known = this.getTool(name, { includeUnselected: true });
+    return this.unavailableToolMessageFor(this.promptView(), name, readOnly);
+  }
+
+  unavailableToolMessageFor(view: McpView, name: string, readOnly = false): string {
+    const known = this.getToolInView(view, name, { includeUnselected: true });
     const canonical = known?.canonicalName ?? fromWireName(name) ?? name;
     if (canonical.startsWith(`mcp.${REA_SERVER}.`)) {
-      const rea = this.reaSelectionHint(this.liveView(), readOnly);
+      const rea = this.reaSelectionHint(view, readOnly);
       if (rea) return `MCP tool ${JSON.stringify(canonical)} is unavailable. ${rea}`;
     }
     if (known) return this.inactiveToolMessage(known, readOnly);
-    const { snapshot, selection } = this.promptView();
+    const { snapshot, selection } = view;
     const active = activeTools(snapshot, selection).filter(tool => !readOnly || tool.readOnly);
     const label = JSON.stringify(compactDescription(name, 150));
     if (!active.length) return `MCP tool ${label} is unavailable: no MCP tools are active for this turn. ${inactiveGuidance({ askMode: readOnly })}`;
@@ -728,6 +738,14 @@ export class McpRuntime {
   ): Promise<ToolResult> {
     const tool = this.getTool(name);
     if (!tool) return { ok: false, exitCode: 1, output: this.unavailableToolMessage(name) };
+    return this.callResolvedTool(tool, args, options);
+  }
+
+  async callResolvedTool(
+    tool: McpToolMetadata,
+    args: Record<string, unknown>,
+    options: McpRequestOptions = {},
+  ): Promise<ToolResult> {
     const live = this.state.snapshot.toolsByCanonicalName.get(tool.canonicalName);
     if (live && !sameToolContract(live, tool)) {
       return {
@@ -751,7 +769,11 @@ export class McpRuntime {
 
   async agentList(options: McpAgentMode = {}): Promise<ToolResult> {
     await this.ensureReady();
-    const state = this.state;
+    return this.listServersFor(this.liveView(), options);
+  }
+
+  listServersFor(view: McpView, options: McpAgentMode = {}): ToolResult {
+    const state = { snapshot: view.snapshot, selection: view.selection };
     const statuses = serverChoices(state.snapshot);
     const lines = [`MCP selection: ${mcpSelectionLabel(state.selection)}.`];
     if (statuses.length === 0) lines.push("No MCP servers are configured.");
@@ -777,7 +799,7 @@ export class McpRuntime {
         ? "Ask the user to select a server with /mcp <server>."
         : "Use mcp.enable with a specific server to start a built-in or select a connected server, then use mcp.call.");
     }
-    const rea = this.reaSelectionHint(this.liveView(), readOnly);
+    const rea = this.reaSelectionHint(view, readOnly);
     if (rea) lines.push(rea);
     return { ok: true, output: lines.join("\n"), exitCode: 0 };
   }
@@ -816,16 +838,20 @@ export class McpRuntime {
   }
 
   agentSearch(query: unknown, mode: McpAgentMode): ToolResult {
+    return this.searchFor(query, mode, this.promptView());
+  }
+
+  searchFor(query: unknown, mode: McpAgentMode, view: McpView): ToolResult {
     if (typeof query !== "string" || !query.trim() || query.length > 500) {
       return { ok: false, exitCode: 1, output: "Expected a search query of 1–500 characters." };
     }
-    const { snapshot, selection } = this.promptView();
+    const { snapshot, selection } = view;
     const available = activeTools(snapshot, selection).filter(tool => !mode.askMode || tool.readOnly);
     const { matches } = searchTools(available, query.trim());
     const loaded: ToolDefinition[] = [];
     let remaining = 12_000;
     for (const tool of withPrerequisites(matches.slice(0, 3), available, 6)) {
-      if (!this.currentTool(tool.canonicalName)) continue;
+      if (!this.currentToolInView(view, tool.canonicalName)) continue;
       const definition = definitionFor(tool);
       const size = JSON.stringify(definition).length + 1;
       if (size > remaining) continue;
@@ -840,11 +866,18 @@ export class McpRuntime {
     options: McpToolQuery & McpAgentMode = {},
   ): Promise<ToolResult> {
     await this.ensureReady();
-    const view = this.liveView();
+    return this.catalogFor(server, options, this.liveView(), this.promptView());
+  }
+
+  catalogFor(
+    server: string | undefined,
+    options: McpToolQuery & McpAgentMode,
+    view: McpView,
+    advertised: McpView,
+  ): ToolResult {
     const resolved = server ? this.manager.resolveServerName(server) ?? server : undefined;
     const tools = view.snapshot.tools.filter(tool => !resolved || tool.serverName === resolved);
     if (!tools.length) return this.emptyCatalog(view, resolved, options.askMode || options.planMode);
-    const advertised = this.promptView();
     return toolCatalogPage(tools, { ...options, server: resolved }, tool => {
       const availability = this.toolAvailability(tool, advertised, options);
       const label = `- ${tool.canonicalName} [${safetyTag(tool)}; ${availability}]`;
@@ -855,7 +888,7 @@ export class McpRuntime {
     }, JSON.stringify([advertised.selection, options.planMode]));
   }
 
-  private enabledSummary(prefix: string, state: McpRuntimeState): string {
+  enabledSummary(prefix: string, state: McpRuntimeState): string {
     const names = activeTools(state.snapshot, state.selection).map(tool => tool.canonicalName);
     if (!names.length) return `${prefix} No callable tools. Check connection status with mcp.list.`;
     const preview = names.length <= ENABLED_TOOL_PREVIEW ? names.join(", ") : "see the current MCP catalog";
@@ -902,7 +935,7 @@ export class McpRuntime {
     return names.length === 1 ? connected : { ...connected, output: `${summary}\n${connected.output}` };
   }
 
-  private async prepareSelection(names: readonly string[], signal?: AbortSignal): Promise<void> {
+  async prepareSelection(names: readonly string[], signal?: AbortSignal): Promise<void> {
     const choices = serverChoices(this.state.snapshot);
     for (const name of names) {
       if (!choices.some((status) => status.name === name)) throw new Error(`Unknown MCP server "${name}".`);
@@ -1014,6 +1047,10 @@ export class McpRuntime {
     }
     const detail = status ? [status.status, status.detail].filter(Boolean).join(" · ") : "not discovered";
     return { ok: false, output: `${base} · status: ${detail}.`, exitCode: 1 };
+  }
+
+  agentRea(action: string, signal?: AbortSignal): Promise<ToolResult> {
+    return manageRea(this, action, signal ? { signal } : {});
   }
 
   async agentLogin(serverName: string): Promise<McpLoginResult> {

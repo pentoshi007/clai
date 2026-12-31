@@ -24,6 +24,7 @@ export interface MetaToolPorts {
   readonly isPlanMode?: boolean;
   readonly identity?: Identity | undefined;
   readonly mode?: Mode | undefined;
+  readonly orchestrationActive?: boolean | undefined;
   readonly markRead: (notificationId: string) => boolean;
   readonly releaseClaim: (notificationId: string) => void;
   readonly queueResponderLedger: (notification: ResponderNotification) => void;
@@ -49,6 +50,7 @@ export const isRunnerMetaTool = (name: string): boolean =>
   RUNNER_META_TOOL_NAMES.has(name) || name === TURN_END_TOOL_NAME;
 
 const turnEndRejection = (ports: MetaToolPorts): string | undefined => {
+  if (ports.orchestrationActive) return `${TURN_END_TOOL_NAME} is disabled in hacker orchestrated mode; the orchestrator gate tracks completion. Continue with the next orchestration step or report status.`;
   if (ports.identity !== "hacker") return `${TURN_END_TOOL_NAME} is only available in the hacker identity.`;
   if (ports.mode === "ask") return `${TURN_END_TOOL_NAME} is only available in agent mode.`;
   if (ports.isPlanMode) return "turn.end is only used in hacker agent mode; in plan mode finish with plan.create.";

@@ -1,31 +1,42 @@
 import type { SubagentManager } from "../../agent/subagents/manager.js";
 import type { SubagentRun } from "../../agent/subagents/types.js";
 import { isLiveSubagentRun, subagentAwaitsIntegration } from "../../agent/subagents/attention.js";
+import { HACKER_ROLE_LABELS } from "../../agent/subagents/hacker-types.js";
 
 export { isLiveSubagentRun, subagentAwaitsIntegration };
 
-export function subagentRunTags(run: SubagentRun): readonly string[] {
+function hackerRunTags(run: SubagentRun): readonly string[] {
+  return run.role ? [HACKER_ROLE_LABELS[run.role], ...(run.reviewState ? [run.reviewState] : [])] : [];
+}
+
+const tagCount = (value: number, noun: string): string => `${value} ${noun}${value === 1 ? "" : "s"}`;
+
+function heldTag(integration: SubagentRun["integration"]): string {
+  const state = integration?.status === "failed" ? "integration failed" : "changes held";
+  return integration?.status === "conflict" ? `conflict in ${tagCount(integration.conflicts?.length ?? 0, "file")}` : state;
+}
+
+function settledTagLabel(integration: NonNullable<SubagentRun["integration"]>): string {
+  const files = tagCount(integration.files.length, "file");
+  if (integration.status === "applied") return integration.markers?.length ? `merged ${files} · ${tagCount(integration.markers.length, "conflict marker file")}` : `merged ${files}`;
+  const labels: Record<string, string> = {
+    none: "no changes", discarded: "discarded", direct: `edited ${files} in place`,
+    failed: "integration failed", held: "changes held", conflict: "conflict",
+  };
+  return labels[integration.status] ?? "changes held";
+}
+
+function implementRunTags(run: SubagentRun): readonly string[] {
   if (run.mode !== "implement") return [];
-  const integration = run.integration;
-  const count = (value: number, noun: string): string => `${value} ${noun}${value === 1 ? "" : "s"}`;
   if (isLiveSubagentRun(run)) return ["implement", run.workspace?.isolation === "worktree" ? "isolated" : run.workspace ? "in place" : "preparing"];
-  if (subagentAwaitsIntegration(run)) {
-    const state = integration?.status === "failed" ? "integration failed" : "changes held";
-    const label = integration?.status === "conflict" ? `conflict in ${count(integration.conflicts?.length ?? 0, "file")}` : state;
-    return ["implement", label, "/subagents apply|discard"];
-  }
-  if (!integration) return ["implement"];
-  const files = count(integration.files.length, "file");
-  const label = {
-    applied: integration.markers?.length ? `merged ${files} · ${count(integration.markers.length, "conflict marker file")}` : `merged ${files}`,
-    none: "no changes",
-    discarded: "discarded",
-    direct: `edited ${files} in place`,
-    failed: "integration failed",
-    held: "changes held",
-    conflict: "conflict",
-  }[integration.status];
-  return ["implement", label];
+  if (subagentAwaitsIntegration(run)) return ["implement", heldTag(run.integration), "/subagents apply|discard"];
+  if (!run.integration) return ["implement"];
+  return ["implement", settledTagLabel(run.integration)];
+}
+
+export function subagentRunTags(run: SubagentRun): readonly string[] {
+  if (run.role) return hackerRunTags(run);
+  return implementRunTags(run);
 }
 
 export function watchSubagents(

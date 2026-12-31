@@ -14,9 +14,25 @@ export interface InvalidToolCall {
   readonly result: ToolResult;
 }
 
+type McpToolLookup = Pick<McpRuntime, "getTool" | "unavailableToolMessage">;
+
+const mcpCallDetail = (
+  name: unknown,
+  args: unknown,
+  mcpRuntime: McpToolLookup | undefined,
+  mode: Mode | undefined,
+): string => {
+  if (typeof name !== "string" || !name.trim()) return 'The "name" field must be the exact MCP tool name returned by mcp.tools.';
+  if (!args || typeof args !== "object" || Array.isArray(args)) return 'The "arguments" field must be a JSON object matching the tool schema.';
+  if (!mcpRuntime) return "The MCP runtime is unavailable for this turn.";
+  const tool = mcpRuntime.getTool(name);
+  if (tool) return `Use the exact target name ${JSON.stringify(tool.canonicalName)} with the same arguments.`;
+  return mcpRuntime.unavailableToolMessage(name, mode === "ask" || mode === "plan");
+};
+
 export const invalidToolCall = (
   call: ToolCall,
-  mcpRuntime?: McpRuntime,
+  mcpRuntime?: McpToolLookup,
   mode?: Mode,
 ): InvalidToolCall | undefined => {
   if (call.args?.__nativeParseError) {
@@ -28,21 +44,7 @@ export const invalidToolCall = (
     return { reason, result: { ok: false, output: reason, exitCode: 1 } };
   }
   if (call.name === "mcp.call") {
-    const name = call.args.name;
-    const args = call.args.arguments;
-    let detail: string;
-    if (typeof name !== "string" || !name.trim()) {
-      detail = 'The "name" field must be the exact MCP tool name returned by mcp.tools.';
-    } else if (!args || typeof args !== "object" || Array.isArray(args)) {
-      detail = 'The "arguments" field must be a JSON object matching the tool schema.';
-    } else if (mcpRuntime) {
-      const tool = mcpRuntime.getTool(name);
-      detail = tool
-        ? `Use the exact target name ${JSON.stringify(tool.canonicalName)} with the same arguments.`
-        : mcpRuntime.unavailableToolMessage(name, mode === "ask" || mode === "plan");
-    } else {
-      detail = "The MCP runtime is unavailable for this turn.";
-    }
+    const detail = mcpCallDetail(call.args.name, call.args.arguments, mcpRuntime, mode);
     const reason =
       "mcp.call requires an active MCP tool's exact dotted or wire name and an arguments object. " + detail;
     return { reason, result: { ok: false, output: reason, exitCode: 1 } };

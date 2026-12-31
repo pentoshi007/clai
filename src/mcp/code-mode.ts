@@ -134,7 +134,9 @@ function parseResult(output: string): unknown {
   }
 }
 
-function readTarget(mcp: McpRuntime, name: string) {
+type McpReadCallHost = Pick<McpRuntime, "currentTool" | "callTool">;
+
+function readTarget(mcp: McpReadCallHost, name: string) {
   const tool = mcp.currentTool(name);
   if (!tool?.readOnly || tool.destructive || tool.serverName === REA_SERVER) {
     throw Error(`Expected an active, unchanged read-only MCP tool: ${name}. Use mcp.call for other tools.`);
@@ -142,7 +144,7 @@ function readTarget(mcp: McpRuntime, name: string) {
   return tool;
 }
 
-export async function executeMcpCode(mcp: McpRuntime, code: unknown, signal?: AbortSignal): Promise<ToolResult> {
+export async function executeMcpCode(mcp: McpReadCallHost, code: unknown, signal?: AbortSignal): Promise<ToolResult> {
   const deadline = AbortSignal.timeout(90_000);
   const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
   try {

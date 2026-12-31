@@ -28,6 +28,7 @@ const REASONING_DESCRIPTIONS: Record<string, string> = {
 };
 
 const ULTRA_DESCRIPTION = "highest effort this model supports + orchestration · costs more";
+const ULTRA_HACKER_DESCRIPTION = "highest effort this model supports + hacker multi-agent orchestration (recon → testers → reviewer → validator → reporters) · costs more";
 const EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const EFFORT_USAGE = "usage: /effort [on|off|minimal|low|medium|high|xhigh|max|ultra]";
 
@@ -133,11 +134,11 @@ function offersUltra(provider: ProviderId, values: readonly string[]): boolean {
   return provider !== "subq" && values.some((value) => EFFORT_LEVELS.includes(value));
 }
 
-function reasoningOptions(provider: ProviderId, model: string, values: readonly string[], current: ReasoningPreference): PickerOption[] {
+function reasoningOptions(provider: ProviderId, model: string, values: readonly string[], current: ReasoningPreference, hacker = false): PickerOption[] {
   const showUltra = offersUltra(provider, values);
   const usesUltra = showUltra && current.enabled && current.ultra;
   const activeEffort = usesUltra ? "ultra" : shownEffort(provider, model, current);
-  const descriptions: Readonly<Record<string, string>> = { ...REASONING_DESCRIPTIONS, on: "enable reasoning", ultra: ULTRA_DESCRIPTION };
+  const descriptions: Readonly<Record<string, string>> = { ...REASONING_DESCRIPTIONS, on: "enable reasoning", ultra: hacker ? ULTRA_HACKER_DESCRIPTION : ULTRA_DESCRIPTION };
   return (showUltra ? [...values, "ultra"] : values).map((value) => ({
     value,
     label: value,
@@ -211,7 +212,7 @@ function showReasoningPicker(services: AppServices, invocation: CommandInvocatio
     applyReasoning(services, value);
     return;
   }
-  const options = reasoningOptions(provider, model, values, services.session.getState().thinking)
+  const options = reasoningOptions(provider, model, values, services.session.getState().thinking, services.session.identity === "hacker")
     .filter((option) => option.value !== "ultra" || !isSubagentSession(services.session));
   if (options.length === 0) {
     const detail = usesLiveCatalog(provider) || Object.hasOwn(REFRESHING_EFFORT_LABELS, provider) ? "has no advertised effort controls · try /model refresh" : "uses reasoning without adjustable effort controls";

@@ -36,6 +36,7 @@ import { ResponderClaimLedger } from "./turn/responder-claims.js";
 import { buildSystemSections } from "./turn/system-sections.js";
 import { orchestrationContext } from "./subagents/tools.js";
 import { resolveSubagentStrategy } from "./subagents/strategy.js";
+import { isHackerOrchestrationActive } from "./subagents/hacker-types.js";
 import { createToolRouting, shouldUseCompactSystemPrompt } from "./turn/tool-routing.js";
 import { DEFAULT_IDENTITY, type Identity } from "../identity.js";
 import { runSingleTool } from "./turn/tool-execution/single-tool.js";
@@ -81,7 +82,7 @@ import {
   type ResponderNotification,
 } from "../tools/jobs.js";
 import { scratchDirFor } from "../prompts/index.js";
-import { getConfig, getProviderModel } from "../store/config.js";
+import { getConfig, getProviderModel, isHackerOrchestrationFeatureEnabled } from "../store/config.js";
 import {
   beginSessionWorkspace,
   getActiveSessionWorkspace,
@@ -347,12 +348,38 @@ async function prepareTurn(prompt: string, options: AgentRunOptions, output: Tur
 
 type Turn = Awaited<ReturnType<typeof prepareTurn>>;
 
+function isOrchestrationActiveForTurn(turn: Turn, orchestrating: boolean): boolean {
+  return isHackerOrchestrationActive({
+    identity: turn.identity,
+    mode: turn.mode,
+    isPlanMode: turn.isPlanMode,
+    orchestrationEnabled: orchestrating,
+    featureEnabled: isHackerOrchestrationFeatureEnabled(turn.config),
+  });
+}
+
+function orchestrationSection(turn: Turn, orchestrating: boolean, orchestrationActive: boolean): string {
+  const { session, loop } = turn;
+  const strategy = orchestrating ? resolveSubagentStrategy({ provider: loop.provider, model: loop.model }, turn.config) : undefined;
+  const summary = orchestrationActive ? session.subagents?.orchestrationSummary() : undefined;
+  const hacker = orchestrationActive
+    ? {
+        live: summary?.liveChildren ?? 0, capacity: session.subagents?.capacity ?? 0,
+        ...(summary ? { phase: summary.phase, activeReview: summary.activeReviewKey ? 1 : 0, queued: summary.queuedReviews, pendingPartitions: summary.pendingPartitions, freeTesterSlots: summary.freeTesterSlots } : {}),
+      }
+    : undefined;
+  return orchestrationContext(orchestrating, strategy, session.subagents?.capacity, hacker);
+}
+
 async function composeConversation(turn: Turn, reaContext: string | undefined) {
-  const { prompt, mode, options, activePlan, session, instructions, route, loop } = turn;
+  const { prompt, mode, options, activePlan, session, instructions, route } = turn;
   const nativeToolsActive = route.nativeToolsActive();
   const mcp = createMcpTurnContext(options.mcp, mode, nativeToolsActive, prompt, route.effectiveLimit);
+  const orchestrating = session.subagents?.enabled ?? false;
+  const orchestrationActive = isOrchestrationActiveForTurn(turn, orchestrating);
   const { sections, pentestSession } = await buildSystemSections({
     ...turn.classification, prompt, mode, identity: turn.identity, plan: activePlan, isPlanMode: turn.isPlanMode,
+    orchestrationActive,
     history: options.history, previousTurn: options.previousTurn, sessionId: session.sessionId,
     projectContext: turn.projectContext, destinationHint: turn.workspace.destinationHint, workIntent: turn.workspace.workIntent,
     executionRulesInSystem: route.executionRulesInSystem, inputTokenBudget: route.inputTokenBudget,
@@ -360,9 +387,7 @@ async function composeConversation(turn: Turn, reaContext: string | undefined) {
     getMcpContext: mcp.getMcpContext, getProjectRoot: getActiveProjectRoot,
     getRunningJobs: turn.runningJobs, getRecentJobs: turn.recentJobs,
   });
-  const orchestrating = session.subagents?.enabled ?? false;
-  const strategy = orchestrating ? resolveSubagentStrategy({ provider: loop.provider, model: loop.model }, turn.config) : undefined;
-  sections.push(orchestrationContext(orchestrating, strategy, session.subagents?.capacity));
+  sections.push(orchestrationSection(turn, orchestrating, orchestrationActive));
   if (reaContext) sections.push(reaContext);
   const planContextTracker = getReliabilityPolicy().planDeltas
     ? (session.planContextTracker ??= createPlanContextTracker(turn.identity)) : undefined;
