@@ -47,12 +47,20 @@ function hasInspectionSideEffects(name: string, args: string[]): boolean {
   return flags.some(arg => /^-[^-]*o|^--(?:output|compress-program)(?:=|$)/.test(arg));
 }
 
+function printsLineRange([flag, range, ...paths]: string[]): boolean {
+  return flag === "-n" && /^\d+(?:,\d+)?p$/.test(range ?? "") && paths.every(path => !path.startsWith("-"));
+}
+
+function searchesTrackedText([command, ...args]: string[]): boolean {
+  if (command !== "grep" || !args.length) return false;
+  return args.every(arg => !arg.startsWith("-") || arg === "--" || /^-[nFiIlw]+$/.test(arg));
+}
+
 export function isReadOnlyInspection(name: string, args: string[]): boolean {
   if (name === "command") return args[0] === "-v" && args.length > 1;
-  if (name === "sed") {
-    const [flag, range, ...paths] = args;
-    return flag === "-n" && /^\d+(?:,\d+)?p$/.test(range ?? "") && paths.every(path => !path.startsWith("-"));
-  }
+  if (name === "sed") return printsLineRange(args);
+  if (name === "git") return searchesTrackedText(args);
+  if (name === "printf") return args[0] === "%s" || args[0] === "%s\\n";
   return INSPECTION_COMMANDS.has(name) && !hasInspectionSideEffects(name, args);
 }
 

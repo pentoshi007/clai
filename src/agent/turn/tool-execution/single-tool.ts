@@ -61,9 +61,10 @@ function engagementTargetHosts(subagents: SingleToolDeps["session"]["subagents"]
   return [...hosts];
 }
 
-async function mainAgentTargetProbe(call: ToolCall, sessionId: string, knownHosts: string[]): Promise<boolean> {
-  const scope = await loadScopeForSession(sessionId);
-  return isMainAgentTargetCall(call, scope, knownHosts);
+async function mainAgentTargetProbe(call: ToolCall, session: SingleToolDeps["session"]): Promise<boolean> {
+  if (call.name !== "web.fetch" && call.name !== "mcp.call") return isMainAgentTargetCall(call, undefined, []);
+  const scope = await loadScopeForSession(session.sessionId);
+  return isMainAgentTargetCall(call, scope, engagementTargetHosts(session.subagents));
 }
 
 const safeScopeTargetForToolCall = (call: ToolCall): string | undefined => {
@@ -141,8 +142,8 @@ export const runSingleTool = async (
     orchestrationEnabled: deps.session.subagents?.enabled === true,
     featureEnabled: isHackerOrchestrationFeatureEnabled(getConfig()),
   });
-  if (hackerOrchestration && await mainAgentTargetProbe(call, deps.session.sessionId, engagementTargetHosts(deps.session.subagents))) {
-    const reason = "Hacker orchestration: the main agent manages, analyzes, evaluates and orchestrates; it does not probe targets directly. Delegate this target interaction to a hacker_recon, hacker_tester or hacker_validator child with subagent.start.";
+  if (hackerOrchestration && await mainAgentTargetProbe(call, deps.session)) {
+    const reason = "Direct target interaction is restricted during orchestration. For follow-ups, use saved evidence, local checks or requested report edits directly. Do not start another assignment just to answer a question.";
     const result: ToolResult = { ok: false, exitCode: 1, output: reason };
     deps.loopGuard.recordAttempt(deps.step(), call.name, call.args, false, 1, reason);
     deps.emitToolResult(toolEventId, result, reason);
