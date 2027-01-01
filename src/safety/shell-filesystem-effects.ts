@@ -253,10 +253,31 @@ function heredocRunsCommands(segments: readonly PermissionSegment[], index: numb
   return shells.has(base) || base === "ssh" || pipedIntoShell;
 }
 
+function closingParen(text: string, start: number): number {
+  let depth = 1;
+  for (let index = start; index < text.length; index += 1) {
+    if (text[index] === "(") depth += 1;
+    else if (text[index] === ")" && --depth === 0) return index;
+  }
+  return text.length;
+}
+
+function substitutions(text: string): string[] {
+  const found = [...text.matchAll(/(?<!\\)`([^`]*)`/g)].map((match) => match[1]!);
+  for (let index = text.indexOf("$("); index >= 0; index = text.indexOf("$(", index + 2)) {
+    if (text[index - 1] !== "\\") found.push(text.slice(index + 2, closingParen(text, index + 2)));
+  }
+  return found;
+}
+
 function analyzeHeredoc(walk: SegmentWalk, index: number, base: string): void {
-  const heredoc = walk.syntax.segments[index]!.heredoc;
-  if (heredoc === undefined || walk.depth >= 4 || !heredocRunsCommands(walk.syntax.segments, index, base)) return;
-  mergeEffects(walk.effects, shellFilesystemEffects(heredoc, walk.cwd, walk.depth + 1, { windowsShell: walk.windowsShell }));
+  const { heredoc, heredocExpands } = walk.syntax.segments[index]!;
+  if (heredoc === undefined || walk.depth >= 4) return;
+  const runs = heredocRunsCommands(walk.syntax.segments, index, base);
+  const commands = runs ? [heredoc] : heredocExpands ? substitutions(heredoc) : [];
+  for (const command of commands) {
+    mergeEffects(walk.effects, shellFilesystemEffects(command, walk.cwd, walk.depth + 1, { windowsShell: walk.windowsShell }));
+  }
 }
 
 function walkSegment(walk: SegmentWalk, index: number): void {

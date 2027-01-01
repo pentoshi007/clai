@@ -9,6 +9,7 @@ export interface PermissionSegment {
   readonly words: readonly PermissionWord[];
   readonly piped: boolean;
   readonly heredoc?: string;
+  readonly heredocExpands?: boolean;
 }
 
 export interface PermissionSyntax {
@@ -24,6 +25,7 @@ interface HeredocOwner {
 
 interface PendingHeredoc extends HeredocOwner {
   readonly delimiter: string;
+  readonly expands: boolean;
 }
 
 interface HeredocBody {
@@ -42,6 +44,7 @@ interface LexState {
   quote: string;
   ansiC: boolean;
   undecoded: boolean;
+  quotedWord: boolean;
   bodiesUnknown: boolean;
   uncertain: boolean;
   successChain: boolean;
@@ -86,7 +89,7 @@ function queueHeredoc(state: LexState): void {
   if (!state.delimiterFor) return;
   state.bodiesUnknown ||= state.undecoded;
   if (state.bodiesUnknown) state.heredocs = [];
-  else state.heredocs.push({ ...state.delimiterFor, delimiter: state.word });
+  else state.heredocs.push({ ...state.delimiterFor, delimiter: state.word, expands: !state.quotedWord });
   state.delimiterFor = undefined;
 }
 
@@ -96,6 +99,7 @@ function resetWord(state: LexState): void {
   state.dynamic = false;
   state.homeExpansion = false;
   state.undecoded = false;
+  state.quotedWord = false;
 }
 
 function flushWord(state: LexState): void {
@@ -169,16 +173,17 @@ function readHeredocBody(command: string, start: number, heredoc: PendingHeredoc
   return { text: lines.join("\n"), next: position, terminated: false };
 }
 
-function attachHeredoc(state: LexState, index: number, text: string): void {
+function attachHeredoc(state: LexState, { segment: index, expands }: PendingHeredoc, text: string): void {
   const segment = state.segments[index]!;
-  state.segments[index] = { ...segment, heredoc: segment.heredoc === undefined ? text : `${segment.heredoc}\n${text}` };
+  const heredoc = segment.heredoc === undefined ? text : `${segment.heredoc}\n${text}`;
+  state.segments[index] = { ...segment, heredoc, ...(expands || segment.heredocExpands ? { heredocExpands: true } : {}) };
 }
 
 function consumeHeredocBodies(command: string, start: number, state: LexState): number {
   let position = start;
   for (const heredoc of state.heredocs.splice(0)) {
     const body = readHeredocBody(command, position, heredoc);
-    attachHeredoc(state, heredoc.segment, body.text);
+    attachHeredoc(state, heredoc, body.text);
     if (!body.terminated) {
       state.uncertain = true;
       return command.length;
@@ -240,6 +245,7 @@ function consumeUnquotedChar(command: string, index: number, state: LexState): n
   const next = command[index + 1];
   if (QUOTE_CHARS.has(char)) {
     state.started = true;
+    state.quotedWord = true;
     state.quote = char;
     return index;
   }
@@ -262,6 +268,7 @@ function consumeUnquotedChar(command: string, index: number, state: LexState): n
 
 function consumeEscape(next: string | undefined, state: LexState): void {
   state.started = true;
+  state.quotedWord = true;
   if (next === undefined) state.uncertain = true;
   else if (next !== "\n") state.word += next;
 }
@@ -282,6 +289,7 @@ function consumeDollarQuote(command: string, index: number, state: LexState): nu
   if (command[index] !== "$" || !state.posixShell || (quote !== "'" && quote !== '"')) return undefined;
   state.started = true;
   state.dynamic = true;
+  state.quotedWord = true;
   state.quote = quote;
   state.ansiC = quote === "'";
   return index + 1;
@@ -322,7 +330,7 @@ export function permissionShellSyntax(command: string, options: { readonly windo
   const windowsShell = options.windowsShell === true;
   const state: LexState = {
     segments: [], words: [], word: "", started: false, dynamic: false,
-    homeExpansion: false, quote: "", ansiC: false, undecoded: false, bodiesUnknown: false, uncertain: false, successChain: true, piped: false,
+    homeExpansion: false, quote: "", ansiC: false, undecoded: false, quotedWord: false, bodiesUnknown: false, uncertain: false, successChain: true, piped: false,
     posixShell: !windowsShell, delimiterFor: undefined, heredocs: [],
   };
   for (let i = 0; i < command.length; i++) {

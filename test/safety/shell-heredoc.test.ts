@@ -103,6 +103,14 @@ describe("heredoc bodies in shell permission parsing", () => {
     expect(permissionShellSyntax(command).uncertain).toBe(true);
   });
 
+  it("checks command substitutions in an unquoted heredoc body, which the shell expands", () => {
+    expect(writes("cat <<EOF > out.txt\nhello $(touch owned.txt) > ignored\nEOF")).toEqual(["out.txt", "owned.txt"]);
+    expect(deletes("cat <<EOF\n`rm -rf gone`\nEOF")).toContain("gone");
+    expect(writes("cat <<'EOF'\n$(touch owned.txt)\nEOF")).toEqual([]);
+    expect(writes("cat <<\\EOF\n$(touch owned.txt)\nEOF")).toEqual([]);
+    expect(writes("cat <<EOF\n\\$(touch owned.txt) and $((1 + 2))\nEOF")).toEqual([]);
+  });
+
   it("reads no later heredoc body once a terminator cannot be decoded", () => {
     const command = "cat <<$'\\u00e9' <<B\nB\ncat <<HIDE\n\u00e9\nB\ntouch hidden.txt\nHIDE";
     expect(writes(command)).toContain("hidden.txt");
