@@ -46,18 +46,3 @@ export function isWorkerInspection(call: ToolCall): boolean {
     return Boolean(name && isReadOnlyInspection(name, args));
   });
 }
-
-export function checkWorktreeCommand(call: ToolCall): void {
-  if (inventory(call)) return;
-  const segments = workerSegments(call);
-  if (!segments.length) throw new Error("Use a simple foreground check with quoted globs, no redirection or dynamic commands.");
-  for (const { words } of segments) {
-    const [head, ...args] = words.map(word => word.value);
-    const name = head?.split(/[\\/]/).at(-1)?.toLowerCase().replace(/\.(?:exe|cmd)$/, "");
-    if (name === "git" && !gitInspection(args)) throw new Error("Only read-only Git inspection is allowed in a worker checkout.");
-    const action = args.find(arg => !arg.startsWith("-"));
-    if (name && /^(npm|yarn|pnpm|bun|pip3?|cargo|gem|composer)$/.test(name) && /^(i|install|ci|add|remove|uninstall|upgrade|update|link|publish)$/.test(action ?? "")) {
-      throw new Error("Do not change dependencies from a worker checkout. Report the required change to the parent.");
-    }
-  }
-}

@@ -112,7 +112,7 @@ function collectWriteTargets(command: string, args: readonly PermissionWord[], c
   effects.uncertainWrite ||= destinations.length === 0 || args.some(({ dynamic, value }) => dynamic || /^-t|^--(?:target-directory|reference|size)(?:=|$)/.test(value));
 }
 
-function gitSubcommandIndex(args: readonly PermissionWord[]): number {
+export function gitSubcommandIndex(args: readonly PermissionWord[]): number {
   let index = 0;
   while (index < args.length && args[index]!.value.startsWith("-")) {
     index += gitValueOptions.has(args[index]!.value) ? 2 : 1;

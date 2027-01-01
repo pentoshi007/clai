@@ -8,7 +8,8 @@ import { parseFsReadInput } from "../../tools/fs/read-input.js";
 import { prepareReadOnlyCall, READ_ONLY_TOOLS, workerToolResult, type ReadOnlyRegistry } from "./read-only-tools.js";
 import { displayScope, scopeContains } from "./scope.js";
 import { checkWorkspaceTarget, shellWrites } from "./write-boundary.js";
-import { checkWorktreeCommand, isWorkerInspection } from "./inspection.js";
+import { childCommandRefusal } from "./child-shell-policy.js";
+import { isWorkerInspection } from "./inspection.js";
 import type { SubagentSibling, SubagentToolAuthorizer, SubagentWorkspace } from "./types.js";
 import { isLinkedPath, rewriteWorkspaceCommand, sourcePath, sourceWorkspaceCommand, workspacePath } from "./workspace.js";
 
@@ -84,25 +85,39 @@ function prepareMutation(context: ImplementCallContext, call: ToolCall): ToolCal
   return { name: call.name, args: { ...args, path: writablePath(context, args.path) } };
 }
 
+function shellCwd(workspace: SubagentWorkspace, value: unknown): string {
+  const cwd = typeof value === "string" && value.trim() ? workspacePath(workspace, value.trim()) : workspace.cwd;
+  if (sourcePath(workspace, cwd) === undefined || isLinkedPath(workspace, cwd)) {
+    throw new Error(`Command denied: cwd ${value} is outside your workspace ${workspace.cwd}.`);
+  }
+  return cwd;
+}
+
+function shellTimeout(value: unknown): number {
+  const requested = typeof value === "number" && Number.isFinite(value) && value > 0 ? value : SHELL_DEFAULT_TIMEOUT_MS;
+  return Math.min(Math.max(1000, Math.trunc(requested)), SHELL_MAX_TIMEOUT_MS);
+}
+
+function checkShellPolicy(workspace: SubagentWorkspace, call: ToolCall, cwd: string): void {
+  if (workspace.isolation === "worktree") {
+    const refusal = childCommandRefusal(String(call.args.command), { isolation: "worktree", windowsShell: process.platform === "win32" });
+    if (refusal) throw new Error(refusal);
+    return;
+  }
+  if (!isWorkerInspection(call)) throw new Error("Shared workspace: use inspection commands only. Hand off executable checks to the parent.");
+  if (shellWrites(call, cwd).length) throw new Error("Use scoped filesystem tools for edits, not shell writes.");
+}
+
 function prepareShell(context: ImplementCallContext, call: ToolCall): ToolCall {
   const args = record(call.args);
   const command = typeof args.command === "string" ? args.command.trim() : "";
   if (!command) throw new Error("Invalid command");
   const { workspace } = context;
-  const cwd = typeof args.cwd === "string" && args.cwd.trim() ? workspacePath(workspace, args.cwd.trim()) : workspace.cwd;
-  if (sourcePath(workspace, cwd) === undefined || isLinkedPath(workspace, cwd)) {
-    throw new Error(`Command denied: cwd ${args.cwd} is outside your workspace ${workspace.cwd}.`);
-  }
-  const requested = typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs) && args.timeoutMs > 0 ? args.timeoutMs : SHELL_DEFAULT_TIMEOUT_MS;
+  const cwd = shellCwd(workspace, args.cwd);
   const prepared = { name: call.name, args: {
-    command: rewriteWorkspaceCommand(workspace, command), cwd,
-    timeoutMs: Math.min(Math.max(1000, Math.trunc(requested)), SHELL_MAX_TIMEOUT_MS),
+    command: rewriteWorkspaceCommand(workspace, command), cwd, timeoutMs: shellTimeout(args.timeoutMs),
   } };
-  if (workspace.isolation === "shared" && !isWorkerInspection(prepared)) {
-    throw new Error("Shared workspace: use inspection commands only. Hand off executable checks to the parent.");
-  }
-  if (workspace.isolation === "worktree") checkWorktreeCommand(prepared);
-  if (shellWrites(prepared, cwd).length) throw new Error("Use scoped filesystem tools for edits, not shell writes.");
+  checkShellPolicy(workspace, prepared, cwd);
   return prepared;
 }
 
