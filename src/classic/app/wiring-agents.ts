@@ -86,13 +86,14 @@ function railAction({ agentRailHitRegion: region }: WiringHost, event: MouseEven
 function handleFindingsMouse(host: WiringHost, event: MouseEvent): boolean {
   const region = host.findingsHitRegion;
   if (!region || event.x < region.left || event.x >= region.left + region.width) return false;
-  const index = region.indices[event.y - region.top];
-  if (index === undefined) return false;
+  const row = event.y - region.top;
+  if (row < 0 || row >= region.height) return false;
   if (event.scroll) {
-    host.panels.scrollFindings(region.columns, region.indices.length, event.scroll === "up" ? -3 : 3);
+    host.panels.scrollFindings(region.columns, region.height, event.scroll === "up" ? -3 : 3);
     return true;
   }
-  if (index < 0 || !isPress(event)) return false;
+  const index = region.indices[row];
+  if (index === undefined || index < 0 || !isPress(event)) return false;
   host.services.focus.focusRegion("plan");
   host.panels.toggleFindingAt(index);
   return true;

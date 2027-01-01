@@ -369,7 +369,7 @@ function usePanelSlot(
     const visible = visibleFindings(plan, panel.plan, shellWidth, panelBodyHeight(layout.plan));
     wiring.findingsHitRegion = {
       left: shellPadding + origin.left, top: panelTop - layout.plan + origin.top,
-      columns: shellWidth, width: panelBodyWidth(shellWidth), indices: visible.map(row => row.detail ? -1 : row.index),
+      columns: shellWidth, width: panelBodyWidth(shellWidth), height: panelBodyHeight(layout.plan), indices: visible.map(row => row.detail ? -1 : row.index),
     };
     return () => { wiring.findingsHitRegion = undefined; };
   }, [wiring, expanded, layout.plan, plan, panel.plan, shellWidth, shellPadding, panelTop]);

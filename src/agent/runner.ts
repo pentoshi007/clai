@@ -507,7 +507,7 @@ function turnCompaction(turn: Turn, conversation: Conversation, progress: Progre
     pendingNotifications: turn.pendingNotifications, runningJobs: turn.runningJobs, recentJobs: turn.recentJobs,
     subagents: () => session.subagents?.list() ?? [],
     orchestration: () => collectManagerOrchestrationState(session.subagents, isOrchestrationActiveForTurn(turn, session.subagents?.enabled === true)),
-    orchestrationActive: () => Boolean(session.subagents?.enabled || session.subagents?.orchestrationState()),
+    orchestrationActive: () => session.subagents?.enabled === true,
     requestSnapshot: () => loop.lastSuccessfulRequestSnapshot,
     measureRequestTokens: route.measureRequestTokens, thinking: () => thinking,
     outputReserve: toolsAttached => stepBudget({

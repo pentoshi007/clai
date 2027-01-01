@@ -116,7 +116,7 @@ export class SubagentMcp {
     if (!this.controlNames.has(call.name)) {
       return deniedResult(`Tool ${call.name} is not available for this subagent. Available MCP controls: ${[...this.controlNames].join(", ")}.`);
     }
-    if (call.name === "rea.manage" && !isReadOnlyMcpAgentTool(call)) {
+    if (call.name === "rea.manage" && !isReadOnlyMcpAgentTool(call) && call.args.action !== "enable") {
       return deniedResult("Only the parent can change REA settings. Request the change via main.send.");
     }
     if (!isReadOnlyMcpAgentTool(call)) {

@@ -1,5 +1,3 @@
-import { basename } from "node:path";
-
 export interface CommandWord {
   readonly value: string;
 }
@@ -7,6 +5,7 @@ export interface CommandWord {
 export const deleteCommands: ReadonlySet<string> = new Set([
   "rm",
   "rmdir",
+  "rd",
   "unlink",
   "del",
   "erase",
@@ -97,7 +96,9 @@ const inlineCodeFlag = /^(?:-[A-Za-z]*[ceErp]|--(?:eval|print|command|execute)|-
 const commandLookupFlag = /^-[A-Za-z]*[vV]/;
 
 export function commandName(word: CommandWord | undefined): string {
-  return basename(word?.value ?? "").toLowerCase();
+  const raw = word?.value ?? "";
+  const base = raw.slice(Math.max(raw.lastIndexOf("/"), raw.lastIndexOf("\\")) + 1).toLowerCase();
+  return base.endsWith(".exe") ? base.slice(0, -4) : base;
 }
 
 export function commandIndex(words: readonly CommandWord[]): number {

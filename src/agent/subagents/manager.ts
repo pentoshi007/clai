@@ -611,6 +611,7 @@ export class SubagentManager {
     const store = this.orchestrationStoreFor(targetDir);
     const next = { ...mutate(this.ensureState(targetDir)), updatedAt: Date.now() };
     try { store.saveState(next); } catch { }
+    this.findingSnapshot = undefined;
     return next;
   }
 
@@ -719,6 +720,8 @@ export class SubagentManager {
     } catch (error) {
       try { store.appendEvent({ kind: "shard_merge_failed", childId: run.id, attempt: run.attempt, error: error instanceof Error ? error.message : String(error) }); } catch { }
       return undefined;
+    } finally {
+      this.findingSnapshot = undefined;
     }
   }
 
@@ -1736,6 +1739,7 @@ export class SubagentManager {
     const reviewQueue = state.reviewQueue.map((entry) => entry.key === key ? { ...entry, state: "accepted" as const, resolvedAt: Date.now() } : entry);
     const activeReviewKey = state.activeReviewKey === key ? undefined : state.activeReviewKey;
     store.saveState({ ...state, findings, reviewQueue, activeReviewKey, updatedAt: Date.now() });
+    this.findingSnapshot = undefined;
     store.appendEvent({ kind: "report_lint_pass", childId: run.id, attempt: run.attempt });
   }
 

@@ -174,7 +174,7 @@ export const createCompactionServices = (
   const maybeAutoCompact = createCompactionCoordinator({
     messages: input.messages,
     identity: input.identity,
-    orchestration: () => Boolean(input.orchestrationActive?.() || input.subagents().length > 0),
+    orchestration: () => Boolean(input.orchestrationActive?.()),
     skillScanInput: input.skillScanInput,
     provider: input.provider,
     model: input.model,

@@ -103,8 +103,9 @@ const record = (value: unknown): Record<string, unknown> =>
 
 function workerPath(context: HackerCallContext, value: string): string {
   const path = value.trim();
-  const projectRelative = /^(?:\.clai-orchestration|surfaces|submission|findings|shared|ledger\.md|scope\.md|summary\.json)(?:[\\/]|$)/i;
-  return resolve(projectRelative.test(path) ? context.targetDir : context.runDir, path);
+  const projectRelative = /^(?:\.clai-orchestration|surfaces|evidence|submission|findings|shared|ledger\.md|scope\.md|summary\.json)(?:[\\/]|$)/i;
+  const bare = path.replace(/^(?:\.[\\/])+/, "");
+  return resolve(projectRelative.test(bare) ? context.targetDir : context.runDir, path);
 }
 
 function prepareFsRead(context: HackerCallContext, args: Record<string, unknown>): Record<string, unknown> {

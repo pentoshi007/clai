@@ -90,7 +90,7 @@ export class McpScopedRuntime {
   }
 
   unavailableToolMessage(name: string, readOnly = false): string {
-    return this.host.unavailableToolMessageFor(this.mcpView(), name, readOnly);
+    return this.host.unavailableToolMessageFor(this.mcpView(), name, readOnly, this.readOnlyTargets);
   }
 
   classify(name: string) {
@@ -127,7 +127,7 @@ export class McpScopedRuntime {
 
   async agentList(options: McpAgentMode = {}): Promise<ToolResult> {
     await this.host.ensureReady();
-    return this.host.listServersFor(this.mcpView(), options);
+    return this.host.listServersFor(this.mcpView(), { ...options, readOnlyTargets: this.readOnlyTargets });
   }
 
   async agentTools(server?: string, options: McpToolQuery & McpAgentMode = {}): Promise<ToolResult> {
@@ -214,7 +214,10 @@ export class McpScopedRuntime {
     const notices: string[] = [];
     const reaReady = view.snapshot.statuses.some((entry) => entry.name === REA_SERVER && entry.status === "ready");
     if (canManageRea(view.snapshot) && !(reaReady && serverSelected(view.selection, REA_SERVER))) {
-      notices.push(`${REA_SERVER} starts on demand. ${reaActivationHint(options.askMode || options.planMode)}`);
+      const hint = this.readOnlyTargets
+        ? `Enable it for this worker with mcp.enable ${JSON.stringify({ server: REA_SERVER })}.`
+        : reaActivationHint(options.askMode || options.planMode);
+      notices.push(`${REA_SERVER} starts on demand. ${hint}`);
     }
     if (view.snapshot.invalid.length) {
       const invalid = view.snapshot.invalid.map((entry) => `${entry.name} (${entry.errors.join("; ")})`);

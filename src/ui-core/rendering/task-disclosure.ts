@@ -52,9 +52,10 @@ export function reconcileTaskDisclosure(
   const samePlan = state.planKey === planKey;
   const collapsedSections = samePlan ? state.collapsedSections : undefined;
   const visible = plan && "findings" in plan ? visibleFindingItems(plan, collapsedSections) : displayTasks;
+  const preferred = (plan ? activeTaskId(plan) : undefined) ?? visible[0]?.id;
   const selectedId = samePlan && visible.some(task => task.id === state.selectedId)
     ? state.selectedId
-    : (plan ? activeTaskId(plan) : undefined) ?? visible[0]?.id;
+    : preferred && visible.some(task => task.id === preferred) ? preferred : visible[0]?.id;
   const expanded = new Set(displayTasks.filter((task) => samePlan && state.expanded.has(task.id) && hasTaskDetails(task)).map((task) => task.id));
   if (samePlan && selectedId === state.selectedId && expanded.size === state.expanded.size) return state;
   return { planKey, selectedId, expanded, ...(collapsedSections ? { collapsedSections } : {}), keyboardFocusVisible: samePlan && state.keyboardFocusVisible === true };

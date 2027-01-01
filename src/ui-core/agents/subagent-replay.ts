@@ -93,7 +93,10 @@ function replayAttempt(attempt: number, logged: readonly LoggedSubagentEvent[], 
   if (!replay.settled && record) replay.settle(attemptSettled(record));
   if (record?.compaction?.attempt === attempt) {
     const { summary, beforeTokens, afterTokens } = record.compaction;
-    replay.events.push({ type: "compacted", summary, beforeTokens, afterTokens });
+    const compacted: AgentEvent = { type: "compacted", summary, beforeTokens, afterTokens };
+    const terminalAt = replay.events.findIndex(event => event.type === "turn-end" || event.type === "turn-error" || event.type === "turn-aborted");
+    if (terminalAt >= 0) replay.events.splice(terminalAt, 0, compacted);
+    else replay.events.push(compacted);
   }
   const startedAt = record?.startedAt ?? record?.createdAt;
   return replay.events.map((event, index) => ({

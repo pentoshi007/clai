@@ -367,7 +367,8 @@ function continuation(source: Source, summary: Summary, tiers: readonly TailPref
 }
 
 export function resumeCompactedTurn(messages: ChatMessage[], text: string, identity: Identity, limits: TailPreferMax): ChatMessage[] {
-  const source = summarySource(messages, { identity, preserveActiveTurn: true }, "");
+  const projected = projectToolHistory(messages).messages;
+  const source = summarySource(projected, { identity, preserveActiveTurn: true }, "");
   return continuation(source, { text, strategy: "direct", retainedStart: source.tailStart }, [limits]);
 }
 

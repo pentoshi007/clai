@@ -77,7 +77,7 @@ export function toggleFinding(pane: FindingsPane, state: PlanPanelState, index: 
   return { cursor: index, top: 0, findings: setTaskDisclosure(disclosure, task, open) };
 }
 
-export function findingsKey(pane: FindingsPane, state: PlanPanelState, chord: string): PanelKeyResult<PlanPanelState> {
+export function findingsKey(pane: FindingsPane, state: PlanPanelState, chord: string, height = 10): PanelKeyResult<PlanPanelState> {
   const { items, cursor, disclosure } = selection(pane, state);
   if (!items.length) return unhandled(state);
   if (["up", "down"].includes(chord)) {
@@ -85,8 +85,9 @@ export function findingsKey(pane: FindingsPane, state: PlanPanelState, chord: st
     return handled({ cursor: index, top: 0, findings: { ...disclosure, selectedId: items[index]!.id } });
   }
   if (["pageup", "pagedown"].includes(chord)) {
-    const top = Math.max(0, state.top + (chord === "pageup" ? -1 : 1));
-    return handled({ cursor, top, findings: disclosure });
+    const step = Math.max(1, height - 1);
+    const index = Math.max(0, Math.min(items.length - 1, cursor + (chord === "pageup" ? -step : step)));
+    return handled({ cursor: index, top: 0, findings: { ...disclosure, selectedId: items[index]!.id } });
   }
   if (["enter", "space"].includes(chord)) return handled(toggleFinding(pane, state, cursor));
   if (["+", "-", "right", "left"].includes(chord)) {

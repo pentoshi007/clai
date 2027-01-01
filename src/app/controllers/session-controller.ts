@@ -1265,7 +1265,7 @@ export class SessionController implements Disposable {
         }, this.policy)
       : undefined;
     const projectRoot = getActiveProjectRoot();
-    const orchestration = Boolean(this.subagentsValue.enabled || this.subagentsValue.list().length > 0 || this.subagentsValue.orchestrationState());
+    const orchestration = this.subagentsValue.enabled;
     return withSessionAffinity(this.sessionIdValue, () =>
       runSessionCompaction({
         ...source,

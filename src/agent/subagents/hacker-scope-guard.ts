@@ -21,7 +21,10 @@ const URL_TEST = /https?:\/\/[^\s"'<>]+/i;
 const CASE_INSENSITIVE_FS = process.platform === "win32" || process.platform === "darwin";
 const noop = (): void => undefined;
 
-const normPath = (value: string): string => CASE_INSENSITIVE_FS ? value.toLowerCase() : value;
+const normPath = (value: string): string => {
+  const plain = value.startsWith("\\\\?\\UNC\\") ? `\\\\${value.slice(8)}` : value.startsWith("\\\\?\\") ? value.slice(4) : value;
+  return CASE_INSENSITIVE_FS ? plain.toLowerCase() : plain;
+};
 
 export interface HackerScopeGuardOptions {
   readonly role: HackerSubagentRole;
@@ -32,6 +35,7 @@ export interface HackerScopeGuardOptions {
   readonly ownedSurfaceIds: readonly string[];
   readonly parentFindingIds?: readonly string[] | undefined;
   readonly sessionId: string;
+  readonly windowsShell?: boolean | undefined;
   readonly loadScope?: (() => Promise<EngagementScope | undefined>) | undefined;
   readonly engine?: EngagementPolicyEngine | undefined;
 }
@@ -221,10 +225,11 @@ export class HackerScopeGuard {
     const shell = shellCommandCall(call);
     const { targetDir, runDir } = this.options;
     const fallback = call.name === "terminal.send" ? runDir : targetDir;
-    for (const target of shellWrites(shell, fallback)) {
+    const windowsShell = this.options.windowsShell ?? process.platform === "win32";
+    for (const target of shellWrites(shell, fallback, { windowsShell, unknownCwd: call.name === "terminal.send" })) {
       const group = target.mkdir && /^(.*?)\{([-\w]+(?:,[-\w]+)+)\}$/.exec(target.path);
       if (target.dynamic || (!group && /[{}]/.test(target.path))) {
-        throw new Error(`Write denied: unresolved destination ${target.path}. Set cwd and use a literal path under ${runDir}.`);
+        throw new Error(`Write denied: unresolved destination ${target.path}. Use a literal absolute path outside the main project folder, or a literal path under ${runDir} with a fixed cwd.`);
       }
       const paths = group ? group[2]!.split(",").map(name => group[1] + name) : [target.path];
       for (const path of paths) await this.checkTarget(shellTargetAbsolutePath({ ...target, path }, fallback), target.mkdir === true);
@@ -286,18 +291,19 @@ export class HackerScopeGuard {
     const absolute = resolve(path);
     const target = resolveReal(path);
     const realRoot = resolveReal(this.options.targetDir);
+    const run = resolveReal(this.options.runDir);
     if (this.options.projectRoot) {
       const projectAbs = resolve(this.options.projectRoot);
       const projectReal = resolveReal(this.options.projectRoot);
       const distinctProject = !samePath(projectReal, realRoot);
-      if (distinctProject && (within(projectAbs, absolute) || within(projectReal, target))) {
+      const inOwnRun = within(resolve(this.options.runDir), absolute) || within(run, target);
+      if (distinctProject && !inOwnRun && (within(projectAbs, absolute) || within(projectReal, target))) {
         throw new Error(`Write denied: ${path} is inside the main project folder ${this.options.projectRoot}.`);
       }
     }
     if (!within(resolve(this.options.targetDir), absolute) && !within(realRoot, target)) return;
     await checkWorkspaceTarget(this.options.targetDir, path);
     if (!this.allowedWrite(target, mkdir)) throw new Error(this.writeDeniedMessage(path));
-    const run = resolveReal(this.options.runDir);
     if (within(run, target)) {
       const local = relative(run, target);
       if ((!local && !mkdir) || /^(?:meta\.json|events\.jsonl|checkpoint-a\d+\.json|report-a\d+\.md)$/i.test(local)) {

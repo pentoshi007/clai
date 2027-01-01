@@ -427,7 +427,7 @@ describe("SubagentInbox", () => {
     const inventory = messages.at(-1)!.content;
     expect(inventory).toContain("Orchestration is off");
     expect(inventory).not.toContain("Results arrive automatically.");
-    expect(inventory).toContain("subagent.read");
+    expect(inventory).not.toContain("subagent.");
 
     const deliveries = inbox.prepare({ maxRequestTokens: 10_000, estimateTokens });
     expect(deliveries).toEqual([]);
@@ -464,5 +464,40 @@ describe("SubagentInbox", () => {
     expect(manager.get(second.id)?.queuedAt).toBeDefined();
     expect(manager.get(first.id)?.status).toBe("stopped");
     expect(messages.some((message) => message.content.includes("Second initial done"))).toBe(true);
+  });
+
+  it("holds hacker role reviews without side effects when orchestration is disabled mid-turn", async () => {
+    const report = "Status: complete\n## Summary\nMapped internal routes.";
+    const run = {
+      id: "role-mid", parentSessionId: "parent", attempt: 1, status: "completed" as const,
+      title: "Recon", prompt: "Inspect routes", cwd: "/tmp", provider: "openai" as const, model: "test",
+      createdAt: 1, updatedAt: 2, events: [], report, role: "hacker_recon" as const,
+      reviewState: "queued" as const, reviewPriority: 1 as const, resultAcknowledged: false,
+    };
+    const saved: unknown[] = [];
+    const manager = new SubagentManager("parent", { store: { load: () => [run], save: (runs) => { saved.push(...runs); }, remove: () => undefined } });
+    managers.push(manager);
+    manager.setEnabled(true);
+    const messages: ChatMessage[] = [{ role: "system", content: "Stable" }, { role: "user", content: "Continue" }];
+    const inbox = new SubagentInbox(manager, "parent", messages, { hackerMode: true });
+
+    manager.setEnabled(false);
+    saved.length = 0;
+    const deliveries = inbox.prepare({ maxRequestTokens: 10_000, estimateTokens });
+    inbox.acknowledge(deliveries);
+
+    expect(deliveries).toEqual([]);
+    expect(await inbox.beforeFinal()).toBe(false);
+    expect(messages).toHaveLength(2);
+    expect(saved).toEqual([]);
+    expect(manager.get("role-mid", 1)).toMatchObject({ reviewState: "queued", resultAcknowledged: false });
+    expect(manager.get("role-mid", 1)?.deliveredReportChars ?? 0).toBe(0);
+  });
+
+  it("returns no deliveries when hackerMode is set without a manager", async () => {
+    const messages: ChatMessage[] = [{ role: "system", content: "Stable" }, { role: "user", content: "Continue" }];
+    const inbox = new SubagentInbox(undefined, "parent", messages, { hackerMode: true });
+    expect(inbox.prepare({ maxRequestTokens: 10_000, estimateTokens })).toEqual([]);
+    expect(await inbox.beforeFinal()).toBe(false);
   });
 });

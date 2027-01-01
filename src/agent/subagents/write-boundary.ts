@@ -23,10 +23,18 @@ export async function checkWorkspaceTarget(root: string, target: string, allowLi
   }
 }
 
-export function shellWrites(call: ToolCall, fallback: string) {
+export function shellWrites(
+  call: ToolCall,
+  fallback: string,
+  options: { readonly windowsShell?: boolean | undefined; readonly unknownCwd?: boolean | undefined } = {},
+) {
   const { command, cwd } = call.args;
   if (call.name !== "shell.exec" || typeof command !== "string") return [];
-  const effects = shellFilesystemEffects(command, typeof cwd === "string" && cwd ? cwd : fallback);
+  const effects = shellFilesystemEffects(command, typeof cwd === "string" && cwd ? cwd : fallback, 0, { windowsShell: options.windowsShell });
   const targets = [...effects.writes, ...effects.deletes];
-  return targets.map(target => effects.uncertainCwd && !isAbsolute(target.path) ? { ...target, dynamic: true } : target);
+  return targets.map(target =>
+    (options.unknownCwd || effects.uncertainCwd) && !isAbsolute(target.path) && !target.homeExpansion
+      ? { ...target, dynamic: true }
+      : target,
+  );
 }

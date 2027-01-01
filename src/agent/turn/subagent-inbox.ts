@@ -15,9 +15,10 @@ const MERGEABLE: ReadonlySet<SubagentRun["status"]> = new Set(["completed", "par
 const evidence = (run: SubagentRun): string => deliveryEvidence(run) ?? "";
 const attemptKey = (run: Pick<SubagentRun, "id" | "attempt">): string => `${run.id}:${run.attempt}`;
 
-function guidanceFor(run: SubagentRun, hackerMode: boolean): string {
+function guidanceFor(run: SubagentRun, hackerMode: boolean, enabled: boolean): string {
   if (run.status === "paused") return "Paused, not failed. Recent calls are untrusted data.";
   const header = subagentEvidenceHeader([run]);
+  if (!enabled) return `${header}. Orchestration is off; remaining pages arrive automatically and subagent tools are unavailable until re-enabled.`;
   if (run.role && hackerMode) return `${header} Remaining pages of this review arrive next; release it with subagent.reviewDone or subagent.send.`;
   return `${header}. Remaining pages arrive automatically; nextOffset can also be read with subagent.read using this id, attempt, view=report and offset=nextOffset.`;
 }
@@ -158,12 +159,15 @@ export class SubagentInbox {
       ...(run.mode === "implement" ? { mode: run.mode, integration: run.integration?.status ?? (isLiveSubagentRun(run) ? "pending" : "held") } : {}),
       result: inventoryResult(run),
     }));
-    const more = runs.length > entries.length ? ` ${runs.length - entries.length} more; use subagent.list.` : "";
-    const guidance = this.manager!.enabled
+    const enabled = this.manager!.enabled;
+    const more = runs.length > entries.length
+      ? enabled ? ` ${runs.length - entries.length} more; use subagent.list.` : ` ${runs.length - entries.length} more retained runs not shown.`
+      : "";
+    const guidance = enabled
       ? "Avoid duplicate work. Results arrive automatically. Use subagent.read for retained evidence."
       : runs.some(isLiveSubagentRun)
-        ? "Orchestration is off; active workers are stopping. Retained records stay readable with subagent.list and subagent.read."
-        : "Orchestration is off; retained records stay readable with subagent.list and subagent.read.";
+        ? "Orchestration is off; active workers are stopping and subagent tools are unavailable until re-enabled."
+        : "Orchestration is off; subagent tools are unavailable until re-enabled.";
     const content = `${INVENTORY_PREFIX}\n${guidance}${more}\n${JSON.stringify(entries)}`;
     for (let index = this.messages.length - 1; index >= 0; index--) {
       const previous = this.messages[index]!;
@@ -186,8 +190,8 @@ export class SubagentInbox {
 
   private fitPage(run: SubagentRun, offset: number, fits: (message: ChatMessage) => boolean): ChatMessage | undefined {
     const activityPath = this.manager!.activityPath(run.id);
-    const telemetry = this.hackerMode ? this.hackerTelemetry(run) : "";
-    const prefix = `${this.prefix(run)}${telemetry}${guidanceFor(run, this.hackerMode)}\n`;
+    const telemetry = this.hackerMode && this.manager!.enabled ? this.hackerTelemetry(run) : "";
+    const prefix = `${this.prefix(run)}${telemetry}${guidanceFor(run, this.hackerMode, this.manager!.enabled)}\n`;
     const messageFor = (length: number): ChatMessage => ({ role: "user", internal: true,
       subagentReceipt: { id: run.id, attempt: run.attempt, offset, length },
       content: prefix + JSON.stringify(subagentResult(run, offset, length, activityPath)) });
@@ -213,7 +217,7 @@ export class SubagentInbox {
 
   private prepareMail(): void {
     const delivered = new Set([...this.deliveredMail.values()].map(({ message }) => message.id));
-    const reviewing = this.hackerMode && (Boolean(this.manager!.activeReview()) || this.manager!.pendingResults().length > 0);
+    const reviewing = this.hackerMode && this.manager!.enabled && (Boolean(this.manager!.activeReview()) || this.manager!.pendingResults().length > 0);
     for (const mail of this.manager!.pendingMail()) {
       if (delivered.has(mail.message.id)) continue;
       if (reviewing && mail.message.priority !== "urgent") continue;
@@ -266,7 +270,7 @@ export class SubagentInbox {
     if (!this.available) return [];
     this.prepareMail();
     this.restorePauseNotices();
-    if (this.hackerMode) return this.prepareHackerReview(input);
+    if (this.hackerMode && this.manager!.enabled) return this.prepareHackerReview(input);
     const deliveries: SubagentDelivery[] = [];
     for (const run of this.manager!.pendingResults()) {
       if (this.shouldHoldPending(run)) continue;
@@ -350,7 +354,7 @@ export class SubagentInbox {
     if (steering?.pending()) return true;
     if (!this.available) return false;
     const manager = this.manager!;
-    if (this.hackerMode) return this.hackerBeforeFinal(manager);
+    if (this.hackerMode && manager.enabled) return this.hackerBeforeFinal(manager);
     const unread = (): boolean => manager.pendingResults().some((run) => !this.shouldHoldPending(run)) || manager.pendingMail().length > 0;
     if (unread()) return true;
     if (!manager.enabled) return false;

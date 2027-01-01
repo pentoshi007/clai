@@ -8,6 +8,9 @@ import { ClassicApp } from "../../../src/classic/app/ClassicApp.js";
 import { stripAnsi } from "../../../src/classic/render/measure.js";
 import { saveFinding } from "../../../src/store/findings.js";
 import { formatShortcutsReference } from "../../../src/ui-core/actions/format-shortcuts.js";
+import { findingsKey } from "../../../src/classic/panels/findings-panel.js";
+import { findingsPane } from "../../../src/ui-core/rendering/findings-view.js";
+import type { Finding } from "../../../src/store/finding-record.js";
 import { ServicesProvider } from "../../../src/ui-core/react/providers.js";
 import { createHarness, type Harness } from "./harness.js";
 
@@ -139,4 +142,31 @@ it("collapses individual categories without losing leaf state or the other categ
   await shows("+ Small");
   await shows("Waiting notes");
   await hides("+ Closed");
+});
+
+it("pages findings selection by viewport page instead of nudging line offset", () => {
+  const entries: Finding[] = Array.from({ length: 20 }, (_, i) => ({
+    id: `f${i + 1}`, title: `Finding ${i + 1}`, category: "needs_work", cvss: null, description: "", evidence: "ref",
+    impact: null, impactLevel: null, payout: null, trivial: null, easyToFind: null, duplicateRisk: null,
+  }));
+  const pane = findingsPane({ sessionId: "s1", revision: 1, entries });
+  const start = { cursor: 0, top: 0, findings: { planKey: "", selectedId: pane.rows[0]!.id, expanded: new Set<string>() } };
+  const paged = findingsKey(pane, start, "pagedown", 6);
+  expect(paged.handled).toBe(true);
+  expect(paged.state.findings?.selectedId).toBe(pane.rows[5]!.id);
+  const back = findingsKey(pane, paged.state, "pageup", 6);
+  expect(back.state.findings?.selectedId).toBe(start.findings.selectedId);
+});
+
+it("scrolls findings on wheel over empty body rows below the last entry", () => {
+  h.wiring.agentRailHitRegion = undefined;
+  h.wiring.findingsHitRegion = { left: 2, top: 5, width: 40, height: 10, columns: 80, indices: [0, 1] };
+  const spy = vi.spyOn(h.wiring.panels, "scrollFindings");
+  const base = { x: 10, button: "left" as const, release: false, drag: false, ctrl: false, alt: false, shift: false };
+  h.wiring.handleMouse({ ...base, y: 12, scroll: "down" });
+  expect(spy).toHaveBeenCalledWith(80, 10, 3);
+  spy.mockClear();
+  h.wiring.handleMouse({ ...base, y: 15, scroll: "down" });
+  expect(spy).not.toHaveBeenCalled();
+  spy.mockRestore();
 });

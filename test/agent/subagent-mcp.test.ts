@@ -518,3 +518,43 @@ describe("hacker subagent MCP scope and permission enforcement", () => {
     expect(transportCalls).toHaveLength(0);
   });
 });
+
+describe("subagent REA activation guidance and permissions", () => {
+  it("allows full-control workers to enable REA as instructed while blocking setup and other settings changes", async () => {
+    const runtime = makeRuntime();
+    const agentRea = vi.spyOn(runtime, "agentRea").mockResolvedValue({ ok: true, output: "REA enabled", exitCode: 0 });
+    const worker = new SubagentMcp(runtime, { mode: "research", role: "hacker_tester" });
+
+    const enabled = await worker.run({ name: "rea.manage", args: { action: "enable" } }, {});
+    expect(enabled.ok).toBe(true);
+    expect(agentRea).toHaveBeenCalledTimes(1);
+    expect(agentRea.mock.calls[0]?.[0]).toBe("enable");
+
+    for (const action of ["setup", "install", "update", "disable", "reconnect"]) {
+      const denied = await worker.run({ name: "rea.manage", args: { action } }, {});
+      expect(denied.ok).toBe(false);
+      expect(denied.output).toContain("Only the parent can change REA settings");
+    }
+    expect(agentRea).toHaveBeenCalledTimes(1);
+  });
+
+  it("points read-only research workers to mcp.enable for REA instead of unavailable rea.manage or user /rea commands", async () => {
+    const runtime = makeRuntime();
+    const worker = new SubagentMcp(runtime, { mode: "research" });
+    const context = worker.scoped.promptContext({ nativeTools: true });
+    expect(context).toContain('mcp.enable {"server":"clai-rea"}');
+    expect(context).not.toContain('rea.manage {"action":"enable"}');
+
+    const listed = await worker.run({ name: "mcp.list", args: {} }, {});
+    expect(listed.output).toContain('mcp.enable {"server":"clai-rea"}');
+    expect(listed.output).not.toContain('rea.manage {"action":"enable"}');
+
+    const emptyCatalog = await worker.run({ name: "mcp.tools", args: { server: "clai-rea" } }, {});
+    expect(emptyCatalog.output).toContain('mcp.enable {"server":"clai-rea"}');
+    expect(emptyCatalog.output).not.toContain('rea.manage {"action":"enable"}');
+
+    const unavailable = worker.scoped.unavailableToolMessage("mcp.clai-rea.inspect");
+    expect(unavailable).toContain('mcp.enable {"server":"clai-rea"}');
+    expect(unavailable).not.toContain('rea.manage {"action":"enable"}');
+  });
+});

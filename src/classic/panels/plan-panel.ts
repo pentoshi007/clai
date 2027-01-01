@@ -56,7 +56,7 @@ export function planKey(input: PlanKeyInput): PanelKeyResult<PlanPanelState> {
   }
   if (chord === "ctrl+h") return handled(state, { kind: "plan-hide" });
   if (!input.focused) return unhandled(state);
-  if ("findings" in input.plan) return findingsKey(input.plan, state, chord);
+  if ("findings" in input.plan) return findingsKey(input.plan, state, chord, panelBodyHeight(input.rows));
 
   const count = planTasks(input.plan).length;
   const height = Math.max(1, panelBodyHeight(input.rows) - 1);

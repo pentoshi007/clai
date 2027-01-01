@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { findingsIndex, runFindingsTool } from "../../src/agent/turn/tool-execution/findings.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -159,4 +159,20 @@ it("lowers easy, high-duplicate and zero-payout records without filtering them o
   const list = (offset: number) => runFindingsTool(session, { name: "findings.list", args: { offset } }, true);
   expect((await list(0)).output).toContain("nextOffset: 25");
   expect((await list(25)).output).toBe("26. f26 [needs_work] Item 26");
+});
+
+it("sorts legacy findings files that predate category fields on load", async () => {
+  const legacySession = "legacy/sort-order";
+  const dirPath = sessionDirPath(legacySession);
+  await mkdir(dirPath, { recursive: true });
+  const legacy = [
+    { id: "f1", title: "Low legacy", cvss: 2, impact: "Limited", evidence: "e1", impactLevel: "limited", trivial: true, description: "" },
+    { id: "f2", title: "High legacy", cvss: 9.1, impact: "Severe", evidence: "e2", impactLevel: "severe", trivial: false, description: "" },
+  ];
+  const payload = JSON.stringify({ version: 1, sessionId: legacySession, revision: 1, entries: legacy });
+  const raw = JSON.stringify({ payload, checksum: createHash("sha256").update(payload).digest("hex") });
+  await writeFile(join(dirPath, "findings.json"), raw, "utf8");
+  const board = await loadFindings(legacySession);
+  expect(board.entries.map(entry => entry.title)).toEqual(["High legacy", "Low legacy"]);
+  expect(board.entries.every(entry => entry.category === "ready")).toBe(true);
 });

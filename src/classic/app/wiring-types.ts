@@ -131,7 +131,7 @@ export interface WiringHost {
   composerPress: ComposerPress | undefined;
   viewFullHitRegions: readonly ViewFullHitRegion[];
   jumpToLatestHitRegion: { readonly left: number; readonly top: number; readonly width: number } | undefined;
-  findingsHitRegion?: { left: number; top: number; width: number; columns: number; indices: readonly number[] } | undefined;
+  findingsHitRegion?: { left: number; top: number; width: number; height: number; columns: number; indices: readonly number[] } | undefined;
   agentRailHitRegion: AgentRailHitRegion | undefined;
   agentInfoHitRegion: { readonly left: number; readonly top: number; readonly width: number; readonly height: number } | undefined;
   stickyPromptHitRegion: { readonly left: number; readonly top: number; readonly width: number; readonly blockKey: string } | undefined;

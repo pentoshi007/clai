@@ -149,13 +149,39 @@ function consumeEscape(next: string | undefined, state: LexState): void {
   else if (next !== "\n") state.word += next;
 }
 
-export function permissionShellSyntax(command: string): PermissionSyntax {
+export function permissionShellSyntax(command: string, options: { readonly windowsShell?: boolean } = {}): PermissionSyntax {
+  const windowsShell = options.windowsShell === true;
   const state: LexState = {
     segments: [], words: [], word: "", started: false, dynamic: false,
     homeExpansion: false, quote: "", uncertain: false, successChain: true, piped: false,
   };
   for (let i = 0; i < command.length; i++) {
     const char = command[i]!;
+    if (windowsShell) {
+      if (char === "^" && state.quote !== '"') {
+        const next = command[++i];
+        state.started = true;
+        if (next === undefined) state.uncertain = true;
+        else state.word += next;
+        continue;
+      }
+      if (char === "\\") {
+        state.started = true;
+        state.word += char;
+        continue;
+      }
+      if (char === "%") {
+        state.started = true;
+        state.dynamic = true;
+        state.word += char;
+        continue;
+      }
+      if (char === "'" && !state.quote) {
+        state.started = true;
+        state.word += char;
+        continue;
+      }
+    }
     if (char === "\\" && state.quote !== "'") {
       consumeEscape(command[++i], state);
     } else if (state.quote) {

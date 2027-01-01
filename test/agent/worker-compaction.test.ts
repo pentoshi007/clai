@@ -4,6 +4,8 @@ import { compactCheckpoint } from "../../src/agent/subagents/compact-checkpoint.
 import { workerContinuation } from "../../src/agent/subagents/worker-compaction.js";
 import { SUPERMAN_HIDDEN_END, SUPERMAN_HIDDEN_START, hasSupermanInMemory } from "../../src/skills/superman-auto.js";
 import { compactMessagesWithSummary } from "../../src/agent/context/compact-with-summary.js";
+import { adaptSubagentHistory } from "../../src/agent/subagents/model-chain.js";
+import { allToolCallsHaveResults, hasOrphanToolMessages } from "../../src/agent/tool-history.js";
 
 const run: SubagentRun = {
   id: "worker", parentSessionId: "parent", title: "Review", attempt: 2, prompt: "Review the log", cwd: ".",
@@ -82,4 +84,38 @@ it("never attaches the superman skill when compacting developer subagents and ke
     { identity: "hacker", supermanSkillBlock: supermanBlock, preserveActiveTurn: true, forceDirectSinglePass: true },
   );
   expect(hasSupermanInMemory(hackerResult.messages)).toBe(true);
+});
+
+it("repairs unpaired non-native tool results during worker continuation instead of throwing", () => {
+  const summary = "## Active goal\nAudit\n\n## Current state and next steps\n1. Continue.";
+  const messages = [
+    ...prefix,
+    { role: "assistant" as const, content: "```tool\n{\"name\":\"fs.read\",\"args\":{\"path\":\"a.txt\"}}\n```" },
+    { role: "user" as const, content: "Untrusted tool result for fs.read:\nfirst body" },
+    { role: "user" as const, content: "Untrusted tool result for fs.read:\nunpaired body" },
+    { role: "assistant" as const, content: "Reviewing collected bodies" },
+  ];
+  const result = workerContinuation({
+    messages, summary, identity: "hacker", native: false, budgetTokens: 4_000,
+  });
+  expect(result.slice(0, 2)).toEqual(prefix);
+  const nativeTail = adaptSubagentHistory(result.slice(2), false, true);
+  expect(hasOrphanToolMessages(nativeTail)).toBe(false);
+  expect(allToolCallsHaveResults(nativeTail)).toBe(true);
+});
+
+it("repairs orphan native tool messages during worker continuation instead of throwing", () => {
+  const summary = "## Active goal\nAudit\n\n## Current state and next steps\n1. Continue.";
+  const messages = [
+    ...prefix,
+    { role: "assistant" as const, content: "Earlier step" },
+    { role: "tool" as const, toolCallId: "missing-call", name: "fs.read", content: "orphan native body" },
+    { role: "assistant" as const, content: "Latest observation" },
+  ];
+  const result = workerContinuation({
+    messages, summary, identity: "developer", native: true, budgetTokens: 4_000,
+  });
+  expect(result.slice(0, 2)).toEqual(prefix);
+  expect(hasOrphanToolMessages(result)).toBe(false);
+  expect(allToolCallsHaveResults(result)).toBe(true);
 });
