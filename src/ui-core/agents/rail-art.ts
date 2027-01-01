@@ -29,7 +29,7 @@ export interface RailArtColors {
   readonly chip?: string | undefined;
 }
 
-const COLUMNS = AGENT_RAIL_WIDTH - 2;
+const COLUMNS = AGENT_RAIL_WIDTH - 1;
 const CELL_WIDTH = 40;
 const CELL_HEIGHT = 88;
 const MARGIN = 6;

@@ -106,6 +106,21 @@ it("switches, expands, messages and closes agent tabs with the pointer", async (
   expect(h.services.agents.viewingSubagent).toBe(false);
 });
 
+it("docks the rail on the right edge and restores the original layout once only main is left", async () => {
+  const aboveStatus = (): readonly string[] => lines().slice(0, -1);
+  const original = aboveStatus();
+  expect(closeControls()).toBe(0);
+  const id = await start("routes");
+  await vi.waitFor(() => expect(closeControls()).toBe(1));
+  const edge = lines().map((line) => line.padEnd(COLUMNS).at(COLUMNS - 1) ?? "");
+  expect(edge).toContain("─");
+  expect(edge.filter((glyph) => /[│┤┘]/.test(glyph))).toEqual([]);
+
+  press(RAIL_COLUMN, closeRow(rail(), "sub-1"));
+  await vi.waitFor(() => expect(aboveStatus()).toEqual(original));
+  expect(h.services.session.subagents.get(id)?.status).toBe("running");
+});
+
 it("keeps the main agent's mode and identity while a subagent is in view", async () => {
   const shiftTab = { name: "tab", text: "", ctrl: false, alt: false, shift: true, meta: false };
   const cycleMode = (): void => { h.wiring.actions.handle("app.cycle-mode", "shift+tab", shiftTab); };
