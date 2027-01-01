@@ -125,6 +125,26 @@ describe("subagent project instructions", () => {
     expect(requests[2]!.messages.slice(0, requests[1]!.messages.length)).toEqual(requests[1]!.messages);
   });
 
+  it("retains the compact system prefix on resume and expands it only when the route budget grows", async () => {
+    await writeRules(project, CLAI_RULE);
+    reply(completion(HACKER_REPORT));
+    const resume = (attempt: number, limit: number) => runSubagent({
+      ...workerInput({ attempt, role: "hacker_reviewer", targetDir: project }),
+      checkpoint, contextLimitTokens: () => limit,
+    });
+    await resume(1, 65_536);
+    const second = requests.length;
+    await writeRules(project, "Changed while paused.");
+    await resume(2, 65_536);
+    const third = requests.length;
+    await resume(3, 128_000);
+    expect(systemOf(0)).toContain(CLAI_RULE);
+    expect(systemOf(second) === systemOf(0)).toBe(true);
+    expect(assignmentOf(second)).toBe(assignmentOf(0));
+    expect(requests[second]!.tools).toEqual(requests[0]!.tools);
+    expect(systemOf(third).length).toBeGreaterThan(systemOf(0).length);
+  });
+
   it("places the instructions before the fenced tool protocol", async () => {
     await writeRules(project, CLAI_RULE);
     vi.mocked(resolveToolDialect).mockReturnValue("none");

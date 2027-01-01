@@ -32,7 +32,7 @@ import { SessionTools, type ChildResponderPorts } from "./session-tools.js";
 import { WorkerTools } from "./worker-tools.js";
 import { directionNotice } from "./lifecycle-events.js";
 import { promptBlockText } from "./mailbox.js";
-import { HACKER_PROFILES, hackerSystemFor } from "./hacker-profiles.js";
+import { COMPACT_CONTEXT_LIMIT, HACKER_PROFILES, hackerSystemFor } from "./hacker-profiles.js";
 import { HACKER_WORKER_REMINDER, buildWrapUpPrompt, childResponderContextMessage } from "./hacker-worker-core.js";
 import { HackerScopeGuard } from "./hacker-scope-guard.js";
 import { HackerReferenceGate, ensureSupermanSkillMaterialized, resolveRequiredReferences, supermanSkillMeta } from "./hacker-references.js";
@@ -178,7 +178,7 @@ class SubagentAttempt {
   private toolCalls = 0;
   private lastReminderCall = 0;
   private contextReminded = false;
-  private compactMode = false;
+  private compactMode?: boolean;
   private wrapUp?: { callsLeft: number; formatRetried: boolean } | undefined;
   private lastResponderMessage?: string | undefined;
 
@@ -362,16 +362,23 @@ class SubagentAttempt {
     const native = (resumed ? checkpoint?.nativeTools : undefined) ?? (resolveToolDialect(route.provider, route.model) !== "none");
     this.applyBudget(route);
     this.applyRouteTools(route);
-    const compact = this.profile.role ? this.contextLimit <= 65_536 : false;
-    if (!this.messages.length) {
+    this.prepareSystem(native);
+    this.routeIndex = index;
+    this.input.noteRoute?.(route);
+  }
+
+  private prepareSystem(native: boolean): void {
+    const { role } = this.profile;
+    const compact = Boolean(role) && this.contextLimit <= COMPACT_CONTEXT_LIMIT;
+    const system = this.messages[0];
+    if (!system) {
       this.messages.push({ role: "system", content: this.systemPrompt(native) }, { role: "user", content: assignmentMessage(this.input, this.root) });
-    } else if (this.native !== native || this.compactMode !== compact) {
-      this.applyNativeDialect(native);
+    } else {
+      this.compactMode ??= role ? system.content.startsWith(HACKER_PROFILES[role].compactSystem) : false;
+      if (this.native !== native || this.compactMode !== compact) this.applyNativeDialect(native);
     }
     this.native = native;
     this.compactMode = compact;
-    this.routeIndex = index;
-    this.input.noteRoute?.(route);
   }
 
   private refreshMcpContext(): void {
