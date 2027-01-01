@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:
 import { tmpdir } from "node:os";
 import { join, parse, resolve, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { displayScope, normalizeScope, scopeContains, scopesOverlap, scopeWithin } from "../../src/agent/subagents/scope.js";
+import { displayScope, normalizeScope, normalizeSharedFiles, scopeContains, scopesOverlap, scopeWithin } from "../../src/agent/subagents/scope.js";
 
 const root = resolve("/project");
 const scope = (...entries: string[]) => normalizeScope(entries, root);
@@ -78,6 +78,15 @@ describe("subagent scope path identity", () => {
     expect(scopeWithin(linked, real)).toBe(true);
     expect(scopeContains(linked, join(base, "link", "src", "x.ts"))).toBe(true);
     expect(scopeContains(linked, join(real, "src", "x.ts"))).toBe(true);
+  });
+
+  it.runIf(process.platform !== "win32")("refuses a shared file whose link cannot be resolved, and keeps new files", () => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), "clai-shared-link-")));
+    const project = join(base, "project");
+    mkdirSync(project);
+    symlinkSync("../outside.txt", join(project, "dangling"));
+    expect(() => normalizeSharedFiles(["dangling"], project)).toThrow(`shared file dangling does not resolve to a real path`);
+    expect(normalizeSharedFiles(["notes/new.md"], project)).toEqual([join(project, "notes", "new.md")]);
   });
 
   it.runIf(process.platform !== "win32")("displays canonical scope entries relative to a linked alias of the root", () => {

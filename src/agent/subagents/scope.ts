@@ -80,8 +80,14 @@ export function normalizeSharedFiles(value: unknown, cwd: string): readonly stri
     throw new Error(`shared must list at most ${MAX_SHARED_FILES} literal file paths of at most ${MAX_SCOPE_ENTRY_CHARS} characters.`);
   }
   const base = canonical(cwd);
-  const files = value.map((entry) => entry.trim()).map((entry) => canonical(isAbsolute(entry) ? resolve(entry) : resolve(base, entry)));
+  const files = value.map((entry) => sharedFile(entry.trim(), base));
   return Object.freeze([...new Set(files)].sort());
+}
+
+function sharedFile(entry: string, base: string): string {
+  const path = canonicalizeForContainment(isAbsolute(entry) ? entry : resolve(base, entry));
+  if (path) return path;
+  throw new Error(`shared file ${entry} does not resolve to a real path: it is a dangling or looping link, or a folder on its path is unreadable. List the file the link points to instead.`);
 }
 
 export function validSharedFiles(value: unknown, root: string): boolean {
