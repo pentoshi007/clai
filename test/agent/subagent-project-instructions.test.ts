@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -222,5 +222,56 @@ describe("subagent instruction placement", () => {
     expect(systemOf(1)).toContain(CLAI_RULE);
     expect(assignmentOf(1)).toContain(`AGENT INSTRUCTIONS\n# CLAI.md\n\n- ${TARGET_RULE}`);
     expect(assignmentOf(1)).toContain("Keep the original notes.");
+  });
+});
+
+async function writeIndex(title: string): Promise<void> {
+  const dir = join(project, ".clai-orchestration");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "agents.jsonl"), JSON.stringify({ id: "other", title }) + "\n");
+}
+
+describe("subagent index isolation", () => {
+  it("does not expose sibling titles to clean-room workers", async () => {
+    await writeIndex("Confidential sibling title");
+    reply(completion(HACKER_REPORT));
+    await runSubagent(workerInput({ role: "hacker_reviewer", targetDir: project, cleanRoom: true }));
+    expect(JSON.stringify(requests[0]!.messages)).not.toContain("Confidential sibling title");
+  });
+
+  it("does not follow an external instructions directory in a separate target", async () => {
+    const target = join(temporary, "target");
+    await mkdir(target);
+    await writeRules(join(temporary, "outside"), "External private rule");
+    await symlink(join(temporary, "outside", ".clai"), join(target, ".clai"), process.platform === "win32" ? "junction" : "dir");
+    reply(completion(HACKER_REPORT));
+    await runSubagent(workerInput({ role: "hacker_reviewer", targetDir: target }));
+    expect(assignmentOf(0)).not.toContain("External private rule");
+  });
+
+  it("appends missing standing context to resumed workers without rewriting saved messages", async () => {
+    reply(completion(REPORT));
+    await runSubagent(workerInput());
+    const prefix = checkpoint!.messages;
+    await writeIndex("New sibling");
+    await writeRules(project, CLAI_RULE, RECORDED_RULE);
+    await runSubagent({ ...workerInput({ attempt: 2 }), checkpoint, followup: { prompt: "Confirm the export." } });
+    const resumed = requests[1]!.messages;
+    expect(resumed.slice(0, prefix.length)).toEqual(prefix);
+    expect(JSON.stringify(resumed)).toContain("New sibling");
+    expect(JSON.stringify(resumed)).toContain(CLAI_RULE);
+    expect(JSON.stringify(resumed)).toContain(RECORDED_RULE);
+  });
+
+  it("keeps a changing registry outside the fixed worker and fenced schema prefix", async () => {
+    vi.mocked(resolveToolDialect).mockReturnValue("none");
+    reply(completion(REPORT));
+    await writeIndex("First sibling");
+    await runSubagent(workerInput());
+    await writeIndex("Later sibling");
+    await runSubagent(workerInput());
+    expect(systemOf(0) === systemOf(1)).toBe(true);
+    expect(JSON.stringify(requests[0]!.messages)).toContain("First sibling");
+    expect(JSON.stringify(requests[1]!.messages)).toContain("Later sibling");
   });
 });

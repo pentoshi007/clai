@@ -119,3 +119,23 @@ it("repairs orphan native tool messages during worker continuation instead of th
   expect(hasOrphanToolMessages(result)).toBe(false);
   expect(allToolCallsHaveResults(result)).toBe(true);
 });
+
+it.each([true, false])("keeps just the latest standing blocks in compacted and idle checkpoints (native=%s)", native => {
+  const instructions = { role: "system" as const, content: "PROJECT INSTRUCTIONS\nKeep notes here." };
+  const outdated = { role: "system" as const, content: "SUBAGENT INDEX\n- [old] Old title" };
+  const current = { role: "system" as const, content: "SUBAGENT INDEX\n- [new] New title" };
+  const progress = { role: "assistant" as const, content: "Reviewed notes." };
+  const messages = workerContinuation({
+    native, identity: "developer", budgetTokens: 4000, summary: "Reviewed notes.",
+    messages: [...prefix, instructions, outdated, progress], subagentIndex: current.content,
+  });
+  expect(messages.slice(0, 2)).toEqual(prefix);
+  expect(messages).toContainEqual(instructions);
+  expect(messages).toContainEqual(current);
+  expect(messages).not.toContainEqual(outdated);
+  const { checkpoint } = compactCheckpoint(run, { messages: [...messages, progress], nativeTools: native, finished: true });
+  expect(checkpoint?.messages.slice(0, 2)).toEqual(prefix);
+  expect(checkpoint?.messages.filter(message => message.content === current.content)).toHaveLength(1);
+  expect(checkpoint?.messages).toContainEqual(instructions);
+  expect(checkpoint?.messages.at(-1)?.role).toBe("assistant");
+});

@@ -1,7 +1,7 @@
 import type { ChatMessage } from "../types.js";
 import { AGENT_INSTRUCTIONS_PREFIX } from "../instructions/load.js";
 import { ACTIVE_SKILLS_PREFIX } from "../skills/catalog.js";
-import { SUBAGENT_INDEX_PREFIX } from "./subagents/orchestration-store.js";
+import { SUBAGENT_INDEX_PREFIX } from "./durable-blocks.js";
 
 export { AGENT_INSTRUCTIONS_PREFIX, ACTIVE_SKILLS_PREFIX, SUBAGENT_INDEX_PREFIX };
 export const MCP_CONTEXT_PREFIX = "MCP TOOL CONTEXT";

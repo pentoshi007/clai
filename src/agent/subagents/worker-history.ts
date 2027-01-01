@@ -1,5 +1,6 @@
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { join, sep } from "node:path";
+import { readSafeFile } from "./atomic-store.js";
 import type { ChatMessage } from "../../types.js";
 import { sameOrchestrationDir } from "./orchestration-store.js";
 import { sameRoute, type SubagentModelRoute } from "./model-chain.js";
@@ -29,14 +30,18 @@ const GOAL_ANCHORS: Readonly<Record<HackerSubagentRole, string>> = {
   hacker_reporter: "Produce a lint-clean submission/F-NN-<slug>/report.md and report Status: complete with the lint result.",
 };
 
-function boundedFile(path: string, maxChars: number): string | undefined {
+function targetFilePath(targetDir: string, name: string): string | undefined {
   try {
-    if (!existsSync(path)) return undefined;
-    const text = readFileSync(path, "utf8").trim();
-    return text ? text.slice(0, maxChars) : undefined;
+    const path = realpathSync.native(join(targetDir, name));
+    const root = realpathSync.native(targetDir);
+    return path.startsWith(join(root, sep)) ? path : undefined;
   } catch {
     return undefined;
   }
+}
+
+function boundedFile(path: string, maxChars: number): string | undefined {
+  return readSafeFile(path, maxChars * 4, "head")?.trim().slice(0, maxChars) || undefined;
 }
 
 const TARGET_RULE_FILES: readonly string[] = [
@@ -46,24 +51,13 @@ const TARGET_RECORDED_FILES: readonly string[] = [
   join(".clai", "INSTRUCTIONS.md"), join(".clai", "instructions.md"),
 ];
 
-function canonicalTargetKey(path: string): string {
-  let key = path;
-  try {
-    key = realpathSync.native(path);
-  } catch {
-  }
-  return process.platform === "win32" || process.platform === "darwin" ? key.toLowerCase() : key;
-}
-
 function firstBoundedTargetFile(targetDir: string, candidates: readonly string[], seen: Set<string>): string | undefined {
   for (const rel of candidates) {
-    const path = join(targetDir, rel);
-    if (!existsSync(path)) continue;
-    const key = canonicalTargetKey(path);
-    if (seen.has(key)) continue;
+    const path = targetFilePath(targetDir, rel);
+    if (!path || seen.has(path)) continue;
     const text = boundedFile(path, INSTRUCTIONS_CHARS);
     if (!text) continue;
-    seen.add(key);
+    seen.add(path);
     return text;
   }
   return undefined;
@@ -80,7 +74,8 @@ function targetInstructionsBlock(targetDir: string, projectDir: string): string 
 }
 
 function projectContextBlock(targetDir: string): string | undefined {
-  const text = boundedFile(join(targetDir, ".clai", "context.md"), PROJECT_CONTEXT_CHARS);
+  const path = targetFilePath(targetDir, join(".clai", "context.md"));
+  const text = path && boundedFile(path, PROJECT_CONTEXT_CHARS);
   return text ? `Project context from .clai/context.md:\n${text}` : undefined;
 }
 

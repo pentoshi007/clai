@@ -1,7 +1,8 @@
 import { realpath, stat } from "node:fs/promises";
 import { loadSubagentIndexBlock, OrchestrationStore } from "./orchestration-store.js";
 import { checkpointBody } from "./compact-checkpoint.js";
-import { workerCompactionPrompt, workerContinuation, workerMemory } from "./worker-compaction.js";
+import { restoreStandingBlocks, workerCompactionPrompt, workerContinuation, workerMemory } from "./worker-compaction.js";
+import { SUBAGENT_INDEX_PREFIX } from "../durable-blocks.js";
 import { isCompactionCompletionTruncated } from "../compaction-summary.js";
 import { publicToolResult } from "../../security/known-secrets.js";
 import { join } from "node:path";
@@ -209,7 +210,9 @@ class SubagentAttempt {
     this.reportReason = checkpoint.reportReason;
     this.pending = structuredClone(checkpoint.pending);
     this.direction = checkpoint.direction;
-    return structuredClone([...checkpoint.messages]);
+    const messages = structuredClone([...checkpoint.messages]);
+    if (!this.input.run.cleanRoom) return messages;
+    return messages.filter(message => message.role !== "system" || !message.content.startsWith(SUBAGENT_INDEX_PREFIX));
   }
 
   private buildWorkerTools(): WorkerTools {
@@ -266,6 +269,7 @@ class SubagentAttempt {
     this.prepareRoute(this.candidates[initial]!, initial);
     this.restoreHistory();
     this.save();
+    let firstRequest = true;
     const unsubscribeForeground = jobManager.subscribe((change) => {
       if (change.type === "foreground" && change.ownerSessionId === this.sessionId) {
         this.activity.foregroundShell(change.toolEventId, change.jobId);
@@ -278,6 +282,10 @@ class SubagentAttempt {
         this.applyRouteChange();
         this.applyBudget(this.candidates[this.routeIndex]!);
         await this.executePending();
+        if (firstRequest) {
+          restoreStandingBlocks(this.messages, this.input.projectInstructions, this.readWorkerIndex());
+          firstRequest = false;
+        }
         this.applyFollowup();
         this.applyMessages();
         this.refreshResponderInbox();
@@ -382,7 +390,8 @@ class SubagentAttempt {
       this.messages.push({ role: "system", content: this.systemPrompt(native) }, { role: "user", content: assignmentMessage(this.input, this.root) });
     } else {
       this.compactMode ??= role ? system.content.startsWith(HACKER_PROFILES[role].compactSystem) : false;
-      if (this.native !== native || this.compactMode !== compact) this.applyNativeDialect(native);
+      const privateIndex = this.input.run.cleanRoom && system.content.includes(`\n\n${SUBAGENT_INDEX_PREFIX}\n`);
+      if (privateIndex || this.native !== native || this.compactMode !== compact) this.applyNativeDialect(native);
     }
     this.native = native;
     this.compactMode = compact;
@@ -440,9 +449,14 @@ class SubagentAttempt {
       ? hackerSystemFor(this.profile.role, this.contextLimit)
       : profileSystem(this.profile, this.identity);
     const hiddenSkill = this.hiddenSupermanAppendix();
-    const { projectInstructions, subagentIndex } = this.input;
-    const standingOrders = [projectInstructions, subagentIndex].filter(Boolean).map(block => `\n\n${block}`).join("");
+    const { projectInstructions } = this.input;
+    const standingOrders = projectInstructions ? `\n\n${projectInstructions}` : "";
     return base + hiddenSkill + standingOrders + (native ? "" : FENCED_SCHEMAS + JSON.stringify(this.tools));
+  }
+
+  private readWorkerIndex(): string | undefined {
+    const { run } = this.input;
+    return run.cleanRoom ? undefined : loadSubagentIndexBlock([run.targetDir, run.cwd]);
   }
 
   private hiddenSupermanAppendix(): string {
@@ -793,7 +807,7 @@ class SubagentAttempt {
       budgetTokens: this.researchLimit - this.compactionReserve - (this.native ? this.toolTokens : 0),
       followup: this.input.run.followup, direction: this.direction,
       projectInstructions: this.input.projectInstructions,
-      subagentIndex: this.input.subagentIndex,
+      subagentIndex: this.readWorkerIndex(),
     });
     this.messages.splice(0, this.messages.length, ...next);
     this.meter.invalidate();
@@ -841,14 +855,12 @@ async function resolveRoot(input: SubagentWorkerInput): Promise<string> {
 async function buildAttemptWorkerInput(input: SubagentWorkerInput, leaseId: string | undefined): Promise<SubagentWorkerInput> {
   const scopeContext = input.run.role ? scopeContextMessage(await loadScopeForSession(input.run.parentSessionId)) : undefined;
   const { block: projectInstructions } = await loadAgentInstructions({ cwd: input.run.cwd });
-  const subagentIndex = loadSubagentIndexBlock([input.run.targetDir, input.run.cwd]);
   const hacker = Boolean(input.run.role) || input.identity === "hacker";
   const meta = hacker ? supermanSkillMeta() : undefined;
   const supermanSkillBlock = hacker && !input.run.role ? await loadSupermanSkillContextBlock() : undefined;
   return {
     ...input,
     projectInstructions,
-    ...(subagentIndex ? { subagentIndex } : {}),
     ...(leaseId ? { responderLeaseId: leaseId } : {}),
     ...(scopeContext ? { scopeContext } : {}),
     ...(meta ? { supermanDir: meta.dir, supermanFile: meta.file } : {}),

@@ -594,20 +594,17 @@ export class SubagentManager {
   }
 
   knownIndexDirs(): readonly string[] {
-    return [...this.stores.keys()];
+    const dirs = new Set<string>();
+    for (const { run } of this.children.values()) dirs.add(run.targetDir ?? run.cwd);
+    return [...dirs];
   }
 
-  private recordAgentIndex(run: SubagentRun): void {
-    const dir = run.targetDir ?? run.cwd;
-    if (!dir) return;
+  private recordAgentIndex(child: Child): void {
+    const { id, title, role, mode, targetDir, cwd } = child.run;
     try {
-      this.orchestrationStoreFor(dir).recordAgent({
-        id: run.id,
-        title: sanitizeSubagentText(run.title),
-        ...(run.role ? { role: run.role } : {}),
-        ...(run.mode ? { mode: run.mode } : {}),
-      });
-    } catch {
+      new OrchestrationStore(targetDir ?? cwd).recordAgent({ id, title, role, mode });
+    } catch (error) {
+      this.reportStoreFailure(child, error);
     }
   }
 
@@ -633,28 +630,23 @@ export class SubagentManager {
     };
   }
 
-  private ensureState(targetDir: string, initialPhase?: OrchestrationPhase): OrchestrationState | undefined {
+  private stateForLaunch(targetDir: string, id: string, phase: OrchestrationPhase): OrchestrationState | undefined {
     const store = this.orchestrationStoreFor(targetDir);
     const existing = store.loadState();
-    if (!existing) {
-      const fresh = this.initialState(targetDir, initialPhase ?? "entry_router");
-      try { store.saveState(fresh); } catch { }
-      return fresh;
-    }
-    const relocated = !sameOrchestrationDir(existing.targetDir, targetDir);
-    if (!relocated && existing.sessionId === this.parentSessionId) return existing;
-    if (!relocated && !initialPhase) return undefined;
-    const next: OrchestrationState = relocated
-      ? this.initialState(targetDir, initialPhase ?? existing.phase)
-      : { ...existing, sessionId: this.parentSessionId, targetDir, phase: initialPhase!, reviewQueue: [], activeReviewKey: undefined, updatedAt: Date.now() };
+    const local = existing && sameOrchestrationDir(existing.targetDir, targetDir);
+    if (local && existing.sessionId === this.parentSessionId) return existing;
+    if (local && this.children.has(id)) return undefined;
+    const next: OrchestrationState = local
+      ? { ...existing, sessionId: this.parentSessionId, targetDir, phase, reviewQueue: [], activeReviewKey: undefined, updatedAt: Date.now() }
+      : this.initialState(targetDir, phase);
     try { store.saveState(next); } catch { }
     return next;
   }
 
   private updateState(targetDir: string, mutate: (state: OrchestrationState) => OrchestrationState): OrchestrationState | undefined {
-    const current = this.ensureState(targetDir);
-    if (!current) return undefined;
     const store = this.orchestrationStoreFor(targetDir);
+    const current = this.ownedState(store);
+    if (!current) return undefined;
     const next = { ...mutate(current), updatedAt: Date.now() };
     try { store.saveState(next); } catch { }
     this.findingSnapshot = undefined;
@@ -749,14 +741,14 @@ export class SubagentManager {
     if (!target) throw new Error(`Unknown child attempt ${key} for reviewDone.`);
     if (!terminal(target.status)) throw new Error("Wait for the attempt to settle before completing its review.");
     if (!target.targetDir || !target.role) return undefined;
-    const state = this.ensureState(target.targetDir);
+    const store = this.orchestrationStoreFor(target.targetDir);
+    const state = this.ownedState(store);
     if (!state) throw new Error("The review belongs to a different orchestration session.");
     if (reviewClosedState(target.reviewState)) {
       const previous = state.reviewQueue.find(item => item.key === key);
       if (previous?.verdict === verdict) return state;
       throw new Error(`Review ${key} is already closed. Cannot apply another verdict.`);
     }
-    const store = this.orchestrationStoreFor(target.targetDir);
     if (verdict === "accepted") this.mergeReviewedShard(store, target);
     return this.persistCompletedReview(store, target, key, verdict, note, nextPhase);
   }
@@ -826,7 +818,7 @@ export class SubagentManager {
     const { role, targetScope, targetDir, parentFindingIds } = child.run;
     if (!role) return;
     const scope = targetScope ?? emptyTargetScope();
-    const state = targetDir ? this.ensureState(targetDir, ROLE_PHASE[role]) : undefined;
+    const state = targetDir ? this.stateForLaunch(targetDir, child.run.id, ROLE_PHASE[role]) : undefined;
     const pendingPartitions = state?.partitions;
     const phaseLane = this.leaseLane(pendingPartitions, scope);
     try {
@@ -1000,7 +992,6 @@ export class SubagentManager {
       this.trackRoleStart(child.run);
       this.children.set(child.run.id, child);
       this.launch(child);
-      this.recordAgentIndex(child.run);
       return this.snapshot(child.run);
     } catch (error) {
       this.children.delete(child.run.id);
@@ -1553,6 +1544,7 @@ export class SubagentManager {
     const implement = modeOf(child.run) === "implement";
     inFlight.set(controller, fingerprint(this.parentSessionId, child.assignment));
     this.publish(child, attemptStarted(child.run, followup));
+    this.recordAgentIndex(child);
     this.changed(child, true);
     void Promise.resolve().then(async () => {
       controller.signal.throwIfAborted();
