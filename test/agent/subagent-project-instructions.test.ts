@@ -66,9 +66,10 @@ function workerInput(overrides: Partial<SubagentRun> = {}): SubagentWorkerInput 
 }
 
 function reply(...replies: CompletionResult[]): void {
-  vi.mocked(streamWithProvider).mockImplementation(async ({ messages, tools }) => {
+  vi.mocked(streamWithProvider).mockImplementation(async ({ messages, tools, model }) => {
     requests.push(structuredClone({ messages, tools }));
-    return replies[Math.min(requests.length, replies.length) - 1]!;
+    const result = replies[Math.min(requests.length, replies.length) - 1]!;
+    return { ...result, model: model ?? result.model };
   });
 }
 
@@ -143,6 +144,26 @@ describe("subagent project instructions", () => {
     expect(assignmentOf(second)).toBe(assignmentOf(0));
     expect(requests[second]!.tools).toEqual(requests[0]!.tools);
     expect(systemOf(third).length).toBeGreaterThan(systemOf(0).length);
+  });
+
+  it.each(["research", "implement"] as const)("only advertises supported image tools to text-only %s workers", async mode => {
+    const run = workerInput({ mode, model: "gpt-3.5-turbo", scope: ["src"] });
+    reply(completion(mode === "research" ? REPORT : "Status: partial\n## Summary\nInspected files.\n## Changes\nNo changes.\n## Verification\nNot run.\n## Handoff\nCheck the image."));
+    await runSubagent({ ...run, workspace: { cwd: project, source: project, checkout: project, isolation: "shared" } });
+    const tools = requests[0]!.tools!.map(tool => tool.name);
+    expect(tools).toContain("image.ocr");
+    expect(tools).not.toContain("image.view");
+  });
+
+  it("updates the fenced tool catalog after a model change without changing the assignment", async () => {
+    vi.mocked(resolveToolDialect).mockReturnValue("none");
+    reply(completion(REPORT));
+    await runSubagent(workerInput());
+    const chosenRoute = { provider: "openai" as const, model: "gpt-3.5-turbo" };
+    await runSubagent({ ...workerInput({ attempt: 2, chosenRoute }), checkpoint });
+    expect(systemOf(0).includes("image.view")).toBe(true);
+    expect(systemOf(1).includes("image.view")).toBe(false);
+    expect(assignmentOf(1)).toBe(assignmentOf(0));
   });
 
   it("places the instructions before the fenced tool protocol", async () => {

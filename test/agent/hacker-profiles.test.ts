@@ -65,6 +65,12 @@ describe("hacker worker profiles", () => {
     }
   });
 
+  it.each(HACKER_ROLES)("advertises the parent mailbox once to %s", role => {
+    const { tools } = hackerToolsForRoute(role, "openai", "gpt-5");
+    expect(tools.filter(tool => tool.name === "main.send")).toHaveLength(1);
+    expect(new Set(tools.map(tool => tool.name)).size).toBe(tools.length);
+  });
+
   it("gates image.view by route vision support", () => {
     const vision = hackerToolsForRoute("hacker_tester", "openai", "gpt-5");
     expect(vision.toolNames.has("image.view")).toBe(true);

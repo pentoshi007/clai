@@ -19,13 +19,19 @@ describe("worker tool boundaries", () => {
   it.each([
     "git tag v2", "git diff --output=patch.txt", "git reset --hard", "git grep --open=viewer text", "git grep --open-files text",
     "sort -o file", "find . -delete", "cat input > result", "rg --pre=tool term", "ls && npm test", "cat $(pwd)/file",
+    "git --no-pager branch new", "git branch --show-current -D topic", "git remote add x path", "git --no-pager diff --output=file",
+    "sed -n '1,20p;w out' src/a.ts", "sed -n '1e id' file", "sed -n '2p' -i file",
   ])("does not dispatch %s as inspection", async command => {
     const execute = vi.fn();
     await expect(executeReadOnlyCall(assignment.cwd, shell(command), execute, {})).rejects.toThrow(/read-only/);
     expect(execute).not.toHaveBeenCalled();
   });
 
-  it.each(["git status --short", "git tag --sort=-version:refname | head -10", "grep -rn answer src 2>/dev/null | head -20"])("allows bounded inspection: %s", async command => {
+  it.each([
+    "git status --short", "git tag --sort=-version:refname | head -10", "grep -rn answer src 2>/dev/null | head -20",
+    "git --no-pager diff --stat", "git --no-optional-locks status -sb", "git branch --show-current", "git remote -v",
+    "sed -n '12,40p' src/index.ts", "git log --oneline | sed -n '2p'",
+  ])("allows bounded inspection: %s", async command => {
     const execute = vi.fn(async () => ({ ok: true, output: "result" }));
     await executeReadOnlyCall(assignment.cwd, shell(command), execute, {});
     expect(execute).toHaveBeenCalledWith({ name: "shell.exec", args: expect.objectContaining({ command }) }, {});

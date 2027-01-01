@@ -21,6 +21,7 @@ describe("moves that name the destination directory in an option", () => {
     ["mv --target-directory=/out a.txt", ["a.txt"]],
     ["mv --target-directory /out a.txt", ["a.txt"]],
     ["mv a.txt b.txt /out", ["a.txt", "b.txt"]],
+    ["mv -- -todo.txt /out", ["-todo.txt"]],
   ])("records every source of `%s` as removed", (command, sources) => {
     expect(deleted(command)).toEqual(sources);
     expect(shellFilesystemEffects(command, "/work").writes.map((entry) => entry.path)).toEqual(["/out"]);

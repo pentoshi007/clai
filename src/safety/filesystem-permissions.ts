@@ -1,11 +1,11 @@
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { parse, resolve, sep } from "node:path";
+import { basename, dirname, parse, resolve, sep } from "node:path";
 import { safeCwd } from "../os/cwd.js";
 import { isOutsideActiveFolder, resolveFsToolPath } from "../tools/fs.js";
 import type { ToolCall } from "../types.js";
 import { DEFAULT_PERMISSION_MODE, type PermissionMode } from "./permission-mode.js";
-import { shellFilesystemEffects, type FilesystemTarget } from "./shell-filesystem-effects.js";
+import { shellFilesystemEffects, type FilesystemTarget, type ShellFilesystemEffects } from "./shell-filesystem-effects.js";
 
 const writeTools = new Set(["fs.write", "fs.writeMany", "fs.edit", "fs.append", "fs.replaceLines"]);
 export type FilesystemPermission = "allow" | "confirm" | undefined;
@@ -68,37 +68,48 @@ function shellWorkingDirectory(call: ToolCall): string | undefined {
   catch { return undefined; }
 }
 
-export function filesystemPermissionDecision(
-  call: ToolCall, mode: PermissionMode = DEFAULT_PERMISSION_MODE,
-): FilesystemPermissionDecision {
-  if (writeTools.has(call.name) || call.name === "fs.delete") {
-    if (mode === "full-access") return { permission: "allow" };
-    if (call.name === "fs.delete" && mode === "default") {
-      return { permission: "confirm", reason: "Default permissions require approval before deleting files." };
-    }
-    if (writeTools.has(call.name) && mode === "allow-all") return { permission: "allow" };
-    const paths = pathsForCall(call);
-    if (paths.length === 0 || paths.some(outsideToolPath)) {
-      return {
-        permission: "confirm",
-        reason: call.name === "fs.delete"
-          ? "Auto-allow requires approval when a deletion target cannot be verified to stay inside the active folder."
-          : "This operation may write outside the active folder, or its target could not be verified.",
-      };
-    }
-    return { permission: "allow" };
+function moveMayOverwrite({ writes, deletes }: ShellFilesystemEffects): boolean {
+  const [destination] = writes;
+  if (!destination || writes.length !== 1 || destination.homeExpansion) return true;
+  try {
+    const parent = physicalShellPath(dirname(destination.path), destination.cwd);
+    const path = resolve(parent, basename(destination.path));
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (!entry) return false;
+    if (!entry.isDirectory()) return true;
+    const names = deletes.map(source => basename(source.path));
+    if (new Set(names.map(name => name.toLowerCase())).size !== names.length) return true;
+    return names.some(name => lstatSync(resolve(path, name), { throwIfNoEntry: false }) !== undefined);
+  } catch {
+    return true;
   }
-  if (call.name !== "shell.exec" && call.name !== "terminal.start") return { permission: undefined };
+}
+
+function directPermission(call: ToolCall, mode: PermissionMode): FilesystemPermissionDecision {
   if (mode === "full-access") return { permission: "allow" };
-  if (typeof call.args.command !== "string") return { permission: undefined };
-  const cwd = shellWorkingDirectory(call);
-  if (cwd === undefined) {
-    return { permission: "confirm", reason: "The command's working directory could not be verified." };
+  const deleting = call.name === "fs.delete";
+  if (deleting && mode === "default") {
+    return { permission: "confirm", reason: "Default permissions require approval before deleting files." };
   }
-  const effects = shellFilesystemEffects(call.args.command, cwd);
-  const removals = effects.deletes.filter((entry) => !entry.moved);
-  const deleting = effects.uncertainDelete || removals.length > 0;
-  if (deleting && (mode === "default" || effects.uncertainDelete || removals.some(outsideShellTarget))) {
+  if (!deleting && mode === "allow-all") return { permission: "allow" };
+  const paths = pathsForCall(call);
+  if (paths.length > 0 && !paths.some(outsideToolPath)) return { permission: "allow" };
+  return {
+    permission: "confirm",
+    reason: deleting
+      ? "Auto-allow requires approval when a deletion target cannot be verified to stay inside the active folder."
+      : "This operation may write outside the active folder, or its target could not be verified.",
+  };
+}
+
+function deletionRequiresApproval(effects: ShellFilesystemEffects, mode: PermissionMode): boolean {
+  if (effects.uncertainDelete || effects.deletes.some(outsideShellTarget)) return true;
+  if (mode !== "default" || !effects.deletes.length) return false;
+  return effects.deletes.some(entry => !entry.moved) || moveMayOverwrite(effects);
+}
+
+function shellPermission(effects: ShellFilesystemEffects, mode: PermissionMode): FilesystemPermissionDecision {
+  if (deletionRequiresApproval(effects, mode)) {
     return {
       permission: "confirm",
       reason: mode === "default"
@@ -106,14 +117,25 @@ export function filesystemPermissionDecision(
         : "Auto-allow requires approval when possible deletions cannot be verified to stay inside the active folder.",
     };
   }
+  const deleting = effects.deletes.length > 0;
   if (mode === "allow-all") return { permission: deleting ? "allow" : undefined };
-  const changes = [...effects.writes, ...effects.deletes.filter((entry) => entry.moved)];
-  const writing = effects.uncertainWrite || changes.length > 0;
-  if (writing && (effects.uncertainWrite || changes.some(outsideShellTarget))) {
+  if (effects.uncertainWrite || effects.writes.some(outsideShellTarget)) {
     return { permission: "confirm", reason: "The command may write outside the active folder, or its write targets could not be verified." };
   }
-  if ((writing || deleting) && effects.filesystemOnly) return { permission: "allow" };
+  if ((effects.writes.length || deleting) && effects.filesystemOnly) return { permission: "allow" };
   return { permission: undefined };
+}
+
+export function filesystemPermissionDecision(
+  call: ToolCall, mode: PermissionMode = DEFAULT_PERMISSION_MODE,
+): FilesystemPermissionDecision {
+  if (writeTools.has(call.name) || call.name === "fs.delete") return directPermission(call, mode);
+  if (call.name !== "shell.exec" && call.name !== "terminal.start") return { permission: undefined };
+  if (mode === "full-access") return { permission: "allow" };
+  if (typeof call.args.command !== "string") return { permission: undefined };
+  const cwd = shellWorkingDirectory(call);
+  if (cwd === undefined) return { permission: "confirm", reason: "The command's working directory could not be verified." };
+  return shellPermission(shellFilesystemEffects(call.args.command, cwd), mode);
 }
 
 export function filesystemPermission(

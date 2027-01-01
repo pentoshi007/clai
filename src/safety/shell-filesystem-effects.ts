@@ -76,34 +76,37 @@ function mergeEffects(into: ShellFilesystemEffects, nested: ShellFilesystemEffec
   into.filesystemOnly &&= nested.filesystemOnly;
 }
 
-const targetDirectoryFlag = /^(?:-[A-Za-z]*?t|--t[a-z-]*=?)/;
-
 function targetDirectory(args: readonly PermissionWord[]): PermissionWord | undefined {
-  const index = args.findIndex((word) => targetDirectoryFlag.test(word.value));
-  if (index < 0) return undefined;
-  const flag = args[index]!;
-  const inline = flag.value.replace(targetDirectoryFlag, "");
-  return inline ? { ...flag, value: inline } : args[index + 1];
+  for (const [index, word] of args.entries()) {
+    if (word.value === "--") break;
+    const short = /^-[abdfilnprsuvoxHLPRTZ]*t(.*)$/.exec(word.value);
+    const flag = word.value.split("=", 1)[0]!;
+    if (!short && !(flag.startsWith("--t") && "--target-directory".startsWith(flag))) continue;
+    const inline = short ? short[1] : word.value.slice(flag.length + 1);
+    return inline ? { ...word, value: inline } : args[index + 1];
+  }
+  return undefined;
 }
 
-function transferDestinations(
-  command: string, args: readonly PermissionWord[], cwd: string, effects: ShellFilesystemEffects,
-): PermissionWord[] {
+function collectTransfers(command: string, args: readonly PermissionWord[], cwd: string, effects: ShellFilesystemEffects): void {
   const files = operands(args);
   const directory = targetDirectory(args);
-  const sources = directory ? files.filter((file) => file !== directory) : files.slice(0, -1);
-  if (command === "mv" || command === "move") {
-    effects.deletes.push(...sources.map((file) => ({ ...target(file, cwd), moved: true })));
-  }
-  return directory ? [directory] : files.slice(-1);
+  const destination = directory ?? files.at(-1);
+  if (destination) effects.writes.push(target(destination, cwd));
+  effects.uncertainWrite ||= !destination || args.some(word => word.dynamic);
+  if (command !== "mv" && command !== "move") return;
+  const sources = files.filter(file => file !== destination);
+  effects.deletes.push(...sources.map(file => ({ ...target(file, cwd), moved: true })));
+  effects.uncertainDelete ||= !sources.length || args.some(word => word.dynamic);
 }
 
+const ownershipCommands = new Set(["chmod", "chown", "chgrp"]);
+
 function collectWriteTargets(command: string, args: readonly PermissionWord[], cwd: string, effects: ShellFilesystemEffects): void {
-  const files = operands(args);
-  let destinations = files;
   const directoryInstall = command === "install" && args.some(({ value }) => /^-[a-z]*d|^--directory$/.test(value));
-  if (transferCommands.has(command) && !directoryInstall) destinations = transferDestinations(command, args, cwd, effects);
-  if (command === "chmod" || command === "chown" || command === "chgrp") destinations = files.slice(1);
+  if (transferCommands.has(command) && !directoryInstall) return collectTransfers(command, args, cwd, effects);
+  const files = operands(args);
+  const destinations = ownershipCommands.has(command) ? files.slice(1) : files;
   const isMkdir = command === "mkdir" || command === "md" || directoryInstall;
   effects.writes.push(...destinations.map((word) => target(word, cwd, isMkdir)));
   effects.uncertainWrite ||= destinations.length === 0 || args.some(({ dynamic, value }) => dynamic || /^-t|^--(?:target-directory|reference|size)(?:=|$)/.test(value));

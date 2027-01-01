@@ -49,6 +49,10 @@ function hasInspectionSideEffects(name: string, args: string[]): boolean {
 
 export function isReadOnlyInspection(name: string, args: string[]): boolean {
   if (name === "command") return args[0] === "-v" && args.length > 1;
+  if (name === "sed") {
+    const [flag, range, ...paths] = args;
+    return flag === "-n" && /^\d+(?:,\d+)?p$/.test(range ?? "") && paths.every(path => !path.startsWith("-"));
+  }
   return INSPECTION_COMMANDS.has(name) && !hasInspectionSideEffects(name, args);
 }
 

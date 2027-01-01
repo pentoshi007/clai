@@ -50,6 +50,7 @@ import { subagentSessionId, type SubagentCheckpoint, type SubagentFollowup, type
 
 const WRAP_UP_TOOL_NAMES: ReadonlySet<string> = new Set(["fs.write", "fs.edit", "fs.append", "fs.writeMany", "main.send"]);
 const REMINDER_CALL_INTERVAL = 40;
+const FENCED_SCHEMAS = `\n${FENCED_PROTOCOL}\nAvailable tool schemas:\n`;
 
 function safeFencedCalls(text: string, allowed: ReadonlySet<string>, mcp?: SubagentMcp): { readonly calls: ToolCall[] } | { readonly problem: string } {
   try {
@@ -188,13 +189,13 @@ class SubagentAttempt {
     this.sessionId = subagentSessionId(run);
     this.activity = new WorkerActivity((event) => input.observe?.(event));
     this.profile = run.role ? HACKER_PROFILES[run.role] : PROFILES[run.mode ?? "research"];
-    this.tools = structuredClone([...this.profile.tools]);
+    this.tools = [];
     this.allowedToolNames = this.profile.toolNames;
     this.candidates = initialCandidates(run, modelChain);
     this.research = createResearch(run, checkpoint);
     this.messages = checkpoint ? structuredClone([...checkpoint.messages]) : [];
     this.meter = new HistoryTokenMeter(this.messages);
-    this.toolTokens = estimateToolSchemaTokens(this.tools);
+    this.toolTokens = 0;
     this.native = checkpoint?.nativeTools ?? false;
     this.reportReason = checkpoint?.reportReason;
     this.repeats = new RepeatGuard(checkpoint?.repeatedEvidence);
@@ -395,16 +396,32 @@ class SubagentAttempt {
     this.toolsRouteKey = key;
     this.mcpContext = undefined;
     const { role } = this.profile;
-    const core = role
-      ? hackerToolsForRoute(role, route.provider, route.model).tools.filter(tool => !MCP_AGENT_TOOL_NAMES.has(tool.name))
-      : this.profile.tools;
-    const extra = this.subagentMcp?.schemasForRoute(route.provider, route.model) ?? [];
-    const tools = [...structuredClone(core), ...extra];
+    const tools = this.routeTools(route);
+    if (this.subagentMcp) tools.push(...this.subagentMcp.schemasForRoute(route.provider, route.model));
     const hacker = this.identity === "hacker" || role;
     const visible = (tool: ToolDefinition) => !PLAN_TOOL_NAMES.has(tool.name) && (role || !tool.name.startsWith("creds."));
     this.tools = hacker ? tools.filter(visible).map(hackerToolDescription) : tools;
     this.allowedToolNames = new Set(this.tools.map(tool => tool.name));
     this.toolTokens = estimateToolSchemaTokens(this.tools);
+    if (!this.native) this.refreshFencedSchemas();
+  }
+
+  private routeTools({ provider, model }: SubagentModelRoute): ToolDefinition[] {
+    const { role, tools } = this.profile;
+    if (role) return hackerToolsForRoute(role, provider, model).tools.filter(tool => !MCP_AGENT_TOOL_NAMES.has(tool.name));
+    const vision = modelSupportsVision(provider, model);
+    return structuredClone(tools.filter(tool => vision || tool.name !== "image.view"));
+  }
+
+  private refreshFencedSchemas(): void {
+    const system = this.messages[0];
+    if (system?.role !== "system") return;
+    const index = system.content.lastIndexOf(FENCED_SCHEMAS);
+    if (index < 0) return;
+    const content = system.content.slice(0, index) + FENCED_SCHEMAS + JSON.stringify(this.tools);
+    if (content === system.content) return;
+    this.messages[0] = { ...system, content };
+    this.meter.invalidate();
   }
 
   private systemPrompt(native: boolean): string {
@@ -414,7 +431,7 @@ class SubagentAttempt {
     const hiddenSkill = this.hiddenSupermanAppendix();
     const { projectInstructions } = this.input;
     const standingOrders = projectInstructions ? `\n\n${projectInstructions}` : "";
-    return base + hiddenSkill + standingOrders + (native ? "" : `\n${FENCED_PROTOCOL}\nAvailable tool schemas:\n${JSON.stringify(this.tools)}`);
+    return base + hiddenSkill + standingOrders + (native ? "" : FENCED_SCHEMAS + JSON.stringify(this.tools));
   }
 
   private hiddenSupermanAppendix(): string {
