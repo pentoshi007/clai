@@ -323,6 +323,11 @@ describe("shared orchestration commands", () => {
     await flush();
     expect(f.integrateSubagent).toHaveBeenLastCalledWith(run.id, "discard");
     await f.dispatch("/subagents apply");
-    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("apply id|discard id"));
+    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("apply id|discard id|rebase id"));
+    await f.dispatch(`/subagents rebase ${run.id}`);
+    await flush();
+    expect(f.integrateSubagent).toHaveBeenLastCalledWith(run.id, "rebase");
+    await f.dispatch("/subagents rebase");
+    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("rebase id"));
   });
 });

@@ -10,7 +10,7 @@ import { resolveSubagentModelChain, subagentModelChainBlocked, type SubagentMode
 import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 import type { ReasoningPreference } from "../../types.js";
 import type { MainThinkingContext } from "./reasoning.js";
-import type { SubagentActivity, SubagentPause, SubagentAssignment, SubagentCheckpoint, SubagentEvent, SubagentFollowup, SubagentIntegration, SubagentMessage, SubagentMessageDraft, SubagentMessagePriority, SubagentRun, SubagentSibling, SubagentStore, SubagentToolAuthorizer, SubagentWorker, SubagentWorkerInput, SubagentWorkspace } from "./types.js";
+import type { SubagentActivity, SubagentPause, SubagentAssignment, SubagentCheckpoint, SubagentEvent, SubagentFollowup, SubagentIntegrateAction, SubagentIntegration, SubagentMessage, SubagentMessageDraft, SubagentMessagePriority, SubagentRun, SubagentSibling, SubagentStore, SubagentToolAuthorizer, SubagentWorker, SubagentWorkerInput, SubagentWorkspace } from "./types.js";
 import type { AgentEvent } from "../events.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import { generationTokensPerSecond, type GenerationProgress } from "../../llm/generation-metrics.js";
@@ -45,6 +45,7 @@ import {
   discardedFiles,
   integrateSubagentWorkspace,
   prepareSubagentWorkspace,
+  rebaseSubagentWorkspace,
   removeSubagentWorkspace,
   sweepSubagentWorktrees,
   syncCheckoutPatch,
@@ -60,6 +61,7 @@ export interface SubagentWorkspaceOps {
   readonly integrate: typeof integrateSubagentWorkspace;
   readonly remove: typeof removeSubagentWorkspace;
   readonly available: typeof workspaceAvailable;
+  readonly rebase: typeof rebaseSubagentWorkspace;
   readonly sweep?: typeof sweepSubagentWorktrees | undefined;
   readonly lease?: typeof writeCheckoutLease | undefined;
   readonly syncPatch?: typeof syncCheckoutPatch | undefined;
@@ -70,12 +72,15 @@ const DEFAULT_WORKSPACE_OPS: SubagentWorkspaceOps = {
   integrate: integrateSubagentWorkspace,
   remove: removeSubagentWorkspace,
   available: workspaceAvailable,
+  rebase: rebaseSubagentWorkspace,
   sweep: sweepSubagentWorktrees,
   lease: writeCheckoutLease,
   syncPatch: syncCheckoutPatch,
 };
 
 const FINAL_INTEGRATIONS: ReadonlySet<SubagentIntegration["status"]> = new Set(["applied", "none", "discarded", "direct"]);
+const REBASABLE: ReadonlySet<string> = new Set(["held", "conflict", "failed"]);
+const LISTED_LINKS = 20;
 const PATCH_CHARS = 16_000;
 const ISOLATIONS: ReadonlySet<SubagentAssignment["isolation"]> = new Set([undefined, "shared", "worktree"]);
 const modeOf = (run: Pick<SubagentAssignment, "mode">): "research" | "implement" => run.mode ?? "research";
@@ -271,6 +276,21 @@ function assertIntegrable(workspace: SubagentWorkspace, previous: SubagentIntegr
   }
   if (action === "apply" && status !== "discarded") throw new Error("Shared runs are already in the tree. Use discard to revert them.");
   if (action === "discard" && status === "discarded") throw new Error("Its changes were already discarded");
+}
+
+function assertRebasable(workspace: SubagentWorkspace, integration: SubagentIntegration | undefined): void {
+  if (workspace.isolation !== "worktree") throw new Error("Rebase applies only to worktree children.");
+  if (!REBASABLE.has(integration?.status ?? "")) throw new Error("Rebase needs a worktree run whose changes are held, conflicting or failed.");
+}
+
+const rebaseFollowup = (conflicts: readonly string[]): string => conflicts.length
+  ? excerpt(`The project changed. Its changes were merged into your checkout with conflicts in: ${conflicts.join(", ")}. Resolve the markers, re-run your checks, then report.`, 4000)
+  : "The project changed and merged cleanly into your checkout. Re-run your checks, then report.";
+
+function droppedLinks(dropped: readonly string[] | undefined): string {
+  if (!dropped?.length) return "";
+  const more = dropped.length > LISTED_LINKS ? ` and ${dropped.length - LISTED_LINKS} more` : "";
+  return ` Not linked (limit 256): ${dropped.slice(0, LISTED_LINKS).join(", ")}${more}.`;
 }
 
 function discardedIntegration(journal: ChangeJournal, { kept }: { readonly kept: readonly string[] }): SubagentIntegration {
@@ -1791,7 +1811,7 @@ export class SubagentManager {
       await this.workspaces.lease?.(existing, child.run.parentSessionId).catch(() => undefined);
       return existing;
     }
-    const workspace = await this.workspaces.prepare({ id: child.run.id, cwd: child.run.cwd, session: child.run.parentSessionId, isolation: isolationOf(child.run), signal: controller.signal });
+    const { dropped, ...workspace } = await this.workspaces.prepare({ id: child.run.id, cwd: child.run.cwd, session: child.run.parentSessionId, isolation: isolationOf(child.run), signal: controller.signal });
     const current = this.isCurrent(child, controller);
     const contained = scopeWithin(child.run.scope ?? [], workspace.source);
     if (!current || !contained) {
@@ -1804,7 +1824,7 @@ export class SubagentManager {
     child.run = this.snapshot({ ...child.run, recovery, workspace, updatedAt: Date.now() });
     this.changed(child, true);
     emit({ kind: "notice", text: workspace.isolation === "worktree"
-      ? `Isolated worktree ready at ${workspace.checkout}; changes merge back into ${workspace.source} when the assignment completes.`
+      ? `Isolated worktree ready at ${workspace.checkout}; changes merge back into ${workspace.source} when the assignment completes.${droppedLinks(dropped)}`
       : `Working directly in ${workspace.source}; other agents may edit this tree at the same time, and files they own are refused.` });
     return workspace;
   }
@@ -1865,7 +1885,7 @@ export class SubagentManager {
     await pruneJournals(dirname(directory), [...settled, id]).catch(() => undefined);
   }
 
-  private async integrateCheckout(run: SubagentRun, workspace: SubagentWorkspace, mode: { readonly hold?: boolean; readonly force?: boolean }): Promise<SubagentIntegration> {
+  private async integrateCheckout(run: SubagentRun, workspace: SubagentWorkspace, mode: { readonly hold?: boolean; readonly force?: boolean; readonly markers?: boolean }): Promise<SubagentIntegration> {
     await this.workspaces.lease?.(workspace, run.parentSessionId).catch(() => undefined);
     const patch = this.store?.patchPath?.(run.parentSessionId, run.id);
     const scope = run.scope && [...run.scope, ...run.claims ?? []];
@@ -1897,7 +1917,7 @@ export class SubagentManager {
     if (!this.canImplement) throw new Error("Switch to agent mode to direct or integrate implementation work.");
   }
 
-  async integrate(id: string, action: "apply" | "discard", attempt?: number): Promise<SubagentRun> {
+  async integrate(id: string, action: SubagentIntegrateAction, attempt?: number, options: { readonly markers?: boolean } = {}): Promise<SubagentRun> {
     if (this.disposed) throw new Error("Subagent manager is disposed");
     this.assertImplementationAllowed();
     this.assertHere(id);
@@ -1905,6 +1925,7 @@ export class SubagentManager {
     if (child.controller || child.integrating) throw new Error("Wait for the subagent and any integration to settle before integrating its changes");
     const workspace = child.run.workspace;
     if (!workspace) throw new Error("This subagent has no isolated changes to integrate");
+    if (action === "rebase") return this.rebase(child, workspace);
     assertIntegrable(workspace, child.run.integration, action);
     const run = child.run;
     child.integrating = true;
@@ -1914,7 +1935,7 @@ export class SubagentManager {
       return await this.serialize(async () => {
         if (this.disposed || this.children.get(id) !== child) throw new Error("Subagent changed before integration");
         this.assertImplementationAllowed();
-        const integration = workspace.isolation === "shared" ? await this.resolveShared(child, action) : await this.resolveWorkspace(workspace, run, action);
+        const integration = workspace.isolation === "shared" ? await this.resolveShared(child, action) : await this.resolveWorkspace(workspace, run, action, options.markers === true);
         if (this.children.get(id) !== child) throw new Error("Subagent changed while integrating");
         child.run = this.snapshot({ ...child.run, integration, updatedAt: Date.now() });
         const key = `${id}:${run.attempt}`;
@@ -1948,8 +1969,23 @@ export class SubagentManager {
     });
   }
 
-  private async resolveWorkspace(workspace: SubagentWorkspace, run: SubagentRun, action: "apply" | "discard"): Promise<SubagentIntegration> {
-    if (action === "apply") return this.integrateCheckout(run, workspace, { force: true });
+  private async rebase(child: Child, workspace: SubagentWorkspace): Promise<SubagentRun> {
+    assertRebasable(workspace, child.run.integration);
+    child.integrating = true;
+    let conflicts: readonly string[];
+    try {
+      const rebased = await this.serialize(() => this.workspaces.rebase(workspace));
+      conflicts = rebased.conflicts;
+      child.run = this.snapshot({ ...child.run, workspace: rebased.workspace, updatedAt: Date.now() });
+      this.changed(child, true);
+    } finally {
+      child.integrating = false;
+    }
+    return this.restart(child.run.id, { prompt: rebaseFollowup(conflicts) }, { attempt: child.run.attempt });
+  }
+
+  private async resolveWorkspace(workspace: SubagentWorkspace, run: SubagentRun, action: "apply" | "discard", markers: boolean): Promise<SubagentIntegration> {
+    if (action === "apply") return this.integrateCheckout(run, workspace, { force: true, markers });
     await this.workspaces.remove(workspace);
     const discarded: SubagentIntegration = Object.freeze({ status: "discarded", files: discardedFiles(run.integration) });
     await this.syncCheckoutPatch(run, workspace, discarded);

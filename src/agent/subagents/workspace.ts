@@ -1,47 +1,20 @@
 import { createHash } from "node:crypto";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readlink, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readlink, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { exists, git, gitToplevel, patchPreview, runGit, sharedWorkspaceBase, snapshotTree, subagentWorktreeRoot } from "./workspace-git.js";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { exists, git, gitToplevel, mergeIntoCheckout, patchPreview, runGit, sharedWorkspaceBase, snapshotTree, subagentWorktreeRoot } from "./workspace-git.js";
+import { linkDependencies } from "./workspace-links.js";
 import { gitExecutable } from "../../os/git-executable.js";
 import { removeCheckout, removeSubagentWorkspace, writeCheckoutLease } from "./checkout-lifecycle.js";
+import { writeFileAtomic } from "../../tools/fs.js";
 export { removeSubagentWorkspace, subagentWorktreeRoot };
 export { sweepSubagentWorktrees, syncCheckoutPatch, writeCheckoutLease } from "./checkout-lifecycle.js";
 import { scopeContains } from "./scope.js";
 import { checkWorkspaceTarget } from "./write-boundary.js";
 import type { SubagentFileChange, SubagentIntegration, SubagentWorkspace } from "./types.js";
 
-export const LINKED_DIRECTORIES: ReadonlySet<string> = new Set(["node_modules", ".venv", "venv", "vendor", "bower_components", ".bundle", "Pods"]);
-const COPIED_FILE = /^\.env(?:\.[\w.-]+)?$/;
-const MAX_LINKS = 256;
-const MAX_COPIED_BYTES = 1024 * 1024;
+export { LINKED_DIRECTORIES } from "./workspace-links.js";
 const PATCH_LIMIT = 16_000;
-async function linkDependencies(top: string, checkout: string, linked: string[], signal?: AbortSignal): Promise<void> {
-  const listed = (await runGit(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], { cwd: top, signal }))
-    .stdout.toString("utf8").split("\0").filter(Boolean);
-  for (const entry of listed) {
-    if (linked.length >= MAX_LINKS) break;
-    signal?.throwIfAborted();
-    const directory = entry.endsWith("/");
-    const path = directory ? entry.slice(0, -1) : entry;
-    const name = basename(path);
-    const source = join(top, path);
-    const target = join(checkout, path);
-    try {
-      if (directory && LINKED_DIRECTORIES.has(name)) {
-        if (await exists(target)) continue;
-        await mkdir(dirname(target), { recursive: true });
-        await symlink(source, target, process.platform === "win32" ? "junction" : "dir");
-        linked.push(path);
-      } else if (!directory && COPIED_FILE.test(name) && (await stat(source)).size <= MAX_COPIED_BYTES) {
-        if (await exists(target)) continue;
-        await mkdir(dirname(target), { recursive: true });
-        await copyFile(source, target);
-      }
-    } catch {
-    }
-  }
-}
 
 async function sourceRoot(root: string, cwd: string, rel: string): Promise<string> {
   if (process.platform !== "win32" || !/~\d/.test(cwd)) return root;
@@ -51,6 +24,9 @@ async function sourceRoot(root: string, cwd: string, rel: string): Promise<strin
 
 export const WORKTREE_NEEDS_GIT = 'isolation "worktree" needs git, which is not installed; use "shared".';
 export const WORKTREE_NEEDS_REPOSITORY = 'isolation "worktree" needs a git repository; use "shared".';
+const WORKTREE_WITHOUT_SUBMODULES = 'isolation "worktree" does not support submodules yet; use "shared".';
+
+export type PreparedWorkspace = SubagentWorkspace & { readonly dropped?: readonly string[] | undefined };
 
 export async function prepareSubagentWorkspace(input: {
   readonly id: string;
@@ -58,7 +34,7 @@ export async function prepareSubagentWorkspace(input: {
   readonly session: string;
   readonly isolation: "shared" | "worktree";
   readonly signal?: AbortSignal | undefined;
-}): Promise<SubagentWorkspace> {
+}): Promise<PreparedWorkspace> {
   const worktree = input.isolation === "worktree";
   if (worktree && !gitExecutable()) throw new Error(WORKTREE_NEEDS_GIT);
   const canonical = await realpath(input.cwd);
@@ -69,18 +45,19 @@ export async function prepareSubagentWorkspace(input: {
   const rel = relative(root, canonical);
   const top = await sourceRoot(root, cwd, rel);
   if (!worktree) return Object.freeze({ isolation: "shared", source: top, checkout: top, cwd });
-  return createWorktree(input, await sharedWorkspaceBase(root, input.signal), top, rel);
+  const base = await sharedWorkspaceBase(root, input.signal);
+  if (await git(["ls-tree", "--name-only", base, "--", ".gitmodules"], { cwd: root, signal: input.signal })) throw new Error(WORKTREE_WITHOUT_SUBMODULES);
+  return createWorktree(input, base, top, rel);
 }
 
-async function createWorktree(input: { readonly id: string; readonly session: string; readonly signal?: AbortSignal | undefined }, base: string, top: string, rel: string): Promise<SubagentWorkspace> {
+async function createWorktree(input: { readonly id: string; readonly session: string; readonly signal?: AbortSignal | undefined }, base: string, top: string, rel: string): Promise<PreparedWorkspace> {
   input.signal?.throwIfAborted();
   const checkout = join(subagentWorktreeRoot(), createHash("sha256").update(top).digest("hex").slice(0, 12), input.id.replace(/-/g, "").slice(0, 12));
   await removeCheckout(checkout);
   await mkdir(dirname(checkout), { recursive: true });
-  const linked: string[] = [];
   try {
-    await git(["worktree", "add", "--force", "--detach", "--quiet", checkout, base], { cwd: top, signal: input.signal });
-    await linkDependencies(top, checkout, linked, input.signal);
+    await git(["worktree", "add", "--force", "--detach", "--quiet", checkout, base], { cwd: top, signal: input.signal, skipHooks: true });
+    const { linked, dropped } = await linkDependencies(top, checkout, input.signal);
     input.signal?.throwIfAborted();
     const workspace: SubagentWorkspace = Object.freeze({
       isolation: "worktree", source: top, checkout, base,
@@ -88,9 +65,9 @@ async function createWorktree(input: { readonly id: string; readonly session: st
       linked: Object.freeze(linked),
     });
     await writeCheckoutLease(workspace, input.session);
-    return workspace;
+    return dropped.length ? { ...workspace, dropped: Object.freeze(dropped) } : workspace;
   } catch (error) {
-    await removeSubagentWorkspace({ isolation: "worktree", source: top, checkout, cwd: checkout, base, linked }).catch(() => undefined);
+    await removeSubagentWorkspace({ isolation: "worktree", source: top, checkout, cwd: checkout, base, linked: [] }).catch(() => undefined);
     throw error;
   }
 }
@@ -246,34 +223,27 @@ interface PlannedWrite {
   readonly executable?: boolean | undefined;
 }
 
+async function writeContent(path: string, content: Buffer, symlinked: boolean): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  const info = await lstat(path).catch(() => undefined);
+  if (info && (info.isSymbolicLink() || symlinked)) await unlink(path);
+  if (symlinked && await symlink(content.toString("utf8"), path).then(() => true, () => false)) return;
+  await writeFileAtomic(path, content);
+}
+
 async function applyWrite(plan: PlannedWrite): Promise<void> {
-  if (plan.content === null) {
-    await rm(plan.path, { force: true });
-    return;
-  }
-  if (plan.content !== undefined) {
-    await mkdir(dirname(plan.path), { recursive: true });
-    const info = await lstat(plan.path).catch(() => undefined);
-    if (info?.isSymbolicLink() || (plan.symlink && info)) await unlink(plan.path);
-    if (plan.symlink) {
-      try {
-        await symlink(plan.content.toString("utf8"), plan.path);
-        return;
-      } catch {
-      }
-    }
-    await writeFile(plan.path, plan.content);
-  }
-  if (plan.executable !== undefined && process.platform !== "win32") {
-    const mode = (await stat(plan.path)).mode;
-    await chmod(plan.path, plan.executable ? mode | 0o111 : mode & ~0o111);
-  }
+  if (plan.content === null) return rm(plan.path, { force: true });
+  if (plan.content !== undefined) await writeContent(plan.path, plan.content, plan.symlink);
+  if (plan.executable === undefined || process.platform === "win32") return;
+  const mode = (await stat(plan.path)).mode;
+  await chmod(plan.path, plan.executable ? mode | 0o111 : mode & ~0o111);
 }
 
 interface IntegrateOptions {
   readonly label: string;
   readonly scope?: readonly string[] | undefined;
   readonly force?: boolean | undefined;
+  readonly markers?: boolean | undefined;
   readonly hold?: boolean | undefined;
   readonly patch?: string | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -363,7 +333,7 @@ async function mergeChange(workspace: SubagentWorkspace, facts: ChangeFacts, our
   const inputs = await textInputs(workspace, facts, ours, options.signal);
   if (!inputs) return { kind: "conflict" };
   const merged = await mergeText(inputs.mine, inputs.base, inputs.theirs, options.label, options.signal);
-  if (merged.conflicts && !options.force) return { kind: "conflict" };
+  if (merged.conflicts && !options.markers) return { kind: "conflict" };
   const write = await plannedWrite(workspace, facts, await storeBlob(workspace, merged.text, options.signal), options.signal);
   return { kind: "write", write, markers: merged.conflicts > 0 };
 }
@@ -402,9 +372,16 @@ async function planChanges(workspace: SubagentWorkspace, changes: readonly RawCh
   return merge;
 }
 
-function conflictResult(summary: IntegrationSummary, merge: MergePlan, force: boolean): SubagentIntegration {
-  const detail = merge.skipped.length ? `Submodule pointer changes require manual review: ${merge.skipped.join(", ")}`
-    : force ? "Binary or structural conflicts require manual resolution. No changes were applied." : undefined;
+function conflictDetail(merge: MergePlan, options: IntegrateOptions): string | undefined {
+  if (merge.skipped.length) return `Submodule pointer changes require manual review: ${merge.skipped.join(", ")}`;
+  if (!options.force) return undefined;
+  return options.markers
+    ? "Binary or structural conflicts require manual resolution. No changes were applied."
+    : "No changes were applied. Rebase to resolve the conflicts in the checkout, or apply with markers to write conflict markers into the project.";
+}
+
+function conflictResult(summary: IntegrationSummary, merge: MergePlan, options: IntegrateOptions): SubagentIntegration {
+  const detail = conflictDetail(merge, options);
   return Object.freeze({ status: "conflict", ...summary, conflicts: Object.freeze([...merge.conflicts, ...merge.skipped]), detail });
 }
 
@@ -440,9 +417,17 @@ export async function integrateSubagentWorkspace(workspace: SubagentWorkspace, o
   const { inside, strays } = partitionByScope(captured.raw, options.force ? undefined : options.scope, workspace.source);
   if (options.hold) return Object.freeze({ status: "held", ...summary, ...strayField(strays) });
   const merge = await planChanges(workspace, inside, options);
-  if (merge.unresolved.length || merge.skipped.length) return conflictResult(summary, merge, options.force === true);
+  if (merge.unresolved.length || merge.skipped.length) return conflictResult(summary, merge, options);
   await applyPlans(workspace, merge.writes);
   return strays.length ? heldStrays(summary, inside.length, strays) : appliedResult(summary, merge);
+}
+
+export async function rebaseSubagentWorkspace(workspace: SubagentWorkspace, signal?: AbortSignal): Promise<{ readonly workspace: SubagentWorkspace; readonly conflicts: readonly string[] }> {
+  if (workspace.isolation !== "worktree" || !workspace.base) throw new Error("Rebase applies only to worktree children.");
+  if (!(await exists(workspace.checkout))) throw new Error("The isolated checkout no longer exists, so there is nothing to rebase.");
+  const next = await sharedWorkspaceBase(workspace.source, signal);
+  const conflicts = await mergeIntoCheckout(workspace.checkout, workspace.linked ?? [], workspace.base, next, signal);
+  return { workspace: Object.freeze({ ...workspace, base: next }), conflicts: Object.freeze(conflicts) };
 }
 
 export function discardedFiles(integration: SubagentIntegration | undefined): readonly SubagentFileChange[] {

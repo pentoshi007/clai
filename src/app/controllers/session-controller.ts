@@ -54,7 +54,7 @@ import { awaitsPauseDecision, isLiveSubagentRun } from "../../agent/subagents/at
 import { isHackerOrchestrationActive } from "../../agent/subagents/hacker-types.js";
 import { loadSubagentIndexBlock } from "../../agent/subagents/orchestration-store.js";
 import { loadAgentInstructions } from "../../instructions/load.js";
-import type { SubagentRun } from "../../agent/subagents/types.js";
+import type { SubagentIntegrateAction, SubagentRun } from "../../agent/subagents/types.js";
 import { subagentAwaitsIntegration } from "../../ui-core/rendering/subagent-source.js";
 import { previousTurnSignal } from "./turn-continuation.js";
 import type { PreviousTurnSignal } from "../../agent/continue-orient.js";
@@ -1055,7 +1055,7 @@ export class SessionController implements Disposable {
     return run;
   }
 
-  async integrateSubagent(id: string, action: "apply" | "discard"): Promise<SubagentRun> {
+  async integrateSubagent(id: string, action: SubagentIntegrateAction): Promise<SubagentRun> {
     const { attempt } = this.actionableSubagent(id);
     const run = await this.subagentsValue.integrate(id, action, attempt);
     this.notifyState();

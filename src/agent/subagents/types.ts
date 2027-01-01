@@ -74,6 +74,8 @@ export interface SubagentActivity {
 
 export type SubagentMode = "research" | "implement";
 
+export type SubagentIntegrateAction = "apply" | "discard" | "rebase";
+
 export type SubagentStrategy = "peer" | "tiered";
 
 export interface SubagentWorkspace {

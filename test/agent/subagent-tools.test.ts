@@ -357,3 +357,19 @@ describe("main agent git commands while shared writers are live", () => {
     expect(sharedTreeGitRefusal(undefined, shell('git commit -m "x"'))).toBeUndefined();
   });
 });
+
+describe("subagent.integrate arguments", () => {
+  it("passes rebase and markers to the manager and keeps markers to apply", async () => {
+    const integrate = vi.fn(async () => ({ ...run, mode: "implement" as const }));
+    const { manager, context, signal } = fixture();
+    const owner = Object.assign(manager, { integrate }) as unknown as SubagentManager;
+    const call = (args: Record<string, unknown>) => runSubagentTool({ name: "subagent.integrate", args: { id: run.id, attempt: 1, ...args } }, { ...context, manager: owner, mode: "agent" }, signal);
+    expect((await call({ action: "rebase" })).ok).toBe(true);
+    expect((await call({ action: "apply", markers: true })).ok).toBe(true);
+    expect(integrate.mock.calls.map((args) => [args[1], args[3]])).toEqual([["rebase", { markers: false }], ["apply", { markers: true }]]);
+    for (const args of [{ action: "discard", markers: true }, { action: "apply", markers: "yes" }]) {
+      expect((await call(args)).output).toBe("markers applies only to action=apply and must be true or false.");
+    }
+    expect((await call({ action: "merge" })).output).toBe("action must be apply, discard or rebase.");
+  });
+});

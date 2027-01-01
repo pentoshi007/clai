@@ -96,7 +96,7 @@ function formatSubagentArgs(call: ToolCall): string | undefined {
     case "subagent.restart": return id;
     case "subagent.send":
     case "main.send": return displayText(call.args.message);
-    case "subagent.integrate": return `${id} ${call.args.action === "discard" ? "discard" : "apply"}`;
+    case "subagent.integrate": return [id, displayText(call.args.action)].filter(Boolean).join(" ");
     case "subagent.reviewDone": return [id, displayText(call.args.verdict)].filter(Boolean).join(" · ");
     case "subagent.read": return [id, displayText(call.args.view)].filter(Boolean).join(" · ");
     default: return undefined;

@@ -90,8 +90,11 @@ export const TOOL_DEFINITIONS_SUBAGENTS = [
   def("subagent.pause", "Pause a running child and keep its progress. Continue later with subagent.send or subagent.restart.", {
     ...identified, properties: { id, attempt }, required: ["id", "attempt"],
   }, { readOnly: true }),
-  def("subagent.integrate", "Resolve a settled child's changes after inspecting them. Shared child: discard reverts its journaled edits and keeps later edits by others. On a discarded shared child, apply restores what discard reverted. Worktree child: apply merges held files and may write conflict markers; discard deletes the checkout. Check the returned status.", {
-    ...identified, properties: { id, attempt, action: { type: "string", enum: ["apply", "discard"] } }, required: ["id", "attempt", "action"],
+  def("subagent.integrate", "Resolve a settled child's changes after inspecting them. Shared child: discard reverts its journaled edits and keeps later edits by others. On a discarded shared child, apply restores what discard reverted. Worktree child: apply merges held files, rebase merges the current project into the checkout and resumes the child to resolve conflicts, discard deletes the checkout. Check the returned status.", {
+    ...identified, properties: {
+      id, attempt, action: { type: "string", enum: ["apply", "discard", "rebase"] },
+      markers: { type: "boolean", description: "apply only: write conflict markers into the project when a merge conflicts." },
+    }, required: ["id", "attempt", "action"],
   }, { mutates: true }),
   def("subagent.stop", "Cancel unwanted work. Pass the current attempt. Wait for settlement before restart. A merge in progress cannot be cancelled.", {
     ...identified, properties: { id, attempt }, required: ["id", "attempt"],

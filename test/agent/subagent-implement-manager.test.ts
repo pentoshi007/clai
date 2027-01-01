@@ -50,6 +50,7 @@ function harness(integration: SubagentIntegration = { status: "applied", files: 
     available: vi.fn(async () => true),
     lease: vi.fn(async () => undefined),
     syncPatch: vi.fn(async () => undefined),
+    rebase: vi.fn(async (workspace: SubagentWorkspace) => ({ workspace: { ...workspace, base: "b".repeat(40) }, conflicts: ["src/auth/login.ts"] })),
   } satisfies SubagentWorkspaceOps;
   const store = {
     load: () => [],
@@ -379,6 +380,39 @@ describe("implementation subagents in the manager", () => {
     worktree.manager.start(implement("db", "src/db"));
     await settle();
     expect(sharedTreeEnv(worktree.manager, shell)).toEqual({});
+  });
+
+  it("rebases a conflicting worktree run and resumes the child with the conflict follow-up", async () => {
+    const { manager, work, ops } = harness({ status: "conflict", files: [{ path: "src/auth/login.ts", change: "modified" }], conflicts: ["src/auth/login.ts"] });
+    const run = manager.start(implement("auth", "src/auth"));
+    await settle();
+    work[0]!.resolve(REPORT);
+    expect((await manager.wait(run.id))?.integration?.status).toBe("conflict");
+    const resumed = await manager.integrate(run.id, "rebase", 1);
+    expect(ops.rebase).toHaveBeenCalledOnce();
+    expect(resumed).toMatchObject({ attempt: 2, status: "running", workspace: { base: "b".repeat(40) } });
+    await settle();
+    expect(work[1]!.input.followup?.prompt).toBe("The project changed. Its changes were merged into your checkout with conflicts in: src/auth/login.ts. Resolve the markers, re-run your checks, then report.");
+    expect(work[1]!.input.workspace?.base).toBe("b".repeat(40));
+  });
+
+  it("refuses to rebase a shared run and names dependency directories left unlinked", async () => {
+    const shared = harness(undefined, "developer", "shared");
+    const run = shared.manager.start(implement("auth", "src/auth"));
+    await settle();
+    shared.work[0]!.resolve(REPORT);
+    await shared.manager.wait(run.id);
+    await expect(shared.manager.integrate(run.id, "rebase", 1)).rejects.toThrow("Rebase applies only to worktree children.");
+    const worktree = harness();
+    worktree.ops.prepare.mockImplementationOnce(async ({ id }: { id: string }) => ({
+      isolation: "worktree", source: cwd, checkout: join("/data/worktrees", id), cwd: join("/data/worktrees", id), base: "a".repeat(40),
+      dropped: Array.from({ length: 22 }, (_value, index) => `pkg-${index}/node_modules`),
+    }));
+    const linked = worktree.manager.start(implement("db", "src/db"));
+    await settle();
+    const notice = worktree.manager.get(linked.id)!.events.map(({ text }) => text).find((text) => text.startsWith("Isolated worktree ready"));
+    expect(notice).toMatch(/\. Not linked \(limit 256\): pkg-0\/node_modules, pkg-1\/node_modules, .*pkg-19\/node_modules and 2 more\.$/);
+    expect(worktree.manager.get(linked.id)!.workspace).not.toHaveProperty("dropped");
   });
 
   it("refuses the main agent's git stash and commit only while a shared writer runs", async () => {

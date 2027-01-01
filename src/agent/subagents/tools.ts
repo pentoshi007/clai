@@ -1,6 +1,6 @@
 import type { ToolCall, ToolResult, ProviderId, SubagentResultReceipt } from "../../types.js";
 import type { SubagentManager } from "./manager.js";
-import { DEFAULT_SUBAGENT_CAPACITY, MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHARS, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, type SubagentAssignment, type SubagentIntegration, type SubagentMode, type SubagentRun } from "./types.js";
+import { DEFAULT_SUBAGENT_CAPACITY, MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHARS, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, type SubagentAssignment, type SubagentIntegrateAction, type SubagentIntegration, type SubagentMode, type SubagentRun } from "./types.js";
 import { HACKER_CALL_LIMITS, isHackerRole, ORCHESTRATION_PHASES, type HackerSubagentRole, type OrchestrationPhase, type OrchestrationState, type ReviewVerdict, type TargetScopeClaim } from "./hacker-types.js";
 import { validTargetScope } from "./hacker-assignment.js";
 import { resolveRequiredReferences } from "./hacker-references.js";
@@ -512,10 +512,22 @@ function stopChild(manager: SubagentManager, args: ToolCall["args"]): ToolResult
   return childResult({ ...summary(run), message });
 }
 
+function integrateAction(value: unknown): SubagentIntegrateAction {
+  if (value === "apply" || value === "discard" || value === "rebase") return value;
+  throw new Error("action must be apply, discard or rebase.");
+}
+
+function markersArg(args: ToolCall["args"], action: SubagentIntegrateAction): boolean {
+  if (args.markers === undefined) return false;
+  if (typeof args.markers !== "boolean" || action !== "apply") throw new Error("markers applies only to action=apply and must be true or false.");
+  return args.markers;
+}
+
 async function integrateChild(manager: SubagentManager, args: ToolCall["args"], parentMode?: string): Promise<ToolResult> {
-  if (args.action !== "apply" && args.action !== "discard") throw new Error("action must be apply or discard.");
+  const action = integrateAction(args.action);
+  const markers = markersArg(args, action);
   requireChildMode("implement", parentMode);
-  const run = await manager.integrate(childId(args), args.action, currentAttempt(args));
+  const run = await manager.integrate(childId(args), action, currentAttempt(args), { markers });
   return childResult({ ...summary(run), ...integrationView(run) });
 }
 

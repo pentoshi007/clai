@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { copyFile, lstat, mkdir, realpath, rm, stat, utimes } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { gitExecutable } from "../../os/git-executable.js";
@@ -18,19 +19,38 @@ interface GitOptions {
   readonly signal?: AbortSignal | undefined;
   readonly allowCodes?: readonly number[] | undefined;
   readonly input?: Buffer | undefined;
+  readonly skipHooks?: boolean | undefined;
 }
 
 const PLATFORM_ARGS: readonly string[] = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
+const REPOSITORY_VARIABLES: ReadonlySet<string> = new Set([
+  "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_QUARANTINE_PATH",
+]);
 
 const gitMissing = (operation: string): Error => new Error(`${operation} failed: git is not installed`);
+
+function gitEnvironment(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const inherited = Object.entries(process.env).filter(([name]) => !REPOSITORY_VARIABLES.has(name.toUpperCase()));
+  return { ...Object.fromEntries(inherited), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...extra };
+}
+
+let hooklessDirectory: string | undefined;
+
+function hookArgs(skipHooks: boolean | undefined): readonly string[] {
+  if (!skipHooks) return [];
+  hooklessDirectory ??= join(subagentWorktreeRoot(), ".no-hooks");
+  mkdirSync(hooklessDirectory, { recursive: true });
+  return ["-c", `core.hooksPath=${hooklessDirectory}`];
+}
 
 export function runGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
   const executable = gitExecutable();
   if (!executable) return Promise.reject(gitMissing(`git ${args[0]}`));
   return new Promise((resolvePromise, reject) => {
-    const child = execFile(executable, [...PLATFORM_ARGS, ...args], {
+    const child = execFile(executable, [...PLATFORM_ARGS, ...hookArgs(options.skipHooks), ...args], {
       cwd: options.cwd,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...options.env },
+      env: gitEnvironment(options.env),
       encoding: "buffer",
       maxBuffer: 256 * 1024 * 1024,
       windowsHide: true,
@@ -134,6 +154,15 @@ async function captureBase(top: string, signal: AbortSignal): Promise<string> {
   });
 }
 
+export async function mergeIntoCheckout(checkout: string, linked: readonly string[], base: string, next: string, signal?: AbortSignal): Promise<readonly string[]> {
+  const tree = await snapshotTree(checkout, linked, signal);
+  const commit = await git(["commit-tree", tree, "-p", base, "-m", "clai subagent checkout"], { cwd: checkout, env: GIT_IDENTITY, signal });
+  await git(["reset", "--quiet", commit], { cwd: checkout, signal });
+  await runGit(["merge", "--no-commit", "--no-ff", "--quiet", next], { cwd: checkout, env: GIT_IDENTITY, signal, allowCodes: [1], skipHooks: true });
+  const unmerged = await runGit(["diff", "--name-only", "--diff-filter=U", "-z"], { cwd: checkout, signal });
+  return unmerged.stdout.toString("utf8").split("\0").filter(Boolean);
+}
+
 interface PendingBase {
   readonly controller: AbortController;
   readonly promise: Promise<string>;
@@ -176,7 +205,7 @@ export function patchPreview(cwd: string, range: readonly string[], limit: numbe
   return new Promise((resolvePreview, reject) => {
     const child = spawn(executable, [...PLATFORM_ARGS, "diff-tree", "-r", "-p", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", ...range], {
       cwd, windowsHide: true, stdio: ["ignore", "pipe", "ignore"], ...(signal ? { signal } : {}),
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
+      env: gitEnvironment(),
     });
     let preview = "";
     child.stdout.setEncoding("utf8");
