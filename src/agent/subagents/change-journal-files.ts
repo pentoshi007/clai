@@ -90,12 +90,22 @@ export class JournalFiles {
     await this.writeAtomic(join(this.directory, "index.json"), JSON.stringify(index));
   }
 
+  hasBlob(name: string): Promise<boolean> {
+    return stat(join(this.blobs, name)).then(() => true, () => false);
+  }
+
   async putBlob(bytes: Uint8Array): Promise<string> {
     const name = sha256(bytes);
-    const target = join(this.blobs, name);
-    if (await stat(target).then(() => true, () => false)) return name;
-    await this.writeAtomic(target, bytes);
+    if (await this.hasBlob(name)) return name;
+    await this.writeAtomic(join(this.blobs, name), bytes);
     return name;
+  }
+
+  async dropBlob(name: string): Promise<number> {
+    const target = join(this.blobs, name);
+    const size = await stat(target).then((info) => info.size, () => 0);
+    await rm(target, { force: true });
+    return size;
   }
 
   getBlob(name: string): Promise<Buffer> {

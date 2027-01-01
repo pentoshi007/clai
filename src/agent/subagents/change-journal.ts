@@ -47,6 +47,7 @@ function changeKind({ before, after }: JournalEntry): SubagentFileChange["change
 
 export class ChangeJournal {
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly replacedBlobs: string[] = [];
   private stopped: string | undefined;
   private notice: string | undefined;
 
@@ -166,6 +167,7 @@ export class ChangeJournal {
       try {
         await work(rel);
         await this.save();
+        await this.reclaim().catch(() => undefined);
       } catch (error) {
         this.stop(errorText(error));
         this.unrecorded(rel);
@@ -189,7 +191,9 @@ export class ChangeJournal {
 
   private async updateAfter(rel: string, current: CurrentFile): Promise<void> {
     const entry = this.index.files[rel]!;
+    const previous = entry.after?.blob;
     entry.after = await this.stored(current) ?? current.state;
+    if (previous && previous !== entry.after.blob) this.replacedBlobs.push(previous);
     const counts = await this.lineCounts(entry.before, current);
     entry.additions = counts?.additions;
     entry.deletions = counts?.deletions;
@@ -197,13 +201,30 @@ export class ChangeJournal {
 
   private async stored({ state, bytes }: CurrentFile): Promise<JournalState | undefined> {
     if (!bytes) return state;
+    const blob = state.sha256 ?? sha256(bytes);
+    if (await this.files.hasBlob(blob)) return { ...state, blob };
     if (this.bytes + bytes.length > this.limit) {
       this.stop(`the journal reached its ${Math.floor(this.limit / MIB)} MiB limit`);
       return undefined;
     }
-    const blob = await this.files.putBlob(bytes);
+    await this.files.putBlob(bytes);
     this.bytes += bytes.length;
     return { ...state, blob };
+  }
+
+  private async reclaim(): Promise<void> {
+    const candidates = this.replacedBlobs.splice(0);
+    if (!candidates.length) return;
+    const referenced = this.referencedBlobs();
+    for (const name of new Set(candidates)) {
+      if (!referenced.has(name)) this.bytes -= await this.files.dropBlob(name);
+    }
+  }
+
+  private referencedBlobs(): ReadonlySet<string> {
+    const entries = Object.values(this.index.files).flatMap(({ before, after }) => [before, after]);
+    const states = [...entries, ...Object.values(this.index.reverted ?? {})];
+    return new Set(states.flatMap((state) => state?.blob ? [state.blob] : []));
   }
 
   private async lineCounts(before: JournalState, current: CurrentFile): Promise<{ additions: number; deletions: number } | undefined> {

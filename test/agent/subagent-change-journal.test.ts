@@ -125,6 +125,21 @@ describe("change journal", () => {
     await expect(small.journal.deleteBudget([small.path("data/one.db")])).resolves.toEqual({ fits: true, bytes: 0 });
   });
 
+  it("counts stored bytes once and reclaims replaced edits, so repeated edits keep recording", async () => {
+    const { journal, path, seed, childWrite, read } = await setup({ childLimit: 1000 });
+    const original = "x".repeat(300);
+    seed("a.txt", original);
+    await childWrite("a.txt", "y".repeat(300));
+    await childWrite("a.txt", "z".repeat(300));
+    await childWrite("a.txt", original);
+    await childWrite("b.txt", "n".repeat(600));
+    expect(journal.takeNotice()).toBeUndefined();
+    const { reverted } = await journal.revert("Child (revert)");
+    expect(reverted).toEqual(["b.txt"]);
+    expect(read("a.txt").toString()).toBe(original);
+    expect(existsSync(path("b.txt"))).toBe(false);
+  });
+
   it("keeps a write whose blob could not be stored and lists it as unrecorded", async () => {
     const { journal, seed, childWrite, read } = await setup();
     seed("a.txt", "before\n");
