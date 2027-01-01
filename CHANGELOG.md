@@ -1,5 +1,42 @@
 # Changelog
 
+## v6.6.0 — 2027-01-02
+
+### Orchestration capacity, lifecycle, and portability
+
+- Raise subagent concurrency to 1–15 workers (default 6) with a stable default across orchestration toggles; preserve queued follow-ups in send order while orchestration is off, cancel them on withdrawal or stop, and drain them when capacity increases.
+- Make reviews and resumes reliable: late receipts cannot reopen settled reviews, reviews close only after a successful merge, mode changes and live workspace ownership are respected, and write ownership is rechecked after approval and before dispatch.
+- Add a portable workspace subagent index (`.clai-orchestration/agents.jsonl`) recording IDs, titles, roles, and modes without copying prompts; ignore local agent state in Git workspaces, bound and repair registry writes, preserve session ownership on restart and late completion, and keep registry data outside fixed worker prefixes.
+- Let the main agent answer from saved work, run local checks, and make small requested edits without starting a worker, while still protecting files owned by running workers and forbidding direct target interaction in hacker mode.
+- Send the project instruction block (`.clai/INSTRUCTIONS.md`, `.clai/CLAI.md`) to every research, implement, and hacker subagent, restore it from checkpoints, and tighten hacker write guards to the main project, canonical `targetDir` files, and sibling shards. Distinguish workspace moves from removals, protect move destinations, align worker tool catalogs, and allow bounded read-only inspection.
+
+### Compaction, context, and provider catalogs
+
+- Add orchestration-specific compaction prompts and durable envelope context while keeping solo compaction prompts exact to main; preserve the compact worker system prefix on checkpoint resume and refresh instructions and the subagent index after compaction without breaking request prefixes.
+- Repair tool protocol on compacted resumes, retain private pre-report observations and interrupted batches, keep native results adjacent, bound serialized checkpoints, and isolate stale evidence.
+- Derive missing context limits from live catalog descriptions, merge duplicate rows and aliases without dropping known limits, canonicalize bare router IDs, and resolve Fireworks account paths and `canonicalModel` fallbacks.
+
+### Findings pane and agent UI
+
+- Show the session work title (or engagement type), status chip, work type, and count in the Findings pane header and pager, with task-matched entry colors and muted expanded descriptions across Classic and OpenTUI.
+- Preserve collapsed categories, paging, selection by id, wheel hit regions, legacy finding upgrades, and reviewed-evidence separation.
+- Run the agent tab rail to the right screen edge in both UIs, including three-digit tab numbers.
+
+### Installers, OpenTUI cache, and release builds
+
+- Cache the embedded OpenTUI library once under `~/.clai/native/opentui/<sha256>/` with atomic, hash-verified writes, prune old versions, and fall back to the embedded path; `clai doctor` now probes the real native load and the Classic fallback names the failure reason.
+- Build release binaries through `Bun.build` with x64 baseline targets and verify production React, stable native library routing, and Windows OpenTUI absence; ship Bun for npm installs as pinned `@oven/bun-*` optional dependencies so postinstall no longer needs `curl`, `unzip`, or a shell pipe.
+- Harden installers: `install.sh` falls back to `wget` and `~/.local/bin`, selects arm64 under Rosetta, refuses musl with an npm hint, and creates the bin directory; `install.ps1` enforces TLS 1.2, hides progress output, matches PATH entries exactly, and updates the current session's PATH.
+- Run Bun builds from an absolute entrypoint while the working directory is the staging folder so `.bun-build` copies are removed with it, and fail the macOS smoke if leftovers remain.
+- Update React to 19.2.9, tsx to 4.23.18, and `@types/node` to 26.6.12; keep Bun's compile cache on the runner work drive on Windows CI.
+
+### Sessions, runtime, and safety
+
+- Continue the latest conversation in the invoking directory by comparing live and saved work, skipping blank or unreadable history, using the same directory identity across clients, and preserving the original subdirectory when launching through Bun or npm.
+- Keep session-runtime private environment variables out of subprocesses so nested `clai` launches start their own session instead of attaching to the parent.
+- Audit prompts and cross-OS safety: fix `cmd.exe` lexer and builtin handling, `terminal.send` unknown-cwd writes, `runDir` exemptions under nested project roots, and `evidence/`/`./` path resolution; align worker write rules with `HackerScopeGuard` and user rules.
+- Keep worker MCP scopes and tool catalogs aligned with actual routes and budgets, discover configured servers on first list, and make the interactive-session exit test wait for finalization instead of sleeping.
+
 ## v6.5.0 — 2026-12-31
 
 ### Hacker orchestration and isolated per-child MCP

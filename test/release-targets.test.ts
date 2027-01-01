@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   NATIVE_LIBRARY_NAMESPACE,
@@ -33,7 +34,7 @@ describe("target-specific release bundles", () => {
     const config = targetBuildConfig(target, "/output");
     for (const name of nativePackages) expect(config.external.includes(name)).toBe(!keep.includes(name));
     expect(config.external).toContain("react-devtools-core");
-    expect(config.entrypoints).toEqual(["./src/index.ts"]);
+    expect(config.entrypoints).toEqual([fileURLToPath(new URL("../src/index.ts", import.meta.url))]);
     expect(config.compile).toEqual({ target: target.endsWith("-x64") ? `${target}-baseline` : target, outfile: "/output" });
     expect(config.splitting).toBe(true);
     expect(config.metafile).toBe(true);
@@ -93,6 +94,14 @@ describe("target-specific release bundles", () => {
     expect(step).toContain("bun run scripts/build.ts --target");
     expect(step).toContain("BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-install-cache");
   });
+
+  it("compiles inside its staging folder so Bun's leftover copy is removed with it", () => {
+    const build = readFileSync("scripts/build.ts", "utf8");
+    const staging = build.indexOf("process.chdir(staging)");
+    expect(staging).toBeGreaterThan(-1);
+    expect(staging).toBeLessThan(build.indexOf("await Bun.build("));
+    expect(build.indexOf("process.chdir(origin)")).toBeLessThan(build.indexOf("await rm(staging"));
+  });
 });
 
 describe("stable OpenTUI native library", () => {
@@ -127,6 +136,20 @@ describe("stable OpenTUI native library", () => {
     expect(() => verifyTargetBundle("bun-windows-x64", classic)).not.toThrow();
     expect(() => verifyTargetBundle("bun-windows-x64", { ...classic, "node_modules/react/cjs/react.development.js": { imports: [] } })).toThrow(/development React/);
     expect(() => verifyTargetBundle("bun-darwin-arm64", classic)).toThrow(/stable native library/);
+  });
+
+  it("verifies bundles whose input paths are relative to the staging folder the build runs in", () => {
+    const staged = (path: string): string => `../../../../repo/${path}`;
+    const classic = {
+      [staged("src/classic/bootstrap/start-classic.tsx")]: { imports: [] },
+      [staged("src/classic/bootstrap/runtime-view.tsx")]: { imports: [] },
+    };
+    expect(() => verifyTargetBundle("bun-windows-x64", classic)).not.toThrow();
+    expect(() => verifyTargetBundle("bun-windows-x64", { ...classic, [staged("node_modules/react/cjs/react.development.js")]: { imports: [] } })).toThrow(/development React/);
+    expect(() => verifyTargetBundle("bun-windows-x64", { ...classic, [staged("src/tui-v2/app/App.tsx")]: { imports: [] } })).toThrow(/includes OpenTUI/);
+    const routed = { [`${NATIVE_LIBRARY_NAMESPACE}:@opentui/core-linux-x64`]: { imports: [] } };
+    expect(() => verifyTargetBundle("bun-linux-x64", routed)).not.toThrow();
+    expect(() => verifyTargetBundle("bun-linux-x64", { ...routed, [staged("node_modules/@opentui/core-linux-x64/index.bun.js")]: { imports: [] } })).toThrow(/still includes/);
   });
 });
 

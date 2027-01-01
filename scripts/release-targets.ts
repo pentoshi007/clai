@@ -95,7 +95,7 @@ export function targetBuildConfig(target: ReleaseTarget, outfile: string) {
   const keep = new Set(targetNativePackages(target));
   const excluded = [...nativePackages.filter((name) => !keep.has(name)), "react-devtools-core"];
   return {
-    entrypoints: ["./src/index.ts"],
+    entrypoints: [join(root, "src", "index.ts")],
     target: "bun",
     compile: { target: compileTarget(target), outfile },
     splitting: true,

@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { execa } from "execa";
 import { parseReleaseTarget, releaseTargets, targetBuildConfig, targetNativePackages, verifyTargetBundle, type ReleaseTarget } from "./release-targets.js";
@@ -7,12 +7,15 @@ import { parseReleaseTarget, releaseTargets, targetBuildConfig, targetNativePack
 async function buildTarget(target: ReleaseTarget, output: string): Promise<void> {
   const staging = await mkdtemp(join(dirname(output), ".build-"));
   const binary = join(staging, basename(output));
+  const origin = process.cwd();
   try {
+    process.chdir(staging);
     const result = await Bun.build(targetBuildConfig(target, binary));
     verifyTargetBundle(target, result.metafile.inputs);
     await rename(binary, output);
     console.log(`Verified ${target} bundle`);
   } finally {
+    process.chdir(origin);
     await rm(staging, { recursive: true, force: true });
   }
 }
@@ -26,7 +29,7 @@ if (packages.length > 0) {
 }
 await mkdir(values.outdir, { recursive: true });
 for (const target of targets) {
-  const output = join(values.outdir, `clai-${target}${target.includes("windows") ? ".exe" : ""}`);
+  const output = resolve(values.outdir, `clai-${target}${target.includes("windows") ? ".exe" : ""}`);
   console.log(`Building ${output}`);
   await buildTarget(target, output);
 }

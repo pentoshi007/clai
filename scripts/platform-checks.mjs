@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -147,6 +147,17 @@ function runTests(groups) {
   }
 }
 
+function compileLeftovers(dir) {
+  return readdirSync(dir).filter((name) => name.endsWith(".bun-build"));
+}
+
+function buildWithoutLeftovers(target, outdir, options) {
+  const existing = new Set(compileLeftovers(root));
+  execFileSync("bun", ["run", "scripts/build.ts", "--target", target, "--outdir", outdir], options);
+  const left = [...compileLeftovers(root).filter((name) => !existing.has(name)), ...compileLeftovers(outdir)];
+  if (left.length > 0) throw new Error(`scripts/build.ts left Bun compile copies behind: ${left.join(", ")}`);
+}
+
 function macSmoke() {
   const work = mkdtempSync(join(tmpdir(), "clai-macos-"));
   const env = {
@@ -166,7 +177,7 @@ function macSmoke() {
     execFileSync(process.execPath, ["dist/index.js", "--version"], options);
     execFileSync(process.execPath, ["scripts/mcp-builtins-smoke.mjs"], options);
     execFileSync("python3", ["scripts/pty-smoke.py", "--timeout", "20"], options);
-    execFileSync("bun", ["run", "scripts/build.ts", "--target", target, "--outdir", work], options);
+    buildWithoutLeftovers(target, work, options);
     execFileSync(binary, ["--version"], options);
     execFileSync(binary, ["--help"], { ...options, stdio: ["ignore", "ignore", 2] });
   } finally {

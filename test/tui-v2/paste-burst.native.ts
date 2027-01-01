@@ -51,9 +51,14 @@ const setup = await testRender(
   createElement(ServicesProvider, { services, children: createElement(App) }),
   { width: 100, height: 30, kittyKeyboard: false, useThread: false },
 );
-const disposeGuard = installPasteBurstGuard<KeyEvent>(setup.renderer.keyInput);
-
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+let controlledClock: number | undefined = 0;
+const sleep = async (ms: number): Promise<void> => {
+  if (controlledClock !== undefined) controlledClock += ms;
+  await new Promise((resolve) => setTimeout(resolve, ms));
+};
+const disposeGuard = installPasteBurstGuard<KeyEvent>(setup.renderer.keyInput, {
+  now: () => controlledClock ?? performance.now(),
+});
 const settle = async (action: () => unknown = () => undefined): Promise<void> => {
   await act(async () => {
     await action();
@@ -121,6 +126,7 @@ try {
   assert.deepEqual(sent, [], "Enters arriving ahead of their line must not submit anything");
   assert.deepEqual(await submitDraft(), ["p1 line\n\np2\np3"]);
 
+  controlledClock = undefined;
   sent.length = 0;
   await deliver("hello");
   await sleep(400);
