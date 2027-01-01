@@ -247,7 +247,7 @@ describe("SubagentManager", () => {
     current.manager.setEnabled(true);
     next.manager.setEnabled(true);
     const first = current.manager.start(assignment);
-    expect(() => current.manager.start({ ...assignment, title: "Different title" })).toThrow(/Duplicate/);
+    expect(current.manager.start({ ...assignment, title: "Different title" }).id).toBe(first.id);
     expect(() => next.manager.start({ ...assignment, title: "Different title", context: "" })).toThrow(/Duplicate/);
     await tick();
     current.manager.stop(first.id);

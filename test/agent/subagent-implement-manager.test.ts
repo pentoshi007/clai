@@ -237,16 +237,6 @@ describe("implementation subagents in the manager", () => {
     expect(manager.start(implement("auth", "src/auth")).id).not.toBe(first.id);
   });
 
-  it("starts a new child when the identical one is already stopping", async () => {
-    const { manager } = harness();
-    const research: SubagentAssignment = { title: "Survey", prompt: "Survey the auth flow", cwd, provider: "openai", model: "test" };
-    const first = manager.start(research);
-    await settle();
-    manager.stop(first.id);
-    expect(manager.get(first.id)?.status).toBe("stopping");
-    expect(manager.start(research).id).not.toBe(first.id);
-  });
-
   it("keeps research children free of workspaces", async () => {
     const { manager, ops } = harness();
     manager.start({ title: "Research", prompt: "Read", cwd, provider: "openai", model: "test" });

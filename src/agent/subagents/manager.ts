@@ -537,6 +537,8 @@ export class SubagentManager {
   }
 
   private assertUnique(assignment: SubagentAssignment, selfId?: string): void {
+    const key = fingerprint(this.parentSessionId, assignment);
+    if ([...inFlight.values()].some((attempt) => attempt.fingerprint === key)) throw new Error("Duplicate active subagent assignment");
     if (!assignment.role || !assignment.targetScope) return;
     const conflict = this.findLiveScopeConflict(assignment, selfId);
     if (conflict) throw new SubagentAdmissionError(conflict);
