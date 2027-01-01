@@ -624,7 +624,7 @@ class SubagentAttempt {
     const wrapUp = this.wrapUp;
     const tools = wrapUp ? this.wrapUpTools() : this.tools;
     const toolChoice = reporting || (wrapUp && wrapUp.callsLeft <= 0) ? "none" as const : "auto" as const;
-    const messages = reporting ? this.messages.slice() : this.meter.forRoute(route);
+    const messages = this.meter.forRoute(route);
     const inputTokens = this.estimate();
     const responseLimit = reporting ? this.contextLimit - this.contextMargin : this.researchLimit;
     const maxTokens = Math.min(this.outputLimit, responseLimit - inputTokens);

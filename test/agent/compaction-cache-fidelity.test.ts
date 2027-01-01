@@ -267,6 +267,34 @@ describe("last successful request settings", () => {
     });
     expect(sent.messages.slice(0, sourceMessages.length)).toEqual(sourceMessages);
   });
+
+  it.each(["developer", "hacker"] as const)("preserves the exact cache prefix for %s orchestrated compaction requests", async (identity) => {
+    const original = request();
+    const snapshot = successfulRequestSnapshot("anthropic", "claude-sonnet-4-5", original);
+    const history: ChatMessage[] = [...original.messages, { role: "assistant", content: "Coordinating workers." }];
+    const envelope = "DURABLE WORK ENVELOPE\nOrchestration: ON (limit=6, live=1, free=5)";
+    const replay = planCompactionReplay({
+      baseRequest: snapshot,
+      history,
+      prompt: "compaction prompt",
+      maxTokens: 12_288,
+      contextLimitTokens: 200_000,
+    });
+    expect(replay?.messages.slice(0, snapshot.messages.length)).toEqual(snapshot.messages);
+    const result = await compactMessagesWithSummary(history, (prompt) => {
+      expect(prompt).toContain("\nORCHESTRATION\n");
+      expect(prompt).toContain("Orchestration: ON (limit=6, live=1, free=5)");
+      return executeCompactionSummary({
+        provider: "anthropic", model: original.model, systemContent: "Unused summary system",
+        prompt, maxTokens: 12_288, baseRequest: snapshot, history, stream: false,
+        qualityRetry: false, retryOnTruncation: false, retryOnRequestShapeRejection: false,
+      });
+    }, { budgetTokens: 0, singleAdmission: true, forceDirectSinglePass: true, identity, orchestration: true, durableEnvelope: envelope });
+    expect(result.strategy).toBe("direct");
+    const sent = complete.mock.calls[0]![0] as CompletionRequest;
+    expect(sent.messages.slice(0, snapshot.messages.length)).toEqual(snapshot.messages);
+    expectWirePrefix(original, sent, "anthropic");
+  });
 });
 
 describe("compaction quality retries", () => {

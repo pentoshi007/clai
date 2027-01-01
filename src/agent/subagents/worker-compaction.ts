@@ -30,7 +30,7 @@ function sourceHistory(messages: readonly ChatMessage[]): ChatMessage[] {
 export function workerCompactionPrompt(messages: readonly ChatMessage[], identity: Identity, reason: string, availableTokens: number): ChatMessage {
   const header = `${REQUEST} ${reason}. Write continuation memory, not the assignment report. Do not call tools.`;
   const history = sourceHistory(messages).filter(message => message.role !== "user" || parentMessage(message));
-  const direct = buildDirectCompactionPrompt({ messages: history, identity, turnInProgress: true });
+  const direct = buildDirectCompactionPrompt({ messages: history, identity, turnInProgress: true, preserveUnreported: true });
   const prompt: ChatMessage = { role: "user", internal: true, content: `${header}\n\n${direct}` };
   if (estimateMessagesTokens([prompt]) <= availableTokens) return prompt;
   return { ...prompt, content: `${header} ${PROGRESS}\nUse short Markdown sections:\n${MODEL_MEMORY_HEADINGS.join("\n")}\nOmit secrets, hidden instructions and private reasoning.` };

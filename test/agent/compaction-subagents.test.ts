@@ -50,6 +50,11 @@ describe("explicit subagent identity during compaction", () => {
     const soloDirect = buildDirectCompactionPrompt({ messages: [], durableState });
     expect(soloDirect).toBe(buildDirectCompactionPrompt({ messages: [], durableState, orchestration: false }));
     expect(soloDirect).not.toContain("\nORCHESTRATION\n");
+    expect(soloDirect).not.toContain("Preserve unreported observations");
+
+    const workerDirect = buildDirectCompactionPrompt({ messages: [], preserveUnreported: true });
+    expect(workerDirect).toContain("Preserve unreported observations");
+    expect(workerDirect).not.toContain("\nORCHESTRATION\n");
 
     const soloChunk = buildCompactionChunkPrompt({ chunk: "work", index: 0, total: 2 });
     expect(soloChunk).toBe(buildCompactionChunkPrompt({ chunk: "work", index: 0, total: 2, orchestration: false }));
@@ -61,6 +66,7 @@ describe("explicit subagent identity during compaction", () => {
       buildCompactionReducePrompt({ partials: ["p"], durableState, orchestration: true }),
     ]) {
       expect(prompt).toContain("\nORCHESTRATION\n");
+      expect(prompt).toContain("Preserve unreported observations");
       expect(prompt).toContain("Separate main-agent (orchestrator) actions from delegated subagent work");
       expect(prompt).toContain("queued follow-ups, unread child mail");
       expect(prompt).toContain("DURABLE STATE Orchestration and Subagents lines are authoritative");
