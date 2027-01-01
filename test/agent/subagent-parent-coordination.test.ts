@@ -1,6 +1,7 @@
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SubagentManager, type SubagentWorkspaceOps } from "../../src/agent/subagents/manager.js";
+import * as modelChain from "../../src/agent/subagents/model-chain.js";
 import { normalizeScope } from "../../src/agent/subagents/scope.js";
 import { SubagentInbox } from "../../src/agent/turn/subagent-inbox.js";
 import type { ChatMessage } from "../../src/types.js";
@@ -22,6 +23,7 @@ const releases: (() => void)[] = [];
 const settle = async () => { for (let index = 0; index < 12; index += 1) await Promise.resolve(); await new Promise((done) => setTimeout(done, 0)); };
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const manager of managers.splice(0)) manager.dispose();
   for (const release of releases.splice(0)) release();
   await settle();
@@ -99,7 +101,7 @@ describe("parent waits and follow-ups", () => {
     expect(finished).toBe(true);
   });
 
-  it("tells the parent when a queued message cannot start a new attempt", async () => {
+  it("queues a follow-up while capacity is full and dispatches it when a slot frees", async () => {
     const { manager, work, start } = setup();
     manager.setCapacity(2);
     const busy = start("busy");
@@ -109,7 +111,25 @@ describe("parent waits and follow-ups", () => {
     manager.setCapacity(1);
     work[0]!.resolve("Busy report");
     await settle();
+    expect(manager.pendingMail()).toEqual([]);
+    expect(manager.get(busy.id)!.inbox).toHaveLength(1);
+    expect(manager.get(busy.id)!.queuedAt).toBeDefined();
+    work[1]!.resolve("Other report");
+    await settle();
+    expect(work).toHaveLength(3);
+    expect(manager.get(busy.id)).toMatchObject({ attempt: 2, status: "running" });
+  });
+
+  it("tells the parent when a queued message cannot start a new attempt", async () => {
+    const { manager, work, start } = setup();
+    const busy = start("busy");
+    await settle();
+    manager.send(busy.id, { text: "Also check logout" });
+    vi.spyOn(modelChain, "subagentModelChainBlocked").mockReturnValueOnce(true);
+    work[0]!.resolve("Busy report");
+    await settle();
     expect(manager.pendingMail().map((mail) => mail.message.text).join("\n")).toContain("could not start");
+    expect(manager.get(busy.id)!.queuedAt).toBeUndefined();
     expect(manager.get(busy.id)!.inbox).toHaveLength(1);
   });
 
