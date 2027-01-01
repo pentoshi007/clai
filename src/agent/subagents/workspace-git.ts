@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { copyFile, lstat, mkdir, realpath, rm, stat, utimes } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { gitExecutable } from "../../os/git-executable.js";
 import { getDataDir } from "../../store/paths.js";
 
 const GIT_IDENTITY = {
@@ -21,9 +22,13 @@ interface GitOptions {
 
 const PLATFORM_ARGS: readonly string[] = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
 
+const gitMissing = (operation: string): Error => new Error(`${operation} failed: git is not installed`);
+
 export function runGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
+  const executable = gitExecutable();
+  if (!executable) return Promise.reject(gitMissing(`git ${args[0]}`));
   return new Promise((resolvePromise, reject) => {
-    const child = execFile("git", [...PLATFORM_ARGS, ...args], {
+    const child = execFile(executable, [...PLATFORM_ARGS, ...args], {
       cwd: options.cwd,
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", ...options.env },
       encoding: "buffer",
@@ -154,8 +159,10 @@ export async function sharedWorkspaceBase(top: string, signal?: AbortSignal): Pr
 
 export function patchPreview(cwd: string, range: readonly string[], limit: number, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
+  const executable = gitExecutable();
+  if (!executable) return Promise.reject(gitMissing("git diff-tree preview"));
   return new Promise((resolvePreview, reject) => {
-    const child = spawn("git", [...PLATFORM_ARGS, "diff-tree", "-r", "-p", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", ...range], {
+    const child = spawn(executable, [...PLATFORM_ARGS, "diff-tree", "-r", "-p", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", ...range], {
       cwd, windowsHide: true, stdio: ["ignore", "pipe", "ignore"], ...(signal ? { signal } : {}),
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
     });

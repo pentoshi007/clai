@@ -1,8 +1,22 @@
+import { execFile, spawn } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SubagentManager, type SubagentWorkspaceOps } from "../../src/agent/subagents/manager.js";
 import { normalizeScope } from "../../src/agent/subagents/scope.js";
 import type { SubagentAssignment, SubagentIntegration, SubagentStore, SubagentWorkerInput, SubagentWorkspace } from "../../src/agent/subagents/types.js";
+import { gitExecutable } from "../../src/os/git-executable.js";
+
+vi.mock("node:child_process", async (load) => {
+  const actual = await load<typeof import("node:child_process")>();
+  return { ...actual, execFile: vi.fn(actual.execFile), spawn: vi.fn(actual.spawn) };
+});
+
+vi.mock("../../src/os/git-executable.js", async (load) => {
+  const actual = await load<typeof import("../../src/os/git-executable.js")>();
+  return { ...actual, gitExecutable: vi.fn(actual.gitExecutable) };
+});
 
 const cwd = resolve("/repo");
 const REPORT = `Status: complete
@@ -217,6 +231,32 @@ describe("implementation subagents in the manager", () => {
     await settle();
     expect(ops.prepare).not.toHaveBeenCalled();
     expect(() => manager.start({ title: "Bad", prompt: "Read more", cwd, provider: "openai", model: "test", scope: ["/repo/src"] })).toThrow(/only to implementation/);
+  });
+
+  it("works in place and spawns no git process when git is not installed", async () => {
+    vi.mocked(gitExecutable).mockReturnValue(undefined);
+    const project = realpathSync(mkdtempSync(join(tmpdir(), "clai-no-git-")));
+    const inputs: SubagentWorkerInput[] = [];
+    const manager = new SubagentManager("parent", {
+      identity: () => "developer",
+      worker: (input) => new Promise<string>((_resolve, reject) => {
+        inputs.push(input);
+        pending.push(() => reject(new Error("cleanup")));
+      }),
+    });
+    manager.setEnabled(true);
+    managers.push(manager);
+    try {
+      manager.start({ title: "auth", prompt: "Fix auth", cwd: project, provider: "openai", model: "test", mode: "implement", scope: normalizeScope(["src"], project) });
+      await vi.waitFor(() => expect(inputs).toHaveLength(1));
+      expect(inputs[0]!.workspace).toEqual({ isolation: "shared", source: project, checkout: project, cwd: project });
+      const gitRuns = [...vi.mocked(execFile).mock.calls, ...vi.mocked(spawn).mock.calls]
+        .filter(([file]) => /(?:^|[\\/])git(?:\.exe)?$/i.test(String(file)));
+      expect(gitRuns).toEqual([]);
+    } finally {
+      vi.mocked(gitExecutable).mockReset();
+      rmSync(project, { recursive: true, force: true });
+    }
   });
 });
 
