@@ -141,6 +141,35 @@ describe("file versions and guarded fs tools", () => {
     expect(await readFile(other, "utf8")).toBe("other changed\n");
   });
 
+  it("refuses once to recreate a read file that another agent deleted", async () => {
+    await run(main, "fs.read", { path: file });
+    await expect(run(child, "fs.delete", { path: file })).resolves.toMatchObject({ ok: true });
+    await expect(run(main, "fs.write", { path: file, content: "stale\n" })).resolves.toMatchObject({
+      ok: false, output: `Stale write refused: ${file} was deleted after you last read it (by ${CHILD}). Write it again only if it should still exist.`,
+    });
+    expect(existsSync(file)).toBe(false);
+    await expect(run(main, "fs.write", { path: file, content: "recreated\n" })).resolves.toMatchObject({ ok: true });
+  });
+
+  it("keeps the read stamp when an append was already applied", async () => {
+    await run(main, "fs.read", { path: file });
+    await run(child, "fs.append", { path: file, content: "three\n" });
+    const { size } = await stat(file);
+    await expect(run(main, "fs.append", { path: file, content: "three\n", expectedPriorBytes: size - 6 })).resolves.toMatchObject({ ok: true });
+    await expect(run(main, "fs.write", { path: file, content: "main\n" })).resolves.toMatchObject({ ok: false, output: stale(file, CHILD) });
+    expect(await readFile(file, "utf8")).toBe("one\ntwo\nthree\n");
+  });
+
+  it("writes none of the files of an fs.writeMany with an invalid entry or a directory target", async () => {
+    const result = await run(main, "fs.writeMany", { files: [{ path: file, content: "a\n" }, { path: dir, content: "b\n" }] });
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain(`${dir}: is a directory`);
+    expect(await readFile(file, "utf8")).toBe("one\ntwo\n");
+    const invalid = await run(main, "fs.writeMany", { files: [{ path: file, content: "a\n" }, { path: 7 }] });
+    expect(invalid.ok).toBe(false);
+    expect(await readFile(file, "utf8")).toBe("one\ntwo\n");
+  });
+
   it("keeps the last entry of a duplicate fs.writeMany path", async () => {
     const result = await run(main, "fs.writeMany", { files: [{ path: file, content: "first\n" }, { path: file, content: "last\n" }] });
     expect(result).toMatchObject({ ok: true });

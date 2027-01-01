@@ -146,10 +146,18 @@ export class FileGuard {
     const stamp = this.stamps.get(key);
     if (!this.versions.guarded(stamp?.at)) return undefined;
     const current = await currentStats(path);
-    if (!current?.isFile()) return undefined;
+    if (!current) return stamp && this.deletedRefusal(key, stamp, path);
+    if (!current.isFile()) return undefined;
     if (!stamp) return this.unreadRefusal(key, path);
     if (await this.unchanged(key, stamp, current, path)) return undefined;
     return `Stale write refused: ${path} changed after you last read it (by ${this.changedBy(key, stamp)}). Read it again, then reapply your change.`;
+  }
+
+  private deletedRefusal(key: string, stamp: FileStamp, path: string): string | undefined {
+    const writer = this.versions.writtenBetween(key, stamp.at, process.hrtime.bigint(), this.agent);
+    if (!writer) return undefined;
+    this.stamps.delete(key);
+    return `Stale write refused: ${path} was deleted after you last read it (by ${writer}). Write it again only if it should still exist.`;
   }
 
   private unreadRefusal(key: string, path: string): string | undefined {
@@ -184,9 +192,15 @@ async function checkedMutation(
 ): Promise<ToolResult> {
   const refusal = await guard.beforeWrite(path, tool);
   if (refusal) return { ok: false, exitCode: 1, output: refusal };
+  const before = await currentStats(path);
   const result = await operation();
-  if (result.ok) await guard.afterWrite(path);
+  if (result.ok && await changedSince(before, path)) await guard.afterWrite(path);
   return result;
+}
+
+async function changedSince(before: BigIntStats | undefined, path: string): Promise<boolean> {
+  const after = await currentStats(path);
+  return !before || !after || !sameVersion(before, after);
 }
 
 export function guardedMutation(

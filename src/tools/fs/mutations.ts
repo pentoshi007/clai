@@ -178,7 +178,14 @@ function lastTargetPerFile(files: readonly unknown[], confirmed: boolean | undef
   return [...targets.values()];
 }
 
+async function directoryTargets(targets: readonly WriteTarget[]): Promise<string[]> {
+  const stats = await Promise.all(targets.map((target) => stat(target.resolved).catch(() => undefined)));
+  return targets.filter((_, index) => stats[index]?.isDirectory()).map((target) => `${target.path}: is a directory`);
+}
+
 async function writeCheckedTargets(targets: readonly WriteTarget[], guard: FileGuard, outcome: WriteManyOutcome): Promise<void> {
+  outcome.failures.push(...await directoryTargets(targets));
+  if (outcome.failures.length) return;
   const refusals = await Promise.all(targets.map((target) => guard.beforeWrite(target.resolved, "fs.writeMany")));
   outcome.stale.push(...refusals.filter((refusal): refusal is string => refusal !== undefined));
   if (outcome.stale.length) return;
