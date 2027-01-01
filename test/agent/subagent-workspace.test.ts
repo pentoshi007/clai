@@ -160,6 +160,21 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
     expect(readFileSync(join(repo, "src", "a", "one.ts"), "utf8")).toBe("export const one = 1;\n");
   });
 
+  it("applies only the held strays after the parent edits a file the partial merge already added", async () => {
+    const workspace = await prepare("strays-2");
+    mkdirSync(join(workspace.checkout, "src", "a"), { recursive: true });
+    writeFileSync(join(workspace.checkout, "src", "a", "one.ts"), "export const one = 1;\n");
+    writeFileSync(join(workspace.checkout, "notes.md"), "stray\n");
+    const scope = [join(repo, "src", "a")];
+    const held = await integrateSubagentWorkspace(workspace, { label: "subagent:strays", scope });
+    expect(held).toMatchObject({ status: "held", strays: ["notes.md"] });
+    writeFileSync(join(repo, "src", "a", "one.ts"), "export const one = 2;\n");
+    const applied = await integrateSubagentWorkspace(workspace, { label: "subagent:strays", scope, force: true, pending: held.strays });
+    expect(applied.status).toBe("applied");
+    expect(readFileSync(join(repo, "notes.md"), "utf8")).toBe("stray\n");
+    expect(readFileSync(join(repo, "src", "a", "one.ts"), "utf8")).toBe("export const one = 2;\n");
+  });
+
   it("writes nothing when an in-scope change conflicts next to a stray", async () => {
     const workspace = await prepare("strays-2");
     writeFileSync(join(workspace.checkout, "a.txt"), "one\nchild\nthree\nfour\nfive\n");

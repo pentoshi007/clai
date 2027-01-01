@@ -319,6 +319,8 @@ describe("implementation subagents in the manager", () => {
     expect(ops.integrate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ scope: expect.arrayContaining([shared]) }));
     expect(fileVersions.writerOf(fileKey(resolve(cwd, "src/partial/merged.ts")))).toBe("partial (merge)");
     expect(fileVersions.writerOf(fileKey(resolve(cwd, "docs/partial-merge.md")))).toBeUndefined();
+    await manager.integrate(run.id, "apply");
+    expect(ops.integrate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ force: true, pending: ["docs/partial-merge.md"] }));
   });
 
   it("settles a worktree child when its patch path cannot be resolved", async () => {

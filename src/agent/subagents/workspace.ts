@@ -245,6 +245,7 @@ interface IntegrateOptions {
   readonly force?: boolean | undefined;
   readonly markers?: boolean | undefined;
   readonly hold?: boolean | undefined;
+  readonly pending?: readonly string[] | undefined;
   readonly patch?: string | undefined;
   readonly signal?: AbortSignal | undefined;
 }
@@ -387,7 +388,14 @@ function conflictDetail(merge: MergePlan, options: IntegrateOptions): string | u
 
 function conflictResult(summary: IntegrationSummary, merge: MergePlan, options: IntegrateOptions): SubagentIntegration {
   const detail = conflictDetail(merge, options);
-  return Object.freeze({ status: "conflict", ...summary, conflicts: Object.freeze([...merge.conflicts, ...merge.skipped]), detail });
+  const pending = options.pending ? { strays: Object.freeze([...options.pending]) } : {};
+  return Object.freeze({ status: "conflict", ...summary, ...pending, conflicts: Object.freeze([...merge.conflicts, ...merge.skipped]), detail });
+}
+
+function pendingChanges(raw: readonly RawChange[], pending: readonly string[] | undefined): readonly RawChange[] {
+  if (!pending) return raw;
+  const waiting = new Set(pending);
+  return raw.filter((change) => waiting.has(change.path));
 }
 
 function appliedResult(summary: IntegrationSummary, merge: MergePlan): SubagentIntegration {
@@ -420,7 +428,7 @@ export async function integrateSubagentWorkspace(workspace: SubagentWorkspace, o
   const summary = changeSummary(captured);
   if (!captured.raw.length) return Object.freeze({ status: "none", ...summary });
   if (options.hold) return Object.freeze({ status: "held", ...summary });
-  const { inside, strays } = partitionByScope(captured.raw, options.force ? undefined : options.scope, workspace.source);
+  const { inside, strays } = partitionByScope(pendingChanges(captured.raw, options.pending), options.force ? undefined : options.scope, workspace.source);
   const merge = await planChanges(workspace, inside, options);
   if (merge.unresolved.length || merge.skipped.length) return conflictResult(summary, merge, options);
   await applyPlans(workspace, merge.writes);

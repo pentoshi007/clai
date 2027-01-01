@@ -1887,7 +1887,7 @@ export class SubagentManager {
     await pruneJournals(dirname(directory), [...settled, id]).catch(() => undefined);
   }
 
-  private async integrateCheckout(run: SubagentRun, workspace: SubagentWorkspace, mode: { readonly hold?: boolean; readonly force?: boolean; readonly markers?: boolean }): Promise<SubagentIntegration> {
+  private async integrateCheckout(run: SubagentRun, workspace: SubagentWorkspace, mode: { readonly hold?: boolean; readonly force?: boolean; readonly markers?: boolean; readonly pending?: readonly string[] | undefined }): Promise<SubagentIntegration> {
     await this.workspaces.lease?.(workspace, run.parentSessionId).catch(() => undefined);
     const patch = this.patchPath(run);
     const scope = run.scope && [...run.scope, ...run.claims ?? [], ...run.sharedFiles ?? []];
@@ -1993,7 +1993,7 @@ export class SubagentManager {
   }
 
   private async resolveWorkspace(workspace: SubagentWorkspace, run: SubagentRun, action: "apply" | "discard", markers: boolean): Promise<SubagentIntegration> {
-    if (action === "apply") return this.integrateCheckout(run, workspace, { force: true, markers });
+    if (action === "apply") return this.integrateCheckout(run, workspace, { force: true, markers, pending: run.integration?.strays });
     await this.workspaces.remove(workspace);
     const discarded: SubagentIntegration = Object.freeze({ status: "discarded", files: discardedFiles(run.integration) });
     await this.syncCheckoutPatch(run, workspace, discarded);
