@@ -10,6 +10,7 @@ const isPathKeyList = (value: unknown): value is string[] =>
 export class CreatedFiles {
   private readonly path: string;
   private readonly keys: Set<string>;
+  private unsaved = false;
 
   constructor(runDir: string) {
     this.path = join(runDir, CREATED_FILES_NAME);
@@ -22,8 +23,16 @@ export class CreatedFiles {
 
   add(keys: readonly string[]): void {
     const fresh = keys.filter((key) => !this.keys.has(key));
-    if (!fresh.length) return;
     for (const key of fresh) this.keys.add(key);
-    writeAtomicText(this.path, JSON.stringify([...this.keys]));
+    if (fresh.length || this.unsaved) this.save();
+  }
+
+  private save(): void {
+    try {
+      writeAtomicText(this.path, JSON.stringify([...this.keys]));
+      this.unsaved = false;
+    } catch {
+      this.unsaved = true;
+    }
   }
 }

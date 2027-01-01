@@ -210,7 +210,7 @@ describe("hacker shard writes name the destination and keep the child's own work
 
   it("names the resolved path, the cd that moved the command and the exact alternative", async () => {
     const tester = fixture("hacker_tester");
-    await expect(tester.guard.authorize(shell(`cd ${tester.targetDir} && tool > out.txt`, tester.runDir))).rejects.toThrow(
+    await expect(tester.guard.authorize(shell(`cd "${tester.targetDir}" && tool > out.txt`, tester.runDir))).rejects.toThrow(
       `Write denied: out.txt resolves to ${join(tester.targetDir, "out.txt")}, outside your shard (the command's cd moved the working directory to ${tester.targetDir}). ` +
       `Write it to ${join(tester.runDir, "out.txt")} (or shared/out.txt if other children need it).`,
     );
@@ -238,7 +238,7 @@ describe("hacker shard writes name the destination and keep the child's own work
     first.guard.recordCompleted(create, done);
     const edit = { name: "fs.edit", args: { path: notes, oldText: "one", newText: "two" } };
     await expect(first.guard.authorize(edit)).resolves.toBeTypeOf("function");
-    await expect(first.guard.authorize(shell(`echo more >> ${notes}`, first.runDir))).resolves.toBeTypeOf("function");
+    await expect(first.guard.authorize(shell(`echo more >> "${notes}"`, first.runDir))).resolves.toBeTypeOf("function");
     const rebuilt = new HackerScopeGuard({
       role: "hacker_tester", targetDir: first.targetDir, runDir: first.runDir, sharedDir: first.sharedDir,
       ownedSurfaceIds: ["S-001"], sessionId: "sess-1", loadScope: async () => undefined,
@@ -251,6 +251,25 @@ describe("hacker shard writes name the destination and keep the child's own work
       ownedSurfaceIds: ["S-002"], sessionId: "sess-1", loadScope: async () => undefined,
     });
     await expect(other.authorize(edit)).rejects.toThrow(/existing shared work/);
+  });
+
+  it("keeps ownership it could not save without failing the call, and saves it on a later completion", async () => {
+    const { guard, targetDir, runDir, sharedDir } = fixture("hacker_tester");
+    const record = join(runDir, "created.json");
+    mkdirSync(record);
+    const notes = join(sharedDir, "notes.md");
+    const create = { name: "fs.write", args: { path: notes, content: "one" } };
+    await guard.authorize(create);
+    writeFileSync(notes, "one");
+    expect(() => guard.recordCompleted(create, done)).not.toThrow();
+    const edit = { name: "fs.edit", args: { path: notes, oldText: "one", newText: "two" } };
+    await expect(guard.authorize(edit)).resolves.toBeTypeOf("function");
+    rmSync(record, { recursive: true });
+    guard.recordCompleted({ name: "fs.read", args: { path: notes } }, done);
+    const rebuilt = new HackerScopeGuard({
+      role: "hacker_tester", targetDir, runDir, sharedDir, ownedSurfaceIds: ["S-001"], sessionId: "sess-1", loadScope: async () => undefined,
+    });
+    await expect(rebuilt.authorize(edit)).resolves.toBeTypeOf("function");
   });
 
   it("keeps the creations a partly failed fs.writeMany confirmed, and only those", async () => {
@@ -273,9 +292,9 @@ describe("hacker shard writes name the destination and keep the child's own work
     guard.recordCompleted(start, { ok: true, output: "", interactiveSession: { operation: "start", sessionId: "t1" } });
     const send = (text: string) => ({ name: "terminal.send", args: { id: "t1", text } });
     await expect(guard.authorize(send("curl -s https://api.example.test/ > out.html"))).resolves.toBeTypeOf("function");
-    guard.recordCompleted(send(`cd ${targetDir}`), done);
+    guard.recordCompleted(send(`cd "${targetDir}"`), done);
     await expect(guard.authorize(send("echo x > ledger.md"))).rejects.toThrow(`ledger.md resolves to ${join(targetDir, "ledger.md")}`);
-    guard.recordCompleted(send(`cd ${runDir}`), done);
+    guard.recordCompleted(send(`cd "${runDir}"`), done);
     await expect(guard.authorize(send("echo x > notes.txt"))).resolves.toBeTypeOf("function");
     guard.recordCompleted(send('cd "$WORK"'), done);
     await expect(guard.authorize(send("echo x > notes.txt"))).rejects.toThrow(/unresolved destination/);
@@ -287,7 +306,7 @@ describe("hacker shard writes name the destination and keep the child's own work
     await guard.authorize(start);
     guard.recordCompleted(start, { ok: true, output: "", interactiveSession: { operation: "start", sessionId: "t1" } });
     const send = (text: string) => ({ name: "terminal.send", args: { id: "t1", text } });
-    guard.recordCompleted(send(`cd ${join(runDir, "missing")}`), done);
+    guard.recordCompleted(send(`cd "${join(runDir, "missing")}"`), done);
     await expect(guard.authorize(send("echo x > ledger.md"))).rejects.toThrow(/unresolved destination/);
   });
 
@@ -299,7 +318,7 @@ describe("hacker shard writes name the destination and keep the child's own work
     await guard.authorize(start);
     guard.recordCompleted(start, { ok: true, output: "", interactiveSession: { operation: "start", sessionId: "t1" } });
     const send = (text: string) => ({ name: "terminal.send", args: { id: "t1", text } });
-    guard.recordCompleted(send(`cd ${locked}`), done);
+    guard.recordCompleted(send(`cd "${locked}"`), done);
     await expect(guard.authorize(send("echo x > ledger.md"))).rejects.toThrow(/unresolved destination/);
   });
 });

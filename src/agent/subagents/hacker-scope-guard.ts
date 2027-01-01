@@ -169,7 +169,7 @@ export class HackerScopeGuard {
   recordCompleted(call: ToolCall, result: ToolResult): void {
     const created = this.pendingCreated.get(call);
     this.pendingCreated.delete(call);
-    if (created) this.created.add(confirmedCreations(call, result, created));
+    this.created.add(created ? confirmedCreations(call, result, created) : []);
     this.terminals.record(call, result);
   }
 
