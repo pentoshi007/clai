@@ -8,6 +8,26 @@ export const RUNTIME_SESSION_ENV = "CLAI_RUNTIME_SESSION_ID";
 export const RUNTIME_DISABLE_ENV = "CLAI_DISABLE_SESSION_RUNTIME";
 export const RUNTIME_VIEWS_ENV = "CLAI_RUNTIME_INDEPENDENT_VIEWS";
 
+const RUNTIME_CHILD_KEYS = [RUNTIME_CHILD_ENV, RUNTIME_SOCKET_ENV, RUNTIME_TOKEN_ENV, RUNTIME_SESSION_ENV, RUNTIME_VIEWS_ENV] as const;
+
+type RuntimeChildKey = typeof RUNTIME_CHILD_KEYS[number];
+
+let adopted: Partial<Record<RuntimeChildKey, string>> | undefined;
+
+export function adoptRuntimeChildEnvironment(env: NodeJS.ProcessEnv = process.env): void {
+  const values: Partial<Record<RuntimeChildKey, string>> = {};
+  for (const key of RUNTIME_CHILD_KEYS) {
+    const value = env[key];
+    if (value !== undefined) values[key] = value;
+    delete env[key];
+  }
+  adopted = values;
+}
+
+export function runtimeChildValue(key: RuntimeChildKey): string | undefined {
+  return adopted ? adopted[key] : process.env[key];
+}
+
 function isBun(): boolean {
   return typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
 }
@@ -80,15 +100,15 @@ export function decodeRuntimeHostPayload(
 }
 
 export function runtimeChildSessionId(): string | undefined {
-  if (process.env[RUNTIME_CHILD_ENV] !== "1") return undefined;
-  const value = process.env[RUNTIME_SESSION_ENV]?.trim();
+  if (runtimeChildValue(RUNTIME_CHILD_ENV) !== "1") return undefined;
+  const value = runtimeChildValue(RUNTIME_SESSION_ENV)?.trim();
   return value && value.length <= 256 ? value : undefined;
 }
 
 export function isIndependentRuntimeChild(): boolean {
-  return process.env[RUNTIME_VIEWS_ENV] === "1" &&
+  return runtimeChildValue(RUNTIME_VIEWS_ENV) === "1" &&
     runtimeChildSessionId() !== undefined &&
-    Boolean(process.env[RUNTIME_SOCKET_ENV] && process.env[RUNTIME_TOKEN_ENV]);
+    Boolean(runtimeChildValue(RUNTIME_SOCKET_ENV) && runtimeChildValue(RUNTIME_TOKEN_ENV));
 }
 
 export function reportRuntimeStartupError(error: unknown): void {
