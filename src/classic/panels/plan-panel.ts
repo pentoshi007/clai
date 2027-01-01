@@ -1,4 +1,4 @@
-import { findingsDetail, type PaneDocument } from "../../ui-core/controllers/findings-controller.js";
+import { findingsDetail, findingsPanelTitle, type PaneDocument } from "../../ui-core/controllers/findings-controller.js";
 import { findingRows, findingsKey, findingsView } from "./findings-panel.js";
 import type { TaskDisclosureState } from "../../ui-core/rendering/task-disclosure.js";
 import type { PlanTask } from "../../store/plan.js";
@@ -49,7 +49,7 @@ export function planKey(input: PlanKeyInput): PanelKeyResult<PlanPanelState> {
   if (chord === "ctrl+p") {
     return handled(state, {
       kind: "open-pager",
-      title: "findings" in input.plan ? "Findings" : "Plan",
+      title: "findings" in input.plan ? findingsPanelTitle(input.plan) : "Plan",
       body: "findings" in input.plan ? findingsDetail(input.plan) : formatPlanPagerDocument(input.plan),
       markdown: "force",
     });

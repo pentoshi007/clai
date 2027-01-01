@@ -1,7 +1,7 @@
 import type { ToolCall, ToolResult, ProviderId, SubagentResultReceipt } from "../../types.js";
 import type { SubagentManager } from "./manager.js";
 import { DEFAULT_SUBAGENT_CAPACITY, MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHARS, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, type SubagentMode, type SubagentRun } from "./types.js";
-import { HACKER_CALL_LIMITS, isHackerRole, ORCHESTRATION_PHASES, type HackerSubagentRole, type OrchestrationPhase, type OrchestrationState, type TargetScopeClaim } from "./hacker-types.js";
+import { HACKER_CALL_LIMITS, isHackerRole, ORCHESTRATION_PHASES, type HackerSubagentRole, type OrchestrationPhase, type OrchestrationState, type ReviewVerdict, type TargetScopeClaim } from "./hacker-types.js";
 import { validTargetScope } from "./hacker-assignment.js";
 import { resolveRequiredReferences } from "./hacker-references.js";
 import { buildChainGraph, type ChainFact } from "./hacker-engines/chain-graph.js";
@@ -11,7 +11,7 @@ import { displayScope, normalizeScope } from "./scope.js";
 import { isImplementMutation } from "./implement-tools.js";
 import { resolve } from "node:path";
 import { resolveToolPath } from "../project-root.js";
-import { shellWrites } from "./write-boundary.js";
+import { mutationPaths, SHELL_TOOLS, shellWrites } from "./write-boundary.js";
 import { awaitsPauseDecision, needsSubagentAttention, subagentAwaitsIntegration } from "./attention.js";
 import { waitUntilSteered, type SteerInbox } from "../turn/steering.js";
 import { ALL_SUBAGENT_TOOL_NAMES } from "../../tools/definitions/subagents.js";
@@ -130,20 +130,17 @@ export function subagentResult(run: SubagentRun, offset = 0, length = 24_000, ac
 
 export function subagentWriteOwner(manager: SubagentManager | undefined, call: ToolCall): SubagentRun | undefined {
   if (!manager) return;
-  if (call.name === "shell.exec" && manager.hasActiveWriters) {
+  if (SHELL_TOOLS.has(call.name)) {
+    if (!manager.hasActiveWriters) return;
     for (const target of shellWrites(call, resolveToolPath("."))) {
       const path = target.homeExpansion ? resolveToolPath(target.path) : resolve(resolveToolPath(target.cwd), target.path);
-      const owner = manager.ownerOf(path, true);
+      const owner = manager.ownerOf(path, !target.mkdir);
       if (owner) return owner;
     }
+    return;
   }
   if (!isImplementMutation(call.name)) return;
-  const args = call.args ?? {};
-  const paths = call.name === "fs.writeMany" && Array.isArray(args.files)
-    ? args.files.map((file) => (file && typeof file === "object" ? (file as Record<string, unknown>).path : undefined))
-    : [args.path];
-  for (const path of paths) {
-    if (typeof path !== "string" || !path.trim()) continue;
+  for (const path of mutationPaths(call)) {
     const owner = manager.ownerOf(resolveToolPath(path), call.name === "fs.delete");
     if (owner) return owner;
   }
@@ -454,7 +451,7 @@ async function integrateChild(manager: SubagentManager, args: ToolCall["args"], 
   return childResult({ ...summary(run), ...integrationView(run) });
 }
 
-function reviewVerdictArg(value: unknown): "accepted" | "reopen_recon" | "escalate" | "reject" {
+function reviewVerdictArg(value: unknown): ReviewVerdict {
   if (value === "accepted" || value === "reopen_recon" || value === "escalate" || value === "reject") return value;
   throw new Error("verdict must be accepted, reopen_recon, escalate, or reject.");
 }
@@ -473,7 +470,7 @@ function reviewDoneChild(manager: SubagentManager, args: ToolCall["args"], hacke
   const note = args.note === undefined ? undefined : text(args.note, "note", 2000);
   const phase = reviewPhaseArg(args.phase);
   const state = manager.completeReview(id, attempt, verdict, note, phase);
-  const run = manager.get(id);
+  const run = manager.get(id, attempt);
   return childResult({
     id, attempt, verdict,
     ...(run ? { title: run.title, mode: modeOf(run), status: run.status, ...(run.role ? { role: run.role } : {}) } : {}),

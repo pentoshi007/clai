@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import type { FindingRecord } from "../../../src/agent/subagents/hacker-types.js";
 import { parseFinding } from "../../../src/store/finding-record.js";
-import { findingsDetail, findingsPane } from "../../../src/ui-core/rendering/findings-view.js";
+import { findingsDetail, findingsDisplayTitle, findingsPane, findingsPanelTitle, findingsStatusChip, findingsWorkType } from "../../../src/ui-core/rendering/findings-view.js";
+import { planPagerContent } from "../../../src/ui-core/rendering/plan-view.js";
 import { findingsKey, scrollFindings, toggleFinding, visibleFindings } from "../../../src/classic/panels/findings-panel.js";
 import { PLAN_INITIAL_STATE } from "../../../src/classic/panels/plan-panel.js";
 
@@ -43,4 +44,27 @@ it("keeps selection by id after reordering and scrolls a narrow pane without wra
   expect(visibleFindings(pane, collapsed, 40, 10)).toHaveLength(1);
   const other = findingsPane({ ...board, sessionId: "other" });
   expect(visibleFindings(other, collapsed, 40, 10)).toHaveLength(2);
+});
+
+it("derives findings titles, work types, status chips and pager headers from session and engagement metadata", () => {
+  const ready = parseFinding("f1", { title: "XSS", cvss: 6.1, impact: "Session read", evidence: "poc", impactLevel: "moderate", trivial: false });
+  const open = parseFinding("f2", { title: "Open redirect", category: "needs_work", evidence: "pending" });
+  const logged = parseFinding("f3", { title: "Version header", category: "no_impact", evidence: "info" });
+  const bounty = findingsPane({ sessionId: "s1", revision: 1, entries: [ready] }, [], "bug_bounty");
+  expect(findingsWorkType(bounty)).toBe("bug bounty");
+  expect(findingsStatusChip(bounty)).toEqual({ label: "READY", tone: "ready" });
+  expect(findingsDisplayTitle(bounty)).toBe("Bug bounty findings");
+  expect(findingsPanelTitle(bounty, { sessionId: "s1", title: "Acme API audit" })).toBe("Findings · Acme API audit");
+  expect(findingsDisplayTitle(bounty, { sessionId: "other", title: "Wrong session" })).toBe("Bug bounty findings");
+  expect(findingsDisplayTitle(bounty, { sessionId: "s1", title: "Findings" })).toBe("Bug bounty findings");
+  expect(planPagerContent(bounty, { sessionId: "s1", title: "Acme API audit" })).toMatchObject({
+    title: "Findings · Acme API audit",
+    body: expect.stringContaining("# Acme API audit\n\nType: bug bounty · Recorded: 1"),
+  });
+  const solo = findingsPane({ sessionId: "s1", revision: 1, entries: [open] });
+  expect(findingsWorkType(solo)).toBe("assessment");
+  expect(findingsStatusChip(solo)).toEqual({ label: "OPEN", tone: "open" });
+  expect(findingsPanelTitle(solo)).toBe("Findings");
+  expect(findingsStatusChip(findingsPane({ sessionId: "s1", revision: 1, entries: [logged] }))).toEqual({ label: "LOGGED", tone: "logged" });
+  expect(findingsDetail(findingsPane({ sessionId: "s1", revision: 1, entries: [] }))).toBe("No findings yet");
 });

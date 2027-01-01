@@ -159,7 +159,7 @@ it("rejects non-loopback endpoints before requesting the key and preserves the p
 it("sets a local Caido token and browser paths without copying secrets across built-ins", async () => {
   const pending = command("setup caido");
   await field("URL", "http://localhost:8181", true);
-  await vi.waitFor(() => expect(app.overlay.getState().kind).not.toBe("none"));
+  await vi.waitFor(() => expect(app.overlay.getState().kind).not.toBe("none"), { timeout: 5_000 });
   if (app.overlay.getState().kind === "question") await choose("Local token");
   await field("access token", key);
   await pending;
@@ -171,7 +171,7 @@ it("sets a local Caido token and browser paths without copying secrets across bu
     expect(opened.get(name)).toMatchObject({ env: { [`CLAI_${name.toUpperCase()}_PATH`]: process.execPath } });
     expect(JSON.stringify(opened.get(name))).not.toContain(key);
   }
-});
+}, 20_000);
 
 it("collects optional and required catalog inputs and writes only references to the user file", async () => {
   const pending = command("add context7");

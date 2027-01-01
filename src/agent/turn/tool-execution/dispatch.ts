@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { ToolCall } from "../../../types.js";
-import type { SessionPlan } from "../../../store/plan.js";
+import type { ToolCall, ToolResult } from "../../../types.js";
+import type { PlanMutationResult, SessionPlan } from "../../../store/plan.js";
 import { appendPlanTask, readyPlanTasks } from "../../../store/plan.js";
 import { resolveShellJobLaunch, SHELL_JOB_TITLE_REQUIRED } from "../../../tools/shell/job-launch.js";
 import {
@@ -18,7 +18,7 @@ export interface ToolDispatchDelegation {
 export interface ToolDispatchPorts {
   readonly mutatePlan: (
     mutator: (draft: SessionPlan) => boolean,
-  ) => Promise<{ ok: boolean; plan?: SessionPlan | undefined } | undefined>;
+  ) => Promise<PlanMutationResult>;
   readonly renderPlan: (plan: SessionPlan) => void;
   readonly setPendingSessionStatePlan: (plan: SessionPlan) => void;
   readonly notify: (level: "info" | "warn", message: string) => void;
@@ -88,6 +88,26 @@ const createDelegationChild = async (
   ports.renderPlan(created.plan);
   return delegation;
 };
+
+export async function settleUnlinkedDelegation(ports: ToolDispatchPorts, id: string, receipt: ToolResult | undefined): Promise<void> {
+  if (receipt?.backgroundJob) return;
+  const ok = receipt?.ok;
+  const settlement = await ports.mutatePlan(draft => {
+    const child = draft.tasks.find(task => task.delegationId === id);
+    if (!child || child.jobId || child.state !== "in_progress") return false;
+    child.state = ok ? "skipped" : "failed";
+    child.note = ok
+      ? `delegation=${id} ran in the foreground; no durable job was created`
+      : `delegation=${id} failed to launch`;
+    return true;
+  });
+  if (settlement.reason === "no-change") return;
+  if (!settlement.ok || !settlement.plan) {
+    throw new Error(`Delegation settlement was not durably committed (${settlement.reason ?? "persist-failed"})`);
+  }
+  ports.setPendingSessionStatePlan(settlement.plan);
+  ports.renderPlan(settlement.plan);
+}
 
 const adoptDispatchedLedger = (
   ports: ToolDispatchPorts,

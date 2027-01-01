@@ -1,5 +1,5 @@
 import { MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHARS, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS } from "../../agent/subagents/types.js";
-import { HACKER_ROLES, ORCHESTRATION_PHASES } from "../../agent/subagents/hacker-types.js";
+import { HACKER_CALL_LIMITS, HACKER_ROLES, ORCHESTRATION_PHASES } from "../../agent/subagents/hacker-types.js";
 import { def } from "./define.js";
 
 const id = { type: "string", minLength: 1, maxLength: 128 };
@@ -123,7 +123,7 @@ const hackerStartAssignment = {
     title: startAssignment.properties.title,
     prompt: startAssignment.properties.prompt,
     context: { type: "string", maxLength: 24000, description: "Task-relevant facts, decisions, targetDir layout and files already created (e.g. scope.md, ledger.md, surfaces/, evidence/), plus sibling partitions; never paste the conversation or skill core boilerplate." },
-    maxToolCalls: { type: "integer", minimum: 1, maximum: 600, description: "Optional smaller dispatch budget per attempt (recon ≤400, tester ≤300, reviewer ≤200, validator ≤150, reporter ≤100)." },
+    maxToolCalls: { type: "integer", minimum: 1, maximum: Math.max(...Object.values(HACKER_CALL_LIMITS)), description: "Optional smaller dispatch budget per attempt (recon ≤400, tester ≤300, reviewer ≤200, validator ≤150, reporter ≤100)." },
     maxRuntimeMs: startAssignment.properties.maxRuntimeMs,
     role: { type: "string", enum: [...HACKER_ROLES], description: "Hacker orchestration role. Children operate directly in targetDir with single-writer shards (no worktrees)." },
     targetDir: { type: "string", minLength: 1, maxLength: 4096, description: "Engagement root folder for a hacker child; relative paths resolve here." },

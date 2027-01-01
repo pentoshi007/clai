@@ -1,10 +1,37 @@
-import type { FindingRecord } from "../../agent/subagents/hacker-types.js";
-import type { PlanTask } from "../../store/plan.js";
+import type { EngagementType, FindingRecord } from "../../agent/subagents/hacker-types.js";
+import { shortenPlanGoal, type PlanTask } from "../../store/plan.js";
 import { sanitizeSubagentText } from "../../store/subagents.js";
+import { sanitizeDisplayText } from "./sanitize-display.js";
 import {
   categoryLabels, findingCategories, findingDetails, findingPriority, findingTitle,
   type FindingCategory, type Findings, type RankedFinding,
 } from "../../store/finding-record.js";
+
+const WORK_TYPE_LABELS: Record<EngagementType, string> = {
+  bug_bounty: "bug bounty",
+  pentest: "pentest",
+  vapt: "vapt",
+  ctf: "ctf",
+  red_team: "red team",
+};
+
+const WORK_TITLE_LABELS: Record<EngagementType, string> = {
+  bug_bounty: "Bug bounty findings",
+  pentest: "Pentest findings",
+  vapt: "VAPT findings",
+  ctf: "CTF findings",
+  red_team: "Red team findings",
+};
+
+interface SessionHeading {
+  readonly sessionId: string;
+  readonly title?: string | undefined;
+}
+
+export interface FindingStatusChip {
+  readonly label: "READY" | "OPEN" | "LOGGED";
+  readonly tone: "ready" | "open" | "logged";
+}
 
 export interface FindingRow extends PlanTask {
   readonly sectionId: string;
@@ -14,6 +41,7 @@ export interface FindingRow extends PlanTask {
 export interface FindingsPane {
   readonly findings: true;
   readonly sessionId: string;
+  readonly workType?: EngagementType | undefined;
   readonly tasks: FindingRow[];
   readonly rows: FindingRow[];
   readonly emptyText: string;
@@ -63,7 +91,7 @@ function paneEntries(board: Findings, reviewed: readonly FindingRecord[]): reado
   return entries;
 }
 
-export function findingsPane(board: Findings, reviewed: readonly FindingRecord[] = []): FindingsPane {
+export function findingsPane(board: Findings, reviewed: readonly FindingRecord[] = [], workType?: EngagementType): FindingsPane {
   const entries = paneEntries(board, reviewed);
   const rows: FindingRow[] = [];
   const tasks: FindingRow[] = [];
@@ -79,7 +107,30 @@ export function findingsPane(board: Findings, reviewed: readonly FindingRecord[]
       rows.push(row);
     }
   }
-  return { findings: true, sessionId: board.sessionId, rows, tasks, emptyText: "No findings yet" };
+  return { findings: true, sessionId: board.sessionId, ...(workType ? { workType } : {}), rows, tasks, emptyText: "No findings yet" };
+}
+
+export function findingsWorkType(pane: FindingsPane): string {
+  return pane.workType ? WORK_TYPE_LABELS[pane.workType] : "assessment";
+}
+
+export function findingsStatusChip(pane: FindingsPane): FindingStatusChip {
+  if (pane.tasks.some(row => row.sectionId === "category-ready")) return { label: "READY", tone: "ready" };
+  if (pane.tasks.some(row => row.sectionId === "category-needs_work")) return { label: "OPEN", tone: "open" };
+  return { label: "LOGGED", tone: "logged" };
+}
+
+export function findingsDisplayTitle(pane: FindingsPane, session?: SessionHeading): string {
+  if (session?.sessionId === pane.sessionId && session.title) {
+    const title = sanitizeDisplayText(session.title).trim();
+    if (title && !/^findings?$/i.test(title)) return shortenPlanGoal(title);
+  }
+  return pane.workType ? WORK_TITLE_LABELS[pane.workType] : "Findings";
+}
+
+export function findingsPanelTitle(pane: FindingsPane, session?: SessionHeading): string {
+  const heading = findingsDisplayTitle(pane, session);
+  return heading === "Findings" ? "Findings" : `Findings · ${heading}`;
 }
 
 export function isFindingHeading(task: PlanTask): boolean {
@@ -91,8 +142,9 @@ export function visibleFindingItems(pane: FindingsPane, collapsed?: ReadonlySet<
   return pane.rows.filter(row => row.heading || !collapsed.has(row.sectionId));
 }
 
-export function findingsDetail(pane: FindingsPane): string {
+export function findingsDetail(pane: FindingsPane, session?: SessionHeading): string {
+  if (!pane.rows.length) return pane.emptyText;
   let index = 0;
   const rows = pane.rows.map(row => row.heading ? `## ${row.title}` : `### ${++index}. ${row.title}\n\n${row.note}`);
-  return rows.join("\n\n") || pane.emptyText;
+  return [`# ${findingsDisplayTitle(pane, session)}`, `Type: ${findingsWorkType(pane)} · Recorded: ${pane.tasks.length}`, ...rows].join("\n\n");
 }

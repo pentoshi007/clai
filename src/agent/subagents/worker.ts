@@ -32,7 +32,7 @@ import { SessionTools, type ChildResponderPorts } from "./session-tools.js";
 import { WorkerTools } from "./worker-tools.js";
 import { directionNotice } from "./lifecycle-events.js";
 import { promptBlockText } from "./mailbox.js";
-import { HACKER_PROFILES, hackerSystemFor } from "./hacker-profiles.js";
+import { COMPACT_CONTEXT_LIMIT, HACKER_PROFILES, hackerSystemFor } from "./hacker-profiles.js";
 import { HACKER_WORKER_REMINDER, buildWrapUpPrompt, childResponderContextMessage } from "./hacker-worker-core.js";
 import { HackerScopeGuard } from "./hacker-scope-guard.js";
 import { HackerReferenceGate, ensureSupermanSkillMaterialized, resolveRequiredReferences, supermanSkillMeta } from "./hacker-references.js";
@@ -50,6 +50,7 @@ import { subagentSessionId, type SubagentCheckpoint, type SubagentFollowup, type
 
 const WRAP_UP_TOOL_NAMES: ReadonlySet<string> = new Set(["fs.write", "fs.edit", "fs.append", "fs.writeMany", "main.send"]);
 const REMINDER_CALL_INTERVAL = 40;
+const FENCED_SCHEMAS = `\n${FENCED_PROTOCOL}\nAvailable tool schemas:\n`;
 
 function safeFencedCalls(text: string, allowed: ReadonlySet<string>, mcp?: SubagentMcp): { readonly calls: ToolCall[] } | { readonly problem: string } {
   try {
@@ -102,21 +103,20 @@ function resultMessage(native: boolean, call: ToolCall, content: string, ok: boo
     : { role: "user", content: `Untrusted tool result for ${call.name}:\n${content}` };
 }
 
-function mcpImageMessage(call: ToolCall, result: ToolResult): ChatMessage | undefined {
+function toolImageMessage(call: ToolCall, result: ToolResult): ChatMessage | undefined {
   if (!result.images?.length) return undefined;
-  const count = result.images.length;
   return {
     role: "user",
     internal: true,
-    content: `[${call.name}] The ${count === 1 ? "image" : `${count} images`} returned by this MCP tool ${count === 1 ? "is" : "are"} attached to this message. Judge ${count === 1 ? "it" : "them"} from the pixels and continue.`,
+    content: `[${call.name}] Inspect the attached image data and continue.`,
     images: [...result.images],
   };
 }
 
-function subagentMcpFor(input: SubagentWorkerInput, scopeGuard: HackerScopeGuard | undefined): SubagentMcp | undefined {
+function subagentMcpFor(input: SubagentWorkerInput, hacker: HackerCallContext | undefined): SubagentMcp | undefined {
   if (!input.mcp) return undefined;
   return new SubagentMcp(input.mcp, {
-    mode: input.run.mode ?? "research", role: input.run.role, authorize: input.authorize, scopeGuard,
+    mode: input.run.mode ?? "research", role: input.run.role, authorize: input.authorize, scopeGuard: hacker?.scopeGuard,
   });
 }
 
@@ -144,7 +144,7 @@ function initialFollowup(base: SubagentFollowup | undefined, checkpoint: Subagen
 
 class SubagentAttempt {
   private readonly profile: WorkerProfile;
-  private tools: ToolDefinition[];
+  private tools: ToolDefinition[] = [];
   private allowedToolNames: ReadonlySet<string>;
   private candidates: readonly SubagentModelRoute[];
   private readonly messages: ChatMessage[];
@@ -158,7 +158,7 @@ class SubagentAttempt {
   private compactionReserve = 0;
   private contextMargin = 0;
   private readonly meter: HistoryTokenMeter;
-  private toolTokens: number;
+  private toolTokens = 0;
   private researchLimit = 0;
   private routeIndex = 0;
   private reportReason?: string | undefined;
@@ -178,7 +178,7 @@ class SubagentAttempt {
   private toolCalls = 0;
   private lastReminderCall = 0;
   private contextReminded = false;
-  private compactMode = false;
+  private compactMode?: boolean;
   private wrapUp?: { callsLeft: number; formatRetried: boolean } | undefined;
   private lastResponderMessage?: string | undefined;
 
@@ -188,26 +188,28 @@ class SubagentAttempt {
     this.sessionId = subagentSessionId(run);
     this.activity = new WorkerActivity((event) => input.observe?.(event));
     this.profile = run.role ? HACKER_PROFILES[run.role] : PROFILES[run.mode ?? "research"];
-    this.tools = structuredClone([...this.profile.tools]);
     this.allowedToolNames = this.profile.toolNames;
     this.candidates = initialCandidates(run, modelChain);
     this.research = createResearch(run, checkpoint);
-    this.messages = checkpoint ? structuredClone([...checkpoint.messages]) : [];
+    this.messages = checkpoint ? this.restoreCheckpoint(checkpoint) : [];
     this.meter = new HistoryTokenMeter(this.messages);
-    this.toolTokens = estimateToolSchemaTokens(this.tools);
-    this.native = checkpoint?.nativeTools ?? false;
-    this.reportReason = checkpoint?.reportReason;
     this.repeats = new RepeatGuard(checkpoint?.repeatedEvidence);
-    this.pending = structuredClone(checkpoint?.pending);
-    this.direction = checkpoint?.direction;
     this.pendingFollowup = initialFollowup(run.followup, checkpoint, followup);
     if (this.profile.mode === "implement") {
       this.implement = { workspace: input.workspace!, scope: run.scope!, authorize: input.authorize, siblings: input.siblings, onMutation: input.recordMutation };
     }
     if (run.role) this.hacker = this.hackerContext(run, checkpoint);
-    this.subagentMcp = subagentMcpFor(input, this.hacker?.scopeGuard);
-    if (input.responderLeaseId) this.responder = { leaseId: input.responderLeaseId, claimed: new Set(checkpoint?.responderClaimed ?? []) };
+    this.subagentMcp = subagentMcpFor(input, this.hacker);
+    if (input.responderLeaseId) this.responder = { leaseId: input.responderLeaseId, claimed: new Set(checkpoint?.responderClaimed) };
     this.executor = this.buildWorkerTools();
+  }
+
+  private restoreCheckpoint(checkpoint: SubagentCheckpoint): ChatMessage[] {
+    this.native = checkpoint.nativeTools ?? false;
+    this.reportReason = checkpoint.reportReason;
+    this.pending = structuredClone(checkpoint.pending);
+    this.direction = checkpoint.direction;
+    return structuredClone([...checkpoint.messages]);
   }
 
   private buildWorkerTools(): WorkerTools {
@@ -321,15 +323,20 @@ class SubagentAttempt {
   private maybeWrapUp(): void {
     if (!this.profile.role || this.wrapUp || this.reportReason) return;
     if (this.slice.remainingCalls > WRAP_UP_CALLS && this.slice.remainingMs > WRAP_UP_MS) return;
-    this.wrapUp = { callsLeft: WRAP_UP_CALLS, formatRetried: false };
+    const callsLeft = Math.min(WRAP_UP_CALLS, this.slice.remainingCalls);
+    this.wrapUp = { callsLeft, formatRetried: false };
     this.slice.beginWrapUp();
-    this.messages.push({ role: "user", content: buildWrapUpPrompt(this.hacker?.runDir ?? this.root, this.input.run.attempt) });
+    const tools = this.requestTools();
+    this.toolTokens = estimateToolSchemaTokens(tools);
+    const content = buildWrapUpPrompt(this.hacker?.runDir ?? this.root, this.input.run.attempt, tools.map(tool => tool.name), callsLeft);
+    this.messages.push({ role: "user", content });
     this.input.emit({ kind: "notice", text: "Budget wrap-up: flushing shard and report." });
     this.save();
   }
 
-  private wrapUpTools(): ToolDefinition[] {
-    return this.tools.filter((tool) => WRAP_UP_TOOL_NAMES.has(tool.name));
+  private requestTools(): ToolDefinition[] {
+    if (!this.wrapUp) return this.tools;
+    return this.tools.filter(tool => WRAP_UP_TOOL_NAMES.has(tool.name));
   }
 
   private resumePending(): void {
@@ -362,16 +369,23 @@ class SubagentAttempt {
     const native = (resumed ? checkpoint?.nativeTools : undefined) ?? (resolveToolDialect(route.provider, route.model) !== "none");
     this.applyBudget(route);
     this.applyRouteTools(route);
-    const compact = this.profile.role ? this.contextLimit <= 65_536 : false;
-    if (!this.messages.length) {
+    this.prepareSystem(native);
+    this.routeIndex = index;
+    this.input.noteRoute?.(route);
+  }
+
+  private prepareSystem(native: boolean): void {
+    const { role } = this.profile;
+    const compact = Boolean(role) && this.contextLimit <= COMPACT_CONTEXT_LIMIT;
+    const system = this.messages[0];
+    if (!system) {
       this.messages.push({ role: "system", content: this.systemPrompt(native) }, { role: "user", content: assignmentMessage(this.input, this.root) });
-    } else if (this.native !== native || this.compactMode !== compact) {
-      this.applyNativeDialect(native);
+    } else {
+      this.compactMode ??= role ? system.content.startsWith(HACKER_PROFILES[role].compactSystem) : false;
+      if (this.native !== native || this.compactMode !== compact) this.applyNativeDialect(native);
     }
     this.native = native;
     this.compactMode = compact;
-    this.routeIndex = index;
-    this.input.noteRoute?.(route);
   }
 
   private refreshMcpContext(): void {
@@ -388,16 +402,37 @@ class SubagentAttempt {
     this.toolsRouteKey = key;
     this.mcpContext = undefined;
     const { role } = this.profile;
-    const core = role
-      ? hackerToolsForRoute(role, route.provider, route.model).tools.filter(tool => !MCP_AGENT_TOOL_NAMES.has(tool.name))
-      : this.profile.tools;
-    const extra = this.subagentMcp?.schemasForRoute(route.provider, route.model) ?? [];
-    const tools = [...structuredClone(core), ...extra];
+    const tools = this.routeTools(route);
+    if (this.subagentMcp) tools.push(...this.subagentMcp.schemasForRoute(route.provider, route.model));
     const hacker = this.identity === "hacker" || role;
     const visible = (tool: ToolDefinition) => !PLAN_TOOL_NAMES.has(tool.name) && (role || !tool.name.startsWith("creds."));
     this.tools = hacker ? tools.filter(visible).map(hackerToolDescription) : tools;
     this.allowedToolNames = new Set(this.tools.map(tool => tool.name));
-    this.toolTokens = estimateToolSchemaTokens(this.tools);
+    this.toolTokens = estimateToolSchemaTokens(this.requestTools());
+    if (!this.native) this.refreshFencedSchemas();
+  }
+
+  private routeTools({ provider, model }: SubagentModelRoute): ToolDefinition[] {
+    const { role, tools } = this.profile;
+    if (role) return hackerToolsForRoute(role, provider, model).tools.filter(tool => !MCP_AGENT_TOOL_NAMES.has(tool.name));
+    const vision = modelSupportsVision(provider, model);
+    const routed = structuredClone(tools.filter(tool => vision || tool.name !== "image.view"));
+    if (this.implement?.workspace.isolation === "shared") {
+      const shell = routed.find(tool => tool.name === "shell.exec");
+      if (shell) shell.description = "Shared workspace: foreground inspection only. Use file reads, searches or read-only Git commands. Hand executable checks to the parent.";
+    }
+    return routed;
+  }
+
+  private refreshFencedSchemas(): void {
+    const system = this.messages[0];
+    if (system?.role !== "system") return;
+    const index = system.content.lastIndexOf(FENCED_SCHEMAS);
+    if (index < 0) return;
+    const content = system.content.slice(0, index) + FENCED_SCHEMAS + JSON.stringify(this.tools);
+    if (content === system.content) return;
+    this.messages[0] = { ...system, content };
+    this.meter.invalidate();
   }
 
   private systemPrompt(native: boolean): string {
@@ -407,7 +442,7 @@ class SubagentAttempt {
     const hiddenSkill = this.hiddenSupermanAppendix();
     const { projectInstructions } = this.input;
     const standingOrders = projectInstructions ? `\n\n${projectInstructions}` : "";
-    return base + hiddenSkill + standingOrders + (native ? "" : `\n${FENCED_PROTOCOL}\nAvailable tool schemas:\n${JSON.stringify(this.tools)}`);
+    return base + hiddenSkill + standingOrders + (native ? "" : FENCED_SCHEMAS + JSON.stringify(this.tools));
   }
 
   private hiddenSupermanAppendix(): string {
@@ -549,12 +584,25 @@ class SubagentAttempt {
     if (result.sensitive) {
       const placeholder = resultMessage(pending.native, call, output, formatted.ok);
       this.meter.attachPrivateResult(placeholder, message, this.candidates[this.routeIndex]!);
-      this.messages.push(placeholder);
-    } else this.messages.push(message);
-    const images = mcpImageMessage(call, result);
+      this.insertToolResults([placeholder]);
+    } else this.insertToolResults([message]);
+    const images = toolImageMessage(call, result);
     if (images) this.messages.push(images);
     this.pending = { ...pending, next: pending.next + 1 };
     this.save();
+  }
+
+  private insertToolResults(results: ChatMessage[]): void {
+    let end = this.messages.length;
+    if (results[0]?.role === "tool") {
+      while (end > 0 && this.messages[end - 1]!.role === "user") end--;
+    }
+    if (end === this.messages.length) {
+      this.messages.push(...results);
+      return;
+    }
+    this.messages.splice(end, 0, ...results);
+    this.meter.invalidate();
   }
 
   private trimPending(): void {
@@ -563,7 +611,9 @@ class SubagentAttempt {
     this.activity.skip(pending.calls, pending.next, "Skipped to compact the context first.");
     this.pending = undefined;
     this.meter.invalidate();
-    const index = this.messages.length - pending.next - 1;
+    let index = this.messages.length - pending.next - 1;
+    while (index >= 0 && this.messages[index]!.role !== "assistant") index--;
+    if (index < 0) throw new Error("Missing assistant message for the pending tool batch");
     const assistant = this.messages[index]!;
     const settled = pending.calls.slice(0, pending.next);
     if (pending.native) {
@@ -622,28 +672,27 @@ class SubagentAttempt {
     return result.value;
   }
 
+  private routeThinking({ provider, model }: SubagentModelRoute) {
+    const main = this.input.mainThinking?.();
+    return resolveSubagentThinking({
+      provider, model, mainProvider: main?.provider, mainModel: main?.model,
+      mainThinking: main?.thinking, chosenThinking: this.input.chosenThinking?.(),
+    });
+  }
+
   private request(route: SubagentModelRoute): CompletionRequest & { signal: AbortSignal } {
     const reporting = Boolean(this.reportReason);
     const wrapUp = this.wrapUp;
-    const tools = wrapUp ? this.wrapUpTools() : this.tools;
+    const tools = this.requestTools();
     const toolChoice = reporting || (wrapUp && wrapUp.callsLeft <= 0) ? "none" as const : "auto" as const;
     const messages = this.meter.forRoute(route);
     const inputTokens = this.estimate();
     const responseLimit = reporting ? this.contextLimit - this.contextMargin : this.researchLimit;
     const maxTokens = Math.min(this.outputLimit, responseLimit - inputTokens);
     if (maxTokens <= 0) throw new Error(CONTEXT_BUDGET_EXHAUSTED);
-    const main = this.input.mainThinking?.();
-    const thinking = resolveSubagentThinking({
-      provider: route.provider,
-      model: route.model,
-      mainProvider: main?.provider,
-      mainModel: main?.model,
-      mainThinking: main?.thinking,
-      chosenThinking: this.input.chosenThinking?.(),
-    });
     return {
       provider: route.provider, model: route.model, messages, maxTokens, signal: this.signal,
-      thinking, purpose: this.profile.purpose,
+      thinking: this.routeThinking(route), purpose: this.profile.purpose,
       allowModelFallback: false, preferModelFallback: false,
       ...(this.native ? { tools, toolChoice, parallelToolCalls: toolChoice === "auto" } : {}),
     };
@@ -659,6 +708,8 @@ class SubagentAttempt {
   private consumeWrapUpBudget(calls: ToolCall[]): string | undefined {
     if (!this.wrapUp || !calls.length) return undefined;
     if (this.wrapUp.callsLeft <= 0) return "Wrap-up tool budget is exhausted. Return the required report now without tools.";
+    const denied = calls.find(call => !WRAP_UP_TOOL_NAMES.has(call.name) || !this.allowedToolNames.has(call.name));
+    if (denied) return `Tool denied: ${denied.name}. Use only the provided wrap-up tools or return the required report.`;
     if (calls.length > this.wrapUp.callsLeft) return `Only ${this.wrapUp.callsLeft} wrap-up tool call(s) remain. Batch fewer calls or return the required report now.`;
     this.wrapUp.callsLeft -= calls.length;
     return undefined;
@@ -765,7 +816,7 @@ class SubagentAttempt {
     const pending = this.pending;
     if (!pending) return this.save();
     this.activity.skip(pending.calls, pending.next, content);
-    for (const call of pending.calls.slice(pending.next)) this.messages.push(resultMessage(pending.native, call, content, false));
+    this.insertToolResults(pending.calls.slice(pending.next).map(call => resultMessage(pending.native, call, content, false)));
     this.pending = undefined;
     this.save();
   }

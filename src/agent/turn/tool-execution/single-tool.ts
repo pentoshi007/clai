@@ -1,869 +1,491 @@
-import type { PolicyLease } from "../../../safety/engagement-policy.js";
-import type { EngagementActionRecord, EngagementGraph } from "../../../store/engagement.js";
 import type { ToolCall, ToolResult } from "../../../types.js";
 import type { SingleToolResult } from "../contracts.js";
+import type { SingleToolDeps } from "./deps.js";
 import { isCanonicalToolName } from "../../../mcp/names.js";
 import { safeCwd } from "../../../os/cwd.js";
-import { scratchDirFor } from "../../../prompts/index.js";
 import { REA_SERVER } from "../../../rea/workflow.js";
-import { classifyToolCall, isPentestToolCall } from "../../../safety/classifier.js";
+import { classifyToolCall, type RiskDecision } from "../../../safety/classifier.js";
+import type { EngagementAction, PolicyLease } from "../../../safety/engagement-policy.js";
+import { getConfig, isHackerOrchestrationFeatureEnabled } from "../../../store/config.js";
 import { auditLog } from "../../../store/logs.js";
-import { loadSessionPlan } from "../../session-plan.js";
 import { mutatePlan } from "../../../store/plan.js";
-import { isScopeActive, loadScopeForSession } from "../../../store/scope.js";
-import { MCP_CONTROL_TOOL_NAMES } from "../../../tools/definitions.js";
+import { isScopeActive, loadScopeForSession, type EngagementScope } from "../../../store/scope.js";
+import { isMcpInvocation, MCP_CONTROL_TOOL_NAMES } from "../../../tools/definitions.js";
 import { jobManager } from "../../../tools/jobs.js";
 import { runToolCall } from "../../../tools/registry.js";
-import { canonicalizeTurnCall } from "../loop/canonicalize-turn-call.js";
 import { stdioSecretRequester } from "../../confirm-port.js";
 import { saveOutcomeState } from "../../outcomes.js";
 import { handlePlanTool, removePlanContextMessage } from "../../plan-tool.js";
 import { extractProjectRootFromPlan, getActiveProjectRoot, setActiveProjectRootIfValid } from "../../project-root.js";
 import { outOfScopeToolMessage } from "../../scope-context.js";
+import { loadSessionPlan } from "../../session-plan.js";
 import { isAbortError } from "../../session-policy.js";
+import { isMainAgentTargetCall } from "../../subagents/hacker-scope-guard.js";
+import { isHackerOrchestrationActive } from "../../subagents/hacker-types.js";
+import { isSubagentTool, runSubagentTool, subagentWriteOwner } from "../../subagents/tools.js";
 import { TOOL_ABORT_GRACE_MS, applyDestinationCwd, isEvidenceWorkTool, toolHardBudgetMs, toolStallBudgetMs } from "../../task-evidence.js";
 import { fetchesPage, formatToolContext, saveToolOutput } from "../../tool-output-formatting.js";
-import { accountToolOutcome } from "../../turn/outcome-accounting.js";
-import { linkResponderJobToPlan } from "../../turn/responder-job-linkage.js";
-import { reconcileScaffoldOutcome } from "../../turn/scaffold-outcome.js";
-import { decideScaffoldPreflight } from "../../turn/scaffold-preflight.js";
-import {
-  autostartPlanTask,
-  claimAutostartTask,
-} from "../../turn/task-autostart.js";
-import { invalidToolCall } from "../../turn/tool-call-preparation.js";
-import { authorizeToolExecution } from "../../turn/tool-execution/authorization.js";
-import { resolveToolDispatch } from "../../turn/tool-execution/dispatch.js";
-import { recordEngagementOutcome } from "../../turn/tool-execution/engagement-checkpoint.js";
-import { evaluateEngagementGate } from "../../turn/tool-execution/engagement-gate.js";
-import { runToolGates } from "../../turn/tool-execution/gates.js";
-import { LOOP_RESET_OUTPUT, evaluateLoopGuardBlock, evaluateToolGuards, readRetryReason } from "../../turn/tool-execution/guards.js";
-import { runMetaTool } from "../../turn/tool-execution/meta-tools.js";
-import { isHackerOrchestrationActive } from "../../subagents/hacker-types.js";
-import { isMainAgentTargetCall } from "../../subagents/hacker-scope-guard.js";
-import { getConfig, isHackerOrchestrationFeatureEnabled } from "../../../store/config.js";
+import { canonicalizeTurnCall } from "../loop/canonicalize-turn-call.js";
+import { accountToolOutcome } from "../outcome-accounting.js";
+import { linkResponderJobToPlan } from "../responder-job-linkage.js";
+import { reconcileScaffoldOutcome } from "../scaffold-outcome.js";
+import { decideScaffoldPreflight } from "../scaffold-preflight.js";
+import { autostartPlanTask, claimAutostartTask } from "../task-autostart.js";
+import { invalidToolCall } from "../tool-call-preparation.js";
+import { createToolWatchdog } from "../tool-watchdog.js";
+import { authorizeToolExecution } from "./authorization.js";
+import { resolveToolDispatch, settleUnlinkedDelegation, type ToolDispatchOutcome, type ToolDispatchPorts } from "./dispatch.js";
+import { recordEngagementOutcome } from "./engagement-checkpoint.js";
+import { evaluateToolEngagement, type EngagementGateOutcome } from "./engagement-gate.js";
+import { runToolGates } from "./gates.js";
+import { LOOP_RESET_OUTPUT, evaluateLoopGuardBlock, evaluateToolGuards, readRetryReason } from "./guards.js";
+import { isRunnerMetaTool, runMetaTool } from "./meta-tools.js";
+import { creditToolWork, frameToolResult, reportToolFailure } from "./result-framing.js";
+import { buildEngagementRunOptions, createEphemeralToolJob, type EngagementRunOptions } from "./run-setup.js";
+import { superviseToolExecution } from "./supervision.js";
 import { askUserQuestions } from "./user-questions.js";
-import { creditToolWork, frameToolResult, reportToolFailure } from "../../turn/tool-execution/result-framing.js";
-import { buildEngagementRunOptions, createEphemeralToolJob } from "../../turn/tool-execution/run-setup.js";
-import { superviseToolExecution } from "../../turn/tool-execution/supervision.js";
-import { createToolWatchdog } from "../../turn/tool-watchdog.js";
-import { scopeTargetForToolCall } from "../../../safety/classifier.js";
-import { engagementActionsForToolCall } from "../../../safety/engagement-policy.js";
-import type { SingleToolDeps } from "./deps.js";
-import { isSubagentTool, runSubagentTool, subagentWriteOwner } from "../../subagents/tools.js";
 
-function engagementTargetHosts(subagents: SingleToolDeps["session"]["subagents"]): string[] {
-  const hosts = new Set<string>();
-  for (const run of subagents?.list() ?? []) {
-    if (!run.role) continue;
-    for (const host of run.targetScope?.hosts ?? []) hosts.add(host);
-  }
-  return [...hosts];
+async function mainAgentTargetProbe(call: ToolCall, session: SingleToolDeps["session"]): Promise<boolean> {
+  if (call.name !== "web.fetch" && !isMcpInvocation(call.name)) return isMainAgentTargetCall(call, undefined, []);
+  const scope = await loadScopeForSession(session.sessionId);
+  const hosts = session.subagents?.list().flatMap(run => run.role ? run.targetScope?.hosts ?? [] : []);
+  return isMainAgentTargetCall(call, scope, hosts ?? []);
+}
+type Dispatch = Extract<ToolDispatchOutcome, { kind: "dispatch" }>;
+
+export async function runSingleTool(deps: SingleToolDeps, rawCall: ToolCall, toolEventId: string, parentSignal: AbortSignal): Promise<SingleToolResult> {
+  const call = canonicalizeTurnCall(rawCall, deps.mcpRuntime);
+  return new ToolExecution(deps, call, toolEventId, parentSignal).run();
 }
 
-async function mainAgentTargetProbe(call: ToolCall, sessionId: string, knownHosts: string[]): Promise<boolean> {
-  const scope = await loadScopeForSession(sessionId);
-  return isMainAgentTargetCall(call, scope, knownHosts);
-}
+class ToolExecution {
+  constructor(
+    private readonly deps: SingleToolDeps,
+    private call: ToolCall,
+    private readonly toolEventId: string,
+    private readonly parentSignal: AbortSignal,
+  ) {}
 
-const safeScopeTargetForToolCall = (call: ToolCall): string | undefined => {
-  try {
-    return scopeTargetForToolCall(call);
-  } catch {
-    return undefined;
-  }
-};
-
-const safeEngagementActionsForToolCall = (
-  call: ToolCall,
-): ReturnType<typeof engagementActionsForToolCall> => {
-  try {
-    return engagementActionsForToolCall(call);
-  } catch {
-    return [];
-  }
-};
-
-export const runSingleTool = async (
-  deps: SingleToolDeps,
-  rawCall: ToolCall,
-  toolEventId: string,
-  parentSignal: AbortSignal,
-): Promise<SingleToolResult> => {
-
-  const scratchDir = scratchDirFor(safeCwd());
-  let call = canonicalizeTurnCall(rawCall, deps.mcpRuntime);
-
-  const emitVisibleSyntheticReceipt = (
-    result: ToolResult,
-    summary: string,
-  ): void => {
-    if (!deps.alreadyPrintedIds.has(toolEventId)) {
-      deps.writeToolCall(toolEventId, call);
-      deps.alreadyPrintedIds.add(toolEventId);
+  async run(): Promise<SingleToolResult> {
+    const { deps, call, toolEventId } = this;
+    const mode = deps.options?.mode ?? "agent";
+    const invalid = invalidToolCall(call, deps.mcpRuntime, mode);
+    if (invalid) {
+      deps.loopGuard.recordAttempt(deps.step(), call.name, call.args, false, invalid.result.exitCode, invalid.reason);
+      deps.emitToolResult(toolEventId, invalid.result, invalid.reason);
+      return { ok: false, call, result: invalid.result, contextOutput: invalid.reason, suppressedRepeat: true };
     }
+    this.call = applyDestinationCwd(call, deps.destinationHint);
+    const orchestrated = isHackerOrchestrationActive({
+      identity: deps.session.identity ?? "developer", mode, isPlanMode: deps.isPlanMode,
+      orchestrationEnabled: deps.session.subagents?.enabled === true, featureEnabled: isHackerOrchestrationFeatureEnabled(getConfig()),
+    });
+    const early = await this.coordinate(orchestrated) ?? this.localGuards() ?? this.checkRepeat();
+    if (early) return early;
+    return this.route(orchestrated);
+  }
+
+  private showCall(call: ToolCall): void {
+    const { deps, toolEventId } = this;
+    if (deps.alreadyPrintedIds.has(toolEventId)) return;
+    deps.writeToolCall(toolEventId, call);
+    deps.alreadyPrintedIds.add(toolEventId);
+  }
+
+  private synthetic(result: ToolResult): SingleToolResult {
+    const { deps, call, toolEventId } = this;
+    this.showCall(call);
     deps.emit({ type: "tool-start", id: toolEventId });
-    const output = result.output.endsWith("\n")
-      ? result.output
-      : `${result.output}\n`;
+    const output = result.output.endsWith("\n") ? result.output : `${result.output}\n`;
     deps.writeToolOutput(toolEventId, output);
-    deps.emitToolResult(toolEventId, result, summary);
-  };
-
-  let engagementLease: PolicyLease | undefined;
-  let engagementGraph: EngagementGraph | undefined;
-  let engagementRecord: EngagementActionRecord | undefined;
-
-  const invalid = invalidToolCall(call, deps.mcpRuntime, deps.options?.mode);
-  if (invalid) {
-    deps.loopGuard.recordAttempt(
-      deps.step(),
-      call.name,
-      call.args,
-      false,
-      invalid.result.exitCode,
-      invalid.reason,
-    );
-    deps.emitToolResult(toolEventId, invalid.result, invalid.reason);
-    return {
-      ok: false,
-      call,
-      result: invalid.result,
-      contextOutput: invalid.reason,
-      suppressedRepeat: true,
-    };
-  }
-
-  const hackerOrchestration = isHackerOrchestrationActive({
-    identity: deps.session.identity ?? "developer",
-    mode: deps.options?.mode ?? "agent",
-    isPlanMode: deps.isPlanMode,
-    orchestrationEnabled: deps.session.subagents?.enabled === true,
-    featureEnabled: isHackerOrchestrationFeatureEnabled(getConfig()),
-  });
-  if (hackerOrchestration && await mainAgentTargetProbe(call, deps.session.sessionId, engagementTargetHosts(deps.session.subagents))) {
-    const reason = "Hacker orchestration: the main agent manages, analyzes, evaluates and orchestrates; it does not probe targets directly. Delegate this target interaction to a hacker_recon, hacker_tester or hacker_validator child with subagent.start.";
-    const result: ToolResult = { ok: false, exitCode: 1, output: reason };
-    deps.loopGuard.recordAttempt(deps.step(), call.name, call.args, false, 1, reason);
-    deps.emitToolResult(toolEventId, result, reason);
-    return { ok: false, call, result, contextOutput: reason };
-  }
-
-  if (isSubagentTool(call.name)) {
-    const result = await runSubagentTool(call, {
-      manager: deps.session.subagents,
-      provider: deps.provider(),
-      model: deps.model(),
-      cwd: getActiveProjectRoot() ?? safeCwd(),
-      mode: deps.options?.mode ?? "agent",
-      steering: deps.options?.steering,
-      hackerOrchestration,
-    }, parentSignal);
-    emitVisibleSyntheticReceipt(result, result.output);
+    deps.emitToolResult(toolEventId, result, result.output);
     return { ok: result.ok, call, result, contextOutput: result.output };
   }
 
-  const owner = subagentWriteOwner(deps.session.subagents, call);
-  if (owner) {
-    const kind = owner.role ?? "implementation";
-    const reason = `Blocked: ${call.name} targets files owned by running ${kind} subagent "${owner.title}" (${owner.id}). Leave its scope alone until it settles; wait for its result or stop it if the assignment is no longer needed.`;
-    deps.writeToolBlocked(toolEventId, call.name, reason);
+  private reject(reason: string): SingleToolResult {
     const result = { ok: false, output: reason, exitCode: 1 };
-    deps.emitToolResult(toolEventId, result, reason);
-    return { ok: false, call, result, contextOutput: reason };
+    this.deps.emitToolResult(this.toolEventId, result, reason);
+    return { ok: false, call: this.call, result, contextOutput: reason };
   }
 
-  if (
-    deps.options.mode === "ask" &&
-    isCanonicalToolName(call.name) &&
-    !MCP_CONTROL_TOOL_NAMES.has(call.name) &&
-    deps.mcpRuntime?.getTool(call.name)?.readOnly !== true
-  ) {
-    const result = {
-      ok: false,
-      output: `Ask mode permits only active read-only MCP tools. ${call.name} did not run. Switch to agent mode for mutations.`,
-      exitCode: 1,
-    };
-    emitVisibleSyntheticReceipt(result, result.output);
-    return { ok: false, call, result, contextOutput: result.output };
+  private blocked(reason: string): SingleToolResult {
+    this.deps.writeToolBlocked(this.toolEventId, this.call.name, reason);
+    return this.reject(reason);
   }
 
-  if (call.name === "image.ocr" && !deps.imageOcrEnabled) {
-    deps.writeNotice(
-      "info",
-      "skipped OCR because the original image is attached to the vision model",
-    );
-    const recoveryText =
-      "The original image is attached to this message and you can inspect it directly. " +
-      "Do not call image.ocr or infer text from OCR. Answer the user's question from the actual image pixels now.";
-    const result = { ok: true, output: recoveryText };
-    return { ok: true, call, result, contextOutput: recoveryText };
+  private checkOwnership(): SingleToolResult | undefined {
+    const owner = subagentWriteOwner(this.deps.session.subagents, this.call);
+    if (!owner) return undefined;
+    const kind = owner.role ?? "implementation";
+    return this.blocked(`Blocked: ${this.call.name} targets files owned by running ${kind} subagent "${owner.title}" (${owner.id}). Leave its scope alone until it settles; wait for its result or stop it if the assignment is no longer needed.`);
   }
 
-  const guard = evaluateToolGuards({
-    call,
-    narrowNmapOperation: deps.narrowNmapOperation,
-    narrowNmapDispatched: deps.toolState.narrowNmapDispatchCount,
-  });
-  if (guard.kind === "reject") {
-    const result = { ok: false, output: guard.reason, exitCode: 1 };
-    deps.emitToolResult(toolEventId, result, guard.reason);
-    return { ok: false, call, result, contextOutput: guard.reason };
-  }
-  if (guard.kind === "proceed" && guard.consumesNarrowNmapScan) {
-    deps.toolState.narrowNmapDispatchCount += 1;
-  }
-
-  const retryReason = readRetryReason(call.args);
-  const currentProbeState = deps.probeStateKey(call);
-  const loopCheck = deps.loopGuard.shouldBlock(call.name, call.args, {
-    dependenciesChanged: deps.toolState.retryDependenciesChanged,
-    environmentChanged: deps.toolState.retryEnvironmentChanged,
-    ...(currentProbeState ? { stateKey: currentProbeState } : {}),
-    ...(retryReason ? { retryReason } : {}),
-  });
-  const loopDecision = evaluateLoopGuardBlock(call, {
-    verdict: loopCheck,
-    priorObservation:
-      loopCheck.kind === "unchanged-success"
-        ? deps.loopGuard.getPriorObservation(call.name, call.args)
-        : undefined,
-  });
-  if (loopDecision.kind === "reuse") {
-    const result: ToolResult = {
-      ok: true,
-      output: loopDecision.reason,
-      exitCode: 0,
-    };
-    emitVisibleSyntheticReceipt(result, loopDecision.reason);
-    return {
-      ok: true,
-      call,
-      result,
-      contextOutput: loopDecision.reason,
-      suppressedRepeat: true,
-    };
-  }
-  if (loopDecision.kind === "warn-reject") {
-    deps.writeNotice("warn", loopDecision.reason);
-    const result = { ok: false, output: loopDecision.reason, exitCode: 1 };
-    deps.emitToolResult(toolEventId, result, loopDecision.reason);
-    return { ok: false, call, result, contextOutput: loopDecision.reason };
+  private async coordinate(orchestrated: boolean): Promise<SingleToolResult | undefined> {
+    const { deps, call, parentSignal } = this;
+    if (isSubagentTool(call.name)) {
+      const result = await runSubagentTool(call, {
+        manager: deps.session.subagents, provider: deps.provider(), model: deps.model(), cwd: getActiveProjectRoot() ?? safeCwd(),
+        mode: deps.options?.mode ?? "agent", steering: deps.options?.steering, hackerOrchestration: orchestrated,
+      }, parentSignal);
+      return this.synthetic(result);
+    }
+    if (orchestrated && await mainAgentTargetProbe(call, deps.session)) {
+      const reason = "Direct target interaction is restricted during orchestration. For follow-ups, use saved evidence, local checks or requested report edits directly. Do not start another assignment just to answer a question.";
+      deps.loopGuard.recordAttempt(deps.step(), call.name, call.args, false, 1, reason);
+      return this.reject(reason);
+    }
+    return this.checkOwnership();
   }
 
-  if (call.name === "loop.reset") {
+  private localGuards(): SingleToolResult | undefined {
+    const { deps, call } = this;
+    if (deps.options.mode === "ask" && isMcpInvocation(call.name) && deps.mcpRuntime?.getTool(call.name)?.readOnly !== true) {
+      const output = `Ask mode permits only active read-only MCP tools. ${call.name} did not run. Switch to agent mode for mutations.`;
+      return this.synthetic({ ok: false, output, exitCode: 1 });
+    }
+    if (call.name === "image.ocr" && !deps.imageOcrEnabled) {
+      deps.writeNotice("info", "skipped OCR because the original image is attached to the vision model");
+      const output = "The original image is attached to this message and you can inspect it directly. Do not call image.ocr or infer text from OCR. Answer the user's question from the actual image pixels now.";
+      return { ok: true, call, result: { ok: true, output }, contextOutput: output };
+    }
+    const guard = evaluateToolGuards({
+      call, narrowNmapOperation: deps.narrowNmapOperation, narrowNmapDispatched: deps.toolState.narrowNmapDispatchCount,
+    });
+    if (guard.kind === "reject") return this.reject(guard.reason);
+    if (guard.consumesNarrowNmapScan) deps.toolState.narrowNmapDispatchCount += 1;
+    return undefined;
+  }
+
+  private checkRepeat(): SingleToolResult | undefined {
+    const { deps, call } = this;
+    const retryReason = readRetryReason(call.args);
+    const stateKey = deps.probeStateKey(call);
+    const verdict = deps.loopGuard.shouldBlock(call.name, call.args, {
+      dependenciesChanged: deps.toolState.retryDependenciesChanged, environmentChanged: deps.toolState.retryEnvironmentChanged,
+      ...(stateKey ? { stateKey } : {}), ...(retryReason ? { retryReason } : {}),
+    });
+    const decision = evaluateLoopGuardBlock(call, {
+      verdict, priorObservation: verdict.kind === "unchanged-success" ? deps.loopGuard.getPriorObservation(call.name, call.args) : undefined,
+    });
+    if (decision.kind === "reuse") {
+      const receipt = this.synthetic({ ok: true, output: decision.reason, exitCode: 0 });
+      return { ...receipt, suppressedRepeat: true };
+    }
+    if (decision.kind === "warn-reject") {
+      deps.writeNotice("warn", decision.reason);
+      return this.reject(decision.reason);
+    }
+    if (call.name !== "loop.reset") return undefined;
     deps.loopGuard.resetAllSequenceCounts();
-    const output = LOOP_RESET_OUTPUT;
-    const result: ToolResult = { ok: true, output, exitCode: 0 };
-    emitVisibleSyntheticReceipt(result, output);
-    deps.loopGuard.recordAttempt(deps.step(), call.name, call.args, true, 0, output);
-    return { ok: true, call, result, contextOutput: output };
+    const receipt = this.synthetic({ ok: true, output: LOOP_RESET_OUTPUT, exitCode: 0 });
+    deps.loopGuard.recordAttempt(deps.step(), call.name, call.args, true, 0, LOOP_RESET_OUTPUT);
+    return receipt;
   }
 
-  if (deps.mcpRuntime && MCP_CONTROL_TOOL_NAMES.has(call.name)) {
-    return deps.executeMcpAgentCall(deps.mcpRuntime, call, toolEventId);
+  private async route(orchestrated: boolean): Promise<SingleToolResult> {
+    const { deps, call, toolEventId } = this;
+    const control = await this.runControl(orchestrated);
+    if (control) return control;
+    const scope = await loadScopeForSession(deps.session.sessionId);
+    const decision = deps.mcpRuntime?.classify(call.name) ?? classifyToolCall(call, { scope });
+    await auditLog("tool.classified", { call, decision, scope: isScopeActive(scope) ? (scope.name ?? "(unnamed)") : "(none)" });
+    const gate = await runToolGates({
+      isPlanMode: deps.isPlanMode, planApproved: () => deps.session.planApproved.value, identity: deps.session.identity,
+      scratchDir: deps.scratchDir, mcpSafe: gated => deps.mcpRuntime?.classify(gated.name)?.level === "safe",
+      loadPlan: () => loadSessionPlan(deps.session), notify: deps.writeNotice, showCall: shown => this.showCall(shown),
+      emitToolResult: (result, output) => deps.emitToolResult(toolEventId, result, output),
+      writeToolOutput: chunk => deps.writeToolOutput(toolEventId, chunk),
+    }, call, decision.level);
+    if (gate.kind === "stop") return gate.result;
+    if (deps.session.planApproved.value) await this.autostartTask();
+    const skipped = await this.scaffoldPreflight();
+    return skipped ?? this.authorize(decision, scope);
   }
 
-  const metaOutcome = await runMetaTool(
-    {
+  private async runControl(orchestrationActive: boolean): Promise<SingleToolResult | undefined> {
+    const { deps, call, toolEventId, parentSignal } = this;
+    if (deps.mcpRuntime && MCP_CONTROL_TOOL_NAMES.has(call.name)) return deps.executeMcpAgentCall(deps.mcpRuntime, call, toolEventId);
+    if (!isRunnerMetaTool(call.name)) return undefined;
+    const { session, toolState, options } = deps;
+    const outcome = await runMetaTool({
       wake: {
-        wakeTurn: deps.responderWakeTurn,
-        notificationId: deps.responderWakeNotificationId,
-        jobId: deps.responderWakeJobId,
-        resultRevision: deps.responderWakeResultRevision,
+        wakeTurn: deps.responderWakeTurn, notificationId: deps.responderWakeNotificationId,
+        jobId: deps.responderWakeJobId, resultRevision: deps.responderWakeResultRevision,
       },
-      pendingNotifications: () =>
-        jobManager.getPendingNotifications(deps.session.sessionId),
-      matchesWakeRevision: deps.matchesWakeRevision,
-      isClaimed: (id) => deps.responderClaims.has(id),
-      unreadResponderIds: () => deps.responderClaims.ids(),
-      isPlanMode: deps.isPlanMode,
-      identity: deps.session.identity,
-      sessionId: deps.session.sessionId,
-      noHistory: deps.session.noHistory,
-      mode: deps.options.mode,
-      orchestrationActive: hackerOrchestration,
-      orchestrationSummary: () => deps.session.subagents?.orchestrationSummary(),
-      onOrchestratedTurnEnd: (reason) => deps.session.subagents?.recordTurnEnd(reason),
-      markRead: (id) => jobManager.markRead(id, deps.session.sessionId),
-      releaseClaim: (id) => deps.responderClaims.delete(id),
-      queueResponderLedger: (notification) =>
-        deps.deferredResponderLedgerNotifications.push(notification),
-      handlePlanTool: async (planCall) => {
-        const planResult = await handlePlanTool(planCall, deps.session, {
-          loopGuard: deps.loopGuard,
-          step: deps.step(),
-          autoApprove: !deps.isPlanMode,
-          taskWork: { ledger: deps.toolState.taskWorkLedger, looseWork: deps.sessionLooseWork },
-          qualityGate: !deps.toolState.planDraftRejected,
+      pendingNotifications: () => jobManager.getPendingNotifications(session.sessionId),
+      matchesWakeRevision: deps.matchesWakeRevision, isClaimed: id => deps.responderClaims.has(id),
+      unreadResponderIds: () => deps.responderClaims.ids(), isPlanMode: deps.isPlanMode, identity: session.identity,
+      sessionId: session.sessionId, noHistory: session.noHistory, mode: options.mode, orchestrationActive,
+      orchestrationSummary: () => session.subagents?.orchestrationSummary(),
+      onOrchestratedTurnEnd: reason => session.subagents?.recordTurnEnd(reason),
+      markRead: id => jobManager.markRead(id, session.sessionId), releaseClaim: id => deps.responderClaims.delete(id),
+      queueResponderLedger: notification => deps.deferredResponderLedgerNotifications.push(notification),
+      handlePlanTool: async planCall => {
+        const result = await handlePlanTool(planCall, session, {
+          loopGuard: deps.loopGuard, step: deps.step(), autoApprove: !deps.isPlanMode,
+          taskWork: { ledger: toolState.taskWorkLedger, looseWork: deps.sessionLooseWork }, qualityGate: !toolState.planDraftRejected,
         });
-        if (planResult.qualityRejected) deps.toolState.planDraftRejected = true;
-        return planResult;
+        if (result.qualityRejected) toolState.planDraftRejected = true;
+        return result;
       },
-      askUser: (questionCall) =>
-        askUserQuestions(
-          {
-            ask: deps.options.askUser, identity: deps.session.identity, signal: parentSignal,
-            acquirePrompt: deps.promptMutex.acquire,
-          },
-          questionCall,
-        ),
-      recordAttempt: (attemptedCall, ok) =>
-        deps.loopGuard.recordAttempt(
-          deps.step(),
-          attemptedCall.name,
-          attemptedCall.args,
-          ok,
-          0,
-        ),
-      showCall: (shownCall) => {
-        if (deps.alreadyPrintedIds.has(toolEventId)) return;
-        deps.writeToolCall(toolEventId, shownCall);
-        deps.alreadyPrintedIds.add(toolEventId);
-      },
-      notify: deps.writeNotice,
-      emitToolResult: (result, contextOutput) =>
-        deps.emitToolResult(toolEventId, result, contextOutput),
-      writeToolOutput: (chunk) => deps.writeToolOutput(toolEventId, chunk),
-      renderPlan: deps.writePlanUpdate,
-      adoptProjectRoot: (plan) => {
+      askUser: question => askUserQuestions({
+        ask: options.askUser, identity: session.identity, signal: parentSignal, acquirePrompt: deps.promptMutex.acquire,
+      }, question),
+      recordAttempt: (attempt, ok) => deps.loopGuard.recordAttempt(deps.step(), attempt.name, attempt.args, ok, 0),
+      showCall: shown => this.showCall(shown), notify: deps.writeNotice,
+      emitToolResult: (result, output) => deps.emitToolResult(toolEventId, result, output),
+      writeToolOutput: chunk => deps.writeToolOutput(toolEventId, chunk), renderPlan: deps.writePlanUpdate,
+      adoptProjectRoot: plan => {
         const root = extractProjectRootFromPlan(plan);
         if (root) setActiveProjectRootIfValid(root);
       },
-      setPendingSessionStatePlan: (plan) => {
-        deps.toolState.pendingSessionStatePlan = plan;
-      },
+      setPendingSessionStatePlan: plan => { toolState.pendingSessionStatePlan = plan; },
       clearPlanContext: () => {
-        deps.toolState.taskWorkLedger = null;
+        toolState.taskWorkLedger = null;
         removePlanContextMessage(deps.messages);
-        deps.emit({ type: "plan-cleared", sessionId: deps.session.sessionId });
+        deps.emit({ type: "plan-cleared", sessionId: session.sessionId });
       },
       setTaskWork: ({ ledger, looseWork }) => {
-        deps.toolState.taskWorkLedger = ledger;
-        if (looseWork !== deps.sessionLooseWork) {
-          deps.sessionLooseWork.splice(0, deps.sessionLooseWork.length, ...looseWork);
-        }
+        toolState.taskWorkLedger = ledger;
+        if (looseWork !== deps.sessionLooseWork) deps.sessionLooseWork.splice(0, deps.sessionLooseWork.length, ...looseWork);
       },
-    },
-    call,
-  );
-  if (metaOutcome.kind === "handled") return metaOutcome.result;
-
-  const scope = await loadScopeForSession(deps.session.sessionId);
-  const decision =
-    deps.mcpRuntime?.classify(call.name) ?? classifyToolCall(call, { scope });
-  await auditLog("tool.classified", {
-    call,
-    decision,
-    scope: isScopeActive(scope) ? (scope.name ?? "(unnamed)") : "(none)",
-  });
-
-  const livePlanForPreGate = await loadSessionPlan(deps.session);
-
-  const gateDecision = await runToolGates(
-    {
-      isPlanMode: deps.isPlanMode,
-      planApproved: () => deps.session.planApproved.value,
-      identity: deps.session.identity,
-      scratchDir,
-      mcpSafe: (gatedCall) =>
-        deps.mcpRuntime?.classify(gatedCall.name)?.level === "safe",
-      loadPlan: () => loadSessionPlan(deps.session),
-      notify: deps.writeNotice,
-      showCall: (shownCall) => {
-        if (deps.alreadyPrintedIds.has(toolEventId)) return;
-        deps.writeToolCall(toolEventId, shownCall);
-        deps.alreadyPrintedIds.add(toolEventId);
-      },
-      emitToolResult: (result, contextOutput) =>
-        deps.emitToolResult(toolEventId, result, contextOutput),
-      writeToolOutput: (chunk) => deps.writeToolOutput(toolEventId, chunk),
-    },
-    call,
-    decision.level,
-    livePlanForPreGate,
-  );
-  if (gateDecision.kind === "stop") return gateDecision.result;
-
-  if (deps.session.planApproved.value) {
-    const livePlanForGate = await loadSessionPlan(deps.session);
-    if (livePlanForGate) {
-      const autostartedPlan = await autostartPlanTask(livePlanForGate, call, {
-        openTask: async (taskId) => {
-          const committed = await mutatePlan(deps.session.sessionId, (draft) =>
-            claimAutostartTask(draft, taskId),
-          );
-          if (committed.ok && committed.plan) return committed.plan;
-          if (committed.reason === "no-change") return undefined;
-          throw new Error(
-            `Task autostart was not durably committed (${committed.reason ?? "persist-failed"})`,
-          );
-        },
-        renderPlan: deps.writePlanUpdate,
-        notify: (message) => deps.writeNotice("info", message),
-        getLedger: () => deps.toolState.taskWorkLedger,
-        setLedger: (ledger) => {
-          deps.toolState.taskWorkLedger = ledger;
-        },
-      });
-      if (autostartedPlan) {
-        deps.toolState.pendingSessionStatePlan = autostartedPlan;
-      }
-    }
+    }, call);
+    return outcome.kind === "handled" ? outcome.result : undefined;
   }
 
-  call = applyDestinationCwd(
-    call,
-    deps.destinationHint ?? getActiveProjectRoot(),
-  );
+  private async autostartTask(): Promise<void> {
+    const { deps, call } = this;
+    const plan = await loadSessionPlan(deps.session);
+    if (!plan) return;
+    const started = await autostartPlanTask(plan, call, {
+      openTask: async taskId => {
+        const committed = await mutatePlan(deps.session.sessionId, draft => claimAutostartTask(draft, taskId));
+        if (committed.ok && committed.plan) return committed.plan;
+        if (committed.reason === "no-change") return undefined;
+        throw new Error(`Task autostart was not durably committed (${committed.reason ?? "persist-failed"})`);
+      },
+      renderPlan: deps.writePlanUpdate, notify: message => deps.writeNotice("info", message),
+      getLedger: () => deps.toolState.taskWorkLedger, setLedger: ledger => { deps.toolState.taskWorkLedger = ledger; },
+    });
+    if (started) deps.toolState.pendingSessionStatePlan = started;
+  }
 
-  const scaffoldPreflight = decideScaffoldPreflight(call, {
-    workIntent: deps.workIntent,
-    activeProjectRoot: getActiveProjectRoot(),
-  });
-  if (scaffoldPreflight.skip) {
-    if (
-      scaffoldPreflight.adoptTarget &&
-      scaffoldPreflight.target &&
-      setActiveProjectRootIfValid(scaffoldPreflight.target, { force: true })
-    ) {
-      const rootPlan = await deps.persistProjectRootOnPlan(
-        scaffoldPreflight.target,
-      );
-      if (rootPlan) deps.toolState.pendingSessionStatePlan = rootPlan;
+  private async scaffoldPreflight(): Promise<SingleToolResult | undefined> {
+    const { deps, call, toolEventId } = this;
+    const preflight = decideScaffoldPreflight(call, { workIntent: deps.workIntent, activeProjectRoot: getActiveProjectRoot() });
+    if (!preflight.skip) return undefined;
+    if (preflight.adoptTarget && preflight.target && setActiveProjectRootIfValid(preflight.target, { force: true })) {
+      const plan = await deps.persistProjectRootOnPlan(preflight.target);
+      if (plan) deps.toolState.pendingSessionStatePlan = plan;
     }
-    const message = scaffoldPreflight.message;
-    deps.writeNotice("info", message);
-    if (!deps.alreadyPrintedIds.has(toolEventId)) {
-      deps.writeToolCall(toolEventId, call);
-      deps.alreadyPrintedIds.add(toolEventId);
-    }
-    const result = { ok: true, output: message, exitCode: 0 };
-    deps.emitToolResult(toolEventId, result, message);
+    const output = preflight.message;
+    deps.writeNotice("info", output);
+    this.showCall(call);
+    const result = { ok: true, output, exitCode: 0 };
+    deps.emitToolResult(toolEventId, result, output);
     deps.writeToolOutput(toolEventId, "ok\n");
+    return { ok: true, call, result, contextOutput: output };
+  }
+
+  private async authorize(decision: RiskDecision, scope: EngagementScope | undefined): Promise<SingleToolResult> {
+    const { deps, call, toolEventId, parentSignal } = this;
+    const { gate, action } = await evaluateToolEngagement({ scope, audit: auditLog }, call, deps.pentestSession);
+    if (gate.blockedReason) return this.blocked(gate.blockedReason);
+    const authorization = await authorizeToolExecution({
+      call, toolEventId, parentSignal, level: decision.level, reason: decision.reason,
+    }, {
+      autoConfirm: Boolean(deps.options.autoConfirm), session: deps.session, confirmPort: deps.confirmPort,
+      acquirePrompt: () => deps.promptMutex.acquire(), writeToolBlocked: deps.writeToolBlocked, emitToolResult: deps.emitToolResult,
+    });
+    if (authorization.kind === "stop") return authorization.result;
+    parentSignal.throwIfAborted();
+    const plan = await loadSessionPlan(deps.session);
+    if (plan && call.args.responder === true) {
+      const conflict = this.checkOwnership();
+      if (conflict) return conflict;
+    }
+    const dispatch = await resolveToolDispatch(this.planPorts(), call, plan);
+    if (dispatch.kind === "reject") return this.reject(dispatch.reason);
+    return this.execute(dispatch, gate, scope, action);
+  }
+
+  private planPorts(): ToolDispatchPorts {
+    const { deps } = this;
     return {
-      ok: true,
-      call,
-      result,
-      contextOutput: message,
+      mutatePlan: mutator => mutatePlan(deps.session.sessionId, mutator), renderPlan: deps.writePlanUpdate,
+      setPendingSessionStatePlan: plan => { deps.toolState.pendingSessionStatePlan = plan; }, notify: deps.writeNotice,
+      getLedger: () => deps.toolState.taskWorkLedger, setLedger: ledger => { deps.toolState.taskWorkLedger = ledger; },
     };
   }
 
-  const scopeTarget = safeScopeTargetForToolCall(call);
-  const engagementActions =
-    deps.pentestSession || isPentestToolCall(call) || Boolean(scope)
-      ? safeEngagementActionsForToolCall(call)
-      : [];
-  const engagementAction = engagementActions[0];
-  const engagementGate = await evaluateEngagementGate(
-    {
-      scope,
-      audit: (event, payload) => auditLog(event, payload),
-    },
-    call,
-    engagementActions,
-    scopeTarget,
-  );
-  const engagementDecision = engagementGate.decision;
-  engagementGraph = engagementGate.graph;
-  engagementRecord = engagementGate.record;
-  if (engagementGate.blockedReason) {
-    const reason = engagementGate.blockedReason;
-    deps.writeToolBlocked(toolEventId, call.name, reason);
-    const result = { ok: false, output: reason, exitCode: 1 };
-    deps.emitToolResult(toolEventId, result, reason);
-    return { ok: false, call, result, contextOutput: reason };
-  }
-
-  const authorization = await authorizeToolExecution(
-    {
-      call,
-      toolEventId,
-      parentSignal,
-      level: decision.level,
-      reason: decision.reason,
-    },
-    {
-      autoConfirm: Boolean(deps.options.autoConfirm),
-      session: deps.session,
-      confirmPort: deps.confirmPort,
-      acquirePrompt: () => deps.promptMutex.acquire(),
-      writeToolBlocked: deps.writeToolBlocked,
-      emitToolResult: deps.emitToolResult,
-    },
-  );
-  if (authorization.kind === "stop") return authorization.result;
-
-  parentSignal.throwIfAborted();
-  const planAtDispatch = await loadSessionPlan(deps.session);
-  const dispatch = await resolveToolDispatch(
-    {
-      mutatePlan: (mutator) => mutatePlan(deps.session.sessionId, mutator),
-      renderPlan: deps.writePlanUpdate,
-      setPendingSessionStatePlan: (plan) => {
-        deps.toolState.pendingSessionStatePlan = plan;
-      },
-      notify: deps.writeNotice,
-      getLedger: () => deps.toolState.taskWorkLedger,
-      setLedger: (ledger) => {
-        deps.toolState.taskWorkLedger = ledger;
-      },
-    },
-    call,
-    planAtDispatch,
-  );
-  if (dispatch.kind === "reject") {
-    const result = { ok: false, output: dispatch.reason, exitCode: 1 };
-    deps.emitToolResult(toolEventId, result, dispatch.reason);
-    return { ok: false, call, result, contextOutput: dispatch.reason };
-  }
-  const { dispatchedTaskId, delegation } = dispatch;
-
-  if (engagementAction) {
-    engagementLease = deps.engagementPolicy.acquire(scope, engagementAction);
-    if (!engagementLease.decision.allowed) {
-      const target = engagementLease.decision.normalizedTarget || engagementAction.target;
-      const reason = outOfScopeToolMessage({
-        target,
-        reason: engagementLease.decision.reason,
-        allowed: scope?.authorizedTargets,
+  private async execute(dispatch: Dispatch, gate: EngagementGateOutcome, scope: EngagementScope | undefined, action: EngagementAction | undefined): Promise<SingleToolResult> {
+    const { deps, call, toolEventId, parentSignal } = this;
+    let receipt: ToolResult | undefined;
+    try {
+      parentSignal.throwIfAborted();
+      const conflict = this.checkOwnership();
+      if (conflict) return conflict;
+      let lease: PolicyLease | undefined;
+      if (action) {
+        lease = deps.engagementPolicy.acquire(scope, action);
+        if (!lease.decision.allowed) {
+          const target = lease.decision.normalizedTarget || action.target;
+          return this.reject(outOfScopeToolMessage({ target, reason: lease.decision.reason, allowed: scope?.authorizedTargets }));
+        }
+      }
+      const options = buildEngagementRunOptions({
+        action, scope, normalizedTarget: gate.decision?.normalizedTarget, graph: gate.graph, record: gate.record, audit: auditLog,
       });
-      const result = { ok: false, output: reason, exitCode: 1 };
-      deps.emitToolResult(toolEventId, result, reason);
-      return { ok: false, call, result, contextOutput: reason };
+      const { supervised, jobId } = await this.supervise(dispatch, options, lease);
+      receipt = supervised.result;
+      if (supervised.kind === "cancelled") {
+        deps.emitToolResult(toolEventId, receipt, receipt.output);
+        return { ok: false, call, result: receipt, contextOutput: receipt.output, aborted: true };
+      }
+      if (receipt.suppressedRepeat) return this.suppressed(receipt);
+      receipt = await this.reconcile(receipt, dispatch);
+      return await this.finish(receipt, dispatch.dispatchedTaskId, jobId, gate);
+    } finally {
+      if (dispatch.delegation) await settleUnlinkedDelegation(this.planPorts(), dispatch.delegation.id, receipt);
     }
   }
-  if (deps.turnState().state === "understanding" || deps.turnState().state === "exploring") {
-    deps.moveTurn("acting", `executing ${call.name}`);
-  }
-  deps.options.onToolStart?.(call);
-  deps.emit({ type: "tool-start", id: toolEventId });
-  deps.writeStatus(call.name);
 
-
-  const toolAc = new AbortController();
-  const onParentAbort = () => toolAc.abort();
-  parentSignal.addEventListener("abort", onParentAbort);
-
-  let result: ToolResult;
-  let liveBytes = 0;
-  const printLive = (chunk: string): void => {
-    if (call.name === "fs.read") return;
-    if (!chunk) return;
-    liveBytes += chunk.length;
-    const indented = chunk.replace(/\r/g, "").replace(/\n(?!$)/g, "\n  ");
-    const body = indented.startsWith("\n") ? indented : `  ${indented}`;
-    deps.writeToolOutput(toolEventId, chunk);
-  };
-
-  const { id: jobId, job: backgroundJob } = createEphemeralToolJob(
-    call,
-    safeCwd(),
-    deps.session.sessionId,
-  );
-  jobManager.registerJob(jobId, backgroundJob, toolAc);
-
-
-  const watchdog = createToolWatchdog({
-    toolName: call.name,
-    stallBudgetMs: toolStallBudgetMs(call),
-    hardBudgetMs: toolHardBudgetMs(call),
-    graceMs: TOOL_ABORT_GRACE_MS,
-    controller: toolAc,
-    notify: (message) => deps.writeNotice("warn", message),
-  });
-  watchdog.resetStallTimer();
-
-  const engagementRunOptions = buildEngagementRunOptions({
-    action: engagementAction,
-    scope,
-    normalizedTarget: engagementDecision?.normalizedTarget,
-    graph: engagementGraph,
-    record: engagementRecord,
-    audit: (event, payload) => auditLog(event, payload),
-  });
-
-  const mcpTool = deps.mcpRuntime?.getTool(call.name);
-  const startToolWork = (): Promise<ToolResult> =>
-      deps.mcpRuntime !== undefined &&
-      (mcpTool !== undefined || isCanonicalToolName(call.name))
-        ? deps.mcpRuntime.callTool(call.name, call.args, {
-          signal: toolAc.signal,
-          ...(mcpTool?.serverName === REA_SERVER ? {
-            onProgress: (message) => {
-              if (!toolAc.signal.aborted) deps.writeToolOutput(toolEventId, `${message}\n`, { replace: true });
-            },
-          } : {}),
-        })
-        : runToolCall(call, {
-      signal: toolAc.signal,
-      requestSecret: (request) => (deps.options.requestSecret ?? stdioSecretRequester)({ ...request, operation: request.operation ?? call, signal: toolAc.signal }),
-      onOutput: (chunk) => {
-        if (toolAc.signal.aborted) return;
-        watchdog.resetStallTimer();
-        printLive(chunk);
-      },
-      confirmed: true,
-      userPrompt: deps.prompt,
-      ...(call.name === "terminal.send" ? { userMessages: deps.messages } : {}),
-      llmProvider: deps.provider(),
-      llmModel: deps.model(),
-      fetchInlineBytes: fetchesPage(call) ? deps.fetchInlineBytes() : undefined,
-      sessionId: deps.session.sessionId,
-      ...(delegation?.taskId ? { taskId: delegation.taskId } : {}),
-      ...(delegation ? { delegationId: delegation.id } : {}),
-      ...(dispatchedTaskId ? { parentTaskId: dispatchedTaskId } : {}),
-      wakeOnCompletion: true,
-      monitor: {
-        toolName: call.name,
-        toolEventId,
-      },
-      ...engagementRunOptions,
+  private async supervise(dispatch: Dispatch, options: EngagementRunOptions, lease: PolicyLease | undefined) {
+    const { deps, call, toolEventId, parentSignal } = this;
+    const { state } = deps.turnState();
+    if (state === "understanding" || state === "exploring") deps.moveTurn("acting", `executing ${call.name}`);
+    deps.options.onToolStart?.(call);
+    deps.emit({ type: "tool-start", id: toolEventId });
+    deps.writeStatus(call.name);
+    const controller = new AbortController();
+    const onParentAbort = () => controller.abort();
+    parentSignal.addEventListener("abort", onParentAbort);
+    const { id: jobId, job } = createEphemeralToolJob(call, safeCwd(), deps.session.sessionId);
+    jobManager.registerJob(jobId, job, controller);
+    const watchdog = createToolWatchdog({
+      toolName: call.name, stallBudgetMs: toolStallBudgetMs(call), hardBudgetMs: toolHardBudgetMs(call),
+      graceMs: TOOL_ABORT_GRACE_MS, controller, notify: message => deps.writeNotice("warn", message),
     });
-
-  const supervised = await superviseToolExecution(
-    {
-      watchdog,
-      parentSignal,
-      toolSignal: toolAc.signal,
-      isAbortError,
-      liveBytes: () => liveBytes,
-      writeToolOutput: (chunk) => deps.writeToolOutput(toolEventId, chunk),
-      updateJobStatus: (status, exitCode) =>
-        jobManager.updateJobStatus(jobId, status, exitCode),
+    watchdog.resetStallTimer();
+    let liveBytes = 0;
+    const onOutput = (chunk: string) => {
+      if (controller.signal.aborted) return;
+      watchdog.resetStallTimer();
+      if (call.name === "fs.read" || !chunk) return;
+      liveBytes += chunk.length;
+      deps.writeToolOutput(toolEventId, chunk);
+    };
+    const supervised = await superviseToolExecution({
+      watchdog, parentSignal, toolSignal: controller.signal, isAbortError, liveBytes: () => liveBytes,
+      writeToolOutput: chunk => deps.writeToolOutput(toolEventId, chunk),
+      updateJobStatus: (status, exitCode) => jobManager.updateJobStatus(jobId, status, exitCode),
       cleanup: () => {
         watchdog.dispose();
-        engagementLease?.release();
+        lease?.release();
         parentSignal.removeEventListener("abort", onParentAbort);
       },
-    },
-    startToolWork,
-  );
-  result = supervised.result;
-  if (supervised.kind === "cancelled") {
-    deps.emitToolResult(toolEventId, result, result.output);
-    return {
-      ok: false,
-      call,
-      result,
-      contextOutput: result.output,
-      aborted: true,
-    };
+    }, () => this.startWork(dispatch, options, controller.signal, onOutput));
+    return { supervised, jobId };
   }
 
-  if (result.suppressedRepeat) {
-    const contextOutput = result.output;
-    const output = result.output.endsWith("\n")
-      ? result.output
-      : `${result.output}\n`;
+  private startMcp(signal: AbortSignal): Promise<ToolResult> | undefined {
+    const { deps, call, toolEventId } = this;
+    const runtime = deps.mcpRuntime;
+    if (!runtime) return;
+    const tool = runtime.getTool(call.name);
+    if (!tool && !isCanonicalToolName(call.name)) return;
+    if (tool?.serverName !== REA_SERVER) return runtime.callTool(call.name, call.args, { signal });
+    return runtime.callTool(call.name, call.args, {
+      signal, onProgress: message => {
+        if (!signal.aborted) deps.writeToolOutput(toolEventId, `${message}\n`, { replace: true });
+      },
+    });
+  }
+
+  private startWork(dispatch: Dispatch, options: EngagementRunOptions, signal: AbortSignal, onOutput: (chunk: string) => void): Promise<ToolResult> {
+    const { deps, call, toolEventId } = this;
+    const remote = this.startMcp(signal);
+    if (remote) return remote;
+    const { delegation, dispatchedTaskId } = dispatch;
+    return runToolCall(call, {
+      signal, onOutput, confirmed: true, userPrompt: deps.prompt,
+      requestSecret: request => (deps.options.requestSecret ?? stdioSecretRequester)({ ...request, operation: request.operation ?? call, signal }),
+      userMessages: call.name === "terminal.send" ? deps.messages : undefined,
+      llmProvider: deps.provider(), llmModel: deps.model(), fetchInlineBytes: fetchesPage(call) ? deps.fetchInlineBytes() : undefined,
+      sessionId: deps.session.sessionId, taskId: delegation?.taskId, delegationId: delegation?.id, parentTaskId: dispatchedTaskId,
+      wakeOnCompletion: true, monitor: { toolName: call.name, toolEventId }, ...options,
+    });
+  }
+
+  private async suppressed(result: ToolResult): Promise<SingleToolResult> {
+    const { deps, call, toolEventId } = this;
+    const output = result.output.endsWith("\n") ? result.output : `${result.output}\n`;
     deps.writeToolOutput(toolEventId, output, { replace: true });
-    deps.emitToolResult(toolEventId, result, contextOutput);
+    deps.emitToolResult(toolEventId, result, result.output);
     deps.options.onToolResult?.(call, result);
-    const suppressedProbeState = deps.probeStateKey(call);
-    deps.loopGuard.recordAttempt(
-      deps.step(),
-      call.name,
-      call.args,
-      true,
-      result.exitCode,
-      "",
-      suppressedProbeState ? { stateKey: suppressedProbeState } : undefined,
-    );
-    await auditLog("tool.result", {
-      call,
-      ok: result.ok,
-      exitCode: result.exitCode,
-      output: result.output.slice(0, 4_000),
-      suppressedRepeat: true,
-    });
-    return {
-      ok: result.ok,
-      call,
-      result,
-      contextOutput,
-      suppressedRepeat: true,
-    };
+    const stateKey = deps.probeStateKey(call);
+    deps.loopGuard.recordAttempt(deps.step(), call.name, call.args, true, result.exitCode, "", stateKey ? { stateKey } : undefined);
+    await auditLog("tool.result", { call, ok: result.ok, exitCode: result.exitCode, output: result.output.slice(0, 4_000), suppressedRepeat: true });
+    return { ok: result.ok, call, result, contextOutput: result.output, suppressedRepeat: true };
   }
 
-  const scaffoldOutcome = reconcileScaffoldOutcome(call, result);
-  result = scaffoldOutcome.result;
-  if (scaffoldOutcome.adoptRoot) {
-    setActiveProjectRootIfValid(scaffoldOutcome.adoptRoot, { force: true });
-    const rootPlan = await deps.persistProjectRootOnPlan(scaffoldOutcome.adoptRoot);
-    if (rootPlan) deps.toolState.pendingSessionStatePlan = rootPlan;
-  }
-  if (scaffoldOutcome.notice) {
-    deps.writeNotice("info", scaffoldOutcome.notice);
-  }
-
-  if (delegation?.taskId && !result.backgroundJob) {
-    const delegationId = delegation.id;
-    const settledState = result.ok ? "skipped" : "failed";
-    const settlement = await mutatePlan(deps.session.sessionId, (draft) => {
-      const child = draft.tasks.find(
-        (task) => task.delegationId === delegationId,
-      );
-      if (!child) return false;
-      child.state = settledState;
-      child.note = result.ok
-        ? `toolState.delegation=${delegationId} ran in the foreground; no durable job was created`
-        : `toolState.delegation=${delegationId} failed to launch`;
-      return true;
-    });
-    if (settlement.ok && settlement.plan) {
-      deps.toolState.pendingSessionStatePlan = settlement.plan;
-      deps.writePlanUpdate(settlement.plan);
-    } else if (settlement.reason !== "no-change") {
-      throw new Error(
-        `Delegation settlement was not durably committed (${settlement.reason ?? "persist-failed"})`,
-      );
+  private async reconcile(raw: ToolResult, { delegation, dispatchedTaskId }: Dispatch): Promise<ToolResult> {
+    const { deps, call, toolEventId } = this;
+    const { result, adoptRoot, notice } = reconcileScaffoldOutcome(call, raw);
+    if (adoptRoot) {
+      setActiveProjectRootIfValid(adoptRoot, { force: true });
+      const plan = await deps.persistProjectRootOnPlan(adoptRoot);
+      if (plan) deps.toolState.pendingSessionStatePlan = plan;
     }
+    if (notice) deps.writeNotice("info", notice);
+    if (!result.backgroundJob) return result;
+    const job = jobManager.getJob(result.backgroundJob.id);
+    if (!job?.responder) return result;
+    return linkResponderJobToPlan({
+      ...this.planPorts(), loadPlan: () => loadSessionPlan(deps.session), linkJob: (id, patch) => jobManager.linkJob(id, patch),
+    }, { job, call, toolEventId, delegationTaskId: delegation?.taskId, dispatchedTaskId }, result);
   }
 
-  if (result.backgroundJob) {
-    const durableJob = jobManager.getJob(result.backgroundJob.id);
-    if (durableJob?.responder) {
-      result = await linkResponderJobToPlan(
-        {
-          loadPlan: () =>
-            loadSessionPlan(deps.session),
-          mutatePlan: (mutator) => mutatePlan(deps.session.sessionId, mutator),
-          linkJob: (jobIdToLink, patch) =>
-            jobManager.linkJob(jobIdToLink, patch),
-          renderPlan: deps.writePlanUpdate,
-          setPendingSessionStatePlan: (plan) => {
-            deps.toolState.pendingSessionStatePlan = plan;
-          },
-          notify: deps.writeNotice,
-        },
-        {
-          job: durableJob,
-          call,
-          toolEventId,
-          delegationTaskId: delegation?.taskId,
-          dispatchedTaskId,
-        },
-        result,
-      );
-    }
-  }
-
-  const framed = await frameToolResult(
-    {
-      step: deps.step(),
-      saveArtifact: (savedCall, savedOutput) =>
-        saveToolOutput(savedCall, savedOutput),
-      setJobArtifact: (artifactPath) => {
-        const storedJob = jobManager.getJob(jobId);
-        if (storedJob) storedJob.artifactPath = artifactPath;
+  private async finish(result: ToolResult, taskId: string | undefined, jobId: string, gate: EngagementGateOutcome): Promise<SingleToolResult> {
+    const { deps, call, toolEventId } = this;
+    const { artifactPath, contextOutput } = await frameToolResult({
+      step: deps.step(), saveArtifact: (savedCall, output) => saveToolOutput(savedCall, output),
+      setJobArtifact: path => {
+        const job = jobManager.getJob(jobId);
+        if (job) job.artifactPath = path;
       },
-      formatContext: formatToolContext,
-      emitToolResult: (framedResult, contextText, artifactPath) =>
-        deps.emitToolResult(
-          toolEventId,
-          framedResult,
-          contextText,
-          artifactPath,
-        ),
-      onToolResult: deps.options.onToolResult,
-      audit: (event, payload) => auditLog(event, payload),
-      recordEngagementOutcome: async (artifactPath) => {
-        if (!engagementGraph || !engagementRecord) return;
-        await recordEngagementOutcome(engagementGraph, engagementRecord, {
-          call,
-          result,
-          artifactPath,
-        });
+      formatContext: formatToolContext, emitToolResult: (framed, text, path) => deps.emitToolResult(toolEventId, framed, text, path),
+      onToolResult: deps.options.onToolResult, audit: auditLog,
+      recordEngagementOutcome: async path => {
+        if (gate.graph && gate.record) await recordEngagementOutcome(gate.graph, gate.record, { call, result, artifactPath: path });
       },
-      recordLedgerCall: (ledgerCall, ok, artifactPath) =>
-        deps.workLedger.recordToolCall(ledgerCall, ok, artifactPath),
-    },
-    call,
-    result,
-  );
-  const output = result.output.trim();
-  const savedOutputPath = framed.artifactPath;
-  const contextOutput = framed.contextOutput;
-
-  const completedProbeState = deps.probeStateKey(call);
-  const accountingState = {
-    retryDependenciesChanged: deps.toolState.retryDependenciesChanged,
-    retryEnvironmentChanged: deps.toolState.retryEnvironmentChanged,
-    governorState: deps.toolState.governorState,
-    governorReflects: deps.toolState.governorReflects,
-    lastGovernorReason: deps.toolState.lastGovernorReason,
-  };
-  accountToolOutcome(
-    {
-      outcomeState: deps.outcomeState,
-      maxSteps: deps.maxSteps,
-      codingSession: deps.codingSession(),
-      identity: deps.session.identity,
-      attemptCount: (attemptedCall) =>
-        deps.loopGuard.getAttemptCount(attemptedCall.name, attemptedCall.args),
-      moveTurn: deps.moveTurn,
-      deferMessage: (message) => deps.deferredPostToolMessages.push(message),
-    },
-    accountingState,
-    {
-      call,
-      result,
-      toolEventId,
-      artifactPath: savedOutputPath,
-      dispatchedTaskId,
-      probeStateKey: completedProbeState,
-    },
-  );
-  deps.toolState.retryDependenciesChanged = accountingState.retryDependenciesChanged;
-  deps.toolState.retryEnvironmentChanged = accountingState.retryEnvironmentChanged;
-  deps.toolState.governorState = accountingState.governorState;
-  deps.toolState.governorReflects = accountingState.governorReflects;
-  deps.toolState.lastGovernorReason = accountingState.lastGovernorReason;
-  await saveOutcomeState(deps.outcomeState);
-
-  deps.loopGuard.recordAttempt(
-    deps.step(),
-    call.name,
-    call.args,
-    result.ok,
-    result.exitCode,
-    result.output,
-    completedProbeState ? { stateKey: completedProbeState } : undefined,
-  );
-
-  const creditedPlan = await creditToolWork(
-    {
-      getLedger: () => deps.toolState.taskWorkLedger,
-      setLedger: (ledger) => {
-        deps.toolState.taskWorkLedger = ledger;
-      },
-      bankLooseWork: (receipt) => deps.sessionLooseWork.push(receipt),
-      persistTaskEvidence: deps.persistTaskEvidence,
-      loadPlan: () => loadSessionPlan(deps.session),
-      creditId: () => dispatchedTaskId,
-    },
-    call,
-    result,
-  );
-  if (result.ok && isEvidenceWorkTool(call.name)) {
-    deps.toolState.pendingSessionStatePlan =
-      creditedPlan ?? deps.toolState.pendingSessionStatePlan;
+      recordLedgerCall: (ledgerCall, ok, path) => deps.workLedger.recordToolCall(ledgerCall, ok, path),
+    }, call, result);
+    await this.account(result, taskId, artifactPath);
+    reportToolFailure({
+      reflection: () => deps.loopGuard.getFailureReflection(), failureCount: () => deps.loopGuard.consecutiveFailureCount(),
+      deferMessage: message => deps.deferredPostToolMessages.push(message), notify: deps.writeNotice,
+    }, result.ok);
+    const output = result.output.trim();
+    if (output) deps.writeToolOutput(toolEventId, `${output}\n`, { replace: true });
+    return { ok: result.ok, call, result, contextOutput };
   }
 
-  reportToolFailure(
-    {
-      reflection: () => deps.loopGuard.getFailureReflection(),
-      failureCount: () => deps.loopGuard.consecutiveFailureCount(),
-      deferMessage: (message) => deps.deferredPostToolMessages.push(message),
-      notify: deps.writeNotice,
-    },
-    result.ok,
-  );
-
-  if (output) {
-    const fullChunk = output.endsWith("\n") ? output : `${output}\n`;
-    deps.writeToolOutput(toolEventId, fullChunk, { replace: true });
+  private async account(result: ToolResult, dispatchedTaskId: string | undefined, artifactPath: string | undefined): Promise<void> {
+    const { deps, call, toolEventId } = this;
+    const stateKey = deps.probeStateKey(call);
+    accountToolOutcome({
+      outcomeState: deps.outcomeState, maxSteps: deps.maxSteps, codingSession: deps.codingSession(), identity: deps.session.identity,
+      attemptCount: attempt => deps.loopGuard.getAttemptCount(attempt.name, attempt.args), moveTurn: deps.moveTurn,
+      deferMessage: message => deps.deferredPostToolMessages.push(message),
+    }, deps.toolState, { call, result, toolEventId, artifactPath, dispatchedTaskId, probeStateKey: stateKey });
+    await saveOutcomeState(deps.outcomeState);
+    deps.loopGuard.recordAttempt(deps.step(), call.name, call.args, result.ok, result.exitCode, result.output, stateKey ? { stateKey } : undefined);
+    const creditedPlan = await creditToolWork({
+      getLedger: () => deps.toolState.taskWorkLedger, setLedger: ledger => { deps.toolState.taskWorkLedger = ledger; },
+      bankLooseWork: receipt => deps.sessionLooseWork.push(receipt), persistTaskEvidence: deps.persistTaskEvidence,
+      loadPlan: () => loadSessionPlan(deps.session), creditId: () => dispatchedTaskId,
+    }, call, result);
+    if (result.ok && isEvidenceWorkTool(call.name) && creditedPlan) deps.toolState.pendingSessionStatePlan = creditedPlan;
   }
-
-  return { ok: result.ok, call, result, contextOutput };
-};
+}

@@ -69,13 +69,13 @@ describe("hacker orchestration tools", () => {
   });
 
   it("closes the active review and reports orchestration status", async () => {
-    const { manager, context, targetDir } = setup();
+    const { manager, context, targetDir, work } = setup();
     const store = new OrchestrationStore(targetDir);
     const state: OrchestrationState = {
-      schemaVersion: 1, sessionId: "s", targetDir, engagementType: "bug_bounty", phase: "testing", reconRevisions: 1,
-      reviewerRounds: 0, coverageEpoch: 1, maxConcurrent: 3, activeReviewKey: "child-1:1",
-      partitions: [{ id: "p1", title: "p1", category: "web", priority: 1, targetScope: scope, requiredReferences: [], brief: "", status: "queued", dependsOn: [], phaseLane: "standard" }],
-      reviewQueue: [{ key: "child-1:1", childId: "child-1", attempt: 1, role: "hacker_tester", priority: 1, reason: "completed", state: "in_review", enqueuedAt: 1, summaryLine: "done" }],
+      schemaVersion: 1, sessionId: manager.parentSessionId, targetDir, engagementType: "bug_bounty", phase: "testing", reconRevisions: 1,
+      reviewerRounds: 0, coverageEpoch: 1, maxConcurrent: 3,
+      partitions: [{ id: "p1", title: "p1", category: "web", priority: 1, targetScope: { ...scope, surfaceIds: ["S-002"] }, requiredReferences: [], brief: "", status: "queued", dependsOn: [], phaseLane: "standard" }],
+      reviewQueue: [],
       findings: [], capabilities: [], deadEnds: [], frontier: [], reviewerHistory: [], updatedAt: 1,
     };
     store.saveState(state);
@@ -84,7 +84,11 @@ describe("hacker orchestration tools", () => {
       args: { title: "Tester", prompt: "Test", role: "hacker_tester", targetDir, targetScope: scope },
     }, context, signal);
     const childId = JSON.parse(started.output.split("\n").slice(1).join("\n")).id as string;
-    store.saveState({ ...state, activeReviewKey: `${childId}:1`, reviewQueue: [{ ...state.reviewQueue[0]!, key: `${childId}:1`, childId }] });
+    work[0]!.resolve("Status: complete\n## Summary\nDone\n## Findings\nNone\n## Coverage\nReviewed\n## Files\nNone\n## Debrief\nNo gaps");
+    await manager.wait(childId);
+    expect(manager.get(childId)?.status).toBe("completed");
+    manager.beginReview(childId, 1);
+    expect(store.loadState()?.activeReviewKey).toBe(`${childId}:1`);
     const done = await runSubagentTool({ name: "subagent.reviewDone", args: { id: childId, attempt: 1, verdict: "reopen_recon", note: "missing JS review" } }, context, signal);
     expect(done.ok).toBe(true);
     expect(done.output).toContain("\"phase\":\"recon\"");
@@ -118,6 +122,8 @@ describe("hacker orchestration tools", () => {
   it("exposes reviewDone and orchestration.status only in hacker orchestrated routing and hides integrate", () => {
     const hacker = createToolRouting({ mode: "agent", identity: "hacker", mcpPresent: false, subagents: true, toolCalling: "native", useCompactSystemPrompt: () => false });
     const names = hacker.routeToolNames("openai", "gpt-5");
+    const start = hacker.selectToolDefs(true, false, "openai", "gpt-5")!.find(tool => tool.name === "subagent.start")!;
+    expect(start.parameters.properties.maxToolCalls.maximum).toBe(400);
     expect(names).toContain("subagent.reviewDone");
     expect(names).toContain("orchestration.status");
     expect(names).not.toContain("subagent.integrate");

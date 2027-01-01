@@ -5,16 +5,21 @@ import { isLocalInventory } from "../../safety/local-inventory.js";
 const GIT_READS = new Set(["status", "diff", "show", "log", "ls-files", "ls-tree", "grep", "rev-parse", "describe", "blame", "shortlog", "rev-list"]);
 const GIT_EFFECTS = ["--output", "--ext-diff", "--textconv", "--open-files-in-pager", "--paginate", "--exec", "--filters", "--recurse-submodules"];
 
-function gitEffect(arg: string): boolean {
+function gitEffect(subcommand: string, arg: string): boolean {
+  if (subcommand === "grep" && /^-[^-]*O/.test(arg)) return true;
   if (!arg.startsWith("--") || arg === "--") return false;
   const flag = arg.split("=", 1)[0]!;
   return GIT_EFFECTS.some(option => option.startsWith(flag));
 }
 
-function gitInspection([subcommand, ...args]: string[]): boolean {
+function gitInspection(words: string[]): boolean {
+  const start = words.findIndex(word => word !== "--no-pager" && word !== "--no-optional-locks");
+  const [subcommand, ...args] = words.slice(start);
+  if (subcommand === "branch") return args.length === 1 && args[0] === "--show-current";
+  if (subcommand === "remote") return args.length === 0 || (args.length === 1 && args[0] === "-v");
   if (subcommand === "tag") return args.every(arg => /^(?:-l|--list|--sort=[\w.:-]+)$/.test(arg));
   if (!subcommand || !GIT_READS.has(subcommand)) return false;
-  return !args.some(arg => gitEffect(arg) || (subcommand === "grep" && /^-[^-]*O/.test(arg)));
+  return !args.some(arg => gitEffect(subcommand, arg));
 }
 
 function workerSegments(call: ToolCall) {

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { isValidSubagentParentId, restoreSubagentRun, sanitizeSubagentRun, sanitizeSubagentText, SUBAGENT_LIMITS } from "../../store/subagents.js";
 import { subagentReportStatus, validatorVerdict } from "./report.js";
 import { acknowledgedDelivery, PAUSE_DECISION } from "./handoff.js";
@@ -25,11 +25,11 @@ import { cleanDebriefPayload, parseHackerAssignment } from "./hacker-assignment.
 import { HackerLeaseRegistry, hackerScopeConflict, type LeaseRecord } from "./hacker-leases.js";
 import { OrchestrationStore } from "./orchestration-store.js";
 import type { OrchestrationSummary } from "./hacker-orchestrator-gate.js";
-import { emptyTargetScope, findingNumber, ownsSurfaceFileName, SubagentAdmissionError, type DebriefPayload, type EngagementType, type HackerSubagentRole, type OrchestrationPhase, type OrchestrationState, type ReviewQueueEntry, type ReviewQueuePriority, type ReviewState } from "./hacker-types.js";
+import { emptyTargetScope, findingNumber, ownsSurfaceFileName, SubagentAdmissionError, type DebriefPayload, type EngagementType, type HackerSubagentRole, type OrchestrationPhase, type OrchestrationState, type ReviewQueueEntry, type ReviewQueuePriority, type ReviewState, type ReviewVerdict } from "./hacker-types.js";
 import { parseDebrief } from "./hacker-engines/debrief-parser.js";
 import { lintReporterSubmission } from "./reporter-lint.js";
 import { buildEngagementSummary, type CacheObservation } from "./engagement-summary.js";
-import { mergeShard, type MergeReceipt } from "./shard-merger.js";
+import { mergeShard } from "./shard-merger.js";
 import { readSafeFile } from "./atomic-store.js";
 import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY } from "./types.js";
 import { isSubagentContextLimit } from "./context-limit.js";
@@ -60,6 +60,7 @@ const DEFAULT_WORKSPACE_OPS: SubagentWorkspaceOps = {
 
 const FINAL_INTEGRATIONS: ReadonlySet<SubagentIntegration["status"]> = new Set(["applied", "none", "discarded", "direct"]);
 const modeOf = (run: Pick<SubagentAssignment, "mode">): "research" | "implement" => run.mode ?? "research";
+const writeCapable = (run: SubagentAssignment): boolean => run.mode === "implement" || run.role !== undefined;
 
 type Child = {
   run: SubagentRun;
@@ -124,26 +125,32 @@ function sameDir(left: string, right: string): boolean {
   return sameOrInside(left, right) && sameOrInside(right, left);
 }
 
-function ownsSubmissionPath(run: SubagentRun, base: string, absolute: string): boolean {
-  if (run.role !== "hacker_reporter") return false;
+function ownsSubmissionPath(run: SubagentRun, base: string, absolute: string, includeDescendants: boolean): boolean {
   const parentIds = run.parentFindingIds ?? [];
   if (!parentIds.length) return false;
   const submissionRoot = join(base, "submission");
-  if (!sameOrInside(submissionRoot, absolute) || sameDir(submissionRoot, absolute)) return false;
+  if (sameDir(submissionRoot, absolute)) return includeDescendants;
+  if (!sameOrInside(submissionRoot, absolute)) return false;
   const first = relative(submissionRoot, absolute).split(sep)[0] ?? "";
   const number = findingNumber(first);
   return number !== undefined && parentIds.some((id) => findingNumber(id) === number);
 }
 
-function ownsHackerPath(run: SubagentRun, path: string): boolean {
-  if (run.role === undefined) return false;
+function ownsHackerPath(run: SubagentRun, path: string, includeDescendants: boolean): boolean {
   const base = resolve(run.targetDir ?? run.cwd);
-  const absolute = isAbsolute(path) ? resolve(path) : resolve(base, path);
-  if (sameOrInside(join(base, ".clai-orchestration", "runs", run.id), absolute)) return true;
-  if (sameDir(dirname(absolute), join(base, "surfaces"))) {
-    return (run.role === "hacker_recon" || run.role === "hacker_tester") && ownsSurfaceFileName(run.role, run.targetScope?.surfaceIds ?? [], basename(absolute));
-  }
-  return ownsSubmissionPath(run, base, absolute);
+  const absolute = resolve(base, path);
+  const shard = join(base, ".clai-orchestration", "runs", run.id);
+  if (sameOrInside(shard, absolute)) return true;
+  if (includeDescendants && sameOrInside(absolute, shard)) return true;
+  if (run.role === "hacker_reporter") return ownsSubmissionPath(run, base, absolute, includeDescendants);
+  return ownsSurfacePath(run, base, absolute, includeDescendants);
+}
+
+function ownsSurfacePath(run: SubagentRun, base: string, absolute: string, includeDescendants: boolean): boolean {
+  if (run.role !== "hacker_recon" && run.role !== "hacker_tester") return false;
+  const surfaces = join(base, "surfaces");
+  if (sameDir(absolute, surfaces)) return includeDescendants;
+  return sameDir(dirname(absolute), surfaces) && ownsSurfaceFileName(run.role, run.targetScope?.surfaceIds ?? [], basename(absolute));
 }
 
 function matchesFindingId(findingId: string, ids: readonly string[]): boolean {
@@ -367,10 +374,7 @@ export class SubagentManager {
     this.workspaces = options.workspaces ?? DEFAULT_WORKSPACE_OPS;
     this.restoreFromStore();
     this.reclaimWorkspaces();
-    for (const store of this.stores.values()) {
-      if (!existsSync(store.leasesPath)) continue;
-      try { store.saveLeases([]); } catch { }
-    }
+    this.persistLeases([]);
   }
 
   private restoreFromStore(): void {
@@ -462,8 +466,8 @@ export class SubagentManager {
   private pauseOrchestrationStates(): void {
     for (const store of this.stores.values()) {
       try {
-        const state = store.loadState();
-        if (state && state.sessionId === this.parentSessionId && state.phase !== "paused_by_user") {
+        const state = this.ownedState(store);
+        if (state && state.phase !== "paused_by_user") {
           store.saveState({ ...state, phase: "paused_by_user", updatedAt: Date.now() });
         }
       } catch { }
@@ -478,8 +482,13 @@ export class SubagentManager {
     this.canImplement = allowed;
     if (allowed) return this.drainPendingInboxes();
     for (const child of this.live) {
-      if (child.controller && child.run.mode === "implement") this.stop(child.run.id);
+      if (child.controller && writeCapable(child.run)) this.stop(child.run.id);
     }
+  }
+
+  private assertCanDirect(assignment: SubagentAssignment): void {
+    if (assignment.role && this.identity?.() === "developer") throw new Error("Hacker subagent roles require the hacker identity.");
+    if (writeCapable(assignment)) this.assertImplementationAllowed();
   }
 
   private assignment(value: SubagentAssignment): SubagentAssignment {
@@ -489,7 +498,7 @@ export class SubagentManager {
     assignmentTextCheck(value);
     workerLimits(value);
     const hacker = parseHackerAssignment(value);
-    if (hacker.role && this.identity && this.identity() === "developer") throw new Error("Hacker subagent roles require the hacker identity.");
+    this.assertCanDirect(value);
     return Object.freeze({
       title: value.title, prompt: value.prompt, context: value.context, cwd: value.cwd, provider: value.provider, model: value.model,
       ...(value.maxToolCalls !== undefined ? { maxToolCalls: value.maxToolCalls } : {}),
@@ -560,8 +569,8 @@ export class SubagentManager {
 
   get reviewedFindings(): OrchestrationState["findings"] {
     return this.findingSnapshot ??= [...this.stores].flatMap(([targetDir, store]) => {
-      const state = store.loadState();
-      if (state?.sessionId !== this.parentSessionId || state.targetDir !== targetDir) return [];
+      const state = this.ownedState(store);
+      if (!state) return [];
       return state.findings.filter(entry => {
         const run = this.children.get(entry?.sourceChildId)?.run;
         return run?.role && run.targetDir === targetDir && run.parentSessionId === this.parentSessionId;
@@ -569,9 +578,19 @@ export class SubagentManager {
     });
   }
 
+  private ownedState(store: OrchestrationStore): OrchestrationState | undefined {
+    const state = store.loadState();
+    if (state?.sessionId !== this.parentSessionId || state.targetDir !== store.targetDir) return undefined;
+    return state;
+  }
+
   orchestrationState(): OrchestrationState | undefined {
-    const states = [...this.stores.values()].map((store) => store.loadState()).filter((value): value is OrchestrationState => Boolean(value));
-    return states.sort((left, right) => right.updatedAt - left.updatedAt)[0];
+    let latest: OrchestrationState | undefined;
+    for (const store of this.stores.values()) {
+      const state = this.ownedState(store);
+      if (state && (!latest || state.updatedAt > latest.updatedAt)) latest = state;
+    }
+    return latest;
   }
 
   recordTurnEnd(reason: "exhaustive_no_findings" | "exhaustive_all_found" | "only_human_blockers" | "followup_on_existing_work"): void {
@@ -580,7 +599,7 @@ export class SubagentManager {
     if (!targetDir) return;
     const phase: OrchestrationPhase = reason === "only_human_blockers" ? "partial_blocked" : "complete";
     const next = this.updateState(targetDir, (state) => ({ ...state, phase }));
-    this.writeEngagementSummary(this.orchestrationStoreFor(targetDir), next);
+    if (next) this.writeEngagementSummary(this.orchestrationStoreFor(targetDir), next);
   }
 
   private stateStoreFor(childId: string): OrchestrationStore | undefined {
@@ -596,20 +615,24 @@ export class SubagentManager {
     };
   }
 
-  private ensureState(targetDir: string, initialPhase?: OrchestrationPhase): OrchestrationState {
+  private ensureState(targetDir: string, initialPhase?: OrchestrationPhase): OrchestrationState | undefined {
     const store = this.orchestrationStoreFor(targetDir);
     const existing = store.loadState();
-    if (existing && existing.sessionId === this.parentSessionId) return existing;
+    if (existing && existing.targetDir !== targetDir) return undefined;
+    if (existing?.sessionId === this.parentSessionId) return existing;
+    if (existing && !initialPhase) return undefined;
     const next: OrchestrationState = existing
-      ? { ...existing, sessionId: this.parentSessionId, phase: initialPhase ?? existing.phase, reviewQueue: [], activeReviewKey: undefined, updatedAt: Date.now() }
+      ? { ...existing, sessionId: this.parentSessionId, phase: initialPhase!, reviewQueue: [], activeReviewKey: undefined, updatedAt: Date.now() }
       : this.initialState(targetDir, initialPhase ?? "entry_router");
     try { store.saveState(next); } catch { }
     return next;
   }
 
-  private updateState(targetDir: string, mutate: (state: OrchestrationState) => OrchestrationState): OrchestrationState {
+  private updateState(targetDir: string, mutate: (state: OrchestrationState) => OrchestrationState): OrchestrationState | undefined {
+    const current = this.ensureState(targetDir);
+    if (!current) return undefined;
     const store = this.orchestrationStoreFor(targetDir);
-    const next = { ...mutate(this.ensureState(targetDir)), updatedAt: Date.now() };
+    const next = { ...mutate(current), updatedAt: Date.now() };
     try { store.saveState(next); } catch { }
     this.findingSnapshot = undefined;
     return next;
@@ -625,14 +648,20 @@ export class SubagentManager {
     }));
   }
 
-  private syncReviewEntry(run: SubagentRun, state: ReviewState, extra?: { startedReviewAt?: number; resolvedAt?: number }): void {
-    const store = this.stateStoreFor(run.id) ?? (run.targetDir ? this.orchestrationStoreFor(run.targetDir) : undefined);
-    if (!store || !run.targetDir) return;
-    const current = this.ensureState(run.targetDir);
+  private syncReviewEntry(run: SubagentRun, state: ReviewState, extra?: { startedReviewAt?: number; resolvedAt?: number }): OrchestrationStore | undefined {
+    if (!run.targetDir) return undefined;
     const key = `${run.id}:${run.attempt}`;
-    const entry = buildReviewQueueEntry(run, current.reviewQueue.find((item) => item.key === key), state, extra);
-    this.updateState(run.targetDir, (latest) => ({ ...latest, reviewQueue: mergeReviewQueue(latest.reviewQueue, key, entry), activeReviewKey: reviewNextActiveKey(latest.activeReviewKey, key, state) }));
+    const next = this.updateState(run.targetDir, current => {
+      const entry = buildReviewQueueEntry(run, current.reviewQueue.find(item => item.key === key), state, extra);
+      const reviewQueue = mergeReviewQueue(current.reviewQueue, key, entry);
+      const activeReviewKey = reviewNextActiveKey(current.activeReviewKey, key, state);
+      return { ...current, reviewQueue, activeReviewKey };
+    });
+    const entry = next?.reviewQueue.find(item => item.key === key);
+    if (!entry) return undefined;
+    const store = this.orchestrationStoreFor(run.targetDir);
     try { store.appendReviewQueue(entry); } catch { }
+    return store;
   }
 
   private updateReviewRun(id: string, attempt: number, patch: Partial<SubagentRun>, dropResult: boolean): SubagentRun | undefined {
@@ -676,66 +705,68 @@ export class SubagentManager {
   advanceDeliveredReport(id: string, attempt: number, offset: number, length: number): void {
     const key = `${id}:${attempt}`;
     const previous = this.settledAttempts.get(key);
-    if (!previous || !terminal(previous.status)) return;
+    if (!previous || previous.resultAcknowledged || !terminal(previous.status)) return;
     const receipt = acknowledgedDelivery(previous, offset, length);
-    if (!receipt) return;
+    if (!receipt || receipt.deliveredReportChars === previous.deliveredReportChars) return;
     this.updateReviewRun(id, attempt, { deliveredReportChars: receipt.deliveredReportChars }, false);
   }
 
-  private releaseReview(id: string, attempt: number, state: "accepted" | "followup_sent" | "archived"): SubagentRun | undefined {
-    const run = this.updateReviewRun(id, attempt, { reviewState: state, resultAcknowledged: true }, true);
-    if (run?.role) this.syncReviewEntry(run, state, { resolvedAt: Date.now() });
-    return run;
-  }
-
   markReviewFollowup(id: string, attempt: number): void {
-    const key = `${id}:${attempt}`;
-    const activeKey = this.orchestrationState()?.activeReviewKey;
-    const tracked = this.results.get(key) ?? this.settledAttempts.get(key);
-    if (!tracked && activeKey !== key) return;
-    this.releaseReview(id, attempt, "followup_sent");
-    const store = this.stateStoreFor(id) ?? (tracked?.targetDir ? this.orchestrationStoreFor(tracked.targetDir) : undefined);
-    const state = store?.loadState();
-    if (!store || !state) return;
-    if (state.activeReviewKey === key) store.saveState({ ...state, activeReviewKey: undefined, updatedAt: Date.now() });
-    store.appendEvent({ kind: "review_followup", childId: id, attempt });
+    const tracked = this.settledAttempts.get(`${id}:${attempt}`);
+    if (!tracked?.role || reviewClosedState(tracked.reviewState)) return;
+    const run = this.updateReviewRun(id, attempt, { reviewState: "followup_sent", resultAcknowledged: true }, true);
+    if (!run) return;
+    const store = this.syncReviewEntry(run, "followup_sent", { resolvedAt: Date.now() });
+    try { store?.appendEvent({ kind: "review_followup", childId: id, attempt }); } catch { }
   }
 
-  completeReview(id: string, attempt: number, verdict: "accepted" | "reopen_recon" | "escalate" | "reject", note?: string, nextPhase?: OrchestrationPhase): OrchestrationState | undefined {
+  completeReview(id: string, attempt: number, verdict: ReviewVerdict, note?: string, nextPhase?: OrchestrationPhase): OrchestrationState | undefined {
     const key = `${id}:${attempt}`;
-    const target = this.settledAttempts.get(key) ?? (this.children.get(id)?.run.attempt === attempt ? this.children.get(id)?.run : undefined);
-    if (!target) throw new Error(`Unknown child attempt ${id}:${attempt} for reviewDone.`);
-    const targetDir = target.targetDir ?? this.children.get(id)?.run.targetDir;
-    if (!targetDir) return undefined;
-    const store = this.orchestrationStoreFor(targetDir);
-    this.ensureState(targetDir);
-    this.releaseReview(id, attempt, verdict === "reject" ? "archived" : "accepted");
+    const target = this.get(id, attempt);
+    if (!target) throw new Error(`Unknown child attempt ${key} for reviewDone.`);
+    if (!terminal(target.status)) throw new Error("Wait for the attempt to settle before completing its review.");
+    if (!target.targetDir || !target.role) return undefined;
+    const state = this.ensureState(target.targetDir);
+    if (!state) throw new Error("The review belongs to a different orchestration session.");
+    if (reviewClosedState(target.reviewState)) {
+      const previous = state.reviewQueue.find(item => item.key === key);
+      if (previous?.verdict === verdict) return state;
+      throw new Error(`Review ${key} is already closed. Cannot apply another verdict.`);
+    }
+    const store = this.orchestrationStoreFor(target.targetDir);
     if (verdict === "accepted") this.mergeReviewedShard(store, target);
     return this.persistCompletedReview(store, target, key, verdict, note, nextPhase);
   }
 
-  private mergeReviewedShard(store: OrchestrationStore, run: SubagentRun): MergeReceipt | undefined {
+  private mergeReviewedShard(store: OrchestrationStore, run: SubagentRun): void {
     try {
-      return mergeShard({ store, childId: run.id, attempt: run.attempt, sessionId: this.parentSessionId, rebuildSurfaces: run.role === "hacker_recon" });
+      mergeShard({ store, childId: run.id, attempt: run.attempt, sessionId: this.parentSessionId, rebuildSurfaces: run.role === "hacker_recon" });
     } catch (error) {
-      try { store.appendEvent({ kind: "shard_merge_failed", childId: run.id, attempt: run.attempt, error: error instanceof Error ? error.message : String(error) }); } catch { }
-      return undefined;
+      const detail = sanitizeSubagentText(error instanceof Error ? error.message : String(error));
+      try { store.appendEvent({ kind: "shard_merge_failed", childId: run.id, attempt: run.attempt, error: detail }); } catch { }
+      throw new Error(`Review remains open because the merge failed: ${detail}`, { cause: error });
     } finally {
       this.findingSnapshot = undefined;
     }
   }
 
-  private persistCompletedReview(store: OrchestrationStore, run: SubagentRun, key: string, verdict: string, note: string | undefined, nextPhase: OrchestrationPhase | undefined): OrchestrationState {
-    const state = store.loadState() ?? this.ensureState(run.targetDir!);
-    const reviewQueue = state.reviewQueue.map((entry) => entry.key === key ? { ...entry, state: verdict === "reject" ? "archived" as const : "accepted" as const, resolvedAt: Date.now() } : entry);
+  private persistCompletedReview(store: OrchestrationStore, run: SubagentRun, key: string, verdict: ReviewVerdict, note: string | undefined, nextPhase: OrchestrationPhase | undefined): OrchestrationState {
+    const state = this.ownedState(store);
+    if (!state) throw new Error("The orchestration state changed during review. Review remains open.");
+    const reviewState = verdict === "reject" ? "archived" : "accepted";
+    const previous = state.reviewQueue.find(item => item.key === key);
+    const entry = { ...buildReviewQueueEntry(run, previous, reviewState, { resolvedAt: Date.now() }), verdict };
     const next: OrchestrationState = {
-      ...state, reviewQueue, activeReviewKey: state.activeReviewKey === key ? undefined : state.activeReviewKey,
+      ...state, reviewQueue: mergeReviewQueue(state.reviewQueue, key, entry), activeReviewKey: reviewNextActiveKey(state.activeReviewKey, key, reviewState),
       phase: normalizePhaseAfter(nextPhase, verdict, state.phase), updatedAt: Date.now(),
     };
     store.saveState(next);
     this.findingSnapshot = undefined;
-    this.notify();
-    store.appendEvent({ kind: "review_done", childId: run.id, attempt: run.attempt, verdict, ...(note ? { note } : {}) });
+    this.updateReviewRun(run.id, run.attempt, { reviewState, resultAcknowledged: true }, true);
+    try {
+      store.appendReviewQueue(entry);
+      store.appendEvent({ kind: "review_done", childId: run.id, attempt: run.attempt, verdict, note });
+    } catch { }
     if (next.phase === "complete" || next.phase === "partial_blocked") this.writeEngagementSummary(store, next);
     this.drainPendingInboxes();
     return next;
@@ -757,20 +788,28 @@ export class SubagentManager {
     for (const store of this.stores.values()) {
       const scoped = leases.filter((lease) => !lease.targetDir || lease.targetDir === store.targetDir);
       if (!scoped.length && !existsSync(store.leasesPath)) continue;
+      if (!this.ownedState(store)) continue;
       try { store.saveLeases(scoped); } catch { }
     }
+  }
+
+  private leaseLane(partitions: OrchestrationState["partitions"] = [], scope: LeaseRecord["targetScope"]) {
+    const ids = new Set(scope.surfaceIds.map(id => id.toLowerCase()));
+    const partition = partitions.find(entry => entry.targetScope.surfaceIds.some(id => ids.has(id.toLowerCase())));
+    return partition?.phaseLane ?? (scope.leaseMode === "disruptive" ? "disruptive_tail" : undefined);
   }
 
   private acquireLease(child: Child): void {
     const { role, targetScope, targetDir, parentFindingIds } = child.run;
     if (!role) return;
     const scope = targetScope ?? emptyTargetScope();
-    const store = targetDir ? this.orchestrationStoreFor(targetDir) : undefined;
-    const state = targetDir ? this.ensureState(targetDir) : store?.loadState();
-    const partition = state?.partitions.find((entry) => entry.targetScope.surfaceIds.some((id) => scope.surfaceIds.some((own) => own.toLowerCase() === id.toLowerCase())));
-    const phaseLane = partition?.phaseLane ?? (scope.leaseMode === "disruptive" ? "disruptive_tail" : undefined);
+    const initialPhase = this.children.has(child.run.id) ? undefined : ROLE_PHASE[role];
+    const state = targetDir ? this.ensureState(targetDir, initialPhase) : undefined;
+    if (targetDir && !state) throw new Error("The target folder belongs to a different orchestration session.");
+    const pendingPartitions = state?.partitions;
+    const phaseLane = this.leaseLane(pendingPartitions, scope);
     try {
-      this.leases.acquire(child.run.id, role, scope, { targetDir, phaseLane, pendingPartitions: state?.partitions, parentFindingIds });
+      this.leases.acquire(child.run.id, role, scope, { targetDir, phaseLane, pendingPartitions, parentFindingIds });
     } catch (error) {
       throw new SubagentAdmissionError(error instanceof Error ? error.message : String(error));
     }
@@ -876,7 +915,7 @@ export class SubagentManager {
 
   get hasActiveWriters(): boolean {
     for (const child of this.live) {
-      if (child.run.mode === "implement" || child.run.role !== undefined) return true;
+      if (writeCapable(child.run)) return true;
     }
     return false;
   }
@@ -892,7 +931,6 @@ export class SubagentManager {
 
   private assertScopeAvailable(assignment: SubagentAssignment, self?: string): void {
     if (modeOf(assignment) !== "implement") return;
-    this.assertImplementationAllowed();
     for (const other of this.children.values()) {
       if (other.run.id === self || !this.holdsScope(other)) continue;
       const overlap = scopesOverlap(assignment.scope!, other.run.scope ?? []);
@@ -905,7 +943,7 @@ export class SubagentManager {
   ownerOf(path: string, includeDescendants = false): SubagentRun | undefined {
     for (const child of this.live) {
       if (child.run.role !== undefined) {
-        if (ownsHackerPath(child.run, path)) return this.snapshot(child.run);
+        if (ownsHackerPath(child.run, path, includeDescendants)) return this.snapshot(child.run);
         continue;
       }
       if (child.run.mode !== "implement") continue;
@@ -936,7 +974,6 @@ export class SubagentManager {
     const now = Date.now();
     this.newestCreatedAt = Math.max(now, this.newestCreatedAt + 1);
     const child: Child = { assignment, activity: [], run: { ...assignment, id: randomUUID(), parentSessionId: this.parentSessionId, attempt: 1, status: "running", recovery: "fresh", createdAt: this.newestCreatedAt, startedAt: now, updatedAt: now, events: [] } };
-    if (child.run.role && child.run.targetDir) this.ensureState(child.run.targetDir, ROLE_PHASE[child.run.role]);
     this.acquireLease(child);
     try {
       this.trackRoleStart(child.run);
@@ -1002,20 +1039,10 @@ export class SubagentManager {
   acknowledgeResult(id: string, attempt: number, offset?: number, length?: number): void {
     const key = `${id}:${attempt}`;
     const previous = this.settledAttempts.get(key);
-    if (!previous || !terminal(previous.status)) return;
+    if (!previous || previous.resultAcknowledged || !terminal(previous.status)) return;
     const receipt = acknowledgedDelivery(previous, offset, length);
     if (!receipt) return;
-    const run = this.snapshot({ ...previous, ...receipt });
-    this.settledAttempts.set(key, run);
-    if (run.resultAcknowledged) this.results.delete(key);
-    else this.results.set(key, run);
-    const child = this.children.get(id);
-    if (child?.run.attempt === attempt && terminal(child.run.status)) {
-      child.run = run;
-      this.changed(child, true);
-    } else {
-      this.store?.saveAttempt?.(run);
-    }
+    this.updateReviewRun(id, attempt, receipt, receipt.resultAcknowledged);
   }
 
   requeueResult(id: string, attempt: number): void {
@@ -1090,6 +1117,7 @@ export class SubagentManager {
   send(id: string, draft: SubagentMessageDraft): SubagentRun {
     this.assertAvailable();
     const child = this.child(id);
+    this.assertCanDirect(child.assignment);
     const inbox = enqueueMessage(child.run.inbox, messageToSubagent(draft));
     if (child.controller || child.integrating) {
       child.held = false;
@@ -1106,7 +1134,6 @@ export class SubagentManager {
   }
 
   private deferInbox(child: Child, inbox: readonly SubagentMessage[]): SubagentRun {
-    if (child.run.role && child.run.reviewState !== "followup_sent") this.releaseReview(child.run.id, child.run.attempt, "followup_sent");
     const queuedAt = child.run.queuedAt ?? Math.max(Date.now(), this.latestQueuedAt + 1);
     this.latestQueuedAt = Math.max(this.latestQueuedAt, queuedAt);
     child.held = false;
@@ -1202,6 +1229,7 @@ export class SubagentManager {
   restart(id: string, value?: SubagentFollowup, options: { attempt?: number | undefined; fresh?: boolean } = {}): SubagentRun {
     this.assertAvailable();
     const child = this.child(id, options.attempt);
+    this.assertCanDirect(child.assignment);
     const followup = this.followup(value);
     if (options.fresh && followup) throw new Error("A fresh restart cannot include a follow-up.");
     return this.begin(child, { followup, fresh: Boolean(options.fresh), inbox: options.fresh ? undefined : child.run.inbox });
@@ -1239,17 +1267,23 @@ export class SubagentManager {
     }
   }
 
+  private readyInbox(child: Child): readonly SubagentMessage[] | undefined {
+    if (!this.enabled || child.held || child.controller || child.integrating) return undefined;
+    return child.run.inbox?.length ? child.run.inbox : undefined;
+  }
+
   private deliverInbox(child: Child): void {
-    if (!this.enabled || child.held || child.controller || child.integrating || !child.run.inbox?.length) return;
-    if (child.run.queuedAt === undefined) this.deferInbox(child, child.run.inbox);
+    const inbox = this.readyInbox(child);
+    if (inbox && child.run.queuedAt === undefined) this.deferInbox(child, inbox);
   }
 
   private tryQueuedAttempt(child: Child): void {
-    if (child.controller || child.integrating || child.held || !child.run.inbox?.length) return;
-    if (!this.canImplement && (child.run.mode === "implement" || child.run.role)) return;
+    const inbox = this.readyInbox(child);
+    if (!inbox) return;
+    if (!this.canImplement && writeCapable(child.run)) return;
     if (child.run.role && this.identity && (!this.hackerCapacity || this.identity() !== "hacker")) return;
     try {
-      this.begin(child, { inbox: child.run.inbox });
+      this.begin(child, { inbox });
     } catch (error) {
       if (error instanceof SubagentAdmissionError) return;
       child.run = this.snapshot({ ...child.run, queuedAt: undefined });
@@ -1293,6 +1327,7 @@ export class SubagentManager {
     this.store?.saveAttempt?.(previous);
     this.settledAttempts.set(key, previous);
     if (run.status === "paused") this.results.delete(key);
+    else if (this.results.has(key)) this.results.set(key, previous);
     return previous;
   }
 
@@ -1512,8 +1547,9 @@ export class SubagentManager {
         } : child.run.role ? { siblings: () => this.siblings(id) } : {}),
         recordOperationUsage: (snapshot) => { if (!this.disposed) this.onOperationUsage?.(snapshot, id); },
         recordPromptCache: (observation) => {
-          if (this.disposed) return;
-          const phase = this.stateStoreFor(id)?.loadState()?.phase;
+          if (!this.isCurrent(child, controller)) return;
+          const store = this.stateStoreFor(id);
+          const phase = store && this.ownedState(store)?.phase;
           this.cacheObservations.push(phase ? { ...observation, phase } : observation);
         },
         checkpoint: this.worker === defaultWorker ? child.checkpoint : structuredClone(child.checkpoint),
@@ -1678,10 +1714,11 @@ export class SubagentManager {
 
 
   private computeReporterLint(run: SubagentRun): ReturnType<typeof lintReporterSubmission> | undefined {
-    const store = this.orchestrationStoreFor(run.targetDir!);
+    const state = this.ownedState(this.orchestrationStoreFor(run.targetDir!));
+    if (!state) return undefined;
     return lintReporterSubmission({
       targetDir: run.targetDir!, report: run.report!, parentFindingIds: run.parentFindingIds ?? [],
-      lintRetries: run.lintRetries ?? 0, state: store.loadState(),
+      lintRetries: run.lintRetries ?? 0, state,
     });
   }
 
@@ -1727,7 +1764,7 @@ export class SubagentManager {
   private markReportAccepted(run: SubagentRun, submissionDir: string | undefined): void {
     if (!run.targetDir) return;
     const store = this.orchestrationStoreFor(run.targetDir);
-    const state = store.loadState();
+    const state = this.ownedState(store);
     if (!state) return;
     const parentIds = run.parentFindingIds ?? [];
     const findings = state.findings.map((finding) => {
@@ -1749,8 +1786,14 @@ export class SubagentManager {
 
   async waitAny(ids?: readonly string[], timeoutMs?: number, signal?: AbortSignal): Promise<SubagentRun | undefined> {
     this.assertWait(timeoutMs, signal);
-    if (!ids && this.results.size) return this.results.values().next().value;
-    return this.waitFor(ids ?? [...this.live].filter(child => child.controller).map(child => child.run.id), timeoutMs, signal);
+    if (ids) return this.waitFor(ids, timeoutMs, signal);
+    const targets = [...this.live].filter(child => child.controller).map(child => child.run.id);
+    const waitingForCapacity = this.enabled && targets.length > 0;
+    for (const run of this.results.values()) {
+      if (run.queuedAt === undefined || !waitingForCapacity) return run;
+      targets.push(run.id);
+    }
+    return this.waitFor(targets, timeoutMs, signal);
   }
 
   private assertWait(timeoutMs?: number, signal?: AbortSignal): void {
@@ -1947,11 +1990,13 @@ export class SubagentManager {
     }
     this.children.clear();
     this.findingSnapshot = undefined;
+    this.cacheObservations.length = 0;
     this.live.clear();
     this.idleCheckpoints.clear();
     this.results.clear();
     this.settledAttempts.clear();
     this.leases.clear();
+    this.stores.clear();
     this.checkWaiters();
     this.store?.remove(this.parentSessionId);
     this.notify(true);

@@ -9,7 +9,7 @@ import { patchOpenTuiSelection } from "../../bootstrap/patch-opentui-selection.j
 
 patchOpenTuiSelection();
 import type { PaneDocument } from "../../../ui-core/controllers/findings-controller.js";
-import { isFindingHeading } from "../../../ui-core/rendering/findings-view.js";
+import { findingsDisplayTitle, findingsStatusChip, findingsWorkType, isFindingHeading, type FindingsPane } from "../../../ui-core/rendering/findings-view.js";
 import type { PlanTask, SessionPlan } from "../../../store/plan.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
@@ -163,14 +163,36 @@ function EmptyPlan({ theme, hacker }: Pick<PlanViewProps, "theme"> & { readonly 
   );
 }
 
-function FindingsHeader(props: { theme: Theme; count: number; width: number; onHide: () => void }): ReactNode {
-  const { theme, count, width, onHide } = props;
+function findingsChipStyle(theme: Theme, tone: ReturnType<typeof findingsStatusChip>["tone"]) {
+  if (tone === "ready") return { bg: theme.diffAddBg, fg: theme.foreground, countFg: theme.success };
+  if (tone === "open") return { bg: theme.chipTeal, fg: theme.white, countFg: theme.activity };
+  return { bg: theme.chip, fg: theme.foreground, countFg: theme.muted };
+}
+
+function FindingsHeader(props: { theme: Theme; pane: FindingsPane; services: AppServices; width: number; onHide: () => void }): ReactNode {
+  const { theme, pane, services, width, onHide } = props;
+  const heading = useSessionField(services.session, state => findingsDisplayTitle(pane, state));
+  const chip = findingsStatusChip(pane);
+  const { bg: chipBg, fg: chipFg, countFg } = findingsChipStyle(theme, chip.tone);
+  const workType = findingsWorkType(pane);
+  const countLabel = `${pane.tasks.length} recorded`;
+  const inline = width >= 6 + countLabel.length + 1;
+  const controls = <ActionChip id="plan-hide" label="Hide" fg={theme.cyan} bg={theme.background.hex} onClick={onHide} />;
   return (
     <box id="plan-header" style={{ flexDirection: "column", width: "100%", flexShrink: 0, paddingLeft: 1, paddingRight: 1, paddingTop: 1 }}>
-      <box style={{ flexDirection: "row", width: "100%", height: 1, alignItems: "center", flexShrink: 0, gap: 1 }}>
-        <text selectable content={`Findings · ${count}`} style={{ fg: theme.foreground, height: 1, flexGrow: 1, attributes: TextAttributes.BOLD }} />
-        <ActionChip id="plan-hide" label="Hide" fg={theme.cyan} bg={theme.background.hex} onClick={onHide} />
+      {wrapPlanText(heading, width).map((line, index) => (
+        <text selectable key={`finding-title-${index}`} content={line} style={{ fg: theme.foreground, height: 1, attributes: TextAttributes.BOLD }} />
+      ))}
+      <box style={{ flexDirection: "row", width: "100%", height: 1, marginTop: 1, flexShrink: 0, gap: 1 }}>
+        <Chip label={chip.label} fg={chipFg} bg={chipBg} theme={theme} />
+        <text selectable content={wrapPlanText(workType, Math.max(1, width - chip.label.length - 3))[0] ?? ""} style={{ fg: theme.muted, height: 1, flexShrink: 1 }} />
       </box>
+      <box style={{ flexDirection: "row", width: "100%", height: 1, marginTop: 1, alignItems: "center", flexShrink: 0, gap: 1 }}>
+        <text selectable content={countLabel} style={{ fg: countFg, height: 1, flexShrink: 0, attributes: TextAttributes.BOLD }} />
+        {inline ? <box style={{ flexGrow: 1 }} /> : null}
+        {inline ? controls : null}
+      </box>
+      {!inline ? <box style={{ flexShrink: 0, marginTop: 1 }}>{controls}</box> : null}
       <text selectable={false} content={"─".repeat(width)} style={{ fg: theme.border, height: 1, marginTop: 1, marginBottom: 1 }} />
     </box>
   );
@@ -197,7 +219,7 @@ function PlanViewImpl(props: PlanViewProps): ReactNode {
       {plan ? (
         <>
           {"findings" in plan
-            ? <FindingsHeader theme={theme} count={plan.tasks.length} width={headerWidth} onHide={onHide} />
+            ? <FindingsHeader theme={theme} pane={plan} services={services} width={headerWidth} onHide={onHide} />
             : <PlanHeader theme={theme} plan={plan} services={services} width={headerWidth} onHide={onHide} />}
           <scrollbox
             id="plan-tasks"
@@ -338,8 +360,8 @@ const TaskRow = memo(function TaskRow(props: {
       </box>
     );
   }
-  const stateColor = tokenFg(theme, taskRowColor(task));
-  const titleColor = task.state === "pending" || task.state === "skipped" ? theme.foreground : stateColor;
+  const stateColor = props.finding ? theme.success : tokenFg(theme, taskRowColor(task));
+  const titleColor = !props.finding && (task.state === "pending" || task.state === "skipped") ? theme.foreground : stateColor;
   const bg = index % 2 === 0 ? theme.rowB : theme.background.hex;
   const title = props.finding ? task.title : taskPaneTitle(task);
   const expandable = hasTaskDetails(task);

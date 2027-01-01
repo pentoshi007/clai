@@ -5,7 +5,7 @@ import type {
   SessionPlan,
   TaskState,
 } from "../../store/plan.js";
-import { findingsDetail, type PaneDocument } from "../controllers/findings-controller.js";
+import { findingsDetail, findingsPanelTitle, type PaneDocument } from "../controllers/findings-controller.js";
 import { foregroundActiveTask, isAgentTaskList, planProgress, shortenPlanGoal } from "../../store/plan.js";
 import { DEFAULT_JOB_TITLE, LEGACY_RESPONDER_TITLE_PREFIX, looksLikeCommandLabel } from "../../tools/jobs/title.js";
 import { graphemes, renderColumns } from "./text-width.js";
@@ -275,7 +275,7 @@ export function planDisplayGoal(plan: SessionPlan, session?: SessionHeading): st
 }
 
 export function planPagerContent(plan: PaneDocument, session: SessionHeading): { title: string; body: string } {
-  if ("findings" in plan) return { title: "Findings", body: findingsDetail(plan) };
+  if ("findings" in plan) return { title: findingsPanelTitle(plan, session), body: findingsDetail(plan, session) };
   const goal = planDisplayGoal(plan, session);
   return { title: `Plan · ${goal}`, body: formatPlanPagerDocument(plan, goal) };
 }

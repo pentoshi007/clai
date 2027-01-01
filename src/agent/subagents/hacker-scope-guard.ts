@@ -10,12 +10,12 @@ import {
 import { loadScopeForSession, scopeHasRules, scopeTargetStatus, type EngagementScope } from "../../store/scope.js";
 import { outOfScopeToolMessage } from "../scope-context.js";
 import { isCanonicalToolName } from "../../mcp/names.js";
+import { isMcpInvocation } from "../../tools/definitions.js";
 import type { ToolCall } from "../../types.js";
 import { findingNumber, ownsSurfaceFileName, type HackerSubagentRole } from "./hacker-types.js";
-import { checkWorkspaceTarget, shellWrites } from "./write-boundary.js";
+import { checkWorkspaceTarget, mutationPaths, SHELL_TOOLS, shellWrites } from "./write-boundary.js";
 
 const MUTATIONS: ReadonlySet<string> = new Set(["fs.write", "fs.writeMany", "fs.edit", "fs.replaceLines", "fs.append", "fs.delete"]);
-const SHELL_TOOLS: ReadonlySet<string> = new Set(["shell.exec", "terminal.start", "terminal.send"]);
 const REMOTE_COMMAND = /\b(?:curl|wget|httpie|nmap|masscan|nikto|nuclei|ffuf|gobuster|sqlmap|hydra|metasploit|msfconsole|dig|nslookup|host|ping|traceroute|tracepath|nc|netcat|telnet|ssh|ftp|openssl\s+s_client)\b/i;
 const URL_TEST = /https?:\/\/[^\s"'<>]+/i;
 const CASE_INSENSITIVE_FS = process.platform === "win32" || process.platform === "darwin";
@@ -77,16 +77,6 @@ function resolveReal(path: string, hops = 0): string {
   }
 }
 
-function mutationPaths(call: ToolCall): readonly string[] {
-  const args = call.args ?? {};
-  if (call.name === "fs.writeMany" && Array.isArray(args.files)) {
-    return args.files
-      .map((file) => (file && typeof file === "object" ? (file as Record<string, unknown>).path : undefined))
-      .filter((path): path is string => typeof path === "string" && Boolean(path.trim()));
-  }
-  return typeof args.path === "string" && args.path.trim() ? [args.path] : [];
-}
-
 function collectUrls(value: unknown, found: string[]): void {
   if (typeof value === "string") {
     for (const match of value.matchAll(/https?:\/\/[^\s"'<>]+/gi)) found.push(match[0]);
@@ -121,12 +111,6 @@ function urlHostKnown(url: string, scope: EngagementScope | undefined, knownHost
   }
 }
 
-function shellCommandCall(call: ToolCall): ToolCall {
-  if (call.name === "terminal.start") return { ...call, name: "shell.exec" };
-  if (call.name !== "terminal.send") return call;
-  return { name: "shell.exec", args: { command: String(call.args?.text ?? ""), ...(call.args?.cwd !== undefined ? { cwd: call.args.cwd } : {}) } };
-}
-
 const CANONICAL_FINDING_FILE = /^f-\d+(?:-|\.|$)/i;
 const CONTAINER_DIRS: ReadonlySet<string> = new Set(["surfaces", "evidence", "findings", "shared"]);
 const WORKING_ROLES: ReadonlySet<HackerSubagentRole> = new Set(["hacker_recon", "hacker_tester", "hacker_validator"]);
@@ -153,7 +137,7 @@ function isAllowedContainerMkdir(parts: readonly string[]): boolean {
 }
 
 function shellTargetAbsolutePath(target: { path: string; cwd: string; homeExpansion?: boolean }, fallbackRoot: string): string {
-  if (target.homeExpansion) return resolve(homedir(), target.path);
+  if (target.homeExpansion) return join(homedir(), target.path.slice(2));
   return resolve(target.cwd || fallbackRoot, target.path);
 }
 
@@ -163,7 +147,7 @@ export function isMainAgentTargetCall(call: ToolCall, scope: EngagementScope | u
     const url = typeof call.args.url === "string" ? call.args.url : "";
     return Boolean(url && urlHostKnown(url, scope, known));
   }
-  if (call.name === "mcp.call") {
+  if (isMcpInvocation(call.name)) {
     const urls: string[] = [];
     collectUrls(call.args, urls);
     return urls.some((url) => urlHostKnown(url, scope, known));
@@ -222,11 +206,9 @@ export class HackerScopeGuard {
   }
 
   private async checkShellWrites(call: ToolCall): Promise<void> {
-    const shell = shellCommandCall(call);
-    const { targetDir, runDir } = this.options;
+    const { targetDir, runDir, windowsShell } = this.options;
     const fallback = call.name === "terminal.send" ? runDir : targetDir;
-    const windowsShell = this.options.windowsShell ?? process.platform === "win32";
-    for (const target of shellWrites(shell, fallback, { windowsShell, unknownCwd: call.name === "terminal.send" })) {
+    for (const target of shellWrites(call, fallback, windowsShell)) {
       const group = target.mkdir && /^(.*?)\{([-\w]+(?:,[-\w]+)+)\}$/.exec(target.path);
       if (target.dynamic || (!group && /[{}]/.test(target.path))) {
         throw new Error(`Write denied: unresolved destination ${target.path}. Use a literal absolute path outside the main project folder, or a literal path under ${runDir} with a fixed cwd.`);
@@ -287,33 +269,37 @@ export class HackerScopeGuard {
     }
   }
 
+  private checkProjectBoundary(path: string, target: string, realRoot: string): void {
+    const { projectRoot } = this.options;
+    if (!projectRoot) return;
+    const project = resolveReal(projectRoot);
+    const projectInsideTarget = !samePath(project, realRoot) && within(realRoot, project);
+    if (within(realRoot, target) && !projectInsideTarget) return;
+    if (within(resolve(projectRoot), resolve(path)) || within(project, target)) {
+      throw new Error(`Write denied: ${path} is inside the main project folder ${projectRoot}.`);
+    }
+  }
+
   private async checkTarget(path: string, mkdir: boolean): Promise<void> {
-    const absolute = resolve(path);
     const target = resolveReal(path);
     const realRoot = resolveReal(this.options.targetDir);
-    const run = resolveReal(this.options.runDir);
-    if (this.options.projectRoot) {
-      const projectAbs = resolve(this.options.projectRoot);
-      const projectReal = resolveReal(this.options.projectRoot);
-      const distinctProject = !samePath(projectReal, realRoot);
-      const inOwnRun = within(resolve(this.options.runDir), absolute) || within(run, target);
-      if (distinctProject && !inOwnRun && (within(projectAbs, absolute) || within(projectReal, target))) {
-        throw new Error(`Write denied: ${path} is inside the main project folder ${this.options.projectRoot}.`);
-      }
-    }
-    if (!within(resolve(this.options.targetDir), absolute) && !within(realRoot, target)) return;
+    this.checkProjectBoundary(path, target, realRoot);
+    if (!within(resolve(this.options.targetDir), resolve(path)) && !within(realRoot, target)) return;
     await checkWorkspaceTarget(this.options.targetDir, path);
     if (!this.allowedWrite(target, mkdir)) throw new Error(this.writeDeniedMessage(path));
+    const run = resolveReal(this.options.runDir);
     if (within(run, target)) {
-      const local = relative(run, target);
-      if ((!local && !mkdir) || /^(?:meta\.json|events\.jsonl|checkpoint-a\d+\.json|report-a\d+\.md)$/i.test(local)) {
-        throw new Error(this.writeDeniedMessage(path));
-      }
+      if (this.reservedRunPath(relative(run, target), mkdir)) throw new Error(this.writeDeniedMessage(path));
       return;
     }
-    if (!mkdir && existsSync(path) && !this.ownsSurfaceFile(target) && this.options.role !== "hacker_reporter") {
+    if (!mkdir && this.options.role !== "hacker_reporter" && !this.ownsSurfaceFile(target) && existsSync(path)) {
       throw new Error(`Write denied: ${path} is existing shared work. Save a new copy under ${run}.`);
     }
+  }
+
+  private reservedRunPath(local: string, mkdir: boolean): boolean {
+    if (!local) return !mkdir;
+    return /^(?:meta\.json|events\.jsonl|checkpoint-a\d+\.json|report-a\d+\.md)$/i.test(local);
   }
 
   private writeDeniedMessage(path: string): string {

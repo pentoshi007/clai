@@ -56,7 +56,8 @@ export function hackerRoleToolNames(role: HackerSubagentRole): ReadonlySet<strin
 }
 
 function definitionsFor(names: ReadonlySet<string>): ToolDefinition[] {
-  return TOOL_DEFINITIONS.filter((tool) => names.has(tool.name));
+  const core = TOOL_DEFINITIONS.filter(tool => names.has(tool.name) && !isSessionTool(tool.name));
+  return [...core, ...HACKER_SESSION_TOOLS];
 }
 
 export const HACKER_ROLE_TOOL_NAMES: Readonly<Record<HackerSubagentRole, ReadonlySet<string>>> = Object.freeze({

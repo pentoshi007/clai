@@ -26,6 +26,7 @@ export type OrchestrationPhase =
   | "followup_qa";
 
 export type ReviewQueuePriority = 0 | 1 | 2 | 3;
+export type ReviewVerdict = "accepted" | "reopen_recon" | "escalate" | "reject";
 
 export type ReviewState = "queued" | "in_review" | "accepted" | "followup_sent" | "archived";
 
@@ -112,6 +113,7 @@ export interface ReviewQueueEntry {
   readonly priority: ReviewQueuePriority;
   readonly reason: "critical_alert" | "auth_revoked" | "completed" | "partial" | "error";
   readonly state: ReviewState;
+  readonly verdict?: ReviewVerdict;
   readonly enqueuedAt: number;
   readonly startedReviewAt?: number | undefined;
   readonly resolvedAt?: number | undefined;

@@ -47,8 +47,24 @@ function hasInspectionSideEffects(name: string, args: string[]): boolean {
   return flags.some(arg => /^-[^-]*o|^--(?:output|compress-program)(?:=|$)/.test(arg));
 }
 
+function printsLineRange([flag, range, ...paths]: string[]): boolean {
+  const ranges = range?.split(";") ?? [];
+  return flag === "-n" && ranges.length > 0 && ranges.every(item => /^\d+(?:,\d+)?p$/.test(item))
+    && paths.every(path => !path.startsWith("-"));
+}
+
+function searchesTrackedText(words: string[]): boolean {
+  const index = words.findIndex(word => word !== "--no-pager" && word !== "--no-optional-locks");
+  if (words[index] !== "grep" || index === words.length - 1) return false;
+  return words.slice(index + 1).every(arg => !arg.startsWith("-") || arg === "--"
+    || /^-[enFiIlw]+$/.test(arg) || /^--(?:line-number|fixed-strings|ignore-case|files-with-matches)$/.test(arg));
+}
+
 export function isReadOnlyInspection(name: string, args: string[]): boolean {
   if (name === "command") return args[0] === "-v" && args.length > 1;
+  if (name === "sed") return printsLineRange(args);
+  if (name === "git") return searchesTrackedText(args);
+  if (name === "printf") return args[0] === "%s" || args[0] === "%s\\n";
   return INSPECTION_COMMANDS.has(name) && !hasInspectionSideEffects(name, args);
 }
 

@@ -23,18 +23,28 @@ export async function checkWorkspaceTarget(root: string, target: string, allowLi
   }
 }
 
-export function shellWrites(
-  call: ToolCall,
-  fallback: string,
-  options: { readonly windowsShell?: boolean | undefined; readonly unknownCwd?: boolean | undefined } = {},
-) {
-  const { command, cwd } = call.args;
-  if (call.name !== "shell.exec" || typeof command !== "string") return [];
-  const effects = shellFilesystemEffects(command, typeof cwd === "string" && cwd ? cwd : fallback, 0, { windowsShell: options.windowsShell });
+export const SHELL_TOOLS: ReadonlySet<string> = new Set(["shell.exec", "terminal.start", "terminal.send"]);
+
+export function shellWrites(call: ToolCall, fallback: string, windowsShell = process.platform === "win32") {
+  const interactive = call.name === "terminal.send";
+  const command = interactive ? call.args.text : call.args.command;
+  if (!SHELL_TOOLS.has(call.name) || typeof command !== "string") return [];
+  const { cwd } = call.args;
+  const effects = shellFilesystemEffects(command, typeof cwd === "string" && cwd ? cwd : fallback, 0, { windowsShell });
   const targets = [...effects.writes, ...effects.deletes];
   return targets.map(target =>
-    (options.unknownCwd || effects.uncertainCwd) && !isAbsolute(target.path) && !target.homeExpansion
+    (interactive || effects.uncertainCwd) && !isAbsolute(target.path) && !target.homeExpansion
       ? { ...target, dynamic: true }
       : target,
   );
+}
+
+export function mutationPaths(call: ToolCall): readonly string[] {
+  const args = call.args ?? {};
+  if (call.name === "fs.writeMany" && Array.isArray(args.files)) {
+    return args.files
+      .map(file => file && typeof file === "object" ? (file as Record<string, unknown>).path : undefined)
+      .filter((path): path is string => typeof path === "string" && Boolean(path.trim()));
+  }
+  return typeof args.path === "string" && args.path.trim() ? [args.path] : [];
 }

@@ -17,6 +17,7 @@ export interface FilesystemTarget {
   readonly dynamic: boolean;
   readonly homeExpansion?: boolean;
   readonly mkdir?: boolean;
+  readonly moved?: boolean;
 }
 
 const IGNORABLE_DEVICES: ReadonlySet<string> = new Set([
@@ -38,6 +39,7 @@ export interface ShellFilesystemEffects {
 }
 
 const writeCommands = new Set(["touch", "mkdir", "md", "cp", "copy", "mv", "move", "install", "tee", "truncate", "chmod", "chown", "chgrp"]);
+const transferCommands = new Set(["cp", "copy", "mv", "move", "install"]);
 const shells = new Set(["sh", "bash", "dash", "zsh", "ksh"]);
 const gitValueOptions = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env"]);
 const gitRelocatingOptions = /^(?:-C|--git-dir|--work-tree)(?:=|$)/;
@@ -74,22 +76,37 @@ function mergeEffects(into: ShellFilesystemEffects, nested: ShellFilesystemEffec
   into.filesystemOnly &&= nested.filesystemOnly;
 }
 
-function collectWriteTargets(command: string, args: readonly PermissionWord[], cwd: string, effects: ShellFilesystemEffects): void {
-  const files = operands(args);
-  let destinations = files;
-  const directoryInstall = command === "install" && args.some(({ value }) => /^-[a-z]*d|^--directory$/.test(value));
-  if ((command === "cp" || command === "copy" || command === "mv" || command === "move" || command === "install") && !directoryInstall) {
-    destinations = files.slice(-1);
-    if (command === "mv" || command === "move") effects.deletes.push(...files.slice(0, -1).map(file => target(file, cwd)));
-    const option = args.findIndex(word => /^(?:-t|--target-directory)/.test(word.value));
-    if (option >= 0) {
-      const flag = args[option]!;
-      const inline = flag.value.replace(/^(?:-t|--target-directory=?)/, "");
-      const directory = inline ? { ...flag, value: inline } : args[option + 1];
-      if (directory) destinations = [directory];
-    }
+function targetDirectory(args: readonly PermissionWord[]): PermissionWord | undefined {
+  for (const [index, word] of args.entries()) {
+    if (word.value === "--") break;
+    const short = /^-[abdfilnprsuvoxHLPRTZ]*t(.*)$/.exec(word.value);
+    const flag = word.value.split("=", 1)[0]!;
+    if (!short && !(flag.startsWith("--t") && "--target-directory".startsWith(flag))) continue;
+    const inline = short ? short[1] : word.value.slice(flag.length + 1);
+    return inline ? { ...word, value: inline } : args[index + 1];
   }
-  if (command === "chmod" || command === "chown" || command === "chgrp") destinations = files.slice(1);
+  return undefined;
+}
+
+function collectTransfers(command: string, args: readonly PermissionWord[], cwd: string, effects: ShellFilesystemEffects): void {
+  const files = operands(args);
+  const directory = targetDirectory(args);
+  const destination = directory ?? files.at(-1);
+  if (destination) effects.writes.push(target(destination, cwd));
+  effects.uncertainWrite ||= !destination || args.some(word => word.dynamic);
+  if (command !== "mv" && command !== "move") return;
+  const sources = files.filter(file => file !== destination);
+  effects.deletes.push(...sources.map(file => ({ ...target(file, cwd), moved: true })));
+  effects.uncertainDelete ||= !sources.length || args.some(word => word.dynamic);
+}
+
+const ownershipCommands = new Set(["chmod", "chown", "chgrp"]);
+
+function collectWriteTargets(command: string, args: readonly PermissionWord[], cwd: string, effects: ShellFilesystemEffects): void {
+  const directoryInstall = command === "install" && args.some(({ value }) => /^-[a-z]*d|^--directory$/.test(value));
+  if (transferCommands.has(command) && !directoryInstall) return collectTransfers(command, args, cwd, effects);
+  const files = operands(args);
+  const destinations = ownershipCommands.has(command) ? files.slice(1) : files;
   const isMkdir = command === "mkdir" || command === "md" || directoryInstall;
   effects.writes.push(...destinations.map((word) => target(word, cwd, isMkdir)));
   effects.uncertainWrite ||= destinations.length === 0 || args.some(({ dynamic, value }) => dynamic || /^-t|^--(?:target-directory|reference|size)(?:=|$)/.test(value));

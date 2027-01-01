@@ -8,7 +8,9 @@ import { ClassicApp } from "../../../src/classic/app/ClassicApp.js";
 import { stripAnsi } from "../../../src/classic/render/measure.js";
 import { saveFinding } from "../../../src/store/findings.js";
 import { formatShortcutsReference } from "../../../src/ui-core/actions/format-shortcuts.js";
-import { findingsKey } from "../../../src/classic/panels/findings-panel.js";
+import { findingsKey, findingsView, toggleFinding } from "../../../src/classic/panels/findings-panel.js";
+import { PLAN_INITIAL_STATE } from "../../../src/classic/panels/plan-panel.js";
+import { createInkTheme } from "../../../src/classic/render/ink-theme.js";
 import { findingsPane } from "../../../src/ui-core/rendering/findings-view.js";
 import type { Finding } from "../../../src/store/finding-record.js";
 import { ServicesProvider } from "../../../src/ui-core/react/providers.js";
@@ -169,4 +171,22 @@ it("scrolls findings on wheel over empty body rows below the last entry", () => 
   h.wiring.handleMouse({ ...base, y: 15, scroll: "down" });
   expect(spy).not.toHaveBeenCalled();
   spy.mockRestore();
+});
+
+it("renders titled classic findings with green entries and muted dim descriptions", () => {
+  const ready: Finding = {
+    id: "f1", title: "Auth bypass", category: "ready", cvss: 8.2, description: "Skips token check",
+    evidence: "trace", impact: "Admin read", impactLevel: "major", payout: null, trivial: false, easyToFind: null, duplicateRisk: null,
+  };
+  const pane = findingsPane({ sessionId: "s1", revision: 1, entries: [ready] }, [], "pentest");
+  const ink = createInkTheme({ themeHint: "dark", colorMode: "truecolor", unicode: true, identity: "hacker" });
+  const state = toggleFinding(pane, PLAN_INITIAL_STATE, 1, true);
+  const frame = findingsView({ ink, session: { sessionId: "s1", title: "Acme Auth Audit" }, columns: 80, rows: 16, plan: pane, state, focused: false }, pane);
+  expect(frame.title).toBe("Findings · Acme Auth Audit");
+  expect(frame.counter).toBe("pentest · 1 recorded");
+  expect(frame.metaColor).toBe("muted");
+  expect(frame.body.some(line => line.includes(ink.fg("success", "  - Auth bypass [HIGH 8.2]")))).toBe(true);
+  const detail = frame.body[2]!;
+  expect(stripAnsi(detail)).toContain("Skips token check");
+  expect(detail).toBe(ink.style(stripAnsi(detail), { fg: "muted", dim: true }));
 });
