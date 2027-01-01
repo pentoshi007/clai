@@ -19,6 +19,7 @@ import { runToolCall } from "../../src/tools/registry.js";
 import { resolveToolDialect } from "../../src/llm/capability/tool-dialect.js";
 import { effectiveContextWindowTokens, modelMaxOutputTokens } from "../../src/llm/context-windows.js";
 import { runSubagent } from "../../src/agent/subagents/worker.js";
+import type { SubagentCheckpoint } from "../../src/agent/subagents/types.js";
 
 const COMPACTION_RESULT = "Not run: compaction in progress. Write the continuation memory now, without tools.";
 
@@ -221,6 +222,19 @@ describe("children's request prefix", () => {
     });
     expectFixedToolControls(requests);
     expectGrowingPrefix(requests);
+  });
+
+  it("keeps the bare compaction request when the attempt resumes from its checkpoint", async () => {
+    const checkpoints: SubagentCheckpoint[] = [];
+    const saveCheckpoint = (checkpoint: SubagentCheckpoint) => { checkpoints.push(checkpoint); };
+    const failing = script([
+      reply("", [search("search-1")]), reply("", [search("during-1")]), reply("", [search("during-2")]),
+      ...Array.from({ length: 6 }, () => fail("provider timeout")),
+    ]);
+    await expect(runSubagent(researchInput({ saveCheckpoint, takeCompaction: compactionAfter(failing, 1) }))).rejects.toThrow("provider timeout");
+    const resumed = script([reply(MEMORY), reply(REPORT)]);
+    await expect(runSubagent(researchInput({ checkpoint: checkpoints.at(-1) }))).resolves.toBe(REPORT);
+    expect([resumed[0]!.tools, resumed[0]!.toolChoice, resumed[0]!.parallelToolCalls]).toEqual([undefined, undefined, undefined]);
   });
 
   it("changes the tools at most once, when the route switches", async () => {

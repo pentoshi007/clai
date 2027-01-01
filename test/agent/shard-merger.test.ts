@@ -41,6 +41,14 @@ describe("shard merger", () => {
     ]));
   });
 
+  it("reports the saved state even when appending the merge event fails", () => {
+    const target = store();
+    const written: string[] = [];
+    target.appendEvent = () => { throw new Error("disk full"); };
+    expect(() => mergeShard({ store: target, childId: "child-1", attempt: 1, findings: [draft()], noteWrite: (path) => written.push(path) })).toThrow("disk full");
+    expect(written).toContain(target.statePath);
+  });
+
   it("assigns sequential F-NN ids and dedupes identical findings", () => {
     const target = store();
     const first = mergeShard({ store: target, childId: "child-1", attempt: 1, findings: [draft()] });

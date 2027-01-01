@@ -194,6 +194,7 @@ export interface SubagentCheckpoint {
   readonly nativeTools?: boolean | undefined;
   readonly route?: SubagentModelRoute | undefined;
   readonly reportReason?: string | undefined;
+  readonly compactionToolReplies?: number | undefined;
   readonly finished?: boolean | undefined;
   readonly repeatedEvidence?: readonly [string, number][] | undefined;
   readonly research?: { readonly reads: readonly [string, string][]; readonly hits: readonly string[] } | undefined;

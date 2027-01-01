@@ -231,6 +231,7 @@ class SubagentAttempt {
   private restoreCheckpoint(checkpoint: SubagentCheckpoint): ChatMessage[] {
     this.native = checkpoint.nativeTools ?? false;
     this.reportReason = checkpoint.reportReason;
+    this.compactionToolReplies = checkpoint.compactionToolReplies ?? 0;
     this.pending = structuredClone(checkpoint.pending);
     this.direction = checkpoint.direction;
     const messages = structuredClone([...checkpoint.messages]);
@@ -537,6 +538,7 @@ class SubagentAttempt {
   private save(finished = false): void {
     this.input.saveCheckpoint?.({
       messages: this.messages.slice(), nativeTools: this.native, route: this.candidates[this.routeIndex], reportReason: this.reportReason, pending: this.pending,
+      ...(this.compactionToolReplies ? { compactionToolReplies: this.compactionToolReplies } : {}),
       pendingFollowup: this.pendingFollowup, finished, identity: this.identity, direction: this.direction,
       repeatedEvidence: this.repeats.checkpoint(), research: this.research?.checkpoint(),
       ...(this.hacker ? { readReferences: this.hacker.references.snapshot() } : {}),

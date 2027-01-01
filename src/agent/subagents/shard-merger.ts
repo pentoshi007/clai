@@ -128,8 +128,8 @@ function indexEvidence(store: OrchestrationStore, blobs: readonly EvidenceBlob[]
     const safeName = blob.name.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 96) || "capture";
     const relative = `evidence/${digest.slice(0, 12)}-${safeName}`;
     writeAtomicBytes(join(store.targetDir, relative), blob.content);
-    appendJsonlLine(indexPath, { sha256: digest, path: relative, name: safeName, bytes: Buffer.byteLength(blob.content), at: Date.now() });
     noteWrite(join(store.targetDir, relative));
+    appendJsonlLine(indexPath, { sha256: digest, path: relative, name: safeName, bytes: Buffer.byteLength(blob.content), at: Date.now() });
     noteWrite(indexPath);
     known.add(digest);
     indexed += 1;
@@ -235,9 +235,9 @@ function appendUnique<T>(
     seen.add(key);
     added.push(item);
     appendJsonlLine(path, item);
+    noteWrite(path);
   }
   if (!added.length) return existing;
-  noteWrite(path);
   return Object.freeze([...existing, ...added]);
 }
 
@@ -333,8 +333,8 @@ export function mergeShard(input: MergeInput): MergeReceipt {
   store.saveState({
     ...state, findings: Object.freeze(mergedFindings.findings), capabilities, deadEnds, frontier, updatedAt: Date.now(),
   });
-  store.appendEvent({ kind: "shard_merged", childId, attempt, assigned: mergedFindings.assigned.length, evidenceIndexed, staleReports: mergedFindings.staleReports.length });
   noteWrite(store.statePath);
+  store.appendEvent({ kind: "shard_merged", childId, attempt, assigned: mergedFindings.assigned.length, evidenceIndexed, staleReports: mergedFindings.staleReports.length });
   noteWrite(store.eventsPath);
   return { childId, assigned: mergedFindings.assigned, evidenceIndexed, staleReports: Object.freeze(mergedFindings.staleReports), surfacesIndexed };
 }
