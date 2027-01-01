@@ -116,6 +116,15 @@ describe("claim registry write check", () => {
     expect(() => registry.reserve(owner("e"), reservation(root, ["src/db"], { held: true }))).toThrow(/overlaps running subagent/);
   });
 
+  it("refuses an exclusive scope over another child's shared file, in either order", () => {
+    expect(() => registry.reserve(owner("f", "Index"), reservation(root, ["src/index.ts"]))).toThrow(/overlaps running subagent "Auth" \(a\)/);
+  });
+
+  it("checks a sibling's files below a directory an MCP tool mutates", async () => {
+    await expect(registry.check(a, [join(root, "src")], "mcp")).resolves.toEqual({ ok: false, reason: denied(join(root, "src"), "Database", "b") });
+    await expect(registry.grant(a, [join(root, "src")], "mcp")).resolves.toEqual({ ok: false, reason: denied(join(root, "src"), "Database", "b") });
+  });
+
   it("names a held worktree child with today's await-integration text", async () => {
     await registry.reserve(owner("a", "Auth"), reservation(root, ["src/auth"], { held: true, isolation: "worktree" }));
     expect(() => registry.reserve(owner("c"), reservation(root, ["src/auth"]))).toThrow(/whose changes await integration at .*Apply or discard them with subagent.integrate first\./);
@@ -228,6 +237,36 @@ async function exitedPid(): Promise<number> {
 }
 
 describe("cross-process claim ledger", () => {
+  it("grants no write, even in its own scope, before another process's overlap refuses the reservation", async () => {
+    const root = project();
+    const file = join(project(), "claims.json");
+    const pid = await sleeper();
+    const identity = await processIdentityTracker.captureAsync(pid);
+    writeFileSync(file, JSON.stringify({ version: 1, owners: [
+      { pid, ...(identity ? { identity } : {}), session: "other", id: "x", title: "Foreign", entries: normalizeScope(["src"], root), shared: [] },
+    ] }));
+    const registry = new ClaimRegistry(() => new ClaimLedger(file));
+    const reserved = registry.reserve(owner("a"), reservation(root, ["src/auth"]));
+    const grant = registry.grant(claimOwnerId(owner("a")), [join(root, "src/auth/login.ts")], "fs.write");
+    await expect(reserved).rejects.toThrow(/Scope overlaps subagent "Foreign"/);
+    await expect(grant).resolves.toMatchObject({ ok: false });
+  });
+
+  it("refuses a reservation over a file another process declared shared", async () => {
+    const root = project();
+    const file = join(project(), "claims.json");
+    const pid = await sleeper();
+    const identity = await processIdentityTracker.captureAsync(pid);
+    const index = normalizeScope(["src/index.ts"], root)[0]!;
+    writeFileSync(file, JSON.stringify({ version: 1, owners: [
+      { pid, ...(identity ? { identity } : {}), session: "other", id: "x", title: "Foreign", entries: [], shared: [index] },
+    ] }));
+    const registry = new ClaimRegistry(() => new ClaimLedger(file));
+    await expect(registry.reserve(owner("a"), reservation(root, ["src/index.ts"]))).rejects.toThrow(
+      `Scope overlaps subagent "Foreign" of another clai session (pid ${pid}) at ${index} ↔ ${index}.`,
+    );
+  });
+
   it("refuses a reservation that overlaps a live owner of another process", async () => {
     const root = project();
     const file = join(project(), "claims.json");

@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { executeImplementCall, IMPLEMENT_TOOLS, prepareImplementCall, type ImplementCallContext } from "../../src/agent/subagents/implement-tools.js";
@@ -190,5 +192,29 @@ describe("implementation tool confinement", () => {
       "fs.append", "fs.delete", "fs.edit", "fs.read", "fs.replaceLines", "fs.write", "fs.writeMany",
       "image.ocr", "image.view", "pdf.read", "shell.exec", "skill.list", "skill.load", "web.fetch", "web.search",
     ]);
+  });
+});
+
+describe("implementation writes under the OS temp directory", () => {
+  let base: string | undefined;
+  afterEach(() => {
+    if (base) rmSync(base, { recursive: true, force: true });
+    base = undefined;
+  });
+
+  it("does not treat a main-tree path spelled through an alias as scratch", async () => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), "clai-alias-")));
+    const main = join(base, "repo");
+    const child = join(base, "checkout");
+    mkdirSync(join(main, "src", "auth"), { recursive: true });
+    mkdirSync(child);
+    symlinkSync(main, join(base, "alias"), process.platform === "win32" ? "junction" : "dir");
+    const ctx: ImplementCallContext = {
+      workspace: { isolation: "worktree", source: main, checkout: child, cwd: child, base: "a".repeat(40), linked: [] },
+      scope: normalizeScope(["src/auth"], main), authorize: vi.fn(async () => true),
+    };
+    await expect(prepareImplementCall(ctx, { name: "fs.write", args: { path: join(base, "alias", "src", "auth", "a.ts"), content: "x" } }))
+      .rejects.toThrow(/outside your workspace/);
+    await expect(prepareImplementCall(ctx, { name: "fs.write", args: { path: join(base, "notes.txt"), content: "x" } })).resolves.toMatchObject({ name: "fs.write" });
   });
 });

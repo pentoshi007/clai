@@ -90,7 +90,8 @@ function writeTarget(context: ImplementCallContext, value: unknown): WriteTarget
   const target = workspacePath(workspace, value.trim());
   const original = workspace.isolation === "shared" ? target : sourcePath(workspace, target);
   if (original === undefined || !scopeContains([workspace.source], original)) {
-    if (scopeContains(TEMP_DIRECTORY, target)) return { value, target };
+    const scratch = scopeContains(TEMP_DIRECTORY, target) && !scopeContains([workspace.source], target);
+    if (scratch) return { value, target };
     throw new Error(`Write denied: ${value} is outside your workspace ${workspace.cwd}.`);
   }
   if (isLinkedPath(workspace, target)) throw new Error(linkedWriteRefusal(value));

@@ -66,7 +66,8 @@ const sameOwner = (owner: LedgerOwner, session: string, id: string): boolean =>
 function foreignOverlap(owners: readonly LedgerOwner[], publication: LedgerPublication): string | undefined {
   for (const other of owners) {
     if (other.pid === process.pid) continue;
-    const overlap = scopesOverlap(publication.entries, other.entries) ?? scopesOverlap(publication.sharedFiles, other.entries);
+    const overlap = scopesOverlap(publication.entries, other.entries) ?? scopesOverlap(publication.sharedFiles, other.entries)
+      ?? scopesOverlap(publication.entries, other.shared);
     if (overlap) return `Scope overlaps subagent "${other.title}" of another clai session (pid ${other.pid}) at ${overlap}.`;
   }
   return undefined;

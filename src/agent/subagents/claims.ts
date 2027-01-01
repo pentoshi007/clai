@@ -48,6 +48,7 @@ interface Holder {
   granted: number;
   hinted: boolean;
   ledgerNoted: boolean;
+  reserved: Promise<unknown>;
 }
 
 const CLAIM_HINT_AFTER = 64;
@@ -109,14 +110,16 @@ export class ClaimRegistry {
     const kept = reservation.claims.filter((path) => !dropped.includes(path));
     const holder: Holder = {
       owner, reservation, sharedKeys: new Set(reservation.sharedFiles.map(fileKey)),
-      grown: new Map(kept.map((path) => [fileKey(path), path])), granted: 0, hinted: false, ledgerNoted: false,
+      grown: new Map(kept.map((path) => [fileKey(path), path])), granted: 0, hinted: false, ledgerNoted: false, reserved: Promise.resolve(),
     };
     this.holders.set(id, holder);
-    return this.publish(holder).then(({ refusal }) => {
+    const reserved = this.publish(holder).then(({ refusal }) => {
       if (!refusal) return { dropped };
       if (this.holders.get(id) === holder) this.holders.delete(id);
       throw new SubagentAdmissionError(refusal);
     });
+    holder.reserved = reserved.catch(() => undefined);
+    return reserved;
   }
 
   async check(ownerId: string, paths: readonly string[], tool: MutationTool | "mcp"): Promise<ClaimDecision> {
@@ -124,6 +127,7 @@ export class ClaimRegistry {
   }
 
   async grant(ownerId: string, paths: readonly string[], tool: MutationTool | "mcp"): Promise<ClaimDecision> {
+    await this.holders.get(ownerId)?.reserved;
     const decision = this.decide(ownerId, paths, tool);
     const holder = this.holders.get(ownerId);
     if (!decision.ok || !holder) return decision;
@@ -159,7 +163,7 @@ export class ClaimRegistry {
     for (const [otherId, other] of this.holders) {
       if (otherId === id) continue;
       const taken = [...other.reservation.scope, ...other.grown.values()];
-      const overlap = scopesOverlap(scope, taken) ?? scopesOverlap(sharedFiles, taken);
+      const overlap = scopesOverlap(scope, taken) ?? scopesOverlap(sharedFiles, taken) ?? scopesOverlap(scope, other.reservation.sharedFiles);
       if (overlap) throw overlapError(other, overlap);
     }
   }
@@ -176,7 +180,7 @@ export class ClaimRegistry {
     const holder = this.holders.get(ownerId);
     if (!holder) return { ok: false, reason: "Write denied: this subagent holds no claims. Ask the parent with main.send." };
     for (const path of paths) {
-      const reason = this.refusal(holder, ownerId, path, tool === "fs.delete");
+      const reason = this.refusal(holder, ownerId, path, tool === "fs.delete" || tool === "mcp");
       if (reason) return { ok: false, reason };
     }
     return { ok: true };
