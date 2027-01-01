@@ -3,7 +3,7 @@ import { getMachineSudoPassword } from "../store/credentials.js";
 import type { ToolResult } from "../types.js";
 import type { BackgroundSpawnSpec } from "./jobs.js";
 import type { ToolRunOptions } from "./tool-types.js";
-import { interactiveStdinKind, spawnArgv } from "./shell.js";
+import { interactiveStdinKind, resolveShell, spawnArgv } from "./shell.js";
 import {
   formatSudoStdinPassword,
   obtainSudoPassword,
@@ -23,6 +23,19 @@ const TTY_ONLY_MESSAGE =
 const WINDOWS_ELEVATION_MESSAGE =
   "This command needs elevation, which clai cannot automate on Windows without a terminal. " +
   "You can run without elevation, start an interactive session with terminal.start, or use an elevated terminal.";
+
+type ShellEnv = ToolRunOptions["env"];
+
+interface ElevatedShell {
+  readonly program: string;
+  readonly argv: readonly string[];
+}
+
+function elevatedShell(command: string, env: ShellEnv): ElevatedShell {
+  const shell = resolveShell() ?? "sh";
+  const assignments = Object.entries(env ?? {}).map(([name, value]) => `${name}=${value}`);
+  return assignments.length ? { program: "env", argv: [...assignments, shell, "-c", command] } : { program: shell, argv: ["-c", command] };
+}
 
 function truncateForPrompt(command: string, max = 160): string {
   const oneLine = command.replace(/\s+/g, " ").trim();
@@ -109,7 +122,7 @@ export async function preparePrivilegedBackgroundArgv(
 
 export async function prepareElevatedBackgroundCommand(
   shellCommand: string,
-  options: Parameters<typeof preparePrivilegedBackgroundArgv>[2],
+  options: Parameters<typeof preparePrivilegedBackgroundArgv>[2] & { readonly env?: ShellEnv },
   dependencies?: Parameters<typeof preparePrivilegedBackgroundArgv>[3],
 ): Promise<PreparedElevation | undefined> {
   const kind = interactiveStdinKind(shellCommand);
@@ -126,9 +139,10 @@ export async function prepareElevatedBackgroundCommand(
       result: { ok: false, exitCode: 1, output: WINDOWS_ELEVATION_MESSAGE },
     };
   }
+  const { program, argv } = elevatedShell(shellCommand, options.env);
   return preparePrivilegedBackgroundArgv(
-    "sh",
-    ["-c", shellCommand],
+    program,
+    [...argv],
     {
       ...options,
       prompt:
@@ -167,7 +181,7 @@ async function elevationGate(
 
 export async function tryRunElevatedWithoutTty(
   command: string,
-  options: Pick<import("./shell.js").SpawnArgvArgs, "cwd" | "timeoutMs" | "signal" | "onOutput" | "offerForeground"> & Pick<ToolRunOptions, "requestSecret">,
+  options: Pick<import("./shell.js").SpawnArgvArgs, "cwd" | "timeoutMs" | "signal" | "onOutput" | "offerForeground"> & Pick<ToolRunOptions, "requestSecret" | "env">,
   dependencies: {
     available?: ((command: string) => Promise<boolean>) | undefined;
     run?: (typeof spawnArgv) | undefined;
@@ -178,10 +192,12 @@ export async function tryRunElevatedWithoutTty(
   const gate = await elevationGate(command, options.requestSecret, isRoot, dependencies.available ?? commandAvailable);
   if (gate !== "ready") return gate;
   const run = dependencies.run ?? spawnArgv;
+  const shell = elevatedShell(command, options.env);
+  const argv = ["-S", "-p", "", shell.program, ...shell.argv];
   const outcome = await obtainSudoPassword(
     {
       requestSecret: options.requestSecret,
-      operation: { name: "shell.exec", args: { command, cwd: options.cwd, executable: "sudo", argv: ["-S", "-p", "", "sh", "-c", command], timeoutMs: options.timeoutMs } },
+      operation: { name: "shell.exec", args: { command, cwd: options.cwd, executable: "sudo", argv, timeoutMs: options.timeoutMs } },
       title: "Administrator access",
       prompt: `Enter your password for sudo. Command: ${truncateForPrompt(command)}. It is sent only to sudo stdin, kept in memory for a few minutes so parallel privileged commands don't ask again, and never written to disk. Esc cancels.`,
       ...(options.signal ? { signal: options.signal } : {}),
@@ -208,7 +224,7 @@ export async function tryRunElevatedWithoutTty(
   const stdinPassword = formatSudoStdinPassword(outcome.password);
   return run({
     command: "sudo",
-    argv: ["-S", "-p", "", "sh", "-c", command],
+    argv,
     stdinText: stdinPassword,
     offerForeground: options.offerForeground,
     cwd: options.cwd,

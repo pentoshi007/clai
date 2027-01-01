@@ -28,6 +28,7 @@ async function startShellJob(
     signal: options?.signal,
     onOutput: options?.onOutput,
     requestSecret: options?.requestSecret,
+    env: options?.env,
   });
   if (elevated && !elevated.prepared) return elevated.result;
   const execution = await prepareRtkExecution(command, options?.signal, options?.sessionId);
@@ -61,7 +62,7 @@ async function runForegroundShell(
   }, onTimeout) : undefined;
   const run = { cwd, timeoutMs, signal: options.signal, onOutput: options.onOutput, offerForeground };
   if (looksInteractiveStdin(command)) {
-    const elevated = await tryRunElevatedWithoutTty(command, { ...run, requestSecret: options.requestSecret });
+    const elevated = await tryRunElevatedWithoutTty(command, { ...run, requestSecret: options.requestSecret, env: options.env });
     if (elevated) return elevated;
     const isRoot = process.getuid?.() === 0;
     if (!isRoot && !getAllowInteractiveStdinInherit()) {

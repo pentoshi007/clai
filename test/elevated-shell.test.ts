@@ -10,7 +10,9 @@ import {
   getAllowInteractiveStdinInherit,
   setAllowInteractiveStdinInherit,
 } from "../src/tools/shell.js";
-import type { spawnArgv } from "../src/tools/shell.js";
+import { resolveShell, type spawnArgv } from "../src/tools/shell.js";
+
+const SHELL = resolveShell() ?? "sh";
 
 // The sudo session cache is module-level: each test must start cold so its
 // own requestSecret/runAuth spies observe the prompt + validation.
@@ -110,7 +112,7 @@ describe("prepareElevatedBackgroundCommand", () => {
     expect(result).toBeUndefined();
   });
 
-  it("wraps compound sudo commands as a whole via sh -c", async () => {
+  it("wraps compound sudo commands as a whole in the execution shell", async () => {
     const prepared = await prepareElevatedBackgroundCommand(
       "cd /tmp && echo hi | sudo tee /root/out",
       { requestSecret: async () => "pw" },
@@ -127,12 +129,21 @@ describe("prepareElevatedBackgroundCommand", () => {
         "-S",
         "-p",
         "",
-        "sh",
+        SHELL,
         "-c",
         "cd /tmp && echo hi | sudo tee /root/out",
       ]);
       expect(prepared.spec.stdinText).toBe("pw\n");
     }
+  });
+
+  it("keeps the run environment across the sudo boundary of a background command", async () => {
+    const prepared = await prepareElevatedBackgroundCommand(
+      'sudo ls "$CLAI_RUN_DIR"',
+      { requestSecret: async () => "pw", env: { CLAI_RUN_DIR: "/runs/child-1" } },
+      { isRoot: () => false, available: async () => true, runAuth: async () => ({ ok: true, output: "", exitCode: 0 }) },
+    );
+    expect(prepared?.prepared && prepared.spec.argv).toEqual(["-S", "-p", "", "env", "CLAI_RUN_DIR=/runs/child-1", SHELL, "-c", 'sudo ls "$CLAI_RUN_DIR"']);
   });
 
   it("rejects tty-only tools with terminal session guidance", async () => {
@@ -202,7 +213,7 @@ describe("tryRunElevatedWithoutTty", () => {
     expect(r?.output).toMatch(/sudo is unavailable/i);
   });
 
-  it("elevates compound sudo pipelines via a whole-command sh -c wrap", async () => {
+  it("elevates compound sudo pipelines through a whole-command shell wrap", async () => {
     const runs: Parameters<typeof spawnArgv>[0][] = [];
     const r = await tryRunElevatedWithoutTty(
       "cd /tmp && sudo nmap -sS example.com | tee out.txt",
@@ -229,12 +240,31 @@ describe("tryRunElevatedWithoutTty", () => {
         "-S",
         "-p",
         "",
-        "sh",
+        SHELL,
         "-c",
         "cd /tmp && sudo nmap -sS example.com | tee out.txt",
       ],
       stdinText: "pw\n",
     });
+  });
+
+  it("runs the elevated command in the resolved shell with the run environment", async () => {
+    const runs: Parameters<typeof spawnArgv>[0][] = [];
+    const env = { CLAI_RUN_DIR: "/runs/child-1", GIT_OPTIONAL_LOCKS: "0" };
+    const r = await tryRunElevatedWithoutTty(
+      'sudo ls "$CLAI_RUN_DIR"',
+      { requestSecret: async () => "pw", env },
+      {
+        isRoot: () => false,
+        available: async () => true,
+        run: async (args) => {
+          runs.push(args);
+          return { ok: true, output: "", exitCode: 0 };
+        },
+      },
+    );
+    expect(r?.ok).toBe(true);
+    expect(runs[1]?.argv).toEqual(["-S", "-p", "", "env", "CLAI_RUN_DIR=/runs/child-1", "GIT_OPTIONAL_LOCKS=0", SHELL, "-c", 'sudo ls "$CLAI_RUN_DIR"']);
   });
 
   it("elevates sudo with uppercase flags without mangling them", async () => {
@@ -256,7 +286,7 @@ describe("tryRunElevatedWithoutTty", () => {
       "-S",
       "-p",
       "",
-      "sh",
+      SHELL,
       "-c",
       "sudo -E -u root env",
     ]);
@@ -328,7 +358,7 @@ describe("bare sudo stdin interception", () => {
     if (prepared?.prepared) {
       expect(prepared.spec).toMatchObject({
         command: "sudo",
-        argv: ["-S", "-p", "", "sh", "-c", "sudo -S whoami"],
+        argv: ["-S", "-p", "", SHELL, "-c", "sudo -S whoami"],
         stdinText: "pw\n",
       });
     }
@@ -365,7 +395,7 @@ describe("bare sudo stdin interception", () => {
     });
     expect(runs[1]).toMatchObject({
       command: "sudo",
-      argv: ["-S", "-p", "", "sh", "-c", "sudo -S whoami"],
+      argv: ["-S", "-p", "", SHELL, "-c", "sudo -S whoami"],
       stdinText: "pw\n",
       interactiveStdin: false,
     });
@@ -401,7 +431,7 @@ describe("bare sudo stdin interception", () => {
       if (prepared?.prepared) {
         expect(prepared.spec).toMatchObject({
           command: "sudo",
-          argv: ["-S", "-p", "", "sh", "-c", command],
+          argv: ["-S", "-p", "", SHELL, "-c", command],
           stdinText: "pw\n",
         });
       }
@@ -436,7 +466,7 @@ describe("bare sudo stdin interception", () => {
       expect(runs).toHaveLength(2);
       expect(runs[1]).toMatchObject({
         command: "sudo",
-        argv: ["-S", "-p", "", "sh", "-c", command],
+        argv: ["-S", "-p", "", SHELL, "-c", command],
         stdinText: "pw\n",
         interactiveStdin: false,
       });
