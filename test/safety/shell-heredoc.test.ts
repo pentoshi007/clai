@@ -102,4 +102,9 @@ describe("heredoc bodies in shell permission parsing", () => {
     expect(deletes(command)).toContain("gone");
     expect(permissionShellSyntax(command).uncertain).toBe(true);
   });
+
+  it("reads no later heredoc body once a terminator cannot be decoded", () => {
+    const command = "cat <<$'\\u00e9' <<B\nB\ncat <<HIDE\n\u00e9\nB\ntouch hidden.txt\nHIDE";
+    expect(writes(command)).toContain("hidden.txt");
+  });
 });

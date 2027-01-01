@@ -42,6 +42,7 @@ interface LexState {
   quote: string;
   ansiC: boolean;
   undecoded: boolean;
+  bodiesUnknown: boolean;
   uncertain: boolean;
   successChain: boolean;
   piped: boolean;
@@ -83,7 +84,9 @@ function ansiCEscape(text: string): AnsiCEscape | undefined {
 
 function queueHeredoc(state: LexState): void {
   if (!state.delimiterFor) return;
-  if (!state.undecoded) state.heredocs.push({ ...state.delimiterFor, delimiter: state.word });
+  state.bodiesUnknown ||= state.undecoded;
+  if (state.bodiesUnknown) state.heredocs = [];
+  else state.heredocs.push({ ...state.delimiterFor, delimiter: state.word });
   state.delimiterFor = undefined;
 }
 
@@ -319,7 +322,7 @@ export function permissionShellSyntax(command: string, options: { readonly windo
   const windowsShell = options.windowsShell === true;
   const state: LexState = {
     segments: [], words: [], word: "", started: false, dynamic: false,
-    homeExpansion: false, quote: "", ansiC: false, undecoded: false, uncertain: false, successChain: true, piped: false,
+    homeExpansion: false, quote: "", ansiC: false, undecoded: false, bodiesUnknown: false, uncertain: false, successChain: true, piped: false,
     posixShell: !windowsShell, delimiterFor: undefined, heredocs: [],
   };
   for (let i = 0; i < command.length; i++) {
