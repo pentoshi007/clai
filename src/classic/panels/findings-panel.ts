@@ -1,4 +1,4 @@
-import { visibleFindingItems, type FindingsPane } from "../../ui-core/rendering/findings-view.js";
+import { findingsPanelTitle, findingsWorkType, visibleFindingItems, type FindingsPane } from "../../ui-core/rendering/findings-view.js";
 import { wrapPlanText } from "../../ui-core/rendering/plan-view.js";
 import { reconcileTaskDisclosure, setTaskDisclosure, type TaskDisclosureState } from "../../ui-core/rendering/task-disclosure.js";
 import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-frame.js";
@@ -102,11 +102,11 @@ export function findingsView(input: PlanViewInput, pane: FindingsPane): PanelFra
   const body = visible.map(row => {
     if (focused && !row.detail && row.selected) return ink.selectedRow(row.text, panelBodyWidth(columns));
     if (row.heading) return ink.bold(ink.fg("cyan", row.text));
-    return ink.fg(row.detail ? "muted" : "foreground", row.text);
+    return row.detail ? ink.style(row.text, { fg: "muted", dim: true }) : ink.fg("success", row.text);
   });
   return {
-    ink, columns, rows, title: "Findings", counter: `${pane.tasks.length} recorded`,
-    borderColor: "border", titleColor: "foreground", hints: ["+/- toggle", "ctrl+H hide", "ctrl+P all"],
+    ink, columns, rows, title: findingsPanelTitle(pane, input.session), counter: `${findingsWorkType(pane)} · ${pane.tasks.length} recorded`,
+    borderColor: "border", titleColor: "foreground", metaColor: "muted", hints: ["+/- toggle", "ctrl+H hide", "ctrl+P all"],
     body: body.length ? body : [ink.fg("muted", pane.emptyText)],
   };
 }

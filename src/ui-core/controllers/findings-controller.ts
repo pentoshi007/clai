@@ -5,7 +5,7 @@ import { loadFindings, onFindingsSaved } from "../../store/findings.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
 import { findingsPane, type FindingsPane } from "../rendering/findings-view.js";
 
-export { findingsPane, findingsDetail, type FindingsPane } from "../rendering/findings-view.js";
+export { findingsPane, findingsDetail, findingsPanelTitle, type FindingsPane } from "../rendering/findings-view.js";
 export type PaneDocument = SessionPlan | FindingsPane;
 export function paneDocument(services: AppServices): PaneDocument | undefined {
   if (services.session.identity !== "hacker") return services.plan.current();
@@ -65,7 +65,8 @@ export class FindingsController {
   }
 
   private present(board: Findings): FindingsPane | undefined {
-    const pane = findingsPane(board, this.reviewed);
+    const workType = this.session.subagents.orchestrationState()?.engagementType;
+    const pane = findingsPane(board, this.reviewed, workType);
     return pane.tasks.length ? pane : undefined;
   }
 
