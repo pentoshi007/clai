@@ -41,6 +41,8 @@ export function isValidSubagentParentId(value: unknown): value is string {
 const INTEGRATION_STATUSES = ["applied", "held", "conflict", "discarded", "none", "direct", "failed"];
 const MAX_INTEGRATION_FILES = 512;
 const MAX_PATCH_CHARS = 16_000;
+const MAX_SHARED_FILES = 8;
+const MAX_RUN_CLAIMS = 512;
 const pathText = (value: unknown): value is string => typeof value === "string" && !!value.trim() && value.length <= 4096 && !value.includes("\0");
 const pathList = (value: unknown, maximum: number): value is readonly string[] => Array.isArray(value) && value.length <= maximum && value.every(pathText);
 
@@ -163,44 +165,78 @@ function cleanChoices({ chosenRoute, chosenThinking }: SubagentRun): Pick<Subage
   };
 }
 
+type TextCleaner = (value: string, maximum: number) => string;
+
+function cleanBudget({ maxToolCalls, maxRuntimeMs }: SubagentRun): Pick<SubagentRun, "maxToolCalls" | "maxRuntimeMs"> {
+  return {
+    ...(maxToolCalls !== undefined ? { maxToolCalls } : {}),
+    ...(maxRuntimeMs !== undefined ? { maxRuntimeMs } : {}),
+  };
+}
+
+function cleanMailbox({ inbox, outbox, queuedAt }: SubagentRun): Pick<SubagentRun, "inbox" | "outbox" | "queuedAt"> {
+  return {
+    ...(inbox?.length ? { inbox: cleanMessages(inbox) } : {}),
+    ...(inbox?.length && Number.isSafeInteger(queuedAt) ? { queuedAt } : {}),
+    ...(outbox?.length ? { outbox: cleanMessages(outbox) } : {}),
+  };
+}
+
+function cleanFollowup(followup: SubagentRun["followup"]): SubagentRun["followup"] {
+  return followup && Object.freeze({
+    prompt: cleanOptional(followup.prompt, SUBAGENT_LIMITS.prompt), context: cleanOptional(followup.context, SUBAGENT_LIMITS.context),
+    ...(followup.from ? { from: followup.from } : {}),
+  });
+}
+
+function cleanContextUsage({ contextLimitTokens, contextTokens, compaction }: SubagentRun, clean: TextCleaner): Pick<SubagentRun, "contextLimitTokens" | "contextTokens" | "compaction"> {
+  const validCompaction = compaction && validTokenCount(compaction.beforeTokens) && validTokenCount(compaction.afterTokens)
+    && validTokenCount(compaction.attempt) && typeof compaction.summary === "string";
+  return {
+    ...(isSubagentContextLimit(contextLimitTokens) ? { contextLimitTokens } : {}),
+    ...(validTokenCount(contextTokens) ? { contextTokens } : {}),
+    ...(validCompaction ? { compaction: Object.freeze({
+      attempt: compaction.attempt, beforeTokens: compaction.beforeTokens,
+      afterTokens: compaction.afterTokens, summary: clean(compaction.summary, 16_000),
+      ...(compaction.duringTurn === true ? { duringTurn: true as const } : {}),
+    }) } : {}),
+  };
+}
+
+function cleanImplementFields(run: SubagentRun): Pick<SubagentRun, "mode" | "scope" | "fixedScope" | "sharedFiles" | "claims"> {
+  if (run.mode !== "implement") return {};
+  return {
+    mode: "implement", scope: Object.freeze([...(run.scope ?? [])]),
+    ...(run.fixedScope === true ? { fixedScope: true } : {}),
+    ...(run.sharedFiles?.length ? { sharedFiles: Object.freeze(run.sharedFiles.slice(0, MAX_SHARED_FILES)) } : {}),
+    ...(run.claims?.length ? { claims: Object.freeze(run.claims.slice(0, MAX_RUN_CLAIMS)) } : {}),
+  };
+}
+
 export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
   if (sanitized.has(run)) return run;
-  const clean = (value: string, maximum: number): string => sanitizeSubagentText(value).slice(0, maximum);
+  const clean: TextCleaner = (value, maximum) => sanitizeSubagentText(value).slice(0, maximum);
   const toolActivity = cleanToolActivity(run.toolActivity);
   const base = {
     id: run.id, parentSessionId: run.parentSessionId, attempt: run.attempt,
     status: run.status, createdAt: run.createdAt, startedAt: run.startedAt, updatedAt: run.updatedAt,
     recovery: run.recovery,
-    ...(run.maxToolCalls !== undefined ? { maxToolCalls: run.maxToolCalls } : {}),
-    ...(run.maxRuntimeMs !== undefined ? { maxRuntimeMs: run.maxRuntimeMs } : {}),
+    ...cleanBudget(run),
     ...cleanDelivery(run),
     title: clean(run.title, SUBAGENT_LIMITS.title),
     prompt: clean(run.prompt, SUBAGENT_LIMITS.prompt),
     context: cleanOptional(run.context, SUBAGENT_LIMITS.context),
-    ...(run.inbox?.length ? { inbox: cleanMessages(run.inbox) } : {}),
-    ...(run.inbox?.length && Number.isSafeInteger(run.queuedAt) ? { queuedAt: run.queuedAt } : {}),
-    ...(run.outbox?.length ? { outbox: cleanMessages(run.outbox) } : {}),
-    followup: run.followup && Object.freeze({
-      prompt: cleanOptional(run.followup.prompt, SUBAGENT_LIMITS.prompt), context: cleanOptional(run.followup.context, SUBAGENT_LIMITS.context),
-      ...(run.followup.from ? { from: run.followup.from } : {}),
-    }),
+    ...cleanMailbox(run),
+    followup: cleanFollowup(run.followup),
     cwd: clean(run.cwd, 4096),
     provider: clean(run.provider, 128) as SubagentRun["provider"],
     model: clean(run.model, 256),
     activeProvider: cleanOptional(run.activeProvider, 128) as SubagentRun["activeProvider"],
     activeModel: cleanOptional(run.activeModel, 256),
     ...cleanChoices(run),
-    ...(isSubagentContextLimit(run.contextLimitTokens) ? { contextLimitTokens: run.contextLimitTokens } : {}),
-    ...(validTokenCount(run.contextTokens) ? { contextTokens: run.contextTokens } : {}),
-    ...(run.compaction && validTokenCount(run.compaction.beforeTokens) && validTokenCount(run.compaction.afterTokens)
-      && validTokenCount(run.compaction.attempt) && typeof run.compaction.summary === "string"
-      ? { compaction: Object.freeze({
-        attempt: run.compaction.attempt, beforeTokens: run.compaction.beforeTokens,
-        afterTokens: run.compaction.afterTokens, summary: clean(run.compaction.summary, 16_000),
-        ...(run.compaction.duringTurn === true ? { duringTurn: true as const } : {}),
-      }) } : {}),
+    ...cleanContextUsage(run, clean),
     error: cleanOptional(run.error, 4096),
-    ...(run.mode === "implement" ? { mode: "implement" as const, scope: Object.freeze([...(run.scope ?? [])]) } : {}),
+    ...cleanImplementFields(run),
     ...sanitizeHackerFields(run, clean),
     ...(run.workspace ? { workspace: sanitizeWorkspace(run.workspace) } : {}),
     ...(run.integration ? { integration: sanitizeIntegration(run.integration) } : {}),
@@ -292,10 +328,16 @@ function validRoute(run: SubagentRun): boolean {
     && optional(run.contextLimitTokens, isSubagentContextLimit) && optional(run.contextTokens, validTokenCount);
 }
 
+function validImplementFields(run: SubagentRun): boolean {
+  return pathList(run.scope, 32) && run.scope.length > 0 && optionalFlag(run.fixedScope)
+    && optional(run.sharedFiles, (files) => pathList(files, MAX_SHARED_FILES)) && optional(run.claims, (claims) => pathList(claims, MAX_RUN_CLAIMS));
+}
+
 function validRunScope(run: SubagentRun): boolean {
   if (!optional(run.workspace, validWorkspace) || !optional(run.integration, validIntegration)) return false;
-  if (run.mode === "implement") return pathList(run.scope, 32) && run.scope.length > 0;
-  return (run.mode === undefined || run.mode === "research") && run.scope === undefined;
+  if (run.mode === "implement") return validImplementFields(run);
+  const implementOnly = [run.scope, run.fixedScope, run.sharedFiles, run.claims].every((value) => value === undefined);
+  return (run.mode === undefined || run.mode === "research") && implementOnly;
 }
 
 function validRunOwner(run: SubagentRun, parentSessionId: string): boolean {

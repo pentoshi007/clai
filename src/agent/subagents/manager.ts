@@ -17,7 +17,7 @@ import { generationTokensPerSecond, type GenerationProgress } from "../../llm/ge
 import type { McpRuntime } from "../../mcp/runtime.js";
 import { attemptSettled, attemptStarted, followupNotice } from "./lifecycle-events.js";
 import { drainMessages, enqueueMessage, MAILBOX_LIMITS, messageToMain, messageToSubagent } from "./mailbox.js";
-import { scopeContains, scopesOverlap, scopeWithin } from "./scope.js";
+import { MAX_SHARED_FILES, scopeWithin, validSharedFiles } from "./scope.js";
 import { foldPathCase } from "../../os/case-folding.js";
 import { awaitsPauseDecision, isLiveSubagentRun, readySubagentRun, subagentAwaitsIntegration } from "./attention.js";
 import { workerLimits } from "./worker-budget.js";
@@ -33,6 +33,7 @@ import { buildEngagementSummary, type CacheObservation } from "./engagement-summ
 import type { EngagementPolicyEngine } from "../../safety/engagement-policy.js";
 import { mergeShard } from "./shard-merger.js";
 import { FileGuard, fileVersions } from "../../tools/fs/file-versions.js";
+import { claimOwnerId, claimRegistry, claimRoot, type ClaimPorts } from "./claims.js";
 import { fileKey } from "../../tools/fs.js";
 import { readSafeFile } from "./atomic-store.js";
 import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY } from "./types.js";
@@ -92,6 +93,7 @@ type Child = {
   activity: SubagentEvent[];
   liveActivity?: SubagentEvent | undefined;
   touched?: Set<string> | undefined;
+  reservation?: Promise<{ readonly dropped: readonly string[] }> | undefined;
 };
 type Waiter = { check: () => void; reject: (error: Error) => void };
 type StopSource = "main" | "user";
@@ -221,11 +223,25 @@ function engagementTypeAt(targetDir: string): EngagementType {
 function assignmentScopeCheck(value: SubagentAssignment, mode: "research" | "implement"): void {
   if (value.role && mode === "implement") throw new Error("Hacker roles cannot use mode=implement.");
   const scope = value.scope;
-  if (mode === "implement" && (!Array.isArray(scope) || !scope.length || scope.length > 32 ||
-      scope.some((entry) => typeof entry !== "string" || !entry.trim() || entry.length > 4096))) {
-    throw new Error("Implementation subagents require a scope of 1 to 32 owned paths");
-  }
+  if (mode === "implement" && !validScopeList(scope)) throw new Error("Implementation subagents require a scope of 1 to 32 owned paths");
   if (mode === "research" && scope !== undefined) throw new Error("scope applies only to implementation subagents");
+  implementOptionsCheck(value, mode);
+}
+
+const validScopeList = (scope: unknown): boolean => Array.isArray(scope) && scope.length > 0 && scope.length <= 32
+  && scope.every((entry) => typeof entry === "string" && entry.trim().length > 0 && entry.length <= 4096);
+
+function implementOptionsCheck(value: SubagentAssignment, mode: "research" | "implement"): void {
+  if (mode === "research" && (value.fixedScope !== undefined || value.sharedFiles !== undefined)) throw new Error("fixedScope and shared apply only to implementation subagents");
+  if (value.fixedScope !== undefined && typeof value.fixedScope !== "boolean") throw new Error("fixedScope must be a boolean");
+  if (value.sharedFiles !== undefined && !validSharedFiles(value.sharedFiles, claimRoot(value.cwd))) throw new Error(`shared must list at most ${MAX_SHARED_FILES} literal files inside the project root`);
+}
+
+function implementOptions({ fixedScope, sharedFiles }: SubagentAssignment): Pick<SubagentAssignment, "fixedScope" | "sharedFiles"> {
+  return {
+    ...(fixedScope === true ? { fixedScope } : {}),
+    ...(sharedFiles?.length ? { sharedFiles: Object.freeze([...sharedFiles]) } : {}),
+  };
 }
 
 function assignmentTextCheck(value: SubagentAssignment): void {
@@ -403,6 +419,13 @@ export class SubagentManager {
     }
   }
 
+  private holdLoaded(child: Child): void {
+    try {
+      void this.assertScopeAvailable(child.assignment, child.run.id, child.run, true)?.catch(() => undefined);
+    } catch {
+    }
+  }
+
   private restoreAttempt(value: SubagentRun, current: boolean): void {
     try {
       const run = restoreSubagentRun(value, this.parentSessionId);
@@ -410,7 +433,9 @@ export class SubagentManager {
       if (run.role && run.targetDir) this.orchestrationStoreFor(run.targetDir);
       const key = `${run.id}:${run.attempt}`;
       if (current) {
-        this.children.set(run.id, { run, assignment: this.assignment(run), activity: [] });
+        const child: Child = { run, assignment: this.assignment(run), activity: [] };
+        this.children.set(run.id, child);
+        if (this.holdsScope(child)) this.holdLoaded(child);
         this.newestCreatedAt = Math.max(this.newestCreatedAt, run.createdAt);
         this.latestQueuedAt = Math.max(this.latestQueuedAt, run.queuedAt ?? 0);
       }
@@ -515,7 +540,7 @@ export class SubagentManager {
       title: value.title, prompt: value.prompt, context: value.context, cwd: value.cwd, provider: value.provider, model: value.model,
       ...(value.maxToolCalls !== undefined ? { maxToolCalls: value.maxToolCalls } : {}),
       ...(value.maxRuntimeMs !== undefined ? { maxRuntimeMs: value.maxRuntimeMs } : {}),
-      ...(mode === "implement" ? { mode, scope: Object.freeze([...value.scope!]) } : {}),
+      ...(mode === "implement" ? { mode, scope: Object.freeze([...value.scope!]), ...implementOptions(value) } : {}),
       ...hacker,
     });
   }
@@ -984,28 +1009,75 @@ export class SubagentManager {
     return child.run.mode === "implement" && (Boolean(child.controller) || subagentAwaitsIntegration(child.run));
   }
 
-  private assertScopeAvailable(assignment: SubagentAssignment, self?: string): void {
-    if (modeOf(assignment) !== "implement") return;
-    for (const other of this.children.values()) {
-      if (other.run.id === self || !this.holdsScope(other)) continue;
-      const overlap = scopesOverlap(assignment.scope!, other.run.scope ?? []);
-      if (!overlap) continue;
-      if (other.controller) throw new SubagentAdmissionError(`Scope overlaps running subagent "${other.run.title}" (${other.run.id}) at ${overlap}. Give each implementation child a disjoint scope.`);
-      throw new Error(`Scope overlaps subagent "${other.run.title}" (${other.run.id}) whose changes await integration at ${overlap}. Apply or discard them with subagent.integrate first.`);
-    }
+  private claimId(id: string): string {
+    return claimOwnerId({ session: this.parentSessionId, id });
   }
 
-  ownerOf(path: string, includeDescendants = false): SubagentRun | undefined {
-    for (const child of this.live) {
-      if (child.run.role !== undefined) {
-        if (ownsHackerPath(child.run, path, includeDescendants)) return this.snapshot(child.run);
-        continue;
-      }
-      if (child.run.mode !== "implement") continue;
-      const scope = child.run.scope ?? [];
-      if (scopeContains(scope, path) || (includeDescendants && scopesOverlap(scope, [path], true))) return this.snapshot(child.run);
+  private assertScopeAvailable(assignment: SubagentAssignment, id: string, run?: SubagentRun, held = false): Child["reservation"] {
+    if (modeOf(assignment) !== "implement") return undefined;
+    return claimRegistry.reserve({ session: this.parentSessionId, id, title: assignment.title }, {
+      root: run?.workspace?.source ?? claimRoot(assignment.cwd), scope: assignment.scope ?? [], sharedFiles: assignment.sharedFiles ?? [],
+      claims: run?.claims ?? [], fixed: assignment.fixedScope === true, isolation: run?.workspace?.isolation ?? "shared", held,
+    });
+  }
+
+  private settleClaims(child: Child): void {
+    if (this.disposed || !this.holdsScope(child)) {
+      void claimRegistry.release(this.claimId(child.run.id));
+      return;
     }
-    return undefined;
+    void this.assertScopeAvailable(child.assignment, child.run.id, child.run, true)?.catch(() => undefined);
+  }
+
+  private claimPorts(child: Child): ClaimPorts {
+    const owner = this.claimId(child.run.id);
+    return {
+      check: (paths, tool) => claimRegistry.check(owner, paths, tool),
+      grant: async (paths, tool) => {
+        const decision = await claimRegistry.grant(owner, paths, tool);
+        if (decision.ok && decision.note) {
+          child.run = this.snapshot({ ...child.run, claims: claimRegistry.claims(owner), updatedAt: Date.now() });
+          this.changed(child, true);
+        }
+        return decision;
+      },
+      ownerOf: (path) => {
+        const found = claimRegistry.ownerOf(path, { includeDescendants: false, sharedModeOnly: false });
+        return found && claimOwnerId(found) !== owner ? found : undefined;
+      },
+    };
+  }
+
+  private watchReservation(child: Child, controller: AbortController, emit: Parameters<SubagentWorker>[0]["emit"]): void {
+    const reservation = child.reservation;
+    child.reservation = undefined;
+    void reservation?.then(({ dropped }) => this.reportDroppedClaims(dropped, emit), (error: unknown) => {
+      if (child.controller === controller) controller.abort(error);
+    });
+  }
+
+  private reserveWorkspace(child: Child, controller: AbortController, emit: Parameters<SubagentWorker>[0]["emit"]): void {
+    const run = { ...child.run, claims: claimRegistry.claims(this.claimId(child.run.id)) };
+    child.reservation = this.assertScopeAvailable(child.assignment, run.id, run);
+    this.watchReservation(child, controller, emit);
+  }
+
+  private reportDroppedClaims(dropped: readonly string[], emit: Parameters<SubagentWorker>[0]["emit"]): void {
+    if (!dropped.length) return;
+    const byOwner = new Map<string, string[]>();
+    for (const path of dropped) {
+      const title = claimRegistry.ownerOf(path, { includeDescendants: false, sharedModeOnly: false })?.title ?? "another subagent";
+      byOwner.set(title, [...byOwner.get(title) ?? [], path]);
+    }
+    const lost = [...byOwner].map(([title, paths]) => `${paths.join(", ")} (owned by "${title}")`);
+    emit({ kind: "notice", text: `Claims no longer available: ${lost.join("; ")}.` });
+  }
+
+  ownerOf(path: string, includeDescendants = false): Pick<SubagentRun, "id" | "title" | "role"> | undefined {
+    for (const child of this.live) {
+      if (child.run.role !== undefined && ownsHackerPath(child.run, path, includeDescendants)) return this.snapshot(child.run);
+    }
+    return claimRegistry.ownerOf(path, { includeDescendants, sharedModeOnly: true });
   }
 
   private siblings(self: string): readonly SubagentSibling[] {
@@ -1024,13 +1096,12 @@ export class SubagentManager {
     }
   }
 
-  private startAssigned(assignment: SubagentAssignment): SubagentRun {
-    this.assertLaunchModels();
+  private startAssigned(assignment: SubagentAssignment, id: string, reservation: Child["reservation"]): SubagentRun {
     const now = Date.now();
     this.newestCreatedAt = Math.max(now, this.newestCreatedAt + 1);
-    const child: Child = { assignment, activity: [], run: { ...assignment, id: randomUUID(), parentSessionId: this.parentSessionId, attempt: 1, status: "running", recovery: "fresh", createdAt: this.newestCreatedAt, startedAt: now, updatedAt: now, events: [] } };
-    this.acquireLease(child);
+    const child: Child = { assignment, activity: [], reservation, run: { ...assignment, id, parentSessionId: this.parentSessionId, attempt: 1, status: "running", recovery: "fresh", createdAt: this.newestCreatedAt, startedAt: now, updatedAt: now, events: [] } };
     try {
+      this.acquireLease(child);
       this.trackRoleStart(child.run);
       this.children.set(child.run.id, child);
       this.launch(child);
@@ -1039,6 +1110,8 @@ export class SubagentManager {
     } catch (error) {
       this.children.delete(child.run.id);
       this.leases.release(child.run.id);
+      void reservation?.catch(() => undefined);
+      void claimRegistry.release(this.claimId(id));
       throw error;
     }
   }
@@ -1051,8 +1124,9 @@ export class SubagentManager {
     this.assertUnique(assignment);
     this.checkRoleCapacity(assignment);
     this.assertCapacity(1);
-    this.assertScopeAvailable(assignment);
-    return this.startAssigned(assignment);
+    this.assertLaunchModels();
+    const id = randomUUID();
+    return this.startAssigned(assignment, id, this.assertScopeAvailable(assignment, id));
   }
 
   private snapshot(run: SubagentRun): SubagentRun {
@@ -1302,15 +1376,17 @@ export class SubagentManager {
     this.assertUnique(child.assignment, child.run.id);
     this.checkRoleCapacity(child.assignment, child.run.id);
     this.assertCapacity(1);
-    this.assertScopeAvailable(child.assignment, child.run.id);
     if (!child.run.chosenRoute) this.assertLaunchModels();
     this.acquireLease(child);
     try {
+      child.reservation = this.assertScopeAvailable(child.assignment, child.run.id, child.run);
       this.reloadCheckpoint(child, fresh);
       const workspace = this.restartWorkspace(child.run, fresh);
       return this.startNextAttempt(child, workspace, fresh, followup, drained?.unread ?? inbox);
     } catch (error) {
       this.leases.release(child.run.id);
+      child.reservation = undefined;
+      this.settleClaims(child);
       throw error;
     }
   }
@@ -1592,15 +1668,18 @@ export class SubagentManager {
     this.publish(child, attemptStarted(child.run, followup));
     this.changed(child, true);
     if (writer) fileVersions.begin();
+    this.watchReservation(child, controller, hooks.emit);
     void Promise.resolve().then(async () => {
       controller.signal.throwIfAborted();
       const workspace = implement ? await this.ensureWorkspace(child, controller, hooks.emit) : undefined;
+      if (workspace) this.reserveWorkspace(child, controller, hooks.emit);
       controller.signal.throwIfAborted();
       return this.workerContext.run(true, () => this.worker({
         ...hooks, run: this.snapshot(child.run), identity: this.identity?.(), signal: controller.signal, followup, modelChain,
         ...(this.mcp ? { mcp: this.mcp } : {}),
         engagementPolicy: this.engagementPolicy?.(),
         ...(writer ? { fileGuard: new FileGuard(writerName(child.run), fileVersions) } : {}),
+        ...(implement ? { claims: this.claimPorts(child) } : {}),
         contextLimitTokens: () => child.run.contextLimitTokens,
         pause: pauser.signal,
         ...this.workerPrompts(child, AbortSignal.any([controller.signal, pauser.signal])),
@@ -1621,6 +1700,7 @@ export class SubagentManager {
       async (error: unknown) => this.settle(child, controller, undefined, error, implement ? await this.finishWorkspace(child, controller) : undefined),
     ).finally(() => {
       if (writer) fileVersions.end();
+      if (implement && (!child.controller || child.controller === controller)) this.settleClaims(child);
     });
   }
 
@@ -1686,7 +1766,8 @@ export class SubagentManager {
   private async integrateCheckout(run: SubagentRun, workspace: SubagentWorkspace, mode: { readonly hold?: boolean; readonly force?: boolean }): Promise<SubagentIntegration> {
     await this.workspaces.lease?.(workspace, run.parentSessionId).catch(() => undefined);
     const patch = this.store?.patchPath?.(run.parentSessionId, run.id);
-    const integration = await this.workspaces.integrate(workspace, { label: `subagent:${run.title}`, scope: run.scope, patch, ...mode });
+    const scope = run.scope && [...run.scope, ...run.claims ?? []];
+    const integration = await this.workspaces.integrate(workspace, { label: `subagent:${run.title}`, scope, patch, ...mode });
     if (integration.status === "applied") {
       for (const { path } of integration.files) noteMerge(run.title, resolve(workspace.source, path));
     }
@@ -1744,6 +1825,7 @@ export class SubagentManager {
       fileVersions.end();
       child.integrating = false;
       this.live.delete(child);
+      this.settleClaims(child);
       this.deliverInbox(child);
       this.drainPendingInboxes();
     }
@@ -2055,6 +2137,7 @@ export class SubagentManager {
     this.active = false;
     for (const child of this.children.values()) {
       if (child.controller) this.stop(child.run.id);
+      else void claimRegistry.release(this.claimId(child.run.id));
       this.persistCheckpoint(child);
       this.settleLive(child);
       if (child.persistenceTimer || child.activity.length) this.flush(child);

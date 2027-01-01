@@ -1,13 +1,13 @@
 import type { ToolCall, ToolResult, ProviderId, SubagentResultReceipt } from "../../types.js";
 import type { SubagentManager } from "./manager.js";
-import { DEFAULT_SUBAGENT_CAPACITY, MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHARS, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, type SubagentIntegration, type SubagentMode, type SubagentRun } from "./types.js";
+import { DEFAULT_SUBAGENT_CAPACITY, MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHARS, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, type SubagentAssignment, type SubagentIntegration, type SubagentMode, type SubagentRun } from "./types.js";
 import { HACKER_CALL_LIMITS, isHackerRole, ORCHESTRATION_PHASES, type HackerSubagentRole, type OrchestrationPhase, type OrchestrationState, type ReviewVerdict, type TargetScopeClaim } from "./hacker-types.js";
 import { validTargetScope } from "./hacker-assignment.js";
 import { resolveRequiredReferences } from "./hacker-references.js";
 import { buildChainGraph, type ChainFact } from "./hacker-engines/chain-graph.js";
 import { computeBlindSpots } from "./hacker-engines/frontier-epochs.js";
 import type { ResolvedSubagentStrategy } from "./strategy.js";
-import { displayScope, normalizeScope } from "./scope.js";
+import { displayScope, normalizeScope, normalizeSharedFiles } from "./scope.js";
 import { isImplementMutation } from "./implement-tools.js";
 import { resolve } from "node:path";
 import { resolveToolPath } from "../project-root.js";
@@ -139,7 +139,7 @@ export function subagentResult(run: SubagentRun, offset = 0, length = 24_000, ac
     ...(run.report === undefined && run.lastKnownSummary ? { summaryAttempt: run.lastKnownSummary.attempt, summaryStatus: run.lastKnownSummary.status } : {}) };
 }
 
-export function subagentWriteOwner(manager: SubagentManager | undefined, call: ToolCall): SubagentRun | undefined {
+export function subagentWriteOwner(manager: SubagentManager | undefined, call: ToolCall): Pick<SubagentRun, "id" | "title" | "role"> | undefined {
   if (!manager) return;
   if (SHELL_TOOLS.has(call.name)) {
     if (!manager.hasActiveWriters) return;
@@ -288,15 +288,24 @@ function startChild(manager: SubagentManager, args: ToolCall["args"], context: P
   const mode = startModeFor(args, Boolean(hacker.role));
   if (mode !== "research" && mode !== "implement") throw new Error("mode must be research or implement.");
   requireChildMode(mode, context.mode);
-  if (mode === "research" && args.scope !== undefined) throw new Error("scope applies only to mode=implement.");
-  const scope = mode === "implement" ? normalizeScope(args.scope, context.cwd) : undefined;
+  const implement = implementFields(args, mode, context.cwd);
   const callLimit = hacker.role ? HACKER_CALL_LIMITS[hacker.role] : SUBAGENT_CALL_LIMITS[mode];
   const known = new Set(manager.list().map((run) => run.id));
   const run = manager.start({ title, prompt, context: details, cwd: context.cwd, provider: context.provider, model: context.model,
     ...startBudgetFields(args, callLimit),
-    ...(mode === "implement" ? { mode, scope } : {}),
+    ...implement,
     ...hacker });
   return childResult(known.has(run.id) ? { ...summary(run), note: alreadyRunningNote(run) } : summary(run));
+}
+
+function implementFields(args: ToolCall["args"], mode: SubagentMode, cwd: string): Pick<SubagentAssignment, "mode" | "scope" | "sharedFiles" | "fixedScope"> {
+  if (mode !== "implement") {
+    if (args.scope !== undefined) throw new Error("scope applies only to mode=implement.");
+    if (args.shared !== undefined || args.fixedScope !== undefined) throw new Error("shared and fixedScope apply only to mode=implement.");
+    return {};
+  }
+  const sharedFiles = normalizeSharedFiles(args.shared, cwd);
+  return { mode, scope: normalizeScope(args.scope, cwd), ...(sharedFiles ? { sharedFiles } : {}), ...(args.fixedScope === true ? { fixedScope: true } : {}) };
 }
 
 const alreadyRunningNote = (run: SubagentRun): string =>

@@ -1,4 +1,5 @@
 import { isAbsolute, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { requiresWorkerConsent } from "./worker-approval.js";
 import { classifyToolCall, isPentestToolCall } from "../../safety/classifier.js";
 import { TOOL_DEFINITIONS } from "../../tools/definitions.js";
@@ -12,6 +13,8 @@ import { childCommandRefusal } from "./child-shell-policy.js";
 import { checkChildEngagement, NO_ENGAGEMENT, withEngagementNote, type ChildEngagement } from "./child-engagement.js";
 import { workerInspectionCommand } from "./inspection.js";
 import type { SubagentSibling, SubagentToolAuthorizer, SubagentWorkspace } from "./types.js";
+import type { ClaimPorts } from "./claims.js";
+import type { MutationTool } from "../../tools/fs/file-versions.js";
 import { isLinkedPath, rewriteWorkspaceCommand, sourcePath, sourceWorkspaceCommand, workspacePath } from "./workspace.js";
 
 const MUTATION_TOOLS = ["fs.write", "fs.writeMany", "fs.edit", "fs.replaceLines", "fs.append", "fs.delete"] as const;
@@ -49,7 +52,18 @@ export interface ImplementCallContext {
   readonly siblings?: (() => readonly SubagentSibling[]) | undefined;
   readonly onMutation?: ((path: string) => void) | undefined;
   readonly engagement?: ChildEngagement | undefined;
+  readonly checkClaims?: ClaimPorts["check"] | undefined;
+  readonly grantClaims?: ClaimPorts["grant"] | undefined;
+  readonly claimOwner?: ClaimPorts["ownerOf"] | undefined;
 }
+
+interface WriteTarget {
+  readonly value: string;
+  readonly target: string;
+  readonly original?: string | undefined;
+}
+
+const TEMP_DIRECTORY: readonly string[] = Object.freeze([tmpdir()]);
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {};
@@ -62,29 +76,60 @@ function owner(context: ImplementCallContext, path: string): string {
   return sibling ? ` It belongs to concurrent subagent "${sibling.title}" (${sibling.id}).` : "";
 }
 
-function writablePath(context: ImplementCallContext, value: unknown): string {
+function writeTarget(context: ImplementCallContext, value: unknown): WriteTarget {
   if (typeof value !== "string" || !value.trim()) throw new Error("A non-empty path is required.");
   const { workspace } = context;
   const target = workspacePath(workspace, value.trim());
   const original = workspace.isolation === "shared" ? target : sourcePath(workspace, target);
-  if (original === undefined) throw new Error(`Write denied: ${value} is outside your workspace ${workspace.cwd}.`);
-  if (isLinkedPath(workspace, target)) throw new Error(`Write denied: ${value} is a dependency directory shared with the main workspace. Report dependency changes under Handoff instead.`);
-  if (!scopeContains(context.scope, original)) {
-    throw new Error(`Write denied: ${value} is outside your owned scope (${displayScope(context.scope, workspace.source).join(", ")}).${owner(context, original)} Do not work around this; describe the needed change under Handoff.`);
+  if (original === undefined || !scopeContains([workspace.source], original)) {
+    if (scopeContains(TEMP_DIRECTORY, target)) return { value, target };
+    throw new Error(`Write denied: ${value} is outside your workspace ${workspace.cwd}.`);
   }
-  return target;
+  if (isLinkedPath(workspace, target)) throw new Error(`Write denied: ${value} is a dependency directory shared with the main workspace. Report dependency changes under Handoff instead.`);
+  return { value, target, original };
 }
 
-function prepareMutation(context: ImplementCallContext, call: ToolCall): ToolCall {
-  const args = record(call.args);
-  if (call.name === "fs.writeMany") {
-    if (!Array.isArray(args.files)) throw new Error('fs.writeMany requires a "files" array of { path, content } objects');
-    return { name: call.name, args: { ...args, files: args.files.map((file) => {
-      const entry = record(file);
-      return { ...entry, path: writablePath(context, entry.path) };
-    }) } };
+function scopeRefusal(context: ImplementCallContext, targets: readonly WriteTarget[]): string | undefined {
+  const outside = targets.find(({ original }) => original !== undefined && !scopeContains(context.scope, original));
+  if (!outside?.original) return undefined;
+  const { workspace } = context;
+  return `Write denied: ${outside.value} is outside your owned scope (${displayScope(context.scope, workspace.source).join(", ")}).${owner(context, outside.original)} Do not work around this; describe the needed change under Handoff.`;
+}
+
+function mutationTool(name: string): MutationTool {
+  const tool = MUTATION_TOOLS.find((candidate) => candidate === name);
+  if (!tool) throw new Error(`Tool denied: ${name}`);
+  return tool;
+}
+
+const claimedPaths = (targets: readonly WriteTarget[]): string[] =>
+  targets.flatMap(({ original }) => original === undefined ? [] : [original]);
+
+async function checkOwnership(context: ImplementCallContext, call: ToolCall, targets: readonly WriteTarget[]): Promise<void> {
+  if (!context.checkClaims) {
+    const refusal = scopeRefusal(context, targets);
+    if (refusal) throw new Error(refusal);
+    return;
   }
-  return { name: call.name, args: { ...args, path: writablePath(context, args.path) } };
+  const paths = claimedPaths(targets);
+  const decision = paths.length ? await context.checkClaims(paths, mutationTool(call.name)) : undefined;
+  if (decision && !decision.ok) throw new Error(decision.reason);
+}
+
+function mutationEntries(call: ToolCall): unknown[] {
+  const args = record(call.args);
+  if (call.name !== "fs.writeMany") return [args.path];
+  if (!Array.isArray(args.files)) throw new Error('fs.writeMany requires a "files" array of { path, content } objects');
+  return args.files.map((file) => record(file).path);
+}
+
+async function prepareMutation(context: ImplementCallContext, call: ToolCall): Promise<ToolCall> {
+  const args = record(call.args);
+  const targets = mutationEntries(call).map((value) => writeTarget(context, value));
+  await checkOwnership(context, call, targets);
+  if (call.name !== "fs.writeMany") return { name: call.name, args: { ...args, path: targets[0]!.target } };
+  const files = (args.files as unknown[]).map((file, index) => ({ ...record(file), path: targets[index]!.target }));
+  return { name: call.name, args: { ...args, files } };
 }
 
 function shellCwd(workspace: SubagentWorkspace, value: unknown): string {
@@ -180,15 +225,12 @@ const readsInsideWorkspace = (context: ImplementCallContext, call: ToolCall): bo
   return paths.length > 0 && paths.every((path) => sourcePath(context.workspace, resolve(path)) !== undefined);
 };
 
-function mutationTargets(call: ToolCall): unknown[] {
-  const args = record(call.args);
-  return call.name === "fs.writeMany" && Array.isArray(args.files) ? args.files.map((file) => record(file).path) : [args.path];
-}
-
 async function checkCallTargets(context: ImplementCallContext, call: ToolCall): Promise<void> {
   const { checkout } = context.workspace;
   if (MUTATIONS.has(call.name)) {
-    for (const target of mutationTargets(call)) await checkWorkspaceTarget(checkout, writablePath(context, target));
+    for (const { target, original } of mutationEntries(call).map((value) => writeTarget(context, value))) {
+      if (original !== undefined) await checkWorkspaceTarget(checkout, target);
+    }
     return;
   }
   const cwd = call.args.cwd;
@@ -196,13 +238,41 @@ async function checkCallTargets(context: ImplementCallContext, call: ToolCall): 
 }
 
 function recordMutations(context: ImplementCallContext, call: ToolCall): void {
-  const { workspace } = context;
-  for (const target of mutationTargets(call)) {
-    if (typeof target !== "string") continue;
-    const original = workspace.isolation === "shared" ? target : sourcePath(workspace, target);
+  for (const { original } of mutationEntries(call).map((value) => writeTarget(context, value))) {
     if (original) context.onMutation?.(original);
   }
 }
+
+async function grantWrite(context: ImplementCallContext, call: ToolCall): Promise<string | undefined> {
+  if (!MUTATIONS.has(call.name) || !context.grantClaims) return undefined;
+  const paths = claimedPaths(mutationEntries(call).map((value) => writeTarget(context, value)));
+  if (!paths.length) return undefined;
+  const decision = await context.grantClaims(paths, mutationTool(call.name));
+  if (!decision.ok) throw new Error(decision.reason);
+  return decision.note;
+}
+
+function readPaths(call: ToolCall): string[] {
+  const args = record(call.args);
+  const paths = Array.isArray(args.files) ? args.files.map((file) => record(file).path) : [args.path];
+  return paths.filter((path): path is string => typeof path === "string");
+}
+
+function ownerNote(context: ImplementCallContext, call: ToolCall): string | undefined {
+  if (call.name !== "fs.read" || !context.claimOwner) return undefined;
+  const paths = readPaths(call);
+  const notes = paths.flatMap((path) => {
+    const original = sourcePath(context.workspace, path);
+    const found = original === undefined ? undefined : context.claimOwner?.(original);
+    if (!found) return [];
+    const line = `Owned by "${found.title}"; ask the parent with main.send to change it.`;
+    return [paths.length > 1 ? `${original}: ${line}` : line];
+  });
+  return notes.length ? notes.join("\n") : undefined;
+}
+
+const withNote = (result: ToolResult, note: string | undefined): ToolResult =>
+  note ? { ...result, output: `${result.output}\n${note}` } : result;
 
 export async function executeImplementCall(
   context: ImplementCallContext,
@@ -217,11 +287,13 @@ export async function executeImplementCall(
   options.signal?.throwIfAborted();
   const clearance = context.engagement ? await checkChildEngagement(call, context.engagement) : NO_ENGAGEMENT;
   try {
+    const claimed = await grantWrite(context, call);
     const confirmed = !MUTATIONS.has(call.name) && call.name !== "shell.exec" && readsInsideWorkspace(context, call);
     const result = await execute(call, { ...options, ...(confirmed ? { confirmed: true } : {}) });
     if (result.ok && MUTATIONS.has(call.name)) recordMutations(context, call);
     options.signal?.throwIfAborted();
-    return withEngagementNote(workerToolResult(call.name, result), clearance);
+    const noted = withNote(workerToolResult(call.name, result), claimed ?? ownerNote(context, call));
+    return withEngagementNote(noted, clearance);
   } finally {
     clearance.release();
   }

@@ -2,6 +2,7 @@ import type { ChatMessage, ProviderId, ReasoningPreference, ToolCall } from "../
 import type { RiskDecision } from "../../safety/classifier.js";
 import type { EngagementPolicyEngine } from "../../safety/engagement-policy.js";
 import type { FileGuard } from "../../tools/fs/file-versions.js";
+import type { ClaimPorts } from "./claims.js";
 import type { SubagentModelRoute } from "./model-chain.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import type { Identity } from "../../identity.js";
@@ -122,6 +123,8 @@ export interface SubagentAssignment extends HackerAssignmentFields {
   readonly maxRuntimeMs?: number | undefined;
   readonly mode?: SubagentMode | undefined;
   readonly scope?: readonly string[] | undefined;
+  readonly fixedScope?: boolean | undefined;
+  readonly sharedFiles?: readonly string[] | undefined;
   readonly prompt: string;
   readonly context?: string | undefined;
   readonly cwd: string;
@@ -165,6 +168,7 @@ export interface SubagentRun extends SubagentAssignment {
   readonly followup?: SubagentFollowup | undefined;
   readonly workspace?: SubagentWorkspace | undefined;
   readonly integration?: SubagentIntegration | undefined;
+  readonly claims?: readonly string[] | undefined;
 }
 
 export interface SubagentSummary {
@@ -232,6 +236,7 @@ export interface SubagentWorkerInput {
   readonly acquirePrompt?: ((signal?: AbortSignal) => Promise<() => void>) | undefined;
   readonly engagementPolicy?: EngagementPolicyEngine | undefined;
   readonly fileGuard?: FileGuard | undefined;
+  readonly claims?: ClaimPorts | undefined;
   readonly responderLeaseId?: string | undefined;
   readonly scopeContext?: string | undefined;
   readonly projectInstructions?: string | undefined;

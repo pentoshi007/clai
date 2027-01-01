@@ -3,6 +3,7 @@ import { foldPathCase } from "../../os/case-folding.js";
 import { canonicalizeForContainment } from "../../tools/fs.js";
 
 export const MAX_SCOPE_ENTRIES = 32;
+export const MAX_SHARED_FILES = 8;
 const MAX_SCOPE_ENTRY_CHARS = 512;
 const GLOB = /[*?[\]{}]/;
 
@@ -66,6 +67,24 @@ export function normalizeScope(value: unknown, cwd: string): readonly string[] {
     entries.add(canonicalEntry(isAbsolute(trimmed) ? resolve(trimmed) : resolve(base, trimmed), GLOB.test(trimmed)));
   }
   return Object.freeze([...entries].sort());
+}
+
+const literalFile = (entry: unknown): entry is string =>
+  typeof entry === "string" && entry.trim().length > 0 && entry.length <= MAX_SCOPE_ENTRY_CHARS && !entry.includes("\0") && !GLOB.test(entry);
+
+export function normalizeSharedFiles(value: unknown, cwd: string): readonly string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > MAX_SHARED_FILES || !value.every(literalFile)) {
+    throw new Error(`shared must list at most ${MAX_SHARED_FILES} literal file paths of at most ${MAX_SCOPE_ENTRY_CHARS} characters.`);
+  }
+  const base = canonical(cwd);
+  const files = value.map((entry) => entry.trim()).map((entry) => canonical(isAbsolute(entry) ? resolve(entry) : resolve(base, entry)));
+  return Object.freeze([...new Set(files)].sort());
+}
+
+export function validSharedFiles(value: unknown, root: string): boolean {
+  if (!Array.isArray(value) || value.length > MAX_SHARED_FILES || !value.every(literalFile)) return false;
+  return value.every((file) => isAbsolute(file)) && scopeWithin(value, root);
 }
 
 const compiledScopes = new WeakMap<readonly string[], readonly (string | RegExp)[]>();

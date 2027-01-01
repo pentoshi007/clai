@@ -205,6 +205,7 @@ class SubagentAttempt {
     if (this.profile.mode === "implement") {
       this.implement = {
         workspace: input.workspace!, scope: run.scope!, authorize: input.authorize, siblings: input.siblings, onMutation: input.recordMutation, engagement: this.engagement,
+        checkClaims: input.claims?.check, grantClaims: input.claims?.grant, claimOwner: input.claims?.ownerOf,
       };
     }
     if (run.role) this.hacker = this.hackerContext(run, checkpoint);

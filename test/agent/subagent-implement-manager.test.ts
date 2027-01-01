@@ -9,6 +9,8 @@ import type { SubagentAssignment, SubagentIntegration, SubagentStore, SubagentWo
 import { gitExecutable } from "../../src/os/git-executable.js";
 import { FileGuard, fileVersions } from "../../src/tools/fs/file-versions.js";
 import { fileKey } from "../../src/tools/fs.js";
+import { claimRegistry } from "../../src/agent/subagents/claims.js";
+import { restoreSubagentRun, sanitizeSubagentRun } from "../../src/store/subagents.js";
 
 vi.mock("node:child_process", async (load) => {
   const actual = await load<typeof import("node:child_process")>();
@@ -35,12 +37,12 @@ const implement = (title: string, ...scope: string[]): SubagentAssignment => ({
   title, prompt: `Fix ${title}`, cwd, provider: "openai", model: "test", mode: "implement", scope: normalizeScope(scope, cwd),
 });
 
-function harness(integration: SubagentIntegration = { status: "applied", files: [{ path: "src/auth/login.ts", change: "modified" }] }, identity: "developer" | "hacker" = "developer") {
+function harness(integration: SubagentIntegration = { status: "applied", files: [{ path: "src/auth/login.ts", change: "modified" }] }, identity: "developer" | "hacker" = "developer", isolation: "worktree" | "shared" = "worktree") {
   const work: { input: SubagentWorkerInput; resolve: (report: string) => void; reject: (error: Error) => void }[] = [];
   const ops = {
-    prepare: vi.fn(async ({ id }: { id: string }): Promise<SubagentWorkspace> => ({
-      isolation: "worktree", source: cwd, checkout: join("/data/worktrees", id), cwd: join("/data/worktrees", id), base: "a".repeat(40),
-    })),
+    prepare: vi.fn(async ({ id }: { id: string }): Promise<SubagentWorkspace> => isolation === "shared"
+      ? { isolation: "shared", source: cwd, checkout: cwd, cwd }
+      : { isolation: "worktree", source: cwd, checkout: join("/data/worktrees", id), cwd: join("/data/worktrees", id), base: "a".repeat(40) }),
     integrate: vi.fn(async (_workspace: SubagentWorkspace, options: { hold?: boolean; force?: boolean }): Promise<SubagentIntegration> =>
       options.hold ? { status: "held", files: integration.files } : options.force ? { status: "applied", files: integration.files } : integration),
     remove: vi.fn(async () => undefined),
@@ -89,15 +91,51 @@ describe("implementation subagents in the manager", () => {
     expect(manager.start(implement("db", "src/db")).mode).toBe("implement");
   });
 
-  it("reports ownership of live scopes to block the parent's edits", async () => {
-    const { manager, work } = harness();
+  it("reports a live shared child's files as owned and lets the parent edit a worktree child's files", async () => {
+    const { manager, work } = harness(undefined, "developer", "shared");
     const run = manager.start(implement("auth", "src/auth"));
     expect(manager.ownerOf(join(cwd, "src/auth/login.ts"))?.id).toBe(run.id);
     expect(manager.ownerOf(join(cwd, "src/db/index.ts"))).toBeUndefined();
     await settle();
     work[0]!.resolve(REPORT);
     await manager.wait(run.id);
+    await settle();
     expect(manager.ownerOf(join(cwd, "src/auth/login.ts"))).toBeUndefined();
+    const worktree = harness();
+    worktree.manager.start(implement("db", "src/db"));
+    await settle();
+    expect(worktree.manager.ownerOf(join(cwd, "src/db/index.ts"))).toBeUndefined();
+  });
+
+  it("merges a claimed file as part of the child's scope and keeps claims across a store round trip", async () => {
+    const { manager, work, ops } = harness();
+    const first = manager.start(implement("auth", "src/auth"));
+    await settle();
+    const claimed = join(cwd, "src/shared/util.ts");
+    await expect(work[0]!.input.claims!.grant([claimed], "fs.write")).resolves.toEqual({ ok: true, note: `Claimed ${claimed}.` });
+    expect(manager.get(first.id)?.claims).toEqual([claimed]);
+    work[0]!.resolve(REPORT);
+    await manager.wait(first.id);
+    expect(ops.integrate.mock.calls[0]?.[1]).toMatchObject({ scope: [...normalizeScope(["src/auth"], cwd), claimed] });
+    const restored = restoreSubagentRun(JSON.parse(JSON.stringify(sanitizeSubagentRun(manager.get(first.id)!))), "parent");
+    expect(restored?.claims).toEqual([claimed]);
+  });
+
+  it("keeps a disposed manager's settling child's claims until its attempt ends", async () => {
+    const { manager, work } = harness(undefined, "developer", "shared");
+    const run = manager.start(implement("auth", "src/auth"));
+    await settle();
+    const claimed = join(cwd, "lib/util.ts");
+    await work[0]!.input.claims!.grant([claimed], "fs.write");
+    manager.dispose();
+    const owned = () => claimRegistry.ownerOf(claimed, { includeDescendants: false, sharedModeOnly: false });
+    expect(owned()?.id).toBe(run.id);
+    const next = harness(undefined, "developer", "shared");
+    expect(() => next.manager.start(implement("util", "lib"))).toThrow(/overlaps running subagent "auth"/);
+    work[0]!.reject(new Error("stopped"));
+    await settle();
+    expect(owned()).toBeUndefined();
+    expect(next.manager.start(implement("util", "lib")).mode).toBe("implement");
   });
 
   it("prepares an isolated workspace, passes siblings, and integrates a completed child", async () => {
@@ -302,7 +340,7 @@ it("revokes implementation on mode change without letting late completion merge"
   await settle();
   manager.setImplementationAllowed(false);
   expect(work[0]!.input.signal.aborted).toBe(true);
-  expect(manager.ownerOf(join(cwd, "src/auth/login.ts"))?.id).toBe(id);
+  expect(claimRegistry.ownerOf(join(cwd, "src/auth/login.ts"), { includeDescendants: false, sharedModeOnly: false })?.id).toBe(id);
   work[0]!.resolve(REPORT);
   await expect(manager.wait(id)).resolves.toMatchObject({ status: "stopped", integration: { status: "held" } });
   expect(ops.integrate.mock.calls[0]?.[1]).toMatchObject({ hold: true });
