@@ -1,14 +1,15 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HackerScopeGuard } from "../../src/agent/subagents/hacker-scope-guard.js";
+import { EngagementPolicyEngine } from "../../src/safety/engagement-policy.js";
 import type { EngagementScope } from "../../src/store/scope.js";
 import type { HackerSubagentRole } from "../../src/agent/subagents/hacker-types.js";
 
 const dirs: string[] = [];
 
-function fixture(role: HackerSubagentRole, scope?: EngagementScope) {
+function fixture(role: HackerSubagentRole, scope?: EngagementScope, engine?: EngagementPolicyEngine) {
   const targetDir = mkdtempSync(join(tmpdir(), "clai-scope-"));
   dirs.push(targetDir);
   const runDir = join(targetDir, ".clai-orchestration", "runs", "child-1");
@@ -19,7 +20,7 @@ function fixture(role: HackerSubagentRole, scope?: EngagementScope) {
   mkdirSync(join(targetDir, "submission", "F-01-login"), { recursive: true });
   const guard = new HackerScopeGuard({
     role, targetDir, runDir, sharedDir, ownedSurfaceIds: ["S-001"], parentFindingIds: ["F-01"],
-    sessionId: "sess-1", loadScope: async () => scope,
+    sessionId: "sess-1", loadScope: async () => scope, engine,
   });
   return { targetDir, runDir, sharedDir, guard };
 }
@@ -27,10 +28,47 @@ function fixture(role: HackerSubagentRole, scope?: EngagementScope) {
 const activeScope: EngagementScope = { authorizedTargets: ["api.example.test"], excludedTargets: ["excluded.example.test"] };
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 describe("hacker scope guard", () => {
+  it("meters one engagement rate across guards that share the session engine", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00Z") });
+    const engine = new EngagementPolicyEngine();
+    const rated = { ...activeScope, maxRate: 2 };
+    const [first, second] = [fixture("hacker_tester", rated, engine), fixture("hacker_tester", rated, engine)];
+    const probe = { name: "shell.exec", args: { command: "curl https://api.example.test/v1/users" } };
+    const notes: string[] = [];
+    const signal = new AbortController().signal;
+    const calls = [first.guard, second.guard, first.guard].map((guard) => guard.authorize(probe, signal, (note) => notes.push(note)));
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(notes).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    for (const release of await Promise.all(calls)) release();
+    expect(notes).toEqual(["Waited 0.5 s for the engagement rate limit (2/s)."]);
+    await expect(second.guard.authorize({ name: "shell.exec", args: { command: "curl https://excluded.example.test/" } }, signal)).rejects.toThrow(/explicitly excluded/);
+  });
+
+  it("bounds an engagement wait by the tool timeout and ends it on abort", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00Z") });
+    const engine = new EngagementPolicyEngine();
+    const { guard } = fixture("hacker_tester", { ...activeScope, maxConcurrency: 1 }, engine);
+    const held = await guard.authorize({ name: "shell.exec", args: { command: "curl https://api.example.test/" } });
+    const slow = guard.authorize({ name: "shell.exec", args: { command: "curl https://api.example.test/", timeoutMs: 1000 } }, new AbortController().signal);
+    const refused = expect(slow).rejects.toThrow("Not run: the engagement concurrency limit (1 at once) did not free within the tool timeout (1 s).");
+    await vi.advanceTimersByTimeAsync(1000);
+    await refused;
+    const controller = new AbortController();
+    const paused = guard.authorize({ name: "shell.exec", args: { command: "curl https://api.example.test/" } }, controller.signal);
+    controller.abort(new Error("paused"));
+    await expect(paused).rejects.toThrow("paused");
+    held();
+    const next = await guard.authorize({ name: "shell.exec", args: { command: "curl https://api.example.test/" } }, new AbortController().signal);
+    next();
+  });
+
   it("blocks out-of-scope and excluded hosts when the engagement scope is active", async () => {
     const { guard } = fixture("hacker_tester", activeScope);
     await expect(guard.authorize({ name: "shell.exec", args: { command: "curl https://api.example.test/v1/users" } })).resolves.toBeTypeOf("function");

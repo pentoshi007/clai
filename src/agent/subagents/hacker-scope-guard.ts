@@ -13,6 +13,7 @@ import { isCanonicalToolName } from "../../mcp/names.js";
 import { foldPathCase } from "../../os/case-folding.js";
 import { isMcpInvocation } from "../../tools/definitions.js";
 import type { ToolCall } from "../../types.js";
+import { clearEngagementActions } from "./child-engagement.js";
 import { findingNumber, ownsSurfaceFileName, type HackerSubagentRole } from "./hacker-types.js";
 import { checkWorkspaceTarget, mutationPaths, SHELL_TOOLS, shellWrites } from "./write-boundary.js";
 
@@ -162,7 +163,7 @@ export class HackerScopeGuard {
     this.engine = options.engine ?? new EngagementPolicyEngine();
   }
 
-  async authorize(call: ToolCall): Promise<() => void> {
+  async authorize(call: ToolCall, signal?: AbortSignal, onWait?: (note: string) => void): Promise<() => void> {
     if (MUTATIONS.has(call.name)) {
       for (const path of mutationPaths(call)) {
         await this.checkTarget(resolve(this.options.targetDir, path), false);
@@ -177,7 +178,7 @@ export class HackerScopeGuard {
       await this.checkMcpArguments(call.args ?? {});
       return noop;
     }
-    if (SHELL_TOOLS.has(call.name)) return this.checkShell(call);
+    if (SHELL_TOOLS.has(call.name)) return this.checkShell(call, signal, onWait);
     return noop;
   }
 
@@ -185,24 +186,16 @@ export class HackerScopeGuard {
     return this.options.loadScope ? this.options.loadScope() : loadScopeForSession(this.options.sessionId);
   }
 
-  private async checkShell(call: ToolCall): Promise<() => void> {
+  private async checkShell(call: ToolCall, signal: AbortSignal | undefined, onWait: ((note: string) => void) | undefined): Promise<() => void> {
     await this.checkShellWrites(call);
     const actions = engagementActionsForToolCall(call);
     if (this.options.role === "hacker_reviewer" && actions.length) {
       throw new Error("hacker_reviewer is offline: outbound target network is blocked. Analyze retained evidence only.");
     }
     if (!actions.length) return noop;
-    const scope = await this.scope();
-    const releases: (() => void)[] = [];
-    for (const action of actions) {
-      const lease = this.engine.acquire(scope, action);
-      if (!lease.decision.allowed) {
-        for (const release of releases) release();
-        throw new Error(outOfScopeToolMessage({ target: action.target, reason: lease.decision.reason, allowed: scope?.authorizedTargets }));
-      }
-      releases.push(lease.release);
-    }
-    return () => { for (const release of releases) release(); };
+    const { release, note } = await clearEngagementActions({ engine: this.engine, scope: await this.scope(), signal }, call, actions);
+    if (note) onWait?.(note);
+    return release;
   }
 
   private async checkShellWrites(call: ToolCall): Promise<void> {

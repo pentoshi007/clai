@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   actionFromUrl,
   EngagementPolicyEngine,
@@ -246,5 +246,79 @@ describe("engagement target-aware policy matrix", () => {
         },
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("engagement policy waits for free capacity", () => {
+  const app = actionFromUrl({ url: "https://app.test/api" });
+  const rated: EngagementScope = { authorizedTargets: ["app.test"], excludedTargets: ["admin.app.test"], maxRate: 2 };
+  const single: EngagementScope = { authorizedTargets: ["app.test"], maxConcurrency: 1 };
+  const live = () => new AbortController().signal;
+
+  afterEach(() => vi.useRealTimers());
+
+  it("waits for rate tokens in arrival order and reports the time waited", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00Z") });
+    const engine = new EngagementPolicyEngine();
+    const granted: number[] = [];
+    const leases = [1, 2, 3, 4].map((n) => engine.acquireReady(rated, app, live()).then((lease) => {
+      granted.push(n);
+      return lease;
+    }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(granted).toEqual([1, 2]);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(granted).toEqual([1, 2]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(granted).toEqual([1, 2, 3]);
+    await vi.advanceTimersByTimeAsync(500);
+    const results = await Promise.all(leases);
+    expect(granted).toEqual([1, 2, 3, 4]);
+    expect(results.map((lease) => lease.waitedMs)).toEqual([0, 0, 500, 1000]);
+    expect(results.every((lease) => lease.decision.allowed)).toBe(true);
+  });
+
+  it("waits for a concurrency slot that acquire and acquireReady leases share", async () => {
+    const engine = new EngagementPolicyEngine();
+    const first = engine.acquire(single, app);
+    const order: string[] = [];
+    const second = engine.acquireReady(single, app, live()).then((lease) => { order.push("second"); return lease; });
+    const third = engine.acquireReady(single, app, live()).then((lease) => { order.push("third"); return lease; });
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    expect(engine.acquire(single, app).decision.reason).toMatch(/concurrency/);
+    first.release();
+    (await second).release();
+    await third;
+    expect(order).toEqual(["second", "third"]);
+  });
+
+  it("cancels a wait on abort and serves the next caller", async () => {
+    const engine = new EngagementPolicyEngine();
+    const held = engine.acquire(single, app);
+    const controller = new AbortController();
+    const cancelled = engine.acquireReady(single, app, controller.signal);
+    const next = engine.acquireReady(single, app, live());
+    controller.abort(new Error("paused"));
+    await expect(cancelled).rejects.toThrow("paused");
+    held.release();
+    await expect(next).resolves.toMatchObject({ decision: { allowed: true } });
+    const aborted = new AbortController();
+    aborted.abort(new Error("stopped"));
+    await expect(engine.acquireReady(single, app, aborted.signal)).rejects.toThrow("stopped");
+  });
+
+  it("refuses scope violations and limits that can never free at once", async () => {
+    const engine = new EngagementPolicyEngine();
+    const held = engine.acquire(single, app);
+    const excluded = await engine.acquireReady({ ...single, excludedTargets: ["admin.app.test"] }, actionFromUrl({ url: "https://admin.app.test/" }), live());
+    expect(excluded).toMatchObject({ waitedMs: 0, decision: { allowed: false, reason: expect.stringMatching(/explicitly excluded/) } });
+    const unlisted = await engine.acquireReady(single, actionFromUrl({ url: "https://other.test/" }), live());
+    expect(unlisted.decision).toMatchObject({ allowed: false, reason: expect.stringMatching(/not authorized/) });
+    const closed = await engine.acquireReady({ ...rated, maxRate: 0 }, app, live());
+    expect(closed.decision).toMatchObject({ allowed: false, reason: "engagement rate limit reached" });
+    const none = await engine.acquireReady({ ...single, maxConcurrency: 0 }, app, live());
+    expect(none.decision).toMatchObject({ allowed: false, reason: "engagement concurrency limit reached" });
+    held.release();
   });
 });

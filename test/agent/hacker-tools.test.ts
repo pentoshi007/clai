@@ -6,6 +6,8 @@ import { executeHackerCall, formatHackerOutput, HACKER_ROLE_TOOL_NAMES, prepareH
 import { HackerScopeGuard } from "../../src/agent/subagents/hacker-scope-guard.js";
 import { HackerReferenceGate, supermanReferencePath } from "../../src/agent/subagents/hacker-references.js";
 import { HACKER_ROLES, type HackerSubagentRole } from "../../src/agent/subagents/hacker-types.js";
+import { actionFromUrl, EngagementPolicyEngine } from "../../src/safety/engagement-policy.js";
+import type { EngagementScope } from "../../src/store/scope.js";
 import type { ToolCall, ToolResult } from "../../src/types.js";
 
 const dirs: string[] = [];
@@ -86,6 +88,28 @@ describe("hacker tool preparation and execution", () => {
     expect(shell.args.timeoutMs).toBe(1_800_000);
     await expect(prepareHackerCall(ctx, { name: "plan.create", args: {} })).rejects.toThrow(/Tool denied: plan.create/);
     await expect(prepareHackerCall(ctx, { name: "turn.end", args: {} })).rejects.toThrow(/Tool denied: turn.end/);
+  });
+
+  it("appends the engagement wait to the tool result", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00Z") });
+    try {
+      const engine = new EngagementPolicyEngine();
+      const scope: EngagementScope = { authorizedTargets: ["api.example.test"], maxConcurrency: 1 };
+      const base = context("hacker_tester", { requiredReferences: [], authorize: async () => true });
+      const scopeGuard = new HackerScopeGuard({
+        role: "hacker_tester", targetDir: base.targetDir, runDir: base.runDir, sharedDir: base.sharedDir,
+        ownedSurfaceIds: ["S-001"], sessionId: "sess-1", loadScope: async () => scope, engine,
+      });
+      const held = engine.acquire(scope, actionFromUrl({ url: "https://api.example.test/" }));
+      const probe: ToolCall = { name: "shell.exec", args: { command: "curl https://api.example.test/v1/users" } };
+      const pending = executeHackerCall({ ...base, scopeGuard }, probe, async () => ok("done"), { signal: new AbortController().signal });
+      await vi.advanceTimersByTimeAsync(1500);
+      held.release();
+      const result = await pending;
+      expect(result.output).toBe("done\n\nWaited 1.5 s for the engagement concurrency limit (1 at once).");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reminds about unread required references without blocking the probe", async () => {

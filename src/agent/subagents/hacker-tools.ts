@@ -251,6 +251,10 @@ function mutationTargets(call: ToolCall): readonly string[] {
   return typeof args.path === "string" ? [args.path] : [];
 }
 
+function withNotes(result: ToolResult, notes: readonly string[]): ToolResult {
+  return notes.length ? { ...result, output: [result.output, ...notes].join("\n\n") } : result;
+}
+
 export async function executeHackerCall(
   context: HackerCallContext,
   call: ToolCall,
@@ -261,7 +265,8 @@ export async function executeHackerCall(
   if (!hackerRoleToolNames(context.role).has(call.name)) throw new Error(`Tool denied: ${call.name}`);
   const probing = (context.role === "hacker_recon" || context.role === "hacker_tester") && isOutboundTargetCall(call);
   const missing = probing ? context.references.missing(context.requiredReferences) : [];
-  const release = await context.scopeGuard.authorize(call);
+  const notes: string[] = [];
+  const release = await context.scopeGuard.authorize(call, options.signal, (note) => notes.push(note));
   try {
     await authorizeCall(context, call);
     options.signal?.throwIfAborted();
@@ -271,8 +276,8 @@ export async function executeHackerCall(
       for (const target of mutationTargets(call)) context.onMutation?.(target);
     }
     options.signal?.throwIfAborted();
-    if (!missing.length) return result;
-    return { ...result, output: `${result.output}\n\n${referenceReminder(missing)}` };
+    if (missing.length) notes.push(referenceReminder(missing));
+    return withNotes(result, notes);
   } finally {
     release();
   }

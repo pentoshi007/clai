@@ -30,6 +30,7 @@ import { emptyTargetScope, findingNumber, ownsSurfaceFileName, SubagentAdmission
 import { parseDebrief } from "./hacker-engines/debrief-parser.js";
 import { lintReporterSubmission } from "./reporter-lint.js";
 import { buildEngagementSummary, type CacheObservation } from "./engagement-summary.js";
+import type { EngagementPolicyEngine } from "../../safety/engagement-policy.js";
 import { mergeShard } from "./shard-merger.js";
 import { readSafeFile } from "./atomic-store.js";
 import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY } from "./types.js";
@@ -339,6 +340,7 @@ export class SubagentManager {
   private readonly askUser: SubagentWorkerInput["askUser"];
   private readonly requestSecret: SubagentWorkerInput["requestSecret"];
   private readonly acquirePrompt: SubagentWorkerInput["acquirePrompt"];
+  private readonly engagementPolicy: (() => EngagementPolicyEngine) | undefined;
   private readonly mcp: McpRuntime | undefined;
   private readonly workspaces: SubagentWorkspaceOps;
   private readonly leases = new HackerLeaseRegistry({ onChange: (leases) => this.persistLeases(leases) });
@@ -357,6 +359,7 @@ export class SubagentManager {
       askUser?: SubagentWorkerInput["askUser"];
       requestSecret?: SubagentWorkerInput["requestSecret"];
       acquirePrompt?: SubagentWorkerInput["acquirePrompt"];
+      engagementPolicy?: () => EngagementPolicyEngine;
       mcp?: McpRuntime | undefined;
       workspaces?: SubagentWorkspaceOps;
       identity?: () => Identity | undefined;
@@ -373,6 +376,7 @@ export class SubagentManager {
     this.askUser = options.askUser;
     this.requestSecret = options.requestSecret;
     this.acquirePrompt = options.acquirePrompt;
+    this.engagementPolicy = options.engagementPolicy;
     this.mcp = options.mcp;
     this.workspaces = options.workspaces ?? DEFAULT_WORKSPACE_OPS;
     this.restoreFromStore();
@@ -1554,6 +1558,7 @@ export class SubagentManager {
       return this.workerContext.run(true, () => this.worker({
         ...hooks, run: this.snapshot(child.run), identity: this.identity?.(), signal: controller.signal, followup, modelChain,
         ...(this.mcp ? { mcp: this.mcp } : {}),
+        engagementPolicy: this.engagementPolicy?.(),
         contextLimitTokens: () => child.run.contextLimitTokens,
         pause: pauser.signal,
         ...this.workerPrompts(child, AbortSignal.any([controller.signal, pauser.signal])),
