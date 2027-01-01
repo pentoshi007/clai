@@ -4,7 +4,7 @@ import type { SingleToolDeps } from "./deps.js";
 import { isCanonicalToolName } from "../../../mcp/names.js";
 import { safeCwd } from "../../../os/cwd.js";
 import { REA_SERVER } from "../../../rea/workflow.js";
-import { classifyToolCall, type RiskDecision } from "../../../safety/classifier.js";
+import { classifyToolCall, isPentestToolCall, type RiskDecision } from "../../../safety/classifier.js";
 import type { EngagementAction, PolicyLease } from "../../../safety/engagement-policy.js";
 import { getConfig, isHackerOrchestrationFeatureEnabled } from "../../../store/config.js";
 import { auditLog } from "../../../store/logs.js";
@@ -20,7 +20,8 @@ import { extractProjectRootFromPlan, getActiveProjectRoot, setActiveProjectRootI
 import { outOfScopeToolMessage } from "../../scope-context.js";
 import { loadSessionPlan } from "../../session-plan.js";
 import { isAbortError } from "../../session-policy.js";
-import { isMainAgentTargetCall } from "../../subagents/hacker-scope-guard.js";
+import { isMainAgentTargetCall, isOutboundTargetCall } from "../../subagents/hacker-scope-guard.js";
+import { isLiveSubagentRun } from "../../subagents/attention.js";
 import { isHackerOrchestrationActive } from "../../subagents/hacker-types.js";
 import { isSubagentTool, runSubagentTool, subagentWriteOwner } from "../../subagents/tools.js";
 import { TOOL_ABORT_GRACE_MS, applyDestinationCwd, isEvidenceWorkTool, toolHardBudgetMs, toolStallBudgetMs } from "../../task-evidence.js";
@@ -46,9 +47,10 @@ import { superviseToolExecution } from "./supervision.js";
 import { askUserQuestions } from "./user-questions.js";
 
 async function mainAgentTargetProbe(call: ToolCall, session: SingleToolDeps["session"]): Promise<boolean> {
-  if (call.name !== "web.fetch" && !isMcpInvocation(call.name)) return isMainAgentTargetCall(call, undefined, []);
+  const outbound = isOutboundTargetCall(call) || isMcpInvocation(call.name) || isPentestToolCall(call);
+  if (!outbound) return false;
   const scope = await loadScopeForSession(session.sessionId);
-  const hosts = session.subagents?.list().flatMap(run => run.role ? run.targetScope?.hosts ?? [] : []);
+  const hosts = session.subagents?.list().flatMap(run => run.role && isLiveSubagentRun(run) ? run.targetScope?.hosts ?? [] : []);
   return isMainAgentTargetCall(call, scope, hosts ?? []);
 }
 type Dispatch = Extract<ToolDispatchOutcome, { kind: "dispatch" }>;

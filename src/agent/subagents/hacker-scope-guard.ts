@@ -8,6 +8,7 @@ import {
   evaluateEngagementAction,
 } from "../../safety/engagement-policy.js";
 import { loadScopeForSession, scopeHasRules, scopeTargetStatus, type EngagementScope } from "../../store/scope.js";
+import { commandContainsNetworkScanner } from "../../safety/classifier.js";
 import { outOfScopeToolMessage } from "../scope-context.js";
 import { isCanonicalToolName } from "../../mcp/names.js";
 import { foldPathCase } from "../../os/case-folding.js";
@@ -102,11 +103,14 @@ export function isOutboundTargetCall(call: ToolCall): boolean {
   return engagementActionsForToolCall(call).length > 0;
 }
 
+function hostKnown(target: string, scope: EngagementScope | undefined, knownHosts: ReadonlySet<string>): boolean {
+  if (knownHosts.has(normPath(target))) return true;
+  return Boolean(scope && scopeHasRules(scope) && scopeTargetStatus(target, scope) === "authorized");
+}
+
 function urlHostKnown(url: string, scope: EngagementScope | undefined, knownHosts: ReadonlySet<string>): boolean {
   try {
-    const action = actionFromUrl({ url, method: "GET", phase: "enumeration", capability: "passive" });
-    if (knownHosts.has(normPath(action.target))) return true;
-    return Boolean(scope && scopeHasRules(scope) && scopeTargetStatus(action.target, scope) === "authorized");
+    return hostKnown(actionFromUrl({ url, method: "GET", phase: "enumeration", capability: "passive" }).target, scope, knownHosts);
   } catch {
     return false;
   }
@@ -153,7 +157,10 @@ export function isMainAgentTargetCall(call: ToolCall, scope: EngagementScope | u
     collectUrls(call.args, urls);
     return urls.some((url) => urlHostKnown(url, scope, known));
   }
-  return SHELL_TOOLS.has(call.name) && isOutboundTargetCall(call);
+  if (!SHELL_TOOLS.has(call.name)) return false;
+  const text = call.name === "terminal.send" ? call.args.text : call.args.command;
+  if (typeof text === "string" && commandContainsNetworkScanner(text)) return true;
+  return engagementActionsForToolCall(call).some((action) => hostKnown(action.target, scope, known));
 }
 
 export class HackerScopeGuard {

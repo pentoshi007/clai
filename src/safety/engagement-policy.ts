@@ -312,7 +312,7 @@ interface BareTarget {
 
 function bareTargets(command: string): BareTarget[] {
   return [...command.matchAll(
-    /(?:^|[\s'"=(,])((?:[a-z0-9-]+\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::(\d{1,5}))?(?=[\s'"),;]|$)/gi,
+    /(?:^|[\s'"=(,@])((?:[a-z0-9-]+\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::(\d{1,5}))?(?=[\s'"),;]|$)/gi,
   )]
     .map((match) => {
       const target = match[1];
