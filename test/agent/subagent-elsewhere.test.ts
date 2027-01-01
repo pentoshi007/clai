@@ -57,7 +57,7 @@ async function storedRun(store: FileSubagentStore, cwd: string): Promise<{ id: s
 
 async function foreignOwner(file: string, id: string, title: string): Promise<ReturnType<typeof spawn>> {
   const child = await sleeper();
-  const identity = await processIdentityTracker.captureAsync(child.pid!);
+  const identity = await processIdentityTracker.captureAsync(child.pid!, { refresh: true });
   writeFileSync(file, JSON.stringify({ version: 1, owners: [
     { pid: child.pid, ...(identity ? { identity } : {}), session: SESSION, id, title, entries: [], shared: [] },
   ] }));

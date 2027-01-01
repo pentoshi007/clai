@@ -241,7 +241,7 @@ describe("cross-process claim ledger", () => {
     const root = project();
     const file = join(project(), "claims.json");
     const pid = await sleeper();
-    const identity = await processIdentityTracker.captureAsync(pid);
+    const identity = await processIdentityTracker.captureAsync(pid, { refresh: true });
     writeFileSync(file, JSON.stringify({ version: 1, owners: [
       { pid, ...(identity ? { identity } : {}), session: "other", id: "x", title: "Foreign", entries: normalizeScope(["src"], root), shared: [] },
     ] }));
@@ -256,7 +256,7 @@ describe("cross-process claim ledger", () => {
     const root = project();
     const file = join(project(), "claims.json");
     const pid = await sleeper();
-    const identity = await processIdentityTracker.captureAsync(pid);
+    const identity = await processIdentityTracker.captureAsync(pid, { refresh: true });
     const index = normalizeScope(["src/index.ts"], root)[0]!;
     writeFileSync(file, JSON.stringify({ version: 1, owners: [
       { pid, ...(identity ? { identity } : {}), session: "other", id: "x", title: "Foreign", entries: [], shared: [index] },
@@ -271,7 +271,7 @@ describe("cross-process claim ledger", () => {
     const root = project();
     const file = join(project(), "claims.json");
     const pid = await sleeper();
-    const identity = await processIdentityTracker.captureAsync(pid);
+    const identity = await processIdentityTracker.captureAsync(pid, { refresh: true });
     const index = normalizeScope(["src/index.ts"], root)[0]!;
     writeFileSync(file, JSON.stringify({ version: 1, owners: [
       { pid, ...(identity ? { identity } : {}), session: "other", id: "x", title: "Foreign", entries: [], shared: [index] },
@@ -291,7 +291,7 @@ describe("cross-process claim ledger", () => {
     const root = project();
     const file = join(project(), "claims.json");
     const pid = await sleeper();
-    const identity = await processIdentityTracker.captureAsync(pid);
+    const identity = await processIdentityTracker.captureAsync(pid, { refresh: true });
     writeFileSync(file, JSON.stringify({ version: 1, owners: [
       { pid, ...(identity ? { identity } : {}), session: "other", id: "x", title: "Foreign", entries: normalizeScope(["src"], root), shared: [] },
     ] }));
@@ -321,7 +321,7 @@ describe("cross-process claim ledger", () => {
   it("reports a live foreign owner of a research child and ignores dead owners and its own process", async () => {
     const file = join(project(), "claims.json");
     const pid = await sleeper();
-    const identity = await processIdentityTracker.captureAsync(pid);
+    const identity = await processIdentityTracker.captureAsync(pid, { refresh: true });
     const gone = await exitedPid();
     writeFileSync(file, JSON.stringify({ version: 1, owners: [
       { pid: gone, session: "s", id: "dead", title: "Gone", entries: [], shared: [] },
