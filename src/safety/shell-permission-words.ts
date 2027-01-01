@@ -8,12 +8,28 @@ export interface PermissionWord {
 export interface PermissionSegment {
   readonly words: readonly PermissionWord[];
   readonly piped: boolean;
+  readonly heredoc?: string;
 }
 
 export interface PermissionSyntax {
   readonly segments: readonly PermissionSegment[];
   readonly uncertain: boolean;
   readonly successChain: boolean;
+}
+
+interface HeredocOwner {
+  readonly segment: number;
+  readonly stripTabs: boolean;
+}
+
+interface PendingHeredoc extends HeredocOwner {
+  readonly delimiter: string;
+}
+
+interface HeredocBody {
+  readonly text: string;
+  readonly next: number;
+  readonly terminated: boolean;
 }
 
 interface LexState {
@@ -27,10 +43,21 @@ interface LexState {
   uncertain: boolean;
   successChain: boolean;
   piped: boolean;
+  readsHeredocs: boolean;
+  delimiterFor: HeredocOwner | undefined;
+  heredocs: PendingHeredoc[];
 }
 
 const DYNAMIC_CHARS = new Set(["$", "`", "*", "?", "["]);
-const SEPARATOR_CHARS = new Set([";", "\n", "|", "&"]);
+const SEPARATOR_CHARS = new Set([";", "|", "&"]);
+const QUOTE_CHARS = new Set(["'", '"']);
+const GROUP_CHARS = new Set(["(", ")"]);
+
+function queueHeredoc(state: LexState): void {
+  if (!state.delimiterFor) return;
+  state.heredocs.push({ ...state.delimiterFor, delimiter: state.word });
+  state.delimiterFor = undefined;
+}
 
 function flushWord(state: LexState): void {
   if (state.started) {
@@ -39,6 +66,7 @@ function flushWord(state: LexState): void {
       dynamic: state.dynamic,
       ...(state.homeExpansion ? { homeExpansion: true } : {}),
     });
+    queueHeredoc(state);
   }
   state.word = "";
   state.started = false;
@@ -64,6 +92,15 @@ function dropLeadingFd(state: LexState): void {
   state.homeExpansion = false;
 }
 
+function readHeredocOperator(command: string, end: number, state: LexState): number {
+  const after = command[end + 1];
+  const suffix = after === "<" || after === "-" ? after : "";
+  state.uncertain = true;
+  if (state.readsHeredocs && suffix !== "<") state.delimiterFor = { segment: state.segments.length, stripTabs: suffix === "-" };
+  state.words.push({ value: `<<${suffix}`, dynamic: false, operator: true });
+  return end + suffix.length;
+}
+
 function readRedirect(command: string, index: number, state: LexState): number {
   const char = command[index]!;
   const next = command[index + 1];
@@ -79,9 +116,50 @@ function readRedirect(command: string, index: number, state: LexState): number {
   if (next === char || next === "&" || next === "|") {
     operator += command[++end];
   }
-  if (char === "<" && operator === "<<") state.uncertain = true;
+  if (operator === "<<") return readHeredocOperator(command, end, state);
   state.words.push({ value: operator, dynamic: false, operator: true });
   return end;
+}
+
+function readHeredocBody(command: string, start: number, heredoc: PendingHeredoc): HeredocBody {
+  const lines: string[] = [];
+  let position = start;
+  while (position < command.length) {
+    const newline = command.indexOf("\n", position);
+    const end = newline < 0 ? command.length : newline;
+    const raw = command.slice(position, end);
+    const line = heredoc.stripTabs ? raw.replace(/^\t+/, "") : raw;
+    position = end + 1;
+    if (line === heredoc.delimiter) return { text: lines.join("\n"), next: position, terminated: true };
+    lines.push(line);
+  }
+  return { text: lines.join("\n"), next: position, terminated: false };
+}
+
+function attachHeredoc(state: LexState, index: number, text: string): void {
+  const segment = state.segments[index]!;
+  state.segments[index] = { ...segment, heredoc: segment.heredoc === undefined ? text : `${segment.heredoc}\n${text}` };
+}
+
+function consumeHeredocBodies(command: string, start: number, state: LexState): number {
+  let position = start;
+  for (const heredoc of state.heredocs.splice(0)) {
+    const body = readHeredocBody(command, position, heredoc);
+    attachHeredoc(state, heredoc.segment, body.text);
+    if (!body.terminated) {
+      state.uncertain = true;
+      return command.length;
+    }
+    position = body.next;
+  }
+  return position - 1;
+}
+
+function consumeNewline(command: string, index: number, state: LexState): number {
+  state.successChain = false;
+  flushSegment(state, false);
+  state.delimiterFor = undefined;
+  return state.heredocs.length ? consumeHeredocBodies(command, index + 1, state) : index;
 }
 
 function consumeQuoted(state: LexState, char: string): void {
@@ -98,7 +176,7 @@ function consumeComment(command: string, index: number, state: LexState): number
   while (end < command.length && command[end] !== "\n") end++;
   state.successChain = false;
   flushSegment(state, false);
-  return end;
+  return end - 1;
 }
 
 function consumeSeparator(char: string, next: string | undefined, index: number, state: LexState): number {
@@ -119,22 +197,27 @@ function appendWordChar(char: string, next: string | undefined, state: LexState)
   state.word += char;
 }
 
+function startsRedirect(char: string, next: string | undefined): boolean {
+  return char === ">" || char === "<" || (char === "&" && next === ">");
+}
+
 function consumeUnquotedChar(command: string, index: number, state: LexState): number {
   const char = command[index]!;
   const next = command[index + 1];
-  if (char === "'" || char === '"') {
+  if (QUOTE_CHARS.has(char)) {
     state.started = true;
     state.quote = char;
     return index;
   }
   if (char === "#" && !state.started) return consumeComment(command, index, state);
-  if (char === ">" || char === "<" || (char === "&" && next === ">")) return readRedirect(command, index, state);
+  if (startsRedirect(char, next)) return readRedirect(command, index, state);
+  if (char === "\n") return consumeNewline(command, index, state);
   if (SEPARATOR_CHARS.has(char)) return consumeSeparator(char, next, index, state);
   if (/\s/.test(char)) {
     flushWord(state);
     return index;
   }
-  if (char === "(" || char === ")") {
+  if (GROUP_CHARS.has(char)) {
     state.uncertain = true;
     flushSegment(state, false);
     return index;
@@ -149,46 +232,45 @@ function consumeEscape(next: string | undefined, state: LexState): void {
   else if (next !== "\n") state.word += next;
 }
 
+function consumeChar(command: string, index: number, state: LexState): number {
+  const char = command[index]!;
+  if (char === "\\" && state.quote !== "'") {
+    consumeEscape(command[index + 1], state);
+    return index + 1;
+  }
+  if (state.quote) {
+    consumeQuoted(state, char);
+    return index;
+  }
+  return consumeUnquotedChar(command, index, state);
+}
+
+function consumeWindowsChar(command: string, index: number, state: LexState): number {
+  const char = command[index]!;
+  if (char === "^" && state.quote !== '"') {
+    const next = command[index + 1];
+    state.started = true;
+    if (next === undefined) state.uncertain = true;
+    else state.word += next;
+    return index + 1;
+  }
+  const literal = char === "\\" || char === "%" || (char === "'" && !state.quote);
+  if (!literal) return consumeChar(command, index, state);
+  if (char === "%") state.dynamic = true;
+  state.started = true;
+  state.word += char;
+  return index;
+}
+
 export function permissionShellSyntax(command: string, options: { readonly windowsShell?: boolean } = {}): PermissionSyntax {
   const windowsShell = options.windowsShell === true;
   const state: LexState = {
     segments: [], words: [], word: "", started: false, dynamic: false,
     homeExpansion: false, quote: "", uncertain: false, successChain: true, piped: false,
+    readsHeredocs: !windowsShell, delimiterFor: undefined, heredocs: [],
   };
   for (let i = 0; i < command.length; i++) {
-    const char = command[i]!;
-    if (windowsShell) {
-      if (char === "^" && state.quote !== '"') {
-        const next = command[++i];
-        state.started = true;
-        if (next === undefined) state.uncertain = true;
-        else state.word += next;
-        continue;
-      }
-      if (char === "\\") {
-        state.started = true;
-        state.word += char;
-        continue;
-      }
-      if (char === "%") {
-        state.started = true;
-        state.dynamic = true;
-        state.word += char;
-        continue;
-      }
-      if (char === "'" && !state.quote) {
-        state.started = true;
-        state.word += char;
-        continue;
-      }
-    }
-    if (char === "\\" && state.quote !== "'") {
-      consumeEscape(command[++i], state);
-    } else if (state.quote) {
-      consumeQuoted(state, char);
-    } else {
-      i = consumeUnquotedChar(command, i, state);
-    }
+    i = windowsShell ? consumeWindowsChar(command, i, state) : consumeChar(command, i, state);
   }
   if (state.quote) state.uncertain = true;
   flushSegment(state, false);
