@@ -11,6 +11,7 @@ import type { WorkerActivity } from "./worker-activity.js";
 import type { WorkerSlice } from "./worker-budget.js";
 import type { SubagentModelRoute } from "./model-chain.js";
 import type { SubagentWorkerInput } from "./types.js";
+import type { ChildEngagement } from "./child-engagement.js";
 
 const NETWORK_READS: ReadonlySet<string> = new Set(["web.search", "web.fetch"]);
 const NETWORK_READ_CONCURRENCY = 6;
@@ -53,6 +54,7 @@ export interface WorkerToolPorts {
   readonly activity: WorkerActivity;
   readonly emit: SubagentWorkerInput["emit"];
   readonly route: () => SubagentModelRoute;
+  readonly engagement: ChildEngagement;
 }
 
 export class WorkerTools {
@@ -142,7 +144,7 @@ export class WorkerTools {
     const options = this.runOptions(call, index);
     if (implement) return executeImplementCall(implement, call, runToolCall, options);
     if (hacker) return executeHackerCall(hacker, call, runToolCall, options);
-    return executeReadOnlyCall(root, call, runToolCall, options);
+    return executeReadOnlyCall(root, call, runToolCall, options, this.ports.engagement);
   }
 
   private runOptions(call: ToolCall, index: number) {

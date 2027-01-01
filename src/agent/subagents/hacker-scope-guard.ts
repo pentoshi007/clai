@@ -13,7 +13,7 @@ import { isCanonicalToolName } from "../../mcp/names.js";
 import { foldPathCase } from "../../os/case-folding.js";
 import { isMcpInvocation } from "../../tools/definitions.js";
 import type { ToolCall } from "../../types.js";
-import { clearEngagementActions } from "./child-engagement.js";
+import { assertFetchTargetAllowed, clearEngagementActions } from "./child-engagement.js";
 import { findingNumber, ownsSurfaceFileName, type HackerSubagentRole } from "./hacker-types.js";
 import { checkWorkspaceTarget, mutationPaths, SHELL_TOOLS, shellWrites } from "./write-boundary.js";
 
@@ -211,22 +211,13 @@ export class HackerScopeGuard {
     }
   }
 
-  private assertWebFetchScope(scope: EngagementScope | undefined, target: string): void {
-    if (scope?.configurationError) {
-      throw new Error(outOfScopeToolMessage({ target, reason: "engagement scope configuration is invalid or unreadable" }));
-    }
-    if (scope && scopeTargetStatus(target, scope) === "excluded") {
-      throw new Error(outOfScopeToolMessage({ target, reason: `target is explicitly excluded: ${target}`, allowed: scope.authorizedTargets }));
-    }
-  }
-
   private async checkWebFetch(call: ToolCall): Promise<void> {
     const url = typeof call.args.url === "string" ? call.args.url : "";
     if (!url) return;
     const method = typeof call.args.method === "string" && call.args.method.trim() ? call.args.method.trim() : "GET";
     const action = actionFromUrl({ url, method, phase: "enumeration", capability: "passive" });
     const scope = await this.scope();
-    this.assertWebFetchScope(scope, action.target);
+    assertFetchTargetAllowed(scope, action.target);
     if (this.options.role === "hacker_reviewer" && scope && scopeHasRules(scope) && scopeTargetStatus(action.target, scope) === "authorized") {
       throw new Error("hacker_reviewer is offline: fetching in-scope targets is blocked. Use public advisories and documentation only.");
     }
@@ -256,7 +247,7 @@ export class HackerScopeGuard {
 
   private checkOfflineMcpUrl(scope: EngagementScope | undefined, url: string): void {
     const action = actionFromUrl({ url, method: "GET", phase: "enumeration", capability: "passive" });
-    this.assertWebFetchScope(scope, action.target);
+    assertFetchTargetAllowed(scope, action.target);
     if (this.options.role === "hacker_reviewer" && scope && scopeHasRules(scope) && scopeTargetStatus(action.target, scope) === "authorized") {
       throw new Error("hacker_reviewer is offline: contacting in-scope targets via MCP is blocked. Use retained evidence and public documentation only.");
     }

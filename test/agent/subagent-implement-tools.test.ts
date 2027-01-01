@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { executeImplementCall, IMPLEMENT_TOOLS, prepareImplementCall, type ImplementCallContext } from "../../src/agent/subagents/implement-tools.js";
 import { normalizeScope } from "../../src/agent/subagents/scope.js";
 import type { SubagentWorkspace } from "../../src/agent/subagents/types.js";
+import { EngagementPolicyEngine } from "../../src/safety/engagement-policy.js";
+import { releaseSessionScope, saveSessionScope } from "../../src/store/scope.js";
+import type { ToolCall } from "../../src/types.js";
 
 const source = resolve("/repo");
 const checkout = resolve("/data/worktrees/abc/child");
@@ -115,6 +118,32 @@ describe("implementation tool confinement", () => {
     await executeImplementCall(ctx, prepared, execute, {});
     expect(ctx.authorize).toHaveBeenCalledWith({ name: "fs.delete", args: { path: join(source, "src/auth/old.ts") } }, expect.objectContaining({ level: "confirm" }));
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({ args: { path: join(checkout, "src/auth/old.ts") } }), expect.anything());
+  });
+
+  it("applies the session engagement scope to web.fetch and curl", async () => {
+    const scoped = `implement-scope-${process.pid}-${Date.now()}`;
+    const unscoped = `${scoped}-none`;
+    await saveSessionScope(scoped, { authorizedTargets: ["api.example.test"], excludedTargets: ["excluded.example.test"] });
+    await saveSessionScope(unscoped, { authorizedTargets: [] });
+    try {
+      const engagement = (sessionId: string) => ({ sessionId, engine: new EngagementPolicyEngine(), signal: new AbortController().signal });
+      const execute = vi.fn(async () => ({ ok: true, output: "ran" }));
+      const ctx: ImplementCallContext = { ...context(), engagement: engagement(scoped) };
+      const fetch: ToolCall = { name: "web.fetch", args: { url: "https://excluded.example.test/" } };
+      const curl = await prepareImplementCall(ctx, { name: "shell.exec", args: { command: "curl -s https://excluded.example.test/" } });
+      const unlisted = await prepareImplementCall(ctx, { name: "shell.exec", args: { command: "curl -s https://other.example.test/" } });
+      const excludedText = "OUT_OF_SCOPE: tool call was not run for excluded.example.test: target is explicitly excluded: excluded.example.test.";
+      await expect(executeImplementCall(ctx, fetch, execute, {})).rejects.toThrow(excludedText);
+      await expect(executeImplementCall(ctx, curl, execute, {})).rejects.toThrow(excludedText);
+      await expect(executeImplementCall(ctx, unlisted, execute, {})).rejects.toThrow("target is not authorized: other.example.test");
+      expect(execute).not.toHaveBeenCalled();
+      const open: ImplementCallContext = { ...context(), engagement: engagement(unscoped) };
+      await expect(executeImplementCall(open, fetch, execute, {})).resolves.toMatchObject({ ok: true, output: "ran" });
+      await expect(executeImplementCall(open, curl, execute, {})).resolves.toMatchObject({ ok: true, output: "ran" });
+    } finally {
+      await releaseSessionScope(scoped).catch(() => undefined);
+      await releaseSessionScope(unscoped).catch(() => undefined);
+    }
   });
 
   it("records a committed shared mutation even when cancellation arrives mid-write", async () => {

@@ -26,6 +26,7 @@ import { runSubagent } from "../../src/agent/subagents/worker.js";
 import { WORKER_IDLE_MS } from "../../src/agent/subagents/worker-budget.js";
 import { estimateMessagesTokens, estimateToolSchemaTokens } from "../../src/agent/request-accounting.js";
 import { cachePolicyFields } from "../../src/llm/cache-policy-fields.js";
+import { releaseSessionScope, saveSessionScope } from "../../src/store/scope.js";
 
 const REPORT = `Status: complete
 ## Findings
@@ -92,6 +93,22 @@ describe("isolated read-only subagent worker", () => {
   afterEach(async () => {
     vi.useRealTimers();
     await rm(temporary, { recursive: true, force: true });
+  });
+
+  it("applies the parent session's engagement scope to a research child's web.fetch", async () => {
+    const parentSessionId = `worker-scope-${process.pid}-${Date.now()}`;
+    await saveSessionScope(parentSessionId, { authorizedTargets: ["api.example.test"], excludedTargets: ["excluded.example.test"] });
+    try {
+      vi.mocked(streamWithProvider)
+        .mockResolvedValueOnce(completion("", [call("web.fetch", { url: "https://excluded.example.test/" }, "fetch")]))
+        .mockResolvedValueOnce(completion());
+      await expect(runSubagent({ ...input, run: { ...input.run, parentSessionId } })).resolves.toBe(REPORT);
+      expect(runToolCall).not.toHaveBeenCalled();
+      const result = vi.mocked(streamWithProvider).mock.calls[1]![0].messages.find((message) => message.toolCallId === "fetch");
+      expect(result?.content).toContain("OUT_OF_SCOPE: tool call was not run for excluded.example.test: target is explicitly excluded");
+    } finally {
+      await releaseSessionScope(parentSessionId).catch(() => undefined);
+    }
   });
 
   it.each([true, false])("gates vault contents without saving them to checkpoints or activity (approved=%s)", async approved => {

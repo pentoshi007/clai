@@ -35,6 +35,8 @@ import { promptBlockText } from "./mailbox.js";
 import { COMPACT_CONTEXT_LIMIT, HACKER_PROFILES, hackerSystemFor } from "./hacker-profiles.js";
 import { HACKER_WORKER_REMINDER, buildWrapUpPrompt, childResponderContextMessage } from "./hacker-worker-core.js";
 import { HackerScopeGuard } from "./hacker-scope-guard.js";
+import type { ChildEngagement } from "./child-engagement.js";
+import { EngagementPolicyEngine } from "../../safety/engagement-policy.js";
 import { HackerReferenceGate, ensureSupermanSkillMaterialized, resolveRequiredReferences, supermanSkillMeta } from "./hacker-references.js";
 import { loadSupermanSkillContextBlock, stripHiddenSupermanSection, SUPERMAN_HIDDEN_END, SUPERMAN_HIDDEN_START, SUPERMAN_SKILL_NAME } from "../../skills/superman-auto.js";
 import { executeHackerCall, formatHackerOutput, hackerToolsForRoute, prepareHackerCall, type HackerCallContext } from "./hacker-tools.js";
@@ -172,6 +174,7 @@ class SubagentAttempt {
   private readonly sessionId: string;
   private readonly activity: WorkerActivity;
   private readonly executor: WorkerTools;
+  private readonly engagement: ChildEngagement;
   private readonly subagentMcp?: SubagentMcp | undefined;
   private mcpContext?: ReturnType<SubagentMcp["turnContext"]> | undefined;
   private toolsRouteKey = "";
@@ -195,8 +198,11 @@ class SubagentAttempt {
     this.meter = new HistoryTokenMeter(this.messages);
     this.repeats = new RepeatGuard(checkpoint?.repeatedEvidence);
     this.pendingFollowup = initialFollowup(run.followup, checkpoint, followup);
+    this.engagement = { sessionId: run.parentSessionId, engine: input.engagementPolicy ?? new EngagementPolicyEngine(), signal };
     if (this.profile.mode === "implement") {
-      this.implement = { workspace: input.workspace!, scope: run.scope!, authorize: input.authorize, siblings: input.siblings, onMutation: input.recordMutation };
+      this.implement = {
+        workspace: input.workspace!, scope: run.scope!, authorize: input.authorize, siblings: input.siblings, onMutation: input.recordMutation, engagement: this.engagement,
+      };
     }
     if (run.role) this.hacker = this.hackerContext(run, checkpoint);
     this.subagentMcp = subagentMcpFor(input, this.hacker);
@@ -220,7 +226,7 @@ class SubagentAttempt {
       onLoopReset: () => this.repeats.forget(),
     });
     return new WorkerTools({
-      root, signal, slice, sessionId, implement, hacker, research, activity, session, mcp: this.subagentMcp,
+      root, signal, slice, sessionId, implement, hacker, research, activity, session, mcp: this.subagentMcp, engagement: this.engagement,
       requestSecret: this.identity === "developer" && !hacker ? input.requestSecret : undefined,
       emit: event => input.emit(event), route: () => this.candidates[this.routeIndex]!,
     });
@@ -239,7 +245,7 @@ class SubagentAttempt {
       sessionId: run.parentSessionId,
       references: new HackerReferenceGate(checkpoint?.readReferences ?? []),
       scopeGuard: new HackerScopeGuard({
-        role, targetDir, projectRoot: run.cwd, runDir, sharedDir, ownedSurfaceIds, parentFindingIds, sessionId: run.parentSessionId, engine: this.input.engagementPolicy,
+        role, targetDir, projectRoot: run.cwd, runDir, sharedDir, ownedSurfaceIds, parentFindingIds, sessionId: run.parentSessionId, engine: this.engagement.engine,
       }),
       authorize: this.input.authorize,
       onMutation: this.input.recordMutation,

@@ -1,12 +1,14 @@
 import {
+  actionFromUrl,
+  engagementActionsForToolCall,
   evaluateEngagementAction,
   type EngagementAction,
   type EngagementPolicyEngine,
   type ReadyPolicyLease,
 } from "../../safety/engagement-policy.js";
-import type { EngagementScope } from "../../store/scope.js";
+import { loadScopeForSession, scopeHasRules, scopeTargetStatus, type EngagementScope } from "../../store/scope.js";
 import { DEFAULT_SHELL_TIMEOUT_MS } from "../../tools/shell/timeout.js";
-import type { ToolCall } from "../../types.js";
+import type { ToolCall, ToolResult } from "../../types.js";
 import { outOfScopeToolMessage } from "../scope-context.js";
 
 export interface EngagementGate {
@@ -19,6 +21,14 @@ export interface EngagementClearance {
   readonly release: () => void;
   readonly note?: string;
 }
+
+export interface ChildEngagement {
+  readonly sessionId: string;
+  readonly engine: EngagementPolicyEngine;
+  readonly signal: AbortSignal;
+}
+
+export const NO_ENGAGEMENT: EngagementClearance = { release: () => undefined };
 
 const seconds = (ms: number): string => String(Math.max(0.1, Math.ceil(ms / 100) / 10));
 
@@ -71,4 +81,35 @@ export async function clearEngagementActions(gate: EngagementGate, call: ToolCal
   }
   const waitedMs = Math.max(0, ...leases.map((lease) => lease.waitedMs));
   return waitedMs > 0 ? { release, note: `Waited ${seconds(waitedMs)} s for the ${limitLabel(scope)}.` } : { release };
+}
+
+export function assertFetchTargetAllowed(scope: EngagementScope | undefined, target: string): void {
+  if (scope?.configurationError) {
+    throw new Error(outOfScopeToolMessage({ target, reason: "engagement scope configuration is invalid or unreadable" }));
+  }
+  if (scope && scopeTargetStatus(target, scope) === "excluded") {
+    throw new Error(outOfScopeToolMessage({ target, reason: `target is explicitly excluded: ${target}`, allowed: scope.authorizedTargets }));
+  }
+}
+
+function fetchTarget(call: ToolCall): string | undefined {
+  const url = call.args.url;
+  return typeof url === "string" && url ? actionFromUrl({ url }).target : undefined;
+}
+
+export async function checkChildEngagement(call: ToolCall, context: ChildEngagement): Promise<EngagementClearance> {
+  const target = call.name === "web.fetch" ? fetchTarget(call) : undefined;
+  const actions = call.name === "web.fetch" ? [] : engagementActionsForToolCall(call);
+  if (!target && !actions.length) return NO_ENGAGEMENT;
+  const scope = await loadScopeForSession(context.sessionId);
+  if (!scope?.configurationError && !scopeHasRules(scope)) return NO_ENGAGEMENT;
+  if (target) {
+    assertFetchTargetAllowed(scope, target);
+    return NO_ENGAGEMENT;
+  }
+  return clearEngagementActions({ engine: context.engine, scope, signal: context.signal }, call, actions);
+}
+
+export function withEngagementNote(result: ToolResult, clearance: EngagementClearance): ToolResult {
+  return clearance.note ? { ...result, output: `${result.output}\n\n${clearance.note}` } : result;
 }

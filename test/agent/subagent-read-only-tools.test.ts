@@ -4,8 +4,35 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getActiveProjectRoot } from "../../src/agent/project-root.js";
 import { boundedOutput, executeReadOnlyCall, formatWorkerOutput, prepareReadOnlyCall, READ_ONLY_TOOLS } from "../../src/agent/subagents/read-only-tools.js";
+import { outOfScopeToolMessage } from "../../src/agent/scope-context.js";
+import { EngagementPolicyEngine } from "../../src/safety/engagement-policy.js";
+import { releaseSessionScope, saveSessionScope } from "../../src/store/scope.js";
 import { runToolCall } from "../../src/tools/registry.js";
 import type { ToolCall } from "../../src/types.js";
+
+describe("engagement scope for research children", () => {
+  const sessions: string[] = [];
+  const engagement = (sessionId: string) => ({ sessionId, engine: new EngagementPolicyEngine(), signal: new AbortController().signal });
+
+  afterEach(async () => {
+    for (const sessionId of sessions.splice(0)) await releaseSessionScope(sessionId).catch(() => undefined);
+  });
+
+  it("refuses web.fetch to an excluded host with the main agent's text and changes nothing without a scope", async () => {
+    const scoped = `research-scope-${process.pid}-${Date.now()}`;
+    const unscoped = `${scoped}-none`;
+    sessions.push(scoped, unscoped);
+    await saveSessionScope(scoped, { authorizedTargets: ["api.example.test"], excludedTargets: ["excluded.example.test"] });
+    await saveSessionScope(unscoped, { authorizedTargets: [] });
+    const execute = vi.fn(async () => ({ ok: true, output: "fetched" }));
+    const excluded: ToolCall = { name: "web.fetch", args: { url: "https://excluded.example.test/" } };
+    const refusal = outOfScopeToolMessage({ target: "excluded.example.test", reason: "target is explicitly excluded: excluded.example.test", allowed: ["api.example.test"] });
+    await expect(executeReadOnlyCall("/repo", excluded, execute, {}, engagement(scoped))).rejects.toThrow(refusal);
+    expect(execute).not.toHaveBeenCalled();
+    await expect(executeReadOnlyCall("/repo", { name: "web.fetch", args: { url: "https://docs.example.org/" } }, execute, {}, engagement(scoped))).resolves.toMatchObject({ ok: true });
+    await expect(executeReadOnlyCall("/repo", excluded, execute, {}, engagement(unscoped))).resolves.toMatchObject({ ok: true, output: "fetched" });
+  });
+});
 
 describe("child tools for context gathering", () => {
   let root: string;

@@ -9,6 +9,7 @@ import { prepareReadOnlyCall, READ_ONLY_TOOLS, workerToolResult, type ReadOnlyRe
 import { displayScope, scopeContains } from "./scope.js";
 import { checkWorkspaceTarget, shellWrites } from "./write-boundary.js";
 import { childCommandRefusal } from "./child-shell-policy.js";
+import { checkChildEngagement, NO_ENGAGEMENT, withEngagementNote, type ChildEngagement } from "./child-engagement.js";
 import { workerInspectionCommand } from "./inspection.js";
 import type { SubagentSibling, SubagentToolAuthorizer, SubagentWorkspace } from "./types.js";
 import { isLinkedPath, rewriteWorkspaceCommand, sourcePath, sourceWorkspaceCommand, workspacePath } from "./workspace.js";
@@ -47,6 +48,7 @@ export interface ImplementCallContext {
   readonly authorize?: SubagentToolAuthorizer | undefined;
   readonly siblings?: (() => readonly SubagentSibling[]) | undefined;
   readonly onMutation?: ((path: string) => void) | undefined;
+  readonly engagement?: ChildEngagement | undefined;
 }
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -178,6 +180,30 @@ const readsInsideWorkspace = (context: ImplementCallContext, call: ToolCall): bo
   return paths.length > 0 && paths.every((path) => sourcePath(context.workspace, resolve(path)) !== undefined);
 };
 
+function mutationTargets(call: ToolCall): unknown[] {
+  const args = record(call.args);
+  return call.name === "fs.writeMany" && Array.isArray(args.files) ? args.files.map((file) => record(file).path) : [args.path];
+}
+
+async function checkCallTargets(context: ImplementCallContext, call: ToolCall): Promise<void> {
+  const { checkout } = context.workspace;
+  if (MUTATIONS.has(call.name)) {
+    for (const target of mutationTargets(call)) await checkWorkspaceTarget(checkout, writablePath(context, target));
+    return;
+  }
+  const cwd = call.args.cwd;
+  if (call.name === "shell.exec" && typeof cwd === "string" && cwd !== checkout) await checkWorkspaceTarget(checkout, cwd);
+}
+
+function recordMutations(context: ImplementCallContext, call: ToolCall): void {
+  const { workspace } = context;
+  for (const target of mutationTargets(call)) {
+    if (typeof target !== "string") continue;
+    const original = workspace.isolation === "shared" ? target : sourcePath(workspace, target);
+    if (original) context.onMutation?.(original);
+  }
+}
+
 export async function executeImplementCall(
   context: ImplementCallContext,
   call: ToolCall,
@@ -187,25 +213,18 @@ export async function executeImplementCall(
   options.signal?.throwIfAborted();
   if (!IMPLEMENT_TOOL_NAMES.has(call.name)) throw new Error(`Tool denied: ${call.name}`);
   await authorize(context, call);
-  const args = record(call.args);
-  const targets = call.name === "fs.writeMany" && Array.isArray(args.files) ? args.files.map((file) => record(file).path) : [args.path];
-  if (MUTATIONS.has(call.name)) {
-    for (const target of targets) await checkWorkspaceTarget(context.workspace.checkout, writablePath(context, target));
-  } else if (call.name === "shell.exec" && typeof args.cwd === "string" && args.cwd !== context.workspace.checkout) {
-    await checkWorkspaceTarget(context.workspace.checkout, args.cwd);
-  }
+  await checkCallTargets(context, call);
   options.signal?.throwIfAborted();
-  const confirmed = !MUTATIONS.has(call.name) && call.name !== "shell.exec" && readsInsideWorkspace(context, call);
-  const result = await execute(call, { ...options, ...(confirmed ? { confirmed: true } : {}) });
-  if (result.ok && MUTATIONS.has(call.name)) {
-    for (const target of targets) {
-      if (typeof target !== "string") continue;
-      const original = context.workspace.isolation === "shared" ? target : sourcePath(context.workspace, target);
-      if (original) context.onMutation?.(original);
-    }
+  const clearance = context.engagement ? await checkChildEngagement(call, context.engagement) : NO_ENGAGEMENT;
+  try {
+    const confirmed = !MUTATIONS.has(call.name) && call.name !== "shell.exec" && readsInsideWorkspace(context, call);
+    const result = await execute(call, { ...options, ...(confirmed ? { confirmed: true } : {}) });
+    if (result.ok && MUTATIONS.has(call.name)) recordMutations(context, call);
+    options.signal?.throwIfAborted();
+    return withEngagementNote(workerToolResult(call.name, result), clearance);
+  } finally {
+    clearance.release();
   }
-  options.signal?.throwIfAborted();
-  return workerToolResult(call.name, result);
 }
 
 export function isImplementMutation(name: string): boolean {
