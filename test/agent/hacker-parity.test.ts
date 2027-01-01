@@ -129,7 +129,8 @@ describe("solo hacker parity — tools, prompts and reports", () => {
       for (const tool of ["plan.create", "task.add", "task.update", "subagent.start", "agent.handoff", "turn.end", "orchestration.status", "subagent.reviewDone"]) {
         expect(names.has(tool), `${role} ${tool}`).toBe(false);
       }
-      for (const tool of ["main.send", "user.ask", "job.read", "loop.reset", "instructions.record", "skill.load", "skill.list"]) {
+      for (const tool of ["instructions.record", "mcp.add", "mcp.login"]) expect(names.has(tool)).toBe(false);
+      for (const tool of ["main.send", "user.ask", "job.read", "loop.reset", "skill.load", "skill.list"]) {
         expect(names.has(tool), `${role} ${tool}`).toBe(true);
       }
     }

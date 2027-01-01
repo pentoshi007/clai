@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SessionController } from "../../src/app/controllers/session-controller.js";
 import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
@@ -12,11 +15,13 @@ import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY, SUBAGENT_CALL_LIMITS,
 
 const managers: SubagentManager[] = [];
 const sessions: SessionController[] = [];
+const tempDirs: string[] = [];
 const tick = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
 
 afterEach(async () => {
   for (const manager of managers.splice(0)) manager.dispose();
   for (const session of sessions.splice(0)) session.dispose();
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   await tick();
 });
 
@@ -74,8 +79,8 @@ describe("developer and solo hacker invariants", () => {
     expect(subagentReasoning("research")).toBe(highestReasoningPreference);
     expect(subagentReasoning("implement")).toBe(highestReasoningPreference);
     expect(SUBAGENT_CALL_LIMITS).toEqual({ research: 150, implement: 300 });
-    expect(DEFAULT_SUBAGENT_CAPACITY).toBe(3);
-    expect(MAX_SUBAGENT_CAPACITY).toBe(6);
+    expect(DEFAULT_SUBAGENT_CAPACITY).toBe(6);
+    expect(MAX_SUBAGENT_CAPACITY).toBe(15);
   });
 
   it("never runs a hacker role on the lowest reasoning preference", () => {
@@ -137,12 +142,12 @@ describe("hacker assignment metadata", () => {
 
   it("reconciles capacity for hacker orchestration and restores the user limit", () => {
     const { manager } = controlled();
-    expect(manager.capacity).toBe(3);
+    expect(manager.capacity).toBe(6);
     manager.reconcileHackerCapacity(true);
-    expect(manager.capacity).toBe(4);
-    expect(manager.userCapacity).toBe(3);
+    expect(manager.capacity).toBe(6);
+    expect(manager.userCapacity).toBe(6);
     manager.setCapacity(2);
-    expect(manager.capacity).toBe(4);
+    expect(manager.capacity).toBe(2);
     expect(manager.userCapacity).toBe(2);
     manager.reconcileHackerCapacity(false);
     expect(manager.capacity).toBe(2);
@@ -195,14 +200,17 @@ describe("identity switch guard", () => {
 
   it("refuses to switch identity while an unacknowledged hacker report remains", () => {
     const sessionId = `hacker-identity-guard-${++parentCounter}`;
+    const targetDir = mkdtempSync(join(tmpdir(), "clai-baseline-guard-"));
+    tempDirs.push(targetDir);
     createSubagentStore().save({
       id: "hacker-child", parentSessionId: sessionId, title: "Recon", prompt: "Map the estate",
-      cwd: process.cwd(), provider: "openai", model: "test-model", attempt: 1, status: "completed",
+      cwd: targetDir, provider: "openai", model: "test-model", attempt: 1, status: "completed",
       report: "Status: complete\n## Summary\nDone", recovery: "history", createdAt: 1, updatedAt: 1, events: [],
-      role: "hacker_recon", targetDir: process.cwd(),
+      role: "hacker_recon", targetDir,
     });
     const session = setup(`hacker-identity-guard-${++parentCounter}`);
     session.loadHistory([], { sessionId, identity: "hacker" });
+    expect(existsSync(join(targetDir, ".clai-orchestration", "leases.json"))).toBe(false);
     expect(session.identity).toBe("hacker");
     expect(session.subagents.pendingResults()).toHaveLength(1);
     expect(session.setIdentity("developer")).toBe(false);
@@ -211,12 +219,12 @@ describe("identity switch guard", () => {
     expect(session.setIdentity("developer")).toBe(true);
   });
 
-  it("raises capacity for hacker orchestration and restores it on disable", () => {
+  it("keeps the same default capacity across orchestration toggles", () => {
     const session = setup(`hacker-capacity-${++parentCounter}`);
     session.setIdentity("hacker");
     session.setOrchestrationEnabled(true);
-    expect(session.subagents.capacity).toBe(4);
+    expect(session.subagents.capacity).toBe(6);
     session.setOrchestrationEnabled(false);
-    expect(session.subagents.capacity).toBe(3);
+    expect(session.subagents.capacity).toBe(6);
   });
 });

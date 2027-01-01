@@ -144,7 +144,7 @@ describe("shared orchestration commands", () => {
     const command = buildDefaultCommandRegistry().get("orchestrator");
     expect(command?.name).toBe("orchestrator");
     expect(command?.description).toBe("show delegation status, configure subagent models and strategy, or turn subagents on/off");
-    expect(command?.usage).toBe("[on|off|status|models|limit [1-6]|strategy [auto|peer|tiered]]");
+    expect(command?.usage).toBe("[on|off|status|models|limit [1-15]|strategy [auto|peer|tiered]]");
   });
 
   it("lets the user control concurrency independently of delegation or model settings", async () => {
@@ -153,8 +153,8 @@ describe("shared orchestration commands", () => {
     await f.dispatch("/orchestrator limit 1");
     expect(f.manager.capacity).toBe(1);
     expect(f.manager.enabled).toBe(false);
-    await f.dispatch("/orchestrator limit 9");
-    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("1 to 6"));
+    await f.dispatch("/orchestrator limit 16");
+    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("1 to 15"));
     expect(f.manager.capacity).toBe(1);
     await f.dispatch("/orchestrator");
     f.overlay.selectPicker("limit");

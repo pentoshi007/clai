@@ -382,4 +382,87 @@ describe("SubagentInbox", () => {
     manager.setEnabled(false);
     expect(await inbox.beforeFinal()).toBe(false);
   });
+
+  it("holds hacker role reviews intact while orchestration is off and resumes them when re-enabled", async () => {
+    const report = "Status: complete\n## Summary\nMapped route.";
+    const run = {
+      id: "role-child", parentSessionId: "parent", attempt: 1, status: "completed" as const,
+      title: "Recon", prompt: "Inspect route", cwd: "/tmp", provider: "openai" as const, model: "test",
+      createdAt: 1, updatedAt: 2, events: [], report, role: "hacker_recon" as const,
+      reviewState: "queued" as const, reviewPriority: 1 as const, resultAcknowledged: false,
+    };
+    const manager = new SubagentManager("parent", { store: { load: () => [run], save: () => undefined, remove: () => undefined } });
+    managers.push(manager);
+    const soloMessages: ChatMessage[] = [{ role: "system", content: "Stable" }, { role: "user", content: "Continue" }];
+    const soloInbox = new SubagentInbox(manager, "parent", soloMessages, { hackerMode: false });
+    expect(soloInbox.prepare({ maxRequestTokens: 10_000, estimateTokens })).toEqual([]);
+    expect(await soloInbox.beforeFinal()).toBe(false);
+    expect(soloMessages).toHaveLength(2);
+    expect(manager.get("role-child", 1)).toMatchObject({ reviewState: "queued", resultAcknowledged: false });
+    expect(manager.pendingResults()).toHaveLength(1);
+
+    manager.setEnabled(true);
+    const hackerMessages: ChatMessage[] = [{ role: "system", content: "Stable" }, { role: "user", content: "Resume" }];
+    const hackerInbox = new SubagentInbox(manager, "parent", hackerMessages, { hackerMode: true });
+    const delivered = hackerInbox.prepare({ maxRequestTokens: 10_000, estimateTokens });
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]!.message.content).toContain("Mapped route.");
+    expect(delivered[0]!.message.content).toContain("subagent.reviewDone");
+    expect(manager.get("role-child", 1)?.reviewState).toBe("in_review");
+  });
+
+  it("holds paused runs and adapts inventory and mail guidance while orchestration is off", async () => {
+    const paused = {
+      id: "paused-child", parentSessionId: "parent", attempt: 1, status: "paused" as const,
+      title: "Paused scan", prompt: "Inspect module", cwd: "/tmp", provider: "openai" as const, model: "test",
+      createdAt: 1, updatedAt: 2, events: [], resultAcknowledged: false,
+      pause: { status: "paused" as const, reason: "tool_calls" as const, elapsedMs: 10_000, toolCalls: 25, recentCalls: ["fs.read a.ts"] },
+      outbox: [{ id: "mail-1", from: "subagent" as const, text: "Saved partial notes", priority: "normal" as const, timestamp: 3 }],
+    };
+    const manager = new SubagentManager("parent", { store: { load: () => [paused], save: () => undefined, remove: () => undefined } });
+    managers.push(manager);
+    const messages: ChatMessage[] = [{ role: "system", content: "Stable" }, { role: "user", content: "Status" }];
+    const inbox = new SubagentInbox(manager, "parent", messages);
+    inbox.prepareInventory();
+    const inventory = messages.at(-1)!.content;
+    expect(inventory).toContain("Orchestration is off");
+    expect(inventory).not.toContain("Results arrive automatically.");
+    expect(inventory).toContain("subagent.read");
+
+    const deliveries = inbox.prepare({ maxRequestTokens: 10_000, estimateTokens });
+    expect(deliveries).toEqual([]);
+    const mail = messages.find((message) => message.content.includes("Saved partial notes"));
+    expect(mail?.content).toContain("subagent.send is unavailable");
+    expect(mail?.content).not.toContain("answer with subagent.send");
+    inbox.acknowledge(deliveries);
+    expect(await inbox.beforeFinal()).toBe(false);
+    expect(manager.pendingResults().map((entry) => entry.id)).toEqual(["paused-child"]);
+  });
+
+  it("preserves queued follow-ups while orchestration is off without dispatching or waiting", async () => {
+    const { manager, work, messages, inbox, start } = setup();
+    manager.setCapacity(2);
+    const first = start();
+    const second = start();
+    await tick();
+    expect(work).toHaveLength(2);
+    work[1]!.resolve("Second initial done");
+    await manager.wait(second.id);
+    manager.setCapacity(1);
+    manager.send(second.id, { text: "Queued follow-up" });
+    expect(manager.get(second.id)?.inbox).toHaveLength(1);
+    expect(manager.get(second.id)?.queuedAt).toBeDefined();
+    manager.setEnabled(false);
+    work[0]!.resolve("First stopped");
+    await manager.wait(first.id);
+    const delivered = inbox.prepare({ maxRequestTokens: 10_000, estimateTokens });
+    expect(delivered.length).toBeGreaterThanOrEqual(1);
+    inbox.acknowledge(delivered);
+    expect(await inbox.beforeFinal()).toBe(false);
+    expect(work).toHaveLength(2);
+    expect(manager.get(second.id)?.inbox).toHaveLength(1);
+    expect(manager.get(second.id)?.queuedAt).toBeDefined();
+    expect(manager.get(first.id)?.status).toBe("stopped");
+    expect(messages.some((message) => message.content.includes("Second initial done"))).toBe(true);
+  });
 });

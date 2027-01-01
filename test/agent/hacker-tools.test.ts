@@ -38,7 +38,7 @@ describe("hacker role tool sets", () => {
   it("gives offensive roles terminal, creds, MCP and session tools", () => {
     for (const role of ["hacker_recon", "hacker_tester", "hacker_validator"] as const) {
       const names = HACKER_ROLE_TOOL_NAMES[role];
-      for (const tool of ["terminal.start", "terminal.send", "creds.list", "creds.get", "mcp.call", "mcp.list", "rea.manage", "web.fetch", "shell.exec", "fs.write", "instructions.record", "main.send", "user.ask", "job.read", "loop.reset"]) {
+      for (const tool of ["terminal.start", "terminal.send", "creds.list", "creds.get", "mcp.call", "mcp.list", "rea.manage", "web.fetch", "shell.exec", "fs.write", "main.send", "user.ask", "job.read", "loop.reset"]) {
         expect(names.has(tool), `${role} ${tool}`).toBe(true);
       }
     }
@@ -69,12 +69,20 @@ describe("hacker role tool sets", () => {
 });
 
 describe("hacker tool preparation and execution", () => {
-  it("resolves paths and cwd against the target directory and denies unknown tools", async () => {
+  it("defaults output to the run directory without losing explicit project inputs", async () => {
     const ctx = context("hacker_tester");
     const read = await prepareHackerCall(ctx, { name: "fs.read", args: { path: "surfaces/S-001.md" } });
     expect(read.args.path).toBe(join(ctx.targetDir, "surfaces", "S-001.md"));
     const shell = await prepareHackerCall(ctx, { name: "shell.exec", args: { command: "curl https://api.example.test", timeoutMs: 5_000_000 } });
-    expect(shell.args.cwd).toBe(ctx.targetDir);
+    expect(shell.args.cwd).toBe(ctx.runDir);
+    const terminal = await prepareHackerCall(ctx, { name: "terminal.start", args: { command: "pwd" } });
+    expect(terminal.args.cwd).toBe(ctx.runDir);
+    const write = await prepareHackerCall(ctx, { name: "fs.write", args: { path: "scripts/one.txt", content: "1" } });
+    expect(write.args.path).toBe(join(ctx.runDir, "scripts", "one.txt"));
+    for (const command of ["mkdir -p notes evidence scripts", "cd notes && cat a b | sort > merged"]) {
+      const local = await prepareHackerCall(ctx, { name: "shell.exec", args: { command } });
+      await expect(ctx.scopeGuard.authorize(local)).resolves.toBeTypeOf("function");
+    }
     expect(shell.args.timeoutMs).toBe(1_800_000);
     await expect(prepareHackerCall(ctx, { name: "plan.create", args: {} })).rejects.toThrow(/Tool denied: plan.create/);
     await expect(prepareHackerCall(ctx, { name: "turn.end", args: {} })).rejects.toThrow(/Tool denied: turn.end/);

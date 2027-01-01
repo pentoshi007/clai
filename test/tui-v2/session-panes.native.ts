@@ -56,9 +56,9 @@ async function verifyAppLifecycle() {
     assert.equal(app.renderer.root.findDescendantById("status-tasks-toggle"), undefined);
     assert.doesNotMatch(frame, /Tasks|Findings/);
     await waitApp(() => app.mockInput.pressKey("h", { ctrl: true }));
-    frame = await waitText(/No confirmed findings yet/);
+    frame = await waitText(/No findings yet/);
     assert.equal(app.renderer.root.findDescendantById("plan-pane"), undefined);
-    assert.match(frame, /No confirmed findings yet/);
+    assert.match(frame, /No findings yet/);
     await waitApp(() => saveFinding(appServices.session.sessionId, "findings.add", {
       title: "Bookings", cvss: 5.6, impact: "Recorded impact", evidence: "report 1", impactLevel: "moderate", trivial: false,
     }, true));
@@ -79,13 +79,31 @@ async function verifyAppLifecycle() {
     frame = await clickId("status-tasks-toggle");
     assert.match(frame, /Findings · 2/);
     assert.equal(app.renderer.root.findDescendantById("status-tasks-toggle"), undefined);
+    assert.match(frame, /Ready for submission \(2\)/);
+    await waitApp(() => saveFinding(appServices.session.sessionId, "findings.add", {
+      title: "Pending review", category: "needs_work", evidence: "Waiting for reviewer",
+    }, true));
+    frame = await waitApp(() => saveFinding(appServices.session.sessionId, "findings.add", {
+      title: "No change", category: "no_impact", evidence: "No effect observed",
+    }, true));
+    assert.match(frame, /Needs more work \(1\)/);
+    assert.match(frame, /No verified impact \(1\)/);
+    frame = await clickId("plan-task-category-ready-disclosure");
+    assert.doesNotMatch(frame, /Bookings|Admin bypass/);
+    assert.match(frame, /Pending review/);
+    frame = await clickId("plan-task-category-needs_work-disclosure");
+    assert.doesNotMatch(frame, /Pending review/);
+    assert.match(frame, /No change/);
+    frame = await clickId("plan-task-category-ready-disclosure");
+    assert.match(frame, /Bookings/);
+    assert.doesNotMatch(frame, /Pending review/);
     await waitApp(() => app.mockInput.pressKey("h", { ctrl: true }));
     assert.equal(app.renderer.root.findDescendantById("plan-pane"), undefined);
     assert.ok(app.renderer.root.findDescendantById("status-tasks-toggle"));
     await waitApp(() => app.resize(64, 40));
     frame = await waitApp(() => app.mockInput.pressKey("h", { ctrl: true }));
     assert.ok(app.renderer.root.findDescendantById("plan-hide"));
-    assert.match(frame, /Findings · 2/);
+    assert.match(frame, /Findings · 4/);
   } finally {
     await act(async () => { app.renderer.destroy(); });
     appServices.dispose();

@@ -35,8 +35,10 @@ function implementRunTags(run: SubagentRun): readonly string[] {
 }
 
 export function subagentRunTags(run: SubagentRun): readonly string[] {
-  if (run.role) return hackerRunTags(run);
-  return implementRunTags(run);
+  const tags = run.role ? hackerRunTags(run) : implementRunTags(run);
+  if (!run.inbox?.length) return tags;
+  const state = run.queuedAt === undefined ? "unread" : `queued for attempt ${run.attempt + 1}`;
+  return [...tags, `${tagCount(run.inbox.length, "message")} ${state}`];
 }
 
 export function watchSubagents(

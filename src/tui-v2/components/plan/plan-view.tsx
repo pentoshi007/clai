@@ -9,6 +9,7 @@ import { patchOpenTuiSelection } from "../../bootstrap/patch-opentui-selection.j
 
 patchOpenTuiSelection();
 import type { PaneDocument } from "../../../ui-core/controllers/findings-controller.js";
+import { isFindingHeading } from "../../../ui-core/rendering/findings-view.js";
 import type { PlanTask, SessionPlan } from "../../../store/plan.js";
 import type { Theme } from "../../../ui-core/rendering/theme.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
@@ -154,9 +155,9 @@ function EmptyPlan({ theme, hacker }: Pick<PlanViewProps, "theme"> & { readonly 
   return (
     <box style={{ flexDirection: "column", flexGrow: 1, justifyContent: "center", alignItems: "center", paddingLeft: 1, paddingRight: 1 }}>
       <text selectable={false} content="◇" style={{ fg: theme.magenta, height: 1, attributes: TextAttributes.BOLD }} />
-      <text selectable content={hacker ? "No confirmed findings yet" : "No tasks yet"} style={{ fg: theme.foreground, height: 1, attributes: TextAttributes.BOLD, marginTop: 1 }} />
+      <text selectable content={hacker ? "No findings yet" : "No tasks yet"} style={{ fg: theme.foreground, height: 1, attributes: TextAttributes.BOLD, marginTop: 1 }} />
       <text selectable content={hacker ? "Findings appear here" : "Plan a multi-step job,"} style={{ fg: theme.muted, height: 1, marginTop: 1 }} />
-      <text selectable content={hacker ? "once confirmed." : "then /implement."} style={{ fg: theme.muted, height: 1 }} />
+      <text selectable content={hacker ? "once recorded." : "then /implement."} style={{ fg: theme.muted, height: 1 }} />
       <text selectable content="ctrl+H toggle · ctrl+P detail" style={{ fg: theme.cyan, height: 1, marginTop: 1 }} />
     </box>
   );
@@ -218,7 +219,7 @@ function PlanViewImpl(props: PlanViewProps): ReactNode {
                 width={taskWidth}
                 active={task.id === activeId}
                 selected={focused && disclosure.keyboardFocusVisible && task.id === disclosure.selectedId}
-                expanded={disclosure.expanded.has(task.id)}
+                expanded={isFindingHeading(task) ? !disclosure.collapsedSections?.has(task.id) : disclosure.expanded.has(task.id)}
                 index={index}
                 onToggle={toggleTask}
               />
@@ -325,6 +326,18 @@ const TaskRow = memo(function TaskRow(props: {
   onToggle: (id: string) => void;
 }): ReactNode {
   const { task, theme, width, active, selected, expanded, index, onToggle } = props;
+  if (props.finding && isFindingHeading(task)) {
+    const bg = selected ? theme.chip : theme.background.hex;
+    const lines = wrapPlanText(task.title, Math.max(1, width - TASK_DISCLOSURE_BUTTON_WIDTH - 2));
+    return (
+      <box id={`plan-task-${task.id}-header`} style={{ flexDirection: "row", width: "100%", flexShrink: 0, gap: 1, backgroundColor: bg }}>
+        <TaskDisclosureButton taskId={task.id} theme={theme} bg={bg} selected={selected} expanded={expanded} onToggle={onToggle} />
+        <box style={{ flexDirection: "column", flexShrink: 0 }}>
+          {lines.map((line, i) => <text key={i} selectable content={line} style={{ fg: theme.cyan, bg, height: 1, attributes: TextAttributes.BOLD }} />)}
+        </box>
+      </box>
+    );
+  }
   const stateColor = tokenFg(theme, taskRowColor(task));
   const titleColor = task.state === "pending" || task.state === "skipped" ? theme.foreground : stateColor;
   const bg = index % 2 === 0 ? theme.rowB : theme.background.hex;

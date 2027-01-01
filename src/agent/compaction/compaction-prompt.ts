@@ -143,6 +143,7 @@ function quality(): string[] {
   "QUALITY",
   "- Be concrete and complete. Prefer exact identifiers, paths, line numbers, commands, values and error text over paraphrase; vague phrases such as \"updated the logic\" are useless to the next agent.",
   "- Read the source to the very end: the latest tool call, result and user message define the current state. Decisions that were replaced or reverted are superseded; record only the final choice and why.",
+  "- Preserve unreported observations with their sources, what is still uncertain and which records or handoffs are pending. Do not treat a summary as a saved finding, a delivered report or a completed assignment.",
   "- Separate fact from intent: a decision, scope limit or design counts as made only when the user stated it or the work applied it. Your own suggestions for how to proceed belong in Current state and next steps, phrased as proposed steps.",
   "- State each fact once, in the section where the next agent will look for it.",
   "- Delegated workers are subagents: record each one's id and attempt, task, status, whether its result was read, and the conclusions of results already read; retained reports stay recoverable by id and attempt. Keep background jobs and Responder tasks separate from subagents. The RESPONDER RESULT LEDGER is authoritative: never describe a consumed=true result as unread, and keep unread results pending.",

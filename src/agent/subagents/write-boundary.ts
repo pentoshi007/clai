@@ -27,5 +27,6 @@ export function shellWrites(call: ToolCall, fallback: string) {
   const { command, cwd } = call.args;
   if (call.name !== "shell.exec" || typeof command !== "string") return [];
   const effects = shellFilesystemEffects(command, typeof cwd === "string" && cwd ? cwd : fallback);
-  return [...effects.writes, ...effects.deletes];
+  const targets = [...effects.writes, ...effects.deletes];
+  return targets.map(target => effects.uncertainCwd && !isAbsolute(target.path) ? { ...target, dynamic: true } : target);
 }

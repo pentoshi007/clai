@@ -179,7 +179,7 @@ function hintText(card: CardModel, entries: readonly [string, string][]): string
 function welcomeLine(card: CardModel, budget: number): string {
   const greetings = [`Welcome to clai v${card.version}!`, `clai v${card.version}`];
   const candidates: [string, string][][] = [
-    [["/help", "commands"], ["/history", "past chats"], card.identity === "hacker" ? ["/findings", "confirmed"] : ["shift+tab", "switch mode"]],
+    [["/help", "commands"], ["/history", "past chats"], card.identity === "hacker" ? ["/findings", "all issues"] : ["shift+tab", "switch mode"]],
     [["/help", "commands"], ["/history", "past chats"]],
     [["/help", ""], ["/history", ""]],
     [["/help", ""]],

@@ -22,7 +22,7 @@ export const slashCommands: SlashCommand[] = [
   { command: "/settings", description: "configure preferences, including automatic tool-output saving" },
   {
     command: "/orchestrator",
-    usage: "[on|off|status|models|limit [1-6]|strategy [auto|peer|tiered]]",
+    usage: "[on|off|status|models|limit [1-15]|strategy [auto|peer|tiered]]",
     description: "show delegation status, configure subagent models and strategy, or turn subagents on/off",
   },
   {

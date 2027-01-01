@@ -147,6 +147,7 @@ export interface McpView {
 export interface McpAgentMode {
   readonly askMode?: boolean;
   readonly planMode?: boolean;
+  readonly readOnlyTargets?: boolean;
 }
 
 interface McpLeaseView {
@@ -821,6 +822,7 @@ export class McpRuntime {
 
   private toolAvailability(tool: McpToolMetadata, view: McpView, options: McpAgentMode): string {
     if (options.askMode && !tool.readOnly) return "unavailable in ask mode";
+    if (options.readOnlyTargets && !tool.readOnly) return "unavailable to read-only workers";
     if (registeredCanonicalForWire(tool.wireName) !== tool.canonicalName) return "unavailable; name collision";
     if (serverSelected(view.selection, tool.serverName)) {
       const pinned = view.snapshot.toolsByCanonicalName.get(tool.canonicalName);
@@ -846,7 +848,7 @@ export class McpRuntime {
       return { ok: false, exitCode: 1, output: "Expected a search query of 1–500 characters." };
     }
     const { snapshot, selection } = view;
-    const available = activeTools(snapshot, selection).filter(tool => !mode.askMode || tool.readOnly);
+    const available = activeTools(snapshot, selection).filter(tool => !(mode.askMode || mode.readOnlyTargets) || tool.readOnly);
     const { matches } = searchTools(available, query.trim());
     const loaded: ToolDefinition[] = [];
     let remaining = 12_000;
@@ -888,8 +890,9 @@ export class McpRuntime {
     }, JSON.stringify([advertised.selection, options.planMode]));
   }
 
-  enabledSummary(prefix: string, state: McpRuntimeState): string {
-    const names = activeTools(state.snapshot, state.selection).map(tool => tool.canonicalName);
+  enabledSummary(prefix: string, state: McpRuntimeState, readOnlyTargets = false): string {
+    const names = activeTools(state.snapshot, state.selection).filter(tool => !readOnlyTargets || tool.readOnly).map(tool => tool.canonicalName);
+    if (!names.length && readOnlyTargets) return `${prefix} No callable read-only tools. Check mcp.tools or ask the parent for help.`;
     if (!names.length) return `${prefix} No callable tools. Check connection status with mcp.list.`;
     const preview = names.length <= ENABLED_TOOL_PREVIEW ? names.join(", ") : "see the current MCP catalog";
     return `${prefix} Active tools: ${names.length}. Callable now: ${preview}. Use mcp.call this turn; call one instead of enabling again. Use mcp.tools only for missing schemas or details.`;

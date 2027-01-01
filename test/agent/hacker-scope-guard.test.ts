@@ -75,6 +75,15 @@ describe("hacker scope guard", () => {
     await expect(reporter.guard.authorize({ name: "fs.write", args: { path: join(reporter.targetDir, "findings", "F-01.md") } })).rejects.toThrow(/Write denied/);
   });
 
+  it("protects sibling and parent output even through a terminal, a move, or a dynamic destination", async () => {
+    const { guard, runDir, targetDir } = fixture("hacker_reviewer");
+    for (const command of ['echo hello > "$dest"', 'echo hi > ../other/notes', 'mv ../../../ledger.md local', 'echo hi > meta.json']) {
+      await expect(guard.authorize({ name: "shell.exec", args: { command, cwd: runDir } })).rejects.toThrow(/Write denied/);
+    }
+    await expect(guard.authorize({ name: "terminal.start", args: { command: "echo hi > settings", cwd: targetDir } })).rejects.toThrow(/Write denied/);
+    await expect(guard.authorize({ name: "fs.writeMany", args: { files: [{ path: join(runDir, "ok") }, { path: join(targetDir, "ledger.md") }] } })).rejects.toThrow(/Write denied/);
+  });
+
   it("rejects symlink escapes outside the target root", async () => {
     const { guard, runDir } = fixture("hacker_tester");
     const outside = mkdtempSync(join(tmpdir(), "clai-outside-"));

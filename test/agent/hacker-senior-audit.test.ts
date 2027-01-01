@@ -245,6 +245,21 @@ describe("hacker orchestration senior audit — review queue, chit handoff, and 
     expect(store.loadState()?.activeReviewKey).toBe(`${run.id}:1`);
   });
 
+  it("only exposes reviewed records belonging to a worker in the current session and directory", async () => {
+    const { manager, start, settle, store } = controlledManager(tempDir());
+    const run = start("Owned", "hacker_tester", scope("S-1", "a.example.test"));
+    const record = {
+      id: "record-1", sourceChildId: run.id, title: "Pending review", fingerprint: "sample", vulnClass: "sample",
+      host: "a.example.test", method: "GET", routeTemplate: "/", param: "", principal: "", severity: "LOW" as const,
+      proofBasis: "executed-lab" as const, measuredImpact: "", evidenceRefs: [], evidenceVersion: 1,
+    };
+    expect(manager.reviewedFindings).toEqual([]);
+    store.saveState({ ...store.loadState()!, findings: [record, { ...record, sourceChildId: "foreign" }] });
+    await settle(run.id, REPORTS.hacker_tester!);
+    expect(manager.reviewedFindings).toEqual([record]);
+    expect(manager.reviewedFindings).toBe(manager.reviewedFindings);
+  });
+
   it("never resurrects an accepted review whose report was not paged through the inbox", async () => {
     const targetDir = tempDir();
     const { manager, start, settle } = controlledManager(targetDir);
@@ -369,7 +384,9 @@ describe("hacker orchestration senior audit — review queue, chit handoff, and 
 
     const sent = manager.send(a.id, { text: "Follow-up on A" });
     expect(sent.attempt).toBe(1);
-    expect(manager.get(a.id)?.inbox?.length).toBeGreaterThan(0);
+    manager.markReviewFollowup(a.id, sent.attempt);
+    expect(manager.get(a.id)?.inbox?.[0]?.text).toBe("Follow-up on A");
+    expect(manager.get(a.id)?.queuedAt).toBeDefined();
 
     const bIndex = work.findIndex((entry) => entry.input.run.id === b.id);
     work[bIndex]!.resolve(REPORTS.hacker_tester!);

@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { findingsIndex, runFindingsTool } from "../../src/agent/turn/tool-execution/findings.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -111,4 +113,50 @@ it("does not report a failed edit or skip other views when one subscriber throws
     removeBad();
     removeGood();
   }
+});
+
+it("persists categories and promotes a pending observation only when its evidence is complete", async () => {
+  const observation = { title: "Waiting", category: "needs_work", evidence: "Awaiting sign-off" };
+  await saveFinding(session, "findings.add", observation);
+  await saveFinding(session, "findings.add", { ...observation, title: "Closed", category: "no_impact" });
+  await add("Small", { trivial: true, payout: 0 });
+  const board = await loadFindings(session);
+  expect(board.entries.map(entry => entry.category)).toEqual(["ready", "needs_work", "no_impact"]);
+  expect(board.entries[1]).toMatchObject({ id: "f1", cvss: null, impact: null, trivial: null });
+  expect(findingTitle(board.entries[1]!)).toBe("Waiting");
+  expect(await findingsIndex(session)).toContain("ready: 1, needs_work: 1, no_impact: 1");
+  await expect(saveFinding(session, "findings.move", { id: "f2", position: 1 })).rejects.toThrow(/within no_impact/);
+  await expect(saveFinding(session, "findings.update", { id: "f1", category: "ready" })).rejects.toThrow(/CVSS/);
+  for (const fields of [{ category: "unknown" }, { duplicateRisk: "certain" }, { easyToFind: "yes" }]) {
+    await expect(add("Invalid", fields)).rejects.toThrow();
+  }
+  expect(await loadFindings(session)).toEqual(board);
+  const result = await runFindingsTool(session, { name: "findings.update", args: { id: "f1", ...base, category: "ready" } });
+  expect(result.output).toContain("#1/3 f1 [ready]");
+  expect((await loadFindings(session)).entries[0]).toMatchObject({ id: "f1", category: "ready" });
+});
+
+it("upgrades a checksummed legacy finding without requiring a new field on disk", async () => {
+  await add("First");
+  const path = join(sessionDirPath(session), "findings.json");
+  const payload = JSON.stringify({ version: 1, sessionId: session, revision: 3, entries: [{ id: "f1", ...base }] });
+  await writeFile(path, JSON.stringify({ payload, checksum: createHash("sha256").update(payload).digest("hex") }));
+  expect((await loadFindings(session)).entries[0]).toMatchObject({ category: "ready", title: base.title });
+  await saveFinding(session, "findings.update", { id: "f1", description: "New detail" });
+  const file = JSON.parse(await readFile(path, "utf8"));
+  expect(JSON.parse(file.payload).entries[0]).toMatchObject({ category: "ready", description: "New detail" });
+});
+
+it("lowers easy, high-duplicate and zero-payout records without filtering them or losing pagination", async () => {
+  await add("Duplicate", { duplicateRisk: "high", cvss: 9 });
+  await add("Easy", { easyToFind: true, cvss: 8 });
+  await add("Unpaid", { payout: 0 });
+  await add("Preferred", { duplicateRisk: "low" });
+  expect(await titles()).toEqual(["Preferred", "Duplicate", "Easy", "Unpaid"]);
+  for (let n = 1; n <= 26; n++) {
+    await saveFinding(session, "findings.add", { title: `Item ${n}`, category: "needs_work", evidence: "Open" }, true);
+  }
+  const list = (offset: number) => runFindingsTool(session, { name: "findings.list", args: { offset } }, true);
+  expect((await list(0)).output).toContain("nextOffset: 25");
+  expect((await list(25)).output).toBe("26. f26 [needs_work] Item 26");
 });

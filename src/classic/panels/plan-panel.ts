@@ -1,5 +1,6 @@
 import { findingsDetail, type PaneDocument } from "../../ui-core/controllers/findings-controller.js";
 import { findingRows, findingsKey, findingsView } from "./findings-panel.js";
+import type { TaskDisclosureState } from "../../ui-core/rendering/task-disclosure.js";
 import type { PlanTask } from "../../store/plan.js";
 import {
   activeTaskId,
@@ -23,8 +24,8 @@ import { panelBodyHeight, panelBodyWidth, type PanelFrameInput } from "./panel-f
 import { handled, unhandled, type PanelKeyResult } from "./panel-effect.js";
 
 export interface PlanPanelState {
-  readonly sessionId?: string;
-  readonly expanded?: ReadonlySet<string>;
+  readonly findings?: TaskDisclosureState;
+  readonly scrollTop?: number;
   readonly cursor: number;
   readonly top: number;
 }

@@ -327,7 +327,7 @@ function continuationHistory(source: Source, retainedStart: number) {
   return { skills, live, protectedMessages, tail, retained, middle };
 }
 
-function continuation(source: Source, summary: Summary): ChatMessage[] {
+function continuation(source: Source, summary: Summary, tiers: readonly TailPreferMax[] = TAIL_SOFT_TIERS): ChatMessage[] {
   const { messages, prompt } = source;
   const history = continuationHistory(source, summary.retainedStart);
   const { tail, protectedMessages, middle } = history;
@@ -338,7 +338,7 @@ function continuation(source: Source, summary: Summary): ChatMessage[] {
   if (prompt.durableState) head.push({ role: "system", content: prompt.durableState });
   const instructions = latestKeyedBlock(messages, AGENT_INSTRUCTIONS_PREFIX);
   let compacted: ChatMessage[] = [];
-  for (const tier of TAIL_SOFT_TIERS) {
+  for (const tier of tiers) {
     compacted = [...head, ...trimContinuation(tail, protectedMessages, middle, tier)];
     restoreMcpCatalog(messages, compacted);
     upsertAgentInstructionsMessage(compacted, instructions);
@@ -351,6 +351,11 @@ function continuation(source: Source, summary: Summary): ChatMessage[] {
   }
   if (hasOrphanToolMessages(compacted)) throw new Error("compaction failed: would produce orphan tool messages — keeping full history");
   return compacted;
+}
+
+export function resumeCompactedTurn(messages: ChatMessage[], text: string, identity: Identity, limits: TailPreferMax): ChatMessage[] {
+  const source = summarySource(messages, { identity, preserveActiveTurn: true }, "");
+  return continuation(source, { text, strategy: "direct", retainedStart: source.tailStart }, [limits]);
 }
 
 export async function compactMessagesWithSummary(

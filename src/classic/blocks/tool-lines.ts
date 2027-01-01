@@ -100,7 +100,7 @@ const SUBAGENT_TONE: Readonly<Record<SubagentCallTone, ThemeToken>> = {
 };
 
 function subagentRows(ctx: BlockContext, item: ToolItem) {
-  return item.status === "blocked" ? undefined : subagentCallRows(item.name, ctx.spool.tail(item.toolCallId), item.argsDisplay);
+  return item.status === "blocked" ? undefined : subagentCallRows(item.name, ctx.spool.tail(item.toolCallId) || item.summary || "", item.argsDisplay);
 }
 
 function compactCard(ctx: BlockContext, item: ToolItem): JobCallCard | undefined {
@@ -197,7 +197,7 @@ export function buildToolBodyLines(ctx: BlockContext, item: ToolItem, options: T
 }
 
 function appendToolFooter(ctx: BlockContext, item: ToolItem, lines: string[], expanded: boolean, hidden: number): void {
-  const opensAgent = !expanded && subagentRows(ctx, item) !== undefined && subagentCallTarget(item.name, ctx.spool.tail(item.toolCallId)) !== undefined;
+  const opensAgent = !expanded && subagentRows(ctx, item) !== undefined && subagentCallTarget(item.name, ctx.spool.tail(item.toolCallId) || item.summary || "") !== undefined;
   appendDisclosure(ctx, lines, expanded, opensAgent ? { hidden, label: "+ click to open agent", action: "output" } : { hidden });
   if (foregroundShellId(item)) appendShellHint(ctx, lines);
 }

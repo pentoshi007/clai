@@ -13,7 +13,7 @@ import {
 } from "./pager-panel.js";
 import type { PanelEffect } from "./panel-effect.js";
 import { applyPanelEffects, openPanelJobTail } from "./panel-effects.js";
-import { toggleFinding } from "./findings-panel.js";
+import { scrollFindings, toggleFinding } from "./findings-panel.js";
 import { planKey } from "./plan-panel.js";
 import { pickerFiltered, pickerInitialState, pickerKey } from "./picker-panel.js";
 import {
@@ -151,6 +151,13 @@ export class PanelController {
     if (overlay.kind === "question") return question.editing && this.handleKey("escape");
     if (overlay.kind !== "pager" || (!pager.finding && pager.query === "")) return false;
     return this.handleKey("escape");
+  }
+
+  scrollFindings(columns: number, height: number, delta: number): void {
+    const pane = this.deps.plan();
+    if (!pane || !("findings" in pane)) return;
+    const plan = scrollFindings(pane, this.snapshot.plan, columns, height, delta);
+    if (plan !== this.snapshot.plan) this.publish({ ...this.snapshot, plan });
   }
 
   toggleFindingAt(index: number): void {

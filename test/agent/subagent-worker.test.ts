@@ -118,6 +118,21 @@ describe("isolated read-only subagent worker", () => {
     expect(limit.mock.calls.length).toBeGreaterThan(1);
   });
 
+  it("forwards live generation measurements only while the worker stream is open", async () => {
+    const observe = vi.fn();
+    const metrics = { outputTokens: 20, durationMs: 500, phase: "response" as const };
+    vi.mocked(streamWithProvider).mockImplementationOnce(async request => {
+      request.onGenerationProgress?.(metrics);
+      return { ...completion(), generationProgress: metrics };
+    });
+    await runSubagent({ ...input, observe });
+    expect(observe).toHaveBeenCalledWith({ type: "generation-progress", metrics });
+    expect(observe).toHaveBeenCalledWith(expect.objectContaining({ type: "generation-completed", progress: metrics }));
+    observe.mockClear();
+    vi.mocked(streamWithProvider).mock.calls[0]![0].onGenerationProgress?.(metrics);
+    expect(observe).not.toHaveBeenCalled();
+  });
+
   it("keeps its system, tools, and sent history stable, preserving native ids and reasoning", async () => {
     const requests: CompletionRequest[] = [];
     const snapshots: CompletionRequest["messages"][] = [];
@@ -438,8 +453,11 @@ describe("isolated read-only subagent worker", () => {
     const resumed = requests.at(-1)!;
     expect(resumed.messages.slice(0, 2)).toEqual(requests[0]!.messages.slice(0, 2));
     expect(resumed.messages[2]!.content).toContain("src/example.ts:1");
-    expect(resumed.messages).toHaveLength(followup ? 5 : 4);
-    if (followup) expect(resumed.messages[3]!.content).toContain(followup.prompt);
+    const tail = resumed.messages.filter(message => message.role === "tool");
+    expect(tail).toHaveLength(1);
+    expect(tail[0]!.content).toContain(`query ${round}`);
+    expect(resumed.messages.some(message => message.toolCalls?.some(call => call.id === tail[0]!.toolCallId))).toBe(true);
+    if (followup) expect(resumed.messages.filter(message => message.content.includes(followup.prompt))).toHaveLength(1);
     expect(resumed.tools).toBe(requests[0]!.tools);
     expect(requests.find(isCompacting)?.toolChoice).toBe("none");
     expect(resumed.toolChoice).toBe("auto");
@@ -869,8 +887,11 @@ describe("isolated read-only subagent worker", () => {
     vi.mocked(streamWithProvider).mockResolvedValue(completion());
     const report = await runSubagent({ ...input, checkpoint, run: { ...input.run, attempt: 2 } });
     expect(report).toBe(REPORT);
-    expect(vi.mocked(streamWithProvider).mock.calls.at(-1)![0].messages).toEqual(previous.messages);
-    expect(vi.mocked(streamWithProvider).mock.calls.at(-1)![0].toolChoice).toBe("none");
+    const calls = vi.mocked(streamWithProvider).mock.calls;
+    expect(calls.at(-2)![0].messages).toEqual(previous.messages);
+    expect(calls.at(-2)![0].toolChoice).toBe("none");
+    expect(calls.at(-1)![0].toolChoice).toBe("auto");
+    expect(calls.at(-1)![0].messages[2]?.compaction).toBeDefined();
   });
 
   it("continues an explicitly restarted completed report from its retained evidence", async () => {
@@ -1062,7 +1083,7 @@ describe("isolated read-only subagent worker", () => {
     expect(isCompacting(requests[0]!)).toBe(false);
     expect(isCompacting(requests[1]!)).toBe(true);
     expect(isCompacting(requests[2]!)).toBe(false);
-    expect(requests[2]!.messages[2]!.content).toContain(partial);
+    expect(requests[2]!.messages[2]!.content.replace(/\n+/g, "\n")).toContain(partial);
     expect(checkpoint?.finished).toBe(true);
     for (const request of requests) {
       expect(request.maxTokens).toBeGreaterThan(0);
@@ -1115,7 +1136,7 @@ describe("isolated read-only subagent worker", () => {
         return completion(partial);
       }
       if (!compacted) return completion("", [call("web.search", { query: `query ${++round}` })]);
-      if (!request.messages.some((message) => message.role === "tool")) return completion("", [call("web.search", { query: "query 1" })]);
+      if (request.messages.at(-1)?.role !== "tool") return completion("", [call("web.search", { query: "query 1" }, "reused")]);
       expect(request.messages.at(-1)?.content).toContain("Reused earlier read");
       onToken(REPORT);
       return completion();
@@ -1126,7 +1147,7 @@ describe("isolated read-only subagent worker", () => {
       [{ kind: "assistant", text: REPORT, live: "commit" }],
     ]);
     const resumed = vi.mocked(streamWithProvider).mock.calls.at(-1)![0];
-    expect(resumed.messages[2]!.content).toContain(partial);
+    expect(resumed.messages[2]!.content.replace(/\n+/g, "\n")).toContain(partial);
     expect(input.emit).toHaveBeenCalledWith(expect.objectContaining({ kind: "notice", text: expect.stringContaining("continuing the assignment") }));
   });
 
@@ -1170,9 +1191,9 @@ describe("isolated read-only subagent worker", () => {
     expect(requests).toHaveLength(3);
     expect(isCompacting(requests[0]!)).toBe(true);
     expect(isCompacting(requests[1]!)).toBe(true);
-    expect(requests[1]!.messages[2]!.content).toContain(oversized);
+    expect(requests[1]!.messages[2]!.content.replace(/\n+/g, "\n")).toContain(oversized.trim());
     expect(requests[1]!.messages.some((message) => message.content.includes("Original research:"))).toBe(false);
-    expect(requests[2]!.messages[2]!.content).toContain(partial);
+    expect(requests[2]!.messages[2]!.content.replace(/\n+/g, "\n")).toContain(partial);
     for (const request of requests) {
       expect(estimateMessagesTokens(request.messages) + estimateToolSchemaTokens(request.tools) + request.maxTokens!).toBeLessThan(8192);
     }
@@ -1303,6 +1324,28 @@ describe("isolated read-only subagent worker", () => {
     expect(vi.mocked(streamWithProvider).mock.calls.map(([request]) => request.model)).toEqual(["gpt-4.1", "chosen"]);
   });
 
+  it.each([true, false])("keeps unreported results through successive main-style compactions (native=%s)", async native => {
+    vi.mocked(resolveToolDialect).mockReturnValue(native ? "openai" : "none");
+    vi.mocked(runToolCall).mockResolvedValueOnce({ ok: true, output: "Unreported value from src/example.ts:1 is 63" });
+    const memory = "## Active goal\nReview the export.\n## Context gathered\nRead the file.\n## Current state and next steps\nCompare the value.";
+    const takeCompaction = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(true).mockReturnValue(false);
+    const saveSummary = vi.fn();
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(toolReply(native, [call("fs.read", { path: "src/example.ts" })]))
+      .mockResolvedValueOnce(completion(memory)).mockResolvedValueOnce(completion(memory)).mockResolvedValueOnce(completion());
+    await expect(runSubagent({ ...input, takeCompaction, saveSummary })).resolves.toBe(REPORT);
+    const requests = vi.mocked(streamWithProvider).mock.calls.map(([request]) => request);
+    expect(requests.map(isCompacting)).toEqual([false, true, true, false]);
+    expect(requests[1]!.messages.at(-1)?.content).toContain("## Current state and next steps");
+    expect(requests[1]!.messages.at(-1)?.content).toContain("unreported");
+    const resumed = requests[3]!.messages;
+    expect(resumed.slice(0, 2)).toEqual(requests[0]!.messages.slice(0, 2));
+    expect(resumed.filter(message => message.compaction)).toHaveLength(1);
+    expect(resumed.filter(message => message.content.includes("Unreported value"))).toHaveLength(1);
+    expect(resumed.filter(message => message.role === "tool")).toHaveLength(native ? 1 : 0);
+    expect(runToolCall).toHaveBeenCalledOnce();
+    expect(saveSummary).not.toHaveBeenCalled();
+  });
+
   it("compacts at the next step when asked and carries on with the assignment", async () => {
     const takeCompaction = vi.fn(() => false).mockReturnValueOnce(true);
     const requests: CompletionRequest[] = [];
@@ -1314,7 +1357,10 @@ describe("isolated read-only subagent worker", () => {
     await expect(runSubagent({ ...input, takeCompaction })).resolves.toBe(REPORT);
     expect(requests.map(isCompacting)).toEqual([false, true, false]);
     expect(requests[1]!.messages.at(-1)!.content).toContain("requested by the user");
-    expect(requests[2]!.messages.some(({ role }) => role === "tool")).toBe(false);
+    expect(requests[2]!.messages.filter(({ role }) => role === "tool")).toMatchObject([
+      { toolCallId: "call-1", name: "fs.read", content: expect.stringContaining("answer = 42") },
+    ]);
+    expect(runToolCall).toHaveBeenCalledOnce();
   });
 
   it("matches main reasoning on the same route and attaches hidden superman only for hacker identity", async () => {

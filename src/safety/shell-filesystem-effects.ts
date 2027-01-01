@@ -33,6 +33,7 @@ export interface ShellFilesystemEffects {
   readonly writes: FilesystemTarget[];
   uncertainDelete: boolean;
   uncertainWrite: boolean;
+  uncertainCwd?: boolean;
   filesystemOnly: boolean;
 }
 
@@ -69,6 +70,7 @@ function mergeEffects(into: ShellFilesystemEffects, nested: ShellFilesystemEffec
   into.writes.push(...nested.writes);
   into.uncertainDelete ||= nested.uncertainDelete;
   into.uncertainWrite ||= nested.uncertainWrite;
+  if (nested.uncertainCwd) into.uncertainCwd = true;
   into.filesystemOnly &&= nested.filesystemOnly;
 }
 
@@ -76,7 +78,17 @@ function collectWriteTargets(command: string, args: readonly PermissionWord[], c
   const files = operands(args);
   let destinations = files;
   const directoryInstall = command === "install" && args.some(({ value }) => /^-[a-z]*d|^--directory$/.test(value));
-  if ((command === "cp" || command === "mv" || command === "install") && !directoryInstall) destinations = files.slice(-1);
+  if ((command === "cp" || command === "mv" || command === "install") && !directoryInstall) {
+    destinations = files.slice(-1);
+    if (command === "mv") effects.deletes.push(...files.slice(0, -1).map(file => target(file, cwd)));
+    const option = args.findIndex(word => /^(?:-t|--target-directory)/.test(word.value));
+    if (option >= 0) {
+      const flag = args[option]!;
+      const inline = flag.value.replace(/^(?:-t|--target-directory=?)/, "");
+      const directory = inline ? { ...flag, value: inline } : args[option + 1];
+      if (directory) destinations = [directory];
+    }
+  }
   if (command === "chmod" || command === "chown" || command === "chgrp") destinations = files.slice(1);
   const isMkdir = command === "mkdir" || directoryInstall;
   effects.writes.push(...destinations.map((word) => target(word, cwd, isMkdir)));
@@ -171,15 +183,17 @@ export function shellFilesystemEffects(command: string, cwd: string, depth = 0):
   const syntax = permissionShellSyntax(command);
   let currentCwd = cwd;
   let uncertainCwd = false;
-  for (const segment of syntax.segments) {
+  for (const [index, segment] of syntax.segments.entries()) {
     const words = segment.words;
     const withoutRedirects: PermissionWord[] = [];
     for (let i = 0; i < words.length; i++) {
       const word = words[i]!;
       if (word.operator && REDIRECT_OUTPUT_OPS.has(word.value)) {
         const destination = words[++i];
-        if (destination && !isIgnorableRedirectPath(destination.value)) effects.writes.push(target(destination, currentCwd));
-        else if (!destination) effects.uncertainWrite = true;
+        if (!destination) effects.uncertainWrite = true;
+        else if (/^\d+$/.test(destination.value) ? word.value !== ">&" : !isIgnorableRedirectPath(destination.value)) {
+          effects.writes.push(target(destination, currentCwd));
+        }
         continue;
       }
       if (word.operator && (word.value === "<" || word.value === "<&")) { i++; continue; }
@@ -189,7 +203,9 @@ export function shellFilesystemEffects(command: string, cwd: string, depth = 0):
     const base = commandName(withoutRedirects[head]);
     if (base === "cd" || base === "pushd" || base === "popd") {
       const directory = withoutRedirects[head + 1];
-      if (base === "cd" && directory && !directory.dynamic && withoutRedirects.length === head + 2 && !segment.piped && syntax.successChain) {
+      const standalone = !segment.piped && !syntax.segments[index + 1]?.piped;
+      if (base === "cd" && directory && !directory.dynamic && !directory.homeExpansion && !directory.value.startsWith("-")
+        && withoutRedirects.length === head + 2 && standalone && syntax.successChain) {
         currentCwd = resolve(currentCwd, directory.value);
       } else uncertainCwd = true;
       continue;
@@ -200,6 +216,7 @@ export function shellFilesystemEffects(command: string, cwd: string, depth = 0):
   const changesEnvironment = /\b(?:env\s+[^;|]*(?:--(?:chdir|split-string)(?:=|\s)|-[A-Za-z]*[CS])|sudo\s+[^;|]*(?:--(?:chdir|chroot)(?:=|\s)|-[A-Za-z]*[DR]))/.test(command)
     || /\bCDPATH\s*=/.test(command)
     || syntax.segments.some(({ words }) => ["eval", "source", ".", "function"].includes(words[0]?.value ?? ""));
+  if (uncertainCwd || changesEnvironment) effects.uncertainCwd = true;
   if (syntax.uncertain || uncertainCwd || changesEnvironment) {
     effects.uncertainDelete ||= effects.deletes.length > 0 || invokesDeleteCommand(command);
     effects.uncertainWrite ||= effects.writes.length > 0;

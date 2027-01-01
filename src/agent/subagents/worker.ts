@@ -1,4 +1,8 @@
 import { realpath, stat } from "node:fs/promises";
+import { OrchestrationStore } from "./orchestration-store.js";
+import { checkpointBody } from "./compact-checkpoint.js";
+import { workerCompactionPrompt, workerContinuation, workerMemory } from "./worker-compaction.js";
+import { isCompactionCompletionTruncated } from "../compaction-summary.js";
 import { publicToolResult } from "../../security/known-secrets.js";
 import { join } from "node:path";
 import { resolveToolDialect } from "../../llm/capability/tool-dialect.js";
@@ -32,7 +36,7 @@ import { HACKER_PROFILES, hackerSystemFor } from "./hacker-profiles.js";
 import { HACKER_WORKER_REMINDER, buildWrapUpPrompt, childResponderContextMessage } from "./hacker-worker-core.js";
 import { HackerScopeGuard } from "./hacker-scope-guard.js";
 import { HackerReferenceGate, ensureSupermanSkillMaterialized, resolveRequiredReferences, supermanSkillMeta } from "./hacker-references.js";
-import { loadSupermanSkillContextBlock, SUPERMAN_HIDDEN_END, SUPERMAN_HIDDEN_START, SUPERMAN_SKILL_NAME } from "../../skills/superman-auto.js";
+import { loadSupermanSkillContextBlock, stripHiddenSupermanSection, SUPERMAN_HIDDEN_END, SUPERMAN_HIDDEN_START, SUPERMAN_SKILL_NAME } from "../../skills/superman-auto.js";
 import { executeHackerCall, formatHackerOutput, hackerToolsForRoute, prepareHackerCall, type HackerCallContext } from "./hacker-tools.js";
 import { jobManager } from "../../tools/jobs.js";
 import { loadScopeForSession } from "../../store/scope.js";
@@ -40,8 +44,6 @@ import { scopeContextMessage } from "../scope-context.js";
 import { hackerToolDescription } from "../../tools/definitions/identity-descriptions.js";
 import { MCP_AGENT_TOOL_NAMES, PLAN_TOOL_NAMES } from "../../tools/definitions.js";
 import { mcpSearchDefinition } from "../../tools/definitions/mcp-search.js";
-import { MCP_CONTEXT_PREFIX, upsertKeyed } from "../injected-blocks.js";
-import type { McpRuntimeState } from "../../mcp/runtime.js";
 import { SubagentMcp } from "./worker-mcp.js";
 import { subagentSessionId, type SubagentCheckpoint, type SubagentFollowup, type SubagentWorker, type SubagentWorkerInput } from "./types.js";
 
@@ -170,7 +172,7 @@ class SubagentAttempt {
   private readonly activity: WorkerActivity;
   private readonly executor: WorkerTools;
   private readonly subagentMcp?: SubagentMcp | undefined;
-  private mcpContextState?: McpRuntimeState | undefined;
+  private mcpContext?: ReturnType<SubagentMcp["turnContext"]> | undefined;
   private toolsRouteKey = "";
   private toolCalls = 0;
   private lastReminderCall = 0;
@@ -224,7 +226,7 @@ class SubagentAttempt {
   private hackerContext(run: SubagentWorkerInput["run"], checkpoint: SubagentCheckpoint | undefined): HackerCallContext {
     const role = run.role!;
     const targetDir = run.targetDir ?? this.root;
-    const runDir = join(targetDir, ".clai-orchestration", "runs", run.id);
+    const runDir = new OrchestrationStore(targetDir).ensureRunDir(run.id);
     const sharedDir = join(targetDir, "shared");
     const ownedSurfaceIds = run.targetScope?.surfaceIds ?? [];
     const parentFindingIds = run.parentFindingIds ?? [];
@@ -251,6 +253,10 @@ class SubagentAttempt {
   }
 
   async run(): Promise<string> {
+    const { mcp } = this.input;
+    if (mcp && mcp.getState().selection.mode !== "off") {
+      await settleOperation(this.signal, () => mcp.ensureReady(), this.slice.signal);
+    }
     const saved = this.input.run.chosenRoute ? undefined : this.input.checkpoint?.route;
     const initial = Math.max(0, this.candidates.findIndex((route) => saved && sameRoute(route, saved)));
     if (this.pending) this.resumePending();
@@ -271,7 +277,6 @@ class SubagentAttempt {
         await this.executePending();
         this.applyFollowup();
         this.applyMessages();
-        this.refreshMcpContext();
         this.refreshResponderInbox();
         this.maybeRemind();
         this.maybeWrapUp();
@@ -371,16 +376,16 @@ class SubagentAttempt {
   private refreshMcpContext(): void {
     const mcp = this.subagentMcp;
     if (!mcp || this.reportReason) return;
-    const state = mcp.scoped.getState();
-    if (this.mcpContextState === state) return;
-    upsertKeyed(this.messages, MCP_CONTEXT_PREFIX, mcp.promptContext(this.native));
-    this.mcpContextState = state;
+    const prompt = this.input.followup?.prompt ?? this.input.run.prompt;
+    this.mcpContext ??= mcp.turnContext(this.native, prompt, this.contextLimit);
+    this.mcpContext.refresh(this.messages);
   }
 
   private applyRouteTools(route: SubagentModelRoute): void {
     const key = `${this.profile.role ?? this.profile.mode}|${route.provider}|${route.model}`;
     if (key === this.toolsRouteKey) return;
     this.toolsRouteKey = key;
+    this.mcpContext = undefined;
     const { role } = this.profile;
     const core = role
       ? hackerToolsForRoute(role, route.provider, route.model).tools.filter(tool => !MCP_AGENT_TOOL_NAMES.has(tool.name))
@@ -440,11 +445,13 @@ class SubagentAttempt {
       this.reportReason = undefined;
       this.pending = undefined;
       if (!this.pendingFollowup) this.messages.push({ role: "user", content: "The parent explicitly restarted this assignment. Reuse gathered evidence, address only material remaining gaps, and report." });
-    } else if (!checkpoint && run.attempt > 1 && (run.events.length || run.lastKnownSummary)) {
+    } else if (!checkpoint && run.attempt > 1 && (run.events.length || run.lastKnownSummary || run.compaction)) {
       const followup = this.pendingFollowup ? estimateMessagesTokens([followupMessage(this.pendingFollowup)]) : 0;
       const reserve = this.compactionReserve + this.contextMargin + followup;
       const chars = Math.max(0, Math.floor((this.researchLimit - this.estimate() - reserve) * 3.3));
-      this.messages.push({ role: "user", content: historyContext(run, chars) });
+      const content = run.compaction?.attempt === run.attempt - 1 && !run.compaction.duringTurn
+        ? checkpointBody(run.compaction.summary).slice(0, chars) : historyContext(run, chars);
+      if (content) this.messages.push({ role: "user", content });
     }
   }
 
@@ -578,11 +585,12 @@ class SubagentAttempt {
   }
 
   private compact(): void {
-    if (this.reportReason) return;
+    if (this.reportReason) return this.activity.startCompaction(this.estimate());
     const requested = this.messages.length > 2 && this.input.takeCompaction?.() === true;
     if (!requested && this.estimate() + this.compactionReserve < this.researchLimit) return;
     this.reportReason = requested ? "requested by the user" : "model context window requires compaction";
-    this.messages.push({ role: "user", content: `Compact the evidence: ${this.reportReason}. Do not call tools. ${this.profile.compact}` });
+    const available = this.contextLimit - this.contextMargin - this.estimate() - this.compactionReserve;
+    this.messages.push(workerCompactionPrompt(this.messages, this.identity, this.reportReason, available));
     this.input.emit({ kind: "notice", text: `Compacting evidence to continue: ${this.reportReason}` });
     this.activity.startCompaction(this.estimate());
     this.save();
@@ -597,6 +605,7 @@ class SubagentAttempt {
       },
       stream: (route, attempt, lastResort) => {
         this.prepareRoute(route, this.candidates.indexOf(route));
+        this.refreshMcpContext();
         this.compact();
         this.slice.checkTime();
         return streamSubagentReply(this.request(route), this.input, this.messages, Boolean(this.reportReason), {
@@ -615,7 +624,7 @@ class SubagentAttempt {
     const wrapUp = this.wrapUp;
     const tools = wrapUp ? this.wrapUpTools() : this.tools;
     const toolChoice = reporting || (wrapUp && wrapUp.callsLeft <= 0) ? "none" as const : "auto" as const;
-    const messages = this.meter.forRoute(route);
+    const messages = reporting ? this.messages.slice() : this.meter.forRoute(route);
     const inputTokens = this.estimate();
     const responseLimit = reporting ? this.contextLimit - this.contextMargin : this.researchLimit;
     const maxTokens = Math.min(this.outputLimit, responseLimit - inputTokens);
@@ -653,8 +662,10 @@ class SubagentAttempt {
   }
 
   private consume(reply: CompletionResult): string | undefined {
+    if (reply.text.includes(SUPERMAN_HIDDEN_START)) reply = { ...reply, text: stripHiddenSupermanSection(reply.text) };
     const status = subagentReportStatus(reply.text, this.profile.mode, this.profile.role);
-    this.publish(reply, status);
+    if (this.reportReason) return this.retainMemory(reply, status);
+    this.publish(reply);
     if (reply.finishReason === "length") return this.retryTruncated(reply.text);
     const native = nativeCalls(reply);
     const parsed: { readonly calls: ToolCall[] } | { readonly problem: string } = native ? { calls: native } : this.parseTextCalls(reply.text);
@@ -663,10 +674,6 @@ class SubagentAttempt {
       return this.repair("denied or malformed tool call");
     }
     const { calls } = parsed;
-    if (this.reportReason && calls.length) {
-      this.messages.push({ role: "user", content: "Tools are unavailable during compaction. Return the required evidence checkpoint without tools." });
-      return this.repair();
-    }
     const wrapUpProblem = this.consumeWrapUpBudget(calls);
     if (wrapUpProblem) {
       this.messages.push({ role: "user", content: wrapUpProblem });
@@ -683,7 +690,10 @@ class SubagentAttempt {
       this.save();
       return undefined;
     }
-    if (reply.finishReason !== "tool_calls" && status) return this.acceptReport(status, reply.text);
+    if (reply.finishReason !== "tool_calls" && status) {
+      this.save(true);
+      return reply.text;
+    }
     return this.rejectReport(reply.text);
   }
 
@@ -706,49 +716,46 @@ class SubagentAttempt {
     return this.repair("invalid report format or missing required evidence");
   }
 
-  private acceptReport(status: "completed" | "partial", report: string): string | undefined {
-    if (status === "completed" || !this.reportReason) {
-      this.activity.finishCompaction(report, this.estimate());
-      this.save(true);
-      return report;
-    }
-    this.retainPartial(report);
-    if (this.reportReason) return this.repair();
-    this.modelOnlyRounds = 0;
-    this.save();
-    return;
-  }
-
-  private publish(reply: CompletionResult, status: "completed" | "partial" | undefined): void {
-    const internal = Boolean(this.reportReason) && status !== "completed";
-    if (!internal) this.activity.reply(reply);
+  private publish(reply: CompletionResult): void {
+    this.activity.reply(reply);
     if (!reply.text) {
       this.input.emit({ kind: "assistant", text: "", live: "drop" });
       return;
     }
-    const hidden = internal || /^Status: partial\b/i.test(reply.text.trimStart()) || reply.finishReason === "length";
+    const hidden = /^Status: partial\b/i.test(reply.text.trimStart()) || reply.finishReason === "length";
     this.input.emit({ kind: hidden ? "notice" : "assistant", text: reply.text, live: "commit" });
   }
 
-  private retainPartial(report: string): void {
-    this.input.saveSummary?.(report);
-    if (this.reportReason) {
-      const followup = this.input.run.followup;
-      this.meter.invalidate();
-      this.messages.splice(2, this.messages.length - 2,
-        { role: "user", content: `${this.profile.checkpoint}\n${report}` }, ...(followup ? [followupMessage(followup)] : []),
-        ...(this.direction ? [{ role: "user" as const, content: this.direction }] : []));
-      this.repeats.forget();
-      this.research?.compacted();
-      if (this.estimate() + this.compactionReserve >= this.researchLimit) {
-        this.messages.push({ role: "user", content: "Compact the evidence: the checkpoint is too large. Keep the citations and gaps; no tools." });
-        return;
-      }
-      this.reportReason = undefined;
-      this.activity.finishCompaction(report, this.estimate());
-      this.input.emit({ kind: "notice", text: "Evidence checkpoint retained; continuing the assignment." });
+  private retainMemory(reply: CompletionResult, status: "completed" | "partial" | undefined): undefined {
+    const limit = Math.min(this.outputLimit, this.contextLimit - this.contextMargin - this.estimate());
+    const invalid = reply.toolCalls?.length || reply.finishReason === "tool_calls" || isCompactionCompletionTruncated(reply, limit);
+    const summary = invalid ? undefined : workerMemory(reply.text, Boolean(status));
+    if (!summary) {
+      this.messages.push({ role: "user", internal: true, content: "Return only concise, complete continuation memory with ## Active goal and ## Current state and next steps. No tools or transcript replay." });
+      return this.repair("invalid compaction memory");
     }
-    this.messages.push({ role: "user", content: "The assignment is not finished. Resolve only material in-scope gaps, then report. Do not repeat completed research." });
+    const next = workerContinuation({
+      messages: this.messages, summary, identity: this.identity, native: this.native,
+      budgetTokens: this.researchLimit - this.compactionReserve - (this.native ? this.toolTokens : 0),
+      followup: this.input.run.followup, direction: this.direction,
+    });
+    this.messages.splice(0, this.messages.length, ...next);
+    this.meter.invalidate();
+    this.repeats.forget();
+    this.research?.compacted();
+    this.mcpContext = undefined;
+    this.lastResponderMessage = undefined;
+    if (this.estimate() + this.compactionReserve >= this.researchLimit) {
+      this.messages.push(workerCompactionPrompt(this.messages, this.identity, "the checkpoint is too large", 0));
+      return this.repair("compaction memory is too large");
+    }
+    this.messages.push({ role: "user", internal: true, content: `${this.profile.checkpoint}\nContinue the assignment from this memory. Resolve only material in-scope gaps, then report. Do not repeat completed work.` });
+    this.modelOnlyRounds = 0;
+    this.reportReason = undefined;
+    this.activity.finishCompaction(summary, this.estimate());
+    this.input.emit({ kind: "notice", text: "Evidence checkpoint retained; continuing the assignment." });
+    this.save();
+    return;
   }
 
   sealPending(content = "Paused without a result. Reissue only if the parent still needs it."): void {

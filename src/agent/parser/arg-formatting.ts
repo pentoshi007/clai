@@ -87,7 +87,10 @@ function formatSubagentArgs(call: ToolCall): string | undefined {
     case "subagent.start_many": return (Array.isArray(call.args.assignments) ? call.args.assignments : []).map(subagentTitle).filter(Boolean).join(", ");
     case "subagent.list":
     case "orchestration.status": return "";
-    case "subagent.wait": return id || "any child";
+    case "subagent.wait": {
+      const group = Array.isArray(call.args.ids) ? call.args.ids.map(displayText).filter(Boolean).join(", ") : "";
+      return id || group || "any child";
+    }
     case "subagent.stop":
     case "subagent.pause":
     case "subagent.restart": return id;

@@ -91,6 +91,10 @@ function replayAttempt(attempt: number, logged: readonly LoggedSubagentEvent[], 
     : attemptStarted({ ...run, attempt, recovery: attempt === 1 ? "fresh" : "history" }));
   for (const { kind, text } of logged) replay[kind](text);
   if (!replay.settled && record) replay.settle(attemptSettled(record));
+  if (record?.compaction?.attempt === attempt) {
+    const { summary, beforeTokens, afterTokens } = record.compaction;
+    replay.events.push({ type: "compacted", summary, beforeTokens, afterTokens });
+  }
   const startedAt = record?.startedAt ?? record?.createdAt;
   return replay.events.map((event, index) => ({
     attempt, event, timestamp: index === replay.events.length - 1 && replay.settled ? record?.updatedAt : startedAt,

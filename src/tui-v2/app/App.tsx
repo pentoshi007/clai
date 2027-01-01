@@ -384,7 +384,7 @@ function AgentWorkspace({ view }: { readonly view: AgentViewSnapshot }): ReactNo
             services.overlay.openPager(title, body, undefined, undefined, "force");
             notify(services, hacker ? "Findings" : "Plan detail", { key: "plan-detail", durationMs: 1200 });
           } else {
-            notify(services, hacker ? "No confirmed findings yet" : "No active plan yet", {
+            notify(services, hacker ? "No findings yet" : "No active plan yet", {
               key: "plan-detail",
               level: "warn",
             });

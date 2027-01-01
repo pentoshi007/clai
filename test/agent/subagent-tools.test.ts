@@ -119,13 +119,37 @@ describe("parent subagent tool boundary", () => {
   it("waits for a selected group without polling or losing its receipt", async () => {
     const { manager, context, signal } = fixture();
     const ids = [run.id, "next-child"];
+    manager.get.mockReturnValueOnce(run).mockReturnValueOnce({ ...run, id: ids[1]!, title: "Verify labels" });
     const result = await runSubagentTool({ name: "subagent.wait", args: { ids } }, context, signal);
+    expect(data(result.output).waitedFor).toEqual([{ id: run.id, title: run.title }, { id: ids[1], title: "Verify labels" }]);
     expect(manager.waitAny).toHaveBeenCalledWith(ids, undefined, signal);
     expect(result.subagentReceipt).toMatchObject({ id: run.id, attempt: run.attempt });
     for (const args of [{ ids: [] }, { ids: [run.id, run.id] }, { ids, id: run.id }, { ids: [1] }, { timeoutMs: 3_600_001 }]) {
       expect((await runSubagentTool({ name: "subagent.wait", args }, context, signal)).ok).toBe(false);
     }
     expect(manager.waitAny).toHaveBeenCalledOnce();
+  });
+
+  it("identifies the child even when steering interrupts a wait", async () => {
+    const { context, signal } = fixture();
+    const steering = { pending: () => true, claim: () => undefined, subscribe: () => () => undefined };
+    const result = await runSubagentTool({ name: "subagent.wait", args: { id: run.id } }, { ...context, steering }, signal);
+    expect(data(result.output)).toMatchObject({ status: "interrupted", waitedFor: [{ id: run.id, title: run.title }] });
+  });
+
+  it("shows the queued message without disclosing private context or returning stale evidence", async () => {
+    const { manager, context, signal } = fixture();
+    const message = "Retry the calendar lookup";
+    const queued = { ...run, queuedAt: 123, inbox: [{ id: "m1", from: "main" as const, text: message, timestamp: 122 }] };
+    Object.assign(manager, { send: () => queued });
+    const sent = await runSubagentTool({ name: "subagent.send", args: { id: run.id, message, context: "private details" } }, context, signal);
+    expect(data(sent.output)).toMatchObject({ messageId: "m1", sentMessage: message, delivery: expect.stringContaining("queued"), nextAttempt: 2 });
+    expect(sent.output).not.toContain("private details");
+    manager.wait.mockResolvedValue(queued);
+    const timed = await runSubagentTool({ name: "subagent.wait", args: { id: run.id, timeoutMs: 10000 } }, context, signal);
+    expect(timed.subagentReceipt).toBeUndefined();
+    expect(data(timed.output)).toMatchObject({ queuedAt: 123, timedOut: true });
+    expect(data(timed.output).report).toBeUndefined();
   });
 
   it("preserves a ready result if cancellation wins before join continuation", async () => {

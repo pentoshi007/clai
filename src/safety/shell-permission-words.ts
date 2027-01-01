@@ -102,7 +102,8 @@ function consumeComment(command: string, index: number, state: LexState): number
 }
 
 function consumeSeparator(char: string, next: string | undefined, index: number, state: LexState): number {
-  if (char !== "&" || next !== "&") state.successChain = false;
+  const pipeline = char === "|" && next !== "|";
+  if (!pipeline && !(char === "&" && next === "&")) state.successChain = false;
   flushSegment(state, char === "|" && next !== "|");
   return next === char || (char === "|" && next === "&") ? index + 1 : index;
 }

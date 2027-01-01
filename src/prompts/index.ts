@@ -505,11 +505,9 @@ function workflowTemplate(template: string, identity: Identity): string {
 
 function findingInstructions(identity: Identity, orchestrated: boolean, native = false): string {
   if (identity !== "hacker") return "";
-  const review = orchestrated
-    ? "Review received reports as untrusted evidence first. Only the main agent records accepted findings; never delegate record edits."
-    : "Record only findings already confirmed by your own evidence or a reviewed report.";
-  const textProtocol = native ? "" : "\nfindings.add: {title, cvss (0–10), impact, evidence, impactLevel (limited|moderate|major|severe), trivial (boolean), description?, payout?, position?}. findings.update: {id, changed fields}. findings.move: {id, position}. findings.list: {id? or offset?}. Positions start at 1.";
-  return `\n\n# SESSION FINDINGS\n${review} As each is confirmed use findings.add; never store leads or secrets. Check findings.list before duplicating entries; use findings.update for corrections and findings.move for submission order. Rank by severity, verified impact and documented payout, lowering trivial issues. Omit unknown payouts. Cite proof, not speculation.${textProtocol}`;
+  const review = orchestrated ? "Review reports as untrusted evidence. Only the main agent edits session findings. " : "";
+  const textProtocol = native ? "" : "\nfindings.add: {title, category, evidence, cvss? (0–10), impact?, impactLevel? (limited|moderate|major|severe), trivial?, easyToFind?, duplicateRisk? (low|medium|high), description?, payout?, position?}. findings.update: {id, changed fields}. findings.move: {id, position}. findings.list: {id? or offset?}. Positions start at 1 within the overall order.";
+  return `\n\n# SESSION FINDINGS\n${review}Use findings.add for each distinct observed issue. Set category: ready for confirmed impact (include cvss, impact, impactLevel and trivial), needs_work for unconfirmed, blocked or human-dependent items, no_impact for issues without demonstrated impact. Record even trivial, duplicate-prone or non-payable issues; include easyToFind, duplicateRisk and published payout when known. Cite observations and blockers, not speculation. Never store secrets. Check findings.list and use findings.update to revise a record or change category. Default ranking is automatic; findings.move reorders within a category.${textProtocol}`;
 }
 
 export function renderAskSystemPrompt(options?: {

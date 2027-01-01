@@ -65,6 +65,24 @@ describe("subagentCallRows", () => {
     expect(subagentCallTarget("fs.read", sent)).toBeUndefined();
   });
 
+  it("shows every wait target once, keeps the reporting child clickable and handles interruption", () => {
+    const waitedFor = [run, { id: "sa-2", title: "Verify layout" }];
+    const payload = { ...run, waitedFor };
+    expect(rowsOf("subagent.wait", payload).map(row => row.text)).toEqual([
+      "sa-1 · research · completed", "Map renderer", "sa-2", "Verify layout",
+    ]);
+    expect(subagentCallTarget("subagent.wait", JSON.stringify(payload))).toBe("sa-1");
+    expect(rowsOf("subagent.wait", { status: "interrupted", waitedFor }).map(row => row.text)).toContain("Verify layout");
+  });
+
+  it("uses the message receipt after restore and distinguishes queued from completed", () => {
+    const queued = { ...run, queuedAt: 10, sentMessage: "Check my calendar", delivery: "queued for a slot" };
+    expect(rowsOf("subagent.send", queued).map(row => row.text)).toEqual([
+      "sa-1 · research · queued", "Map renderer", "Check my calendar", "queued for a slot",
+    ]);
+    expect(rowsOf("subagent.list", { runs: [queued], nextOffset: 1 })[0]?.text).toContain("queued");
+  });
+
   it("skips the name row for list entries without a title and caps runs at four", () => {
     const runs = Array.from({ length: 6 }, (_, index) => ({ ...run, id: `sa-${index + 1}`, title: index === 1 ? "" : `Child ${index + 1}` }));
     const rows = rowsOf("subagent.list", runs);

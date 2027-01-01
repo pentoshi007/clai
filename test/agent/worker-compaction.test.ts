@@ -1,0 +1,50 @@
+import { expect, it } from "vitest";
+import type { SubagentRun, SubagentCheckpoint } from "../../src/agent/subagents/types.js";
+import { compactCheckpoint } from "../../src/agent/subagents/compact-checkpoint.js";
+
+const run: SubagentRun = {
+  id: "worker", parentSessionId: "parent", title: "Review", attempt: 2, prompt: "Review the log", cwd: ".",
+  status: "paused", provider: "openai", model: "test", createdAt: 1, updatedAt: 2, events: [],
+  lastKnownSummary: { attempt: 1, status: "partial", report: "An earlier result" },
+};
+const prefix = [{ role: "system" as const, content: "Private prefix" }, { role: "user" as const, content: run.prompt }];
+const call = (id: string) => ({ id, name: "fs.read", args: { path: `${id}.txt` } });
+
+it("retains pre-report observations in the private checkpoint and preserves an interrupted batch exactly", () => {
+  const calls = [call("one"), call("two")];
+  const saved: SubagentCheckpoint = {
+    identity: "developer", nativeTools: true, direction: "New message from user. Check the revised log.",
+    messages: [
+      ...prefix,
+      { role: "assistant", content: "<think>Private reasoning</think>Check prior value.", toolCalls: [call("prior")] },
+      { role: "tool", name: "fs.read", toolCallId: "prior", content: "Unreported offset 27" },
+      { role: "assistant", content: "Interim conclusion: verify units." },
+      { role: "assistant", content: "filler".repeat(5000) },
+      { role: "assistant", content: "", toolCalls: calls },
+      { role: "tool", name: "fs.read", toolCallId: "one", content: "Latest offset 36" },
+    ],
+    pending: { calls, next: 1, native: true }, pendingFollowup: { prompt: "Compare both" },
+  };
+  const { checkpoint, compaction } = compactCheckpoint(run, saved);
+  expect(checkpoint?.messages.slice(0, 2)).toEqual(prefix);
+  expect(checkpoint?.pending).toEqual(saved.pending);
+  expect(checkpoint?.pendingFollowup).toEqual(saved.pendingFollowup);
+  expect(checkpoint?.messages.slice(-2)).toEqual(saved.messages.slice(-2));
+  const context = checkpoint!.messages.slice(2).map(message => message.content).join("\n");
+  expect(context).toContain("Unreported offset 27");
+  expect(context).toContain("verify units");
+  expect(context).toContain("Check the revised log");
+  expect(context).not.toContain("Private reasoning");
+  expect(compaction.summary).not.toMatch(/Private prefix|Private reasoning|Unreported offset|Latest offset/);
+  expect(compaction.afterTokens).toBeLessThan(compaction.beforeTokens);
+});
+
+it("does not drop earlier visible evidence when only a redacted activity history survives", () => {
+  const events = Array.from({ length: 12 }, (_, sequence) => ({
+    kind: "tool" as const, sequence, timestamp: sequence, text: sequence === 0 ? "Unreported offset 27" : `Observation ${sequence}`,
+  }));
+  const { compaction } = compactCheckpoint({ ...run, events });
+  expect(compaction.summary).toContain("Unreported offset 27");
+  expect(compaction.summary).toContain("Observation 11");
+  expect(compaction.summary).toContain("An earlier result");
+});

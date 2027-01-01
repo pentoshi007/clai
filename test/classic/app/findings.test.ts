@@ -73,7 +73,7 @@ it("stays hidden until an entry appears, then shows, expands and hides findings 
   expect(frame()).not.toContain("ctrl+H:findings");
   expect(frame()).not.toContain("Findings");
   expect(await commands.dispatch({ name: "findings" })).toBe(true);
-  await shows("No confirmed findings yet");
+  await shows("No findings yet");
   expect(frame()).not.toContain("ctrl+H:findings");
   expect(h.wiring.planVisibleValue).toBe(false);
   const sessionId = session.sessionId;
@@ -98,10 +98,45 @@ it("stays hidden until an entry appears, then shows, expands and hides findings 
   session.loadHistory([], { sessionId: "another", identity: "hacker" });
   await hides("ctrl+H:findings");
   await commands.dispatch({ name: "findings" });
-  await shows("No confirmed findings yet");
+  await shows("No findings yet");
   await hides("Bookings");
   session.loadHistory([], { sessionId, identity: "hacker" });
   await shows("ctrl+H:findings");
   await commands.dispatch({ name: "findings" });
   await shows("Bookings [MEDIUM 5.6]");
+});
+
+it("collapses individual categories without losing leaf state or the other categories", async () => {
+  const { session, commands } = h.services;
+  session.setIdentity("hacker");
+  const add = (title: string, category: string) => saveFinding(session.sessionId, "findings.add", {
+    title, category, evidence: `${title} notes`,
+    ...(category === "ready" ? { cvss: 2, impact: "Limited", impactLevel: "limited", trivial: true } : {}),
+  });
+  await add("Waiting", "needs_work");
+  await add("Closed", "no_impact");
+  await add("Small", "ready");
+  await commands.dispatch({ name: "findings" });
+  await shows("- Ready for submission (1)");
+  await shows("- Needs more work (1)");
+  await shows("- No verified impact (1)");
+  await shows("3 recorded");
+  click("+ Waiting");
+  await shows("Waiting notes");
+  click("- Needs more work");
+  await hides("Waiting");
+  await shows("+ Small");
+  await shows("+ Closed");
+  click("- Ready for submission");
+  await hides("+ Small");
+  h.wiring.panels.handlePlanKey("down", true);
+  h.wiring.panels.handlePlanKey("right", true);
+  await shows("Waiting notes");
+  await hides("+ Small");
+  click("- No verified impact");
+  await hides("+ Closed");
+  click("+ Ready for submission");
+  await shows("+ Small");
+  await shows("Waiting notes");
+  await hides("+ Closed");
 });

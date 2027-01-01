@@ -111,7 +111,7 @@ clai pairs **2 identities** with **3 modes**.
 - **49 model providers + rotation & fallback:** Store up to 10 keys/accounts per provider with automatic rotation on rate limits, quota, auth, or server errors. Enable cross-provider failover with `/fallback on` (restrict with `/freeonly on`).
 - **Goals (`/goal <condition>`):** Keeps working turn after turn until an evaluator confirms the condition holds.
 - **Persistent sessions (`/minimise`):** Detach while the agent keeps running; reattach later or from multiple terminals/SSH windows at once.
-- **Parallel subagents (`/orchestrator on`):** Delegate independent research or implementation tasks (1–6 workers; Git worktree isolation for edits).
+- **Parallel subagents (`/orchestrator on`):** Delegate independent research or implementation tasks (1–15 workers, default 6; Git worktree isolation for edits).
 - **Interactive terminals & background jobs:** Drive SSH, REPLs, debuggers, and DB consoles across turns. Eligible foreground commands move to Responder at timeout without restarting. Press `Ctrl+B` to move one sooner.
 - **[Browser automation](guides/usage.md#browser-automation):** `clai browser attach` verifies your running Chrome Default profile and pins one tab per agent. Supports batched actions, existing logins and local test-account TOTP; never silently switches profiles.
 - **MCP servers (`/mcp`):** Built-in `chrome`, `firefox`, `caido`, and `zap`, plus `burp-dast`, `gmail`, 12 catalog presets, and custom stdio/HTTP/SSE/OAuth servers.

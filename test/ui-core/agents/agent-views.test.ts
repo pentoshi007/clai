@@ -3,6 +3,8 @@ import type { SubagentWorkerInput } from "../../../src/agent/subagents/types.js"
 import { createTurnOutcome } from "../../../src/agent/turn-outcome.js";
 import { runSubagent } from "../../../src/agent/subagents/worker.js";
 import { MAIN_AGENT_ID } from "../../../src/ui-core/agents/agent-id.js";
+import { footerMetrics } from "../../../src/ui-core/rendering/footer-metrics.js";
+import { createSessionStateStore } from "../../../src/ui-core/react/use-session-state.js";
 import type { AppServices } from "../../../src/ui-core/bootstrap/composition-root.js";
 import { submitComposerPrompt } from "../../../src/ui-core/composer/submit-composer-prompt.js";
 import type { TranscriptState } from "../../../src/ui-core/state/transcript-types.js";
@@ -102,6 +104,40 @@ describe("agent views", () => {
     await vi.waitFor(() => expect(work).toHaveLength(2));
     expect(work[1]!.input).toMatchObject({ run: { id, attempt: 2 }, followup: { prompt: "Now check the styles", from: "user" } });
     expect(texts(view.transcript.getState())).toContain("Now check the styles");
+  });
+
+  it("streams each worker's own rate and resets it across routes and attempts", async () => {
+    const first = await start("routes");
+    const second = await start("styles");
+    services.agents.activate(first.id);
+    const session = services.agents.active.session;
+    const store = createSessionStateStore(session);
+    const unsubscribe = store.subscribe(() => undefined);
+    const rate = () => {
+      const state = services.agents.active.session.getState();
+      return footerMetrics(state.contextUsage!, state.generation, 80).rate;
+    };
+    const metrics = { outputTokens: 16, durationMs: 500, estimated: true as const };
+    first.work.input.observe?.({ type: "generation-progress", metrics });
+    second.work.input.observe?.({ type: "generation-progress", metrics: { outputTokens: 27, durationMs: 1000 } });
+    await vi.waitFor(() => expect(store.getSnapshot().generation).toEqual(metrics));
+    unsubscribe();
+    expect(rate()).toBe("~32.0 tps");
+    expect(services.session.getState().generation).toBeUndefined();
+    services.agents.activate(second.id);
+    expect(rate()).toBe("27.0 tps");
+    services.session.subagents.chooseRoute(second.id, { provider: "openai", model: "test-2" });
+    second.work.input.observe?.({ type: "generation-progress", metrics });
+    expect(rate()).toBe("-- tps");
+    services.agents.activate(first.id);
+    first.work.input.observe?.({ type: "generation-completed", metrics: { outputTokens: 70, durationMs: 2000 } });
+    first.work.finish(REPORT);
+    await vi.waitFor(() => expect(session.getState().running).toBe(false));
+    expect(rate()).toBe("35.0 tps");
+    await session.submit("Review the route labels");
+    await vi.waitFor(() => expect(work).toHaveLength(3));
+    first.work.input.observe?.({ type: "generation-progress", metrics });
+    expect(rate()).toBe("-- tps");
   });
 
   it("stops only the viewed agent", async () => {

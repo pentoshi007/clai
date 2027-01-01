@@ -235,7 +235,7 @@ export function attachAgentViews(base: Omit<AppServices, "agents" | "findings">,
   const services: AppServices = { ...base, findings, dispose, get agents() { return agents; } };
   const agents = new AgentViews(services, feeds);
   base.router.filterActions(action => actionAvailable(action, base.session.identity, agents.viewingSubagent));
-  base.commands.register({ name: "findings", description: "show confirmed session findings · ctrl+H" });
+  base.commands.register({ name: "findings", description: "show all session findings by category · ctrl+H" });
   base.commands.setHandler("findings", () => { void findings.refresh(true); });
   base.commands.filterCommands(name => {
     const hacker = base.session.identity === "hacker";

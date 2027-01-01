@@ -1,5 +1,6 @@
 import { foregroundShellSegments, isReadOnlyInspection } from "../../tools/read-only-shell.js";
 import type { ToolCall } from "../../types.js";
+import { isLocalInventory } from "../../safety/local-inventory.js";
 
 const GIT_READS = new Set(["status", "diff", "show", "log", "ls-files", "ls-tree", "grep", "rev-parse", "describe", "blame", "shortlog", "rev-list"]);
 const GIT_EFFECTS = ["--output", "--ext-diff", "--textconv", "--open-files-in-pager", "--paginate", "--exec", "--filters", "--recurse-submodules"];
@@ -24,7 +25,13 @@ function workerSegments(call: ToolCall) {
   return foregroundShellSegments({ ...call, args: { ...call.args, command } });
 }
 
+function inventory(call: ToolCall): boolean {
+  return call.name === "shell.exec" && call.args.background !== "always" && call.args.responder !== true
+    && typeof call.args.command === "string" && isLocalInventory(call.args.command);
+}
+
 export function isWorkerInspection(call: ToolCall): boolean {
+  if (inventory(call)) return true;
   const segments = workerSegments(call);
   return segments.length > 0 && segments.every(({ words }) => {
     const name = words[0]?.value.toLowerCase().replace(/\.exe$/, "");
@@ -36,6 +43,7 @@ export function isWorkerInspection(call: ToolCall): boolean {
 }
 
 export function checkWorktreeCommand(call: ToolCall): void {
+  if (inventory(call)) return;
   const segments = workerSegments(call);
   if (!segments.length) throw new Error("Use a simple foreground check with quoted globs, no redirection or dynamic commands.");
   for (const { words } of segments) {
