@@ -77,7 +77,7 @@ export const TOOL_DEFINITIONS_SUBAGENTS = [
     },
     additionalProperties: false,
   }, { readOnly: true }),
-  def("subagent.send", "Message a child in any state: a correction, answer or follow-up within its original assignment and scope. A running child reads it at its next step, dropping calls it has not started. A paused, stopped or reported child continues with its retained evidence as a new attempt.", {
+  def("subagent.send", "Message a child in any state: a correction, answer or follow-up within its original assignment and scope. A running child reads it at its next step, dropping calls it has not started. A paused, stopped or reported child continues with its retained evidence as a new attempt. If capacity or a lease is busy, delivery queues automatically. Do not resend queued messages.", {
     ...identified, properties: {
       id,
       message: { type: "string", minLength: 1, maxLength: MAX_SENT_MESSAGE_CHARS },

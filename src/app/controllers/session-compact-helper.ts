@@ -94,6 +94,7 @@ interface RunSessionCompactionOptions {
   readonly provider: ProviderId | undefined;
   readonly model: string | undefined;
   readonly identity?: Identity | undefined;
+  readonly orchestration?: boolean | undefined;
   readonly skillScanInput?: SkillScanInput | undefined;
   readonly successfulRequest?: SuccessfulRequestSnapshot | undefined;
   readonly requestSettings?: Omit<SuccessfulRequestSnapshot, "messages"> | undefined;
@@ -216,6 +217,7 @@ function sessionSource(options: RunSessionCompactionOptions) {
     durableState: options.durableEnvelope,
     purpose: options.purpose,
     identity: options.identity,
+    ...(options.orchestration ? { orchestration: true } : {}),
   });
   const replay = captured && requestSettings === captured ? planCompactionReplay({
     baseRequest: captured, history: replayHistory, prompt: instruction,
@@ -319,6 +321,7 @@ async function compactSessionSource(options: RunSessionCompactionOptions, source
       forcePrefixSlice,
       singlePassInputBudgetTokens: source.singlePassInputBudgetTokens,
       identity: options.identity,
+      ...(options.orchestration ? { orchestration: true } : {}),
       ...(supermanSkillBlock ? { supermanSkillBlock } : {}),
     });
   };

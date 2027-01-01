@@ -38,7 +38,7 @@ function subagentResponderState(sessionId: string, jobs: JobsPort | undefined, l
   return { mode, running, ready, delivered, archived, failed };
 }
 
-function subagentState(base: SessionState, run: SubagentRun, queued: readonly string[], jobs?: JobsPort): SessionState {
+function subagentState(base: SessionState, run: SubagentRun, queued: readonly string[], generation: SessionState["generation"], jobs?: JobsPort): SessionState {
   const { provider, model } = subagentRoute(run);
   const live = isLiveSubagentRun(run);
   const sessionId = subagentSessionId(run);
@@ -67,7 +67,7 @@ function subagentState(base: SessionState, run: SubagentRun, queued: readonly st
     contextSnapshot: undefined,
     contextLimit: undefined,
     contextChip: formatContextChip(contextUsage),
-    generation: undefined,
+    generation,
     goal: undefined,
   };
 }
@@ -104,7 +104,9 @@ export function createSubagentSession(base: SessionController, id: string, spool
     spool,
     getState: () => {
       const current = run();
-      return current ? subagentState(base.getState(), current, queued(current.inbox), jobs) : base.getState();
+      const state = base.getState();
+      if (!current) return { ...state, generation: undefined };
+      return subagentState(state, current, queued(current.inbox), base.subagents.generationFor(id), jobs);
     },
     setProvider: (provider: ProviderId | undefined) => { if (provider) chooseRoute({ provider, model: getProviderModel(provider) }); },
     setModel: (model: string | undefined) => { if (model) chooseRoute({ model }); },

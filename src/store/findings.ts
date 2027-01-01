@@ -5,7 +5,7 @@ import { getConfig } from "./config.js";
 import { replaceSessionFile } from "./history/session-log.js";
 import { sessionDirPath } from "./history/session-paths.js";
 import { withSessionLock } from "./history/session-store.js";
-import { editFindings, parseFinding, type Findings } from "./finding-record.js";
+import { editFindings, findingPriority, parseFinding, type Findings } from "./finding-record.js";
 
 const primary = "findings.json";
 const mirror = "findings.backup.json";
@@ -28,10 +28,12 @@ function decode(sessionId: string, raw: string): Findings {
     throw new Error("Invalid findings record");
   }
   const ids = new Set(data.entries.map(entry => entry.id));
+  const legacyOrder = data.entries.some(entry => (entry as { category?: unknown }).category === undefined);
   const entries = data.entries.map((entry, i) => {
     if (!ids.has(`f${i + 1}`)) throw new Error("Invalid finding id");
     return parseFinding(entry.id, { ...entry });
   });
+  if (legacyOrder) entries.sort(findingPriority);
   return { sessionId, revision: data.revision, entries };
 }
 

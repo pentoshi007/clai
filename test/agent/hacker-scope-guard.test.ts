@@ -75,6 +75,15 @@ describe("hacker scope guard", () => {
     await expect(reporter.guard.authorize({ name: "fs.write", args: { path: join(reporter.targetDir, "findings", "F-01.md") } })).rejects.toThrow(/Write denied/);
   });
 
+  it("protects sibling and parent output even through a terminal, a move, or a dynamic destination", async () => {
+    const { guard, runDir, targetDir } = fixture("hacker_reviewer");
+    for (const command of ['echo hello > "$dest"', 'echo hi > ../other/notes', 'mv ../../../ledger.md local', 'echo hi > meta.json']) {
+      await expect(guard.authorize({ name: "shell.exec", args: { command, cwd: runDir } })).rejects.toThrow(/Write denied/);
+    }
+    await expect(guard.authorize({ name: "terminal.start", args: { command: "echo hi > settings", cwd: targetDir } })).rejects.toThrow(/Write denied/);
+    await expect(guard.authorize({ name: "fs.writeMany", args: { files: [{ path: join(runDir, "ok") }, { path: join(targetDir, "ledger.md") }] } })).rejects.toThrow(/Write denied/);
+  });
+
   it("rejects symlink escapes outside the target root", async () => {
     const { guard, runDir } = fixture("hacker_tester");
     const outside = mkdtempSync(join(tmpdir(), "clai-outside-"));
@@ -89,7 +98,7 @@ describe("hacker scope guard", () => {
     await expect(guard.authorize({ name: "mcp.call", args: { name: "proxy.search", arguments: { query: "api.example.test" } } })).resolves.toBeTypeOf("function");
   });
 
-  it("ignores shell redirections and allows evidence, candidate findings, container mkdir, and scratch while blocking canonical files and outside paths", async () => {
+  it("allows direct writes outside the project while blocking canonical files, other subagents, symlinks into project, and a distinct main projectRoot", async () => {
     const recon = fixture("hacker_recon");
     await expect(recon.guard.authorize({ name: "shell.exec", args: { command: `mkdir -p evidence/recon surfaces "${join(recon.runDir, "evidence")}" 2>/dev/null)` } })).resolves.toBeTypeOf("function");
     await expect(recon.guard.authorize({ name: "shell.exec", args: { command: "(echo hi >/dev/null)" } })).resolves.toBeTypeOf("function");
@@ -100,6 +109,21 @@ describe("hacker scope guard", () => {
     await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.targetDir, "evidence", "index.jsonl") } })).rejects.toThrow(/Write denied/);
     await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.targetDir, "findings", "F-01-confirmed.md") } })).rejects.toThrow(/Write denied/);
     await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.targetDir, ".clai-orchestration", "state.json") } })).rejects.toThrow(/Write denied/);
-    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.targetDir, "..", "outside-settings.json") } })).rejects.toThrow(/Write denied/);
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.targetDir, ".clai-orchestration", "runs", "child-2", "notes.md") } })).rejects.toThrow(/Write denied/);
+    const outside = mkdtempSync(join(tmpdir(), "clai-outside-ok-"));
+    dirs.push(outside);
+    await expect(recon.guard.authorize({ name: "fs.write", args: { path: join(outside, "tool-config.json") } })).resolves.toBeTypeOf("function");
+    await expect(recon.guard.authorize({ name: "shell.exec", args: { command: `echo note > "${join(outside, "notes.txt")}"`, cwd: outside } })).resolves.toBeTypeOf("function");
+    symlinkSync(join(tester.targetDir, "ledger.md"), join(outside, "ledger-alias.md"));
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(outside, "ledger-alias.md") } })).rejects.toThrow(/Write denied/);
+    const mainProject = mkdtempSync(join(tmpdir(), "clai-main-project-"));
+    dirs.push(mainProject);
+    const splitGuard = new HackerScopeGuard({
+      role: "hacker_recon", targetDir: recon.targetDir, projectRoot: mainProject, runDir: recon.runDir,
+      sharedDir: recon.sharedDir, ownedSurfaceIds: ["S-001"], sessionId: "sess-1", loadScope: async () => undefined,
+    });
+    await expect(splitGuard.authorize({ name: "fs.write", args: { path: join(mainProject, "src", "cli.ts") } })).rejects.toThrow(/main project folder/);
+    await expect(splitGuard.authorize({ name: "fs.write", args: { path: join(outside, "recon-scratch.txt") } })).resolves.toBeTypeOf("function");
+    await expect(splitGuard.authorize({ name: "fs.write", args: { path: join(recon.runDir, "map.md") } })).resolves.toBeTypeOf("function");
   });
 });

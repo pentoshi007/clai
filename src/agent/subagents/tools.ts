@@ -63,6 +63,7 @@ function summaryExtras(run: SubagentRun) {
     ...(run.maxRuntimeMs !== undefined ? { maxRuntimeMs: run.maxRuntimeMs } : {}),
     lastKnownSummaryAttempt: run.lastKnownSummary?.attempt,
     ...(run.inbox?.length ? { unreadMessages: run.inbox.length } : {}),
+    ...(run.queuedAt !== undefined ? { queuedAt: run.queuedAt, nextAttempt: run.attempt + 1 } : {}),
     ...(run.followup?.from === "user" && run.followup.prompt ? { userDirection: excerpt(run.followup.prompt, 480) } : {}),
   };
 }
@@ -299,7 +300,9 @@ function sendChild(manager: SubagentManager, args: ToolCall["args"], parentMode?
   const run = manager.send(id, { text: message, context });
   if (run.role) manager.markReviewFollowup(id, attempt);
   const delivery = run.attempt !== attempt ? `started attempt ${run.attempt}` : run.status === "running" ? "read at its next step" : run.inbox?.length ? "queued; starts automatically when a slot or lease is free" : "resumed";
-  return childResult({ ...summary(run), delivery });
+  const pending = run.inbox?.at(-1);
+  const receipt = { messageId: pending?.id, sentMessage: excerpt(pending?.text ?? redactSecretsCached(sanitizeDisplayText(message)), 240) };
+  return childResult({ ...summary(run), delivery, ...receipt });
 }
 
 function restartChild(manager: SubagentManager, args: ToolCall["args"], parentMode?: string): ToolResult {
@@ -333,6 +336,7 @@ function listChildren(manager: SubagentManager, args: ToolCall["args"]): ToolRes
   const page = runs.slice(offset, end);
   const output = page.map(run => ({ id: run.id, attempt: run.attempt, title: run.title, status: run.status, mode: modeOf(run),
     recovery: run.recovery, integration: run.integration?.status, reportAvailable: Boolean(run.report), lastKnownSummaryAttempt: run.lastKnownSummary?.attempt,
+    ...(run.queuedAt !== undefined ? { queuedAt: run.queuedAt, nextAttempt: run.attempt + 1 } : {}),
     ...(run.role ? { role: run.role } : {}),
     ...(run.reviewState ? { reviewState: run.reviewState } : {}),
     ...(run.reviewPriority !== undefined ? { reviewPriority: run.reviewPriority } : {}) }));
@@ -419,17 +423,20 @@ async function waitChild(manager: SubagentManager, args: ToolCall["args"], signa
   const result = await waitUntilSteered(steering, signal, wake => args.id === undefined
     ? manager.waitAny(ids, timeout, wake) : manager.wait(childId(args), timeout, wake));
   signal.throwIfAborted();
-  if (result.interrupted) return childResult({ status: "interrupted", message: "New user input. Workers have not been cancelled." });
+  const targets = ids ?? (typeof args.id === "string" ? [args.id] : []);
+  const waitedFor = targets.map(id => ({ id, title: manager.get(id)?.title }));
+  if (result.interrupted) return childResult({ status: "interrupted", waitedFor, message: "New user input. Workers have not been cancelled." });
   const run = result.value;
-  if (!run) return childResult({ status: "idle", message: "No active children or undelivered results." });
-  if (run.status === "running" || run.status === "stopping") {
+  if (!run) return childResult({ status: "idle", waitedFor, message: "No active children or undelivered results." });
+  const group = waitedFor.length > 1 ? { waitedFor } : {};
+  if (run.queuedAt !== undefined || run.status === "running" || run.status === "stopping") {
     const mail = run.outbox ?? [];
     for (const message of mail) manager.acknowledgeMail(run.id, message.id);
-    if (mail.length) return childResult({ ...summary(run), messages: mail.map((message) => message.text) });
-    return childResult({ ...summary(run), timedOut: true, timeoutMs: timeout, message: "Only the wait ended. Results will arrive automatically." });
+    if (mail.length) return childResult({ ...summary(run), ...group, messages: mail.map((message) => message.text) });
+    return childResult({ ...summary(run), ...group, timedOut: true, timeoutMs: timeout, message: "Only the wait ended. Results will arrive automatically." });
   }
   const page = subagentResult(run, run.resultAcknowledged ? 0 : run.deliveredReportChars ?? 0, 24_000, manager.activityPath?.(run.id));
-  return childResult(page, reportReceipt(run, page));
+  return childResult({ ...page, ...group }, reportReceipt(run, page));
 }
 
 function stopChild(manager: SubagentManager, args: ToolCall["args"]): ToolResult {

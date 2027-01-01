@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isValidSubagentParentId, restoreSubagentRun, sanitizeSubagentRun, sanitizeSubagentText, SUBAGENT_LIMITS } from "../../store/subagents.js";
 import { subagentReportStatus, validatorVerdict } from "./report.js";
@@ -12,12 +13,14 @@ import type { MainThinkingContext } from "./reasoning.js";
 import type { SubagentActivity, SubagentPause, SubagentAssignment, SubagentCheckpoint, SubagentEvent, SubagentFollowup, SubagentIntegration, SubagentMessage, SubagentMessageDraft, SubagentMessagePriority, SubagentRun, SubagentSibling, SubagentStore, SubagentToolAuthorizer, SubagentWorker, SubagentWorkerInput, SubagentWorkspace } from "./types.js";
 import type { AgentEvent } from "../events.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
+import { generationTokensPerSecond, type GenerationProgress } from "../../llm/generation-metrics.js";
 import type { McpRuntime } from "../../mcp/runtime.js";
 import { attemptSettled, attemptStarted, followupNotice } from "./lifecycle-events.js";
 import { drainMessages, enqueueMessage, MAILBOX_LIMITS, messageToMain, messageToSubagent } from "./mailbox.js";
 import { scopeContains, scopesOverlap, scopeWithin } from "./scope.js";
 import { awaitsPauseDecision, isLiveSubagentRun, readySubagentRun, subagentAwaitsIntegration } from "./attention.js";
 import { workerLimits } from "./worker-budget.js";
+import { compactCheckpoint } from "./compact-checkpoint.js";
 import { cleanDebriefPayload, parseHackerAssignment } from "./hacker-assignment.js";
 import { HackerLeaseRegistry, hackerScopeConflict, type LeaseRecord } from "./hacker-leases.js";
 import { OrchestrationStore } from "./orchestration-store.js";
@@ -62,6 +65,7 @@ type Child = {
   run: SubagentRun;
   assignment: SubagentAssignment;
   liveSequence?: number | undefined;
+  generation?: GenerationProgress | undefined;
   controller?: AbortController | undefined;
   pauser?: AbortController | undefined;
   held?: boolean | undefined;
@@ -70,7 +74,6 @@ type Child = {
   compactionRequested?: boolean | undefined;
   integrating?: boolean;
   persistenceTimer?: ReturnType<typeof setTimeout> | undefined;
-  retryInbox?: boolean | undefined;
   checkpoint?: SubagentCheckpoint | undefined;
   activity: SubagentEvent[];
   liveActivity?: SubagentEvent | undefined;
@@ -301,7 +304,8 @@ export class SubagentManager {
   private active = false;
   private disposed = false;
   private limit = DEFAULT_SUBAGENT_CAPACITY;
-  private userLimit = DEFAULT_SUBAGENT_CAPACITY;
+  private latestQueuedAt = 0;
+  private findingSnapshot: OrchestrationState["findings"] | undefined;
   private hackerCapacity = false;
   private canImplement = true;
   private readonly children = new Map<string, Child>();
@@ -364,6 +368,7 @@ export class SubagentManager {
     this.restoreFromStore();
     this.reclaimWorkspaces();
     for (const store of this.stores.values()) {
+      if (!existsSync(store.leasesPath)) continue;
       try { store.saveLeases([]); } catch { }
     }
   }
@@ -391,6 +396,7 @@ export class SubagentManager {
       if (current) {
         this.children.set(run.id, { run, assignment: this.assignment(run), activity: [] });
         this.newestCreatedAt = Math.max(this.newestCreatedAt, run.createdAt);
+        this.latestQueuedAt = Math.max(this.latestQueuedAt, run.queuedAt ?? 0);
       }
       this.settledAttempts.set(key, run);
       if (!run.resultAcknowledged) this.results.set(key, run);
@@ -423,7 +429,8 @@ export class SubagentManager {
         if (child.controller) this.stop(child.run.id);
       }
       this.pauseOrchestrationStates();
-    }
+    } else this.drainPendingInboxes();
+    this.checkWaiters();
     this.notify(true);
   }
 
@@ -432,15 +439,14 @@ export class SubagentManager {
   }
 
   get userCapacity(): number {
-    return this.userLimit;
+    return this.limit;
   }
 
   setCapacity(limit: number): void {
     if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SUBAGENT_CAPACITY) {
       throw new Error(`Choose a worker limit from 1 to ${MAX_SUBAGENT_CAPACITY}.`);
     }
-    this.userLimit = limit;
-    this.limit = this.effectiveLimit();
+    this.limit = limit;
     this.trimCheckpoints();
     this.drainPendingInboxes();
     this.notify(true);
@@ -449,8 +455,6 @@ export class SubagentManager {
   reconcileHackerCapacity(active: boolean): void {
     if (this.hackerCapacity === active) return;
     this.hackerCapacity = active;
-    this.limit = this.effectiveLimit();
-    this.trimCheckpoints();
     this.drainPendingInboxes();
     this.notify(true);
   }
@@ -470,13 +474,9 @@ export class SubagentManager {
     return this.leases.list();
   }
 
-  private effectiveLimit(): number {
-    return this.hackerCapacity ? Math.min(MAX_SUBAGENT_CAPACITY, Math.max(this.userLimit, 4)) : this.userLimit;
-  }
-
   setImplementationAllowed(allowed: boolean): void {
     this.canImplement = allowed;
-    if (allowed) return;
+    if (allowed) return this.drainPendingInboxes();
     for (const child of this.live) {
       if (child.controller && child.run.mode === "implement") this.stop(child.run.id);
     }
@@ -525,7 +525,7 @@ export class SubagentManager {
   private checkRoleCapacity(assignment: SubagentAssignment, selfId?: string): void {
     if (!assignment.role) return;
     try {
-      this.leases.assertRoleCapacity(assignment.role, this.userLimit, assignment.targetScope, selfId);
+      this.leases.assertRoleCapacity(assignment.role, this.limit, assignment.targetScope, selfId);
     } catch (error) {
       throw new SubagentAdmissionError(error instanceof Error ? error.message : String(error));
     }
@@ -553,9 +553,20 @@ export class SubagentManager {
       queuedReviews: Math.max(0, pendingHacker - (active ? 1 : 0)),
       liveChildren: liveChildren.length,
       freeSlots: Math.max(0, this.limit - liveChildren.length),
-      freeTesterSlots: Math.max(0, Math.min(this.userLimit - liveTesters, this.limit - liveChildren.length)),
+      freeTesterSlots: Math.max(0, Math.min(this.limit - liveTesters, this.limit - liveChildren.length)),
       ...statePartitionCounts(state),
     };
+  }
+
+  get reviewedFindings(): OrchestrationState["findings"] {
+    return this.findingSnapshot ??= [...this.stores].flatMap(([targetDir, store]) => {
+      const state = store.loadState();
+      if (state?.sessionId !== this.parentSessionId || state.targetDir !== targetDir) return [];
+      return state.findings.filter(entry => {
+        const run = this.children.get(entry?.sourceChildId)?.run;
+        return run?.role && run.targetDir === targetDir && run.parentSessionId === this.parentSessionId;
+      });
+    });
   }
 
   orchestrationState(): OrchestrationState | undefined {
@@ -580,7 +591,7 @@ export class SubagentManager {
   private initialState(targetDir: string, phase: OrchestrationPhase): OrchestrationState {
     return {
       schemaVersion: 1, sessionId: this.parentSessionId, targetDir, engagementType: engagementTypeAt(targetDir), phase,
-      reconRevisions: 0, reviewerRounds: 0, coverageEpoch: 1, maxConcurrent: this.userLimit,
+      reconRevisions: 0, reviewerRounds: 0, coverageEpoch: 1, maxConcurrent: this.limit,
       partitions: [], reviewQueue: [], findings: [], capabilities: [], deadEnds: [], frontier: [], reviewerHistory: [], updatedAt: Date.now(),
     };
   }
@@ -600,6 +611,7 @@ export class SubagentManager {
     const store = this.orchestrationStoreFor(targetDir);
     const next = { ...mutate(this.ensureState(targetDir)), updatedAt: Date.now() };
     try { store.saveState(next); } catch { }
+    this.findingSnapshot = undefined;
     return next;
   }
 
@@ -708,6 +720,8 @@ export class SubagentManager {
     } catch (error) {
       try { store.appendEvent({ kind: "shard_merge_failed", childId: run.id, attempt: run.attempt, error: error instanceof Error ? error.message : String(error) }); } catch { }
       return undefined;
+    } finally {
+      this.findingSnapshot = undefined;
     }
   }
 
@@ -719,6 +733,8 @@ export class SubagentManager {
       phase: normalizePhaseAfter(nextPhase, verdict, state.phase), updatedAt: Date.now(),
     };
     store.saveState(next);
+    this.findingSnapshot = undefined;
+    this.notify();
     store.appendEvent({ kind: "review_done", childId: run.id, attempt: run.attempt, verdict, ...(note ? { note } : {}) });
     if (next.phase === "complete" || next.phase === "partial_blocked") this.writeEngagementSummary(store, next);
     this.drainPendingInboxes();
@@ -740,6 +756,7 @@ export class SubagentManager {
   private persistLeases(leases: readonly LeaseRecord[]): void {
     for (const store of this.stores.values()) {
       const scoped = leases.filter((lease) => !lease.targetDir || lease.targetDir === store.targetDir);
+      if (!scoped.length && !existsSync(store.leasesPath)) continue;
       try { store.saveLeases(scoped); } catch { }
     }
   }
@@ -812,6 +829,7 @@ export class SubagentManager {
     const store = this.orchestrationStoreFor(run.targetDir);
     const reportPath = join(store.runDir(run.id), `report-a${run.attempt}.md`);
     this.updateState(run.targetDir, (state) => settledToState(state, run, reportPath));
+    this.findingSnapshot = undefined;
   }
 
   private settledDebrief(run: SubagentRun, report: string | undefined, fallback: DebriefPayload | undefined): DebriefPayload | undefined {
@@ -849,7 +867,7 @@ export class SubagentManager {
   private dropCheckpoint(child: Child): void {
     child.checkpoint = undefined;
     const run = child.run;
-    const recovery = run.events.length || run.lastKnownSummary ? "history" : "fresh";
+    const recovery = run.events.length || run.lastKnownSummary || run.compaction ? "history" : "fresh";
     child.run = this.snapshot({ ...run, recovery });
     const key = `${run.id}:${run.attempt}`;
     this.settledAttempts.set(key, child.run);
@@ -879,9 +897,8 @@ export class SubagentManager {
       if (other.run.id === self || !this.holdsScope(other)) continue;
       const overlap = scopesOverlap(assignment.scope!, other.run.scope ?? []);
       if (!overlap) continue;
-      throw new Error(other.controller
-        ? `Scope overlaps running subagent "${other.run.title}" (${other.run.id}) at ${overlap}. Give each implementation child a disjoint scope.`
-        : `Scope overlaps subagent "${other.run.title}" (${other.run.id}) whose changes await integration at ${overlap}. Apply or discard them with subagent.integrate first.`);
+      if (other.controller) throw new SubagentAdmissionError(`Scope overlaps running subagent "${other.run.title}" (${other.run.id}) at ${overlap}. Give each implementation child a disjoint scope.`);
+      throw new Error(`Scope overlaps subagent "${other.run.title}" (${other.run.id}) whose changes await integration at ${overlap}. Apply or discard them with subagent.integrate first.`);
     }
   }
 
@@ -960,6 +977,10 @@ export class SubagentManager {
     return this.children.has(id);
   }
 
+  generationFor(id: string): GenerationProgress | undefined {
+    return this.children.get(id)?.generation;
+  }
+
   get(id: string, attempt?: number): SubagentRun | undefined {
     const child = this.children.get(id);
     if (attempt !== undefined && child?.run.attempt !== attempt) return this.settledAttempts.get(`${id}:${attempt}`);
@@ -1032,6 +1053,7 @@ export class SubagentManager {
   chooseRoute(id: string, { provider, model }: SubagentModelRoute): SubagentRun {
     const child = this.child(id);
     const chosenRoute = { provider, model };
+    child.generation = undefined;
     if (child.controller) child.routeChange = chosenRoute;
     return this.configure(child, { chosenRoute, activeProvider: provider, activeModel: model });
   }
@@ -1042,8 +1064,21 @@ export class SubagentManager {
 
   requestCompaction(id: string): SubagentRun {
     const child = this.child(id);
-    child.compactionRequested = true;
+    if (child.controller) child.compactionRequested = true;
+    else this.compactIdle(child);
     return this.snapshot(child.run);
+  }
+
+  private compactIdle(child: Child): void {
+    child.compactionRequested = false;
+    if (child.run.compaction?.attempt === child.run.attempt && !child.run.compaction.duringTurn) return;
+    this.reloadCheckpoint(child, false);
+    const { checkpoint, compaction } = compactCheckpoint(child.run, child.checkpoint);
+    child.checkpoint = checkpoint;
+    child.run = this.snapshot({ ...child.run, compaction, contextTokens: compaction.afterTokens });
+    this.persistCheckpoint(child);
+    this.changed(child, true);
+    this.publish(child, { type: "compacted", summary: compaction.summary, beforeTokens: compaction.beforeTokens, afterTokens: compaction.afterTokens });
   }
 
   private configure(child: Child, choices: Partial<SubagentRun>): SubagentRun {
@@ -1065,15 +1100,17 @@ export class SubagentManager {
     try {
       return this.begin(child, { inbox });
     } catch (error) {
-      if (!(error instanceof SubagentAdmissionError) || !child.run.role) throw error;
+      if (!(error instanceof SubagentAdmissionError)) throw error;
       return this.deferInbox(child, inbox);
     }
   }
 
   private deferInbox(child: Child, inbox: readonly SubagentMessage[]): SubagentRun {
-    if (child.run.role) this.releaseReview(child.run.id, child.run.attempt, "followup_sent");
-    child.retryInbox = Boolean(child.run.role);
-    child.run = this.snapshot({ ...child.run, inbox, updatedAt: Date.now() });
+    if (child.run.role && child.run.reviewState !== "followup_sent") this.releaseReview(child.run.id, child.run.attempt, "followup_sent");
+    const queuedAt = child.run.queuedAt ?? Math.max(Date.now(), this.latestQueuedAt + 1);
+    this.latestQueuedAt = Math.max(this.latestQueuedAt, queuedAt);
+    child.held = false;
+    child.run = this.snapshot({ ...child.run, inbox, queuedAt, updatedAt: Date.now() });
     this.changed(child, true);
     return this.snapshot(child.run);
   }
@@ -1083,8 +1120,9 @@ export class SubagentManager {
     const message = child?.run.inbox?.find((candidate) => candidate.id === messageId);
     if (!child || !message) return undefined;
     const inbox = child.run.inbox!.filter((candidate) => candidate !== message);
-    child.run = { ...child.run, inbox: inbox.length ? Object.freeze(inbox) : undefined, updatedAt: Date.now() };
+    child.run = this.snapshot({ ...child.run, inbox, updatedAt: Date.now() });
     this.changed(child, true);
+    this.checkWaiters();
     return message;
   }
 
@@ -1117,6 +1155,11 @@ export class SubagentManager {
   stop(id: string, attempt?: number, by: StopSource = "main"): void {
     const child = this.child(id, attempt);
     const reason = STOP_REASON[by];
+    if (child.run.queuedAt !== undefined) {
+      child.run = this.snapshot({ ...child.run, inbox: undefined, queuedAt: undefined, updatedAt: Date.now() });
+      this.changed(child, true);
+      this.checkWaiters();
+    }
     if (child.run.status === "paused") {
       this.stopPausedChild(child, reason);
       return;
@@ -1197,29 +1240,34 @@ export class SubagentManager {
   }
 
   private deliverInbox(child: Child): void {
-    if (this.disposed || (child.held && child.run.status === "paused") || !child.run.inbox?.length || !this.enabled || this.children.get(child.run.id) !== child) return;
+    if (!this.enabled || child.held || child.controller || child.integrating || !child.run.inbox?.length) return;
+    if (child.run.queuedAt === undefined) this.deferInbox(child, child.run.inbox);
+  }
+
+  private tryQueuedAttempt(child: Child): void {
+    if (child.controller || child.integrating || child.held || !child.run.inbox?.length) return;
+    if (!this.canImplement && (child.run.mode === "implement" || child.run.role)) return;
+    if (child.run.role && this.identity && (!this.hackerCapacity || this.identity() !== "hacker")) return;
     try {
       this.begin(child, { inbox: child.run.inbox });
-      child.retryInbox = false;
     } catch (error) {
-      if (error instanceof SubagentAdmissionError && child.run.role) {
-        child.retryInbox = true;
-        const detail = error instanceof Error ? error.message : String(error);
-        this.postToMain(child, `Queued follow-up could not start a new attempt yet (capacity or lease busy); it starts automatically when a slot frees. ${excerpt(sanitizeSubagentText(detail), 240)}`);
-        return;
-      }
-      child.retryInbox = false;
+      if (error instanceof SubagentAdmissionError) return;
+      child.run = this.snapshot({ ...child.run, queuedAt: undefined });
+      this.changed(child, true);
       this.reportUndelivered(child, error);
+      this.checkWaiters();
     }
   }
 
   private drainPendingInboxes(): void {
-    if (this.drainingInboxes || this.disposed || !this.enabled) return;
+    if (this.drainingInboxes || !this.enabled || this.live.size >= this.limit) return;
     this.drainingInboxes = true;
     try {
-      for (const child of this.children.values()) {
-        if (!child.retryInbox || !child.run.inbox?.length || child.controller || child.integrating) continue;
-        this.deliverInbox(child);
+      const pending = [...this.children.values()].filter(child => child.run.queuedAt !== undefined);
+      pending.sort((a, b) => a.run.queuedAt! - b.run.queuedAt!);
+      for (const child of pending) {
+        if (!this.enabled || this.live.size >= this.limit) break;
+        if (child.run.queuedAt !== undefined) this.tryQueuedAttempt(child);
       }
     } finally {
       this.drainingInboxes = false;
@@ -1240,7 +1288,8 @@ export class SubagentManager {
 
   private archiveAttempt(run: SubagentRun): SubagentRun {
     const key = `${run.id}:${run.attempt}`;
-    const previous = this.snapshot(run.status === "paused" ? { ...run, resultAcknowledged: true, deliveredReportChars: 0 } : run);
+    const previous = this.snapshot({ ...run, inbox: undefined, queuedAt: undefined,
+      ...(run.status === "paused" ? { resultAcknowledged: true, deliveredReportChars: 0 } : {}) });
     this.store?.saveAttempt?.(previous);
     this.settledAttempts.set(key, previous);
     if (run.status === "paused") this.results.delete(key);
@@ -1267,7 +1316,8 @@ export class SubagentManager {
     const history = this.nextAttemptHistory(child, previous, fresh, followup, now);
     const recovery = child.checkpoint ? "exact" : history.events.length ? "history" : "fresh";
     child.run = { ...previous, ...child.assignment, ...history, attempt: previous.attempt + 1, status: "running", recovery, workspace, pause: undefined,
-      startedAt: now, updatedAt: now, toolActivity: [], report: undefined, debrief: undefined, reviewState: undefined, integration: undefined, error: undefined, inbox: unread.length ? unread : undefined,
+      startedAt: now, updatedAt: now, toolActivity: [], report: undefined, debrief: undefined, reviewState: undefined, integration: undefined, error: undefined,
+      queuedAt: undefined, inbox: unread.length ? unread : undefined, compaction: fresh ? undefined : previous.compaction,
       resultAcknowledged: false, deliveredReportChars: 0, contextTokens: child.checkpoint ? previous.contextTokens : undefined, activeProvider: undefined, activeModel: undefined };
     this.trackRoleStart(child.run);
     this.trackReconFollowup(child.run, followup);
@@ -1379,6 +1429,7 @@ export class SubagentManager {
       noteRoute: (route) => {
         if (!this.isCurrent(child, controller)) return;
         if (child.run.activeProvider === route.provider && child.run.activeModel === route.model) return;
+        child.generation = undefined;
         child.run = this.snapshot({ ...child.run, activeProvider: route.provider, activeModel: route.model, updatedAt: Date.now() });
         this.changed(child, true);
       },
@@ -1566,6 +1617,7 @@ export class SubagentManager {
       child.integrating = false;
       this.live.delete(child);
       this.deliverInbox(child);
+      this.drainPendingInboxes();
     }
   }
 
@@ -1595,6 +1647,7 @@ export class SubagentManager {
     this.recordSettledOrchestration(child.run);
     if (this.store?.appendActivity) child.activity.push({ sequence: (child.run.events.at(-1)?.sequence ?? 0) + 1, kind: "notice", timestamp: Date.now(), text: settlementNotice(child.run) });
     this.finishSettledResult(child);
+    if (child.compactionRequested && !child.controller) this.compactIdle(child);
     this.drainPendingInboxes();
   }
 
@@ -1686,6 +1739,7 @@ export class SubagentManager {
     const reviewQueue = state.reviewQueue.map((entry) => entry.key === key ? { ...entry, state: "accepted" as const, resolvedAt: Date.now() } : entry);
     const activeReviewKey = state.activeReviewKey === key ? undefined : state.activeReviewKey;
     store.saveState({ ...state, findings, reviewQueue, activeReviewKey, updatedAt: Date.now() });
+    this.findingSnapshot = undefined;
     store.appendEvent({ kind: "report_lint_pass", childId: run.id, attempt: run.attempt });
   }
 
@@ -1708,9 +1762,10 @@ export class SubagentManager {
   private async waitFor(ids: readonly string[], timeoutMs?: number, signal?: AbortSignal): Promise<SubagentRun | undefined> {
     this.assertWait(timeoutMs, signal);
     const lookup = (): SubagentRun[] => ids.flatMap((id) => this.get(id) ?? []);
+    const available = (runs: SubagentRun[]) => readySubagentRun(runs, this.enabled);
     const runs = lookup();
     if (runs.length !== ids.length) throw new Error("Unknown child ID in this session");
-    const ready = readySubagentRun(runs);
+    const ready = available(runs);
     if (ready || timeoutMs === 0 || !runs.length) return ready ?? runs[0];
     return new Promise((resolve, reject) => {
       const cleanup = (): void => {
@@ -1723,12 +1778,12 @@ export class SubagentManager {
         const current = lookup();
         cleanup();
         if (current.length !== ids.length) reject(new Error("Subagent record was removed"));
-        else resolve(readySubagentRun(current) ?? current.find(isLiveSubagentRun) ?? current[0]);
+        else resolve(available(current) ?? current.find(isLiveSubagentRun) ?? current[0]);
       };
       const abort = (): void => { cleanup(); reject(signal?.reason ?? new DOMException("Aborted", "AbortError")); };
       const waiter: Waiter = { reject: fail, check: () => {
         const current = lookup();
-        if (current.length !== ids.length || readySubagentRun(current)) finish();
+        if (current.length !== ids.length || available(current)) finish();
       } };
       const timer = timeoutMs === undefined ? undefined : setTimeout(finish, timeoutMs);
       this.waiters.add(waiter);
@@ -1743,7 +1798,29 @@ export class SubagentManager {
     return () => { this.observers.delete(listener); };
   }
 
+  private updateGeneration(child: Child, event: AgentEvent): void {
+    if (event.type === "turn-start" || event.type === "model-submitted" || event.type === "turn-error" || event.type === "turn-aborted") {
+      if (child.generation) {
+        child.generation = undefined;
+        this.notify();
+      }
+      return;
+    }
+    if (child.routeChange || (event.type !== "generation-progress" && event.type !== "generation-completed")) return;
+    const metrics = event.type === "generation-completed" && event.progress !== undefined ? event.progress : event.metrics;
+    if (!metrics || generationTokensPerSecond(metrics) === undefined) return;
+    child.generation = Object.freeze({ ...metrics });
+    this.notify();
+  }
+
   private publish(child: Child, event: AgentEvent): void {
+    this.updateGeneration(child, event);
+    if (event.type === "compaction-completed" && event.afterTokens !== undefined) {
+      const { summary, beforeTokens, afterTokens } = event;
+      const compaction = { attempt: child.run.attempt, summary, beforeTokens, afterTokens, duringTurn: true as const };
+      child.run = this.snapshot({ ...child.run, compaction });
+      this.changed(child, true);
+    }
     const activity: SubagentActivity = { id: child.run.id, attempt: child.run.attempt, event };
     for (const observer of this.observers) {
       try { observer(activity); } catch { }
@@ -1775,6 +1852,12 @@ export class SubagentManager {
   }
 
   private changed(child: Child, immediate = false): void {
+    if (!isLiveSubagentRun(child.run)) {
+      const key = `${child.run.id}:${child.run.attempt}`;
+      const current = this.snapshot(child.run);
+      if (this.settledAttempts.has(key)) this.settledAttempts.set(key, current);
+      if (this.results.has(key)) this.results.set(key, current);
+    }
     if (immediate) this.flush(child);
     else if (this.store && !child.persistenceTimer) {
       child.persistenceTimer = setTimeout(() => this.flush(child), 400);
@@ -1863,6 +1946,7 @@ export class SubagentManager {
       clearTimeout(child.persistenceTimer);
     }
     this.children.clear();
+    this.findingSnapshot = undefined;
     this.live.clear();
     this.idleCheckpoints.clear();
     this.results.clear();

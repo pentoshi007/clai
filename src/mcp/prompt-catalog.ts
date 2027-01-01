@@ -12,6 +12,7 @@ export interface McpPromptOptions {
   readonly askMode?: boolean;
   readonly planMode?: boolean;
   readonly catalogChars?: number;
+  readonly subagent?: boolean;
 }
 
 export interface McpPromptCatalog {
@@ -170,7 +171,8 @@ function serverDirectory(snapshot: McpSnapshot, active: ReadonlySet<string>, bud
   return lines.join("\n");
 }
 
-export function inactiveGuidance(options: Pick<McpPromptOptions, "askMode" | "planMode">): string {
+export function inactiveGuidance(options: Pick<McpPromptOptions, "askMode" | "planMode" | "subagent">): string {
+  if (options.subagent) return "Use mcp.list for server status, mcp.tools for capabilities or schemas and mcp.enable to select a server for this worker. Use mcp.call with its exact dotted tool name and arguments. Request sign-in or configuration from the parent via main.send.";
   if (options.askMode) return "Inspect with mcp.tools. The user can select a server with /mcp <server> or @mcp:<server>.";
   if (options.planMode) return "Inspect with mcp.tools. Ask the user to select on-demand servers with /mcp <server>.";
   return "Use mcp.enable for a relevant server by name. Search live capabilities with mcp.tools; mcp.list shows status, mcp.connect retries and mcp.login signs in.";

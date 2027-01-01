@@ -11,13 +11,14 @@ import { fromWireName } from "../../llm/tool-protocol.js";
 import type { ToolRunOptions } from "../../tools/tool-types.js";
 import type { ProviderId, ToolCall, ToolDefinition, ToolResult } from "../../types.js";
 import { invalidToolCall } from "../turn/tool-call-preparation.js";
+import { createMcpTurnContext } from "../turn/setup/mcp-context.js";
 import { isReadOnlyMcpAgentTool, mcpAgentOutput, runMcpAgentTool } from "../turn/mcp-agent-tools.js";
 import type { HackerScopeGuard } from "./hacker-scope-guard.js";
 import type { HackerSubagentRole } from "./hacker-types.js";
 import type { SubagentToolAuthorizer } from "./types.js";
 
 const FULL_CONTROL_NAMES = [
-  "rea.manage", "mcp.list", "mcp.tools", "mcp.call", "mcp.enable", "mcp.connect", "mcp.login", "mcp.add", "mcp.search",
+  "rea.manage", "mcp.list", "mcp.tools", "mcp.call", "mcp.enable", "mcp.connect", "mcp.search",
 ] as const;
 
 const RESEARCH_CONTROL_NAMES = ["mcp.list", "mcp.tools", "mcp.call", "mcp.enable", "mcp.search"] as const;
@@ -61,7 +62,7 @@ export class SubagentMcp {
     this.controlNames = new Set([...names, ...(mcpCodeEnabled() && !this.readOnlyTargets ? ["mcp.execute"] : [])]);
     const guard = options.scopeGuard;
     const beforeCall = guard ? (_tool: McpToolMetadata, args: Record<string, unknown>) => guard.checkMcpArguments(args) : undefined;
-    this.scoped = new McpScopedRuntime(runtime, runtime.getState().selection, beforeCall);
+    this.scoped = new McpScopedRuntime(runtime, runtime.getState().selection, beforeCall, this.readOnlyTargets);
   }
 
   handles(call: ToolCall): boolean {
@@ -80,8 +81,8 @@ export class SubagentMcp {
     return structuredClone([...base, ...code, ...search]);
   }
 
-  promptContext(nativeTools: boolean): string {
-    return this.scoped.promptContext({ nativeTools, askMode: false, planMode: false, codeMode: mcpCodeEnabled() && !this.readOnlyTargets });
+  turnContext(nativeTools: boolean, prompt: string, limit: number) {
+    return createMcpTurnContext(this.scoped, "agent", nativeTools, prompt, limit, this.controlNames.has("mcp.execute"));
   }
 
   async run(call: ToolCall, options: ToolRunOptions): Promise<ToolResult> {
@@ -114,6 +115,9 @@ export class SubagentMcp {
   private async runControl(call: ToolCall, options: ToolRunOptions): Promise<ToolResult> {
     if (!this.controlNames.has(call.name)) {
       return deniedResult(`Tool ${call.name} is not available for this subagent. Available MCP controls: ${[...this.controlNames].join(", ")}.`);
+    }
+    if (call.name === "rea.manage" && !isReadOnlyMcpAgentTool(call) && call.args.action !== "enable") {
+      return deniedResult("Only the parent can change REA settings. Request the change via main.send.");
     }
     if (!isReadOnlyMcpAgentTool(call)) {
       const permitted = await this.permitted(call, { level: "confirm", reason: `${call.name} changes MCP server connections or this subagent's MCP selection` });

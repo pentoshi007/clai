@@ -85,18 +85,94 @@ describe("SubagentManager", () => {
     expect(settled).toMatchObject({ activeProvider: "anthropic", activeModel: "fallback" });
   });
 
-  it("is off by default and limits active context gatherers to three", async () => {
+  it.each([6, 15])("admits %i concurrent workers and reuses a freed slot", async limit => {
     const { manager, work } = controlled();
     expect(manager.enabled).toBe(false);
     manager.setEnabled(true);
-    const runs = Array.from({ length: 3 }, (_, index) => manager.start({ ...assignment, prompt: `Task ${index}` }));
-    expect(new Set(runs.map((run) => run.id)).size).toBe(3);
-    expect(() => manager.start({ ...assignment, prompt: "Task 3" })).toThrow("limit: 3");
+    if (limit === 15) manager.setCapacity(limit);
+    const runs = Array.from({ length: limit }, (_, index) => manager.start({ ...assignment, prompt: `Task ${index}` }));
+    expect(new Set(runs.map((run) => run.id)).size).toBe(limit);
+    expect(() => manager.start({ ...assignment, prompt: "Overflow" })).toThrow(`limit: ${limit}`);
     await tick();
-    expect(work).toHaveLength(3);
+    expect(work).toHaveLength(limit);
     work[0]!.resolve("A report");
     expect((await manager.wait(runs[0]!.id)).status).toBe("completed");
     expect(manager.start(assignment).status).toBe("running");
+  });
+
+  it("drains follow-ups in send order, not creation order, without losing them to acknowledgements", async () => {
+    const { manager, work } = controlled();
+    manager.setEnabled(true);
+    manager.setCapacity(15);
+    const runs = Array.from({ length: 15 }, (_, i) => manager.start({ ...assignment, prompt: `Task ${i}` }));
+    await tick();
+    manager.setCapacity(1);
+    for (const entry of work.slice(0, 14)) entry.resolve("Report");
+    await Promise.all(runs.slice(0, 14).map(run => manager.wait(run.id)));
+    const queue = runs.slice(0, 14).reverse();
+    for (const run of queue) {
+      const receipt = manager.send(run.id, { text: `Retry ${run.prompt}` });
+      expect(receipt.queuedAt).toBeDefined();
+      manager.acknowledgeResult(run.id, 1);
+      expect(manager.get(run.id)?.inbox).toHaveLength(1);
+    }
+    manager.send(queue[0]!.id, { text: "Extra context" });
+    const waiting = manager.wait(queue[0]!.id);
+    work[14]!.resolve("Last report");
+    await manager.wait(runs[14]!.id);
+    for (const [index, run] of queue.entries()) {
+      await tick();
+      expect(work.length).toBe(16 + index);
+      const next = work[15 + index]!;
+      expect(next.input.run.id).toBe(run.id);
+      expect(next.input.followup?.prompt).toBe(`Retry ${run.prompt}${index ? "" : "\n\nExtra context"}`);
+      expect(next.input.run.queuedAt).toBeUndefined();
+      expect(next.input.run.inbox).toBeUndefined();
+      next.resolve("New report");
+      await manager.wait(run.id);
+    }
+    expect(await waiting).toMatchObject({ attempt: 2, report: "New report" });
+    expect(work).toHaveLength(29);
+  });
+
+  it("restores queued work only after orchestration is enabled, without restarting interrupted work", async () => {
+    const saved = new Map<string, SubagentRun>();
+    const store = { load: () => [...saved.values()], save: (run: SubagentRun) => { saved.set(run.id, run); }, remove: () => saved.clear() };
+    const parent = mintSessionId();
+    const { manager, work } = controlled(store, parent);
+    manager.setEnabled(true);
+    const { id } = manager.start(assignment);
+    manager.start({ ...assignment, prompt: "Still running" });
+    await tick();
+    manager.setCapacity(1);
+    work[0]!.resolve("Finished");
+    await manager.wait(id);
+    manager.send(id, { text: "Next attempt" });
+    manager.dispose();
+    const restored = controlled(store, parent);
+    expect(restored.manager.get(id)?.queuedAt).toBeDefined();
+    expect(restored.work).toHaveLength(0);
+    restored.manager.setEnabled(true);
+    await tick();
+    expect(restored.work).toHaveLength(1);
+    expect(restored.work[0]?.input.followup?.prompt).toBe("Next attempt");
+  });
+
+  it("cancels queued messages on withdrawal or stop and drains remaining work on a capacity increase", async () => {
+    const { manager, work } = controlled();
+    manager.setEnabled(true);
+    const runs = Array.from({ length: 4 }, (_, i) => manager.start({ ...assignment, prompt: `Part ${i}` }));
+    await tick();
+    manager.setCapacity(1);
+    for (const entry of work.slice(0, 3)) entry.resolve("Done");
+    await Promise.all(runs.slice(0, 3).map(run => manager.wait(run.id)));
+    const queued = runs.slice(0, 3).map(run => manager.send(run.id, { text: "Follow up" }));
+    manager.stop(queued[0]!.id);
+    manager.withdraw(queued[1]!.id, queued[1]!.inbox![0]!.id);
+    manager.setCapacity(4);
+    await tick();
+    expect(work).toHaveLength(5);
+    expect(work[4]!.input.run.id).toBe(queued[2]!.id);
   });
 
   it("reduces admission without interrupting workers and joins only requested dependencies", async () => {
@@ -106,7 +182,7 @@ describe("SubagentManager", () => {
     const ids = Array.from({ length: 4 }, (_, i) => manager.start({ ...assignment, prompt: `Part ${i}` }).id);
     await tick();
     manager.setCapacity(1);
-    expect(() => manager.setCapacity(7)).toThrow(/1 to 6/);
+    expect(() => manager.setCapacity(16)).toThrow(/1 to 15/);
     expect(() => manager.start(assignment)).toThrow("limit: 1");
     expect(work.every(worker => !worker.input.signal.aborted)).toBe(true);
     const waiting = manager.waitAny(ids.slice(2));
@@ -852,5 +928,69 @@ describe("SubagentManager", () => {
     restored.setEnabled(true);
     await tick();
     expect(worker).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("manual subagent compaction", () => {
+  it.each(["developer", "hacker"] as const)("compacts idle %s checkpoints now, retains the private prefix once and publishes only a visible summary", async identity => {
+    const { manager, work } = controlled();
+    manager.setEnabled(true);
+    const published: string[] = [];
+    manager.observe(({ event }) => { if (event.type === "compacted") published.push(event.summary); });
+    const { id } = manager.start(assignment);
+    await tick();
+    const prefix = identity === "hacker" ? "Private role context" : "Private developer context";
+    work[0]!.input.saveCheckpoint!({
+      messages: [{ role: "system", content: prefix }, { role: "user", content: assignment.prompt },
+        { role: "assistant", content: "repeated history".repeat(1200) }, { role: "assistant", content: "Done" }],
+      direction: "Keep the selected file", finished: true, route: { provider: "openai", model: "test" },
+    });
+    work[0]!.resolve("Done");
+    await manager.wait(id);
+    const compacted = manager.requestCompaction(id);
+    expect(compacted.compaction!.afterTokens).toBeLessThan(compacted.compaction!.beforeTokens);
+    expect(compacted.report).toBe("Done");
+    expect(work).toHaveLength(1);
+    manager.requestCompaction(id);
+    expect(published).toHaveLength(1);
+    expect(published[0]).not.toContain(prefix);
+    expect(published[0]).toContain("Keep the selected file");
+    manager.send(id, { text: "Verify" });
+    await tick();
+    const messages = work[1]!.input.checkpoint!.messages;
+    expect(messages.map(message => message.content)).toEqual([prefix, assignment.prompt, published[0]]);
+    expect(work[1]!.input.takeCompaction!()).toBe(false);
+  });
+
+  it("persists mid-turn memory independently of final results and includes later work when compacted idle", async () => {
+    const { manager, work } = controlled();
+    manager.setEnabled(true);
+    const { id } = manager.start(assignment);
+    await tick();
+    work[0]!.input.observe!({ type: "compaction-completed", id: "memory-1", summary: "Earlier observation",
+      beforeTokens: 4000, afterTokens: 800, measurement: "estimated", contextScope: "message-history" });
+    expect(manager.get(id)?.compaction).toMatchObject({ duringTurn: true, summary: "Earlier observation" });
+    expect(manager.get(id)?.lastKnownSummary).toBeUndefined();
+    expect(manager.pendingResults()).toHaveLength(0);
+    work[0]!.input.emit({ kind: "tool", text: "New unreported observation" });
+    work[0]!.reject(new Error("Interrupted"));
+    await manager.wait(id);
+    const saved = manager.requestCompaction(id);
+    expect(saved.compaction?.summary).toContain("Earlier observation");
+    expect(saved.compaction?.summary).toContain("New unreported observation");
+    expect(saved.report).toBeUndefined();
+  });
+
+  it("does not defer a request made during the last response to a later attempt", async () => {
+    const { manager, work } = controlled();
+    manager.setEnabled(true);
+    const { id } = manager.start(assignment);
+    await tick();
+    manager.requestCompaction(id);
+    work[0]!.resolve("A report");
+    await manager.wait(id);
+    expect(manager.get(id)?.compaction?.summary).toContain("A report");
+    expect(manager.get(id)?.status).toBe("completed");
   });
 });

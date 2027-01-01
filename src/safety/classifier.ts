@@ -1,6 +1,7 @@
 import net from "node:net";
 import type { ToolCall } from "../types.js";
 import { networkScanTools } from "./patterns.js";
+import { isLocalInventory } from "./local-inventory.js";
 import { normalizeScopeTarget } from "../store/scope.js";
 import { ClassifyOptions, RiskDecision, classifyInteractiveInput, classifyShellCommand } from "./shell-classification.js";
 import { stringArg } from "./tool-classification.js";
@@ -31,9 +32,10 @@ export function isPrivateIpv4(value: string): boolean {
 }
 
 function commandContainsNetworkScanner(command: string): boolean {
-  return networkScanTools.some((tool) =>
-    new RegExp(`(^|\\s)${tool}(\\s|$)`, "i").test(command),
+  const mentioned = networkScanTools.some((tool) =>
+    new RegExp(`(?:^|[\\s;&|])${tool}(?=[\\s;&|]|$)`, "i").test(command),
   );
+  return mentioned && !isLocalInventory(command);
 }
 
 const PRIVATE_TLD_RE =

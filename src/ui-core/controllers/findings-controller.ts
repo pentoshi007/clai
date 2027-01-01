@@ -1,32 +1,12 @@
 import type { SessionController } from "../../app/controllers/session-controller.js";
-import type { PlanTask, SessionPlan } from "../../store/plan.js";
-import { findingDetails, findingTitle, type Findings } from "../../store/finding-record.js";
+import type { SessionPlan } from "../../store/plan.js";
+import type { Findings } from "../../store/finding-record.js";
 import { loadFindings, onFindingsSaved } from "../../store/findings.js";
 import type { AppServices } from "../bootstrap/composition-root.js";
+import { findingsPane, type FindingsPane } from "../rendering/findings-view.js";
 
-export interface FindingsPane {
-  readonly findings: true;
-  readonly sessionId: string;
-  readonly tasks: PlanTask[];
-  readonly emptyText: string;
-}
-
+export { findingsPane, findingsDetail, type FindingsPane } from "../rendering/findings-view.js";
 export type PaneDocument = SessionPlan | FindingsPane;
-
-export function findingsPane(board: Findings, emptyText = "No confirmed findings yet"): FindingsPane {
-  return {
-    findings: true, sessionId: board.sessionId, emptyText,
-    tasks: board.entries.map(entry => ({
-      id: entry.id, title: findingTitle(entry), state: "pending", note: findingDetails(entry),
-    })),
-  };
-}
-
-export function findingsDetail(pane: FindingsPane): string {
-  const rows = pane.tasks.map((task, index) => `## ${index + 1}. ${task.title}\n\n${task.note}`);
-  return rows.join("\n\n") || pane.emptyText;
-}
-
 export function paneDocument(services: AppServices): PaneDocument | undefined {
   if (services.session.identity !== "hacker") return services.plan.current();
   if (services.agents.viewingSubagent) return undefined;
@@ -35,6 +15,7 @@ export function paneDocument(services: AppServices): PaneDocument | undefined {
 
 export class FindingsController {
   private sessionId: string | undefined;
+  private reviewed: SessionController["subagents"]["reviewedFindings"] | undefined;
   private document: FindingsPane | undefined;
   private generation = 0;
   private readonly listeners = new Set<(show: boolean) => void>();
@@ -61,7 +42,13 @@ export class FindingsController {
 
   private sync(): void {
     const id = this.session.identity === "hacker" ? this.session.sessionId : undefined;
-    if (id === this.sessionId) return;
+    const reviewed = id ? this.session.subagents.reviewedFindings : undefined;
+    const changed = this.reviewed !== reviewed;
+    this.reviewed = reviewed;
+    if (id === this.sessionId) {
+      if (changed && id) void this.refresh();
+      return;
+    }
     this.sessionId = id;
     this.generation++;
     this.document = undefined;
@@ -77,9 +64,14 @@ export class FindingsController {
     }
   }
 
+  private present(board: Findings): FindingsPane | undefined {
+    const pane = findingsPane(board, this.reviewed);
+    return pane.tasks.length ? pane : undefined;
+  }
+
   private notifyEmpty(unavailable: boolean): void {
     const level = unavailable ? "warn" : "info";
-    const text = unavailable ? "Findings unavailable · check storage" : "No confirmed findings yet";
+    const text = unavailable ? "Findings unavailable · check storage" : "No findings yet";
     this.session.notice(level, text);
   }
 
@@ -89,8 +81,8 @@ export class FindingsController {
     const generation = ++this.generation;
     const { board, unavailable } = await this.loadBoard(sessionId);
     if (generation !== this.generation) return this.document;
-    this.document = board?.entries.length ? findingsPane(board) : undefined;
-    if (show && !this.document) this.notifyEmpty(unavailable);
+    this.document = this.present(board ?? { sessionId, revision: 0, entries: [] });
+    if (show && (unavailable || !this.document)) this.notifyEmpty(unavailable);
     this.notify(show && this.document !== undefined);
     return this.document;
   }
@@ -98,7 +90,7 @@ export class FindingsController {
   private saved(board: Findings): void {
     if (board.sessionId !== this.sessionId) return;
     this.generation++;
-    this.document = board.entries.length ? findingsPane(board) : undefined;
+    this.document = this.present(board);
     this.notify(false);
   }
 

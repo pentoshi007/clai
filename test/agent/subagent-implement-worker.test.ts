@@ -107,7 +107,7 @@ describe("implementation subagent worker", () => {
   it("uses a lean, cache-stable prefix with coding tools only and maximum reasoning", async () => {
     const requests: CompletionRequest[] = [];
     vi.mocked(streamWithProvider).mockImplementation(async (request) => {
-      requests.push(structuredClone(request));
+      requests.push(structuredClone({ ...request, onGenerationProgress: undefined }));
       return requests.length === 1
         ? completion("Editing", [{ id: "w1", name: "fs.write", args: { path: "src/example.ts", content: "export const ANSWER = 42;\n" } }])
         : completion(REPORT);
@@ -178,7 +178,7 @@ describe("implementation subagent worker", () => {
   it("rejects writes outside the owned scope without executing them", async () => {
     const requests: CompletionRequest[] = [];
     vi.mocked(streamWithProvider).mockImplementation(async (request) => {
-      requests.push(structuredClone(request));
+      requests.push(structuredClone({ ...request, onGenerationProgress: undefined }));
       return requests.length === 1
         ? completion("Editing", [{ id: "w1", name: "fs.write", args: { path: "src/db/index.ts", content: "x" } }])
         : completion(REPORT);
@@ -193,7 +193,7 @@ describe("implementation subagent worker", () => {
     vi.mocked(input.authorize!).mockResolvedValue(false);
     const requests: CompletionRequest[] = [];
     vi.mocked(streamWithProvider).mockImplementation(async (request) => {
-      requests.push(structuredClone(request));
+      requests.push(structuredClone({ ...request, onGenerationProgress: undefined }));
       return requests.length === 1
         ? completion("Editing", [{ id: "w1", name: "fs.write", args: { path: "src/example.ts", content: "x" } }])
         : completion(REPORT);

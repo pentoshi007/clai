@@ -60,3 +60,23 @@ describe("subagent replay", () => {
     expect(starts[1]).toMatchObject({ displayPrompt: null });
   });
 });
+
+it("places replayed compaction before the terminal event and keeps terminal timestamp last", () => {
+  const compactedRun: SubagentRun = {
+    ...run,
+    compaction: { attempt: 1, summary: "Worker memory", beforeTokens: 800, afterTokens: 200 },
+  };
+  const log = [
+    logged(1, "assistant", "Working before compaction."),
+    logged(1, "notice", settlementNotice(compactedRun)),
+  ];
+  const activities = replaySubagentActivity(compactedRun, log, 1, () => compactedRun);
+  const types = activities.map(({ event }) => event.type);
+  const compactedAt = types.indexOf("compacted");
+  const endAt = types.lastIndexOf("turn-end");
+  expect(compactedAt).toBeGreaterThan(0);
+  expect(endAt).toBe(types.length - 1);
+  expect(compactedAt).toBeLessThan(endAt);
+  expect(activities[compactedAt]).toMatchObject({ timestamp: compactedRun.startedAt, event: { summary: "Worker memory" } });
+  expect(activities.at(-1)?.timestamp).toBe(compactedRun.updatedAt);
+});

@@ -1,4 +1,4 @@
-import { isAbsolute, resolve } from "node:path";
+import { resolve } from "node:path";
 import { modelSupportsVision } from "../../llm/capabilities.js";
 import { classifyToolCall, isPentestToolCall } from "../../safety/classifier.js";
 import { TOOL_DEFINITIONS } from "../../tools/definitions.js";
@@ -24,22 +24,22 @@ const OFFENSIVE_TOOLS = [
   "shell.exec", "shell.jobs", "shell.tail", "shell.wait", "shell.stop",
   "terminal.start", "terminal.send", "terminal.read", "terminal.status", "terminal.list", "terminal.close",
   "web.search", "web.fetch", "pdf.read", "image.view", "image.ocr",
-  "skill.load", "skill.list", "instructions.record",
+  "skill.load", "skill.list",
   "creds.list", "creds.get",
-  "mcp.list", "mcp.tools", "mcp.call", "mcp.enable", "mcp.connect", "mcp.login", "mcp.add", "rea.manage",
+  "mcp.list", "mcp.tools", "mcp.call", "mcp.enable", "mcp.connect", "rea.manage",
 ] as const;
 
 const REVIEWER_TOOLS = [
   "fs.read", "fs.write", "fs.edit", "fs.append",
   "shell.exec", "shell.jobs", "shell.tail", "shell.wait", "shell.stop",
   "web.search", "web.fetch", "pdf.read", "image.view", "image.ocr",
-  "skill.load", "skill.list", "instructions.record",
+  "skill.load", "skill.list",
 ] as const;
 
 const REPORTER_TOOLS = [
   "fs.read", "fs.write", "fs.writeMany", "fs.edit", "fs.replaceLines", "fs.append",
   "shell.exec", "pdf.read", "image.view", "image.ocr",
-  "skill.load", "skill.list", "instructions.record",
+  "skill.load", "skill.list",
 ] as const;
 
 const MCP_CODE_TOOLS = ["mcp.execute", "mcp.search"] as const;
@@ -101,47 +101,53 @@ export interface HackerCallContext {
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {};
 
-const rooted = (root: string, value: unknown): unknown =>
-  typeof value === "string" && value.trim() ? (isAbsolute(value.trim()) ? resolve(value.trim()) : resolve(root, value.trim())) : value;
+function workerPath(context: HackerCallContext, value: string): string {
+  const path = value.trim();
+  const projectRelative = /^(?:\.clai-orchestration|surfaces|evidence|submission|findings|shared|ledger\.md|scope\.md|summary\.json)(?:[\\/]|$)/i;
+  const bare = path.replace(/^(?:\.[\\/])+/, "");
+  return resolve(projectRelative.test(bare) ? context.targetDir : context.runDir, path);
+}
 
-function prepareFsRead(root: string, args: Record<string, unknown>): Record<string, unknown> {
+function prepareFsRead(context: HackerCallContext, args: Record<string, unknown>): Record<string, unknown> {
   const input = parseFsReadInput(args);
   if (!input.ok) return args;
   const files = input.files.map((file) => {
     const maxBytes = Math.min(file.maxBytes ?? HACKER_READ_MAX_BYTES, HACKER_READ_MAX_BYTES);
-    const safe = { ...file, path: resolve(root, file.path), maxBytes };
+    const safe = { ...file, path: workerPath(context, file.path), maxBytes };
     if (file.limit !== undefined) safe.limit = Math.min(file.limit, HACKER_READ_LIMIT);
     return safe;
   });
   return input.multiple ? { files } : files[0]!;
 }
 
-function prepareShell(root: string, args: Record<string, unknown>): Record<string, unknown> {
+function prepareShell(context: HackerCallContext, args: Record<string, unknown>): Record<string, unknown> {
   const command = typeof args.command === "string" ? args.command.trim() : "";
   if (!command) throw new Error("Invalid command");
-  const cwd = typeof args.cwd === "string" && args.cwd.trim() ? resolve(root, args.cwd.trim()) : root;
+  const cwd = typeof args.cwd === "string" && args.cwd.trim() ? workerPath(context, args.cwd) : context.runDir;
   const requested = typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs) && args.timeoutMs > 0 ? args.timeoutMs : undefined;
   const timeoutMs = requested === undefined ? undefined : Math.min(Math.max(1000, Math.trunc(requested)), HACKER_SHELL_MAX_TIMEOUT_MS);
   return { ...args, command, cwd, ...(timeoutMs !== undefined ? { timeoutMs } : {}) };
 }
 
-function preparePaths(root: string, call: ToolCall): ToolCall {
+function preparePaths(context: HackerCallContext, call: ToolCall): ToolCall {
   const args = record(call.args);
+  const map = (path: unknown) => typeof path === "string" && path.trim() ? workerPath(context, path) : path;
   if (call.name === "fs.writeMany" && Array.isArray(args.files)) {
-    return { name: call.name, args: { ...args, files: args.files.map((file) => ({ ...record(file), path: rooted(root, record(file).path) })) } };
+    return { name: call.name, args: { ...args, files: args.files.map((file) => ({ ...record(file), path: map(record(file).path) })) } };
   }
-  if (args.path !== undefined) args.path = rooted(root, args.path);
-  if (args.cwd !== undefined) args.cwd = rooted(root, args.cwd);
-  if (Array.isArray(args.paths)) args.paths = args.paths.map((path) => rooted(root, path));
+  if (args.path !== undefined) args.path = map(args.path);
+  if (args.cwd !== undefined) args.cwd = map(args.cwd);
+  if (call.name === "terminal.start" && !args.cwd) args.cwd = context.runDir;
+  if (Array.isArray(args.paths)) args.paths = args.paths.map(map);
   return { name: call.name, args };
 }
 
 export async function prepareHackerCall(context: HackerCallContext, call: ToolCall): Promise<ToolCall> {
   if (!hackerRoleToolNames(context.role).has(call.name)) throw new Error(`Tool denied: ${call.name}`);
   if (isSessionTool(call.name)) return call;
-  if (call.name === "fs.read") return { name: call.name, args: prepareFsRead(context.targetDir, record(call.args)) };
-  if (call.name === "shell.exec") return { name: call.name, args: prepareShell(context.targetDir, record(call.args)) };
-  return preparePaths(context.targetDir, call);
+  if (call.name === "fs.read") return { name: call.name, args: prepareFsRead(context, record(call.args)) };
+  if (call.name === "shell.exec") return { name: call.name, args: prepareShell(context, record(call.args)) };
+  return preparePaths(context, call);
 }
 
 function isFullText(text: string): boolean {
@@ -231,7 +237,8 @@ async function authorizeCall(context: HackerCallContext, call: ToolCall): Promis
   const gated = decision.level === "confirm" || isPentestToolCall(call) || call.name === "creds.get";
   if (!gated) return;
   if (!context.authorize || !(await context.authorize(call, decision))) {
-    throw new Error(`Denied by the session permission policy: ${call.name} — ${decision.reason}. Report what remains in your report.`);
+    const reason = isPentestToolCall(call) ? "Network tool requires session authorization" : decision.reason;
+    throw new Error(`Denied by the session permission policy: ${call.name} — ${reason}. Report what remains in your report.`);
   }
 }
 

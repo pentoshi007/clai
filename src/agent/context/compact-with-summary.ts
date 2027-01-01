@@ -79,6 +79,7 @@ export interface CompactOptions {
   forcePrefixSlice?: boolean | undefined;
   preserveActiveTurn?: boolean | undefined;
   identity?: Identity | undefined;
+  orchestration?: boolean | undefined;
   supermanSkillBlock?: string | undefined;
 }
 
@@ -142,7 +143,13 @@ function summarySource(messages: ChatMessage[], options: CompactOptions, visual:
   const bounds = historyBounds(messages, options);
   const situation = compactionSituation(messages, { turnInProgress: !bounds.completed });
   const budget = Math.max(0, options.singlePassInputBudgetTokens ?? 0);
-  const prompt = { situation, durableState: options.durableEnvelope?.trim() || undefined, purpose: options.purpose, identity: options.identity };
+  const prompt = {
+    situation,
+    durableState: options.durableEnvelope?.trim() || undefined,
+    purpose: options.purpose,
+    identity: options.identity,
+    ...(options.orchestration ? { orchestration: true } : {}),
+  };
   return { ...bounds, messages, options, budget, prompt, visual };
 }
 
@@ -217,7 +224,10 @@ function serializedBudgets(source: Source, input: ReturnType<typeof serializedHi
     { role: "user", content },
   ]);
   const single = buildCompactionUserPrompt({ ...instruction, source: { kind: "transcript", text: "" }, partialSource: true });
-  const map = buildCompactionChunkPrompt({ chunk: "", index: 0, total: 1, purpose: instruction.purpose, identity: source.options.identity });
+  const map = buildCompactionChunkPrompt({
+    chunk: "", index: 0, total: 1, purpose: instruction.purpose, identity: source.options.identity,
+    ...(instruction.orchestration ? { orchestration: true } : {}),
+  });
   const mapBudget = budget - (COMPACTION_MAP_MAX_COMPLETION_TOKENS - COMPACTION_MAX_COMPLETION_TOKENS);
   const chunkChars = mapBudget > 0 ? Math.max(1, Math.floor((mapBudget - fixed(map) - 8) * 3.3)) : COMPACTION_CHUNK_CHAR_BUDGET;
   const fixedTokens = fixed(single) + 8;
@@ -280,7 +290,10 @@ async function summarizeTranscript(source: Source, summarize: Summarize): Promis
   }
   const total = chunks.length;
   const partials = await Promise.all(chunks.map((chunk, index) => {
-    const prompt = buildCompactionChunkPrompt({ chunk, index, total, purpose: instruction.purpose, identity: source.options.identity });
+    const prompt = buildCompactionChunkPrompt({
+      chunk, index, total, purpose: instruction.purpose, identity: source.options.identity,
+      ...(instruction.orchestration ? { orchestration: true } : {}),
+    });
     return summarize(prompt, { phase: "map", index, total, ...prefix });
   }));
   const prompt = buildCompactionReducePrompt({ ...instruction, partials });
@@ -327,7 +340,7 @@ function continuationHistory(source: Source, retainedStart: number) {
   return { skills, live, protectedMessages, tail, retained, middle };
 }
 
-function continuation(source: Source, summary: Summary): ChatMessage[] {
+function continuation(source: Source, summary: Summary, tiers: readonly TailPreferMax[] = TAIL_SOFT_TIERS): ChatMessage[] {
   const { messages, prompt } = source;
   const history = continuationHistory(source, summary.retainedStart);
   const { tail, protectedMessages, middle } = history;
@@ -338,7 +351,7 @@ function continuation(source: Source, summary: Summary): ChatMessage[] {
   if (prompt.durableState) head.push({ role: "system", content: prompt.durableState });
   const instructions = latestKeyedBlock(messages, AGENT_INSTRUCTIONS_PREFIX);
   let compacted: ChatMessage[] = [];
-  for (const tier of TAIL_SOFT_TIERS) {
+  for (const tier of tiers) {
     compacted = [...head, ...trimContinuation(tail, protectedMessages, middle, tier)];
     restoreMcpCatalog(messages, compacted);
     upsertAgentInstructionsMessage(compacted, instructions);
@@ -351,6 +364,12 @@ function continuation(source: Source, summary: Summary): ChatMessage[] {
   }
   if (hasOrphanToolMessages(compacted)) throw new Error("compaction failed: would produce orphan tool messages — keeping full history");
   return compacted;
+}
+
+export function resumeCompactedTurn(messages: ChatMessage[], text: string, identity: Identity, limits: TailPreferMax): ChatMessage[] {
+  const projected = projectToolHistory(messages).messages;
+  const source = summarySource(projected, { identity, preserveActiveTurn: true }, "");
+  return continuation(source, { text, strategy: "direct", retainedStart: source.tailStart }, [limits]);
 }
 
 export async function compactMessagesWithSummary(

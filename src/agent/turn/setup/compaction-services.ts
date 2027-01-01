@@ -15,7 +15,7 @@ import type {
 } from "../../../tools/jobs.js";
 import type { OutcomeEnvelope } from "../../outcomes.js";
 import type { SubagentRun } from "../../subagents/types.js";
-import type { WorkLedger } from "../../durable-envelope.js";
+import type { EnvelopeOrchestrationState, WorkLedger } from "../../durable-envelope.js";
 import type {
   CompactionExecutionState,
 } from "../compaction-summarizer.js";
@@ -62,6 +62,8 @@ export interface CompactionServicesInput {
   readonly runningJobs: () => readonly BackgroundJob[];
   readonly recentJobs: () => readonly BackgroundJob[];
   readonly subagents: () => readonly SubagentRun[];
+  readonly orchestration?: (() => EnvelopeOrchestrationState | undefined) | undefined;
+  readonly orchestrationActive?: (() => boolean) | undefined;
   readonly requestSnapshot: () => SuccessfulRequestSnapshot | undefined;
   readonly measureRequestTokens?:
     | ((estimatedTokens: number) => number | undefined)
@@ -154,6 +156,7 @@ function automaticEnvelope(input: CompactionServicesInput) {
     getRunningJobs: input.runningJobs,
     getRecentJobs: input.recentJobs,
     getSubagents: input.subagents,
+    getOrchestration: input.orchestration,
   });
 }
 
@@ -171,6 +174,7 @@ export const createCompactionServices = (
   const maybeAutoCompact = createCompactionCoordinator({
     messages: input.messages,
     identity: input.identity,
+    orchestration: () => Boolean(input.orchestrationActive?.()),
     skillScanInput: input.skillScanInput,
     provider: input.provider,
     model: input.model,

@@ -12,6 +12,7 @@ import {
 } from "../../../ui-core/rendering/task-disclosure.js";
 import type { PlanInteractionPort } from "./plan-interaction.js";
 import { orderPlanTasksForDisplay } from "../../../ui-core/rendering/plan-view.js";
+import { visibleFindingItems } from "../../../ui-core/rendering/findings-view.js";
 
 export interface TaskDisclosureBinding {
   readonly state: TaskDisclosureState;
@@ -20,7 +21,11 @@ export interface TaskDisclosureBinding {
 }
 
 export function useTaskDisclosureBinding(plan: PaneDocument | undefined, inherited?: TaskDisclosureBinding): TaskDisclosureBinding {
-  const tasks = useMemo(() => inherited?.tasks ?? (plan ? orderPlanTasksForDisplay(plan.tasks) : []), [inherited?.tasks, plan?.tasks]);
+  const tasks = useMemo(() => {
+    if (inherited) return inherited.tasks;
+    if (!plan) return [];
+    return "findings" in plan ? plan.rows : orderPlanTasksForDisplay(plan.tasks);
+  }, [inherited?.tasks, plan]);
   const [stored, setStored] = useState<TaskDisclosureState>(() => reconcileTaskDisclosure({ planKey: "", selectedId: undefined, expanded: new Set() }, plan, tasks));
   const state = inherited?.state ?? reconcileTaskDisclosure(stored, plan, tasks);
   if (!inherited && state !== stored) setStored(state);
@@ -95,7 +100,9 @@ export function useTaskDisclosure(
   inherited?: TaskDisclosureBinding,
 ) {
   const { state, tasks, setState } = useTaskDisclosureBinding(plan, inherited);
-  useHeaderAlignment(scrollRef, tasks, state.expanded.size);
+  const visible = useMemo(() => plan && "findings" in plan ? visibleFindingItems(plan, state.collapsedSections) : tasks,
+    [plan, tasks, state.collapsedSections]);
+  useHeaderAlignment(scrollRef, visible, state.expanded.size);
   const update = useCallback((operation: (current: TaskDisclosureState) => TaskDisclosureState, keyboardFocusVisible: boolean): void => {
     setState((current) => {
       const next = operation(reconcileTaskDisclosure(current, plan, tasks));
@@ -113,7 +120,7 @@ export function useTaskDisclosure(
 
   useImperativeHandle(interactionRef, () => ({
     moveSelection(delta) {
-      update((current) => moveTaskSelection(current, tasks, delta), true);
+      update((current) => moveTaskSelection(current, visible, delta), true);
     },
     setSelectedExpanded(expanded) {
       update((current) => {
@@ -129,10 +136,11 @@ export function useTaskDisclosure(
       const scroll = scrollRef.current;
       if (scroll) scroll.scrollBy(delta * Math.max(1, scroll.viewport.height - 2));
     },
-  }), [scrollRef, setAllExpanded, tasks, update]);
+  }), [scrollRef, setAllExpanded, tasks, visible, update]);
 
   return {
-    tasks,
+    tasks: visible,
+    collapsedSections: state.collapsedSections,
     expanded: state.expanded,
     selectedId: state.selectedId,
     keyboardFocusVisible: state.keyboardFocusVisible === true,

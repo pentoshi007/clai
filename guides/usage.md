@@ -207,7 +207,7 @@ Delegation is **off** by default. Turn it on with `/orchestrator on` (or `/effor
 | Command | Effect |
 | --- | --- |
 | `/orchestrator on` / `off` / `status` | Enable, disable, or inspect orchestration |
-| `/orchestrator limit <1-6>` | Max concurrent workers (default: `3`) |
+| `/orchestrator limit <1-15>` | Max concurrent workers (default: `6`) |
 | `/orchestrator strategy <auto\|peer\|tiered>` | `auto` uses `peer` on the same model, `tiered` across different models |
 | `/orchestrator models` | Configure subagent model choices |
 | `/subagents` / `/subagents <id>` | List agents, or open one in its tab |

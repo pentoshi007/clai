@@ -21,7 +21,7 @@ import { saveSessionScope, releaseSessionScope } from "../../src/store/scope.js"
 import { agentInfoRows } from "../../src/ui-core/agents/agent-info.js";
 import { handleOrchestration } from "../../src/ui-core/commands/subagent-commands.js";
 import type { AppServices } from "../../src/ui-core/bootstrap/composition-root.js";
-import type { OrchestrationState, TargetScopeClaim } from "../../src/agent/subagents/hacker-types.js";
+import type { FindingRecord, OrchestrationState, TargetScopeClaim } from "../../src/agent/subagents/hacker-types.js";
 import type { SubagentWorkerInput } from "../../src/agent/subagents/types.js";
 import type { ChatMessage } from "../../src/types.js";
 
@@ -213,4 +213,34 @@ describe("hacker orchestration review fixes", () => {
     const inbox = new SubagentInbox(manager, manager.parentSessionId, [] as ChatMessage[], { hackerMode: true });
     expect(inbox.prepare({ maxRequestTokens: 100_000, estimateTokens: () => 0 })).toHaveLength(0);
   });
+});
+
+it("invalidates cached reviewedFindings when reporter lint acceptance updates finding report paths", () => {
+  const targetDir = tempDir();
+  const base = {
+    parentSessionId: "parent", attempt: 1, status: "completed" as const, cwd: targetDir, targetDir,
+    provider: "openai" as const, model: "test", createdAt: 1, updatedAt: 2, events: [], resultAcknowledged: true,
+  };
+  const srcRun = { ...base, id: "src-child", title: "Recon", prompt: "Map", role: "hacker_recon" as const };
+  const reporterRun = { ...base, id: "rep-child", title: "Report", prompt: "Write", role: "hacker_reporter" as const, parentFindingIds: ["F-01"] };
+  const manager = new SubagentManager("parent", { store: { load: () => [srcRun, reporterRun], save: () => undefined, remove: () => undefined } });
+  managers.push(manager);
+  const store = manager["orchestrationStoreFor"](targetDir);
+  const finding: FindingRecord = {
+    id: "F-01", fingerprint: "fp-1", vulnClass: "idor", host: "api.example.test", method: "GET", routeTemplate: "/x",
+    param: "id", principal: "u1", severity: "HIGH", proofBasis: "executed-live", measuredImpact: "data",
+    evidenceRefs: ["e1"], evidenceVersion: 1, sourceChildId: "src-child",
+  };
+  store.saveState({ ...emptyState(targetDir), sessionId: "parent", findings: [finding] });
+
+  const cached = manager.reviewedFindings;
+  expect(cached).toHaveLength(1);
+  expect(cached[0]?.reportPath).toBeUndefined();
+  expect(manager.reviewedFindings).toBe(cached);
+
+  manager["markReportAccepted"](reporterRun, "submission/F-01-login");
+  const refreshed = manager.reviewedFindings;
+  expect(refreshed).not.toBe(cached);
+  expect(refreshed[0]?.reportPath).toBe("submission/F-01-login/report.md");
+  expect(refreshed[0]?.submissionDir).toBe("submission/F-01-login");
 });

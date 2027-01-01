@@ -8,6 +8,9 @@ import { ClassicApp } from "../../../src/classic/app/ClassicApp.js";
 import { stripAnsi } from "../../../src/classic/render/measure.js";
 import { saveFinding } from "../../../src/store/findings.js";
 import { formatShortcutsReference } from "../../../src/ui-core/actions/format-shortcuts.js";
+import { findingsKey } from "../../../src/classic/panels/findings-panel.js";
+import { findingsPane } from "../../../src/ui-core/rendering/findings-view.js";
+import type { Finding } from "../../../src/store/finding-record.js";
 import { ServicesProvider } from "../../../src/ui-core/react/providers.js";
 import { createHarness, type Harness } from "./harness.js";
 
@@ -73,7 +76,7 @@ it("stays hidden until an entry appears, then shows, expands and hides findings 
   expect(frame()).not.toContain("ctrl+H:findings");
   expect(frame()).not.toContain("Findings");
   expect(await commands.dispatch({ name: "findings" })).toBe(true);
-  await shows("No confirmed findings yet");
+  await shows("No findings yet");
   expect(frame()).not.toContain("ctrl+H:findings");
   expect(h.wiring.planVisibleValue).toBe(false);
   const sessionId = session.sessionId;
@@ -98,10 +101,72 @@ it("stays hidden until an entry appears, then shows, expands and hides findings 
   session.loadHistory([], { sessionId: "another", identity: "hacker" });
   await hides("ctrl+H:findings");
   await commands.dispatch({ name: "findings" });
-  await shows("No confirmed findings yet");
+  await shows("No findings yet");
   await hides("Bookings");
   session.loadHistory([], { sessionId, identity: "hacker" });
   await shows("ctrl+H:findings");
   await commands.dispatch({ name: "findings" });
   await shows("Bookings [MEDIUM 5.6]");
+});
+
+it("collapses individual categories without losing leaf state or the other categories", async () => {
+  const { session, commands } = h.services;
+  session.setIdentity("hacker");
+  const add = (title: string, category: string) => saveFinding(session.sessionId, "findings.add", {
+    title, category, evidence: `${title} notes`,
+    ...(category === "ready" ? { cvss: 2, impact: "Limited", impactLevel: "limited", trivial: true } : {}),
+  });
+  await add("Waiting", "needs_work");
+  await add("Closed", "no_impact");
+  await add("Small", "ready");
+  await commands.dispatch({ name: "findings" });
+  await shows("- Ready for submission (1)");
+  await shows("- Needs more work (1)");
+  await shows("- No verified impact (1)");
+  await shows("3 recorded");
+  click("+ Waiting");
+  await shows("Waiting notes");
+  click("- Needs more work");
+  await hides("Waiting");
+  await shows("+ Small");
+  await shows("+ Closed");
+  click("- Ready for submission");
+  await hides("+ Small");
+  h.wiring.panels.handlePlanKey("down", true);
+  h.wiring.panels.handlePlanKey("right", true);
+  await shows("Waiting notes");
+  await hides("+ Small");
+  click("- No verified impact");
+  await hides("+ Closed");
+  click("+ Ready for submission");
+  await shows("+ Small");
+  await shows("Waiting notes");
+  await hides("+ Closed");
+});
+
+it("pages findings selection by viewport page instead of nudging line offset", () => {
+  const entries: Finding[] = Array.from({ length: 20 }, (_, i) => ({
+    id: `f${i + 1}`, title: `Finding ${i + 1}`, category: "needs_work", cvss: null, description: "", evidence: "ref",
+    impact: null, impactLevel: null, payout: null, trivial: null, easyToFind: null, duplicateRisk: null,
+  }));
+  const pane = findingsPane({ sessionId: "s1", revision: 1, entries });
+  const start = { cursor: 0, top: 0, findings: { planKey: "", selectedId: pane.rows[0]!.id, expanded: new Set<string>() } };
+  const paged = findingsKey(pane, start, "pagedown", 6);
+  expect(paged.handled).toBe(true);
+  expect(paged.state.findings?.selectedId).toBe(pane.rows[5]!.id);
+  const back = findingsKey(pane, paged.state, "pageup", 6);
+  expect(back.state.findings?.selectedId).toBe(start.findings.selectedId);
+});
+
+it("scrolls findings on wheel over empty body rows below the last entry", () => {
+  h.wiring.agentRailHitRegion = undefined;
+  h.wiring.findingsHitRegion = { left: 2, top: 5, width: 40, height: 10, columns: 80, indices: [0, 1] };
+  const spy = vi.spyOn(h.wiring.panels, "scrollFindings");
+  const base = { x: 10, button: "left" as const, release: false, drag: false, ctrl: false, alt: false, shift: false };
+  h.wiring.handleMouse({ ...base, y: 12, scroll: "down" });
+  expect(spy).toHaveBeenCalledWith(80, 10, 3);
+  spy.mockClear();
+  h.wiring.handleMouse({ ...base, y: 15, scroll: "down" });
+  expect(spy).not.toHaveBeenCalled();
+  spy.mockRestore();
 });

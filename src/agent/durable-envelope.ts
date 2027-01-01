@@ -84,6 +84,33 @@ export interface EnvelopeJobState {
   readonly responder?: boolean | undefined;
 }
 
+export interface EnvelopeOrchestrationState {
+  readonly enabled: boolean;
+  readonly hackerActive?: boolean | undefined;
+  readonly capacity?: number | undefined;
+  readonly live?: number | undefined;
+  readonly freeSlots?: number | undefined;
+  readonly queuedFollowups?: number | undefined;
+  readonly unreadMail?: number | undefined;
+  readonly phase?: string | undefined;
+  readonly targetDir?: string | undefined;
+  readonly activeReviewKey?: string | undefined;
+  readonly queuedReviews?: number | undefined;
+  readonly pendingPartitions?: number | undefined;
+  readonly assignedPartitions?: number | undefined;
+  readonly donePartitions?: number | undefined;
+  readonly blockedPartitions?: number | undefined;
+  readonly leases?: number | undefined;
+  readonly reviewedFindings?: number | undefined;
+  readonly unvalidatedFindings?: number | undefined;
+  readonly staleReports?: number | undefined;
+  readonly capabilities?: number | undefined;
+  readonly deadEnds?: number | undefined;
+  readonly coverageEpoch?: number | undefined;
+  readonly reconRevisions?: number | undefined;
+  readonly reviewerRounds?: number | undefined;
+}
+
 export interface EnvelopeSubagentState {
   readonly id: string;
   readonly title: string;
@@ -91,6 +118,12 @@ export interface EnvelopeSubagentState {
   readonly attempt: number;
   readonly result: "running" | "decision" | "read" | "unread" | "none";
   readonly role?: string | undefined;
+  readonly reviewState?: string | undefined;
+  readonly queuedMessages?: number | undefined;
+  readonly queuedForDispatch?: boolean | undefined;
+  readonly unreadMail?: number | undefined;
+  readonly urgentMail?: number | undefined;
+  readonly compacted?: boolean | undefined;
   readonly assignment?: string | undefined;
   readonly digest?: string | undefined;
   readonly changes?: string | undefined;
@@ -106,6 +139,7 @@ export interface DurableEnvelopeInput {
   readonly projectRoot?: string | undefined;
   readonly packageManager?: string | undefined;
   readonly scopeSummary?: string | undefined;
+  readonly orchestration?: EnvelopeOrchestrationState | undefined;
   readonly subagents?: readonly EnvelopeSubagentState[] | undefined;
   readonly credentials?: readonly string[] | undefined;
 }
@@ -202,6 +236,50 @@ const SUBAGENT_RESULT_NOTE: Readonly<Record<EnvelopeSubagentState["result"], str
   none: ", no usable result",
 };
 
+function orchestrationLines(
+  state: EnvelopeOrchestrationState | undefined,
+  lines: string[],
+): void {
+  if (!state) return;
+  const parts: string[] = [];
+  if (state.capacity !== undefined) parts.push(`limit=${state.capacity}`);
+  if (state.live !== undefined) parts.push(`live=${state.live}`);
+  if (state.freeSlots !== undefined) parts.push(`free=${state.freeSlots}`);
+  if (state.queuedFollowups) parts.push(`queued_followups=${state.queuedFollowups}`);
+  if (state.unreadMail) parts.push(`unread_mail=${state.unreadMail}`);
+  if (state.hackerActive) parts.push("hacker");
+  if (state.phase) parts.push(`phase=${state.phase}`);
+  if (state.activeReviewKey) parts.push(`active_review=${state.activeReviewKey}`);
+  if (state.queuedReviews) parts.push(`queued_reviews=${state.queuedReviews}`);
+  if (state.pendingPartitions || state.assignedPartitions || state.donePartitions || state.blockedPartitions) {
+    const blocked = state.blockedPartitions ? `/${state.blockedPartitions}b` : "";
+    parts.push(`partitions=${state.pendingPartitions ?? 0}p/${state.assignedPartitions ?? 0}a/${state.donePartitions ?? 0}d${blocked}`);
+  }
+  if (state.leases) parts.push(`leases=${state.leases}`);
+  if (state.reviewedFindings) parts.push(`findings=${state.reviewedFindings}`);
+  if (state.unvalidatedFindings) parts.push(`unvalidated=${state.unvalidatedFindings}`);
+  if (state.staleReports) parts.push(`stale_reports=${state.staleReports}`);
+  if (state.capabilities) parts.push(`capabilities=${state.capabilities}`);
+  if (state.deadEnds) parts.push(`dead_ends=${state.deadEnds}`);
+  if (state.coverageEpoch !== undefined) parts.push(`epoch=${state.coverageEpoch}`);
+  if (state.reconRevisions) parts.push(`recon_rev=${state.reconRevisions}`);
+  if (state.reviewerRounds) parts.push(`review_rounds=${state.reviewerRounds}`);
+  if (state.targetDir) parts.push(`target=${clip(state.targetDir, 120)}`);
+  const detail = parts.length ? ` (${parts.join(", ")})` : "";
+  lines.push(`Orchestration: ${state.enabled ? "ON" : "OFF"}${detail}`);
+}
+
+function subagentMeta(run: EnvelopeSubagentState): string {
+  const parts: string[] = [];
+  if (run.role) parts.push(run.role);
+  parts.push(`attempt ${run.attempt}`);
+  if (run.reviewState) parts.push(`review=${run.reviewState}`);
+  if (run.queuedMessages) parts.push(`${run.queuedForDispatch ? "queued" : "inbox"}=${run.queuedMessages}`);
+  if (run.unreadMail) parts.push(run.urgentMail ? `mail=${run.unreadMail} (${run.urgentMail} urgent)` : `mail=${run.unreadMail}`);
+  if (run.compacted) parts.push("compacted");
+  return `${run.status}, ${parts.join(", ")}${SUBAGENT_RESULT_NOTE[run.result]}`;
+}
+
 function subagentLines(
   subagents: readonly EnvelopeSubagentState[] | undefined,
   lines: string[],
@@ -213,11 +291,10 @@ function subagentLines(
     'Subagents (each result stays recoverable by id as a summary or a paged full report):',
     ...(omitted ? [`- ${omitted}`] : []),
     ...shown.map((run) => {
-      const role = run.role ? `, ${run.role}` : "";
       const digest = run.digest ? ` — ${clip(run.digest, SUBAGENT_DIGEST_CHARS)}` : "";
       const changes = run.changes ? ` · ${clip(run.changes, 160)}` : "";
       const assignment = run.assignment ? ` · work: ${clip(run.assignment, 140)}` : "";
-      return `- [${run.id}] ${clip(run.title, 90)} (${run.status}${role}, attempt ${run.attempt}${SUBAGENT_RESULT_NOTE[run.result]})${changes}${digest}${assignment}`;
+      return `- [${run.id}] ${clip(run.title, 90)} (${subagentMeta(run)})${changes}${digest}${assignment}`;
     }),
   );
 }
@@ -327,6 +404,7 @@ export function buildDurableEnvelope(
   conclusionLines(input.responder, lines);
   jobLines(input, lines);
   responderTaskLines(input, lines);
+  orchestrationLines(input.orchestration, lines);
   subagentLines(input.subagents, lines);
   const ledger = input.ledger;
   if (ledger && ledger.size > 0) {

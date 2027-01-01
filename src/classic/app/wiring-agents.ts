@@ -83,11 +83,20 @@ function railAction({ agentRailHitRegion: region }: WiringHost, event: MouseEven
   return column >= 0 && region.rail.rows[row] ? agentRailWheel(region.rail, event.scroll) : undefined;
 }
 
-function findingAt(host: WiringHost, event: MouseEvent): number | undefined {
+function handleFindingsMouse(host: WiringHost, event: MouseEvent): boolean {
   const region = host.findingsHitRegion;
-  if (!region || event.x < region.left || event.x >= region.left + region.width) return;
-  const index = region.indices[event.y - region.top];
-  if (index !== undefined && index >= 0) return index;
+  if (!region || event.x < region.left || event.x >= region.left + region.width) return false;
+  const row = event.y - region.top;
+  if (row < 0 || row >= region.height) return false;
+  if (event.scroll) {
+    host.panels.scrollFindings(region.columns, region.height, event.scroll === "up" ? -3 : 3);
+    return true;
+  }
+  const index = region.indices[row];
+  if (index === undefined || index < 0 || !isPress(event)) return false;
+  host.services.focus.focusRegion("plan");
+  host.panels.toggleFindingAt(index);
+  return true;
 }
 
 export function handleAgentMouse(host: WiringHost, event: MouseEvent): boolean {
@@ -97,13 +106,8 @@ export function handleAgentMouse(host: WiringHost, event: MouseEvent): boolean {
     host.agents.perform(action);
     return true;
   }
+  if (handleFindingsMouse(host, event)) return true;
   if (!isPress(event)) return false;
-  const index = findingAt(host, event);
-  if (index !== undefined) {
-    host.services.focus.focusRegion("plan");
-    host.panels.toggleFindingAt(index);
-    return true;
-  }
   const info = host.agentInfoHitRegion;
   if (!info || event.y < info.top || event.y >= info.top + info.height || event.x < info.left || event.x >= info.left + info.width) return false;
   host.agents.toggleInfo();

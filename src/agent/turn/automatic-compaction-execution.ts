@@ -27,6 +27,7 @@ export interface AutomaticCompactionExecutionInput {
   readonly forcePrefixSlice?: boolean | undefined;
   readonly durableEnvelope: string | undefined;
   readonly identity?: Identity | undefined;
+  readonly orchestration?: boolean | undefined;
   readonly supermanSkillBlock?: string | undefined;
 }
 
@@ -69,6 +70,7 @@ export const executeAutomaticCompaction = async (
       ? { durableEnvelope: input.durableEnvelope }
       : {}),
     ...(input.identity ? { identity: input.identity } : {}),
+    ...(input.orchestration ? { orchestration: true } : {}),
     ...(input.supermanSkillBlock ? { supermanSkillBlock: input.supermanSkillBlock } : {}),
   });
   if (!result.summarized || !scope) return result;

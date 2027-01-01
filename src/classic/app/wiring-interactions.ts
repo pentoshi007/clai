@@ -308,7 +308,7 @@ export async function openPlanDetail(host: WiringHost): Promise<void> {
       : await host.services.plan.load(host.services.session.sessionId).catch(() => undefined);
   }
   if (!plan) {
-    notify(host.services, hacker ? "No confirmed findings yet" : "No active plan", { key: "plan" });
+    notify(host.services, hacker ? "No findings yet" : "No active plan", { key: "plan" });
     return;
   }
   const { title, body } = planPagerContent(plan, sessionSnapshot(host));

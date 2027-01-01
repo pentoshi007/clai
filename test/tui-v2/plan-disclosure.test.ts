@@ -10,6 +10,8 @@ import { ActionRouter } from "../../src/ui-core/actions/action-router.js";
 import { validateKeymap } from "../../src/ui-core/actions/keymap.js";
 import { formatShortcutsReference } from "../../src/ui-core/actions/format-shortcuts.js";
 import { handlePlanInteraction, OPEN_TUI_KEYMAP, resolvePlanInteraction, type PlanInteractionPort } from "../../src/tui-v2/components/plan/plan-interaction.js";
+import { findingsPane, visibleFindingItems } from "../../src/ui-core/rendering/findings-view.js";
+import type { Finding } from "../../src/store/finding-record.js";
 
 function task(id: string, overrides: Partial<PlanTask> = {}): PlanTask {
   return { id, title: `Task ${id}`, state: "pending", ...overrides };
@@ -192,3 +194,19 @@ for (const [name, proof] of [
     expect(result.stdout).toContain(proof);
   }, 50000);
 }
+
+it("reconciles selection to a visible row when collapse-all hides both selected and active findings", () => {
+  const entry = (id: string, category: Finding["category"]): Finding => ({
+    id, title: id, category, cvss: null, description: "", evidence: "ref", impact: null,
+    impactLevel: null, payout: null, trivial: null, easyToFind: null, duplicateRisk: null,
+  });
+  const pane = findingsPane({ sessionId: "s1", revision: 1, entries: [entry("f1", "ready"), entry("f2", "needs_work")] });
+  const base = reconcileTaskDisclosure({ planKey: "", selectedId: undefined, expanded: new Set() }, pane, pane.rows);
+  const selectedHidden = { ...base, selectedId: "f2" };
+  const collapsed = setAllTaskDisclosure(selectedHidden, pane.rows, false);
+  const reconciled = reconcileTaskDisclosure(collapsed, pane, pane.rows);
+  const visible = visibleFindingItems(pane, reconciled.collapsedSections);
+  expect(visible.length).toBeGreaterThan(0);
+  expect(visible.some(row => row.id === reconciled.selectedId)).toBe(true);
+  expect(reconciled.selectedId).toBe(visible[0]!.id);
+});

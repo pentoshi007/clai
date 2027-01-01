@@ -2,6 +2,7 @@ import type { ChatMessage } from "../../types.js";
 import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 import { compactionPromptAnchors, hasCompletedConversationTurn } from "../context/compaction-recent-history.js";
 import { inheritedInstructionAnchors } from "../context/compaction-user-instructions.js";
+import { buildOrchestratedChunkPrompt, buildOrchestratedCompactionPrompt } from "./orchestrated-compaction-prompt.js";
 import {
   ACTIVE_GOAL_HEADING,
   CONTEXT_GATHERED_HEADING,
@@ -37,6 +38,8 @@ export interface CompactionPromptInput {
   readonly purpose?: CompactionPurpose | undefined;
   readonly partialSource?: boolean | undefined;
   readonly identity?: Identity | undefined;
+  readonly orchestration?: boolean | undefined;
+  readonly preserveUnreported?: boolean | undefined;
 }
 
 export const COMPACTION_SYSTEM_PROMPT = [
@@ -137,12 +140,13 @@ const FORMAT = [
   `Do not write a "${RECENT_PROMPTS_HEADING.replace(/^## /, "")}" section; the application appends the verbatim prompts.`,
 ];
 
-function quality(): string[] {
+function quality(preserveUnreported?: boolean): string[] {
   return [
   "",
   "QUALITY",
   "- Be concrete and complete. Prefer exact identifiers, paths, line numbers, commands, values and error text over paraphrase; vague phrases such as \"updated the logic\" are useless to the next agent.",
   "- Read the source to the very end: the latest tool call, result and user message define the current state. Decisions that were replaced or reverted are superseded; record only the final choice and why.",
+  ...(preserveUnreported ? ["- Preserve unreported observations with their sources, what is still uncertain and which records or handoffs are pending. Do not treat a summary as a saved finding, a delivered report or a completed assignment."] : []),
   "- Separate fact from intent: a decision, scope limit or design counts as made only when the user stated it or the work applied it. Your own suggestions for how to proceed belong in Current state and next steps, phrased as proposed steps.",
   "- State each fact once, in the section where the next agent will look for it.",
   "- Delegated workers are subagents: record each one's id and attempt, task, status, whether its result was read, and the conclusions of results already read; retained reports stay recoverable by id and attempt. Keep background jobs and Responder tasks separate from subagents. The RESPONDER RESULT LEDGER is authoritative: never describe a consumed=true result as unread, and keep unread results pending.",
@@ -168,6 +172,7 @@ function sourceLines(source: CompactionSource): string[] {
 }
 
 export function buildCompactionUserPrompt(input: CompactionPromptInput): string {
+  if (input.orchestration) return buildOrchestratedCompactionPrompt(input);
   const durable = input.durableState?.trim();
   const identity = input.identity ?? DEFAULT_IDENTITY;
   return [
@@ -176,7 +181,7 @@ export function buildCompactionUserPrompt(input: CompactionPromptInput): string 
     ...situationLines(input),
     ...(durable ? ["", "DURABLE STATE (authoritative for plan, task, job and result statuses):", durable] : []),
     ...FORMAT,
-    ...quality(),
+    ...quality(input.preserveUnreported),
     ...sourceLines(input.source),
   ].join("\n");
 }
@@ -187,6 +192,8 @@ export function buildDirectCompactionPrompt(input: {
   readonly purpose?: CompactionPurpose | undefined;
   readonly turnInProgress?: boolean | undefined;
   readonly identity?: Identity | undefined;
+  readonly orchestration?: boolean | undefined;
+  readonly preserveUnreported?: boolean | undefined;
 }): string {
   return buildCompactionUserPrompt({
     source: { kind: "conversation" },
@@ -194,6 +201,8 @@ export function buildDirectCompactionPrompt(input: {
     durableState: input.durableState,
     purpose: input.purpose,
     identity: input.identity,
+    orchestration: input.orchestration,
+    preserveUnreported: input.preserveUnreported,
   });
 }
 
@@ -203,7 +212,9 @@ export function buildCompactionChunkPrompt(input: {
   readonly total: number;
   readonly purpose?: CompactionPurpose | undefined;
   readonly identity?: Identity | undefined;
+  readonly orchestration?: boolean | undefined;
 }): string {
+  if (input.orchestration) return buildOrchestratedChunkPrompt(input);
   return [
     `REGION NOTES ${input.index + 1} OF ${input.total}`,
     "",
@@ -231,6 +242,7 @@ export function buildCompactionReducePrompt(input: {
   readonly durableState?: string | undefined;
   readonly purpose?: CompactionPurpose | undefined;
   readonly identity?: Identity | undefined;
+  readonly orchestration?: boolean | undefined;
 }): string {
   return buildCompactionUserPrompt({
     source: { kind: "regions", regions: input.partials },
@@ -238,6 +250,7 @@ export function buildCompactionReducePrompt(input: {
     durableState: input.durableState,
     purpose: input.purpose,
     identity: input.identity,
+    orchestration: input.orchestration,
   });
 }
 

@@ -231,4 +231,38 @@ describe("stable tool prefixes", () => {
       clearModelVisionCapabilities();
     }
   });
+
+  it.each([
+    { identity: "developer" as const, native: true, compact: false },
+    { identity: "developer" as const, native: true, compact: true },
+    { identity: "developer" as const, native: false, compact: false },
+    { identity: "developer" as const, native: false, compact: true },
+    { identity: "hacker" as const, native: true, compact: false },
+    { identity: "hacker" as const, native: true, compact: true },
+    { identity: "hacker" as const, native: false, compact: false },
+    { identity: "hacker" as const, native: false, compact: true },
+  ])("keeps standalone routing isolated when orchestration is off (%o)", ({ identity, native, compact }) => {
+    const route = routing({
+      identity,
+      subagents: false,
+      toolCalling: native ? "native" : "text",
+      useCompactSystemPrompt: () => compact,
+    });
+    const names = route.routeToolNames("openai", "gpt-4o-mini");
+    expect(names.some((name) => name.startsWith("subagent.") || name === "orchestration.status")).toBe(false);
+    const system = route.buildStableSystemContent(native, "openai", "gpt-4o-mini");
+    expect(system).not.toMatch(/subagent\.reviewDone|orchestration\.status/);
+    if (identity === "developer") {
+      expect(names).toContain("plan.create");
+      expect(names).not.toContain("findings.add");
+    } else {
+      expect(names).toContain("findings.add");
+      expect(names).toContain("turn.end");
+      expect(names).not.toContain("plan.create");
+    }
+    if (native) {
+      const defs = route.selectToolDefs(true, compact, "openai", "gpt-4o-mini")?.map((tool) => tool.name) ?? [];
+      expect(defs.some((name) => name.startsWith("subagent.") || name === "orchestration.status")).toBe(false);
+    }
+  });
 });

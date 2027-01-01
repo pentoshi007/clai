@@ -32,6 +32,7 @@ export class McpScopedRuntime {
     private readonly host: McpRuntime,
     initialSelection?: McpRuntimeSelection,
     private readonly beforeCall?: McpCallGuard,
+    private readonly readOnlyTargets = false,
   ) {
     this.selection = initialSelection ?? host.getState().selection;
   }
@@ -43,7 +44,7 @@ export class McpScopedRuntime {
   getState(): McpRuntimeState {
     const base = this.host.getState();
     if (this.cachedBase === base && this.cachedSelection === this.selection && this.cachedState) return this.cachedState;
-    const tools = activeTools(base.snapshot, this.selection);
+    const tools = activeTools(base.snapshot, this.selection).filter(tool => !this.readOnlyTargets || tool.readOnly);
     const state: McpRuntimeState = Object.freeze({
       ...base,
       selection: this.selection,
@@ -81,7 +82,7 @@ export class McpScopedRuntime {
   }
 
   toolNames(): string[] {
-    return activeTools(this.host.getState().snapshot, this.selection).map((tool) => tool.canonicalName);
+    return activeTools(this.host.getState().snapshot, this.selection).filter(tool => !this.readOnlyTargets || tool.readOnly).map(tool => tool.canonicalName);
   }
 
   canonicalizeToolName(name: string): string {
@@ -89,7 +90,7 @@ export class McpScopedRuntime {
   }
 
   unavailableToolMessage(name: string, readOnly = false): string {
-    return this.host.unavailableToolMessageFor(this.mcpView(), name, readOnly);
+    return this.host.unavailableToolMessageFor(this.mcpView(), name, readOnly, this.readOnlyTargets);
   }
 
   classify(name: string) {
@@ -107,6 +108,7 @@ export class McpScopedRuntime {
   async callTool(name: string, args: Record<string, unknown>, options: McpRequestOptions = {}): Promise<ToolResult> {
     const tool = this.getTool(name);
     if (!tool) return { ok: false, exitCode: 1, output: this.unavailableToolMessage(name) };
+    if (this.readOnlyTargets && !tool.readOnly) return { ok: false, exitCode: 1, output: `${tool.canonicalName} is unavailable to read-only workers.` };
     const denied = await this.guardCall(tool, args);
     if (denied) return denied;
     if (options.signal?.aborted) return { ok: false, exitCode: 130, output: "MCP call cancelled." };
@@ -124,16 +126,18 @@ export class McpScopedRuntime {
   }
 
   async agentList(options: McpAgentMode = {}): Promise<ToolResult> {
-    return this.host.listServersFor(this.mcpView(), options);
+    await this.host.ensureReady();
+    return this.host.listServersFor(this.mcpView(), { ...options, readOnlyTargets: this.readOnlyTargets });
   }
 
   async agentTools(server?: string, options: McpToolQuery & McpAgentMode = {}): Promise<ToolResult> {
     await this.host.ensureReady();
-    return this.host.catalogFor(server, options, this.mcpView(), this.mcpView());
+    const view = this.mcpView();
+    return this.host.catalogFor(server, { ...options, readOnlyTargets: this.readOnlyTargets }, view, view);
   }
 
   agentSearch(query: unknown, mode: McpAgentMode): ToolResult {
-    return this.host.searchFor(query, mode, this.mcpView());
+    return this.host.searchFor(query, { ...mode, readOnlyTargets: this.readOnlyTargets }, this.mcpView());
   }
 
   async agentEnable(target?: string | readonly string[], signal?: AbortSignal): Promise<ToolResult> {
@@ -142,7 +146,7 @@ export class McpScopedRuntime {
       signal?.throwIfAborted();
       if (selectsAllMcpServers(target)) {
         const state = this.selectAll();
-        return { ok: true, output: this.host.enabledSummary("Enabled all live MCP servers.", state), exitCode: 0 };
+        return { ok: true, output: this.host.enabledSummary("Enabled all live MCP servers.", state, this.readOnlyTargets), exitCode: 0 };
       }
       if (target === "off") {
         this.selectOff();
@@ -163,7 +167,7 @@ export class McpScopedRuntime {
     signal?.throwIfAborted();
     const state = this.selectServers(names);
     const summary = `Enabled MCP servers: ${names.join(", ")}.`;
-    if (!connected) return { ok: true, output: this.host.enabledSummary(summary, state), exitCode: 0 };
+    if (!connected) return { ok: true, output: this.host.enabledSummary(summary, state, this.readOnlyTargets), exitCode: 0 };
     return names.length === 1 ? connected : { ...connected, output: `${summary}\n${connected.output}` };
   }
 
@@ -196,9 +200,10 @@ export class McpScopedRuntime {
 
   promptCatalog(options: McpPromptOptions): McpPromptCatalog {
     const view = this.mcpView();
-    const tools = activeTools(view.snapshot, view.selection).filter((tool) => !options.askMode || tool.readOnly);
+    const tools = activeTools(view.snapshot, view.selection).filter(tool => !(options.askMode || this.readOnlyTargets) || tool.readOnly);
     const signature = catalogSignature(tools, JSON.stringify(view.selection));
-    return renderPromptCatalog(view.snapshot, tools, mcpSelectionLabel(view.selection), signature, options, this.notices(view, options));
+    const scoped = { ...options, subagent: true };
+    return renderPromptCatalog(view.snapshot, tools, mcpSelectionLabel(view.selection), signature, scoped, this.notices(view, scoped));
   }
 
   promptContext(options: McpPromptOptions): string {
@@ -209,7 +214,10 @@ export class McpScopedRuntime {
     const notices: string[] = [];
     const reaReady = view.snapshot.statuses.some((entry) => entry.name === REA_SERVER && entry.status === "ready");
     if (canManageRea(view.snapshot) && !(reaReady && serverSelected(view.selection, REA_SERVER))) {
-      notices.push(`${REA_SERVER} starts on demand. ${reaActivationHint(options.askMode || options.planMode)}`);
+      const hint = this.readOnlyTargets
+        ? `Enable it for this worker with mcp.enable ${JSON.stringify({ server: REA_SERVER })}.`
+        : reaActivationHint(options.askMode || options.planMode);
+      notices.push(`${REA_SERVER} starts on demand. ${hint}`);
     }
     if (view.snapshot.invalid.length) {
       const invalid = view.snapshot.invalid.map((entry) => `${entry.name} (${entry.errors.join("; ")})`);

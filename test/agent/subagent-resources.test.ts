@@ -94,7 +94,7 @@ describe("subagent resource bounds", () => {
         const run = manager.start({ ...assignment, prompt: `Inspect module ${index}` });
         await manager.wait(run.id);
       }
-      expect(manager.list().filter(run => run.recovery === "exact")).toHaveLength(3);
+      expect(manager.list().filter(run => run.recovery === "exact")).toHaveLength(6);
       expect(manager.pendingResults()).toHaveLength(8);
       const first = manager.list()[0]!;
       expect(first).toMatchObject({ recovery: "history", report: "Retained result" });

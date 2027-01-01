@@ -149,7 +149,8 @@ async function authorize(context: ImplementCallContext, call: ToolCall): Promise
   const gated = decision.level === "confirm" || requiresWorkerConsent(subject) || isPentestToolCall(subject);
   if (!gated) return;
   if (!context.authorize || !(await context.authorize(subject, decision))) {
-    throw new Error(`Denied by the session permission policy: ${call.name} — ${decision.reason}. Report what remains under Handoff.`);
+    const reason = isPentestToolCall(subject) ? "Network tool requires session authorization" : decision.reason;
+    throw new Error(`Denied by the session permission policy: ${call.name} — ${reason}. Report what remains under Handoff.`);
   }
 }
 

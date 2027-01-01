@@ -2,13 +2,15 @@ import type { ChatMessage } from "../../types.js";
 import type { OutcomeEnvelope } from "../outcomes.js";
 import type { SessionPlan } from "../../store/plan.js";
 import type { SubagentRun } from "../subagents/types.js";
+import type { SubagentManager } from "../subagents/manager.js";
 import { deliveryEvidence, pauseDescription } from "../subagents/handoff.js";
-import { needsSubagentAttention } from "../subagents/attention.js";
+import { isLiveSubagentRun, needsSubagentAttention } from "../subagents/attention.js";
 import {
   buildDurableEnvelope,
   isDurableEnvelopeContent,
   type DurableEnvelopeInput,
   type EnvelopeJobState,
+  type EnvelopeOrchestrationState,
   type EnvelopeSubagentState,
   type ResultConclusion,
   type WorkLedger,
@@ -47,6 +49,7 @@ export interface CompactionDurableEnvelopePorts {
   readonly getRunningJobs: () => readonly CompactionEnvelopeJob[];
   readonly getRecentJobs: () => readonly CompactionEnvelopeJob[];
   readonly getSubagents: () => readonly SubagentRun[];
+  readonly getOrchestration?: (() => EnvelopeOrchestrationState | undefined) | undefined;
 }
 
 interface ConsumedResults {
@@ -144,8 +147,13 @@ const subagentAssignment = (run: SubagentRun): string | undefined => {
     ].filter(Boolean);
     if (parts.length) return parts.join(" ");
   }
+  const owned = run.mode === "implement" && run.scope?.length
+    ? `scope=[${run.scope.slice(0, 6).join(",")}${run.scope.length > 6 ? ",…" : ""}]`
+    : undefined;
   const prompt = run.prompt.replace(/\s+/g, " ").trim();
-  return prompt && prompt !== run.title.trim() ? prompt : undefined;
+  const task = prompt && prompt !== run.title.trim() ? prompt : undefined;
+  if (owned && task) return `${owned} ${task}`;
+  return owned ?? task;
 };
 
 const subagentReadDigest = (run: SubagentRun): string | undefined => {
@@ -158,6 +166,11 @@ const subagentReadDigest = (run: SubagentRun): string | undefined => {
   return combined || undefined;
 };
 
+const subagentPriority = (run: SubagentRun): number => {
+  if (isLiveSubagentRun(run) || run.reviewState === "in_review" || run.status === "paused") return 2;
+  return needsSubagentAttention(run) ? 1 : 0;
+};
+
 const envelopeSubagent = (run: SubagentRun): EnvelopeSubagentState => {
   const result = subagentResult(run);
   let digest = result === "read" ? subagentReadDigest(run) : undefined;
@@ -168,6 +181,10 @@ const envelopeSubagent = (run: SubagentRun): EnvelopeSubagentState => {
   }
   const assignment = subagentAssignment(run);
   const changes = subagentChanges(run);
+  const queuedMessages = run.inbox?.length ?? 0;
+  const unreadMail = run.outbox?.length ?? 0;
+  const urgentMail = run.outbox?.filter((message) => message.priority === "urgent").length ?? 0;
+  const compacted = Boolean(run.compaction && (result === "running" || result === "none"));
   return {
     id: run.id,
     title: run.title,
@@ -175,11 +192,60 @@ const envelopeSubagent = (run: SubagentRun): EnvelopeSubagentState => {
     attempt: run.attempt,
     result,
     ...(run.role ? { role: run.role } : {}),
+    ...(run.reviewState ? { reviewState: run.reviewState } : {}),
+    ...(queuedMessages ? { queuedMessages, ...(run.queuedAt !== undefined ? { queuedForDispatch: true } : {}) } : {}),
+    ...(unreadMail ? { unreadMail, ...(urgentMail ? { urgentMail } : {}) } : {}),
+    ...(compacted ? { compacted: true } : {}),
     ...(assignment ? { assignment } : {}),
     ...(digest ? { digest } : {}),
     ...(changes ? { changes } : {}),
   };
 };
+
+export function collectManagerOrchestrationState(
+  manager: SubagentManager | undefined,
+  hackerActive = false,
+): EnvelopeOrchestrationState | undefined {
+  if (!manager) return undefined;
+  const runs = manager.list();
+  const state = manager.orchestrationState();
+  if (!manager.enabled && !state && !runs.length) return undefined;
+  const summary = manager.orchestrationSummary();
+  const queuedFollowups = runs.filter((run) => run.queuedAt !== undefined || Boolean(run.inbox?.length)).length;
+  const unreadMail = runs.reduce((total, run) => total + (run.outbox?.length ?? 0), 0);
+  const live = summary?.liveChildren ?? runs.filter(isLiveSubagentRun).length;
+  const partitions = state?.partitions ?? [];
+  return {
+    enabled: manager.enabled,
+    ...(hackerActive ? { hackerActive: true } : {}),
+    capacity: manager.capacity,
+    live,
+    freeSlots: Math.max(0, manager.capacity - live),
+    ...(queuedFollowups ? { queuedFollowups } : {}),
+    ...(unreadMail ? { unreadMail } : {}),
+    ...(summary ? {
+      phase: summary.phase,
+      ...(summary.activeReviewKey ? { activeReviewKey: summary.activeReviewKey } : {}),
+      ...(summary.queuedReviews ? { queuedReviews: summary.queuedReviews } : {}),
+      ...(summary.pendingPartitions ? { pendingPartitions: summary.pendingPartitions } : {}),
+      ...(summary.unvalidatedFindings ? { unvalidatedFindings: summary.unvalidatedFindings } : {}),
+      ...(summary.staleReports ? { staleReports: summary.staleReports } : {}),
+    } : {}),
+    ...(state ? {
+      targetDir: state.targetDir,
+      assignedPartitions: partitions.filter((partition) => partition.status === "assigned").length,
+      donePartitions: partitions.filter((partition) => partition.status === "completed").length,
+      ...(partitions.some((partition) => partition.status === "blocked") ? { blockedPartitions: partitions.filter((partition) => partition.status === "blocked").length } : {}),
+      leases: manager.hackerLeases().length,
+      reviewedFindings: state.findings.length,
+      capabilities: state.capabilities.length,
+      deadEnds: state.deadEnds.length,
+      coverageEpoch: state.coverageEpoch,
+      reconRevisions: state.reconRevisions,
+      reviewerRounds: state.reviewerRounds,
+    } : {}),
+  };
+}
 
 export const collectCompactionEnvelopeInput = async (
   ports: CompactionDurableEnvelopePorts,
@@ -192,8 +258,9 @@ export const collectCompactionEnvelopeInput = async (
   const unread = pending.filter((notification) => !consumedIds.has(notification.id));
   const { liveJobs, finishedJobs } = collectJobs(ports);
   const subagents = [...ports.getSubagents()]
-    .sort((a, b) => Number(needsSubagentAttention(a)) - Number(needsSubagentAttention(b)))
+    .sort((a, b) => subagentPriority(a) - subagentPriority(b))
     .map(envelopeSubagent);
+  const orchestration = ports.getOrchestration?.();
   const credentials = collectUserCredentials(ports.messages, isDurableEnvelopeContent);
   return {
     ...(plan ? { plan } : {}),
@@ -215,6 +282,7 @@ export const collectCompactionEnvelopeInput = async (
     },
     ...(liveJobs.length > 0 ? { liveJobs } : {}),
     ...(finishedJobs.length > 0 ? { finishedJobs } : {}),
+    ...(orchestration ? { orchestration } : {}),
     ...(subagents.length > 0 ? { subagents } : {}),
     ...(credentials.length > 0 ? { credentials } : {}),
   };

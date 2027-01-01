@@ -52,7 +52,7 @@ function runSegments(run: Record<string, unknown>): SubagentCallSegment[] {
   const segments: SubagentCallSegment[] = [];
   const id = flat(run.id);
   const kind = flat(run.role) || flat(run.mode);
-  const status = flat(run.status);
+  const status = typeof run.queuedAt === "number" ? "queued" : flat(run.status);
   const verdict = flat(run.verdict);
   const integration = flat(record(run.integration)?.status ?? run.integration);
   if (id) segments.push({ text: id, tone: "id" });
@@ -114,6 +114,15 @@ function messageRows(messages: readonly unknown[]): SubagentCallRow[] {
     .map((text) => ({ label: "message", segments: [{ text, tone: "title" }] }));
 }
 
+function waitRows(run: Record<string, unknown>): SubagentCallRow[] {
+  if (!Array.isArray(run.waitedFor)) return [];
+  return run.waitedFor.flatMap(value => {
+    const other = record(value);
+    if (!other || !flat(other.id) || other.id === run.id) return [];
+    return runRows("waited for", other);
+  });
+}
+
 function parseResult(output: string): unknown {
   const body = output.replace(EVIDENCE_HEADER, "").trim();
   if (!body.startsWith("{") && !body.startsWith("[")) return undefined;
@@ -132,7 +141,8 @@ function parseResult(output: string): unknown {
 export function subagentCallRows(name: string, output: string, input = ""): readonly SubagentCallRow[] | undefined {
   if (!isSubagentCallTool(name)) return undefined;
   if (name === "main.send") return output.trim() ? messageRows([input]) : undefined;
-  const value = parseResult(output);
+  const parsed = parseResult(output);
+  const value = name === "subagent.list" ? record(parsed)?.runs ?? parsed : parsed;
   if (Array.isArray(value)) {
     const runs = value.map(record).filter((run): run is Record<string, unknown> => run !== undefined);
     if (runs.length === 0) return [{ label: "agents", segments: [{ text: "none", tone: "meta" }] }];
@@ -147,10 +157,15 @@ export function subagentCallRows(name: string, output: string, input = ""): read
   if (name === "orchestration.status") return orchestrationRows(run);
   if (run.id === undefined) {
     const message = flat(run.message) || flat(run.status);
-    return message ? [{ label: "agent", segments: [{ text: message, tone: "meta" }] }] : undefined;
+    return message ? [{ label: "agent", segments: [{ text: message, tone: "meta" }] }, ...waitRows(run)] : undefined;
   }
-  const rows: SubagentCallRow[] = runRows("agent", run);
-  if (name === "subagent.send") rows.push(...messageRows([input]));
+  const rows = runRows("agent", run);
+  if (name === "subagent.wait") rows.push(...waitRows(run));
+  if (name === "subagent.send") {
+    rows.push(...messageRows([flat(run.sentMessage) || input]));
+    const delivery = flat(run.delivery);
+    if (delivery) rows.push({ label: "delivery", segments: [{ text: delivery, tone: "active" }] });
+  }
   if (Array.isArray(run.messages)) rows.push(...messageRows(run.messages));
   const error = flat(run.error);
   if (error) rows.push({ label: "error", segments: [{ text: error, tone: "failed" }] });

@@ -30,7 +30,7 @@ function addSchemaHints(messages: ChatMessage[], catalog: McpPromptCatalog, prom
 }
 
 export function createMcpTurnContext(
-  runtime: McpRuntime | undefined, mode: Mode, nativeTools: boolean, prompt: string, limit: number, codeMode = mcpCodeEnabled(),
+  runtime: Pick<McpRuntime, "getState" | "promptCatalog"> | undefined, mode: Mode, nativeTools: boolean, prompt: string, limit: number, codeMode = mcpCodeEnabled(),
 ) {
   const catalogChars = Math.max(1_500, Math.min(24_000, Math.floor(limit / 8)));
   let state: McpRuntimeState | undefined;

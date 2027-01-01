@@ -41,6 +41,14 @@ describe("classic subagent call cards", () => {
     ]);
   });
 
+  it("opens the agent from a restored send even without spooled output", () => {
+    const summary = JSON.stringify({ ...run, queuedAt: 1, sentMessage: "Retry the calendar", delivery: "queued" });
+    const lines = card({ ...source, name: "subagent.send", summary }, "", 60, true).join("\n");
+    expect(lines).toContain("message Retry the calendar");
+    expect(lines).toContain("delivery queued");
+    expect(lines).toContain("click to open agent");
+  });
+
   it("gives each listed child its own name row at the full row width", () => {
     for (const columns of [40, 80]) {
       const lines = card({ ...source, name: "subagent.list" }, [{ ...run, title: longTitle }, { ...run, id: "sa-2", title: "Map classic" }], columns);

@@ -364,13 +364,13 @@ function useCardContent(props: CardProps) {
   const basePresentation = presentTool(item);
   const compact = useMemo(() => {
     if (item.status === "blocked") return undefined;
-    const agent = subagentCallRows(item.name, tail, item.argsDisplay);
+    const agent = subagentCallRows(item.name, tail || item.summary || "", item.argsDisplay);
     if (agent) return { rows: agent };
     return jobCallCard(item, tail);
   }, [item, tail]);
   const presentation = compact?.title ? { ...basePresentation, name: compact.title } : basePresentation;
   const agentRows = compact?.rows;
-  const opensAgent = useMemo(() => agentRows !== undefined && subagentCallTarget(item.name, tail) !== undefined, [agentRows, item.name, tail]);
+  const opensAgent = useMemo(() => agentRows !== undefined && subagentCallTarget(item.name, tail || item.summary || "") !== undefined, [agentRows, item.name, item.summary, tail]);
   const pagerOnly = item.name === "fs.read" || item.name === "image.view" || agentRows !== undefined;
   const batchName = isBatchToolName(item.name);
   const sections = useMemo(() => batchName && tail ? buildBatchCardsFromSpool(tail) : [], [batchName, tail]);

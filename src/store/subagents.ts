@@ -169,6 +169,7 @@ export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
     prompt: clean(run.prompt, SUBAGENT_LIMITS.prompt),
     context: cleanOptional(run.context, SUBAGENT_LIMITS.context),
     ...(run.inbox?.length ? { inbox: cleanMessages(run.inbox) } : {}),
+    ...(run.inbox?.length && Number.isSafeInteger(run.queuedAt) ? { queuedAt: run.queuedAt } : {}),
     ...(run.outbox?.length ? { outbox: cleanMessages(run.outbox) } : {}),
     followup: run.followup && Object.freeze({
       prompt: cleanOptional(run.followup.prompt, SUBAGENT_LIMITS.prompt), context: cleanOptional(run.followup.context, SUBAGENT_LIMITS.context),
@@ -182,6 +183,13 @@ export function sanitizeSubagentRun(run: SubagentRun): SubagentRun {
     ...cleanChoices(run),
     ...(isSubagentContextLimit(run.contextLimitTokens) ? { contextLimitTokens: run.contextLimitTokens } : {}),
     ...(validTokenCount(run.contextTokens) ? { contextTokens: run.contextTokens } : {}),
+    ...(run.compaction && validTokenCount(run.compaction.beforeTokens) && validTokenCount(run.compaction.afterTokens)
+      && validTokenCount(run.compaction.attempt) && typeof run.compaction.summary === "string"
+      ? { compaction: Object.freeze({
+        attempt: run.compaction.attempt, beforeTokens: run.compaction.beforeTokens,
+        afterTokens: run.compaction.afterTokens, summary: clean(run.compaction.summary, 16_000),
+        ...(run.compaction.duringTurn === true ? { duringTurn: true as const } : {}),
+      }) } : {}),
     error: cleanOptional(run.error, 4096),
     ...(run.mode === "implement" ? { mode: "implement" as const, scope: Object.freeze([...(run.scope ?? [])]) } : {}),
     ...sanitizeHackerFields(run, clean),
@@ -322,7 +330,7 @@ function restoredInbox(run: SubagentRun): Pick<SubagentRun, "inbox"> {
 
 export function restoreSubagentRun(value: unknown, parentSessionId: string): SubagentRun | undefined {
   if (!validRun(value, parentSessionId)) return undefined;
-  const run: SubagentRun = { ...value, ...restoredInbox(value), recovery: value.events.length || value.report || value.lastKnownSummary ? "history" : "fresh" };
+  const run: SubagentRun = { ...value, ...restoredInbox(value), recovery: value.events.length || value.report || value.lastKnownSummary || value.compaction ? "history" : "fresh" };
   if (run.status !== "running" && run.status !== "stopping") return sanitizeSubagentRun(run);
   return sanitizeSubagentRun({
     ...run, status: "stopped", resultAcknowledged: false, deliveredReportChars: 0, error: "Interrupted before completion; restart explicitly.",

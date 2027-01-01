@@ -117,6 +117,7 @@ describe("hacker orchestration end-to-end simulation", () => {
     const fourth = await runSubagentTool({ name: "subagent.start", args: { title: "T4", prompt: "Test 4", role: "hacker_tester", targetDir, targetScope: scope("S-005", "h4.example.test") } }, context, new AbortController().signal);
     expect(fourth.ok).toBe(false);
     expect(fourth.output).toContain("hacker_tester allows at most 3");
+    manager.setCapacity(4);
     const reviewerId = await start(context, { title: "Reviewer", prompt: "Review", role: "hacker_reviewer", targetDir, targetScope: scope("S-009", "review.example.test") });
     expect(manager.list().filter((run) => run.status === "running")).toHaveLength(4);
 

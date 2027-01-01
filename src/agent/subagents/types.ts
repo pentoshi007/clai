@@ -14,8 +14,8 @@ export type SubagentStatus = "running" | "stopping" | "paused" | "completed" | "
 
 export const SUBAGENT_CALL_LIMITS = Object.freeze({ research: 150, implement: 300 });
 export const MAX_SUBAGENT_RUNTIME_MS = 2_147_483_647;
-export const DEFAULT_SUBAGENT_CAPACITY = 3;
-export const MAX_SUBAGENT_CAPACITY = 6;
+export const DEFAULT_SUBAGENT_CAPACITY = 6;
+export const MAX_SUBAGENT_CAPACITY = 15;
 export const MAX_SENT_MESSAGE_CHARS = 4_000;
 export const MAX_SENT_CONTEXT_CHARS = 8_000;
 
@@ -128,6 +128,7 @@ export interface SubagentAssignment extends HackerAssignmentFields {
 
 export interface SubagentRun extends SubagentAssignment {
   readonly inbox?: readonly SubagentMessage[] | undefined;
+  readonly queuedAt?: number | undefined;
   readonly outbox?: readonly SubagentMessage[] | undefined;
   readonly activeProvider?: ProviderId | undefined;
   readonly activeModel?: string | undefined;
@@ -135,6 +136,13 @@ export interface SubagentRun extends SubagentAssignment {
   readonly chosenThinking?: Readonly<ReasoningPreference> | undefined;
   readonly contextLimitTokens?: number | undefined;
   readonly contextTokens?: number | undefined;
+  readonly compaction?: {
+    readonly attempt: number;
+    readonly beforeTokens: number;
+    readonly afterTokens: number;
+    readonly summary: string;
+    readonly duringTurn?: true;
+  } | undefined;
   readonly id: string;
   readonly parentSessionId: string;
   readonly attempt: number;

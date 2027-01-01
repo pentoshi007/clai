@@ -29,10 +29,10 @@ const STATUS_ICON: Readonly<Record<SubagentStatus, { readonly icon: string; read
 type OrchestrationManager = AppServices["session"]["subagents"];
 
 export function compactSubagent(services: AppServices, run: SubagentRun): void {
-  services.session.subagents.requestCompaction(run.id);
-  services.session.notice("info", isLiveSubagentRun(run)
-    ? "This agent compacts its context at its next step"
-    : "This agent compacts its context when it continues · Send it a message");
+  const current = services.session.subagents.requestCompaction(run.id);
+  services.session.notice("info", isLiveSubagentRun(current)
+    ? "Compaction requested · waiting for the active step to finish"
+    : `Compacted ${current.title} · ~${current.contextTokens?.toLocaleString("en-US")} history tokens`);
 }
 
 export function showSubagentContext({ session }: AppServices, run: SubagentRun): void {
@@ -256,7 +256,7 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
     return;
   }
   if (action !== "") {
-    services.session.notice("warn", "usage: /orchestrator [on|off|status|models|limit [1-6]|strategy [auto|peer|tiered]]");
+    services.session.notice("warn", "usage: /orchestrator [on|off|status|models|limit [1-15]|strategy [auto|peer|tiered]]");
     return;
   }
   services.overlay.openPicker(

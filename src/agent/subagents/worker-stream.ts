@@ -67,7 +67,12 @@ export async function streamSubagentReply(
   const active = (): boolean => !signal.aborted && responseOpen;
   const live = liveReply((event) => { if (active() || event.live === "drop") input.emit(event); }, reporting);
   try {
-    const stream = () => streamWithProvider(request, (text) => {
+    const stream = () => streamWithProvider({
+      ...request,
+      onGenerationProgress: metrics => {
+        if (active()) input.observe?.({ type: "generation-progress", metrics });
+      },
+    }, (text) => {
       if (!active() || !text) return;
       hooks.onOutput();
       emittedOutput = true;
@@ -122,7 +127,7 @@ function liveReplyVisibility(text: string, checkpoint: boolean): "pending" | "vi
   if (newline < 0 && head.length < LIVE_REPLY_PROBE_CHARS) return "pending";
   const first = newline < 0 ? head : head.slice(0, newline);
   if (/^Status:\s*partial\b/i.test(first)) return "hidden";
-  if (checkpoint && !/^Status:\s*completed?\b/i.test(first)) return "hidden";
+  if (checkpoint) return "hidden";
   return "visible";
 }
 

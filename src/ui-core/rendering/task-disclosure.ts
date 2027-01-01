@@ -2,12 +2,14 @@ import { renderColumns } from "./text-width.js";
 import type { PaneDocument } from "../controllers/findings-controller.js";
 import type { PlanTask } from "../../store/plan.js";
 import { activeTaskId, wrapPlanText } from "./plan-view.js";
+import { isFindingHeading, visibleFindingItems } from "./findings-view.js";
 
 export const TASK_DISCLOSURE_BUTTON_WIDTH = 1;
 
 export interface TaskDisclosureState {
   readonly planKey: string;
   readonly expanded: ReadonlySet<string>;
+  readonly collapsedSections?: ReadonlySet<string>;
   readonly selectedId: string | undefined;
   readonly keyboardFocusVisible?: boolean;
 }
@@ -48,22 +50,31 @@ export function reconcileTaskDisclosure(
 ): TaskDisclosureState {
   const planKey = disclosureKey(plan);
   const samePlan = state.planKey === planKey;
-  const selectedId = samePlan && displayTasks.some((task) => task.id === state.selectedId)
+  const collapsedSections = samePlan ? state.collapsedSections : undefined;
+  const visible = plan && "findings" in plan ? visibleFindingItems(plan, collapsedSections) : displayTasks;
+  const preferred = (plan ? activeTaskId(plan) : undefined) ?? visible[0]?.id;
+  const selectedId = samePlan && visible.some(task => task.id === state.selectedId)
     ? state.selectedId
-    : (plan ? activeTaskId(plan) : undefined) ?? displayTasks[0]?.id;
+    : preferred && visible.some(task => task.id === preferred) ? preferred : visible[0]?.id;
   const expanded = new Set(displayTasks.filter((task) => samePlan && state.expanded.has(task.id) && hasTaskDetails(task)).map((task) => task.id));
   if (samePlan && selectedId === state.selectedId && expanded.size === state.expanded.size) return state;
-  return { planKey, selectedId, expanded, keyboardFocusVisible: samePlan && state.keyboardFocusVisible === true };
+  return { planKey, selectedId, expanded, ...(collapsedSections ? { collapsedSections } : {}), keyboardFocusVisible: samePlan && state.keyboardFocusVisible === true };
 }
 
 export function setTaskDisclosure(
   state: TaskDisclosureState,
   task: PlanTask,
-  expanded: boolean = !state.expanded.has(task.id),
+  expanded?: boolean,
 ): TaskDisclosureState {
+  if (isFindingHeading(task)) {
+    const collapsedSections = new Set(state.collapsedSections);
+    if (expanded ?? collapsedSections.has(task.id)) collapsedSections.delete(task.id);
+    else collapsedSections.add(task.id);
+    return { ...state, selectedId: task.id, collapsedSections };
+  }
   if (!hasTaskDetails(task)) return state;
   const next = new Set(state.expanded);
-  if (expanded) next.add(task.id);
+  if (expanded ?? !next.has(task.id)) next.add(task.id);
   else next.delete(task.id);
   return { ...state, selectedId: task.id, expanded: next };
 }
@@ -73,7 +84,12 @@ export function setAllTaskDisclosure(
   tasks: readonly PlanTask[],
   expanded: boolean,
 ): TaskDisclosureState {
-  return { ...state, expanded: new Set(expanded ? tasks.filter(hasTaskDetails).map((task) => task.id) : []) };
+  const headings = tasks.filter(isFindingHeading);
+  const collapsedSections = new Set(expanded ? [] : headings.map(task => task.id));
+  return {
+    ...state, ...(headings.length ? { collapsedSections } : {}),
+    expanded: new Set(expanded ? tasks.filter(hasTaskDetails).map(task => task.id) : []),
+  };
 }
 
 export function moveTaskSelection(

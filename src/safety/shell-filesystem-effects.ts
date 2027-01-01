@@ -33,10 +33,11 @@ export interface ShellFilesystemEffects {
   readonly writes: FilesystemTarget[];
   uncertainDelete: boolean;
   uncertainWrite: boolean;
+  uncertainCwd?: boolean;
   filesystemOnly: boolean;
 }
 
-const writeCommands = new Set(["touch", "mkdir", "cp", "mv", "install", "tee", "truncate", "chmod", "chown", "chgrp"]);
+const writeCommands = new Set(["touch", "mkdir", "md", "cp", "copy", "mv", "move", "install", "tee", "truncate", "chmod", "chown", "chgrp"]);
 const shells = new Set(["sh", "bash", "dash", "zsh", "ksh"]);
 const gitValueOptions = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env"]);
 const gitRelocatingOptions = /^(?:-C|--git-dir|--work-tree)(?:=|$)/;
@@ -69,6 +70,7 @@ function mergeEffects(into: ShellFilesystemEffects, nested: ShellFilesystemEffec
   into.writes.push(...nested.writes);
   into.uncertainDelete ||= nested.uncertainDelete;
   into.uncertainWrite ||= nested.uncertainWrite;
+  if (nested.uncertainCwd) into.uncertainCwd = true;
   into.filesystemOnly &&= nested.filesystemOnly;
 }
 
@@ -76,9 +78,19 @@ function collectWriteTargets(command: string, args: readonly PermissionWord[], c
   const files = operands(args);
   let destinations = files;
   const directoryInstall = command === "install" && args.some(({ value }) => /^-[a-z]*d|^--directory$/.test(value));
-  if ((command === "cp" || command === "mv" || command === "install") && !directoryInstall) destinations = files.slice(-1);
+  if ((command === "cp" || command === "copy" || command === "mv" || command === "move" || command === "install") && !directoryInstall) {
+    destinations = files.slice(-1);
+    if (command === "mv" || command === "move") effects.deletes.push(...files.slice(0, -1).map(file => target(file, cwd)));
+    const option = args.findIndex(word => /^(?:-t|--target-directory)/.test(word.value));
+    if (option >= 0) {
+      const flag = args[option]!;
+      const inline = flag.value.replace(/^(?:-t|--target-directory=?)/, "");
+      const directory = inline ? { ...flag, value: inline } : args[option + 1];
+      if (directory) destinations = [directory];
+    }
+  }
   if (command === "chmod" || command === "chown" || command === "chgrp") destinations = files.slice(1);
-  const isMkdir = command === "mkdir" || directoryInstall;
+  const isMkdir = command === "mkdir" || command === "md" || directoryInstall;
   effects.writes.push(...destinations.map((word) => target(word, cwd, isMkdir)));
   effects.uncertainWrite ||= destinations.length === 0 || args.some(({ dynamic, value }) => dynamic || /^-t|^--(?:target-directory|reference|size)(?:=|$)/.test(value));
 }
@@ -111,7 +123,7 @@ function recordDeletion(
 }
 
 function analyzeSegment(
-  words: readonly PermissionWord[], cwd: string, effects: ShellFilesystemEffects, depth: number,
+  words: readonly PermissionWord[], cwd: string, effects: ShellFilesystemEffects, depth: number, windowsShell: boolean,
 ): void {
   const head = commandIndex(words);
   const command = commandName(words[head]);
@@ -128,11 +140,11 @@ function analyzeSegment(
     effects.uncertainDelete = true;
     return;
   }
-  if (shells.has(command)) {
-    const commandFlag = args.findIndex((word) => /^-[a-z]*c[a-z]*$/.test(word.value));
+  if (shells.has(command) || (windowsShell && command === "cmd")) {
+    const commandFlag = args.findIndex((word) => windowsShell && command === "cmd" ? /^\/c$/i.test(word.value) : /^-[a-z]*c[a-z]*$/.test(word.value));
     const script = args[commandFlag + 1];
     if (commandFlag >= 0 && script && !script.dynamic && depth < 4) {
-      mergeEffects(effects, shellFilesystemEffects(script.value, cwd, depth + 1));
+      mergeEffects(effects, shellFilesystemEffects(script.value, cwd, depth + 1, { windowsShell }));
       if (args.length > commandFlag + 2) effects.uncertainDelete ||= effects.deletes.length > 0;
     } else {
       effects.filesystemOnly = false;
@@ -166,20 +178,25 @@ function analyzeSegment(
   effects.filesystemOnly &&= literalOutput || command === "true" || readOnlyShellCommands.has(command);
 }
 
-export function shellFilesystemEffects(command: string, cwd: string, depth = 0): ShellFilesystemEffects {
+export function shellFilesystemEffects(
+  command: string, cwd: string, depth = 0, options: { readonly windowsShell?: boolean | undefined } = {},
+): ShellFilesystemEffects {
+  const windowsShell = options.windowsShell ?? process.platform === "win32";
   const effects: ShellFilesystemEffects = { deletes: [], writes: [], uncertainDelete: false, uncertainWrite: false, filesystemOnly: true };
-  const syntax = permissionShellSyntax(command);
+  const syntax = permissionShellSyntax(command, { windowsShell });
   let currentCwd = cwd;
   let uncertainCwd = false;
-  for (const segment of syntax.segments) {
+  for (const [index, segment] of syntax.segments.entries()) {
     const words = segment.words;
     const withoutRedirects: PermissionWord[] = [];
     for (let i = 0; i < words.length; i++) {
       const word = words[i]!;
       if (word.operator && REDIRECT_OUTPUT_OPS.has(word.value)) {
         const destination = words[++i];
-        if (destination && !isIgnorableRedirectPath(destination.value)) effects.writes.push(target(destination, currentCwd));
-        else if (!destination) effects.uncertainWrite = true;
+        if (!destination) effects.uncertainWrite = true;
+        else if (/^\d+$/.test(destination.value) ? word.value !== ">&" : !isIgnorableRedirectPath(destination.value)) {
+          effects.writes.push(target(destination, currentCwd));
+        }
         continue;
       }
       if (word.operator && (word.value === "<" || word.value === "<&")) { i++; continue; }
@@ -189,17 +206,20 @@ export function shellFilesystemEffects(command: string, cwd: string, depth = 0):
     const base = commandName(withoutRedirects[head]);
     if (base === "cd" || base === "pushd" || base === "popd") {
       const directory = withoutRedirects[head + 1];
-      if (base === "cd" && directory && !directory.dynamic && withoutRedirects.length === head + 2 && !segment.piped && syntax.successChain) {
+      const standalone = !segment.piped && !syntax.segments[index + 1]?.piped;
+      if (base === "cd" && directory && !directory.dynamic && !directory.homeExpansion && !directory.value.startsWith("-")
+        && withoutRedirects.length === head + 2 && standalone && syntax.successChain) {
         currentCwd = resolve(currentCwd, directory.value);
       } else uncertainCwd = true;
       continue;
     }
-    analyzeSegment(withoutRedirects, currentCwd, effects, depth);
+    analyzeSegment(withoutRedirects, currentCwd, effects, depth, windowsShell);
     if (segment.piped && shells.has(base)) effects.uncertainDelete = true;
   }
   const changesEnvironment = /\b(?:env\s+[^;|]*(?:--(?:chdir|split-string)(?:=|\s)|-[A-Za-z]*[CS])|sudo\s+[^;|]*(?:--(?:chdir|chroot)(?:=|\s)|-[A-Za-z]*[DR]))/.test(command)
     || /\bCDPATH\s*=/.test(command)
     || syntax.segments.some(({ words }) => ["eval", "source", ".", "function"].includes(words[0]?.value ?? ""));
+  if (uncertainCwd || changesEnvironment) effects.uncertainCwd = true;
   if (syntax.uncertain || uncertainCwd || changesEnvironment) {
     effects.uncertainDelete ||= effects.deletes.length > 0 || invokesDeleteCommand(command);
     effects.uncertainWrite ||= effects.writes.length > 0;

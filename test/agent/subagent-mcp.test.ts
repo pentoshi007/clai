@@ -149,6 +149,35 @@ afterEach(async () => {
 });
 
 describe("subagent MCP access in developer and hacker identities", () => {
+  it("discovers configured servers on the first list without a parent refresh", async () => {
+    const runtime = makeRuntime();
+    const worker = new SubagentMcp(runtime, { mode: "research" });
+    const listed = await worker.run({ name: "mcp.list", args: {} }, {});
+    expect(listed.output).toContain("docs: ready");
+    const catalog = await worker.run({ name: "mcp.tools", args: { query: "documentation" } }, {});
+    expect(catalog.output).toContain("mcp.docs.lookup");
+    expect(catalog.output).toContain("mcp.enable");
+    expect(runtime.getState().selection.mode).toBe("off");
+  });
+
+  it.each(["openai", "none"])("loads selected tools on the first %s request and keeps research catalogs read-only", async protocol => {
+    dialect.value = protocol;
+    const runtime = makeRuntime();
+    runtime.selectAll();
+    scriptSteps([{ name: "mcp.call", args: { name: "mcp.docs.lookup", arguments: { q: "layout" } } }], RESEARCH_REPORT);
+    await runSubagent(baseInput(runtime, { mode: "research" }));
+    const request: CompletionRequest = streamMock.mock.calls[0]![0];
+    const catalog = request.messages.find(m => m.role === "system" && m.content.startsWith(MCP_CONTEXT_PREFIX));
+    expect(catalog?.content).toContain("mcp.docs.lookup");
+    expect(catalog?.content).not.toContain("mcp.browser.click");
+    expect(transportCalls).toEqual([{ server: "docs", name: "lookup", args: { q: "layout" } }]);
+    const worker = new SubagentMcp(runtime, { mode: "research" });
+    const search = await worker.run({ name: "mcp.search", args: { query: "click" } }, {});
+    expect(search.mcpTools).toEqual([]);
+    const catalogPage = await worker.run({ name: "mcp.tools", args: { server: "browser" } }, {});
+    expect(catalogPage.output).toContain("unavailable");
+  });
+
   it("developer research subagent discovers, enables and calls read-only MCP tools and blocks mutating ones", async () => {
     const runtime = makeRuntime();
     await runtime.refresh();
@@ -270,14 +299,14 @@ describe("subagent MCP access in developer and hacker identities", () => {
     const toolRefs: Array<CompletionRequest["tools"]> = [];
     streamMock.mockImplementationOnce(async (request: CompletionRequest) => {
       toolRefs.push(request.tools);
-      captured.push(structuredClone({ ...request, signal: undefined }));
+      captured.push(structuredClone({ ...request, signal: undefined, onGenerationProgress: undefined }));
       return { text: "", provider: "openai", model: "gpt-4.1", toolCalls: [{ id: "c1", name: "mcp.list", args: {} }], finishReason: "tool_calls" } satisfies CompletionResult;
     });
     const rest: StepSpec[] = steps.slice(1);
     let cursor = 0;
     streamMock.mockImplementation(async (request: CompletionRequest) => {
       toolRefs.push(request.tools);
-      captured.push(structuredClone({ ...request, signal: undefined }));
+      captured.push(structuredClone({ ...request, signal: undefined, onGenerationProgress: undefined }));
       const step = rest[cursor++];
       if (!step || step.name === "report") return { text: roleReport("hacker_tester"), provider: "openai", model: "gpt-4.1", finishReason: "stop" } satisfies CompletionResult;
       return { text: "", provider: "openai", model: "gpt-4.1", toolCalls: [{ id: `c${cursor + 1}`, name: step.name, args: step.args ?? {} }], finishReason: "tool_calls" } satisfies CompletionResult;
@@ -288,7 +317,7 @@ describe("subagent MCP access in developer and hacker identities", () => {
     const controlCaptured: CompletionRequest[] = [];
     streamMock.mockReset();
     streamMock.mockImplementation(async (request: CompletionRequest) => {
-      controlCaptured.push(structuredClone({ ...request, signal: undefined }));
+      controlCaptured.push(structuredClone({ ...request, signal: undefined, onGenerationProgress: undefined }));
       return { text: roleReport("hacker_tester"), provider: "openai", model: "gpt-4.1", finishReason: "stop" } satisfies CompletionResult;
     });
     await runSubagent(baseInput(undefined, { role: "hacker_tester", id: "fixed-cache-child" }));
@@ -322,7 +351,7 @@ describe("subagent MCP access in developer and hacker identities", () => {
 
     const requests: CompletionRequest[] = [];
     streamMock.mockImplementation(async (request: CompletionRequest) => {
-      requests.push(structuredClone({ ...request, signal: undefined }));
+      requests.push(structuredClone({ ...request, signal: undefined, onGenerationProgress: undefined }));
       const index = requests.length;
       if (index === 1) return { text: "", provider: "anthropic", model: "claude-sonnet-4-5", toolCalls: [{ id: "a1", name: "mcp.enable", args: { server: "docs" } }], finishReason: "tool_calls" } satisfies CompletionResult;
       if (index === 2) return { text: "", provider: "anthropic", model: "claude-sonnet-4-5", toolCalls: [{ id: "a2", name: "mcp.search", args: { query: "lookup documentation" } }], finishReason: "tool_calls" } satisfies CompletionResult;
@@ -487,5 +516,45 @@ describe("hacker subagent MCP scope and permission enforcement", () => {
     expect(unselected.ok).toBe(false);
     expect(unselected.output).toContain("mcp.docs.lookup");
     expect(transportCalls).toHaveLength(0);
+  });
+});
+
+describe("subagent REA activation guidance and permissions", () => {
+  it("allows full-control workers to enable REA as instructed while blocking setup and other settings changes", async () => {
+    const runtime = makeRuntime();
+    const agentRea = vi.spyOn(runtime, "agentRea").mockResolvedValue({ ok: true, output: "REA enabled", exitCode: 0 });
+    const worker = new SubagentMcp(runtime, { mode: "research", role: "hacker_tester" });
+
+    const enabled = await worker.run({ name: "rea.manage", args: { action: "enable" } }, {});
+    expect(enabled.ok).toBe(true);
+    expect(agentRea).toHaveBeenCalledTimes(1);
+    expect(agentRea.mock.calls[0]?.[0]).toBe("enable");
+
+    for (const action of ["setup", "install", "update", "disable", "reconnect"]) {
+      const denied = await worker.run({ name: "rea.manage", args: { action } }, {});
+      expect(denied.ok).toBe(false);
+      expect(denied.output).toContain("Only the parent can change REA settings");
+    }
+    expect(agentRea).toHaveBeenCalledTimes(1);
+  });
+
+  it("points read-only research workers to mcp.enable for REA instead of unavailable rea.manage or user /rea commands", async () => {
+    const runtime = makeRuntime();
+    const worker = new SubagentMcp(runtime, { mode: "research" });
+    const context = worker.scoped.promptContext({ nativeTools: true });
+    expect(context).toContain('mcp.enable {"server":"clai-rea"}');
+    expect(context).not.toContain('rea.manage {"action":"enable"}');
+
+    const listed = await worker.run({ name: "mcp.list", args: {} }, {});
+    expect(listed.output).toContain('mcp.enable {"server":"clai-rea"}');
+    expect(listed.output).not.toContain('rea.manage {"action":"enable"}');
+
+    const emptyCatalog = await worker.run({ name: "mcp.tools", args: { server: "clai-rea" } }, {});
+    expect(emptyCatalog.output).toContain('mcp.enable {"server":"clai-rea"}');
+    expect(emptyCatalog.output).not.toContain('rea.manage {"action":"enable"}');
+
+    const unavailable = worker.scoped.unavailableToolMessage("mcp.clai-rea.inspect");
+    expect(unavailable).toContain('mcp.enable {"server":"clai-rea"}');
+    expect(unavailable).not.toContain('rea.manage {"action":"enable"}');
   });
 });
