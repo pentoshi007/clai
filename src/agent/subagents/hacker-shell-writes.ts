@@ -1,0 +1,93 @@
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import { shellFilesystemEffects, type FilesystemTarget } from "../../safety/shell-filesystem-effects.js";
+import type { ToolCall, ToolResult } from "../../types.js";
+import { shellWrites } from "./write-boundary.js";
+
+export interface ShardPaths {
+  readonly targetDir: string;
+  readonly runDir: string;
+  readonly sharedDir: string;
+}
+
+export interface WriteAttempt {
+  readonly absolute: string;
+  readonly typed: string;
+  readonly mkdir: boolean;
+  readonly movedTo?: string;
+}
+
+const VARIABLE_NAME = "CLAI_(?:RUN|SHARED|TARGET)_DIR";
+const POSIX_VARIABLES = [new RegExp(`\\$\\{(${VARIABLE_NAME})\\}`, "g"), new RegExp(`\\$(${VARIABLE_NAME})\\b`, "g")];
+const WINDOWS_VARIABLES = [new RegExp(`%(${VARIABLE_NAME})%`, "gi")];
+const MKDIR_GROUP = /^(.*?)\{([-\w]+(?:,[-\w]+)+)\}$/;
+
+export function hackerShellVariables({ runDir, sharedDir, targetDir }: ShardPaths): Readonly<Record<string, string>> {
+  return { CLAI_RUN_DIR: runDir, CLAI_SHARED_DIR: sharedDir, CLAI_TARGET_DIR: targetDir };
+}
+
+function expandVariables(target: FilesystemTarget, paths: ShardPaths, windowsShell: boolean): FilesystemTarget {
+  if (!target.dynamic) return target;
+  const values = hackerShellVariables(paths);
+  const patterns = windowsShell ? WINDOWS_VARIABLES : POSIX_VARIABLES;
+  const path = patterns.reduce((text, pattern) => text.replace(pattern, (match, name: string) => values[name.toUpperCase()] ?? match), target.path);
+  if (path === target.path) return target;
+  return { ...target, path, dynamic: /[$`*?[]/.test(path) || (windowsShell && path.includes("%")) };
+}
+
+const finalCwd = (command: unknown, cwd: string, windowsShell: boolean): string | undefined =>
+  typeof command === "string" ? shellFilesystemEffects(command, cwd, 0, { windowsShell }).finalCwd : undefined;
+
+export class TerminalCwds {
+  private readonly cwds = new Map<string, string | undefined>();
+
+  constructor(private readonly runDir: string, private readonly windowsShell: boolean) {}
+
+  get(id: unknown): string | undefined {
+    return typeof id === "string" ? this.cwds.get(id) : undefined;
+  }
+
+  record(call: ToolCall, result: ToolResult): void {
+    if (!result.ok) return;
+    const session = result.interactiveSession;
+    if (call.name === "terminal.start" && session?.operation === "start") {
+      const cwd = typeof call.args.cwd === "string" && call.args.cwd ? call.args.cwd : this.runDir;
+      this.cwds.set(session.sessionId, finalCwd(call.args.command, cwd, this.windowsShell));
+      return;
+    }
+    const id = call.args.id;
+    if (call.name !== "terminal.send" || typeof id !== "string" || !this.cwds.has(id)) return;
+    const current = this.cwds.get(id);
+    this.cwds.set(id, current === undefined ? undefined : finalCwd(call.args.text, current, this.windowsShell));
+  }
+}
+
+function shellTargets(call: ToolCall, paths: ShardPaths, terminals: TerminalCwds, windowsShell: boolean) {
+  if (call.name !== "terminal.send") {
+    const cwd = typeof call.args.cwd === "string" && call.args.cwd ? call.args.cwd : paths.targetDir;
+    return { targets: shellWrites(call, paths.targetDir, windowsShell), startCwd: cwd };
+  }
+  const cwd = terminals.get(call.args.id);
+  if (cwd === undefined) return { targets: shellWrites(call, paths.runDir, windowsShell), startCwd: paths.runDir };
+  return { targets: shellWrites({ name: "shell.exec", args: { command: call.args.text, cwd } }, cwd, windowsShell), startCwd: cwd };
+}
+
+function writeAttempt(target: FilesystemTarget, startCwd: string, typed: string): WriteAttempt {
+  const cwd = target.cwd || startCwd;
+  const absolute = target.homeExpansion ? join(homedir(), target.path.slice(2)) : resolve(cwd, target.path);
+  const moved = !isAbsolute(target.path) && !target.homeExpansion && resolve(cwd) !== resolve(startCwd);
+  return { absolute, typed, mkdir: target.mkdir === true, ...(moved ? { movedTo: cwd } : {}) };
+}
+
+export function shellWriteAttempts(call: ToolCall, paths: ShardPaths, terminals: TerminalCwds, windowsShell: boolean): WriteAttempt[] {
+  const { targets, startCwd } = shellTargets(call, paths, terminals, windowsShell);
+  return targets.flatMap((raw) => {
+    const target = call.name === "shell.exec" ? expandVariables(raw, paths, windowsShell) : raw;
+    const group = target.mkdir ? MKDIR_GROUP.exec(target.path) : null;
+    if (target.dynamic || (!group && /[{}]/.test(target.path))) {
+      throw new Error(`Write denied: unresolved destination ${target.path}. Use a literal absolute path outside the main project folder, or a literal path under ${paths.runDir} with a fixed cwd.`);
+    }
+    const expanded = group ? group[2]!.split(",").map((name) => group[1] + name) : [target.path];
+    return expanded.map((path) => writeAttempt({ ...target, path }, startCwd, target === raw ? path : raw.path));
+  });
+}

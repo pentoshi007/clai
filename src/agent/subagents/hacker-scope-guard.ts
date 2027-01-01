@@ -1,5 +1,4 @@
 import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import {
   actionFromUrl,
@@ -13,10 +12,12 @@ import { outOfScopeToolMessage } from "../scope-context.js";
 import { isCanonicalToolName } from "../../mcp/names.js";
 import { foldPathCase } from "../../os/case-folding.js";
 import { isMcpInvocation } from "../../tools/definitions.js";
-import type { ToolCall } from "../../types.js";
+import type { ToolCall, ToolResult } from "../../types.js";
 import { assertFetchTargetAllowed, clearEngagementActions } from "./child-engagement.js";
+import { CreatedFiles } from "./hacker-created-files.js";
+import { shellWriteAttempts, TerminalCwds, type WriteAttempt } from "./hacker-shell-writes.js";
 import { findingNumber, ownsSurfaceFileName, type HackerSubagentRole } from "./hacker-types.js";
-import { checkWorkspaceTarget, mutationPaths, SHELL_TOOLS, shellWrites } from "./write-boundary.js";
+import { checkWorkspaceTarget, mutationPaths, SHELL_TOOLS } from "./write-boundary.js";
 
 const MUTATIONS: ReadonlySet<string> = new Set(["fs.write", "fs.writeMany", "fs.edit", "fs.replaceLines", "fs.append", "fs.delete"]);
 const REMOTE_COMMAND = /\b(?:curl|wget|httpie|nmap|masscan|nikto|nuclei|ffuf|gobuster|sqlmap|hydra|metasploit|msfconsole|dig|nslookup|host|ping|traceroute|tracepath|nc|netcat|telnet|ssh|ftp|openssl\s+s_client)\b/i;
@@ -141,11 +142,6 @@ function isAllowedContainerMkdir(parts: readonly string[]): boolean {
   return true;
 }
 
-function shellTargetAbsolutePath(target: { path: string; cwd: string; homeExpansion?: boolean }, fallbackRoot: string): string {
-  if (target.homeExpansion) return join(homedir(), target.path.slice(2));
-  return resolve(target.cwd || fallbackRoot, target.path);
-}
-
 export function isMainAgentTargetCall(call: ToolCall, scope: EngagementScope | undefined, knownTargetHosts: readonly string[]): boolean {
   const known = new Set(knownTargetHosts.map((host) => normPath(host)));
   if (call.name === "web.fetch") {
@@ -165,15 +161,22 @@ export function isMainAgentTargetCall(call: ToolCall, scope: EngagementScope | u
 
 export class HackerScopeGuard {
   private readonly engine: EngagementPolicyEngine;
+  private readonly windowsShell: boolean;
+  private readonly created: CreatedFiles;
+  private readonly terminals: TerminalCwds;
+  private readonly pendingCreated = new WeakMap<ToolCall, string[]>();
 
   constructor(private readonly options: HackerScopeGuardOptions) {
     this.engine = options.engine ?? new EngagementPolicyEngine();
+    this.windowsShell = options.windowsShell ?? process.platform === "win32";
+    this.created = new CreatedFiles(options.runDir);
+    this.terminals = new TerminalCwds(options.runDir, this.windowsShell);
   }
 
   async authorize(call: ToolCall, signal?: AbortSignal, onWait?: (note: string) => void): Promise<() => void> {
     if (MUTATIONS.has(call.name)) {
       for (const path of mutationPaths(call)) {
-        await this.checkTarget(resolve(this.options.targetDir, path), false);
+        await this.checkTarget(call, { absolute: resolve(this.options.targetDir, path), typed: path, mkdir: false });
       }
       return noop;
     }
@@ -187,6 +190,13 @@ export class HackerScopeGuard {
     }
     if (SHELL_TOOLS.has(call.name)) return this.checkShell(call, signal, onWait);
     return noop;
+  }
+
+  recordCompleted(call: ToolCall, result: ToolResult): void {
+    const created = this.pendingCreated.get(call);
+    this.pendingCreated.delete(call);
+    if (created && (result.ok || SHELL_TOOLS.has(call.name))) this.created.add(created);
+    this.terminals.record(call, result);
   }
 
   private scope(): Promise<EngagementScope | undefined> {
@@ -206,15 +216,8 @@ export class HackerScopeGuard {
   }
 
   private async checkShellWrites(call: ToolCall): Promise<void> {
-    const { targetDir, runDir, windowsShell } = this.options;
-    const fallback = call.name === "terminal.send" ? runDir : targetDir;
-    for (const target of shellWrites(call, fallback, windowsShell)) {
-      const group = target.mkdir && /^(.*?)\{([-\w]+(?:,[-\w]+)+)\}$/.exec(target.path);
-      if (target.dynamic || (!group && /[{}]/.test(target.path))) {
-        throw new Error(`Write denied: unresolved destination ${target.path}. Use a literal absolute path outside the main project folder, or a literal path under ${runDir} with a fixed cwd.`);
-      }
-      const paths = group ? group[2]!.split(",").map(name => group[1] + name) : [target.path];
-      for (const path of paths) await this.checkTarget(shellTargetAbsolutePath({ ...target, path }, fallback), target.mkdir === true);
+    for (const attempt of shellWriteAttempts(call, this.options, this.terminals, this.windowsShell)) {
+      await this.checkTarget(call, attempt);
     }
   }
 
@@ -271,36 +274,59 @@ export class HackerScopeGuard {
     }
   }
 
-  private async checkTarget(path: string, mkdir: boolean): Promise<void> {
+  private async checkTarget(call: ToolCall, attempt: WriteAttempt): Promise<void> {
+    const path = attempt.absolute;
     const target = resolveReal(path);
     const realRoot = resolveReal(this.options.targetDir);
     this.checkProjectBoundary(path, target, realRoot);
     if (!within(resolve(this.options.targetDir), resolve(path)) && !within(realRoot, target)) return;
     await checkWorkspaceTarget(this.options.targetDir, path);
-    if (!this.allowedWrite(target, mkdir)) throw new Error(this.writeDeniedMessage(path));
+    if (!this.allowedWrite(target, attempt.mkdir)) throw new Error(this.writeDeniedMessage(attempt, target, realRoot));
     const run = resolveReal(this.options.runDir);
     if (within(run, target)) {
-      if (this.reservedRunPath(relative(run, target), mkdir)) throw new Error(this.writeDeniedMessage(path));
+      if (this.reservedRunPath(relative(run, target), attempt.mkdir)) {
+        throw new Error(`Write denied: ${path} is run metadata kept by the orchestrator. Use another file name under ${run}.`);
+      }
       return;
     }
-    if (!mkdir && this.options.role !== "hacker_reporter" && !this.ownsSurfaceFile(target) && existsSync(path)) {
-      throw new Error(`Write denied: ${path} is existing shared work. Save a new copy under ${run}.`);
+    this.checkSharedWork(call, attempt, target, run);
+  }
+
+  private checkSharedWork(call: ToolCall, attempt: WriteAttempt, target: string, run: string): void {
+    if (attempt.mkdir || this.options.role === "hacker_reporter" || this.ownsSurfaceFile(target)) return;
+    const key = normPath(target);
+    if (!existsSync(attempt.absolute)) {
+      this.pendingCreated.set(call, [...(this.pendingCreated.get(call) ?? []), key]);
+      return;
     }
+    if (this.created.has(key)) return;
+    throw new Error(`Write denied: ${attempt.absolute} is existing shared work. Save a new copy under ${run}.`);
   }
 
   private reservedRunPath(local: string, mkdir: boolean): boolean {
     if (!local) return !mkdir;
-    return /^(?:meta\.json|events\.jsonl|checkpoint-a\d+\.json|report-a\d+\.md)$/i.test(local);
+    return /^(?:meta\.json|events\.jsonl|checkpoint-a\d+\.json|report-a\d+\.md|created\.json)$/i.test(local);
   }
 
-  private writeDeniedMessage(path: string): string {
-    if (this.options.role === "hacker_reporter") {
-      return `Write denied: ${path} is outside the shard owned by ${this.options.role}. Allowed: ${this.options.runDir}, owned submission/F-NN-*/, and paths outside the main project folder.`;
+  private writeDeniedMessage(attempt: WriteAttempt, realTarget: string, realRoot: string): string {
+    const { absolute, typed, movedTo } = attempt;
+    const subject = typed === absolute ? `${absolute} is` : `${typed} resolves to ${absolute},`;
+    const movedIntoTarget = movedTo !== undefined && within(resolve(this.options.targetDir), resolve(movedTo));
+    const moved = movedIntoTarget ? ` (the command's cd moved the working directory to ${movedTo})` : "";
+    return `Write denied: ${subject} outside your shard${moved}. Write it to ${this.shardAlternative(realTarget, realRoot)}.`;
+  }
+
+  private shardAlternative(realTarget: string, realRoot: string): string {
+    const { role, runDir, parentFindingIds } = this.options;
+    const name = basename(realTarget);
+    if (role === "hacker_reviewer") return join(runDir, name);
+    if (role === "hacker_reporter") {
+      const shards = (parentFindingIds ?? []).map((finding) => `submission/${finding}-*/${name}`);
+      return shards.length ? shards.join(" or ") : join(runDir, name);
     }
-    if (this.options.role === "hacker_reviewer") {
-      return `Write denied: ${path} is outside the shard owned by ${this.options.role}. Allowed: ${this.options.runDir} and paths outside the main project folder.`;
-    }
-    return `Write denied: ${path} is protected or outside the shard owned by ${this.options.role}. Allowed: ${this.options.runDir}, shared/, evidence/ (except index.jsonl), findings/ drafts (except F-NN*), owned surfaces/S-*.md, and paths outside the main project folder.`;
+    const local = relative(realRoot, realTarget);
+    const orchestration = local.split(sep)[0]?.toLowerCase() === ".clai-orchestration";
+    return `${join(runDir, orchestration ? name : local)} (or shared/${name} if other children need it)`;
   }
 
   private allowedWorkingWrite(realTarget: string, parts: readonly string[], mkdir: boolean): boolean {

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -163,5 +163,80 @@ describe("hacker scope guard", () => {
     await expect(splitGuard.authorize({ name: "fs.write", args: { path: join(mainProject, "src", "cli.ts") } })).rejects.toThrow(/main project folder/);
     await expect(splitGuard.authorize({ name: "fs.write", args: { path: join(outside, "recon-scratch.txt") } })).resolves.toBeTypeOf("function");
     await expect(splitGuard.authorize({ name: "fs.write", args: { path: join(recon.runDir, "map.md") } })).resolves.toBeTypeOf("function");
+  });
+});
+
+describe("hacker shard writes name the destination and keep the child's own work editable", () => {
+  const shell = (command: string, cwd: string) => ({ name: "shell.exec", args: { command, cwd } });
+  const done = { ok: true, output: "" };
+
+  it("resolves $CLAI_RUN_DIR, ${CLAI_SHARED_DIR} and $CLAI_TARGET_DIR in shell.exec destinations only", async () => {
+    const { guard, runDir, targetDir } = fixture("hacker_tester");
+    await expect(guard.authorize(shell('subfinder -d x 2> "$CLAI_RUN_DIR/subfinder.err"', runDir))).resolves.toBeTypeOf("function");
+    await expect(guard.authorize(shell("tool > ${CLAI_SHARED_DIR}/hosts.txt", runDir))).resolves.toBeTypeOf("function");
+    await expect(guard.authorize(shell('echo x > "$CLAI_TARGET_DIR/ledger.md"', runDir))).rejects.toThrow(`resolves to ${join(targetDir, "ledger.md")}`);
+    await expect(guard.authorize(shell('echo x > "$OTHER_DIR/out.txt"', runDir))).rejects.toThrow(/unresolved destination/);
+    await expect(guard.authorize(shell('echo x > "$CLAI_RUN_DIRX/out.txt"', runDir))).rejects.toThrow(/unresolved destination/);
+    await expect(guard.authorize({ name: "terminal.send", args: { id: "t1", text: 'echo x > "$CLAI_RUN_DIR/out.txt"' } })).rejects.toThrow(/unresolved destination/);
+  });
+
+  it("names the resolved path, the cd that moved the command and the exact alternative", async () => {
+    const tester = fixture("hacker_tester");
+    await expect(tester.guard.authorize(shell(`cd ${tester.targetDir} && tool > out.txt`, tester.runDir))).rejects.toThrow(
+      `Write denied: out.txt resolves to ${join(tester.targetDir, "out.txt")}, outside your shard (the command's cd moved the working directory to ${tester.targetDir}). ` +
+      `Write it to ${join(tester.runDir, "out.txt")} (or shared/out.txt if other children need it).`,
+    );
+    const script = join(tester.targetDir, "scripts", "t8_schema_analyze.py");
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: script } })).rejects.toThrow(
+      `Write denied: ${script} is outside your shard. Write it to ${join(tester.runDir, "scripts", "t8_schema_analyze.py")} (or shared/t8_schema_analyze.py if other children need it).`,
+    );
+    const reviewer = fixture("hacker_reviewer");
+    await expect(reviewer.guard.authorize({ name: "fs.write", args: { path: join(reviewer.sharedDir, "x.md") } })).rejects.toThrow(
+      `outside your shard. Write it to ${join(reviewer.runDir, "x.md")}.`,
+    );
+    const reporter = fixture("hacker_reporter");
+    await expect(reporter.guard.authorize({ name: "fs.write", args: { path: join(reporter.targetDir, "submission", "F-02-other", "report.md") } })).rejects.toThrow(
+      "outside your shard. Write it to submission/F-01-*/report.md.",
+    );
+    await expect(tester.guard.authorize({ name: "fs.write", args: { path: join(tester.runDir, "created.json") } })).rejects.toThrow(/run metadata/);
+  });
+
+  it("lets a child keep editing the shared files it created, across a guard rebuild, and nobody else", async () => {
+    const first = fixture("hacker_tester");
+    const notes = join(first.sharedDir, "notes.md");
+    const create = { name: "fs.write", args: { path: notes, content: "one" } };
+    await first.guard.authorize(create);
+    writeFileSync(notes, "one");
+    first.guard.recordCompleted(create, done);
+    const edit = { name: "fs.edit", args: { path: notes, oldText: "one", newText: "two" } };
+    await expect(first.guard.authorize(edit)).resolves.toBeTypeOf("function");
+    await expect(first.guard.authorize(shell(`echo more >> ${notes}`, first.runDir))).resolves.toBeTypeOf("function");
+    const rebuilt = new HackerScopeGuard({
+      role: "hacker_tester", targetDir: first.targetDir, runDir: first.runDir, sharedDir: first.sharedDir,
+      ownedSurfaceIds: ["S-001"], sessionId: "sess-1", loadScope: async () => undefined,
+    });
+    await expect(rebuilt.authorize(edit)).resolves.toBeTypeOf("function");
+    const otherRun = join(first.targetDir, ".clai-orchestration", "runs", "child-2");
+    mkdirSync(otherRun, { recursive: true });
+    const other = new HackerScopeGuard({
+      role: "hacker_tester", targetDir: first.targetDir, runDir: otherRun, sharedDir: first.sharedDir,
+      ownedSurfaceIds: ["S-002"], sessionId: "sess-1", loadScope: async () => undefined,
+    });
+    await expect(other.authorize(edit)).rejects.toThrow(/existing shared work/);
+  });
+
+  it("follows a terminal's cwd from terminal.start and literal cd, and forgets it after a dynamic cd", async () => {
+    const { guard, runDir, targetDir } = fixture("hacker_tester");
+    const start = { name: "terminal.start", args: { command: "bash", cwd: runDir } };
+    await guard.authorize(start);
+    guard.recordCompleted(start, { ok: true, output: "", interactiveSession: { operation: "start", sessionId: "t1" } });
+    const send = (text: string) => ({ name: "terminal.send", args: { id: "t1", text } });
+    await expect(guard.authorize(send("curl -s https://api.example.test/ > out.html"))).resolves.toBeTypeOf("function");
+    guard.recordCompleted(send(`cd ${targetDir}`), done);
+    await expect(guard.authorize(send("echo x > ledger.md"))).rejects.toThrow(`ledger.md resolves to ${join(targetDir, "ledger.md")}`);
+    guard.recordCompleted(send(`cd ${runDir}`), done);
+    await expect(guard.authorize(send("echo x > notes.txt"))).resolves.toBeTypeOf("function");
+    guard.recordCompleted(send('cd "$WORK"'), done);
+    await expect(guard.authorize(send("echo x > notes.txt"))).rejects.toThrow(/unresolved destination/);
   });
 });

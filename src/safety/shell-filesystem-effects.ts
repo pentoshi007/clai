@@ -35,6 +35,7 @@ export interface ShellFilesystemEffects {
   uncertainDelete: boolean;
   uncertainWrite: boolean;
   uncertainCwd?: boolean;
+  finalCwd?: string;
   filesystemOnly: boolean;
 }
 
@@ -291,6 +292,7 @@ export function shellFilesystemEffects(
   syntax.segments.forEach((_, index) => walkSegment(walk, index));
   const environment = changesEnvironment(command, syntax);
   if (walk.uncertainCwd || environment) effects.uncertainCwd = true;
+  else effects.finalCwd = walk.cwd;
   if (syntax.uncertain || walk.uncertainCwd || environment) markUncertain(command, effects);
   return effects;
 }

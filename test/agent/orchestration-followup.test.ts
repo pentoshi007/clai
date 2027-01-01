@@ -34,6 +34,7 @@ describe("manager follow-ups on existing work", () => {
     expect(target({ name: "fs.edit", args: { path: "reports/summary.md", oldText: url, newText: "archived" } })).toBe(false);
     expect(HACKER_ORCHESTRATION_OVERLAY).toContain("small requested edits");
     expect(HACKER_ORCHESTRATION_OVERLAY).toContain("without spawning");
+    expect(HACKER_ORCHESTRATION_OVERLAY).toContain("Outbound commands to non-target hosts (package registries, code hosting, documentation) are allowed for you; target interaction belongs to hacker children.");
   });
 
   it.each([`git grep -n '${url}' && curl '${url}'`, `printf '%s\\n' '${url}' | curl '${url}'`])("retains the guard on real outbound actions: %s", command => {

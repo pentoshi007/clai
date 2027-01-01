@@ -19,6 +19,7 @@ export interface ToolRunOptions {
   wakeOnCompletion?: boolean | undefined;
   monitor?: JobMonitorMetadata | undefined;
   engagementAuthorization?: { target: string; expiresAt?: string | undefined } | undefined;
+  env?: Readonly<Record<string, string>> | undefined;
 }
 
 export type ToolHandler = (

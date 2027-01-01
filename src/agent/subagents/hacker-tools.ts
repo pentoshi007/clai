@@ -9,6 +9,7 @@ import { parseFsReadInput } from "../../tools/fs/read-input.js";
 import { boundFsReadOutput, isFsReadMultiOutput, skillReadOutput } from "../../tools/fs/read-sections.js";
 import { HACKER_SESSION_TOOLS, isSessionTool } from "./session-tools.js";
 import { HackerScopeGuard, isOutboundTargetCall } from "./hacker-scope-guard.js";
+import { hackerShellVariables } from "./hacker-shell-writes.js";
 import { HackerReferenceGate, supermanReferencePath } from "./hacker-references.js";
 import type { HackerSubagentRole } from "./hacker-types.js";
 import type { SubagentToolAuthorizer } from "./types.js";
@@ -255,6 +256,10 @@ function withNotes(result: ToolResult, notes: readonly string[]): ToolResult {
   return notes.length ? { ...result, output: [result.output, ...notes].join("\n\n") } : result;
 }
 
+function runOptions(context: HackerCallContext, call: ToolCall, options: ToolRunOptions): ToolRunOptions {
+  return call.name === "shell.exec" ? { ...options, env: { ...options.env, ...hackerShellVariables(context) } } : options;
+}
+
 export async function executeHackerCall(
   context: HackerCallContext,
   call: ToolCall,
@@ -270,7 +275,8 @@ export async function executeHackerCall(
   try {
     await authorizeCall(context, call);
     options.signal?.throwIfAborted();
-    const result = await execute(call, options);
+    const result = await execute(call, runOptions(context, call, options));
+    context.scopeGuard.recordCompleted(call, result);
     recordReadReferences(context, call, result);
     if (result.ok && MUTATIONS.has(call.name)) {
       for (const target of mutationTargets(call)) context.onMutation?.(target);

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -88,6 +88,20 @@ describe("hacker tool preparation and execution", () => {
     expect(shell.args.timeoutMs).toBe(1_800_000);
     await expect(prepareHackerCall(ctx, { name: "plan.create", args: {} })).rejects.toThrow(/Tool denied: plan.create/);
     await expect(prepareHackerCall(ctx, { name: "turn.end", args: {} })).rejects.toThrow(/Tool denied: turn.end/);
+  });
+
+  it("gives shell.exec the run variables and keeps files the child created editable", async () => {
+    const ctx = context("hacker_tester", { requiredReferences: [], authorize: async () => true });
+    const run = vi.fn(async (call: ToolCall) => {
+      if (call.name === "fs.write") writeFileSync(String(call.args.path), String(call.args.content));
+      return ok("done");
+    });
+    await executeHackerCall(ctx, { name: "shell.exec", args: { command: "echo hi", cwd: ctx.runDir } }, run, {});
+    expect(run).toHaveBeenLastCalledWith(expect.anything(), { env: { CLAI_RUN_DIR: ctx.runDir, CLAI_SHARED_DIR: ctx.sharedDir, CLAI_TARGET_DIR: ctx.targetDir } });
+    const notes = join(ctx.sharedDir, "notes.md");
+    await executeHackerCall(ctx, { name: "fs.write", args: { path: notes, content: "one" } }, run, {});
+    expect(run).toHaveBeenLastCalledWith(expect.anything(), {});
+    await expect(executeHackerCall(ctx, { name: "fs.write", args: { path: notes, content: "two" } }, run, {})).resolves.toMatchObject({ ok: true });
   });
 
   it("appends the engagement wait to the tool result", async () => {

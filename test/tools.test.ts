@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { shellExec } from "../src/tools/shell.js";
+import { toolRegistry_SHELL_1 } from "../src/tools/handlers/shell-1.js";
 import { fsRead } from "../src/tools/fs.js";
 import { existsSync, mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -107,5 +108,12 @@ describe("shellExec live output", () => {
     expect(result.ok).toBe(true);
     expect(result.output).toContain("/bin/bash");
     expect(result.output).toContain("x y");
+  });
+
+  it("passes the tool run environment to foreground shell.exec", async () => {
+    const command = process.platform === "win32" ? "echo %CLAI_PROBE%" : 'echo "$CLAI_PROBE"';
+    const result = await toolRegistry_SHELL_1["shell.exec"]!({ command, timeoutMs: 5_000 }, { env: { CLAI_PROBE: "from-run-options" } });
+    expect(result.ok).toBe(true);
+    expect(result.output).toContain("from-run-options");
   });
 });

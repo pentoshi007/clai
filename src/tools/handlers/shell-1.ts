@@ -11,6 +11,12 @@ import type { ToolHandler, ToolRunOptions } from "../tool-types.js";
 import { prepareElevatedBackgroundCommand, tryRunElevatedWithoutTty } from "../elevated-shell.js";
 import { optionalNumber, optionalString, requireString } from "./args.js";
 
+type CommandEnv = Readonly<Record<string, string>> | undefined;
+
+function commandEnv(execution: { readonly env?: CommandEnv }, options: ToolRunOptions | undefined): CommandEnv {
+  return options?.env ? { ...execution.env, ...options.env } : execution.env;
+}
+
 async function startShellJob(
   command: string,
   cwd: string | undefined,
@@ -28,7 +34,7 @@ async function startShellJob(
   return jobManager.startJob(elevated?.prepared ? elevated.spec : execution.command, {
     cwd,
     requestedCommand: command,
-    env: execution.env,
+    env: commandEnv(execution, options),
     onSpawn: execution.onSpawn,
     authorization: options?.engagementAuthorization,
     name,
@@ -75,7 +81,7 @@ async function runForegroundShell(
     ...run,
     command: execution.command,
     requestedCommand: command,
-    env: execution.env,
+    env: commandEnv(execution, options),
     onSpawn: execution.onSpawn,
     interactiveStdin: getAllowInteractiveStdinInherit() ? "auto" : false,
   });
