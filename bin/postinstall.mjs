@@ -6,9 +6,20 @@
  */
 import { spawnSync } from "node:child_process";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
-import { shouldSkipBunInstall } from "./postinstall-policy.mjs";
+import { delimiter, dirname, join } from "node:path";
+import { bundledBunPackage, shouldSkipBunInstall } from "./postinstall-policy.mjs";
+
+function bundledBun() {
+  const name = bundledBunPackage();
+  if (!name) return undefined;
+  try {
+    return join(dirname(createRequire(import.meta.url).resolve(`${name}/package.json`)), "bin", "bun");
+  } catch {
+    return undefined;
+  }
+}
 
 function findBun() {
   const binName = process.platform === "win32" ? "bun.exe" : "bun";
@@ -17,6 +28,7 @@ function findBun() {
     : undefined;
   const targetDir = join(homedir(), ".clai");
   const candidates = [
+    bundledBun(),
     fromEnv,
     join(targetDir, "bin", binName),
     join(homedir(), ".bun", "bin", binName),

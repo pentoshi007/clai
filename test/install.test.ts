@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { shouldSkipBunInstall } from "../bin/postinstall-policy.mjs";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { bundledBunPackage as postinstallBunPackage, shouldSkipBunInstall } from "../bin/postinstall-policy.mjs";
+import { bundledBunPackage, findBunExecutable } from "../src/os/bun-runtime.js";
+
+const manifest = JSON.parse(readFileSync(resolve(__dirname, "../package.json"), "utf8")) as { optionalDependencies: Record<string, string> };
+const hosts = ["darwin", "linux"] as const;
+const arches = ["arm64", "x64"] as const;
 
 describe("postinstall Bun policy", () => {
   it("skips Bun setup on Windows", () => {
@@ -17,6 +23,37 @@ describe("postinstall Bun policy", () => {
     const postinstall = readFileSync(resolve(__dirname, "../bin/postinstall.mjs"), "utf8");
     expect(postinstall).toContain("shouldSkipBunInstall");
     expect(postinstall).toContain("!skipBunInstall");
+  });
+});
+
+describe("Bun bundled with the npm package", () => {
+  it("picks the same Bun package in postinstall and at runtime", () => {
+    for (const platform of [...hosts, "win32", "freebsd"] as const) {
+      for (const arch of [...arches, "ia32"]) expect(postinstallBunPackage(platform, arch)).toBe(bundledBunPackage(platform, arch));
+    }
+  });
+
+  it("uses the baseline x64 build so CPUs without AVX2 can start OpenTUI", () => {
+    expect(bundledBunPackage("linux", "x64")).toBe("@oven/bun-linux-x64-baseline");
+    expect(bundledBunPackage("darwin", "x64")).toBe("@oven/bun-darwin-x64-baseline");
+    expect(bundledBunPackage("linux", "arm64")).toBe("@oven/bun-linux-aarch64");
+    expect(bundledBunPackage("win32", "x64")).toBeUndefined();
+  });
+
+  it("declares every bundled Bun as an optional dependency pinned to the Bun used for releases", () => {
+    const workflow = readFileSync(resolve(__dirname, "../.github/workflows/release.yml"), "utf8");
+    const releaseBun = /bun-version:\s*([\d.]+)/.exec(workflow)?.[1];
+    const bundled = hosts.flatMap((platform) => arches.map((arch) => bundledBunPackage(platform, arch)!));
+    expect(Object.keys(manifest.optionalDependencies).filter((name) => name.startsWith("@oven/")).sort()).toEqual([...bundled].sort());
+    for (const name of bundled) expect(manifest.optionalDependencies[name]).toBe(releaseBun);
+  });
+
+  it("prefers the bundled Bun over any other installation", () => {
+    const name = bundledBunPackage();
+    const manifestPath = name ? join(__dirname, "../node_modules", name, "package.json") : undefined;
+    if (!manifestPath || !existsSync(manifestPath)) return;
+    const expected = join(dirname(createRequire(import.meta.url).resolve(`${name}/package.json`)), "bin", "bun");
+    expect(findBunExecutable()).toBe(expected);
   });
 });
 

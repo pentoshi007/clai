@@ -1,20 +1,17 @@
-import { mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { execa } from "execa";
-import { parseReleaseTarget, releaseTargets, targetBuildArguments, targetNativePackages, verifyWindowsBundle, type ReleaseTarget } from "./release-targets.js";
+import { parseReleaseTarget, releaseTargets, targetBuildConfig, targetNativePackages, verifyTargetBundle, type ReleaseTarget } from "./release-targets.js";
 
-async function buildWindows(target: ReleaseTarget, output: string): Promise<void> {
-  const staging = await mkdtemp(join(dirname(output), ".windows-"));
+async function buildTarget(target: ReleaseTarget, output: string): Promise<void> {
+  const staging = await mkdtemp(join(dirname(output), ".build-"));
   const binary = join(staging, basename(output));
-  const metadata = join(staging, "bundle.json");
   try {
-    const args = targetBuildArguments(target, binary);
-    await execa(process.execPath, [...args, `--metafile=${metadata}`], { stdio: "inherit" });
-    const graph = JSON.parse(await readFile(metadata, "utf8"));
-    verifyWindowsBundle(graph.inputs);
+    const result = await Bun.build(targetBuildConfig(target, binary));
+    verifyTargetBundle(target, result.metafile.inputs);
     await rename(binary, output);
-    console.log(`Verified Classic-only Windows bundle: ${target}`);
+    console.log(`Verified ${target} bundle`);
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
@@ -29,9 +26,7 @@ if (packages.length > 0) {
 }
 await mkdir(values.outdir, { recursive: true });
 for (const target of targets) {
-  const windows = target.includes("windows");
-  const output = join(values.outdir, `clai-${target}${windows ? ".exe" : ""}`);
+  const output = join(values.outdir, `clai-${target}${target.includes("windows") ? ".exe" : ""}`);
   console.log(`Building ${output}`);
-  if (windows) await buildWindows(target, output);
-  else await execa(process.execPath, targetBuildArguments(target, output), { stdio: "inherit" });
+  await buildTarget(target, output);
 }

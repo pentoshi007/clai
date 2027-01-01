@@ -23,6 +23,7 @@ import { loadProductionReact } from "./ui-core/bootstrap/production-react.js";
 import {
   isBunRuntime,
   isOpenTuiFfiError,
+  openTuiFailureReason,
   openTuiRuntimeHint,
   reexecWithBunIfNeeded,
 } from "./os/bun-runtime.js";
@@ -145,7 +146,7 @@ async function startForeground(ui: UiChoice, options: IndependentRuntimeOptions)
       return await startTuiV2(options);
     } catch (error) {
       if (!isOpenTuiFfiError(error)) throw error;
-      warnOnce("Failed to start OpenTUI renderer; using classic.");
+      warnOnce(`Failed to start OpenTUI renderer (${openTuiFailureReason(error)}); using classic.`);
     }
   }
   const { startClassic } = await import("./classic/bootstrap/start-classic.js");
@@ -234,8 +235,8 @@ function printError(error: unknown): void {
 }
 
 async function main(): Promise<void> {
-  if (process.env[RUNTIME_HOST_ENV]) {
   adoptRuntimeChildEnvironment();
+  if (process.env[RUNTIME_HOST_ENV]) {
     const { runRuntimeHostFromEnvironment } = await import("./session-runtime/host.js");
     if (await runRuntimeHostFromEnvironment()) return;
   }
