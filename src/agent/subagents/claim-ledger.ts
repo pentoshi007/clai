@@ -19,7 +19,16 @@ interface LedgerOwner {
   readonly shared: readonly string[];
 }
 
-export type LedgerPublication = ClaimOwner & { readonly entries: readonly string[]; readonly sharedFiles: readonly string[] };
+export type LedgerPublication = ClaimOwner & {
+  readonly scope: readonly string[];
+  readonly claims: readonly string[];
+  readonly sharedFiles: readonly string[];
+};
+
+export interface LedgerOutcome {
+  readonly refusal?: string | undefined;
+  readonly unclaimed: readonly string[];
+}
 
 const MAX_LEDGER_BYTES = 4 * 1024 * 1024;
 
@@ -63,11 +72,17 @@ async function liveOwners(owners: readonly LedgerOwner[]): Promise<LedgerOwner[]
 const sameOwner = (owner: LedgerOwner, session: string, id: string): boolean =>
   owner.pid === process.pid && owner.session === session && owner.id === id;
 
-function foreignOverlap(owners: readonly LedgerOwner[], publication: LedgerPublication): string | undefined {
-  for (const other of owners) {
-    if (other.pid === process.pid) continue;
-    const overlap = scopesOverlap(publication.entries, other.entries) ?? scopesOverlap(publication.sharedFiles, other.entries)
-      ?? scopesOverlap(publication.entries, other.shared);
+const foreignOwners = (owners: readonly LedgerOwner[]): LedgerOwner[] => owners.filter((owner) => owner.pid !== process.pid);
+
+function sharedElsewhere(owners: readonly LedgerOwner[], claims: readonly string[]): string[] {
+  const foreign = foreignOwners(owners);
+  return claims.filter((claim) => foreign.some((other) => scopesOverlap([claim], other.shared)));
+}
+
+function foreignOverlap(owners: readonly LedgerOwner[], { scope, claims, sharedFiles }: LedgerPublication): string | undefined {
+  const entries = [...scope, ...claims];
+  for (const other of foreignOwners(owners)) {
+    const overlap = scopesOverlap(entries, other.entries) ?? scopesOverlap(sharedFiles, other.entries) ?? scopesOverlap(scope, other.shared);
     if (overlap) return `Scope overlaps subagent "${other.title}" of another clai session (pid ${other.pid}) at ${overlap}.`;
   }
   return undefined;
@@ -76,14 +91,16 @@ function foreignOverlap(owners: readonly LedgerOwner[], publication: LedgerPubli
 export class ClaimLedger {
   constructor(private readonly file: string) {}
 
-  async publish(publication: LedgerPublication): Promise<string | undefined> {
+  async publish(publication: LedgerPublication): Promise<LedgerOutcome> {
     const identity = await processIdentityTracker.captureAsync(process.pid).catch(() => undefined);
-    return this.update((owners) => {
-      const refusal = foreignOverlap(owners, publication);
-      if (refusal) return { owners, result: refusal };
-      const { session, id, title, entries, sharedFiles } = publication;
-      const entry: LedgerOwner = { pid: process.pid, ...(identity ? { identity } : {}), session, id, title, entries, shared: sharedFiles };
-      return { owners: [...owners.filter((owner) => !sameOwner(owner, session, id)), entry], result: undefined };
+    return this.update<LedgerOutcome>((owners) => {
+      const unclaimed = sharedElsewhere(owners, publication.claims);
+      const claims = publication.claims.filter((claim) => !unclaimed.includes(claim));
+      const refusal = foreignOverlap(owners, { ...publication, claims });
+      if (refusal) return { owners, result: { refusal, unclaimed: [] } };
+      const { session, id, title, scope, sharedFiles } = publication;
+      const entry: LedgerOwner = { pid: process.pid, ...(identity ? { identity } : {}), session, id, title, entries: [...scope, ...claims], shared: sharedFiles };
+      return { owners: [...owners.filter((owner) => !sameOwner(owner, session, id)), entry], result: { unclaimed } };
     });
   }
 

@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { auditLog } from "../../store/logs.js";
 import { fileKey } from "../../tools/fs.js";
 import type { MutationTool } from "../../tools/fs/file-versions.js";
-import { ClaimLedger, claimLedgerFile } from "./claim-ledger.js";
+import { ClaimLedger, claimLedgerFile, type LedgerOutcome } from "./claim-ledger.js";
 import { SubagentAdmissionError } from "./hacker-types.js";
 import { displayScope, scopeContains, scopesOverlap } from "./scope.js";
 
@@ -113,8 +113,9 @@ export class ClaimRegistry {
       grown: new Map(kept.map((path) => [fileKey(path), path])), granted: 0, hinted: false, ledgerNoted: false, reserved: Promise.resolve(),
     };
     this.holders.set(id, holder);
-    const reserved = this.publish(holder).then(({ refusal }) => {
-      if (!refusal) return { dropped };
+    const reserved = this.publish(holder).then(({ refusal, unclaimed }) => {
+      for (const path of unclaimed) holder.grown.delete(fileKey(path));
+      if (!refusal) return { dropped: [...dropped, ...unclaimed] };
       if (this.holders.get(id) === holder) this.holders.delete(id);
       throw new SubagentAdmissionError(refusal);
     });
@@ -134,12 +135,10 @@ export class ClaimRegistry {
     const added = [...new Map(paths.map((path) => [fileKey(path), path])).values()].filter((path) => this.claimable(holder, path));
     if (!added.length) return decision;
     for (const path of added) holder.grown.set(fileKey(path), path);
-    const { refusal, unavailable } = await this.publish(holder);
-    if (refusal) {
-      for (const path of added) holder.grown.delete(fileKey(path));
-      return { ok: false, reason: refusal };
-    }
-    return { ok: true, note: this.grantNote(holder, added, unavailable) };
+    const { refusal, unclaimed, unavailable } = await this.publish(holder);
+    for (const path of refusal ? added : unclaimed) holder.grown.delete(fileKey(path));
+    if (refusal) return { ok: false, reason: refusal };
+    return { ok: true, note: this.grantNote(holder, added.filter((path) => !unclaimed.includes(path)), unclaimed, unavailable) };
   }
 
   ownerOf(path: string, options: OwnerQuery): ClaimOwner | undefined {
@@ -200,9 +199,10 @@ export class ClaimRegistry {
     return ![...this.holders.values()].some((other) => other.sharedKeys.has(key));
   }
 
-  private grantNote(holder: Holder, added: readonly string[], unavailable: boolean): string {
+  private grantNote(holder: Holder, added: readonly string[], unclaimed: readonly string[], unavailable: boolean): string {
     holder.granted += added.length;
     const notes = added.map((path) => `Claimed ${path}.`);
+    for (const path of unclaimed) notes.push(`Not claimed: ${path} is shared by a subagent of another clai session.`);
     if (unavailable && !holder.ledgerNoted) {
       holder.ledgerNoted = true;
       notes.push("The claim ledger was busy, so other clai sessions see this claim only after your next claim or release.");
@@ -214,17 +214,17 @@ export class ClaimRegistry {
     return notes.join(" ");
   }
 
-  private async publish(holder: Holder): Promise<{ readonly refusal?: string | undefined; readonly unavailable: boolean }> {
+  private async publish(holder: Holder): Promise<LedgerOutcome & { readonly unavailable: boolean }> {
     const ledger = this.ledger(holder.reservation.root);
-    if (!ledger) return { unavailable: false };
+    if (!ledger) return { unclaimed: [], unavailable: false };
     const { owner, reservation, grown } = holder;
-    const publication = { ...owner, entries: [...reservation.scope, ...grown.values()], sharedFiles: reservation.sharedFiles };
+    const publication = { ...owner, scope: reservation.scope, claims: [...grown.values()], sharedFiles: reservation.sharedFiles };
     try {
-      const refusal = await this.inLedgerOrder(claimOwnerId(owner), () => ledger.publish(publication));
-      return { refusal, unavailable: false };
+      const outcome = await this.inLedgerOrder(claimOwnerId(owner), () => ledger.publish(publication));
+      return { ...outcome, unavailable: false };
     } catch (error) {
       this.logLedgerFailure(claimOwnerId(owner), error);
-      return { unavailable: true };
+      return { unclaimed: [], unavailable: true };
     }
   }
 

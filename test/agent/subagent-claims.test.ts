@@ -267,6 +267,26 @@ describe("cross-process claim ledger", () => {
     );
   });
 
+  it("lets a write to a file another process declared shared proceed without claiming it", async () => {
+    const root = project();
+    const file = join(project(), "claims.json");
+    const pid = await sleeper();
+    const identity = await processIdentityTracker.captureAsync(pid);
+    const index = normalizeScope(["src/index.ts"], root)[0]!;
+    writeFileSync(file, JSON.stringify({ version: 1, owners: [
+      { pid, ...(identity ? { identity } : {}), session: "other", id: "x", title: "Foreign", entries: [], shared: [index] },
+    ] }));
+    const registry = new ClaimRegistry(() => new ClaimLedger(file));
+    const a = claimOwnerId(owner("a"));
+    await registry.reserve(owner("a"), reservation(root, ["lib"]));
+    await expect(registry.grant(a, [index], "fs.write")).resolves.toEqual({ ok: true, note: `Not claimed: ${index} is shared by a subagent of another clai session.` });
+    expect(registry.claims(a)).toEqual([]);
+    const other = join(root, "docs/notes.md");
+    await expect(registry.grant(a, [other], "fs.write")).resolves.toEqual({ ok: true, note: `Claimed ${other}.` });
+    const ledger = JSON.parse(readFileSync(file, "utf8")) as { owners: { id: string; entries: string[] }[] };
+    expect(ledger.owners.find((entry) => entry.id === "a")?.entries).toEqual([...normalizeScope(["lib"], root), other]);
+  });
+
   it("refuses a reservation that overlaps a live owner of another process", async () => {
     const root = project();
     const file = join(project(), "claims.json");
@@ -318,7 +338,8 @@ describe("cross-process claim ledger", () => {
 
   it("grants locally when the ledger lock times out and publishes at the next claim", async () => {
     const root = project();
-    const publish = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("timed out waiting for subagent claims write lock")).mockResolvedValue(undefined);
+    const published = { unclaimed: [] };
+    const publish = vi.fn().mockResolvedValueOnce(published).mockRejectedValueOnce(new Error("timed out waiting for subagent claims write lock")).mockResolvedValue(published);
     const ledger = { publish, withdraw: vi.fn(async () => undefined), liveElsewhere: vi.fn() } as unknown as ClaimLedger;
     const registry = new ClaimRegistry(() => ledger);
     const a = claimOwnerId(owner("a"));
@@ -327,7 +348,7 @@ describe("cross-process claim ledger", () => {
     expect(first).toMatchObject({ ok: true, note: expect.stringContaining("The claim ledger was busy") });
     const second = await registry.grant(a, [join(root, "lib/two.ts")], "fs.write");
     expect(second).toEqual({ ok: true, note: `Claimed ${join(root, "lib/two.ts")}.` });
-    expect(publish.mock.lastCall?.[0].entries).toEqual(expect.arrayContaining([join(root, "lib/one.ts"), join(root, "lib/two.ts")]));
+    expect(publish.mock.lastCall?.[0].claims).toEqual(expect.arrayContaining([join(root, "lib/one.ts"), join(root, "lib/two.ts")]));
   });
 });
 
