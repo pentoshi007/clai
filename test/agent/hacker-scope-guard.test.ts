@@ -69,6 +69,19 @@ describe("hacker scope guard", () => {
     next();
   });
 
+  it("refuses at once a command that needs more concurrent targets than the engagement allows", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00Z") });
+    const engine = new EngagementPolicyEngine();
+    const { guard } = fixture("hacker_tester", { authorizedTargets: ["api.example.test", "www.example.test"], maxConcurrency: 1 }, engine);
+    let outcome: string | undefined;
+    guard.authorize({ name: "shell.exec", args: { command: "curl https://api.example.test/a https://www.example.test/b" } })
+      .then(() => { outcome = "granted"; }, (error: Error) => { outcome = error.message; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(outcome).toBe("Not run: this command reaches 2 targets at once, but the engagement concurrency limit (1 at once) allows fewer. Split it into smaller commands.");
+    const single = await guard.authorize({ name: "shell.exec", args: { command: "curl https://api.example.test/a" } });
+    single();
+  });
+
   it("blocks out-of-scope and excluded hosts when the engagement scope is active", async () => {
     const { guard } = fixture("hacker_tester", activeScope);
     await expect(guard.authorize({ name: "shell.exec", args: { command: "curl https://api.example.test/v1/users" } })).resolves.toBeTypeOf("function");

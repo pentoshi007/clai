@@ -293,6 +293,19 @@ describe("engagement policy waits for free capacity", () => {
     expect(order).toEqual(["second", "third"]);
   });
 
+  it("re-checks the authorization window before granting a queued lease", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00Z") });
+    const engine = new EngagementPolicyEngine();
+    const expiring: EngagementScope = { ...single, expiresAt: "2026-01-01T00:00:01Z" };
+    const held = engine.acquire(expiring, app);
+    const queued = engine.acquireReady(expiring, app, live());
+    await vi.advanceTimersByTimeAsync(2000);
+    held.release();
+    const lease = await queued;
+    expect(lease.decision.allowed).toBe(false);
+    expect(engine.acquire(single, app).decision.allowed).toBe(true);
+  });
+
   it("cancels a wait on abort and serves the next caller", async () => {
     const engine = new EngagementPolicyEngine();
     const held = engine.acquire(single, app);

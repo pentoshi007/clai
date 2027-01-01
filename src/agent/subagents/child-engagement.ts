@@ -53,6 +53,14 @@ function refuseOutsideScope(scope: EngagementScope | undefined, actions: readonl
   }
 }
 
+function refuseImpossibleBatch(scope: EngagementScope | undefined, actions: readonly EngagementAction[]): void {
+  const slots = scope?.maxConcurrency;
+  if (slots === undefined) return;
+  const leased = actions.filter((action) => !evaluateEngagementAction(scope, action).exempt).length;
+  if (leased <= slots) return;
+  throw new Error(`Not run: this command reaches ${leased} targets at once, but the ${limitLabel(scope)} allows fewer. Split it into smaller commands.`);
+}
+
 async function waitForLeases(gate: EngagementGate, actions: readonly EngagementAction[], timeoutMs: number): Promise<PromiseSettledResult<ReadyPolicyLease>[]> {
   const expiry = new AbortController();
   const timer = setTimeout(() => expiry.abort(), timeoutMs);
@@ -67,6 +75,7 @@ async function waitForLeases(gate: EngagementGate, actions: readonly EngagementA
 export async function clearEngagementActions(gate: EngagementGate, call: ToolCall, actions: readonly EngagementAction[]): Promise<EngagementClearance> {
   const { scope } = gate;
   refuseOutsideScope(scope, actions);
+  refuseImpossibleBatch(scope, actions);
   const timeoutMs = toolTimeoutMs(call);
   const settled = await waitForLeases(gate, actions, timeoutMs);
   const leases = settled.flatMap((entry) => (entry.status === "fulfilled" ? [entry.value] : []));

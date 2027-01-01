@@ -146,7 +146,7 @@ type EngagementLimit = "concurrency" | "rate";
 
 interface ReadyWaiter {
   readonly scope: EngagementScope;
-  readonly decision: PolicyDecision;
+  readonly action: EngagementAction;
   readonly queuedAt: number;
   readonly grant: (lease: ReadyPolicyLease) => void;
 }
@@ -221,10 +221,10 @@ export class EngagementPolicyEngine {
     const closed = limitThatNeverFrees(scope);
     if (closed) return Promise.resolve({ decision: { ...decision, allowed: false, reason: limitReached(closed) }, release: idleRelease, waitedMs: 0 });
     if (!this.waiters.length && !this.admit(scope, now)) return Promise.resolve({ ...this.lease(decision), waitedMs: 0 });
-    return this.enqueue(scope, decision, now, signal);
+    return this.enqueue(scope, action, now, signal);
   }
 
-  private enqueue(scope: EngagementScope, decision: PolicyDecision, queuedAt: number, signal: AbortSignal): Promise<ReadyPolicyLease> {
+  private enqueue(scope: EngagementScope, action: EngagementAction, queuedAt: number, signal: AbortSignal): Promise<ReadyPolicyLease> {
     return new Promise((resolve, reject) => {
       const cancel = () => {
         this.waiters.splice(this.waiters.indexOf(waiter), 1);
@@ -232,7 +232,7 @@ export class EngagementPolicyEngine {
         reject(signal.reason);
       };
       const waiter: ReadyWaiter = {
-        scope, decision, queuedAt,
+        scope, action, queuedAt,
         grant: (lease) => {
           signal.removeEventListener("abort", cancel);
           resolve(lease);
@@ -249,13 +249,15 @@ export class EngagementPolicyEngine {
     this.refillTimer = undefined;
     for (let head = this.waiters[0]; head; head = this.waiters[0]) {
       const now = this.now();
-      const limit = this.admit(head.scope, now);
+      const decision = evaluateEngagementAction(head.scope, head.action, now);
+      const limit = decision.allowed ? this.admit(head.scope, now) : undefined;
       if (limit) {
         if (limit === "rate") this.refillTimer = setTimeout(() => this.serveWaiters(), this.nextTokenMs(head.scope));
         return;
       }
       this.waiters.shift();
-      head.grant({ ...this.lease(head.decision), waitedMs: now - head.queuedAt });
+      const lease = decision.allowed ? this.lease(decision) : { decision, release: idleRelease };
+      head.grant({ ...lease, waitedMs: now - head.queuedAt });
     }
   }
 
