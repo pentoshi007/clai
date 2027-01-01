@@ -40,10 +40,12 @@ interface LexState {
   dynamic: boolean;
   homeExpansion: boolean;
   quote: string;
+  ansiC: boolean;
+  undecoded: boolean;
   uncertain: boolean;
   successChain: boolean;
   piped: boolean;
-  readsHeredocs: boolean;
+  posixShell: boolean;
   delimiterFor: HeredocOwner | undefined;
   heredocs: PendingHeredoc[];
 }
@@ -52,11 +54,45 @@ const DYNAMIC_CHARS = new Set(["$", "`", "*", "?", "["]);
 const SEPARATOR_CHARS = new Set([";", "|", "&"]);
 const QUOTE_CHARS = new Set(["'", '"']);
 const GROUP_CHARS = new Set(["(", ")"]);
+const ANSI_C_CHARS: Readonly<Record<string, string>> = {
+  a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\", "'": "'", '"': '"', "?": "?",
+};
+const LONGEST_ANSI_C_ESCAPE = 9;
+const ANSI_C_CODE = /^(?:([0-7]{1,3})|x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8}))/;
+
+interface AnsiCEscape {
+  readonly value: string;
+  readonly length: number;
+}
+
+function ansiCCode([, octal, ...hex]: RegExpExecArray): string | undefined {
+  const code = octal === undefined ? Number.parseInt(hex.join(""), 16) : Number.parseInt(octal, 8);
+  return code > 0 && code < 0x80 ? String.fromCharCode(code) : undefined;
+}
+
+function ansiCEscape(text: string): AnsiCEscape | undefined {
+  const char = text[0];
+  if (char === undefined || char === "c") return undefined;
+  const simple = ANSI_C_CHARS[char];
+  if (simple !== undefined) return { value: simple, length: 1 };
+  const code = ANSI_C_CODE.exec(text);
+  if (!code) return { value: `\\${char}`, length: 1 };
+  const value = ansiCCode(code);
+  return value === undefined ? undefined : { value, length: code[0].length };
+}
 
 function queueHeredoc(state: LexState): void {
   if (!state.delimiterFor) return;
-  state.heredocs.push({ ...state.delimiterFor, delimiter: state.word });
+  if (!state.undecoded) state.heredocs.push({ ...state.delimiterFor, delimiter: state.word });
   state.delimiterFor = undefined;
+}
+
+function resetWord(state: LexState): void {
+  state.word = "";
+  state.started = false;
+  state.dynamic = false;
+  state.homeExpansion = false;
+  state.undecoded = false;
 }
 
 function flushWord(state: LexState): void {
@@ -68,10 +104,7 @@ function flushWord(state: LexState): void {
     });
     queueHeredoc(state);
   }
-  state.word = "";
-  state.started = false;
-  state.dynamic = false;
-  state.homeExpansion = false;
+  resetWord(state);
 }
 
 function flushSegment(state: LexState, nextPiped: boolean): void {
@@ -86,17 +119,14 @@ function dropLeadingFd(state: LexState): void {
     flushWord(state);
     return;
   }
-  state.word = "";
-  state.started = false;
-  state.dynamic = false;
-  state.homeExpansion = false;
+  resetWord(state);
 }
 
 function readHeredocOperator(command: string, end: number, state: LexState): number {
   const after = command[end + 1];
   const suffix = after === "<" || after === "-" ? after : "";
   state.uncertain = true;
-  if (state.readsHeredocs && suffix !== "<") state.delimiterFor = { segment: state.segments.length, stripTabs: suffix === "-" };
+  if (state.posixShell && suffix !== "<") state.delimiterFor = { segment: state.segments.length, stripTabs: suffix === "-" };
   state.words.push({ value: `<<${suffix}`, dynamic: false, operator: true });
   return end + suffix.length;
 }
@@ -165,6 +195,7 @@ function consumeNewline(command: string, index: number, state: LexState): number
 function consumeQuoted(state: LexState, char: string): void {
   if (char === state.quote) {
     state.quote = "";
+    state.ansiC = false;
     return;
   }
   state.word += char;
@@ -232,8 +263,30 @@ function consumeEscape(next: string | undefined, state: LexState): void {
   else if (next !== "\n") state.word += next;
 }
 
+function consumeAnsiCEscape(command: string, index: number, state: LexState): number {
+  const escape = ansiCEscape(command.slice(index + 1, index + 1 + LONGEST_ANSI_C_ESCAPE));
+  if (escape) {
+    state.word += escape.value;
+    return index + escape.length;
+  }
+  state.undecoded = true;
+  state.uncertain = true;
+  return index + 1;
+}
+
+function consumeDollarQuote(command: string, index: number, state: LexState): number | undefined {
+  const quote = command[index + 1];
+  if (command[index] !== "$" || !state.posixShell || (quote !== "'" && quote !== '"')) return undefined;
+  state.started = true;
+  state.dynamic = true;
+  state.quote = quote;
+  state.ansiC = quote === "'";
+  return index + 1;
+}
+
 function consumeChar(command: string, index: number, state: LexState): number {
   const char = command[index]!;
+  if (char === "\\" && state.ansiC) return consumeAnsiCEscape(command, index, state);
   if (char === "\\" && state.quote !== "'") {
     consumeEscape(command[index + 1], state);
     return index + 1;
@@ -242,7 +295,7 @@ function consumeChar(command: string, index: number, state: LexState): number {
     consumeQuoted(state, char);
     return index;
   }
-  return consumeUnquotedChar(command, index, state);
+  return consumeDollarQuote(command, index, state) ?? consumeUnquotedChar(command, index, state);
 }
 
 function consumeWindowsChar(command: string, index: number, state: LexState): number {
@@ -266,8 +319,8 @@ export function permissionShellSyntax(command: string, options: { readonly windo
   const windowsShell = options.windowsShell === true;
   const state: LexState = {
     segments: [], words: [], word: "", started: false, dynamic: false,
-    homeExpansion: false, quote: "", uncertain: false, successChain: true, piped: false,
-    readsHeredocs: !windowsShell, delimiterFor: undefined, heredocs: [],
+    homeExpansion: false, quote: "", ansiC: false, undecoded: false, uncertain: false, successChain: true, piped: false,
+    posixShell: !windowsShell, delimiterFor: undefined, heredocs: [],
   };
   for (let i = 0; i < command.length; i++) {
     i = windowsShell ? consumeWindowsChar(command, i, state) : consumeChar(command, i, state);

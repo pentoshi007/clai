@@ -84,4 +84,22 @@ describe("heredoc bodies in shell permission parsing", () => {
     expect(syntax.segments).toHaveLength(3);
     expect(syntax.segments.every((segment) => segment.heredoc === undefined)).toBe(true);
   });
+
+  it("ends a body at an ANSI-C or locale quoted terminator as Bash does", () => {
+    expect(writes("cat <<$'EOF' > out.txt\nx > 1\nEOF\necho done > done.txt")).toEqual(["out.txt", "done.txt"]);
+    expect(writes('cat <<-$"EOF"\n\tx > 1\n\tEOF\ntouch b.txt')).toEqual(["b.txt"]);
+    expect(writes("cat <<a$'b'c\nx > 1\nabc\ntouch c.txt")).toEqual(["c.txt"]);
+    expect(permissionShellSyntax("cat <<$'EOF'\nx > 1\nEOF").segments[0]?.heredoc).toBe("x > 1");
+  });
+
+  it("lexes the lines after an escaped ANSI-C terminator as commands", () => {
+    expect(writes("cat <<$'E\\x4fF'\nbody\nEOF\ntouch hidden.txt")).toContain("hidden.txt");
+    expect(deletes("cat <<$'a\\'b'\nbody\na'b\nrm -rf gone")).toContain("gone");
+  });
+
+  it("lexes every later line as a command when an ANSI-C terminator cannot be decoded", () => {
+    const command = "cat <<$'E\\xffF'\nbody\nrm -rf gone\nE\\xffF";
+    expect(deletes(command)).toContain("gone");
+    expect(permissionShellSyntax(command).uncertain).toBe(true);
+  });
 });
