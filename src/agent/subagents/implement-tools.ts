@@ -13,6 +13,7 @@ import { childCommandRefusal } from "./child-shell-policy.js";
 import { checkChildEngagement, NO_ENGAGEMENT, withEngagementNote, type ChildEngagement } from "./child-engagement.js";
 import type { SubagentSibling, SubagentToolAuthorizer, SubagentWorkspace } from "./types.js";
 import type { ClaimPorts } from "./claims.js";
+import type { ChangeJournal } from "./change-journal.js";
 import type { MutationTool } from "../../tools/fs/file-versions.js";
 import { isLinkedPath, rewriteWorkspaceCommand, sourcePath, sourceWorkspaceCommand, workspacePath } from "./workspace.js";
 
@@ -54,6 +55,7 @@ export interface ImplementCallContext {
   readonly checkClaims?: ClaimPorts["check"] | undefined;
   readonly grantClaims?: ClaimPorts["grant"] | undefined;
   readonly claimOwner?: ClaimPorts["ownerOf"] | undefined;
+  readonly journal?: ChangeJournal | undefined;
 }
 
 interface WriteTarget {
@@ -63,6 +65,7 @@ interface WriteTarget {
 }
 
 const TEMP_DIRECTORY: readonly string[] = Object.freeze([tmpdir()]);
+const MIB = 1024 * 1024;
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {};
@@ -125,10 +128,18 @@ function mutationEntries(call: ToolCall): unknown[] {
   return args.files.map((file) => record(file).path);
 }
 
+async function checkDeleteBudget(context: ImplementCallContext, call: ToolCall, targets: readonly WriteTarget[]): Promise<void> {
+  if (call.name !== "fs.delete" || record(call.args).recursive !== true || !context.journal) return;
+  const { fits, bytes } = await context.journal.deleteBudget(targets.map(({ target }) => target));
+  if (fits) return;
+  throw new Error(`Too large to keep a revert copy: ${targets[0]!.value} holds ${Math.ceil(bytes / MIB)} MiB outside dependency folders. Delete specific paths, or ask the parent with main.send.`);
+}
+
 async function prepareMutation(context: ImplementCallContext, call: ToolCall): Promise<ToolCall> {
   const args = record(call.args);
   const targets = mutationEntries(call).map((value) => writeTarget(context, value));
   await checkOwnership(context, call, targets);
+  await checkDeleteBudget(context, call, targets);
   if (call.name !== "fs.writeMany") return { name: call.name, args: { ...args, path: targets[0]!.target } };
   const files = (args.files as unknown[]).map((file, index) => ({ ...record(file), path: targets[index]!.target }));
   return { name: call.name, args: { ...args, files } };
@@ -290,7 +301,7 @@ export async function executeImplementCall(
     const result = await execute(call, { ...options, ...(confirmed ? { confirmed: true } : {}) });
     if (result.ok && MUTATIONS.has(call.name)) recordMutations(context, call);
     options.signal?.throwIfAborted();
-    const noted = withNote(workerToolResult(call.name, result), claimed ?? ownerNote(context, call));
+    const noted = withNote(withNote(workerToolResult(call.name, result), claimed ?? ownerNote(context, call)), context.journal?.takeNotice());
     return withEngagementNote(noted, clearance);
   } finally {
     clearance.release();

@@ -102,6 +102,26 @@ Ordinary \path`;
     expect(restoreSubagentRun({ ...run(), isolation: "worktree" }, "parent")).toBeUndefined();
   });
 
+  it("loads records saved by 6.5.0, round-trips the new fields, and answers discard of a journal-less shared run", async () => {
+    const fixture6 = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/subagents/${name}`, import.meta.url), "utf8")) as SubagentRun;
+    const shared = restoreSubagentRun(fixture6("6.5.0-shared-run.json"), "session-shared");
+    const held = restoreSubagentRun(fixture6("6.5.0-held-worktree-run.json"), "session-held");
+    expect(shared).toMatchObject({ status: "completed", workspace: { isolation: "shared" }, integration: { status: "direct" } });
+    expect(shared).not.toHaveProperty("isolation");
+    expect(held).toMatchObject({ status: "partial", isolation: "worktree", integration: { status: "held", files: [{ path: "src/auth/login.ts" }] } });
+    expect(restoreSubagentRun({ ...fixture6("6.5.0-shared-run.json"), status: "archived" }, "session-shared")).toBeUndefined();
+    const { store } = fixture();
+    const extended = { ...shared!, parentSessionId: "parent", fixedScope: true, sharedFiles: ["/work/plain-project/src/index.ts"], claims: ["/work/plain-project/src/util.ts"] };
+    store.save(extended);
+    expect(store.load("parent")[0]).toMatchObject({ fixedScope: true, sharedFiles: extended.sharedFiles, claims: extended.claims });
+    const manager = new SubagentManager("parent", { store, worker: async () => "unused" });
+    try {
+      await expect(manager.integrate(shared!.id, "discard")).rejects.toThrow("This run has no change journal; nothing to revert.");
+    } finally {
+      manager.dispose();
+    }
+  });
+
   it("round-trips a chosen model and effort and drops malformed ones", () => {
     const { store } = fixture();
     const choices = { chosenRoute: { provider: "openai" as const, model: "chosen" }, chosenThinking: { enabled: true, effort: "high" as const } };

@@ -11,7 +11,7 @@ import { scopeContains } from "./scope.js";
 import { checkWorkspaceTarget } from "./write-boundary.js";
 import type { SubagentFileChange, SubagentIntegration, SubagentWorkspace } from "./types.js";
 
-const LINKED_DIRECTORIES = new Set(["node_modules", ".venv", "venv", "vendor", "bower_components", ".bundle", "Pods"]);
+export const LINKED_DIRECTORIES: ReadonlySet<string> = new Set(["node_modules", ".venv", "venv", "vendor", "bower_components", ".bundle", "Pods"]);
 const COPIED_FILE = /^\.env(?:\.[\w.-]+)?$/;
 const MAX_LINKS = 256;
 const MAX_COPIED_BYTES = 1024 * 1024;
@@ -142,7 +142,7 @@ export function sourceWorkspaceCommand(workspace: SubagentWorkspace, command: st
   return workspace.isolation === "shared" ? command : replaceRoot(command, workspace.checkout, workspace.source);
 }
 
-interface RawChange {
+export interface RawChange {
   readonly path: string;
   readonly oldMode: string;
   readonly newMode: string;
@@ -151,7 +151,7 @@ interface RawChange {
   readonly status: string;
 }
 
-function parseRaw(output: Buffer): RawChange[] {
+export function parseRaw(output: Buffer): RawChange[] {
   const fields = output.toString("utf8").split("\0");
   const changes: RawChange[] = [];
   for (let index = 0; index + 1 < fields.length; index += 2) {
@@ -223,9 +223,9 @@ async function mainState(workspace: SubagentWorkspace, path: string, signal?: Ab
   return { kind: "entry", sha: await git(["hash-object", "-w", `--path=${path}`, "--", target], { cwd: workspace.source, signal }), link: false };
 }
 
-const isText = (value: Buffer): boolean => !value.subarray(0, 8192).includes(0);
+export const isText = (value: Uint8Array): boolean => !value.subarray(0, 8192).includes(0);
 
-async function mergeText(ours: Buffer, base: Buffer, theirs: Buffer, label: string, signal?: AbortSignal): Promise<{ text: Buffer; conflicts: number }> {
+export async function mergeText(ours: Uint8Array, base: Uint8Array, theirs: Uint8Array, label: string, signal?: AbortSignal): Promise<{ text: Buffer; conflicts: number }> {
   const scratch = await mkdtemp(join(tmpdir(), "clai-merge-"));
   try {
     const [oursPath, basePath, theirsPath] = ["main", "base", "subagent"].map((name) => join(scratch, name)) as [string, string, string];

@@ -541,6 +541,12 @@ export class FileSubagentStore implements SubagentStore {
     return directory ? join(directory, "patches", `${hash(childId)}.patch`) : undefined;
   }
 
+  journalDirectory(parentSessionId: string, childId: string): string | undefined {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(childId)) return undefined;
+    const directory = this.directory(parentSessionId, true);
+    return directory ? join(directory, "journal", childId) : undefined;
+  }
+
   appendActivity(run: SubagentRun, events: readonly SubagentEvent[]): void {
     if (!validRun(run, run.parentSessionId)) throw new Error("Invalid subagent activity owner");
     const directory = this.directory(run.parentSessionId, true)!;

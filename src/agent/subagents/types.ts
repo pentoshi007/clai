@@ -3,6 +3,7 @@ import type { RiskDecision } from "../../safety/classifier.js";
 import type { EngagementPolicyEngine } from "../../safety/engagement-policy.js";
 import type { FileGuard } from "../../tools/fs/file-versions.js";
 import type { ClaimPorts } from "./claims.js";
+import type { ChangeJournal } from "./change-journal.js";
 import type { SubagentModelRoute } from "./model-chain.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import type { Identity } from "../../identity.js";
@@ -238,6 +239,7 @@ export interface SubagentWorkerInput {
   readonly engagementPolicy?: EngagementPolicyEngine | undefined;
   readonly fileGuard?: FileGuard | undefined;
   readonly claims?: ClaimPorts | undefined;
+  readonly journal?: ChangeJournal | undefined;
   readonly responderLeaseId?: string | undefined;
   readonly scopeContext?: string | undefined;
   readonly projectInstructions?: string | undefined;
@@ -272,4 +274,5 @@ export interface SubagentStore {
   appendActivity?(run: SubagentRun, events: readonly SubagentEvent[]): void;
   activityPath?(parentSessionId: string, id: string): string | undefined;
   patchPath?(parentSessionId: string, childId: string): string | undefined;
+  journalDirectory?(parentSessionId: string, childId: string): string | undefined;
 }

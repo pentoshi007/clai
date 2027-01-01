@@ -78,7 +78,7 @@ function retryableFsError(error: unknown): boolean {
 
 async function writeFileAtomicAttempt(
   path: string,
-  contents: string,
+  contents: string | Uint8Array,
 ): Promise<void> {
   const resolved = mutationTarget(path);
   const priorMode = await stat(resolved)
@@ -95,7 +95,7 @@ async function writeFileAtomicAttempt(
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(tempPath, "wx", priorMode ?? 0o644);
-    await handle.writeFile(contents, "utf8");
+    await handle.writeFile(contents);
     await handle.sync();
     await handle.close();
     handle = undefined;
@@ -110,7 +110,7 @@ async function writeFileAtomicAttempt(
 
 export async function writeFileAtomic(
   resolved: string,
-  contents: string,
+  contents: string | Uint8Array,
 ): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
     try {

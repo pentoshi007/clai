@@ -35,6 +35,7 @@ import { mergeShard } from "./shard-merger.js";
 import { FileGuard, fileVersions } from "../../tools/fs/file-versions.js";
 import { claimOwnerId, claimRegistry, claimRoot, gitRootOf, type ClaimPorts } from "./claims.js";
 import { ElsewhereRuns } from "./elsewhere-runs.js";
+import { ChangeJournal, pruneJournals } from "./change-journal.js";
 import { fileKey } from "../../tools/fs.js";
 import { readSafeFile } from "./atomic-store.js";
 import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY } from "./types.js";
@@ -75,6 +76,7 @@ const DEFAULT_WORKSPACE_OPS: SubagentWorkspaceOps = {
 };
 
 const FINAL_INTEGRATIONS: ReadonlySet<SubagentIntegration["status"]> = new Set(["applied", "none", "discarded", "direct"]);
+const PATCH_CHARS = 16_000;
 const ISOLATIONS: ReadonlySet<SubagentAssignment["isolation"]> = new Set([undefined, "shared", "worktree"]);
 const modeOf = (run: Pick<SubagentAssignment, "mode">): "research" | "implement" => run.mode ?? "research";
 const isolationOf = (run: Pick<SubagentRun, "isolation" | "workspace">): "shared" | "worktree" => run.workspace?.isolation ?? run.isolation ?? "shared";
@@ -101,6 +103,7 @@ type Child = {
   liveActivity?: SubagentEvent | undefined;
   touched?: Set<string> | undefined;
   reservation?: Promise<{ readonly dropped: readonly string[] }> | undefined;
+  journal?: ChangeJournal | undefined;
 };
 type Waiter = { check: () => void; reject: (error: Error) => void };
 type StopSource = "main" | "user";
@@ -258,6 +261,21 @@ function assertIsolationAvailable({ isolation, cwd }: SubagentAssignment): void 
   if (isolation !== "worktree") return;
   if (!gitExecutable()) throw new Error(WORKTREE_NEEDS_GIT);
   if (!gitRootOf(cwd)) throw new Error(WORKTREE_NEEDS_REPOSITORY);
+}
+
+function assertIntegrable(workspace: SubagentWorkspace, previous: SubagentIntegration | undefined, action: "apply" | "discard"): void {
+  const status = previous?.status;
+  if (workspace.isolation === "worktree") {
+    if (status && FINAL_INTEGRATIONS.has(status)) throw new Error(`Its changes were already ${status}`);
+    return;
+  }
+  if (action === "apply" && status !== "discarded") throw new Error("Shared runs are already in the tree. Use discard to revert them.");
+  if (action === "discard" && status === "discarded") throw new Error("Its changes were already discarded");
+}
+
+function discardedIntegration(journal: ChangeJournal, { kept }: { readonly kept: readonly string[] }): SubagentIntegration {
+  const detail = kept.length ? { conflicts: Object.freeze([...kept]), detail: excerpt(`Kept ${kept.length} files changed by others after this child: ${kept.join(", ")}.`, 1024) } : {};
+  return Object.freeze({ status: "discarded", files: journal.changes(), ...detail });
 }
 
 function assignmentTextCheck(value: SubagentAssignment): void {
@@ -1723,13 +1741,15 @@ export class SubagentManager {
       controller.signal.throwIfAborted();
       const workspace = implement ? await this.ensureWorkspace(child, controller, hooks.emit) : undefined;
       if (workspace) this.reserveWorkspace(child, controller, hooks.emit);
+      const journal = workspace?.isolation === "shared" ? await this.openJournal(child) : undefined;
       controller.signal.throwIfAborted();
       return this.workerContext.run(true, () => this.worker({
         ...hooks, run: this.snapshot(child.run), identity: this.identity?.(), signal: controller.signal, followup, modelChain,
         ...(this.mcp ? { mcp: this.mcp } : {}),
         engagementPolicy: this.engagementPolicy?.(),
-        ...(writer ? { fileGuard: new FileGuard(writerName(child.run), fileVersions) } : {}),
+        ...(writer ? { fileGuard: new FileGuard(writerName(child.run), fileVersions, journal) } : {}),
         ...(implement ? { claims: this.claimPorts(child) } : {}),
+        ...(journal ? { journal } : {}),
         contextLimitTokens: () => child.run.contextLimitTokens,
         pause: pauser.signal,
         ...this.workerPrompts(child, AbortSignal.any([controller.signal, pauser.signal])),
@@ -1792,11 +1812,7 @@ export class SubagentManager {
   private async finishWorkspace(child: Child, controller: AbortController, report?: string | SubagentPause): Promise<SubagentIntegration | undefined> {
     const workspace = child.run.workspace;
     if (!workspace) return undefined;
-    if (workspace.isolation === "shared") {
-      return Object.freeze({ status: "direct", files: Object.freeze([...(child.touched ?? [])].sort().map((path) => ({
-        path: relative(workspace.source, path).split(sep).join("/") || path, change: "modified" as const,
-      }))) });
-    }
+    if (workspace.isolation === "shared") return this.directIntegration(child, workspace);
     const completed = typeof report === "string" && subagentReportStatus(report, "implement") === "completed";
     return this.serialize(async () => {
       if (this.children.get(child.run.id) !== child) return undefined;
@@ -1811,6 +1827,42 @@ export class SubagentManager {
         return failed;
       }
     });
+  }
+
+  private journalDirectory(id: string): string | undefined {
+    try {
+      return this.store?.journalDirectory?.(this.parentSessionId, id);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async openJournal(child: Child): Promise<ChangeJournal | undefined> {
+    const directory = this.journalDirectory(child.run.id);
+    const root = child.run.workspace?.source;
+    if (!directory || !root) return undefined;
+    child.journal = await ChangeJournal.open(directory, root).catch(() => undefined);
+    return child.journal;
+  }
+
+  private async directIntegration(child: Child, workspace: SubagentWorkspace): Promise<SubagentIntegration> {
+    const { journal } = child;
+    if (!journal) {
+      return Object.freeze({ status: "direct", files: Object.freeze([...(child.touched ?? [])].sort().map((path) => ({
+        path: relative(workspace.source, path).split(sep).join("/") || path, change: "modified" as const,
+      }))) });
+    }
+    const { patch, truncated } = await journal.patch(PATCH_CHARS).catch(() => ({ patch: "", truncated: false }));
+    void this.pruneJournals(child.run.id);
+    return Object.freeze({ status: "direct", files: journal.changes(), ...(patch ? { patch } : {}), ...(truncated ? { patchTruncated: true } : {}) });
+  }
+
+  private async pruneJournals(id: string): Promise<void> {
+    const directory = this.journalDirectory(id);
+    if (!directory) return;
+    const settled = [...this.children.values()].filter((child) => !child.controller && child.run.id !== id)
+      .sort((left, right) => left.run.updatedAt - right.run.updatedAt).map((child) => child.run.id);
+    await pruneJournals(dirname(directory), [...settled, id]).catch(() => undefined);
   }
 
   private async integrateCheckout(run: SubagentRun, workspace: SubagentWorkspace, mode: { readonly hold?: boolean; readonly force?: boolean }): Promise<SubagentIntegration> {
@@ -1852,9 +1904,8 @@ export class SubagentManager {
     const child = this.child(id, attempt);
     if (child.controller || child.integrating) throw new Error("Wait for the subagent and any integration to settle before integrating its changes");
     const workspace = child.run.workspace;
-    if (!workspace || workspace.isolation !== "worktree") throw new Error("This subagent has no isolated changes to integrate");
-    const previous = child.run.integration;
-    if (previous && FINAL_INTEGRATIONS.has(previous.status)) throw new Error(`Its changes were already ${previous.status}`);
+    if (!workspace) throw new Error("This subagent has no isolated changes to integrate");
+    assertIntegrable(workspace, child.run.integration, action);
     const run = child.run;
     child.integrating = true;
     this.live.add(child);
@@ -1863,7 +1914,7 @@ export class SubagentManager {
       return await this.serialize(async () => {
         if (this.disposed || this.children.get(id) !== child) throw new Error("Subagent changed before integration");
         this.assertImplementationAllowed();
-        const integration = await this.resolveWorkspace(workspace, run, action);
+        const integration = workspace.isolation === "shared" ? await this.resolveShared(child, action) : await this.resolveWorkspace(workspace, run, action);
         if (this.children.get(id) !== child) throw new Error("Subagent changed while integrating");
         child.run = this.snapshot({ ...child.run, integration, updatedAt: Date.now() });
         const key = `${id}:${run.attempt}`;
@@ -1880,6 +1931,21 @@ export class SubagentManager {
       this.deliverInbox(child);
       this.drainPendingInboxes();
     }
+  }
+
+  private async resolveShared(child: Child, action: "apply" | "discard"): Promise<SubagentIntegration> {
+    const journal = await this.openJournal(child);
+    if (!journal?.recorded) throw new Error("This run has no change journal; nothing to revert.");
+    if (journal.pruned) throw new Error("This run's change journal was pruned to save space; nothing to revert.");
+    const label = `${child.run.title} (revert)`;
+    if (action === "discard") return discardedIntegration(journal, await journal.revert(label));
+    if (!journal.restorable) throw new Error("Nothing to restore: the discard changed no files.");
+    const { restored, kept } = await journal.restore(label);
+    const { patch, truncated } = await journal.patch(PATCH_CHARS);
+    return Object.freeze({
+      status: "direct", files: journal.changes(), ...(patch ? { patch } : {}), ...(truncated ? { patchTruncated: true } : {}),
+      detail: `Restored ${restored.length} files reverted by discard.`, ...(kept.length ? { conflicts: Object.freeze(kept) } : {}),
+    });
   }
 
   private async resolveWorkspace(workspace: SubagentWorkspace, run: SubagentRun, action: "apply" | "discard"): Promise<SubagentIntegration> {
