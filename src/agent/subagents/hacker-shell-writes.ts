@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { shellFilesystemEffects, type FilesystemTarget } from "../../safety/shell-filesystem-effects.js";
@@ -21,6 +22,13 @@ const VARIABLE_NAME = "CLAI_(?:RUN|SHARED|TARGET)_DIR";
 const POSIX_VARIABLES = [new RegExp(`\\$\\{(${VARIABLE_NAME})\\}`, "g"), new RegExp(`\\$(${VARIABLE_NAME})\\b`, "g")];
 const WINDOWS_VARIABLES = [new RegExp(`%(${VARIABLE_NAME})%`, "gi")];
 const MKDIR_GROUP = /^(.*?)\{([-\w]+(?:,[-\w]+)+)\}$/;
+const REBINDINGS = [
+  new RegExp(`(?<![\\w$%{])${VARIABLE_NAME}\\+?=`, "i"),
+  new RegExp(`\\b(?:unset|read|for)\\b[^;&|\\n]*\\b${VARIABLE_NAME}\\b`, "i"),
+];
+
+const rebindsShardVariable = (command: unknown): boolean =>
+  typeof command === "string" && REBINDINGS.some((pattern) => pattern.test(command));
 
 export function hackerShellVariables({ runDir, sharedDir, targetDir }: ShardPaths): Readonly<Record<string, string>> {
   return { CLAI_RUN_DIR: runDir, CLAI_SHARED_DIR: sharedDir, CLAI_TARGET_DIR: targetDir };
@@ -35,8 +43,14 @@ function expandVariables(target: FilesystemTarget, paths: ShardPaths, windowsShe
   return { ...target, path, dynamic: /[$`*?[]/.test(path) || (windowsShell && path.includes("%")) };
 }
 
-const finalCwd = (command: unknown, cwd: string, windowsShell: boolean): string | undefined =>
-  typeof command === "string" ? shellFilesystemEffects(command, cwd, 0, { windowsShell }).finalCwd : undefined;
+const isDirectory = (path: string | undefined): boolean =>
+  path !== undefined && statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+
+function finalCwd(command: unknown, cwd: string, windowsShell: boolean): string | undefined {
+  if (typeof command !== "string") return undefined;
+  const next = shellFilesystemEffects(command, cwd, 0, { windowsShell }).finalCwd;
+  return next === cwd || isDirectory(next) ? next : undefined;
+}
 
 export class TerminalCwds {
   private readonly cwds = new Map<string, string | undefined>();
@@ -50,13 +64,18 @@ export class TerminalCwds {
   record(call: ToolCall, result: ToolResult): void {
     if (!result.ok) return;
     const session = result.interactiveSession;
-    if (call.name === "terminal.start" && session?.operation === "start") {
-      const cwd = typeof call.args.cwd === "string" && call.args.cwd ? call.args.cwd : this.runDir;
-      this.cwds.set(session.sessionId, finalCwd(call.args.command, cwd, this.windowsShell));
-      return;
-    }
+    if (call.name === "terminal.start" && session?.operation === "start") this.started(call, session.sessionId);
+    else if (call.name === "terminal.send") this.sent(call);
+  }
+
+  private started(call: ToolCall, sessionId: string): void {
+    const cwd = typeof call.args.cwd === "string" && call.args.cwd ? call.args.cwd : this.runDir;
+    this.cwds.set(sessionId, finalCwd(call.args.command, cwd, this.windowsShell));
+  }
+
+  private sent(call: ToolCall): void {
     const id = call.args.id;
-    if (call.name !== "terminal.send" || typeof id !== "string" || !this.cwds.has(id)) return;
+    if (typeof id !== "string" || !this.cwds.has(id)) return;
     const current = this.cwds.get(id);
     this.cwds.set(id, current === undefined ? undefined : finalCwd(call.args.text, current, this.windowsShell));
   }
@@ -81,8 +100,9 @@ function writeAttempt(target: FilesystemTarget, startCwd: string, typed: string)
 
 export function shellWriteAttempts(call: ToolCall, paths: ShardPaths, terminals: TerminalCwds, windowsShell: boolean): WriteAttempt[] {
   const { targets, startCwd } = shellTargets(call, paths, terminals, windowsShell);
+  const expandable = call.name === "shell.exec" && !rebindsShardVariable(call.args.command);
   return targets.flatMap((raw) => {
-    const target = call.name === "shell.exec" ? expandVariables(raw, paths, windowsShell) : raw;
+    const target = expandable ? expandVariables(raw, paths, windowsShell) : raw;
     const group = target.mkdir ? MKDIR_GROUP.exec(target.path) : null;
     if (target.dynamic || (!group && /[{}]/.test(target.path))) {
       throw new Error(`Write denied: unresolved destination ${target.path}. Use a literal absolute path outside the main project folder, or a literal path under ${paths.runDir} with a fixed cwd.`);

@@ -193,6 +193,14 @@ describe("hacker shard writes name the destination and keep the child's own work
     await expect(guard.authorize({ name: "terminal.send", args: { id: "t1", text: 'echo x > "$CLAI_RUN_DIR/out.txt"' } })).rejects.toThrow(/unresolved destination/);
   });
 
+  it("does not substitute a shard variable the command itself rebinds", async () => {
+    const { guard, runDir } = fixture("hacker_tester", undefined, undefined, false);
+    for (const command of ['CLAI_RUN_DIR=/etc; echo x > "$CLAI_RUN_DIR/out.txt"', 'export CLAI_RUN_DIR=/etc && echo x > "$CLAI_RUN_DIR/out.txt"', "unset CLAI_RUN_DIR; echo x > $CLAI_RUN_DIR/out.txt"]) {
+      await expect(guard.authorize(shell(command, runDir))).rejects.toThrow(/unresolved destination/);
+    }
+    await expect(guard.authorize(shell('echo CLAI_RUN_DIR is set > "$CLAI_RUN_DIR/out.txt"', runDir))).resolves.toBeTypeOf("function");
+  });
+
   it("resolves %CLAI_RUN_DIR% and leaves $CLAI_RUN_DIR literal under cmd.exe", async () => {
     const { guard, runDir } = fixture("hacker_tester", undefined, undefined, true);
     await expect(guard.authorize(shell("tool > %CLAI_RUN_DIR%/out.txt", runDir))).resolves.toBeTypeOf("function");
@@ -257,5 +265,15 @@ describe("hacker shard writes name the destination and keep the child's own work
     await expect(guard.authorize(send("echo x > notes.txt"))).resolves.toBeTypeOf("function");
     guard.recordCompleted(send('cd "$WORK"'), done);
     await expect(guard.authorize(send("echo x > notes.txt"))).rejects.toThrow(/unresolved destination/);
+  });
+
+  it("does not follow a cd into a directory that does not exist", async () => {
+    const { guard, runDir, targetDir } = fixture("hacker_tester");
+    const start = { name: "terminal.start", args: { command: "bash", cwd: targetDir } };
+    await guard.authorize(start);
+    guard.recordCompleted(start, { ok: true, output: "", interactiveSession: { operation: "start", sessionId: "t1" } });
+    const send = (text: string) => ({ name: "terminal.send", args: { id: "t1", text } });
+    guard.recordCompleted(send(`cd ${join(runDir, "missing")}`), done);
+    await expect(guard.authorize(send("echo x > ledger.md"))).rejects.toThrow(/unresolved destination/);
   });
 });
