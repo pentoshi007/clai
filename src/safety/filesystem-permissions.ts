@@ -96,8 +96,9 @@ export function filesystemPermissionDecision(
     return { permission: "confirm", reason: "The command's working directory could not be verified." };
   }
   const effects = shellFilesystemEffects(call.args.command, cwd);
-  const deleting = effects.uncertainDelete || effects.deletes.length > 0;
-  if (deleting && (mode === "default" || effects.uncertainDelete || effects.deletes.some(outsideShellTarget))) {
+  const removals = effects.deletes.filter((entry) => !entry.moved);
+  const deleting = effects.uncertainDelete || removals.length > 0;
+  if (deleting && (mode === "default" || effects.uncertainDelete || removals.some(outsideShellTarget))) {
     return {
       permission: "confirm",
       reason: mode === "default"
@@ -106,8 +107,9 @@ export function filesystemPermissionDecision(
     };
   }
   if (mode === "allow-all") return { permission: deleting ? "allow" : undefined };
-  const writing = effects.uncertainWrite || effects.writes.length > 0;
-  if (writing && (effects.uncertainWrite || effects.writes.some(outsideShellTarget))) {
+  const changes = [...effects.writes, ...effects.deletes.filter((entry) => entry.moved)];
+  const writing = effects.uncertainWrite || changes.length > 0;
+  if (writing && (effects.uncertainWrite || changes.some(outsideShellTarget))) {
     return { permission: "confirm", reason: "The command may write outside the active folder, or its write targets could not be verified." };
   }
   if ((writing || deleting) && effects.filesystemOnly) return { permission: "allow" };

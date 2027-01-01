@@ -295,9 +295,9 @@ export class HackerScopeGuard {
     if (this.options.projectRoot) {
       const projectAbs = resolve(this.options.projectRoot);
       const projectReal = resolveReal(this.options.projectRoot);
-      const distinctProject = !samePath(projectReal, realRoot);
-      const inOwnRun = within(resolve(this.options.runDir), absolute) || within(run, target);
-      if (distinctProject && !inOwnRun && (within(projectAbs, absolute) || within(projectReal, target))) {
+      const projectInsideTarget = !samePath(projectReal, realRoot) && within(realRoot, projectReal);
+      const governedByShard = within(realRoot, target) && !projectInsideTarget;
+      if (!governedByShard && (within(projectAbs, absolute) || within(projectReal, target))) {
         throw new Error(`Write denied: ${path} is inside the main project folder ${this.options.projectRoot}.`);
       }
     }

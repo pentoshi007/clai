@@ -1106,7 +1106,6 @@ export class SubagentManager {
   }
 
   private deferInbox(child: Child, inbox: readonly SubagentMessage[]): SubagentRun {
-    if (child.run.role && child.run.reviewState !== "followup_sent") this.releaseReview(child.run.id, child.run.attempt, "followup_sent");
     const queuedAt = child.run.queuedAt ?? Math.max(Date.now(), this.latestQueuedAt + 1);
     this.latestQueuedAt = Math.max(this.latestQueuedAt, queuedAt);
     child.held = false;
@@ -1293,6 +1292,7 @@ export class SubagentManager {
     this.store?.saveAttempt?.(previous);
     this.settledAttempts.set(key, previous);
     if (run.status === "paused") this.results.delete(key);
+    else if (this.results.has(key)) this.results.set(key, previous);
     return previous;
   }
 
@@ -1749,8 +1749,13 @@ export class SubagentManager {
 
   async waitAny(ids?: readonly string[], timeoutMs?: number, signal?: AbortSignal): Promise<SubagentRun | undefined> {
     this.assertWait(timeoutMs, signal);
-    if (!ids && this.results.size) return this.results.values().next().value;
-    return this.waitFor(ids ?? [...this.live].filter(child => child.controller).map(child => child.run.id), timeoutMs, signal);
+    const targets = ids ?? [...this.live].filter(child => child.controller).map(child => child.run.id);
+    if (!ids) {
+      const unread = [...this.results.values()];
+      const ready = unread.find(run => !this.enabled || run.queuedAt === undefined) ?? (targets.length ? undefined : unread[0]);
+      if (ready) return ready;
+    }
+    return this.waitFor(targets, timeoutMs, signal);
   }
 
   private assertWait(timeoutMs?: number, signal?: AbortSignal): void {

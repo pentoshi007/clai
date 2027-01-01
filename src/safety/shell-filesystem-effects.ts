@@ -17,6 +17,7 @@ export interface FilesystemTarget {
   readonly dynamic: boolean;
   readonly homeExpansion?: boolean;
   readonly mkdir?: boolean;
+  readonly moved?: boolean;
 }
 
 const IGNORABLE_DEVICES: ReadonlySet<string> = new Set([
@@ -38,6 +39,7 @@ export interface ShellFilesystemEffects {
 }
 
 const writeCommands = new Set(["touch", "mkdir", "md", "cp", "copy", "mv", "move", "install", "tee", "truncate", "chmod", "chown", "chgrp"]);
+const transferCommands = new Set(["cp", "copy", "mv", "move", "install"]);
 const shells = new Set(["sh", "bash", "dash", "zsh", "ksh"]);
 const gitValueOptions = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--config-env"]);
 const gitRelocatingOptions = /^(?:-C|--git-dir|--work-tree)(?:=|$)/;
@@ -74,21 +76,33 @@ function mergeEffects(into: ShellFilesystemEffects, nested: ShellFilesystemEffec
   into.filesystemOnly &&= nested.filesystemOnly;
 }
 
+const targetDirectoryFlag = /^(?:-[A-Za-z]*?t|--t[a-z-]*=?)/;
+
+function targetDirectory(args: readonly PermissionWord[]): PermissionWord | undefined {
+  const index = args.findIndex((word) => targetDirectoryFlag.test(word.value));
+  if (index < 0) return undefined;
+  const flag = args[index]!;
+  const inline = flag.value.replace(targetDirectoryFlag, "");
+  return inline ? { ...flag, value: inline } : args[index + 1];
+}
+
+function transferDestinations(
+  command: string, args: readonly PermissionWord[], cwd: string, effects: ShellFilesystemEffects,
+): PermissionWord[] {
+  const files = operands(args);
+  const directory = targetDirectory(args);
+  const sources = directory ? files.filter((file) => file !== directory) : files.slice(0, -1);
+  if (command === "mv" || command === "move") {
+    effects.deletes.push(...sources.map((file) => ({ ...target(file, cwd), moved: true })));
+  }
+  return directory ? [directory] : files.slice(-1);
+}
+
 function collectWriteTargets(command: string, args: readonly PermissionWord[], cwd: string, effects: ShellFilesystemEffects): void {
   const files = operands(args);
   let destinations = files;
   const directoryInstall = command === "install" && args.some(({ value }) => /^-[a-z]*d|^--directory$/.test(value));
-  if ((command === "cp" || command === "copy" || command === "mv" || command === "move" || command === "install") && !directoryInstall) {
-    destinations = files.slice(-1);
-    if (command === "mv" || command === "move") effects.deletes.push(...files.slice(0, -1).map(file => target(file, cwd)));
-    const option = args.findIndex(word => /^(?:-t|--target-directory)/.test(word.value));
-    if (option >= 0) {
-      const flag = args[option]!;
-      const inline = flag.value.replace(/^(?:-t|--target-directory=?)/, "");
-      const directory = inline ? { ...flag, value: inline } : args[option + 1];
-      if (directory) destinations = [directory];
-    }
-  }
+  if (transferCommands.has(command) && !directoryInstall) destinations = transferDestinations(command, args, cwd, effects);
   if (command === "chmod" || command === "chown" || command === "chgrp") destinations = files.slice(1);
   const isMkdir = command === "mkdir" || command === "md" || directoryInstall;
   effects.writes.push(...destinations.map((word) => target(word, cwd, isMkdir)));
