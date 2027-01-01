@@ -73,6 +73,7 @@ export interface CompactionServicesInput {
   readonly clearRequestSnapshot: () => void;
   readonly clearProviderMeasurement: () => void;
   readonly instructionsBlock: () => string | undefined;
+  readonly subagentIndexBlock?: (() => string | undefined) | undefined;
   readonly skillsBlock: () => string | undefined;
   readonly planApproved: () => boolean;
   readonly resetReadOnlyGuard: () => void;
@@ -202,6 +203,7 @@ export const createCompactionServices = (
     summarize,
     loadPlan: input.loadPlan,
     instructionsBlock: input.instructionsBlock,
+    subagentIndexBlock: input.subagentIndexBlock,
     skillsBlock: input.skillsBlock,
     planApproved: input.planApproved,
     resetReadOnlyGuard: input.resetReadOnlyGuard,

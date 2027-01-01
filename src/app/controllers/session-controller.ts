@@ -52,6 +52,8 @@ import { createSubagentStore } from "../../store/subagents.js";
 import { SessionSubagents } from "./session-subagents.js";
 import { awaitsPauseDecision, isLiveSubagentRun } from "../../agent/subagents/attention.js";
 import { isHackerOrchestrationActive } from "../../agent/subagents/hacker-types.js";
+import { loadSubagentIndexBlock } from "../../agent/subagents/orchestration-store.js";
+import { loadAgentInstructions } from "../../instructions/load.js";
 import type { SubagentRun } from "../../agent/subagents/types.js";
 import { subagentAwaitsIntegration } from "../../ui-core/rendering/subagent-source.js";
 import { previousTurnSignal } from "./turn-continuation.js";
@@ -1265,6 +1267,9 @@ export class SessionController implements Disposable {
         }, this.policy)
       : undefined;
     const projectRoot = getActiveProjectRoot();
+    const skillScanInput = { cwd: safeCwd(), ...(projectRoot ? { projectRoot } : {}) };
+    const agentInstructionsBlock = (await loadAgentInstructions(skillScanInput).catch(() => undefined))?.block;
+    const subagentIndexBlock = loadSubagentIndexBlock([projectRoot, safeCwd(), ...this.subagentsValue.knownIndexDirs()]);
     const orchestration = this.subagentsValue.enabled;
     return withSessionAffinity(this.sessionIdValue, () =>
       runSessionCompaction({
@@ -1276,8 +1281,10 @@ export class SessionController implements Disposable {
         purpose: options.purpose,
         continuationPrefix,
         durableEnvelope,
+        ...(agentInstructionsBlock ? { agentInstructionsBlock } : {}),
+        ...(subagentIndexBlock ? { subagentIndexBlock } : {}),
         orchestration,
-        skillScanInput: { cwd: safeCwd(), ...(projectRoot ? { projectRoot } : {}) },
+        skillScanInput,
         persist: options.persist !== false,
         compactionId,
         sequencer: this.sequencer,

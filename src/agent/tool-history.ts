@@ -30,6 +30,7 @@ import {
   AGENT_INSTRUCTIONS_PREFIX,
   MCP_CONTEXT_PREFIX,
   MCP_SCHEMAS_PREFIX,
+  SUBAGENT_INDEX_PREFIX,
   isKeyedBlockMessage,
 } from "./injected-blocks.js";
 import { REQUEST_CONTEXT_PREFIX } from "../llm/system-messages.js";
@@ -50,6 +51,7 @@ function isBenignTrailingSystemBlock(content: string): boolean {
     isKeyedBlockMessage(content, MCP_CONTEXT_PREFIX) ||
     isKeyedBlockMessage(content, MCP_SCHEMAS_PREFIX) ||
     isKeyedBlockMessage(content, AGENT_INSTRUCTIONS_PREFIX) ||
+    isKeyedBlockMessage(content, SUBAGENT_INDEX_PREFIX) ||
     isKeyedBlockMessage(content, ACTIVE_SKILLS_PREFIX)
   );
 }

@@ -10,6 +10,13 @@ import { redactUserCredentialsFromMemory } from "../context/user-credentials.js"
 import { estimateMessagesTokens } from "../request-accounting.js";
 import { expandKeepStartForToolPairs } from "../tool-history.js";
 import { withoutSkillRecovery } from "../context/compaction-skills.js";
+import {
+  AGENT_INSTRUCTIONS_PREFIX,
+  SUBAGENT_INDEX_PREFIX,
+  latestKeyedBlock,
+  upsertAgentInstructionsMessage,
+  upsertSubagentIndexMessage,
+} from "../injected-blocks.js";
 import { adaptSubagentHistory } from "./model-chain.js";
 import { followupMessage } from "./worker-history.js";
 import type { SubagentFollowup } from "./types.js";
@@ -52,6 +59,23 @@ interface ContinuationInput {
   readonly budgetTokens: number;
   readonly direction?: string | undefined;
   readonly followup?: SubagentFollowup | undefined;
+  readonly projectInstructions?: string | undefined;
+  readonly subagentIndex?: string | undefined;
+}
+
+function hasStandingBlock(messages: readonly ChatMessage[], prefix: string): boolean {
+  const system = messages[0]?.content ?? "";
+  if (system.startsWith(`${prefix}\n`) || system.includes(`\n\n${prefix}\n`)) return true;
+  return latestKeyedBlock(messages, prefix) !== undefined;
+}
+
+function restoreStandingBlocks(messages: ChatMessage[], input: ContinuationInput): void {
+  if (input.projectInstructions && !hasStandingBlock(messages, AGENT_INSTRUCTIONS_PREFIX)) {
+    upsertAgentInstructionsMessage(messages, input.projectInstructions);
+  }
+  if (input.subagentIndex && !hasStandingBlock(messages, SUBAGENT_INDEX_PREFIX)) {
+    upsertSubagentIndexMessage(messages, input.subagentIndex);
+  }
 }
 
 export function workerContinuation(input: ContinuationInput): ChatMessage[] {
@@ -66,6 +90,7 @@ export function workerContinuation(input: ContinuationInput): ChatMessage[] {
   const continuation = resumeCompactedTurn(source, summary, identity, limits);
   const restored = native ? continuation : adaptSubagentHistory(continuation, true, false);
   const result = [...messages.slice(0, 2), ...restored];
+  restoreStandingBlocks(result, input);
   const current = [followup && followupMessage(followup), direction && { role: "user" as const, content: direction }];
   for (const message of current) {
     if (message && !result.some(other => other.role === "user" && other.content === message.content)) result.push(message);

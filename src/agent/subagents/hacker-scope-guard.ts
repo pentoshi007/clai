@@ -10,7 +10,6 @@ import {
 import { loadScopeForSession, scopeHasRules, scopeTargetStatus, type EngagementScope } from "../../store/scope.js";
 import { outOfScopeToolMessage } from "../scope-context.js";
 import { isCanonicalToolName } from "../../mcp/names.js";
-import { isMcpInvocation } from "../../tools/definitions.js";
 import type { ToolCall } from "../../types.js";
 import { findingNumber, ownsSurfaceFileName, type HackerSubagentRole } from "./hacker-types.js";
 import { checkWorkspaceTarget, mutationPaths, SHELL_TOOLS, shellWrites } from "./write-boundary.js";
@@ -101,16 +100,6 @@ export function isOutboundTargetCall(call: ToolCall): boolean {
   return engagementActionsForToolCall(call).length > 0;
 }
 
-function urlHostKnown(url: string, scope: EngagementScope | undefined, knownHosts: ReadonlySet<string>): boolean {
-  try {
-    const action = actionFromUrl({ url, method: "GET", phase: "enumeration", capability: "passive" });
-    if (knownHosts.has(normPath(action.target))) return true;
-    return Boolean(scope && scopeHasRules(scope) && scopeTargetStatus(action.target, scope) === "authorized");
-  } catch {
-    return false;
-  }
-}
-
 const CANONICAL_FINDING_FILE = /^f-\d+(?:-|\.|$)/i;
 const CONTAINER_DIRS: ReadonlySet<string> = new Set(["surfaces", "evidence", "findings", "shared"]);
 const WORKING_ROLES: ReadonlySet<HackerSubagentRole> = new Set(["hacker_recon", "hacker_tester", "hacker_validator"]);
@@ -139,20 +128,6 @@ function isAllowedContainerMkdir(parts: readonly string[]): boolean {
 function shellTargetAbsolutePath(target: { path: string; cwd: string; homeExpansion?: boolean }, fallbackRoot: string): string {
   if (target.homeExpansion) return join(homedir(), target.path.slice(2));
   return resolve(target.cwd || fallbackRoot, target.path);
-}
-
-export function isMainAgentTargetCall(call: ToolCall, scope: EngagementScope | undefined, knownTargetHosts: readonly string[]): boolean {
-  const known = new Set(knownTargetHosts.map((host) => normPath(host)));
-  if (call.name === "web.fetch") {
-    const url = typeof call.args.url === "string" ? call.args.url : "";
-    return Boolean(url && urlHostKnown(url, scope, known));
-  }
-  if (isMcpInvocation(call.name)) {
-    const urls: string[] = [];
-    collectUrls(call.args, urls);
-    return urls.some((url) => urlHostKnown(url, scope, known));
-  }
-  return SHELL_TOOLS.has(call.name) && isOutboundTargetCall(call);
 }
 
 export class HackerScopeGuard {

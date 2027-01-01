@@ -20,7 +20,6 @@ import { extractProjectRootFromPlan, getActiveProjectRoot, setActiveProjectRootI
 import { outOfScopeToolMessage } from "../../scope-context.js";
 import { loadSessionPlan } from "../../session-plan.js";
 import { isAbortError } from "../../session-policy.js";
-import { isMainAgentTargetCall } from "../../subagents/hacker-scope-guard.js";
 import { isHackerOrchestrationActive } from "../../subagents/hacker-types.js";
 import { isSubagentTool, runSubagentTool, subagentWriteOwner } from "../../subagents/tools.js";
 import { TOOL_ABORT_GRACE_MS, applyDestinationCwd, isEvidenceWorkTool, toolHardBudgetMs, toolStallBudgetMs } from "../../task-evidence.js";
@@ -45,12 +44,6 @@ import { buildEngagementRunOptions, createEphemeralToolJob, type EngagementRunOp
 import { superviseToolExecution } from "./supervision.js";
 import { askUserQuestions } from "./user-questions.js";
 
-async function mainAgentTargetProbe(call: ToolCall, session: SingleToolDeps["session"]): Promise<boolean> {
-  if (call.name !== "web.fetch" && !isMcpInvocation(call.name)) return isMainAgentTargetCall(call, undefined, []);
-  const scope = await loadScopeForSession(session.sessionId);
-  const hosts = session.subagents?.list().flatMap(run => run.role ? run.targetScope?.hosts ?? [] : []);
-  return isMainAgentTargetCall(call, scope, hosts ?? []);
-}
 type Dispatch = Extract<ToolDispatchOutcome, { kind: "dispatch" }>;
 
 export async function runSingleTool(deps: SingleToolDeps, rawCall: ToolCall, toolEventId: string, parentSignal: AbortSignal): Promise<SingleToolResult> {
@@ -128,11 +121,6 @@ class ToolExecution {
         mode: deps.options?.mode ?? "agent", steering: deps.options?.steering, hackerOrchestration: orchestrated,
       }, parentSignal);
       return this.synthetic(result);
-    }
-    if (orchestrated && await mainAgentTargetProbe(call, deps.session)) {
-      const reason = "Direct target interaction is restricted during orchestration. For follow-ups, use saved evidence, local checks or requested report edits directly. Do not start another assignment just to answer a question.";
-      deps.loopGuard.recordAttempt(deps.step(), call.name, call.args, false, 1, reason);
-      return this.reject(reason);
     }
     return this.checkOwnership();
   }

@@ -1,6 +1,7 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { ChatMessage } from "../../types.js";
+import { sameOrchestrationDir } from "./orchestration-store.js";
 import { sameRoute, type SubagentModelRoute } from "./model-chain.js";
 import { estimateMessageTokens } from "../request-accounting.js";
 import { detectSystem } from "../../os/detect.js";
@@ -38,12 +39,44 @@ function boundedFile(path: string, maxChars: number): string | undefined {
   }
 }
 
+const TARGET_RULE_FILES: readonly string[] = [
+  join(".clai", "CLAI.md"), join(".clai", "clai.md"), "CLAI.md", "clai.md", "AGENTS.md", "agents.md",
+];
+const TARGET_RECORDED_FILES: readonly string[] = [
+  join(".clai", "INSTRUCTIONS.md"), join(".clai", "instructions.md"),
+];
+
+function canonicalTargetKey(path: string): string {
+  let key = path;
+  try {
+    key = realpathSync.native(path);
+  } catch {
+  }
+  return process.platform === "win32" || process.platform === "darwin" ? key.toLowerCase() : key;
+}
+
+function firstBoundedTargetFile(targetDir: string, candidates: readonly string[], seen: Set<string>): string | undefined {
+  for (const rel of candidates) {
+    const path = join(targetDir, rel);
+    if (!existsSync(path)) continue;
+    const key = canonicalTargetKey(path);
+    if (seen.has(key)) continue;
+    const text = boundedFile(path, INSTRUCTIONS_CHARS);
+    if (!text) continue;
+    seen.add(key);
+    return text;
+  }
+  return undefined;
+}
+
 function targetInstructionsBlock(targetDir: string, projectDir: string): string | undefined {
-  if (targetDir === projectDir) return undefined;
-  const text = boundedFile(join(targetDir, ".clai", "INSTRUCTIONS.md"), INSTRUCTIONS_CHARS)
-    ?? boundedFile(join(targetDir, ".clai", "CLAI.md"), INSTRUCTIONS_CHARS)
-    ?? boundedFile(join(targetDir, "CLAI.md"), INSTRUCTIONS_CHARS);
-  return text ? `AGENT INSTRUCTIONS\n${text}` : undefined;
+  if (sameOrchestrationDir(targetDir, projectDir)) return undefined;
+  const seen = new Set<string>();
+  const parts = [
+    firstBoundedTargetFile(targetDir, TARGET_RULE_FILES, seen),
+    firstBoundedTargetFile(targetDir, TARGET_RECORDED_FILES, seen),
+  ].filter((part): part is string => Boolean(part));
+  return parts.length ? `AGENT INSTRUCTIONS\n${parts.join("\n\n")}` : undefined;
 }
 
 function projectContextBlock(targetDir: string): string | undefined {

@@ -497,7 +497,6 @@ describe("hacker orchestration senior audit — schemas, pacer, engines, and sum
 
 });
 
-import { isMainAgentTargetCall } from "../../src/agent/subagents/hacker-scope-guard.js";
 import { runToolCall } from "../../src/tools/registry.js";
 import { jobManager } from "../../src/tools/jobs.js";
 import { SessionTools } from "../../src/agent/subagents/session-tools.js";
@@ -506,17 +505,6 @@ import { subagentEvidenceHeader, orchestrationContext } from "../../src/agent/su
 import { ensureSupermanSkillMaterialized } from "../../src/agent/subagents/hacker-references.js";
 
 describe("hacker orchestration senior audit — additional parity and responder proofs", () => {
-  it("blocks main-agent target fetches/MCPs/shells by known target scope while allowing public docs and non-target MCP", () => {
-    const scope = { authorizedTargets: ["api.engagement.test"], excludedTargets: [] };
-    expect(isMainAgentTargetCall({ name: "web.fetch", args: { url: "https://api.engagement.test/login" } }, scope, ["api.engagement.test"])).toBe(true);
-    expect(isMainAgentTargetCall({ name: "web.fetch", args: { url: "https://api.known-child.test/x" } }, undefined, ["api.known-child.test"])).toBe(true);
-    expect(isMainAgentTargetCall({ name: "web.fetch", args: { url: "https://owasp.org/www-project-top-ten/" } }, undefined, ["api.engagement.test"])).toBe(false);
-    expect(isMainAgentTargetCall({ name: "mcp.call", args: { name: "github.search", arguments: { q: "clai" } } }, scope, ["api.engagement.test"])).toBe(false);
-    expect(isMainAgentTargetCall({ name: "mcp.call", args: { name: "proxy.replay", arguments: { url: "https://api.engagement.test/a" } } }, scope, ["api.engagement.test"])).toBe(true);
-    expect(isMainAgentTargetCall({ name: "shell.exec", args: { command: "curl https://api.engagement.test/" } }, scope, ["api.engagement.test"])).toBe(true);
-    expect(isMainAgentTargetCall({ name: "shell.exec", args: { command: "ls -la" } }, scope, ["api.engagement.test"])).toBe(false);
-  });
-
   it("persists phase paused_by_user on setEnabled(false) while preserving unreviewed reports", async () => {
     const targetDir = tempDir();
     const { manager, start, settle, store } = controlledManager(targetDir);

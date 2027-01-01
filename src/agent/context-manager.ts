@@ -11,7 +11,7 @@ import {
 } from "./tool-history.js";
 import { isResponderResultLedgerMessage } from "./responder-context.js";
 import { restoreToolResultReferences } from "./reliability-policy.js";
-import { AGENT_INSTRUCTIONS_PREFIX, latestKeyedBlock, upsertAgentInstructionsMessage } from "./injected-blocks.js";
+import { AGENT_INSTRUCTIONS_PREFIX, SUBAGENT_INDEX_PREFIX, latestKeyedBlock, upsertAgentInstructionsMessage, upsertSubagentIndexMessage } from "./injected-blocks.js";
 import { latestUserMessage } from "./context/latest-user-message.js";
 import { attachSupermanSkillToMemory, stripHiddenSupermanSection } from "../skills/superman-auto.js";
 import { compactedMcpTools, renderMcpContinuity, restoreMcpCatalog, usedMcpHistory } from "./context/compaction-mcp.js";
@@ -113,6 +113,7 @@ export function compactMessages(messages: ChatMessage[], options: CompactOptions
   restoreToolResultReferences(messages, compacted);
   restoreMcpCatalog(messages, compacted);
   upsertAgentInstructionsMessage(compacted, latestKeyedBlock(messages, AGENT_INSTRUCTIONS_PREFIX));
+  upsertSubagentIndexMessage(compacted, latestKeyedBlock(messages, SUBAGENT_INDEX_PREFIX));
   if (options.identity === "hacker") {
     attachSupermanSkillToMemory(compacted, options.supermanSkillBlock);
   }

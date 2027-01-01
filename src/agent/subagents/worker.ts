@@ -1,5 +1,5 @@
 import { realpath, stat } from "node:fs/promises";
-import { OrchestrationStore } from "./orchestration-store.js";
+import { loadSubagentIndexBlock, OrchestrationStore } from "./orchestration-store.js";
 import { checkpointBody } from "./compact-checkpoint.js";
 import { workerCompactionPrompt, workerContinuation, workerMemory } from "./worker-compaction.js";
 import { isCompactionCompletionTruncated } from "../compaction-summary.js";
@@ -440,8 +440,8 @@ class SubagentAttempt {
       ? hackerSystemFor(this.profile.role, this.contextLimit)
       : profileSystem(this.profile, this.identity);
     const hiddenSkill = this.hiddenSupermanAppendix();
-    const { projectInstructions } = this.input;
-    const standingOrders = projectInstructions ? `\n\n${projectInstructions}` : "";
+    const { projectInstructions, subagentIndex } = this.input;
+    const standingOrders = [projectInstructions, subagentIndex].filter(Boolean).map(block => `\n\n${block}`).join("");
     return base + hiddenSkill + standingOrders + (native ? "" : FENCED_SCHEMAS + JSON.stringify(this.tools));
   }
 
@@ -792,6 +792,8 @@ class SubagentAttempt {
       messages: this.messages, summary, identity: this.identity, native: this.native,
       budgetTokens: this.researchLimit - this.compactionReserve - (this.native ? this.toolTokens : 0),
       followup: this.input.run.followup, direction: this.direction,
+      projectInstructions: this.input.projectInstructions,
+      subagentIndex: this.input.subagentIndex,
     });
     this.messages.splice(0, this.messages.length, ...next);
     this.meter.invalidate();
@@ -839,12 +841,14 @@ async function resolveRoot(input: SubagentWorkerInput): Promise<string> {
 async function buildAttemptWorkerInput(input: SubagentWorkerInput, leaseId: string | undefined): Promise<SubagentWorkerInput> {
   const scopeContext = input.run.role ? scopeContextMessage(await loadScopeForSession(input.run.parentSessionId)) : undefined;
   const { block: projectInstructions } = await loadAgentInstructions({ cwd: input.run.cwd });
+  const subagentIndex = loadSubagentIndexBlock([input.run.targetDir, input.run.cwd]);
   const hacker = Boolean(input.run.role) || input.identity === "hacker";
   const meta = hacker ? supermanSkillMeta() : undefined;
   const supermanSkillBlock = hacker && !input.run.role ? await loadSupermanSkillContextBlock() : undefined;
   return {
     ...input,
     projectInstructions,
+    ...(subagentIndex ? { subagentIndex } : {}),
     ...(leaseId ? { responderLeaseId: leaseId } : {}),
     ...(scopeContext ? { scopeContext } : {}),
     ...(meta ? { supermanDir: meta.dir, supermanFile: meta.file } : {}),
