@@ -66,6 +66,8 @@ describe("implementation tool confinement", () => {
     "sudo git clean -fdx",
     "find . -name '*.orig' -exec git rm {} \\;",
     "bash <<'EOF'\ngit reset --hard\nEOF",
+    "2>/dev/null bash <<'EOF'\ngit reset --hard\nEOF",
+    "cat <<'EOF' | >log.txt bash\ngit checkout -- .\nEOF",
     "git -C packages/lib rebase main",
     "git stash",
     "git stash pop",
@@ -96,7 +98,7 @@ describe("implementation tool confinement", () => {
   });
 
   const DEPENDENCY_CHANGES = [
-    "npm i", "npm install left-pad", "npm ci", "pnpm add zod", "yarn", "yarn add react", "bun install",
+    "npm i", "npm install left-pad", "npm ci", "pnpm add zod", "yarn", "yarn --frozen-lockfile", "yarn add react", "bun install",
     "pip install requests", "pip3 uninstall requests", "python -m pip install requests", "python3 -m pip install -e .", "uv pip install httpx",
     "uv add httpx", "poetry add httpx", "pipenv install", "cargo add serde", "go get example.com/x", "go mod tidy",
     "gem install rails", "bundle install", "composer require monolog/monolog", "dotnet add package Serilog",
@@ -107,7 +109,7 @@ describe("implementation tool confinement", () => {
       .rejects.toThrow("Installing from a worktree changes the main tree's dependencies. Report the needed change under Handoff.");
   });
 
-  it.each(["npm run build", "pnpm test", "yarn test", "cargo test", "go test ./...", "uv run pytest", "python3 -m pytest", "pip list"])(
+  it.each(["npm run build", "pnpm test", "yarn test", "yarn --version", "yarn -v", "yarn --help", "cargo test", "go test ./...", "uv run pytest", "python3 -m pytest", "pip list"])(
     "runs package scripts and checks that leave dependencies alone: %j",
     async command => {
       await expect(prepareImplementCall(context(), { name: "shell.exec", args: { command } })).resolves.toMatchObject({ name: "shell.exec" });
@@ -167,6 +169,20 @@ describe("implementation tool confinement", () => {
     };
     await expect(executeImplementCall(ctx, prepared, execute, { signal: stop.signal })).rejects.toThrow("stopped");
     expect(onMutation).toHaveBeenCalledWith(join(source, "src/auth/a.ts"));
+  });
+
+  it("does not write when cancellation arrives while the claim is being granted", async () => {
+    const stop = new AbortController();
+    const grantClaims = vi.fn(async () => {
+      stop.abort(new Error("stopped"));
+      return { ok: true as const };
+    });
+    const ctx: ImplementCallContext = { ...context(), workspace: { isolation: "shared", source, checkout: source, cwd: source }, grantClaims };
+    const prepared = await prepareImplementCall(ctx, { name: "fs.write", args: { path: "src/auth/new.ts", content: "x" } });
+    const execute = vi.fn(async () => ({ ok: true, output: "written" }));
+    await expect(executeImplementCall(ctx, prepared, execute, { signal: stop.signal })).rejects.toThrow("stopped");
+    expect(grantClaims).toHaveBeenCalledOnce();
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("exposes only coding tools", () => {

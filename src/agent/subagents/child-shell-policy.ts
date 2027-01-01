@@ -57,6 +57,7 @@ const GO_MOD_ACTIONS = new Set(["tidy", "edit", "vendor"]);
 const PIP = /^pip\d*(?:\.\d+)?$/;
 const PYTHON = /^python\d*(?:\.\d+)?$/;
 
+const YARN_QUERIES: ReadonlySet<string> = new Set(["--version", "-v", "--help", "-h"]);
 const DEPENDENCY_REFUSAL = "Installing from a worktree changes the main tree's dependencies. Report the needed change under Handoff.";
 
 function gitRefusalText(subcommand: string): string {
@@ -110,7 +111,7 @@ function changesDependencies(name: string, args: readonly string[]): boolean {
   if (pip !== undefined) return PIP_ACTIONS.has(pip);
   if (name === "go") return goChangesModules(args);
   const action = firstAction(args);
-  if (action === undefined) return name === "yarn";
+  if (action === undefined) return name === "yarn" && !args.some((arg) => YARN_QUERIES.has(arg));
   return DEPENDENCY_ACTIONS[name]?.has(action) === true;
 }
 
@@ -155,11 +156,14 @@ function wordsVerdict(words: readonly PermissionWord[], check: CommandCheck, win
   return script === undefined ? undefined : commandVerdict(script, check, name === "cmd", depth + 1);
 }
 
+function runsShell(words: readonly PermissionWord[]): boolean {
+  const plain = withoutRedirects(words);
+  return SHELLS.has(commandName(plain[commandIndex(plain)]));
+}
+
 function heredocRunsInShell(segments: readonly PermissionSegment[], index: number): boolean {
-  const own = segments[index]!;
   const next = segments[index + 1];
-  const pipedIntoShell = next !== undefined && next.piped && SHELLS.has(commandName(next.words[commandIndex(next.words)]));
-  return pipedIntoShell || SHELLS.has(commandName(own.words[commandIndex(own.words)]));
+  return runsShell(segments[index]!.words) || (next !== undefined && next.piped && runsShell(next.words));
 }
 
 function heredocVerdict(segments: readonly PermissionSegment[], index: number, check: CommandCheck, windowsShell: boolean, depth: number): string | undefined {

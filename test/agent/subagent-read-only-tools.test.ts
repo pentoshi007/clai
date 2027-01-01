@@ -171,6 +171,8 @@ describe("research shell gate", () => {
 
   it("runs a glob at the cwd as ./ so an expansion cannot become an option", async () => {
     await expect(executed("grep foo *.ts")).resolves.toBe("grep foo ./*.ts");
+    await expect(executed("rg foo [-]*")).resolves.toBe("rg foo ./[-]*");
+    await expect(executed("ls [ab].md 'x[1]'")).resolves.toBe("ls ./[ab].md 'x[1]'");
     await expect(executed("ls *.md src/*.md '*.txt'")).resolves.toBe("ls ./*.md src/*.md '*.txt'");
   });
 
@@ -187,6 +189,8 @@ describe("research shell gate", () => {
     "git tag v2",
     "git config user.name x",
     "git stash",
+    "git stash show --output=notes.txt",
+    "git stash list --output=notes.txt",
     "ls {a,{b,c}}",
     "echo x > out.txt",
     "rg foo src &",

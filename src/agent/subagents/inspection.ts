@@ -49,13 +49,18 @@ function readsConfig(args: readonly string[]): boolean {
   return flags.some(arg => CONFIG_READS.test(arg)) && flags.every(arg => CONFIG_READS.test(arg) || CONFIG_OPTIONS.test(arg));
 }
 
+function readsStash(args: readonly string[]): boolean {
+  const [action] = args;
+  return (action === "list" || action === "show") && !args.some((arg) => gitEffect("stash", arg));
+}
+
 function listsGitState(subcommand: string, args: readonly string[]): boolean | undefined {
   switch (subcommand) {
     case "branch": return refListing(args, BRANCH_LIST_FLAGS);
     case "tag": return refListing(args, TAG_LIST_FLAGS);
     case "remote": return args.length === 0 || (args.length === 1 && args[0] === "-v");
     case "config": return readsConfig(args);
-    case "stash": return args[0] === "list" || args[0] === "show";
+    case "stash": return readsStash(args);
     case "worktree": return args[0] === "list";
     default: return undefined;
   }
@@ -164,7 +169,7 @@ function rewriteCwdGlobs(command: string): string {
   let wordStart = true;
   for (let match = tokens.exec(command); match; match = tokens.exec(command)) {
     const token = match[0];
-    if (wordStart && (token === "*" || token === "?")) output += "./";
+    if (wordStart && (token === "*" || token === "?" || token === "[")) output += "./";
     output += token;
     wordStart = token.length === 1 && WORD_BOUNDARY.test(token);
   }

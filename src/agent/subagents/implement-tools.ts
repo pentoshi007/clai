@@ -310,6 +310,7 @@ export async function executeImplementCall(
   const clearance = context.engagement ? await checkChildEngagement(call, context.engagement) : NO_ENGAGEMENT;
   try {
     const claimed = await grantWrite(context, call);
+    options.signal?.throwIfAborted();
     const { result, note } = await runCall(context, call, execute, options);
     if (result.ok && MUTATIONS.has(call.name)) recordMutations(context, call);
     options.signal?.throwIfAborted();
