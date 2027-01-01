@@ -84,6 +84,15 @@ describe("target-specific release bundles", () => {
     expect(workflow).toContain("bun run scripts/build.ts --target ${{ matrix.target }}");
     expect(workflow).not.toContain("Install all @opentui/core");
   });
+
+  it("keeps Bun's compile cache on the Windows runner's work drive so the baseline download can be moved into it", () => {
+    const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
+    const start = workflow.indexOf("- name: Standalone executable smoke");
+    const end = workflow.indexOf("- name:", start + 1);
+    const step = workflow.slice(start, end < 0 ? undefined : end);
+    expect(step).toContain("bun run scripts/build.ts --target");
+    expect(step).toContain("BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-install-cache");
+  });
 });
 
 describe("stable OpenTUI native library", () => {
