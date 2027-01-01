@@ -43,6 +43,7 @@ import { isSubagentContextLimit } from "./context-limit.js";
 import { excerpt, TOOL_ACTIVITY_CHARS, TOOL_ACTIVITY_LIMIT } from "./diagnostics.js";
 import {
   discardedFiles,
+  mergedFiles,
   integrateSubagentWorkspace,
   prepareSubagentWorkspace,
   rebaseSubagentWorkspace,
@@ -134,7 +135,7 @@ function resumableCheckpoint(saved: SubagentCheckpoint | undefined, identity: Id
 }
 const fingerprint = (parentSessionId: string, assignment: SubagentAssignment): string => createHash("sha256").update(JSON.stringify([
   parentSessionId, assignment.prompt, assignment.context ?? "", assignment.cwd, assignment.provider, assignment.model,
-  modeOf(assignment), assignment.scope ?? [], assignment.role ?? "", assignment.targetDir ?? "",
+  modeOf(assignment), assignment.scope ?? [], implementOptions(assignment), assignment.role ?? "", assignment.targetDir ?? "",
   assignment.targetScope ?? null, assignment.requiredReferences ?? [], assignment.parentFindingIds ?? [], assignment.cleanRoom ?? false,
 ])).digest("hex");
 
@@ -1887,18 +1888,24 @@ export class SubagentManager {
 
   private async integrateCheckout(run: SubagentRun, workspace: SubagentWorkspace, mode: { readonly hold?: boolean; readonly force?: boolean; readonly markers?: boolean }): Promise<SubagentIntegration> {
     await this.workspaces.lease?.(workspace, run.parentSessionId).catch(() => undefined);
-    const patch = this.store?.patchPath?.(run.parentSessionId, run.id);
-    const scope = run.scope && [...run.scope, ...run.claims ?? []];
+    const patch = this.patchPath(run);
+    const scope = run.scope && [...run.scope, ...run.claims ?? [], ...run.sharedFiles ?? []];
     const integration = await this.workspaces.integrate(workspace, { label: `subagent:${run.title}`, scope, patch, ...mode });
-    if (integration.status === "applied") {
-      for (const { path } of integration.files) noteMerge(run.title, resolve(workspace.source, path));
-    }
+    for (const { path } of mergedFiles(integration)) noteMerge(run.title, resolve(workspace.source, path));
     await this.syncCheckoutPatch(run, workspace, integration);
     return this.cleanupIntegratedWorkspace(workspace, integration);
   }
 
+  private patchPath(run: SubagentRun): string | undefined {
+    try {
+      return this.store?.patchPath?.(run.parentSessionId, run.id);
+    } catch {
+      return undefined;
+    }
+  }
+
   private async syncCheckoutPatch(run: SubagentRun, workspace: SubagentWorkspace, integration: SubagentIntegration): Promise<void> {
-    const patch = this.store?.patchPath?.(run.parentSessionId, run.id);
+    const patch = this.patchPath(run);
     if (patch) await this.workspaces.syncPatch?.(workspace, integration, patch).catch(() => undefined);
   }
 

@@ -10,6 +10,8 @@ import {
   rebaseSubagentWorkspace,
   removeSubagentWorkspace,
   rewriteWorkspaceCommand,
+  discardedFiles,
+  mergedFiles,
   sourcePath,
   sweepSubagentWorktrees,
   syncCheckoutPatch,
@@ -113,6 +115,8 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
     const scope = [join(repo, "a.txt")];
     const held = await integrateSubagentWorkspace(workspace, { label: "worker", scope });
     expect(held).toMatchObject({ status: "held", patchTruncated: true, strays: ["b.txt"] });
+    expect(mergedFiles(held).map(({ path }) => path)).toEqual(["a.txt"]);
+    expect(discardedFiles(held).map(({ path }) => path)).toEqual(["b.txt"]);
     expect(held.patch?.length).toBeLessThanOrEqual(16_000);
     expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("large\n".repeat(65_536));
     expect(readFileSync(join(repo, "b.txt"), "utf8")).toBe("uncommitted\n");
@@ -153,13 +157,15 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
     expect(existsSync(join(repo, "e.txt"))).toBe(false);
   });
 
-  it("merges nothing for an unfinished attempt and lists its strays", async () => {
+  it("merges nothing for an unfinished attempt and keeps every change held", async () => {
     const workspace = await prepare("strays-3");
     writeFileSync(join(workspace.checkout, "a.txt"), "ONE\ntwo\nthree\nfour\nfive\n");
     writeFileSync(join(workspace.checkout, "e.txt"), "stray\n");
     const result = await integrateSubagentWorkspace(workspace, { label: "x", scope: [join(repo, "a.txt")], hold: true });
-    expect(result).toMatchObject({ status: "held", strays: ["e.txt"] });
+    expect(result).toMatchObject({ status: "held" });
+    expect(result.strays).toBeUndefined();
     expect(result.detail).toBeUndefined();
+    expect(discardedFiles(result).map(({ path }) => path)).toEqual(["a.txt", "e.txt"]);
     expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\ntwo\nthree\nfour\nfive\n");
   });
 
@@ -311,9 +317,9 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
     git(repo, "add", "a.txt");
     expect(await integrateSubagentWorkspace(workspace, { label: "x", patch })).toEqual({
       status: "failed", files: [],
-      detail: `The isolated checkout no longer exists. Its changes are saved in ${patch}; apply them with git apply --3way ${patch}.`,
+      detail: `The isolated checkout no longer exists. Its changes are saved in ${patch}; apply them with git -C "${repo}" apply --3way "${patch}".`,
     });
-    git(repo, "apply", "--3way", patch);
+    execFileSync("git", ["-C", repo, "apply", "--3way", patch], { cwd: join(repo, "node_modules") });
     expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("ONE\ntwo\nthree\nFOUR\nfive\n");
     expect(readFileSync(join(repo, "image.bin"))).toEqual(binary);
     await syncCheckoutPatch(workspace, { status: "discarded", files: [] }, patch);

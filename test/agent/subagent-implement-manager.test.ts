@@ -71,7 +71,7 @@ function harness(integration: SubagentIntegration = { status: "applied", files: 
   });
   manager.setEnabled(true);
   managers.push(manager);
-  return { manager, work, ops, requestSecret };
+  return { manager, work, ops, requestSecret, store };
 }
 
 const managers: SubagentManager[] = [];
@@ -277,6 +277,39 @@ describe("implementation subagents in the manager", () => {
     work[0]!.resolve(REPORT);
     await manager.wait(first.id);
     expect(manager.start(implement("auth", "src/auth")).id).not.toBe(first.id);
+  });
+
+  it("treats a start with a different write policy as a new assignment, and an explicit default as the same", async () => {
+    const { manager } = harness();
+    const first = manager.start(implement("policy", "src/policy"));
+    expect(manager.start({ ...implement("policy", "src/policy"), isolation: "shared" }).id).toBe(first.id);
+    expect(() => manager.start({ ...implement("policy", "src/policy"), fixedScope: true })).toThrow(/overlap/i);
+    expect(() => manager.start({ ...implement("policy", "src/policy"), sharedFiles: [resolve(cwd, "src/index.ts")] })).toThrow(/overlap/i);
+  });
+
+  it("names the files a partial merge wrote and merges declared shared files with the scope", async () => {
+    const shared = resolve(cwd, "src/routes.ts");
+    const { manager, work, ops } = harness({
+      status: "held", strays: ["docs/partial-merge.md"],
+      files: [{ path: "src/partial/merged.ts", change: "modified" }, { path: "docs/partial-merge.md", change: "added" }],
+    });
+    const run = manager.start({ ...implement("partial", "src/partial"), sharedFiles: [shared] });
+    await settle();
+    work[0]!.resolve(REPORT);
+    await manager.wait(run.id);
+    await settle();
+    expect(ops.integrate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ scope: expect.arrayContaining([shared]) }));
+    expect(fileVersions.writerOf(fileKey(resolve(cwd, "src/partial/merged.ts")))).toBe("partial (merge)");
+    expect(fileVersions.writerOf(fileKey(resolve(cwd, "docs/partial-merge.md")))).toBeUndefined();
+  });
+
+  it("settles a worktree child when its patch path cannot be resolved", async () => {
+    const { manager, work, store } = harness();
+    store.patchPath = () => { throw new Error("Unsafe subagent history directory"); };
+    const run = manager.start(implement("patchless", "src/patchless"));
+    await settle();
+    work[0]!.resolve(REPORT);
+    await expect(manager.wait(run.id)).resolves.toMatchObject({ status: "completed", integration: { status: "applied" } });
   });
 
   it("gives write-capable children a guard, counts their attempt as writer activity and names merged files", async () => {

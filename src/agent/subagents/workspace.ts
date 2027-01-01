@@ -400,22 +400,22 @@ async function applyPlans(workspace: SubagentWorkspace, writes: readonly Planned
   }
 }
 
-async function missingCheckout(patch: string | undefined): Promise<SubagentIntegration> {
+async function missingCheckout(source: string, patch: string | undefined): Promise<SubagentIntegration> {
   const saved = patch !== undefined && await exists(patch);
   const detail = saved
-    ? `The isolated checkout no longer exists. Its changes are saved in ${patch}; apply them with git apply --3way ${patch}.`
+    ? `The isolated checkout no longer exists. Its changes are saved in ${patch}; apply them with git -C "${source}" apply --3way "${patch}".`
     : "The isolated checkout no longer exists; its changes cannot be integrated.";
   return Object.freeze({ status: "failed", files: Object.freeze([]), detail });
 }
 
 export async function integrateSubagentWorkspace(workspace: SubagentWorkspace, options: IntegrateOptions): Promise<SubagentIntegration> {
   if (workspace.isolation === "shared") return Object.freeze({ status: "direct", files: Object.freeze([]) });
-  if (!(await exists(workspace.checkout))) return missingCheckout(options.patch);
+  if (!(await exists(workspace.checkout))) return missingCheckout(workspace.source, options.patch);
   const captured = await captureChanges(workspace, options.signal);
   const summary = changeSummary(captured);
   if (!captured.raw.length) return Object.freeze({ status: "none", ...summary });
+  if (options.hold) return Object.freeze({ status: "held", ...summary });
   const { inside, strays } = partitionByScope(captured.raw, options.force ? undefined : options.scope, workspace.source);
-  if (options.hold) return Object.freeze({ status: "held", ...summary, ...strayField(strays) });
   const merge = await planChanges(workspace, inside, options);
   if (merge.unresolved.length || merge.skipped.length) return conflictResult(summary, merge, options);
   await applyPlans(workspace, merge.writes);
@@ -434,6 +434,12 @@ export function discardedFiles(integration: SubagentIntegration | undefined): re
   const strays = new Set(integration?.strays ?? []);
   const files = integration?.files ?? [];
   return strays.size ? Object.freeze(files.filter((file) => strays.has(file.path))) : files;
+}
+
+export function mergedFiles(integration: SubagentIntegration): readonly SubagentFileChange[] {
+  if (integration.status === "applied") return integration.files;
+  const strays = new Set(integration.strays ?? []);
+  return integration.status === "held" && strays.size ? Object.freeze(integration.files.filter((file) => !strays.has(file.path))) : [];
 }
 
 export async function workspaceAvailable(workspace: SubagentWorkspace): Promise<boolean> {
