@@ -1,13 +1,31 @@
 
 import { spawnSync } from "node:child_process";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { createRequire } from "node:module";
+import { delimiter, dirname, join } from "node:path";
 
 import { homedir } from "node:os";
 import { updateOriginEnvironment } from "./update-origin.js";
 
 export function isBunRuntime(): boolean {
   return typeof (globalThis as { Bun?: unknown }).Bun !== "undefined";
+}
+
+export function bundledBunPackage(platform: NodeJS.Platform = process.platform, arch: string = process.arch): string | undefined {
+  const supportedPlatform = platform === "darwin" || platform === "linux";
+  const supportedArch = arch === "arm64" || arch === "x64";
+  if (!supportedPlatform || !supportedArch) return undefined;
+  return `@oven/bun-${platform}-${arch === "arm64" ? "aarch64" : "x64-baseline"}`;
+}
+
+function bundledBunExecutable(): string | undefined {
+  const name = bundledBunPackage();
+  if (!name) return undefined;
+  try {
+    return join(dirname(createRequire(import.meta.url).resolve(`${name}/package.json`)), "bin", "bun");
+  } catch {
+    return undefined;
+  }
 }
 
 export function findBunExecutable(): string | undefined {
@@ -26,6 +44,7 @@ export function findBunExecutable(): string | undefined {
     : undefined;
 
   const candidates = [
+    bundledBunExecutable(),
     fromEnv,
     claiBin,
     bunHomeBin,
@@ -197,4 +216,10 @@ export function isOpenTuiFfiError(error: unknown): boolean {
   return /OpenTUI native FFI|native FFI is not available|Bun-only|@opentui\/core|Failed to initialize OpenTUI/i.test(
     msg,
   );
+}
+
+export function openTuiFailureReason(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const firstLine = (message.split("\n", 1)[0] ?? "").replace(/^Failed to initialize OpenTUI render library:\s*/, "").trim();
+  return firstLine.length > 160 ? `${firstLine.slice(0, 159)}…` : firstLine;
 }

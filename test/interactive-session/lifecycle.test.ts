@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -427,9 +427,9 @@ describe("Property 18: closing rejects later input and finalizes once", () => {
     const transport = factory.last();
     transport.emit("bye\n");
     transport.emitExit({ code: 3 });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    const session = manager.status({ ownerId: OWNER, id: started.sessionId }).session;
-    expect(session.state).toBe("exited");
+    const status = () => manager.status({ ownerId: OWNER, id: started.sessionId }).session;
+    await vi.waitFor(() => expect(status().state).toBe("exited"));
+    const session = status();
     expect(session.processOutcome?.exitCode).toBe(3);
     expect(session.terminationReason).toBe("process-exit");
     expect(transport.disposed).toBe(1);

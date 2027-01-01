@@ -23,6 +23,18 @@ mirror_base="${CLAI_DOWNLOAD_BASE:-https://downloads.clai.aniketpandey.website}"
 mirror_base="${mirror_base%/}"
 no_mirror="${CLAI_NO_MIRROR:-0}"
 
+fetch() {
+  if command -v curl >/dev/null 2>&1 && curl -fsSL "$1" -o "$2"; then
+    return 0
+  fi
+  command -v wget >/dev/null 2>&1 && wget -q -O "$2" "$1"
+}
+
+if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+  echo "clai needs curl or wget to download the release. Install one of them and retry." >&2
+  exit 1
+fi
+
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"
 arch="$(uname -m)"
 case "$arch" in
@@ -36,6 +48,16 @@ case "$os" in
   linux) platform="linux" ;;
   *) echo "Unsupported OS: $os. Use install.ps1 for Windows." >&2; exit 1 ;;
 esac
+
+if [ "$platform" = "darwin" ] && [ "$arch" = "x64" ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = "1" ]; then
+  arch="arm64"
+fi
+
+if [ "$platform" = "linux" ] && ldd --version 2>&1 | grep -qi musl; then
+  echo "This system uses musl libc (for example Alpine Linux); clai release binaries need glibc." >&2
+  echo "Install the npm package instead (Classic UI on musl): npm i -g @pentoshi/clai" >&2
+  exit 1
+fi
 
 name="clai-bun-${platform}-${arch}"
 sum_name="${name}.sha256"
@@ -62,15 +84,15 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 download() {
-  if [ "$no_mirror" != "1" ] && curl -fsSL "${mirror_url}$1" -o "$2"; then
+  if [ "$no_mirror" != "1" ] && fetch "${mirror_url}$1" "$2"; then
     return 0
   fi
-  curl -fsSL "${gh_url}$1" -o "$2"
+  fetch "${gh_url}$1" "$2"
 }
 
 checksum() {
-  if ! curl -fsSL "$1" -o "$work/checksum"; then
-    [ "$no_mirror" != "1" ] && curl -fsSL "$2" -o "$work/checksum" || return 1
+  if ! fetch "$1" "$work/checksum"; then
+    [ "$no_mirror" != "1" ] && fetch "$2" "$work/checksum" || return 1
   fi
   awk 'NR == 1 && length($1) == 64 && $1 !~ /[^0-9a-fA-F]/ {print tolower($1); ok=1} END {exit !ok}' "$work/checksum"
 }
@@ -118,19 +140,29 @@ fi
 
 chmod +x "$tmp"
 
-if [ -w "$bin_dir" ]; then
+if mkdir -p "$bin_dir" 2>/dev/null && [ -w "$bin_dir" ]; then
   mv "$tmp" "$bin_dir/clai"
-else
+elif command -v sudo >/dev/null 2>&1; then
   echo "Installing to $bin_dir (requires sudo)..."
+  sudo mkdir -p "$bin_dir"
   sudo mv "$tmp" "$bin_dir/clai"
+else
+  echo "⚠ $bin_dir is not writable and sudo is not available; installing to \$HOME/.local/bin instead."
+  bin_dir="$HOME/.local/bin"
+  mkdir -p "$bin_dir"
+  mv "$tmp" "$bin_dir/clai"
 fi
 
 if installed_version="$("$bin_dir/clai" --version 2>/dev/null)"; then
   echo "✓ Verified: $installed_version"
 else
-  echo "⚠ Binary installed but could not verify. Try: clai --version"
+  echo "⚠ Binary installed but could not verify. Try: $bin_dir/clai --version"
 fi
 
 echo "✓ Installed clai to $bin_dir/clai"
+case ":${PATH:-}:" in
+  *":$bin_dir:"*) ;;
+  *) echo "  $bin_dir is not on PATH. Add it with: export PATH=\"$bin_dir:\$PATH\"" ;;
+esac
 echo "  Run 'clai' to get started."
 echo "  For help: clai --help  |  Diagnostics: clai doctor"

@@ -64,7 +64,7 @@ describe("hacker orchestration overlay", () => {
     expect(developer.routeToolNames("openai", "gpt-5")).not.toContain("turn.end");
   });
 
-  it("enforces turn.end in hacker orchestration, blocks reasons 1-3 while work remains, and allows follow-up reason 4", async () => {
+  it("allows turn.end with an advisory note when orchestration state remains and records follow-up reason 4", async () => {
     const base = {
       identity: "hacker" as const, isPlanMode: false, mode: "agent" as const, informationalQuery: false, idleOrSocialPrompt: false,
       narrowNmapOperation: false, pentestLikeTurn: true, pentestSession: true, messages: [],
@@ -78,12 +78,13 @@ describe("hacker orchestration overlay", () => {
       onOrchestratedTurnEnd: (reason: string) => { recorded = reason; },
       showCall: () => undefined, recordAttempt: () => undefined, emitToolResult: () => undefined, writeToolOutput: () => undefined,
     } as unknown as MetaToolPorts;
-    const blocked = await runMetaTool(busyPorts, { name: "turn.end", args: { reason: "1", summary: "done" } });
-    expect(blocked.kind).toBe("handled");
-    if (blocked.kind === "handled") {
-      expect(blocked.result.ok).toBe(false);
-      expect(blocked.result.contextOutput).toContain("while orchestration work remains");
+    const noted = await runMetaTool(busyPorts, { name: "turn.end", args: { reason: "1", summary: "done" } });
+    expect(noted.kind).toBe("handled");
+    if (noted.kind === "handled") {
+      expect(noted.result.ok).toBe(true);
+      expect(noted.result.contextOutput).toContain("remaining orchestration state");
     }
+    expect(recorded).toBe("exhaustive_no_findings");
     const followup = await runMetaTool(busyPorts, { name: "turn.end", args: { reason: "4", summary: "answered" } });
     expect(followup.kind).toBe("handled");
     if (followup.kind === "handled") expect(followup.result.ok).toBe(true);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   isBunRuntime,
   isOpenTuiFfiError,
+  openTuiFailureReason,
   openTuiRuntimeHint,
 } from "../../src/os/bun-runtime.js";
 
@@ -26,5 +27,13 @@ describe("OpenTUI runtime helpers", () => {
     const hint = openTuiRuntimeHint();
     expect(hint).toMatch(/Bun/);
     expect(hint).toMatch(/classic/i);
+  });
+
+  it("reduces an OpenTUI load failure to its first, bounded line", () => {
+    const error = new Error(
+      'Failed to initialize OpenTUI render library: Failed to open library "/tmp/.a-0.so": failed to map segment from shared object\n    at dlopen',
+    );
+    expect(openTuiFailureReason(error)).toBe('Failed to open library "/tmp/.a-0.so": failed to map segment from shared object');
+    expect(openTuiFailureReason("x".repeat(400))).toHaveLength(160);
   });
 });

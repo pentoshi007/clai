@@ -7,11 +7,9 @@ import {
   evaluateEngagementAction,
 } from "../../safety/engagement-policy.js";
 import { loadScopeForSession, scopeHasRules, scopeTargetStatus, type EngagementScope } from "../../store/scope.js";
-import { commandContainsNetworkScanner } from "../../safety/classifier.js";
 import { outOfScopeToolMessage } from "../scope-context.js";
 import { isCanonicalToolName } from "../../mcp/names.js";
 import { foldPathCase } from "../../os/case-folding.js";
-import { isMcpInvocation } from "../../tools/definitions.js";
 import type { ToolCall, ToolResult } from "../../types.js";
 import { assertFetchTargetAllowed, clearEngagementActions } from "./child-engagement.js";
 import { CreatedFiles } from "./hacker-created-files.js";
@@ -104,19 +102,6 @@ export function isOutboundTargetCall(call: ToolCall): boolean {
   return engagementActionsForToolCall(call).length > 0;
 }
 
-function hostKnown(target: string, scope: EngagementScope | undefined, knownHosts: ReadonlySet<string>): boolean {
-  if (knownHosts.has(normPath(target))) return true;
-  return Boolean(scope && scopeHasRules(scope) && scopeTargetStatus(target, scope) === "authorized");
-}
-
-function urlHostKnown(url: string, scope: EngagementScope | undefined, knownHosts: ReadonlySet<string>): boolean {
-  try {
-    return hostKnown(actionFromUrl({ url, method: "GET", phase: "enumeration", capability: "passive" }).target, scope, knownHosts);
-  } catch {
-    return false;
-  }
-}
-
 const CANONICAL_FINDING_FILE = /^f-\d+(?:-|\.|$)/i;
 const CONTAINER_DIRS: ReadonlySet<string> = new Set(["surfaces", "evidence", "findings", "shared"]);
 const WORKING_ROLES: ReadonlySet<HackerSubagentRole> = new Set(["hacker_recon", "hacker_tester", "hacker_validator"]);
@@ -140,23 +125,6 @@ function isAllowedContainerMkdir(parts: readonly string[]): boolean {
   if (head === "evidence") return isDraftEvidencePath(parts);
   if (head === "findings") return parts.length === 1 || isDraftFindingsPath(parts);
   return true;
-}
-
-export function isMainAgentTargetCall(call: ToolCall, scope: EngagementScope | undefined, knownTargetHosts: readonly string[]): boolean {
-  const known = new Set(knownTargetHosts.map((host) => normPath(host)));
-  if (call.name === "web.fetch") {
-    const url = typeof call.args.url === "string" ? call.args.url : "";
-    return Boolean(url && urlHostKnown(url, scope, known));
-  }
-  if (isMcpInvocation(call.name)) {
-    const urls: string[] = [];
-    collectUrls(call.args, urls);
-    return urls.some((url) => urlHostKnown(url, scope, known));
-  }
-  if (!SHELL_TOOLS.has(call.name)) return false;
-  const text = call.name === "terminal.send" ? call.args.text : call.args.command;
-  if (typeof text === "string" && commandContainsNetworkScanner(text)) return true;
-  return engagementActionsForToolCall(call).some((action) => hostKnown(action.target, scope, known));
 }
 
 export class HackerScopeGuard {

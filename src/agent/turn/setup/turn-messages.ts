@@ -13,6 +13,7 @@ import {
   upsertActiveSkillsMessage,
   upsertAgentInstructionsMessage,
   upsertKeyed,
+  upsertSubagentIndexMessage,
 } from "../../injected-blocks.js";
 import { isRequestContextSystemMessage, REQUEST_CONTEXT_PREFIX, upsertRequestContextMessage } from "../../../llm/system-messages.js";
 import { attachSupermanSkillToMemory } from "../../../skills/superman-auto.js";
@@ -31,6 +32,7 @@ export interface TurnMessagesInput {
   readonly inputTokenBudget: number | undefined;
   readonly stableSystemContent: (native: boolean) => string;
   readonly instructionsBlock: string | undefined;
+  readonly subagentIndexBlock?: string | undefined;
   readonly skillsBlock: string | undefined;
   readonly supermanSkillBlock?: string | undefined;
   readonly plan: SessionPlan | undefined;
@@ -143,6 +145,7 @@ export const composeTurnMessages = (input: TurnMessagesInput): TurnMessages => {
   upsertRequestContextMessage(messages, requestContextMessage, requestContext.revisions);
   upsertKeyed(messages, MCP_CONTEXT_PREFIX, mcpContext);
   upsertAgentInstructionsMessage(messages, input.instructionsBlock);
+  upsertSubagentIndexMessage(messages, input.subagentIndexBlock);
   upsertActiveSkillsMessage(messages, input.skillsBlock);
   if (input.identity === "hacker") {
     attachSupermanSkillToMemory(messages, input.supermanSkillBlock);

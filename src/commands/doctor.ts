@@ -10,8 +10,10 @@ import { canUseTui } from '../ui-core/bootstrap/can-use-tui.js';
 import {
   findBunExecutable,
   isBunRuntime,
+  openTuiFailureReason,
   openTuiRuntimeHint,
 } from '../os/bun-runtime.js';
+import { openTuiLibraryOutcome } from '../os/opentui-native.js';
 import {
   currentPlatformProbe,
   defaultUiForPlatform,
@@ -41,7 +43,7 @@ export async function runDoctor(): Promise<void> {
   console.log(`Config: ${getConfigPath()}`);
   console.log(`History: ${getHistoryPath()}`);
   console.log(`Sessions: ${getSessionsDir()}`);
-  printUiDiagnostics();
+  await printUiDiagnostics();
   await printRuntimeDependencies();
   console.log(`Package manager: ${pkgmgr.id}`);
   await printConfigDiagnostics();
@@ -57,7 +59,7 @@ export async function runDoctor(): Promise<void> {
   }
 }
 
-function printUiDiagnostics(): void {
+async function printUiDiagnostics(): Promise<void> {
   const probe = currentPlatformProbe();
   const selection = explainUiChoice({}, process.env, probe);
   const description = process.platform === 'win32' ? 'classic (Ink) only on Windows; noninteractive for pipes' : describeUiDefault();
@@ -77,15 +79,33 @@ function printUiDiagnostics(): void {
     console.log(
       `UI host: ${tuiGate.ok ? chalk.green('ok for full-screen TUI') : chalk.yellow(`unavailable — ${tuiGate.reason}`)}`,
     );
-    const bunPath = findBunExecutable();
-    if (isBunRuntime()) console.log(`OpenTUI runtime: ${chalk.green('Bun (native FFI ok)')}`);
-    else if (bunPath) console.log(`OpenTUI runtime: ${chalk.yellow(`Node — will re-exec ${bunPath} for TUI`)}`);
-    else {
-      console.log(`OpenTUI runtime: ${chalk.red('Bun missing — OpenTUI cannot start')}`);
-      console.log(chalk.dim(openTuiRuntimeHint().split('\n').slice(1).join('\n')));
-    }
+    if (isBunRuntime()) {
+      printOpenTuiNative(await import('../tui-v2/bootstrap/native-probe.js').then(
+        (probe) => probe.probeOpenTuiNative(),
+        (error: unknown) => openTuiFailureReason(error),
+      ));
+    } else printBunRuntime();
     console.log(chalk.dim('  OpenTUI: clai (Bun/native runtime)  ·  classic Ink UI: clai --classic'));
   }
+}
+
+function printOpenTuiNative(failure: string | undefined): void {
+  console.log(`OpenTUI runtime: Bun · native library ${failure ? chalk.red(`failed — ${failure}`) : chalk.green('loaded')}`);
+  const library = openTuiLibraryOutcome();
+  if (library) console.log(`OpenTUI library: ${library.path}`);
+  if (library?.cacheFailure) {
+    console.log(chalk.yellow(`  Could not cache it in the clai data directory (${library.cacheFailure}); Bun extracts it to the temp directory instead.`));
+  }
+}
+
+function printBunRuntime(): void {
+  const bunPath = findBunExecutable();
+  if (bunPath) {
+    console.log(`OpenTUI runtime: ${chalk.yellow(`Node — will re-exec ${bunPath} for TUI`)}`);
+    return;
+  }
+  console.log(`OpenTUI runtime: ${chalk.red('Bun missing — OpenTUI cannot start')}`);
+  console.log(chalk.dim(openTuiRuntimeHint().split('\n').slice(1).join('\n')));
 }
 
 async function printRuntimeDependencies(): Promise<void> {

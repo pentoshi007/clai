@@ -46,7 +46,7 @@ import {
   normalizeCompactionSummary,
 } from "../compaction-summary.js";
 import { DURABLE_ENVELOPE_PREFIX } from "../durable-envelope.js";
-import { latestKeyedBlock, upsertAgentInstructionsMessage } from "../injected-blocks.js";
+import { SUBAGENT_INDEX_PREFIX, latestKeyedBlock, upsertAgentInstructionsMessage, upsertSubagentIndexMessage } from "../injected-blocks.js";
 import { estimateMessagesTokens } from "../request-accounting.js";
 import { CompactionOverLimitError } from "../compaction/summary-request.js";
 import { restoreToolResultReferences } from "../reliability-policy.js";
@@ -350,11 +350,13 @@ function continuation(source: Source, summary: Summary, tiers: readonly TailPref
   head.push(memoryMessage(source, summary.text, history));
   if (prompt.durableState) head.push({ role: "system", content: prompt.durableState });
   const instructions = latestKeyedBlock(messages, AGENT_INSTRUCTIONS_PREFIX);
+  const subagentIndex = latestKeyedBlock(messages, SUBAGENT_INDEX_PREFIX);
   let compacted: ChatMessage[] = [];
   for (const tier of tiers) {
     compacted = [...head, ...trimContinuation(tail, protectedMessages, middle, tier)];
     restoreMcpCatalog(messages, compacted);
     upsertAgentInstructionsMessage(compacted, instructions);
+    upsertSubagentIndexMessage(compacted, subagentIndex);
     if (estimateMessagesTokens(compacted) <= POST_COMPACT_SOFT_UPPER_BAND_TOKENS) break;
   }
   collapseOversizedToolHistory(compacted);

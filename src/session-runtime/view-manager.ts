@@ -4,7 +4,7 @@ import type { ConfirmationPort } from "../app/ports/confirm-port.js";
 import type { QuestionPort } from "../app/ports/question-port.js";
 import type { SecretPort } from "../app/ports/secret-port.js";
 import { evaluateTui } from "../ui-core/bootstrap/can-use-tui.js";
-import { isBunRuntime, isOpenTuiFfiError } from "../os/bun-runtime.js";
+import { isBunRuntime, isOpenTuiFfiError, openTuiFailureReason } from "../os/bun-runtime.js";
 import type { RuntimeChildBridge } from "./child-bridge.js";
 import type { RuntimeTerminalOptions, RuntimeViewFrame } from "./types.js";
 import { RuntimeViewTerminal } from "./view-terminal.js";
@@ -39,7 +39,7 @@ async function mountView(services: AppServices, terminal: RuntimeViewTerminal, o
       return await mountOpenTuiRuntimeView(services, terminal, options.env);
     } catch (error) {
       if (!isOpenTuiFfiError(error)) throw error;
-      services.toast.show("OpenTUI unavailable; using Classic", { level: "warn" });
+      services.toast.show(`OpenTUI unavailable (${openTuiFailureReason(error)}); using Classic`, { level: "warn" });
     }
   }
   const { mountClassicRuntimeView } = await import("../classic/bootstrap/runtime-view.js");

@@ -20,6 +20,7 @@ import {
   RUNTIME_CHILD_ENV,
   RUNTIME_DISABLE_ENV,
   RUNTIME_HOST_ENV,
+  runtimeChildValue,
 } from "./launch.js";
 import {
   JsonFrameChannel,
@@ -604,7 +605,7 @@ function reportDetach(outcome: Extract<AttachOutcome, { kind: "detach" }>): void
 }
 
 function runtimeIneligibleReason(options: DurableInteractiveOptions): string | undefined {
-  if (process.env[RUNTIME_CHILD_ENV] === "1" || process.env[RUNTIME_HOST_ENV] !== undefined) {
+  if (runtimeChildValue(RUNTIME_CHILD_ENV) === "1" || process.env[RUNTIME_HOST_ENV] !== undefined) {
     return "the runtime connection is not available in this child process; reconnect with clai --resume";
   }
   if (process.env[RUNTIME_DISABLE_ENV] === "1") {

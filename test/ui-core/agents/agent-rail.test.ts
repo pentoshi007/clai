@@ -56,15 +56,23 @@ describe("agent rail", () => {
     for (const [count, height] of [[1, 30], [12, 60], [12, 45], [21, 30], [21, 12], [21, 3], [120, 60], [130, 20]] as const) {
       const { rows } = layout(fleet(count), height);
       expect(rows).toHaveLength(height);
-      for (const row of rows) expect(row.left + row.label + row.close + row.right).toHaveLength(AGENT_RAIL_WIDTH);
+      for (const row of rows) expect(row.left + row.label + row.close).toHaveLength(AGENT_RAIL_WIDTH);
     }
   });
 
-  it("fits three digit numbers by giving up the right border", () => {
-    expect(layout(fleet(130, 1), 20).rows.at(-1)).toMatchObject({ label: "▼117", right: "" });
+  it("runs the tab separators out to the screen edge", () => {
+    const { rows } = layout(fleet(1), 12);
+    expect(rows.map((row) => row.left + row.label + row.close)).toEqual([
+      "│ m ", "│ a ", "│ i ", "│ n ", "├───", "│ s ", "│ u ", "│ b ", "│ 1 ", "│ ✖ ", "├───", "│   ",
+    ]);
+    expect(rows[4]).toEqual({ left: "├", label: "───", close: "" });
+  });
+
+  it("fits three digit numbers by giving up the left border", () => {
+    expect(layout(fleet(130, 1), 20).rows.at(-1)).toMatchObject({ left: "", label: "▼117" });
     const rail = layout(fleet(120, 110), 20);
     const row = cells(rail).indexOf("110✖");
-    expect(rail.rows[row]).toMatchObject({ left: "│", label: "110", close: "✖", right: "" });
+    expect(rail.rows[row]).toMatchObject({ left: "", label: "110", close: "✖" });
     expect(agentRailAction(rail, row, 2)).toMatchObject({ kind: "activate", id: "child-110" });
     expect(agentRailAction(rail, row, AGENT_RAIL_WIDTH - 1)).toMatchObject({ kind: "close", id: "child-110" });
   });
@@ -107,7 +115,7 @@ describe("agent rail", () => {
     expect(cells(end)[5]).toBe("▲ 9");
     expect(listed(end).at(-1)).toBe("child-21");
     expect(agentRailAction(end, 6, 1)).toEqual({ kind: "activate", id: "child-10", start: 9 });
-    expect(agentRailAction(end, 6, AGENT_RAIL_WIDTH - 2)).toEqual({ kind: "close", id: "child-10", start: 9 });
+    expect(agentRailAction(end, 6, AGENT_RAIL_WIDTH - 1)).toEqual({ kind: "close", id: "child-10", start: 9 });
   });
 
   it("keeps the active agent in view until the list is scrolled", () => {

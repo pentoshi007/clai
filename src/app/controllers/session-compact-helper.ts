@@ -43,6 +43,13 @@ import {
   OperationLedger,
   singleAdmissionOperationPolicy,
 } from "../../llm/operation-ledger.js";
+import {
+  AGENT_INSTRUCTIONS_PREFIX,
+  SUBAGENT_INDEX_PREFIX,
+  isClearedKeyedBlock,
+  upsertAgentInstructionsMessage,
+  upsertSubagentIndexMessage,
+} from "../../agent/injected-blocks.js";
 import type {
   AnyAppEvent,
   AppEventPayloads,
@@ -91,6 +98,8 @@ interface RunSessionCompactionOptions {
   readonly signal: AbortSignal;
   readonly purpose?: "default" | "plan-implement" | undefined;
   readonly durableEnvelope?: string | undefined;
+  readonly agentInstructionsBlock?: string | undefined;
+  readonly subagentIndexBlock?: string | undefined;
   readonly provider: ProviderId | undefined;
   readonly model: string | undefined;
   readonly identity?: Identity | undefined;
@@ -304,14 +313,51 @@ function sessionSummary(
   };
 }
 
+function isExplicitlyCleared(messages: readonly ChatMessage[], prefix: string): boolean {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]!;
+    if (message.role === "system" && message.content.startsWith(prefix)) {
+      return isClearedKeyedBlock(message.content);
+    }
+  }
+  return false;
+}
+
+function replaceBlock(
+  messages: ChatMessage[],
+  prefix: string,
+  block: string,
+  upsert: (target: ChatMessage[], value: string | undefined) => void,
+): void {
+  const kept = messages.filter(message => message.role !== "system" || !message.content.startsWith(prefix));
+  upsert(kept, block);
+  messages.splice(0, messages.length, ...kept);
+}
+
+function attachManualCompactionBlocks(
+  result: CompactResult,
+  sourceHistory: readonly ChatMessage[],
+  options: RunSessionCompactionOptions,
+): CompactResult {
+  if (!result.summarized) return result;
+  const messages = [...result.messages];
+  if (options.agentInstructionsBlock && !isExplicitlyCleared(sourceHistory, AGENT_INSTRUCTIONS_PREFIX)) {
+    replaceBlock(messages, AGENT_INSTRUCTIONS_PREFIX, options.agentInstructionsBlock, upsertAgentInstructionsMessage);
+  }
+  if (options.subagentIndexBlock && !isExplicitlyCleared(sourceHistory, SUBAGENT_INDEX_PREFIX)) {
+    replaceBlock(messages, SUBAGENT_INDEX_PREFIX, options.subagentIndexBlock, upsertSubagentIndexMessage);
+  }
+  return { ...result, messages };
+}
+
 async function compactSessionSource(options: RunSessionCompactionOptions, source: ReturnType<typeof sessionSource>) {
   const operation = new OperationLedger(singleAdmissionOperationPolicy("compaction", 2));
   const supermanSkillBlock = options.identity === "hacker"
     ? await loadSupermanSkillContextBlock(options.skillScanInput)
     : undefined;
-  const execute = (forcePrefixSlice: boolean) => {
+  const execute = async (forcePrefixSlice: boolean) => {
     const replay = forcePrefixSlice ? undefined : source.replayRequest;
-    return compactMessagesWithSummary(source.history, sessionSummary(options, source, operation, replay), {
+    const compacted = await compactMessagesWithSummary(source.history, sessionSummary(options, source, operation, replay), {
       budgetTokens: 0,
       keepRecent: options.keepRecent,
       purpose: options.purpose,
@@ -324,6 +370,7 @@ async function compactSessionSource(options: RunSessionCompactionOptions, source
       ...(options.orchestration ? { orchestration: true } : {}),
       ...(supermanSkillBlock ? { supermanSkillBlock } : {}),
     });
+    return attachManualCompactionBlocks(compacted, source.history, options);
   };
   try {
     return await execute(false);

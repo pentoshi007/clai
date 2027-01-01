@@ -1,20 +1,34 @@
-import { existsSync, lstatSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import type { ChatMessage } from "../../types.js";
-import { appendJsonlLine, ensurePrivateDir, readSafeJson, writeAtomicBytes, writeAtomicJson, writeAtomicText } from "./atomic-store.js";
+import { getDataDir } from "../../store/paths.js";
+import { appendJsonlLine, ensurePrivateDir, readSafeFile, readSafeJson, writeAtomicBytes, writeAtomicJson, writeAtomicText } from "./atomic-store.js";
 import { validDebrief } from "./hacker-assignment.js";
 import type { DebriefPayload, OrchestrationPhase, OrchestrationState, ReviewQueueEntry } from "./hacker-types.js";
 import type { LeaseRecord } from "./hacker-leases.js";
 import type { SubagentCheckpoint } from "./types.js";
 
 const ORCHESTRATION_DIR = ".clai-orchestration";
+export const SUBAGENT_INDEX_PREFIX = "SUBAGENT INDEX";
+export const SUBAGENT_INDEX_FILE = "agents.jsonl";
 const MAX_STATE_BYTES = 4 * 1024 * 1024;
 const MAX_CHECKPOINT_BYTES = 16 * 1024 * 1024;
 const MAX_DEBRIEF_BYTES = 1024 * 1024;
 const MAX_META_BYTES = 256 * 1024;
+const MAX_AGENTS_BYTES = 1024 * 1024;
+const MAX_INDEX_ENTRIES = 200;
+const MAX_INDEX_BLOCK_CHARS = 6_000;
 const CHECKPOINT_MESSAGE_LIMIT = 4000;
 const TRUNCATED_MARKER = "\n[truncated for checkpoint size]";
 const CHILD_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+export interface SubagentIndexEntry {
+  readonly id: string;
+  readonly title: string;
+  readonly role?: string | undefined;
+  readonly mode?: string | undefined;
+}
 
 const PHASES: readonly OrchestrationPhase[] = [
   "entry_router", "init", "recon", "recon_review", "plan_partitions", "testing",
@@ -73,6 +87,98 @@ export function boundCheckpoint(checkpoint: SubagentCheckpoint, maxBytes = MAX_C
   }
 }
 
+const CASE_INSENSITIVE_FS = process.platform === "win32" || process.platform === "darwin";
+
+function normalizeOrchestrationPath(value: string): string {
+  const resolved = resolve(value);
+  let canonical = resolved;
+  try {
+    canonical = realpathSync.native(resolved);
+  } catch {
+    canonical = resolved.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+  }
+  return CASE_INSENSITIVE_FS ? canonical.toLowerCase() : canonical;
+}
+
+export function sameOrchestrationDir(left: string, right: string): boolean {
+  return normalizeOrchestrationPath(left) === normalizeOrchestrationPath(right);
+}
+
+function isSafeIndexRoot(dir: string): boolean {
+  const resolved = resolve(dir);
+  if (!existsSync(resolved) || dirname(resolved) === resolved) return false;
+  try {
+    if (!lstatSync(resolved).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+  const blocked = [homedir(), tmpdir(), getDataDir()];
+  return !blocked.some((candidate) => sameOrchestrationDir(resolved, candidate));
+}
+
+function cleanIndexEntry(value: unknown): SubagentIndexEntry | undefined {
+  if (!isRecord(value) || typeof value.id !== "string" || !CHILD_ID.test(value.id)) return undefined;
+  if (typeof value.title !== "string") return undefined;
+  const title = value.title.replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!title) return undefined;
+  const role = typeof value.role === "string" && value.role.trim() ? value.role.trim().slice(0, 64) : undefined;
+  const mode = typeof value.mode === "string" && value.mode.trim() && value.mode !== "research" ? value.mode.trim().slice(0, 32) : undefined;
+  return { id: value.id, title, ...(role ? { role } : {}), ...(mode ? { mode } : {}) };
+}
+
+function sameIndexEntry(left: SubagentIndexEntry | undefined, right: SubagentIndexEntry): boolean {
+  return Boolean(left) && left!.title === right.title && left!.role === right.role && left!.mode === right.mode;
+}
+
+function parseAgentIndex(text: string): SubagentIndexEntry[] {
+  const byId = new Map<string, SubagentIndexEntry>();
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const entry = cleanIndexEntry(JSON.parse(line));
+      if (!entry) continue;
+      byId.delete(entry.id);
+      byId.set(entry.id, entry);
+    } catch {
+    }
+  }
+  return [...byId.values()].slice(-MAX_INDEX_ENTRIES);
+}
+
+function formatIndexLine(entry: SubagentIndexEntry): string {
+  const detail = [entry.role, entry.mode].filter(Boolean).join(" · ");
+  return detail ? `- [${entry.id}] ${entry.title} (${detail})` : `- [${entry.id}] ${entry.title}`;
+}
+
+export function loadSubagentIndexBlock(dirs: readonly (string | undefined)[]): string | undefined {
+  const seen = new Set<string>();
+  const byId = new Map<string, SubagentIndexEntry>();
+  for (const dir of dirs) {
+    if (!dir?.trim()) continue;
+    const key = normalizeOrchestrationPath(dir);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const entry of new OrchestrationStore(dir).readAgents()) {
+      byId.delete(entry.id);
+      byId.set(entry.id, entry);
+    }
+  }
+  if (!byId.size) return undefined;
+  const header = `${SUBAGENT_INDEX_PREFIX}\nRecorded subagents for this workspace (${ORCHESTRATION_DIR}/${SUBAGENT_INDEX_FILE}). IDs from another device or session may not exist in local history; start a new subagent if one is unavailable.`;
+  const lines = [...byId.values()].slice(-MAX_INDEX_ENTRIES).map(formatIndexLine);
+  let chars = header.length;
+  const kept: string[] = [];
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index]!;
+    if (chars + line.length + 1 > MAX_INDEX_BLOCK_CHARS) break;
+    kept.push(line);
+    chars += line.length + 1;
+  }
+  if (!kept.length) return undefined;
+  const omitted = kept.length < lines.length ? [`…(${lines.length - kept.length} older entries omitted; read ${ORCHESTRATION_DIR}/${SUBAGENT_INDEX_FILE})`] : [];
+  return [header, ...omitted, ...kept.reverse()].join("\n");
+}
+
 function childSegment(childId: string): string {
   if (!CHILD_ID.test(childId)) throw new Error("Invalid child ID for orchestration shard");
   return childId;
@@ -103,6 +209,25 @@ export class OrchestrationStore {
 
   get summaryPath(): string {
     return join(this.root, "summary.json");
+  }
+
+  get agentsPath(): string {
+    return join(this.root, SUBAGENT_INDEX_FILE);
+  }
+
+  readAgents(): readonly SubagentIndexEntry[] {
+    const text = readSafeFile(this.agentsPath, MAX_AGENTS_BYTES);
+    return text ? parseAgentIndex(text) : [];
+  }
+
+  recordAgent(entry: SubagentIndexEntry): void {
+    if (!isSafeIndexRoot(this.targetDir)) return;
+    if (existsSync(this.root) && lstatSync(this.root).isSymbolicLink()) return;
+    const clean = cleanIndexEntry(entry);
+    if (!clean) return;
+    const previous = this.readAgents().find((item) => item.id === clean.id);
+    if (sameIndexEntry(previous, clean)) return;
+    appendJsonlLine(this.agentsPath, clean);
   }
 
   sharedDir(): string {

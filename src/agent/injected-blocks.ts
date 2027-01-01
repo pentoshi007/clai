@@ -1,8 +1,9 @@
 import type { ChatMessage } from "../types.js";
 import { AGENT_INSTRUCTIONS_PREFIX } from "../instructions/load.js";
 import { ACTIVE_SKILLS_PREFIX } from "../skills/catalog.js";
+import { SUBAGENT_INDEX_PREFIX } from "./subagents/orchestration-store.js";
 
-export { AGENT_INSTRUCTIONS_PREFIX, ACTIVE_SKILLS_PREFIX };
+export { AGENT_INSTRUCTIONS_PREFIX, ACTIVE_SKILLS_PREFIX, SUBAGENT_INDEX_PREFIX };
 export const MCP_CONTEXT_PREFIX = "MCP TOOL CONTEXT";
 export const MCP_SCHEMAS_PREFIX = "MCP TOOL SCHEMAS";
 
@@ -73,4 +74,11 @@ export function upsertActiveSkillsMessage(
   block: string | undefined,
 ): void {
   upsertKeyed(messages, ACTIVE_SKILLS_PREFIX, block);
+}
+
+export function upsertSubagentIndexMessage(
+  messages: ChatMessage[],
+  block: string | undefined,
+): void {
+  upsertKeyed(messages, SUBAGENT_INDEX_PREFIX, block);
 }

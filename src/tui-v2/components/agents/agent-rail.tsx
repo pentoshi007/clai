@@ -33,7 +33,6 @@ function RailRow({ row, theme }: { readonly row: AgentRailRow; readonly theme: T
       <span style={{ fg: theme.hint }}>{row.left}</span>
       {row.label ? <span style={nameStyle}>{row.label}</span> : null}
       {row.close ? <span style={closeStyle}>{row.close}</span> : null}
-      <span style={{ fg: theme.hint }}>{row.right}</span>
     </>
   );
 }

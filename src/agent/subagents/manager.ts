@@ -24,7 +24,7 @@ import { workerLimits } from "./worker-budget.js";
 import { compactCheckpoint } from "./compact-checkpoint.js";
 import { cleanDebriefPayload, parseHackerAssignment } from "./hacker-assignment.js";
 import { HackerLeaseRegistry, hackerScopeConflict, type LeaseRecord } from "./hacker-leases.js";
-import { OrchestrationStore } from "./orchestration-store.js";
+import { OrchestrationStore, sameOrchestrationDir } from "./orchestration-store.js";
 import type { OrchestrationSummary } from "./hacker-orchestrator-gate.js";
 import { emptyTargetScope, findingNumber, ownsSurfaceFileName, SubagentAdmissionError, type DebriefPayload, type EngagementType, type HackerSubagentRole, type OrchestrationPhase, type OrchestrationState, type ReviewQueueEntry, type ReviewQueuePriority, type ReviewState, type ReviewVerdict } from "./hacker-types.js";
 import { parseDebrief } from "./hacker-engines/debrief-parser.js";
@@ -590,14 +590,14 @@ export class SubagentManager {
       if (!state) return [];
       return state.findings.filter(entry => {
         const run = this.children.get(entry?.sourceChildId)?.run;
-        return run?.role && run.targetDir === targetDir && run.parentSessionId === this.parentSessionId;
+        return run?.role && run.targetDir && sameOrchestrationDir(run.targetDir, targetDir) && run.parentSessionId === this.parentSessionId;
       });
     });
   }
 
   private ownedState(store: OrchestrationStore): OrchestrationState | undefined {
     const state = store.loadState();
-    if (state?.sessionId !== this.parentSessionId || state.targetDir !== store.targetDir) return undefined;
+    if (!state || state.sessionId !== this.parentSessionId || !sameOrchestrationDir(state.targetDir, store.targetDir)) return undefined;
     return state;
   }
 
@@ -608,6 +608,24 @@ export class SubagentManager {
       if (state && (!latest || state.updatedAt > latest.updatedAt)) latest = state;
     }
     return latest;
+  }
+
+  knownIndexDirs(): readonly string[] {
+    return [...this.stores.keys()];
+  }
+
+  private recordAgentIndex(run: SubagentRun): void {
+    const dir = run.targetDir ?? run.cwd;
+    if (!dir) return;
+    try {
+      this.orchestrationStoreFor(dir).recordAgent({
+        id: run.id,
+        title: sanitizeSubagentText(run.title),
+        ...(run.role ? { role: run.role } : {}),
+        ...(run.mode ? { mode: run.mode } : {}),
+      });
+    } catch {
+    }
   }
 
   recordTurnEnd(reason: "exhaustive_no_findings" | "exhaustive_all_found" | "only_human_blockers" | "followup_on_existing_work"): void {
@@ -635,12 +653,17 @@ export class SubagentManager {
   private ensureState(targetDir: string, initialPhase?: OrchestrationPhase): OrchestrationState | undefined {
     const store = this.orchestrationStoreFor(targetDir);
     const existing = store.loadState();
-    if (existing && existing.targetDir !== targetDir) return undefined;
-    if (existing?.sessionId === this.parentSessionId) return existing;
-    if (existing && !initialPhase) return undefined;
-    const next: OrchestrationState = existing
-      ? { ...existing, sessionId: this.parentSessionId, phase: initialPhase!, reviewQueue: [], activeReviewKey: undefined, updatedAt: Date.now() }
-      : this.initialState(targetDir, initialPhase ?? "entry_router");
+    if (!existing) {
+      const fresh = this.initialState(targetDir, initialPhase ?? "entry_router");
+      try { store.saveState(fresh); } catch { }
+      return fresh;
+    }
+    const relocated = !sameOrchestrationDir(existing.targetDir, targetDir);
+    if (!relocated && existing.sessionId === this.parentSessionId) return existing;
+    if (!relocated && !initialPhase) return undefined;
+    const next: OrchestrationState = relocated
+      ? this.initialState(targetDir, initialPhase ?? existing.phase)
+      : { ...existing, sessionId: this.parentSessionId, targetDir, phase: initialPhase!, reviewQueue: [], activeReviewKey: undefined, updatedAt: Date.now() };
     try { store.saveState(next); } catch { }
     return next;
   }
@@ -803,7 +826,7 @@ export class SubagentManager {
 
   private persistLeases(leases: readonly LeaseRecord[]): void {
     for (const store of this.stores.values()) {
-      const scoped = leases.filter((lease) => !lease.targetDir || lease.targetDir === store.targetDir);
+      const scoped = leases.filter((lease) => !lease.targetDir || sameOrchestrationDir(lease.targetDir, store.targetDir));
       if (!scoped.length && !existsSync(store.leasesPath)) continue;
       if (!this.ownedState(store)) continue;
       try { store.saveLeases(scoped); } catch { }
@@ -820,9 +843,7 @@ export class SubagentManager {
     const { role, targetScope, targetDir, parentFindingIds } = child.run;
     if (!role) return;
     const scope = targetScope ?? emptyTargetScope();
-    const initialPhase = this.children.has(child.run.id) ? undefined : ROLE_PHASE[role];
-    const state = targetDir ? this.ensureState(targetDir, initialPhase) : undefined;
-    if (targetDir && !state) throw new Error("The target folder belongs to a different orchestration session.");
+    const state = targetDir ? this.ensureState(targetDir, ROLE_PHASE[role]) : undefined;
     const pendingPartitions = state?.partitions;
     const phaseLane = this.leaseLane(pendingPartitions, scope);
     try {
@@ -996,6 +1017,7 @@ export class SubagentManager {
       this.trackRoleStart(child.run);
       this.children.set(child.run.id, child);
       this.launch(child);
+      this.recordAgentIndex(child.run);
       return this.snapshot(child.run);
     } catch (error) {
       this.children.delete(child.run.id);

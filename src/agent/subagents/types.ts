@@ -233,6 +233,7 @@ export interface SubagentWorkerInput {
   readonly responderLeaseId?: string | undefined;
   readonly scopeContext?: string | undefined;
   readonly projectInstructions?: string | undefined;
+  readonly subagentIndex?: string | undefined;
   readonly supermanSkillBlock?: string | undefined;
   readonly supermanDir?: string | undefined;
   readonly supermanFile?: string | undefined;

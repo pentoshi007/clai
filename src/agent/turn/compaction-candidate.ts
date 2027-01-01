@@ -5,8 +5,10 @@ import { isRequestContextSystemMessage, REQUEST_CONTEXT_PREFIX } from "../../llm
 import {
   ACTIVE_SKILLS_PREFIX,
   AGENT_INSTRUCTIONS_PREFIX,
+  SUBAGENT_INDEX_PREFIX,
   upsertActiveSkillsMessage,
   upsertAgentInstructionsMessage,
+  upsertSubagentIndexMessage,
 } from "../injected-blocks.js";
 import {
   PLAN_CONTEXT_PREFIX,
@@ -17,6 +19,7 @@ import {
 export interface CompactionCandidateInput {
   readonly messages: readonly ChatMessage[];
   readonly agentInstructionsBlock: string | undefined;
+  readonly subagentIndexBlock?: string | undefined;
   readonly activeSkillsBlock: string | undefined;
   readonly livePlan: SessionPlan | undefined;
   readonly planApproved: boolean;
@@ -27,11 +30,14 @@ export const prepareCompactionCandidateMessages = (
   input: CompactionCandidateInput,
 ): ChatMessage[] => {
   const replaced = [AGENT_INSTRUCTIONS_PREFIX, ACTIVE_SKILLS_PREFIX];
+  const syncIndex = "subagentIndexBlock" in input;
+  if (syncIndex) replaced.push(SUBAGENT_INDEX_PREFIX);
   if (input.livePlan) replaced.push(PLAN_CONTEXT_PREFIX);
   const messages = input.messages.filter(message =>
     message.role !== "system" || !replaced.some(prefix => message.content.startsWith(prefix)),
   );
   upsertAgentInstructionsMessage(messages, input.agentInstructionsBlock);
+  if (syncIndex) upsertSubagentIndexMessage(messages, input.subagentIndexBlock);
   upsertActiveSkillsMessage(messages, input.activeSkillsBlock);
   if (input.livePlan) {
     upsertPlanContextMessage(

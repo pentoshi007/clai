@@ -114,7 +114,7 @@ function turnEndGateSuppressed(input: Parameters<typeof requiresHackerTurnEnd>[0
   return input.informationalQuery || input.idleOrSocialPrompt || input.narrowNmapOperation;
 }
 
-export function orchestrationTurnEndBlocker(
+export function orchestrationTurnEndNote(
   reason: TurnEndReason,
   summary: {
     readonly activeReviewKey?: string | undefined;
@@ -126,7 +126,7 @@ export function orchestrationTurnEndBlocker(
   } | undefined,
 ): string | undefined {
   if (!summary || reason === "followup_on_existing_work") return undefined;
-  const blockers = [
+  const remaining = [
     summary.activeReviewKey ? `active review ${summary.activeReviewKey}` : "",
     summary.queuedReviews > 0 ? `${summary.queuedReviews} queued report(s)` : "",
     summary.liveChildren > 0 ? `${summary.liveChildren} live child(ren)` : "",
@@ -134,8 +134,8 @@ export function orchestrationTurnEndBlocker(
     summary.unvalidatedFindings > 0 ? `${summary.unvalidatedFindings} unvalidated finding(s)` : "",
     summary.staleReports > 0 ? `${summary.staleReports} stale report(s)` : "",
   ].filter(Boolean);
-  if (!blockers.length) return undefined;
-  return `Cannot call ${TURN_END_TOOL_NAME} with reason ${reason} while orchestration work remains: ${blockers.join(", ")}. Continue orchestrating (review/release reports, wait for live children, dispatch missed partitions, validate findings), or use reason "4" (followup_on_existing_work) only if answering a follow-up question on existing work.`;
+  if (!remaining.length) return undefined;
+  return `Note: remaining orchestration state (${remaining.join(", ")}) — confirm nothing important was missed.`;
 }
 
 export function requiresHackerTurnEnd(input: {
@@ -163,7 +163,7 @@ export function requiresHackerTurnEnd(input: {
 export function evaluateTurnEndCall(
   call: ToolCall,
   unreadResponderIds: readonly string[],
-  orchestrationSummary?: Parameters<typeof orchestrationTurnEndBlocker>[1],
+  orchestrationSummary?: Parameters<typeof orchestrationTurnEndNote>[1],
 ): { readonly ok: boolean; readonly output: string; readonly reason?: TurnEndReason; readonly summary?: string } {
   if (unreadResponderIds.length > 0) {
     return {
@@ -178,14 +178,14 @@ export function evaluateTurnEndCall(
       output: `Invalid ${TURN_END_TOOL_NAME} reason. Pass one of these exact options (or "1"/"2"/"3"/"4") only when truly satisfied:\n${TURN_END_TOOL_OPTIONS_TEXT}`,
     };
   }
-  const blocker = orchestrationTurnEndBlocker(reason, orchestrationSummary);
-  if (blocker) return { ok: false, output: blocker };
+  const note = orchestrationTurnEndNote(reason, orchestrationSummary);
   const summary = typeof call.args.summary === "string" ? call.args.summary.trim() : "";
+  const lines = [`Turn closed with reason ${REASON_LABELS[reason]}`, summary, note].filter(Boolean);
   return {
     ok: true,
     reason,
     ...(summary ? { summary } : {}),
-    output: `Turn closed with reason ${REASON_LABELS[reason]}${summary ? `\n${summary}` : ""}`,
+    output: lines.join("\n"),
   };
 }
 

@@ -5,7 +5,7 @@ const MIN_COLUMNS = 40;
 const CELLS = 3;
 const MIN_LIST_ROWS = 5;
 
-export const AGENT_RAIL_WIDTH = CELLS + 2;
+export const AGENT_RAIL_WIDTH = CELLS + 1;
 
 export interface AgentRailRow {
   readonly tab?: AgentTab | undefined;
@@ -13,7 +13,6 @@ export interface AgentRailRow {
   readonly left: string;
   readonly label: string;
   readonly close: string;
-  readonly right: string;
   readonly color?: string | undefined;
 }
 
@@ -38,16 +37,15 @@ export type AgentRailAction =
 interface RailFrame {
   readonly side: string;
   readonly rule: string;
-  readonly middle: readonly [string, string];
-  readonly bottom: readonly [string, string];
+  readonly junction: string;
   readonly close: string;
   readonly button: string;
   readonly up: string;
   readonly down: string;
 }
 
-const UNICODE_FRAME: RailFrame = { side: "│", rule: "─", middle: ["├", "┤"], bottom: ["├", "┘"], button: "✖", close: "✖", up: "▲", down: "▼" };
-const ASCII_FRAME: RailFrame = { side: "|", rule: "-", middle: ["+", "+"], bottom: ["+", "+"], button: "X", close: "x", up: "^", down: "v" };
+const UNICODE_FRAME: RailFrame = { side: "│", rule: "─", junction: "├", button: "✖", close: "✖", up: "▲", down: "▼" };
+const ASCII_FRAME: RailFrame = { side: "|", rule: "-", junction: "+", button: "X", close: "x", up: "^", down: "v" };
 
 export function agentRailWidth(tabs: readonly AgentTab[], columns: number): number {
   return tabs.length > 1 && columns >= MIN_COLUMNS ? AGENT_RAIL_WIDTH : 0;
@@ -71,24 +69,22 @@ const BOX_STYLES: readonly BoxStyle[] = [
 ];
 
 function railParts(frame: RailFrame, graphics: RailGraphics | undefined) {
-  const edges = { left: frame.side, right: frame.side };
-  const rule = ([left, right]: readonly [string, string]): AgentRailRow =>
-    ({ left, label: frame.rule.repeat(CELLS), close: "", right });
+  const rule: AgentRailRow = { left: frame.junction, label: frame.rule.repeat(CELLS), close: "" };
   const letters = (tab: AgentTab, parts: readonly string[]): readonly AgentRailRow[] =>
-    parts.map((part) => ({ ...edges, tab, label: centered(part), close: "" }));
+    parts.map((part) => ({ left: frame.side, tab, label: centered(part), close: "" }));
   const name = (tab: AgentTab, padded: boolean): readonly AgentRailRow[] => {
     if (!graphics) return letters(tab, padded ? ["", ...stacked(tab.label), ""] : stacked(tab.label));
     const { color, cells } = graphics.label(tab);
-    return cells.map((label) => ({ ...edges, tab, label, close: "", color }));
+    return cells.map((label) => ({ left: frame.side, tab, label, close: "", color }));
   };
   const closeButton = (tab: AgentTab): readonly AgentRailRow[] => {
     if (!tab.closable) return [];
-    if (!graphics) return [{ ...edges, tab, label: "", close: centered(frame.button) }];
+    if (!graphics) return [{ left: frame.side, tab, label: "", close: centered(frame.button) }];
     const { color, cells } = graphics.close(tab);
-    return cells.map((close) => ({ ...edges, tab, label: "", close, color }));
+    return cells.map((close) => ({ left: frame.side, tab, label: "", close, color }));
   };
-  const fitted = (row: Omit<AgentRailRow, "left" | "right">): AgentRailRow =>
-    ({ ...row, left: frame.side, right: row.label.length + row.close.length > CELLS ? "" : frame.side });
+  const fitted = (row: Omit<AgentRailRow, "left">): AgentRailRow =>
+    ({ ...row, left: row.label.length + row.close.length > CELLS ? "" : frame.side });
   const listed = (tab: AgentTab): AgentRailRow =>
     fitted({ tab, label: tab.shortLabel.padStart(CELLS - 1), close: frame.close });
   const arrow = (symbol: string, hidden: number, scrollTo: number): AgentRailRow =>
@@ -98,10 +94,10 @@ function railParts(frame: RailFrame, graphics: RailGraphics | undefined) {
 
 function boxedRows({ tabs, graphics }: AgentRailInput, { numbered, padded }: BoxStyle, frame: RailFrame): readonly AgentRailRow[] {
   const { rule, letters, name, closeButton } = railParts(frame, graphics);
-  return tabs.flatMap((tab, index) => [
+  return tabs.flatMap((tab) => [
     ...(numbered && tab.closable ? letters(tab, [tab.shortLabel]) : name(tab, padded)),
     ...closeButton(tab),
-    rule(index === tabs.length - 1 ? frame.bottom : frame.middle),
+    rule,
   ]);
 }
 
@@ -109,10 +105,10 @@ function listRail({ tabs, height, graphics, start: requested }: AgentRailInput, 
   const [main, ...agents] = tabs;
   if (!main) return { rows: [], start: 0, lastStart: 0 };
   const { rule, letters, name, listed, arrow } = railParts(frame, graphics);
-  const box = [...name(main, false), rule(frame.middle)];
+  const box = [...name(main, false), rule];
   const head = height - box.length >= MIN_LIST_ROWS ? box : letters(main, [main.shortLabel]);
   const room = height - head.length;
-  if (agents.length <= room) return { rows: [...head, ...agents.map(listed), rule(frame.bottom)], start: 0, lastStart: 0 };
+  if (agents.length <= room) return { rows: [...head, ...agents.map(listed), rule], start: 0, lastStart: 0 };
   const visible = Math.max(1, room - 2);
   const lastStart = agents.length - visible;
   const start = clamp(requested ?? agents.findIndex((tab) => tab.active) - Math.floor(visible / 2), lastStart);
@@ -132,7 +128,7 @@ export function layoutAgentRail(input: AgentRailInput): AgentRail {
   const frame = input.unicode ? UNICODE_FRAME : ASCII_FRAME;
   const boxed = BOX_STYLES.map((style) => boxedRows(input, style, frame)).find((rows) => rows.length <= height + 1);
   const rail = boxed ? { rows: boxed, start: 0, lastStart: 0 } : listRail(input, frame);
-  const blank: AgentRailRow = { left: frame.side, label: " ".repeat(CELLS), close: "", right: " " };
+  const blank: AgentRailRow = { left: frame.side, label: " ".repeat(CELLS), close: "" };
   const filler = Array.from({ length: Math.max(0, height - rail.rows.length) }, () => blank);
   return { ...rail, rows: [...rail.rows.slice(0, height), ...filler] };
 }

@@ -3,6 +3,7 @@ import {
   RUNTIME_CHILD_ENV,
   RUNTIME_SOCKET_ENV,
   RUNTIME_TOKEN_ENV,
+  runtimeChildValue,
 } from "./launch.js";
 import {
   JsonFrameChannel,
@@ -311,9 +312,9 @@ export function createRuntimeChildBridge(
   supportsRepaint = false,
   independentViews = false,
 ): RuntimeChildBridge | undefined {
-  if (process.env[RUNTIME_CHILD_ENV] !== "1") return undefined;
-  const socketPath = process.env[RUNTIME_SOCKET_ENV]?.trim();
-  const token = process.env[RUNTIME_TOKEN_ENV]?.trim();
+  if (runtimeChildValue(RUNTIME_CHILD_ENV) !== "1") return undefined;
+  const socketPath = runtimeChildValue(RUNTIME_SOCKET_ENV)?.trim();
+  const token = runtimeChildValue(RUNTIME_TOKEN_ENV)?.trim();
   if (!socketPath || !token || !/^[a-f0-9]{64}$/i.test(token)) return undefined;
   return new RuntimeChildBridge(socketPath, token, supportsRepaint, independentViews);
 }

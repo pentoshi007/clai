@@ -1,35 +1,74 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { nativePackages, parseReleaseTarget, releaseTargets, targetBuildArguments, targetNativePackages, verifyWindowsBundle } from "../scripts/release-targets.js";
+import {
+  NATIVE_LIBRARY_NAMESPACE,
+  nativeLibraryFile,
+  nativeLibraryModule,
+  nativePackages,
+  parseReleaseTarget,
+  releaseTargets,
+  stableNativeLibraryPlugin,
+  targetBuildConfig,
+  targetNativePackages,
+  verifyProductionBundle,
+  verifyStableNativeLibrary,
+  verifyTargetBundle,
+  verifyWindowsBundle,
+} from "../scripts/release-targets.js";
+
+function resolvedBy(target: (typeof releaseTargets)[number]): { path: string; namespace: string } | undefined {
+  let resolved: { path: string; namespace: string } | undefined;
+  stableNativeLibraryPlugin(target).setup({
+    onResolve: (options, resolve) => {
+      if (options.filter.test(targetNativePackages(target)[0]!)) resolved = resolve();
+    },
+    onLoad: () => undefined,
+  });
+  return resolved;
+}
 
 describe("target-specific release bundles", () => {
   it.each(releaseTargets)("keeps only the native library %s can load", (target) => {
     const keep = targetNativePackages(target);
-    const args = targetBuildArguments(target, "/output");
-    for (const name of nativePackages) expect(args.includes(name)).toBe(!keep.includes(name));
-    expect(args).toContain("--production");
-    expect(args).toContain("--splitting");
-    expect(args).toContain("react-devtools-core");
-    expect(args).toContain(target);
-    expect(args[1]).toBe("./src/index.ts");
+    const config = targetBuildConfig(target, "/output");
+    for (const name of nativePackages) expect(config.external.includes(name)).toBe(!keep.includes(name));
+    expect(config.external).toContain("react-devtools-core");
+    expect(config.entrypoints).toEqual(["./src/index.ts"]);
+    expect(config.compile).toEqual({ target: target.endsWith("-x64") ? `${target}-baseline` : target, outfile: "/output" });
+    expect(config.splitting).toBe(true);
+    expect(config.metafile).toBe(true);
     if (target.includes("linux")) {
       expect(keep).toEqual([`@opentui/core-linux-${target.split("-")[2]}`]);
-      expect(args).toContain(`@opentui/core-linux-${target.split("-")[2]}-musl`);
+      expect(config.external).toContain(`@opentui/core-linux-${target.split("-")[2]}-musl`);
     }
     if (target.includes("darwin")) expect(keep).toHaveLength(1);
     if (target.includes("windows")) {
       expect(keep).toHaveLength(0);
-      expect(args).toContain("@opentui/core");
-      expect(args).toContain("@opentui/react");
-      expect(args).toContain('process.platform="win32"');
+      expect(config.external).toContain("@opentui/core");
+      expect(config.external).toContain("@opentui/react");
+      expect(config.define["process.platform"]).toBe('"win32"');
+      expect(config.plugins).toHaveLength(0);
     }
   });
 
-  it("bundles React and JSX in production mode through --production, never a bare NODE_ENV define", () => {
+  it("builds React and the JSX transform for production", () => {
     for (const target of releaseTargets) {
-      const args = targetBuildArguments(target, "/output");
-      expect(args).toContain("--production");
-      expect(args.some((arg) => arg.includes("NODE_ENV"))).toBe(false);
+      const config = targetBuildConfig(target, "/output");
+      expect(config.minify).toBe(true);
+      expect(config.jsx).toEqual({ development: false });
+      expect(config.define["process.env.NODE_ENV"]).toBe('"production"');
+    }
+  });
+
+  it("rejects bundles that still contain development React or JSX builds", () => {
+    expect(() => verifyProductionBundle({ "node_modules/react/cjs/react.production.js": { imports: [] } })).not.toThrow();
+    for (const path of [
+      "node_modules/react/cjs/react.development.js",
+      "node_modules/react-reconciler/cjs/react-reconciler.development.js",
+      "node_modules/scheduler/cjs/scheduler.development.js",
+      "node_modules/@opentui/react/jsx-dev-runtime.js",
+    ]) {
+      expect(() => verifyProductionBundle({ [path]: { imports: [] } })).toThrow(/development React/);
     }
   });
 
@@ -40,9 +79,54 @@ describe("target-specific release bundles", () => {
   it("uses the same target configuration in local builds and CI", () => {
     const build = readFileSync("scripts/build.ts", "utf8");
     const workflow = readFileSync(".github/workflows/release.yml", "utf8");
-    expect(build).toContain("targetBuildArguments");
+    expect(build).toContain("targetBuildConfig");
+    expect(build).toContain("verifyTargetBundle");
     expect(workflow).toContain("bun run scripts/build.ts --target ${{ matrix.target }}");
     expect(workflow).not.toContain("Install all @opentui/core");
+  });
+
+  it("keeps Bun's compile cache on the Windows runner's work drive so the baseline download can be moved into it", () => {
+    const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
+    const start = workflow.indexOf("- name: Standalone executable smoke");
+    const end = workflow.indexOf("- name:", start + 1);
+    const step = workflow.slice(start, end < 0 ? undefined : end);
+    expect(step).toContain("bun run scripts/build.ts --target");
+    expect(step).toContain("BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-install-cache");
+  });
+});
+
+describe("stable OpenTUI native library", () => {
+  it.each(releaseTargets.filter((target) => !target.includes("windows")))("routes %s's native package through the stable loader", (target) => {
+    const [specifier] = targetNativePackages(target);
+    expect(resolvedBy(target)).toEqual({ path: specifier, namespace: NATIVE_LIBRARY_NAMESPACE });
+    expect(nativeLibraryFile(target)).toMatch(new RegExp(`node_modules[\\\\/]@opentui[\\\\/]core-${target.split("-")[1]}-${target.split("-")[2]}[\\\\/]libopentui\\.(so|dylib)$`));
+  });
+
+  it("embeds the library file and materializes it with its build digest", () => {
+    const module = nativeLibraryModule("/repo/node_modules/@opentui/core-linux-x64/libopentui.so", "abc123");
+    expect(module).toContain('import embedded from "/repo/node_modules/@opentui/core-linux-x64/libopentui.so" with { type: "file" };');
+    expect(module).toMatch(/import \{ stableOpenTuiLibrary \} from ".*src[\\/]+os[\\/]+opentui-native\.ts";/);
+    expect(module).toContain('export default stableOpenTuiLibrary(embedded, "libopentui.so", "abc123");');
+  });
+
+  it("requires the stable loader and rejects the temp-extracting platform module", () => {
+    const routed = { [`${NATIVE_LIBRARY_NAMESPACE}:@opentui/core-linux-x64`]: { imports: [] } };
+    expect(() => verifyStableNativeLibrary("bun-linux-x64", routed)).not.toThrow();
+    expect(() => verifyStableNativeLibrary("bun-linux-x64", {})).toThrow(/stable native library/);
+    expect(() => verifyStableNativeLibrary("bun-linux-x64", {
+      ...routed,
+      "node_modules/@opentui/core-linux-x64/index.bun.js": { imports: [] },
+    })).toThrow(/still includes/);
+  });
+
+  it("applies the Windows and production checks per target", () => {
+    const classic = {
+      "src/classic/bootstrap/start-classic.tsx": { imports: [] },
+      "src/classic/bootstrap/runtime-view.tsx": { imports: [] },
+    };
+    expect(() => verifyTargetBundle("bun-windows-x64", classic)).not.toThrow();
+    expect(() => verifyTargetBundle("bun-windows-x64", { ...classic, "node_modules/react/cjs/react.development.js": { imports: [] } })).toThrow(/development React/);
+    expect(() => verifyTargetBundle("bun-darwin-arm64", classic)).toThrow(/stable native library/);
   });
 });
 

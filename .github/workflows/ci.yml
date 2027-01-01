@@ -170,6 +170,8 @@ jobs:
           node scripts/mcp-builtins-smoke.mjs
       - name: Standalone executable smoke
         shell: bash
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-install-cache
         run: |
           set -euo pipefail
           target="bun-windows-$(node -p 'process.arch')"

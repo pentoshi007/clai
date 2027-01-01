@@ -97,7 +97,9 @@ import { getReliabilityPolicy } from "./reliability-policy.js";
 import {
   upsertActiveSkillsMessage,
   upsertAgentInstructionsMessage,
+  upsertSubagentIndexMessage,
 } from "./injected-blocks.js";
+import { loadSubagentIndexBlock } from "./subagents/orchestration-store.js";
 import { getSkillIndex } from "../skills/registry.js";
 import { requestsBrowserOperation } from "../skills/browser.js";
 import { ensureProviderConfigured } from "../commands/providers.js";
@@ -397,11 +399,15 @@ async function composeConversation(turn: Turn, reaContext: string | undefined) {
   const supermanSkillBlock = needsSupermanAttach
     ? await loadSupermanSkillContextBlock(turn.workspace.instructionScanInput)
     : undefined;
+  const readSubagentIndex = () => loadSubagentIndexBlock([
+    getActiveProjectRoot(), safeCwd(), ...(session.subagents?.knownIndexDirs() ?? []),
+  ]);
+  const subagentIndexBlock = readSubagentIndex();
   const { messages, restoreRequestContext } = composeTurnMessages({
     prompt, displayPrompt: options.displayPrompt, images: options.images, history: options.history,
     mode, identity: turn.identity, systemSections: sections, selectedSkillNames: instructions.selectedSkillNames, nativeToolsActive,
     inputTokenBudget: route.inputTokenBudget, stableSystemContent: route.composeCurrentSystemPrompt,
-    instructionsBlock: block, skillsBlock: instructions.skillsBlock,
+    instructionsBlock: block, subagentIndexBlock, skillsBlock: instructions.skillsBlock,
     ...(supermanSkillBlock ? { supermanSkillBlock } : {}),
     plan: activePlan,
     planApproved: session.planApproved.value, planContextTracker,
@@ -410,11 +416,13 @@ async function composeConversation(turn: Turn, reaContext: string | undefined) {
   const refreshInjectedBlocks = (target: ChatMessage[]): void => {
     mcp.refresh(target);
     upsertAgentInstructionsMessage(target, block);
+    upsertSubagentIndexMessage(target, readSubagentIndex());
     upsertActiveSkillsMessage(target, instructions.skillsBlock);
   };
   return {
     messages, restoreRequestContext, refreshInjectedBlocks, pentestSession, planContextTracker,
     instructionsBlock: () => block,
+    subagentIndexBlock: readSubagentIndex,
     refreshAgentInstructions: async () => { block = await instructions.refresh(); },
   };
 }
@@ -522,7 +530,9 @@ function turnCompaction(turn: Turn, conversation: Conversation, progress: Progre
       loop.providerMeasurement = undefined;
       loop.pendingMeasurementSpike = undefined;
     },
-    instructionsBlock: conversation.instructionsBlock, skillsBlock: () => turn.instructions.skillsBlock,
+    instructionsBlock: conversation.instructionsBlock,
+    subagentIndexBlock: conversation.subagentIndexBlock,
+    skillsBlock: () => turn.instructions.skillsBlock,
     planApproved: () => session.planApproved.value, resetReadOnlyGuard: () => turn.loopGuard.resetReadOnly(),
     onCompacted: afterTokens => resetSecurityReminderState(session, afterTokens),
     restoreRequestContext: conversation.restoreRequestContext,

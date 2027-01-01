@@ -25,7 +25,7 @@ function hackerWakePrompt(manager: SubagentManager): string {
       ? `A worker slot is free and ${summary.pendingPartitions} partition(s) are queued: dispatch the next disjoint partition with subagent.start in the same turn.`
       : undefined,
     mail ? "Answer messages that need a reply." : undefined,
-    "Do not repeat completed work, do not probe targets directly, and do not stop healthy children.",
+    "Do not repeat completed work, prefer delegating new target probing to subagents when appropriate, and do not stop healthy children.",
   ].filter((part): part is string => Boolean(part));
   return parts.join(" ");
 }

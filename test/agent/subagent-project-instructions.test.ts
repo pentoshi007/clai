@@ -212,7 +212,7 @@ describe("subagent instruction placement", () => {
   it("sends project instructions to hacker roles once and adds a separate target folder's own", async () => {
     const target = join(temporary, "target");
     await writeRules(project, CLAI_RULE, RECORDED_RULE);
-    await writeRules(target, TARGET_RULE);
+    await writeRules(target, TARGET_RULE, "Keep the original notes.");
     reply(completion(HACKER_REPORT));
     await runSubagent(workerInput({ role: "hacker_tester", targetDir: project }));
     await runSubagent(workerInput({ id: "child-2", role: "hacker_tester", targetDir: target }));
@@ -221,5 +221,6 @@ describe("subagent instruction placement", () => {
     expect(assignmentOf(0)).not.toContain(CLAI_RULE);
     expect(systemOf(1)).toContain(CLAI_RULE);
     expect(assignmentOf(1)).toContain(`AGENT INSTRUCTIONS\n# CLAI.md\n\n- ${TARGET_RULE}`);
+    expect(assignmentOf(1)).toContain("Keep the original notes.");
   });
 });

@@ -46,7 +46,8 @@ npm install -g @pentoshi/clai
 
 - Native binaries bundle their runtime; Node.js is only required for the npm package.
 - Set `CLAI_BIN_DIR` to change the shell/PowerShell install location.
-- On macOS/Linux, the npm installer installs Bun for OpenTUI when needed. Set `CLAI_NO_BUN_AUTO_INSTALL=1` to skip it and use `clai --classic`.
+- On macOS/Linux, the npm package ships a pinned Bun for OpenTUI as an optional dependency, so no `curl`, `unzip` or separate Bun install is needed. If optional dependencies are skipped, clai falls back to installing Bun; set `CLAI_NO_BUN_AUTO_INSTALL=1` to skip that and use `clai --classic`.
+- The shell installer falls back to `wget` when `curl` is missing and to `~/.local/bin` when `sudo` is unavailable. On musl systems such as Alpine, use the npm package (Classic UI).
 - Downloads verify SHA-256 checksums before install. Manual downloads: [GitHub Releases](https://github.com/pentoshi007/clai/releases). Source checkout: [CONTRIBUTING.md](CONTRIBUTING.md#source-setup).
 
 ## Quick start

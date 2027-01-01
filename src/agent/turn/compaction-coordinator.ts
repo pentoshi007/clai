@@ -74,6 +74,7 @@ export interface CompactionCoordinatorPorts {
   >[0]["summarize"];
   readonly loadPlan: () => Promise<SessionPlan | undefined>;
   readonly instructionsBlock: () => string | undefined;
+  readonly subagentIndexBlock?: (() => string | undefined) | undefined;
   readonly skillsBlock: () => string | undefined;
   readonly planApproved: () => boolean;
   readonly resetReadOnlyGuard: () => void;
@@ -238,6 +239,7 @@ async function runAdmittedCompaction(
   const candidate = prepareCompactionCandidateMessages({
     messages: result.messages,
     agentInstructionsBlock: ports.instructionsBlock(),
+    ...(ports.subagentIndexBlock ? { subagentIndexBlock: ports.subagentIndexBlock() } : {}),
     activeSkillsBlock: ports.skillsBlock(),
     livePlan,
     planApproved: ports.planApproved(),
