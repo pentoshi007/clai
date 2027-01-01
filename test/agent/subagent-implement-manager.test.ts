@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SubagentManager, type SubagentWorkspaceOps } from "../../src/agent/subagents/manager.js";
 import { normalizeScope } from "../../src/agent/subagents/scope.js";
-import type { SubagentAssignment, SubagentIntegration, SubagentWorkerInput, SubagentWorkspace } from "../../src/agent/subagents/types.js";
+import type { SubagentAssignment, SubagentIntegration, SubagentStore, SubagentWorkerInput, SubagentWorkspace } from "../../src/agent/subagents/types.js";
 
 const cwd = resolve("/repo");
 const REPORT = `Status: complete
@@ -29,11 +29,20 @@ function harness(integration: SubagentIntegration = { status: "applied", files: 
       options.hold ? { status: "held", files: integration.files } : options.force ? { status: "applied", files: integration.files } : integration),
     remove: vi.fn(async () => undefined),
     available: vi.fn(async () => true),
+    lease: vi.fn(async () => undefined),
+    syncPatch: vi.fn(async () => undefined),
   } satisfies SubagentWorkspaceOps;
+  const store = {
+    load: () => [],
+    save: vi.fn(),
+    remove: vi.fn(),
+    patchPath: (session: string, id: string) => join("/data/patches", session, `${id}.patch`),
+  } satisfies SubagentStore;
   const requestSecret = vi.fn(async () => undefined);
   const manager = new SubagentManager("parent", {
     identity: () => identity,
     requestSecret,
+    store,
     workspaces: ops,
     worker: (input) => new Promise<string>((resolvePromise, reject) => {
       work.push({ input, resolve: resolvePromise, reject });
@@ -98,6 +107,7 @@ describe("implementation subagents in the manager", () => {
     ops.integrate.mockRejectedValueOnce(new Error("Integration unavailable"));
     work[0]!.resolve(REPORT);
     expect(await manager.wait(run.id)).toMatchObject({ status: "completed", integration: { status: "failed" } });
+    expect(ops.syncPatch).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ status: "failed" }), join("/data/patches", "parent", `${run.id}.patch`));
     manager.acknowledgeResult(run.id, run.attempt);
     expect(() => manager.start(implement("again", "src/auth/session.ts"))).toThrow(/await integration/);
     await expect(manager.integrate(run.id, "discard", 2)).rejects.toThrow(/Stale attempt/);
@@ -174,6 +184,31 @@ describe("implementation subagents in the manager", () => {
     const discarded = await manager.integrate(run.id, "discard");
     expect(discarded.integration?.status).toBe("discarded");
     expect(ops.remove).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an applied result and reports a failed checkout cleanup in its detail", async () => {
+    const { manager, work, ops } = harness();
+    const cleanup = "Cleanup stopped: could not remove link /data/worktrees/x/node_modules; the checkout was kept.";
+    ops.remove.mockRejectedValueOnce(new Error(cleanup));
+    const run = manager.start(implement("auth", "src/auth"));
+    await settle();
+    work[0]!.resolve(REPORT);
+    expect((await manager.wait(run.id)).integration).toMatchObject({ status: "applied", detail: `Applied. ${cleanup}` });
+  });
+
+  it("refreshes the lease, saves held changes at the store's patch path, and clears the patch on discard", async () => {
+    const { manager, work, ops } = harness();
+    const run = manager.start(implement("auth", "src/auth"));
+    await settle();
+    work[0]!.reject(new Error("provider failed"));
+    expect((await manager.wait(run.id)).integration?.status).toBe("held");
+    const patch = join("/data/patches", "parent", `${run.id}.patch`);
+    const checkout = expect.objectContaining({ checkout: join("/data/worktrees", run.id) });
+    expect(ops.lease).toHaveBeenCalledWith(checkout, "parent");
+    expect(ops.integrate).toHaveBeenLastCalledWith(checkout, expect.objectContaining({ hold: true, patch }));
+    expect(ops.syncPatch).toHaveBeenLastCalledWith(checkout, expect.objectContaining({ status: "held" }), patch);
+    await manager.integrate(run.id, "discard");
+    expect(ops.syncPatch).toHaveBeenLastCalledWith(checkout, expect.objectContaining({ status: "discarded" }), patch);
   });
 
   it("keeps research children free of workspaces", async () => {

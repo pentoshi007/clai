@@ -261,4 +261,5 @@ export interface SubagentStore {
   saveAttempt?(run: SubagentRun): void;
   appendActivity?(run: SubagentRun, events: readonly SubagentEvent[]): void;
   activityPath?(parentSessionId: string, id: string): string | undefined;
+  patchPath?(parentSessionId: string, childId: string): string | undefined;
 }

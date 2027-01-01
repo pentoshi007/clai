@@ -41,7 +41,9 @@ import {
   prepareSubagentWorkspace,
   removeSubagentWorkspace,
   sweepSubagentWorktrees,
+  syncCheckoutPatch,
   workspaceAvailable,
+  writeCheckoutLease,
 } from "./workspace.js";
 
 export interface SubagentWorkspaceOps {
@@ -50,6 +52,8 @@ export interface SubagentWorkspaceOps {
   readonly remove: typeof removeSubagentWorkspace;
   readonly available: typeof workspaceAvailable;
   readonly sweep?: typeof sweepSubagentWorktrees | undefined;
+  readonly lease?: typeof writeCheckoutLease | undefined;
+  readonly syncPatch?: typeof syncCheckoutPatch | undefined;
 }
 
 const DEFAULT_WORKSPACE_OPS: SubagentWorkspaceOps = {
@@ -58,6 +62,8 @@ const DEFAULT_WORKSPACE_OPS: SubagentWorkspaceOps = {
   remove: removeSubagentWorkspace,
   available: workspaceAvailable,
   sweep: sweepSubagentWorktrees,
+  lease: writeCheckoutLease,
+  syncPatch: syncCheckoutPatch,
 };
 
 const FINAL_INTEGRATIONS: ReadonlySet<SubagentIntegration["status"]> = new Set(["applied", "none", "discarded", "direct"]);
@@ -1570,8 +1576,11 @@ export class SubagentManager {
 
   private async ensureWorkspace(child: Child, controller: AbortController, emit: Parameters<SubagentWorker>[0]["emit"]): Promise<SubagentWorkspace> {
     const existing = child.run.workspace;
-    if (existing && await this.workspaces.available(existing)) return existing;
-    const workspace = await this.workspaces.prepare({ id: child.run.id, cwd: child.run.cwd, signal: controller.signal });
+    if (existing && await this.workspaces.available(existing)) {
+      await this.workspaces.lease?.(existing, child.run.parentSessionId).catch(() => undefined);
+      return existing;
+    }
+    const workspace = await this.workspaces.prepare({ id: child.run.id, cwd: child.run.cwd, session: child.run.parentSessionId, signal: controller.signal });
     const current = this.isCurrent(child, controller);
     const contained = scopeWithin(child.run.scope ?? [], workspace.source);
     if (!current || !contained) {
@@ -1603,18 +1612,38 @@ export class SubagentManager {
       const apply = completed && this.isCurrent(child, controller);
       child.integrating = apply;
       try {
-        const integration = await this.workspaces.integrate(workspace, { label: `subagent:${child.run.title}`, scope: child.run.scope, hold: !apply });
-        await this.cleanupIntegratedWorkspace(workspace, integration);
-        return integration;
+        return await this.integrateCheckout(child.run, workspace, { hold: !apply });
       } catch (error) {
-        return Object.freeze({ status: "failed" as const, files: Object.freeze([]),
+        const failed: SubagentIntegration = Object.freeze({ status: "failed", files: Object.freeze([]),
           detail: sanitizeSubagentText(error instanceof Error ? error.message : String(error)).slice(0, 1024) });
+        await this.syncCheckoutPatch(child.run, workspace, failed);
+        return failed;
       }
     });
   }
 
-  private async cleanupIntegratedWorkspace(workspace: SubagentWorkspace, integration: SubagentIntegration): Promise<void> {
-    if (integration.status === "applied" || integration.status === "none") await this.workspaces.remove(workspace).catch(() => undefined);
+  private async integrateCheckout(run: SubagentRun, workspace: SubagentWorkspace, mode: { readonly hold?: boolean; readonly force?: boolean }): Promise<SubagentIntegration> {
+    await this.workspaces.lease?.(workspace, run.parentSessionId).catch(() => undefined);
+    const patch = this.store?.patchPath?.(run.parentSessionId, run.id);
+    const integration = await this.workspaces.integrate(workspace, { label: `subagent:${run.title}`, scope: run.scope, patch, ...mode });
+    await this.syncCheckoutPatch(run, workspace, integration);
+    return this.cleanupIntegratedWorkspace(workspace, integration);
+  }
+
+  private async syncCheckoutPatch(run: SubagentRun, workspace: SubagentWorkspace, integration: SubagentIntegration): Promise<void> {
+    const patch = this.store?.patchPath?.(run.parentSessionId, run.id);
+    if (patch) await this.workspaces.syncPatch?.(workspace, integration, patch).catch(() => undefined);
+  }
+
+  private async cleanupIntegratedWorkspace(workspace: SubagentWorkspace, integration: SubagentIntegration): Promise<SubagentIntegration> {
+    if (integration.status !== "applied" && integration.status !== "none") return integration;
+    try {
+      await this.workspaces.remove(workspace);
+      return integration;
+    } catch (error) {
+      const outcome = integration.status === "applied" ? "Applied." : "No changes.";
+      return Object.freeze({ ...integration, detail: `${outcome} ${sanitizeSubagentText(error instanceof Error ? error.message : String(error)).slice(0, 1024)}` });
+    }
   }
 
   private assertImplementationAllowed(): void {
@@ -1655,13 +1684,11 @@ export class SubagentManager {
   }
 
   private async resolveWorkspace(workspace: SubagentWorkspace, run: SubagentRun, action: "apply" | "discard"): Promise<SubagentIntegration> {
-    if (action === "discard") {
-      await this.workspaces.remove(workspace);
-      return Object.freeze({ status: "discarded", files: discardedFiles(run.integration) });
-    }
-    const result = await this.workspaces.integrate(workspace, { label: `subagent:${run.title}`, scope: run.scope, force: true });
-    await this.cleanupIntegratedWorkspace(workspace, result);
-    return result;
+    if (action === "apply") return this.integrateCheckout(run, workspace, { force: true });
+    await this.workspaces.remove(workspace);
+    const discarded: SubagentIntegration = Object.freeze({ status: "discarded", files: discardedFiles(run.integration) });
+    await this.syncCheckoutPatch(run, workspace, discarded);
+    return discarded;
   }
 
   private settle(child: Child, controller: AbortController, outcome?: string | SubagentPause, error?: unknown, integration?: SubagentIntegration): void {

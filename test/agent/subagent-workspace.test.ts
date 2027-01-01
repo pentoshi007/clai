@@ -1,18 +1,26 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   integrateSubagentWorkspace,
   prepareSubagentWorkspace,
   removeSubagentWorkspace,
   rewriteWorkspaceCommand,
   sourcePath,
+  sweepSubagentWorktrees,
+  syncCheckoutPatch,
   workspacePath,
 } from "../../src/agent/subagents/workspace.js";
 import type { SubagentWorkspace } from "../../src/agent/subagents/types.js";
 import { sharedWorkspaceBase } from "../../src/agent/subagents/workspace-git.js";
+
+vi.mock("node:fs/promises", async (load) => {
+  const actual = await load<typeof import("node:fs/promises")>();
+  return { ...actual, unlink: vi.fn(actual.unlink) };
+});
 
 const hasGit = (() => {
   try {
@@ -24,6 +32,9 @@ const hasGit = (() => {
 })();
 
 const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const linkType = process.platform === "win32" ? "junction" : "dir";
+const UNASSIGNED_PID = 2 ** 31 - 1;
+const EIGHT_DAYS_MS = 8 * 24 * 60 * 60 * 1000;
 
 describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
   let root: string;
@@ -60,7 +71,7 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
   });
 
   const prepare = async (id: string): Promise<SubagentWorkspace> => {
-    const workspace = await prepareSubagentWorkspace({ id, cwd: repo });
+    const workspace = await prepareSubagentWorkspace({ id, cwd: repo, session: "parent" });
     created.push(workspace);
     return workspace;
   };
@@ -238,6 +249,71 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
     expect(existsSync(join(repo, "node_modules", "dep", "index.js"))).toBe(true);
   });
 
+  it("removes every link in a checkout, including ones a tool created, without touching their targets", async () => {
+    const workspace = await prepare("links-1");
+    const external = join(root, "external");
+    mkdirSync(join(external, "pkg"), { recursive: true });
+    writeFileSync(join(external, "pkg", "index.js"), "kept\n");
+    symlinkSync(join(external, "pkg"), join(external, "alias"), linkType);
+    mkdirSync(join(workspace.checkout, "packages", "app"), { recursive: true });
+    symlinkSync(external, join(workspace.checkout, "packages", "app", "node_modules"), linkType);
+    await removeSubagentWorkspace(workspace);
+    expect(existsSync(workspace.checkout)).toBe(false);
+    expect(readFileSync(join(external, "pkg", "index.js"), "utf8")).toBe("kept\n");
+    expect(lstatSync(join(external, "alias")).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(repo, "node_modules", "dep", "index.js"))).toBe(true);
+  });
+
+  it("keeps the checkout and names the link when a link cannot be removed", async () => {
+    const workspace = await prepare("busy-link");
+    vi.mocked(unlink).mockRejectedValueOnce(Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }));
+    await expect(removeSubagentWorkspace(workspace)).rejects.toThrow(
+      `Cleanup stopped: could not remove link ${join(workspace.checkout, "node_modules")}; the checkout was kept.`);
+    expect(existsSync(join(workspace.checkout, "a.txt"))).toBe(true);
+    expect(existsSync(join(repo, "node_modules", "dep", "index.js"))).toBe(true);
+  });
+
+  it("sweeps a week-old checkout only when its lease is abandoned and keeps its saved patch", async () => {
+    const live = await prepare("lease-live");
+    const abandoned = await prepare("lease-gone");
+    writeFileSync(join(abandoned.checkout, "held.txt"), "held\n");
+    const patch = join(root, "patches", "lease-gone.patch");
+    await syncCheckoutPatch(abandoned, await integrateSubagentWorkspace(abandoned, { label: "x", hold: true }), patch);
+    writeFileSync(`${abandoned.checkout}.lease.json`, JSON.stringify({ pid: UNASSIGNED_PID, session: "parent", createdAt: 0 }));
+    const old = new Date(Date.now() - EIGHT_DAYS_MS);
+    for (const checkout of [live.checkout, abandoned.checkout]) {
+      utimesSync(checkout, old, old);
+      utimesSync(`${checkout}.lease.json`, old, old);
+    }
+    await sweepSubagentWorktrees(new Set());
+    expect(existsSync(join(live.checkout, "a.txt"))).toBe(true);
+    expect(existsSync(abandoned.checkout)).toBe(false);
+    expect(existsSync(`${abandoned.checkout}.lease.json`)).toBe(false);
+    expect(git(repo, "worktree", "list")).not.toContain(abandoned.checkout);
+    expect(readFileSync(patch, "utf8")).toContain("+held");
+  });
+
+  it("names the saved patch of a vanished checkout, and the patch applies with git apply --3way", async () => {
+    const workspace = await prepare("patch-1");
+    const binary = Buffer.from([0, 159, 146, 150, 255]);
+    writeFileSync(join(workspace.checkout, "a.txt"), "ONE\ntwo\nthree\nfour\nfive\n");
+    writeFileSync(join(workspace.checkout, "image.bin"), binary);
+    const patch = join(root, "patches", "patch-1.patch");
+    await syncCheckoutPatch(workspace, await integrateSubagentWorkspace(workspace, { label: "x", hold: true }), patch);
+    await removeSubagentWorkspace(workspace);
+    writeFileSync(join(repo, "a.txt"), "one\ntwo\nthree\nFOUR\nfive\n");
+    git(repo, "add", "a.txt");
+    expect(await integrateSubagentWorkspace(workspace, { label: "x", patch })).toEqual({
+      status: "failed", files: [],
+      detail: `The isolated checkout no longer exists. Its changes are saved in ${patch}; apply them with git apply --3way ${patch}.`,
+    });
+    git(repo, "apply", "--3way", patch);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("ONE\ntwo\nthree\nFOUR\nfive\n");
+    expect(readFileSync(join(repo, "image.bin"))).toEqual(binary);
+    await syncCheckoutPatch(workspace, { status: "discarded", files: [] }, patch);
+    expect(existsSync(patch)).toBe(false);
+  });
+
   it("captures changes when .gitignore ignores linked dependencies without a trailing slash", async () => {
     writeFileSync(join(repo, ".gitignore"), "node_modules\n");
     git(repo, "add", ".gitignore");
@@ -253,7 +329,7 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
   it("works in place outside git repositories", async () => {
     const plain = join(root, "plain");
     mkdirSync(plain);
-    const workspace = await prepareSubagentWorkspace({ id: "plain-1", cwd: plain });
+    const workspace = await prepareSubagentWorkspace({ id: "plain-1", cwd: plain, session: "parent" });
     expect(workspace).toMatchObject({ isolation: "shared", source: plain, checkout: plain, cwd: plain });
     expect((await integrateSubagentWorkspace(workspace, { label: "x" })).status).toBe("direct");
   });

@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readlink, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { exists, git, gitToplevel, patchPreview, runGit, sharedWorkspaceBase, snapshotTree, subagentWorktreeRoot } from "./workspace-git.js";
-export { subagentWorktreeRoot };
+import { removeCheckout, removeSubagentWorkspace, writeCheckoutLease } from "./checkout-lifecycle.js";
+export { removeSubagentWorkspace, subagentWorktreeRoot };
+export { sweepSubagentWorktrees, syncCheckoutPatch, writeCheckoutLease } from "./checkout-lifecycle.js";
 import { scopeContains } from "./scope.js";
 import { checkWorkspaceTarget } from "./write-boundary.js";
 import type { SubagentFileChange, SubagentIntegration, SubagentWorkspace } from "./types.js";
@@ -49,6 +51,7 @@ async function sourceRoot(root: string, cwd: string, rel: string): Promise<strin
 export async function prepareSubagentWorkspace(input: {
   readonly id: string;
   readonly cwd: string;
+  readonly session: string;
   readonly signal?: AbortSignal | undefined;
 }): Promise<SubagentWorkspace> {
   const canonical = await realpath(input.cwd);
@@ -60,18 +63,20 @@ export async function prepareSubagentWorkspace(input: {
   const base = await sharedWorkspaceBase(root, input.signal);
   input.signal?.throwIfAborted();
   const checkout = join(subagentWorktreeRoot(), createHash("sha256").update(top).digest("hex").slice(0, 12), input.id.replace(/-/g, "").slice(0, 12));
-  await rm(checkout, { recursive: true, force: true });
+  await removeCheckout(checkout);
   await mkdir(dirname(checkout), { recursive: true });
   const linked: string[] = [];
   try {
     await git(["worktree", "add", "--force", "--detach", "--quiet", checkout, base], { cwd: top, signal: input.signal });
     await linkDependencies(top, checkout, linked, input.signal);
     input.signal?.throwIfAborted();
-    return Object.freeze({
+    const workspace: SubagentWorkspace = Object.freeze({
       isolation: "worktree", source: top, checkout, base,
       cwd: rel ? join(checkout, rel) : checkout,
       linked: Object.freeze(linked),
     });
+    await writeCheckoutLease(workspace, input.session);
+    return workspace;
   } catch (error) {
     await removeSubagentWorkspace({ isolation: "worktree", source: top, checkout, cwd: checkout, base, linked }).catch(() => undefined);
     throw error;
@@ -258,6 +263,7 @@ interface IntegrateOptions {
   readonly scope?: readonly string[] | undefined;
   readonly force?: boolean | undefined;
   readonly hold?: boolean | undefined;
+  readonly patch?: string | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -405,11 +411,17 @@ async function applyPlans(workspace: SubagentWorkspace, writes: readonly Planned
   }
 }
 
+async function missingCheckout(patch: string | undefined): Promise<SubagentIntegration> {
+  const saved = patch !== undefined && await exists(patch);
+  const detail = saved
+    ? `The isolated checkout no longer exists. Its changes are saved in ${patch}; apply them with git apply --3way ${patch}.`
+    : "The isolated checkout no longer exists; its changes cannot be integrated.";
+  return Object.freeze({ status: "failed", files: Object.freeze([]), detail });
+}
+
 export async function integrateSubagentWorkspace(workspace: SubagentWorkspace, options: IntegrateOptions): Promise<SubagentIntegration> {
   if (workspace.isolation === "shared") return Object.freeze({ status: "direct", files: Object.freeze([]) });
-  if (!(await exists(workspace.checkout))) {
-    return Object.freeze({ status: "failed", files: Object.freeze([]), detail: "The isolated checkout no longer exists; its changes cannot be integrated." });
-  }
+  if (!(await exists(workspace.checkout))) return missingCheckout(options.patch);
   const captured = await captureChanges(workspace, options.signal);
   const summary = changeSummary(captured);
   if (!captured.raw.length) return Object.freeze({ status: "none", ...summary });
@@ -427,57 +439,6 @@ export function discardedFiles(integration: SubagentIntegration | undefined): re
   return strays.size ? Object.freeze(files.filter((file) => strays.has(file.path))) : files;
 }
 
-export async function removeSubagentWorkspace(workspace: SubagentWorkspace): Promise<void> {
-  if (workspace.isolation !== "worktree") return;
-  for (const linked of workspace.linked ?? []) await unlink(join(workspace.checkout, linked)).catch(() => undefined);
-  await git(["worktree", "remove", "--force", workspace.checkout], { cwd: workspace.source }).catch(() => undefined);
-  await rm(workspace.checkout, { recursive: true, force: true }).catch(() => undefined);
-  await git(["worktree", "prune"], { cwd: workspace.source }).catch(() => undefined);
-}
-
 export async function workspaceAvailable(workspace: SubagentWorkspace): Promise<boolean> {
   return workspace.isolation === "shared" ? exists(workspace.cwd) : exists(workspace.checkout);
-}
-
-const STALE_WORKTREE_MS = 7 * 24 * 60 * 60 * 1000;
-const STALE_INDEX_MS = 24 * 60 * 60 * 1000;
-
-async function commonGitDir(checkout: string): Promise<string | undefined> {
-  try {
-    const pointer = /^gitdir:\s*(.+)$/m.exec(await readFile(join(checkout, ".git"), "utf8"))?.[1]?.trim();
-    return pointer ? dirname(dirname(resolve(checkout, pointer))) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export async function sweepSubagentWorktrees(keep: ReadonlySet<string>, now = Date.now()): Promise<void> {
-  const root = subagentWorktreeRoot();
-  let repositories: string[];
-  try {
-    repositories = await readdir(root);
-  } catch {
-    return;
-  }
-  for (const repository of repositories) {
-    const directory = join(root, repository);
-    let entries: string[];
-    try {
-      entries = await readdir(directory);
-    } catch {
-      continue;
-    }
-    const ttl = repository === ".index" ? STALE_INDEX_MS : STALE_WORKTREE_MS;
-    for (const entry of entries) {
-      const path = join(directory, entry);
-      if (keep.has(path)) continue;
-      try {
-        if (now - (await lstat(path)).mtimeMs < ttl) continue;
-        const common = repository === ".index" ? undefined : await commonGitDir(path);
-        await rm(path, { recursive: true, force: true });
-        if (common) await git(["--git-dir", common, "worktree", "prune"], { cwd: tmpdir() }).catch(() => undefined);
-      } catch {
-      }
-    }
-  }
 }
