@@ -28,9 +28,12 @@ export interface ToolGuardLoopInput {
   readonly priorObservation: string | undefined;
 }
 
-export type ToolGuardDecision =
+type OperationDecision =
   | { readonly kind: "proceed"; readonly consumesNarrowNmapScan: boolean }
-  | { readonly kind: "reject"; readonly reason: string }
+  | { readonly kind: "reject"; readonly reason: string };
+
+export type ToolGuardDecision =
+  | OperationDecision
   | { readonly kind: "reuse"; readonly reason: string }
   | { readonly kind: "warn-reject"; readonly reason: string }
   | { readonly kind: "loop-reset" };
@@ -64,26 +67,15 @@ const isNarrowNmapScanCall = (call: ToolCall): boolean =>
   call.name === "shell.exec" &&
   NARROW_NMAP_COMMAND.test(String(call.args.command ?? ""));
 
-const checkNarrowNmap = (input: ToolGuardInput): ToolGuardDecision => {
-  if (!NARROW_NMAP_ALLOWED.has(input.call.name)) {
+export const evaluateToolGuards = (input: ToolGuardInput): OperationDecision => {
+  if (input.narrowNmapOperation && !NARROW_NMAP_ALLOWED.has(input.call.name)) {
     return { kind: "reject", reason: narrowNmapRejection(input.call.name) };
   }
-  if (isNarrowNmapScanCall(input.call)) {
-    if (input.narrowNmapDispatched >= 1) {
-      return { kind: "reject", reason: NARROW_NMAP_REPEAT };
-    }
-    return { kind: "proceed", consumesNarrowNmapScan: true };
+  const consumesNarrowNmapScan = input.narrowNmapOperation && isNarrowNmapScanCall(input.call);
+  if (consumesNarrowNmapScan && input.narrowNmapDispatched >= 1) {
+    return { kind: "reject", reason: NARROW_NMAP_REPEAT };
   }
-  return { kind: "proceed", consumesNarrowNmapScan: false };
-};
-
-export const evaluateToolGuards = (
-  input: ToolGuardInput,
-): ToolGuardDecision => {
-  if (!input.narrowNmapOperation) {
-    return { kind: "proceed", consumesNarrowNmapScan: false };
-  }
-  return checkNarrowNmap(input);
+  return { kind: "proceed", consumesNarrowNmapScan };
 };
 
 export const evaluateLoopGuardBlock = (

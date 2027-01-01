@@ -29,7 +29,6 @@ export const runToolGates = async (
   ports: ToolGateStagePorts,
   call: ToolCall,
   level: "safe" | "confirm" | "block",
-  livePlan: SessionPlan | undefined,
 ): Promise<ToolGateDecision> => {
   const planModeGate = decidePlanModeGate({
     call,
@@ -58,7 +57,7 @@ export const runToolGates = async (
     !isScratchOnlyWrite(call, ports.scratchDir);
   if (!isMutatingAction) return { kind: "proceed" };
 
-  const planNow = livePlan ?? (await ports.loadPlan());
+  const planNow = await ports.loadPlan();
   if (!planNow || ports.planApproved()) return { kind: "proceed" };
   const reason = `plan awaiting approval — ${call.name} is blocked until the plan is accepted (/implement or Accept)`;
   ports.notify("warn", reason);

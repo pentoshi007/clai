@@ -1,8 +1,8 @@
 import type { ToolCall } from "../../../types.js";
 import type { EngagementScope } from "../../../store/scope.js";
-import type { EngagementAction } from "../../../safety/engagement-policy.js";
+import { isPentestToolCall, scopeTargetForToolCall } from "../../../safety/classifier.js";
 import { outOfScopeToolMessage } from "../../scope-context.js";
-import { evaluateEngagementAction } from "../../../safety/engagement-policy.js";
+import { engagementActionsForToolCall, evaluateEngagementAction, type EngagementAction } from "../../../safety/engagement-policy.js";
 import {
   beginEngagementAction,
   openEngagement,
@@ -82,3 +82,25 @@ export const evaluateEngagementGate = async (
 
   return { blockedReason: undefined, decision, graph, record };
 };
+
+function scopeTarget(call: ToolCall): string | undefined {
+  try {
+    return scopeTargetForToolCall(call);
+  } catch {
+    return undefined;
+  }
+}
+
+function toolActions(call: ToolCall): EngagementAction[] {
+  try {
+    return engagementActionsForToolCall(call);
+  } catch {
+    return [];
+  }
+}
+
+export async function evaluateToolEngagement(ports: EngagementGatePorts, call: ToolCall, pentestSession: boolean) {
+  const actions = pentestSession || isPentestToolCall(call) || ports.scope ? toolActions(call) : [];
+  const gate = await evaluateEngagementGate(ports, call, actions, scopeTarget(call));
+  return { gate, action: actions[0] };
+}

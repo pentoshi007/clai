@@ -4,6 +4,7 @@ import type { ToolCall } from "../../src/types.js";
 import type { TaskWorkLedger } from "../../src/agent/task-evidence.js";
 import {
   resolveToolDispatch,
+  settleUnlinkedDelegation,
   type ToolDispatchPorts,
 } from "../../src/agent/turn/tool-execution/dispatch.js";
 
@@ -32,9 +33,10 @@ const harness = (mutateOk = true) => {
   let renderedPlan: SessionPlan | undefined;
   const ports: ToolDispatchPorts = {
     mutatePlan: async (mutator) => {
-      const draft = plan([task({ id: "t1", state: "in_progress" })]);
+      const draft = structuredClone(renderedPlan ?? plan([task({ id: "t1", state: "in_progress" })]));
       const changed = mutator(draft);
       events.push(`mutate:${changed}`);
+      if (!changed) return { ok: false, reason: "no-change" };
       return mutateOk ? { ok: true, plan: draft } : { ok: false };
     },
     renderPlan: (plan) => {
@@ -190,5 +192,28 @@ describe("tool dispatch", () => {
     );
     if (outcome.kind !== "dispatch") throw new Error("expected dispatch");
     expect(outcome.delegation).toBeUndefined();
+  });
+});
+
+describe("tentative responder tasks", () => {
+  it.each([false, true])("settles the child once if no job was launched (foreground success: %s)", async ok => {
+    const h = harness();
+    const result = await resolveToolDispatch(h.ports, responderCall, plan([task({ state: "in_progress" })]));
+    if (result.kind !== "dispatch" || !result.delegation) throw new Error("expected a pending delegation");
+    await settleUnlinkedDelegation(h.ports, result.delegation.id, ok ? { ok, output: "complete" } : undefined);
+    await settleUnlinkedDelegation(h.ports, result.delegation.id, { ok: !ok, output: "late" });
+    expect(h.renderedPlan()?.tasks.map(child => child.state)).toEqual(["in_progress", ok ? "skipped" : "failed"]);
+    expect(h.events.at(-1)).toBe("mutate:false");
+  });
+
+  it("never settles a child already linked to a live job", async () => {
+    const h = harness();
+    const result = await resolveToolDispatch(h.ports, responderCall, plan([task({ state: "in_progress" })]));
+    if (result.kind !== "dispatch" || !result.delegation) throw new Error("expected a pending delegation");
+    const child = h.renderedPlan()!.tasks.at(-1)!;
+    child.jobId = "job-live";
+    await settleUnlinkedDelegation(h.ports, result.delegation.id, undefined);
+    expect(h.renderedPlan()?.tasks.at(-1)?.state).toBe("in_progress");
+    expect(h.events.at(-1)).toBe("mutate:false");
   });
 });
