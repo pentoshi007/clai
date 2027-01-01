@@ -9,6 +9,7 @@ import { EngagementPolicyEngine } from "../../src/safety/engagement-policy.js";
 import { releaseSessionScope, saveSessionScope } from "../../src/store/scope.js";
 import { runToolCall } from "../../src/tools/registry.js";
 import type { ToolCall } from "../../src/types.js";
+import { findExecutableSync } from "../../src/os/command.js";
 
 describe("engagement scope for research children", () => {
   const sessions: string[] = [];
@@ -56,7 +57,7 @@ describe("child tools for context gathering", () => {
     expect(failed.output).toContain("No instructions loaded");
   });
 
-  it("uses real registry search and read without changing parent cwd or project root", async () => {
+  it.skipIf(!findExecutableSync("rg"))("uses real registry search and read without changing parent cwd or project root", async () => {
     const cwd = process.cwd();
     const project = getActiveProjectRoot();
     const search = await prepareReadOnlyCall(root, { name: "shell.exec", args: { command: "rg -n -- 'answer' src" } });
