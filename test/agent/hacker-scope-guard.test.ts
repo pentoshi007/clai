@@ -9,7 +9,7 @@ import type { HackerSubagentRole } from "../../src/agent/subagents/hacker-types.
 
 const dirs: string[] = [];
 
-function fixture(role: HackerSubagentRole, scope?: EngagementScope, engine?: EngagementPolicyEngine) {
+function fixture(role: HackerSubagentRole, scope?: EngagementScope, engine?: EngagementPolicyEngine, windowsShell?: boolean) {
   const targetDir = mkdtempSync(join(tmpdir(), "clai-scope-"));
   dirs.push(targetDir);
   const runDir = join(targetDir, ".clai-orchestration", "runs", "child-1");
@@ -20,7 +20,7 @@ function fixture(role: HackerSubagentRole, scope?: EngagementScope, engine?: Eng
   mkdirSync(join(targetDir, "submission", "F-01-login"), { recursive: true });
   const guard = new HackerScopeGuard({
     role, targetDir, runDir, sharedDir, ownedSurfaceIds: ["S-001"], parentFindingIds: ["F-01"],
-    sessionId: "sess-1", loadScope: async () => scope, engine,
+    sessionId: "sess-1", loadScope: async () => scope, engine, windowsShell,
   });
   return { targetDir, runDir, sharedDir, guard };
 }
@@ -171,13 +171,19 @@ describe("hacker shard writes name the destination and keep the child's own work
   const done = { ok: true, output: "" };
 
   it("resolves $CLAI_RUN_DIR, ${CLAI_SHARED_DIR} and $CLAI_TARGET_DIR in shell.exec destinations only", async () => {
-    const { guard, runDir, targetDir } = fixture("hacker_tester");
+    const { guard, runDir, targetDir } = fixture("hacker_tester", undefined, undefined, false);
     await expect(guard.authorize(shell('subfinder -d x 2> "$CLAI_RUN_DIR/subfinder.err"', runDir))).resolves.toBeTypeOf("function");
     await expect(guard.authorize(shell("tool > ${CLAI_SHARED_DIR}/hosts.txt", runDir))).resolves.toBeTypeOf("function");
     await expect(guard.authorize(shell('echo x > "$CLAI_TARGET_DIR/ledger.md"', runDir))).rejects.toThrow(`resolves to ${join(targetDir, "ledger.md")}`);
     await expect(guard.authorize(shell('echo x > "$OTHER_DIR/out.txt"', runDir))).rejects.toThrow(/unresolved destination/);
     await expect(guard.authorize(shell('echo x > "$CLAI_RUN_DIRX/out.txt"', runDir))).rejects.toThrow(/unresolved destination/);
     await expect(guard.authorize({ name: "terminal.send", args: { id: "t1", text: 'echo x > "$CLAI_RUN_DIR/out.txt"' } })).rejects.toThrow(/unresolved destination/);
+  });
+
+  it("resolves %CLAI_RUN_DIR% and leaves $CLAI_RUN_DIR literal under cmd.exe", async () => {
+    const { guard, runDir } = fixture("hacker_tester", undefined, undefined, true);
+    await expect(guard.authorize(shell("tool > %CLAI_RUN_DIR%/out.txt", runDir))).resolves.toBeTypeOf("function");
+    await expect(guard.authorize(shell('tool > "$CLAI_RUN_DIR/out.txt"', runDir))).rejects.toThrow(/unresolved destination/);
   });
 
   it("names the resolved path, the cd that moved the command and the exact alternative", async () => {

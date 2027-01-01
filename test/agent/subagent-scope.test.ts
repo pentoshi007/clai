@@ -75,6 +75,16 @@ describe("subagent scope path identity", () => {
     expect(scopeContains(linked, join(real, "src", "x.ts"))).toBe(true);
   });
 
+  it.runIf(process.platform !== "win32")("displays canonical scope entries relative to a linked alias of the root", () => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), "clai-scope-show-")));
+    const real = join(base, "real");
+    mkdirSync(join(real, "docs"), { recursive: true });
+    symlinkSync(real, join(base, "link"));
+    const alias = join(base, "link");
+    expect(displayScope(normalizeScope(["docs", "."], alias), alias)).toEqual([".", "docs"]);
+    expect(displayScope([join(alias, "src", "a.ts")], alias)).toEqual(["src/a.ts"]);
+  });
+
   it.runIf(process.platform !== "win32")("canonicalizes raw scope entries given through a linked alias of the root", () => {
     base = realpathSync(mkdtempSync(join(tmpdir(), "clai-scope-raw-")));
     const real = join(base, "real");

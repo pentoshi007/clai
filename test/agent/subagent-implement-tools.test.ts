@@ -1,5 +1,5 @@
 import { join, resolve } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { executeImplementCall, IMPLEMENT_TOOLS, prepareImplementCall, type ImplementCallContext } from "../../src/agent/subagents/implement-tools.js";
 import { normalizeScope } from "../../src/agent/subagents/scope.js";
 import type { SubagentWorkspace } from "../../src/agent/subagents/types.js";
@@ -14,6 +14,14 @@ const context = (authorize = vi.fn(async () => true)): ImplementCallContext & { 
   ({ workspace, scope: normalizeScope(["src/auth"], source), authorize });
 
 describe("implementation tool confinement", () => {
+  const platform = process.platform;
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", { value: "linux" });
+  });
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: platform });
+  });
+
   it("redirects main-tree and relative writes into the checkout", async () => {
     const ctx = context();
     expect((await prepareImplementCall(ctx, { name: "fs.write", args: { path: join(source, "src/auth/a.ts"), content: "x" } })).args.path).toBe(join(checkout, "src/auth/a.ts"));

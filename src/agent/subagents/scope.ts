@@ -136,9 +136,17 @@ export function scopeWithin(scope: readonly string[], root: string): boolean {
   return canonicalScope(scope).every((entry) => within(base, literalPrefix(entry)));
 }
 
+function insideRelative(root: string, path: string): string | undefined {
+  const rel = relative(root, path);
+  return rel.startsWith("..") || isAbsolute(rel) ? undefined : rel;
+}
+
 export function displayScope(scope: readonly string[], cwd: string): readonly string[] {
+  const roots = [cwd, canonical(cwd)];
   return scope.map((entry) => {
-    const rel = relative(cwd, entry.split("/").join(sep));
-    return !rel ? "." : rel.startsWith("..") || isAbsolute(rel) ? entry : rel.split(sep).join("/");
+    const native = entry.split("/").join(sep);
+    const rel = roots.map((root) => insideRelative(root, native)).find((value) => value !== undefined);
+    if (rel === undefined) return entry;
+    return rel ? rel.split(sep).join("/") : ".";
   });
 }

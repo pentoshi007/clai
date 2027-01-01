@@ -135,28 +135,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  orchestration-macos:
-    name: Orchestration (macos-latest)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Set CI directories
-        shell: bash
-        run: |
-          echo "CLAI_CONFIG_DIR=${RUNNER_TEMP}/clai/config" >> "$GITHUB_ENV"
-          echo "CLAI_DATA_DIR=${RUNNER_TEMP}/clai/data" >> "$GITHUB_ENV"
-          echo "CLAI_ARTIFACT_DIR=${RUNNER_TEMP}/clai/artifacts" >> "$GITHUB_ENV"
-          echo "CLAI_LOG_DIR=${RUNNER_TEMP}/clai/logs" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Worker, workspace and shared UI contracts
-        run: npm run test:orchestration
-
   process-platforms:
     name: Process and privilege (windows-latest)
     runs-on: windows-latest

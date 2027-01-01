@@ -134,6 +134,9 @@ describe("child tools for context gathering", () => {
 
 describe("research shell gate", () => {
   const platform = process.platform;
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", { value: "linux" });
+  });
   afterEach(() => {
     Object.defineProperty(process, "platform", { value: platform });
   });

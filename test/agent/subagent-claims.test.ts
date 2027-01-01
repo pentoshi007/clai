@@ -234,11 +234,11 @@ describe("cross-process claim ledger", () => {
     const pid = await sleeper();
     const identity = await processIdentityTracker.captureAsync(pid);
     writeFileSync(file, JSON.stringify({ version: 1, owners: [
-      { pid, ...(identity ? { identity } : {}), session: "other", id: "x", title: "Foreign", entries: [join(root, "src")], shared: [] },
+      { pid, ...(identity ? { identity } : {}), session: "other", id: "x", title: "Foreign", entries: normalizeScope(["src"], root), shared: [] },
     ] }));
     const registry = new ClaimRegistry(() => new ClaimLedger(file));
     await expect(registry.reserve(owner("a"), reservation(root, ["src/auth"]))).rejects.toThrow(
-      `Scope overlaps subagent "Foreign" of another clai session (pid ${pid}) at ${join(root, "src/auth")} ↔ ${join(root, "src")}.`,
+      `Scope overlaps subagent "Foreign" of another clai session (pid ${pid}) at ${normalizeScope(["src/auth"], root)[0]} ↔ ${normalizeScope(["src"], root)[0]}.`,
     );
     expect(registry.claims(claimOwnerId(owner("a")))).toEqual([]);
     await expect(registry.check(claimOwnerId(owner("a")), [join(root, "lib/x.ts")], "fs.write")).resolves.toMatchObject({ ok: false });
