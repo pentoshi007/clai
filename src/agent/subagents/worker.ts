@@ -51,6 +51,8 @@ import { SubagentMcp } from "./worker-mcp.js";
 import { subagentSessionId, type SubagentCheckpoint, type SubagentFollowup, type SubagentWorker, type SubagentWorkerInput } from "./types.js";
 
 const WRAP_UP_TOOL_NAMES: ReadonlySet<string> = new Set(["fs.write", "fs.edit", "fs.append", "fs.writeMany", "main.send"]);
+const COMPACTION_TOOL_RESULT = "Not run: compaction in progress. Write the continuation memory now, without tools.";
+const COMPACTION_TOOL_REPLY_LIMIT = 2;
 const REMINDER_CALL_INTERVAL = 40;
 const FENCED_SCHEMAS = `\n${FENCED_PROTOCOL}\nAvailable tool schemas:\n`;
 
@@ -166,6 +168,7 @@ class SubagentAttempt {
   private reportReason?: string | undefined;
   private readonly research?: ResearchEvidence | undefined;
   private modelOnlyRounds = 0;
+  private compactionToolReplies = 0;
   private duplicateRounds = 0;
   private pending: SubagentCheckpoint["pending"];
   private pendingFollowup?: SubagentFollowup | undefined;
@@ -334,17 +337,11 @@ class SubagentAttempt {
     const callsLeft = Math.min(WRAP_UP_CALLS, this.slice.remainingCalls);
     this.wrapUp = { callsLeft, formatRetried: false };
     this.slice.beginWrapUp();
-    const tools = this.requestTools();
-    this.toolTokens = estimateToolSchemaTokens(tools);
-    const content = buildWrapUpPrompt(this.hacker?.runDir ?? this.root, this.input.run.attempt, tools.map(tool => tool.name), callsLeft);
+    const tools = this.tools.filter(tool => WRAP_UP_TOOL_NAMES.has(tool.name)).map(tool => tool.name);
+    const content = buildWrapUpPrompt(this.hacker?.runDir ?? this.root, this.input.run.attempt, tools, callsLeft);
     this.messages.push({ role: "user", content });
     this.input.emit({ kind: "notice", text: "Budget wrap-up: flushing shard and report." });
     this.save();
-  }
-
-  private requestTools(): ToolDefinition[] {
-    if (!this.wrapUp) return this.tools;
-    return this.tools.filter(tool => WRAP_UP_TOOL_NAMES.has(tool.name));
   }
 
   private resumePending(): void {
@@ -416,7 +413,7 @@ class SubagentAttempt {
     const visible = (tool: ToolDefinition) => !PLAN_TOOL_NAMES.has(tool.name) && (role || !tool.name.startsWith("creds."));
     this.tools = hacker ? tools.filter(visible).map(hackerToolDescription) : tools;
     this.allowedToolNames = new Set(this.tools.map(tool => tool.name));
-    this.toolTokens = estimateToolSchemaTokens(this.requestTools());
+    this.toolTokens = estimateToolSchemaTokens(this.tools);
     if (!this.native) this.refreshFencedSchemas();
   }
 
@@ -690,9 +687,7 @@ class SubagentAttempt {
 
   private request(route: SubagentModelRoute): CompletionRequest & { signal: AbortSignal } {
     const reporting = Boolean(this.reportReason);
-    const wrapUp = this.wrapUp;
-    const tools = this.requestTools();
-    const toolChoice = reporting || (wrapUp && wrapUp.callsLeft <= 0) ? "none" as const : "auto" as const;
+    const bareCompaction = reporting && this.compactionToolReplies >= COMPACTION_TOOL_REPLY_LIMIT;
     const messages = this.meter.forRoute(route);
     const inputTokens = this.estimate();
     const responseLimit = reporting ? this.contextLimit - this.contextMargin : this.researchLimit;
@@ -702,7 +697,7 @@ class SubagentAttempt {
       provider: route.provider, model: route.model, messages, maxTokens, signal: this.signal,
       thinking: this.routeThinking(route), purpose: this.profile.purpose,
       allowModelFallback: false, preferModelFallback: false,
-      ...(this.native ? { tools, toolChoice, parallelToolCalls: toolChoice === "auto" } : {}),
+      ...(this.native && !bareCompaction ? { tools: this.tools, toolChoice: "auto" as const, parallelToolCalls: true } : {}),
     };
   }
 
@@ -737,11 +732,14 @@ class SubagentAttempt {
     }
     const { calls } = parsed;
     const wrapUpProblem = this.consumeWrapUpBudget(calls);
-    if (wrapUpProblem) {
-      this.messages.push({ role: "user", content: wrapUpProblem });
-      return this.repair("wrap-up call budget exceeded");
-    }
+    if (wrapUpProblem) return this.refuseCalls(reply, native, wrapUpProblem, "wrap-up call budget exceeded");
     return this.finishOrQueueReply(reply, calls, native, status);
+  }
+
+  private refuseCalls(reply: CompletionResult, native: NativeToolCall[] | undefined, content: string, reason: string): undefined {
+    if (native) this.messages.push(assistantMessage(reply, native), ...native.map(call => resultMessage(true, call, content, false)));
+    else this.messages.push({ role: "user", content });
+    return this.repair(reason);
   }
 
   private finishOrQueueReply(reply: CompletionResult, calls: ToolCall[], native: NativeToolCall[] | undefined, status: "completed" | "partial" | undefined): string | undefined {
@@ -789,8 +787,14 @@ class SubagentAttempt {
   }
 
   private retainMemory(reply: CompletionResult, status: "completed" | "partial" | undefined): undefined {
+    const calls = nativeCalls(reply);
+    if (calls) {
+      this.compactionToolReplies++;
+      return this.refuseCalls(reply, calls, COMPACTION_TOOL_RESULT, "tool call during compaction");
+    }
+    this.compactionToolReplies = 0;
     const limit = Math.min(this.outputLimit, this.contextLimit - this.contextMargin - this.estimate());
-    const invalid = reply.toolCalls?.length || reply.finishReason === "tool_calls" || isCompactionCompletionTruncated(reply, limit);
+    const invalid = reply.finishReason === "tool_calls" || isCompactionCompletionTruncated(reply, limit);
     const summary = invalid ? undefined : workerMemory(reply.text, Boolean(status));
     if (!summary) {
       this.messages.push({ role: "user", internal: true, content: "Return only concise, complete continuation memory with ## Active goal and ## Current state and next steps. No tools or transcript replay." });

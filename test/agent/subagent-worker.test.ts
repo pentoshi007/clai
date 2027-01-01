@@ -443,8 +443,10 @@ describe("isolated read-only subagent worker", () => {
     await expect(runSubagent(input)).resolves.toMatchObject({ status: "paused", reason: "invalid_replies" });
     const requests = vi.mocked(streamWithProvider).mock.calls.map(([request]) => request);
     const reportRequest = requests.find(isCompacting)!;
-    expect(reportRequest?.toolChoice).toBe("none");
-    expect(requests.slice(requests.indexOf(reportRequest)).every((request) => request.toolChoice === "none")).toBe(true);
+    const compacting = requests.slice(requests.indexOf(reportRequest));
+    expect(compacting.slice(0, 2).map((request) => [request.toolChoice, request.parallelToolCalls])).toEqual([["auto", true], ["auto", true]]);
+    expect(compacting.length).toBeGreaterThan(2);
+    expect(compacting.slice(2).every((request) => request.tools === undefined && request.toolChoice === undefined)).toBe(true);
     expect(vi.mocked(runToolCall).mock.calls.length).toBe(reportRequest.messages.filter((message) => message.role === "tool" && message.ok).length);
     expect(input.emit).not.toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining("did not complete") }));
   });
@@ -476,7 +478,7 @@ describe("isolated read-only subagent worker", () => {
     expect(resumed.messages.some(message => message.toolCalls?.some(call => call.id === tail[0]!.toolCallId))).toBe(true);
     if (followup) expect(resumed.messages.filter(message => message.content.includes(followup.prompt))).toHaveLength(1);
     expect(resumed.tools).toBe(requests[0]!.tools);
-    expect(requests.find(isCompacting)?.toolChoice).toBe("none");
+    expect(requests.find(isCompacting)?.toolChoice).toBe("auto");
     expect(resumed.toolChoice).toBe("auto");
     for (const request of requests) {
       expect(estimateMessagesTokens(request.messages) + estimateToolSchemaTokens(request.tools) + request.maxTokens!).toBeLessThan(32_768);
@@ -906,7 +908,7 @@ describe("isolated read-only subagent worker", () => {
     expect(report).toBe(REPORT);
     const calls = vi.mocked(streamWithProvider).mock.calls;
     expect(calls.at(-2)![0].messages).toEqual(previous.messages);
-    expect(calls.at(-2)![0].toolChoice).toBe("none");
+    expect(calls.at(-2)![0].toolChoice).toBe("auto");
     expect(calls.at(-1)![0].toolChoice).toBe("auto");
     expect(calls.at(-1)![0].messages[2]?.compaction).toBeDefined();
   });
