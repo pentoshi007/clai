@@ -38,7 +38,8 @@ function boundedFile(path: string, maxChars: number): string | undefined {
   }
 }
 
-function instructionsBlock(targetDir: string): string | undefined {
+function targetInstructionsBlock(targetDir: string, projectDir: string): string | undefined {
+  if (targetDir === projectDir) return undefined;
   const text = boundedFile(join(targetDir, ".clai", "INSTRUCTIONS.md"), INSTRUCTIONS_CHARS)
     ?? boundedFile(join(targetDir, ".clai", "CLAI.md"), INSTRUCTIONS_CHARS)
     ?? boundedFile(join(targetDir, "CLAI.md"), INSTRUCTIONS_CHARS);
@@ -154,7 +155,7 @@ function hackerAssignmentMessage(input: SubagentWorkerInput, root: string): stri
     skillCatalog(run.prompt),
     roleCatalogBlock(role, "mcp"),
     roleCatalogBlock(role, "security"),
-    instructionsBlock(targetDir),
+    targetInstructionsBlock(targetDir, run.cwd),
     projectContextBlock(targetDir),
     `[Role] ${role} (${HACKER_ROLE_LABELS[role]}) | [Target dir] ${targetDir} | [Run dir] ${runDir} | [Shared] ${sharedDir}`,
     writablePathsLine(role, { targetDir, runDir, sharedDir, projectRoot: run.cwd }),

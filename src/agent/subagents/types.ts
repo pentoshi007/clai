@@ -229,6 +229,7 @@ export interface SubagentWorkerInput {
   readonly acquirePrompt?: ((signal?: AbortSignal) => Promise<() => void>) | undefined;
   readonly responderLeaseId?: string | undefined;
   readonly scopeContext?: string | undefined;
+  readonly projectInstructions?: string | undefined;
   readonly supermanSkillBlock?: string | undefined;
   readonly supermanDir?: string | undefined;
   readonly supermanFile?: string | undefined;

@@ -41,6 +41,7 @@ import { executeHackerCall, formatHackerOutput, hackerToolsForRoute, prepareHack
 import { jobManager } from "../../tools/jobs.js";
 import { loadScopeForSession } from "../../store/scope.js";
 import { scopeContextMessage } from "../scope-context.js";
+import { loadAgentInstructions } from "../../instructions/load.js";
 import { hackerToolDescription } from "../../tools/definitions/identity-descriptions.js";
 import { MCP_AGENT_TOOL_NAMES, PLAN_TOOL_NAMES } from "../../tools/definitions.js";
 import { mcpSearchDefinition } from "../../tools/definitions/mcp-search.js";
@@ -404,7 +405,9 @@ class SubagentAttempt {
       ? hackerSystemFor(this.profile.role, this.contextLimit)
       : profileSystem(this.profile, this.identity);
     const hiddenSkill = this.hiddenSupermanAppendix();
-    return base + hiddenSkill + (native ? "" : `\n${FENCED_PROTOCOL}\nAvailable tool schemas:\n${JSON.stringify(this.tools)}`);
+    const { projectInstructions } = this.input;
+    const standingOrders = projectInstructions ? `\n\n${projectInstructions}` : "";
+    return base + hiddenSkill + standingOrders + (native ? "" : `\n${FENCED_PROTOCOL}\nAvailable tool schemas:\n${JSON.stringify(this.tools)}`);
   }
 
   private hiddenSupermanAppendix(): string {
@@ -784,11 +787,13 @@ async function resolveRoot(input: SubagentWorkerInput): Promise<string> {
 
 async function buildAttemptWorkerInput(input: SubagentWorkerInput, leaseId: string | undefined): Promise<SubagentWorkerInput> {
   const scopeContext = input.run.role ? scopeContextMessage(await loadScopeForSession(input.run.parentSessionId)) : undefined;
+  const { block: projectInstructions } = await loadAgentInstructions({ cwd: input.run.cwd });
   const hacker = Boolean(input.run.role) || input.identity === "hacker";
   const meta = hacker ? supermanSkillMeta() : undefined;
   const supermanSkillBlock = hacker && !input.run.role ? await loadSupermanSkillContextBlock() : undefined;
   return {
     ...input,
+    projectInstructions,
     ...(leaseId ? { responderLeaseId: leaseId } : {}),
     ...(scopeContext ? { scopeContext } : {}),
     ...(meta ? { supermanDir: meta.dir, supermanFile: meta.file } : {}),
