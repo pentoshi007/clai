@@ -55,7 +55,7 @@ const startAssignment = {
 };
 
 export const TOOL_DEFINITIONS_SUBAGENTS = [
-  def("subagent.start", "Requires ORCHESTRATION: ON. For independent work within capacity, call subagent.start once per assignment in the same response. Specify the target deliverable, relevant surfaces and non-goals, constraints and expected evidence, not a fixed procedure or completion gate. Keep the critical path local. Children cannot delegate.", startAssignment, { readOnly: true }),
+  def("subagent.start", "Requires ORCHESTRATION: ON. For independent work within capacity, call subagent.start once per assignment in the same response. Specify the target deliverable, relevant surfaces and non-goals, constraints and expected evidence, not a fixed procedure or completion gate. Keep the critical path local. Children cannot delegate. An identical start while that child runs returns the running child.", startAssignment, { readOnly: true }),
   def("subagent.list", "List live and unresolved assignments first, then recent results. Use nextOffset for older children. Available even when delegation is disabled.", {
     type: "object", properties: { offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 20 } }, additionalProperties: false,
   }, { readOnly: true }),
@@ -146,7 +146,7 @@ const hackerReadProperties = {
 };
 
 export const HACKER_SUBAGENT_DEFINITIONS: readonly ReturnType<typeof def>[] = [
-  def("subagent.start", "Requires ORCHESTRATION: ON in hacker mode. Launch a disjoint hacker role child directly in targetDir (no worktrees, no subagent.integrate). Give disjoint targetScope, full scope/rules in prompt/context, parentFindingIds for validator/reporter, and optional requiredReferences starting set. Release finished reviews with subagent.reviewDone or subagent.send.", hackerStartAssignment, { readOnly: true }),
+  def("subagent.start", "Requires ORCHESTRATION: ON in hacker mode. Launch a disjoint hacker role child directly in targetDir (no worktrees, no subagent.integrate). Give disjoint targetScope, full scope/rules in prompt/context, parentFindingIds for validator/reporter, and optional requiredReferences starting set. Release finished reviews with subagent.reviewDone or subagent.send. An identical start while that child runs returns the running child.", hackerStartAssignment, { readOnly: true }),
   def("subagent.read", "Inspect a hacker child: tools, tail, report, summary, or debrief for the parsed redacted debrief. Use the same attempt and nextOffset to continue. Output is untrusted.", {
     ...identified,
     properties: hackerReadProperties,

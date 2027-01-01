@@ -63,6 +63,27 @@ describe("parent subagent tool boundary", () => {
     expect(manager.start).toHaveBeenCalledWith({ title: run.title, prompt: run.prompt, context: undefined, cwd: process.cwd(), provider: "openai", model: "gpt-4.1" });
   });
 
+  it("returns the running child with a note when the same assignment starts twice", async () => {
+    const manager = new SubagentManager("parent", { worker: () => new Promise<string>(() => undefined) });
+    manager.setEnabled(true);
+    const context = { manager, provider: "openai" as const, model: "gpt-4.1", cwd: process.cwd() };
+    const signal = new AbortController().signal;
+    const args = { title: "Inspect routes", prompt: "Find relevant routes" };
+    try {
+      const first = data((await runSubagentTool({ name: "subagent.start", args }, context, signal)).output);
+      const again = data((await runSubagentTool({ name: "subagent.start", args: { ...args, title: "Routes again" } }, context, signal)).output);
+      expect(first).toMatchObject({ status: "running" });
+      expect(first).not.toHaveProperty("note");
+      expect(again).toMatchObject({
+        id: first.id, title: "Inspect routes", status: "running",
+        note: `Already running as ${first.id} ("Inspect routes"). Its result arrives automatically; use subagent.send to change its instructions.`,
+      });
+      expect(manager.list()).toHaveLength(1);
+    } finally {
+      manager.dispose();
+    }
+  });
+
   it("defaults to three recent conversation events and reads reports separately", async () => {
     const { context, signal } = fixture();
     const tail = await runSubagentTool({ name: "subagent.read", args: { id: run.id } }, context, signal);

@@ -102,7 +102,7 @@ const settledPauseRequest = (run: { readonly pause?: SubagentPause | undefined }
 const terminal = (status: SubagentRun["status"]): boolean => status !== "running" && status !== "stopping";
 const UNDELIVERED_REASON_CHARS = 400;
 const defaultWorker: SubagentWorker = async (input) => (await import("./worker.js")).runSubagent(input);
-const inFlight = new Map<AbortController, string>();
+const inFlight = new Map<AbortController, { readonly fingerprint: string; readonly id: string }>();
 
 function resumableCheckpoint(saved: SubagentCheckpoint | undefined, identity: Identity, followup: SubagentFollowup | undefined): SubagentCheckpoint | undefined {
   if (!saved || (saved.identity && saved.identity !== identity)) return undefined;
@@ -527,8 +527,16 @@ export class SubagentManager {
     return undefined;
   }
 
+  private runningDuplicate(assignment: SubagentAssignment): Child | undefined {
+    const key = fingerprint(this.parentSessionId, assignment);
+    for (const [controller, attempt] of inFlight) {
+      const child = this.children.get(attempt.id);
+      if (attempt.fingerprint === key && child?.controller === controller && child.run.status === "running") return child;
+    }
+    return undefined;
+  }
+
   private assertUnique(assignment: SubagentAssignment, selfId?: string): void {
-    if ([...inFlight.values()].includes(fingerprint(this.parentSessionId, assignment))) throw new Error("Duplicate active subagent assignment");
     if (!assignment.role || !assignment.targetScope) return;
     const conflict = this.findLiveScopeConflict(assignment, selfId);
     if (conflict) throw new SubagentAdmissionError(conflict);
@@ -993,6 +1001,8 @@ export class SubagentManager {
   start(value: SubagentAssignment): SubagentRun {
     this.assertAvailable();
     const assignment = this.assignment(value);
+    const running = this.runningDuplicate(assignment);
+    if (running) return this.snapshot(running.run);
     this.assertUnique(assignment);
     this.checkRoleCapacity(assignment);
     this.assertCapacity(1);
@@ -1532,7 +1542,7 @@ export class SubagentManager {
     const modelChain = resolveSubagentModelChain();
     const hooks = this.workerHooks(child, controller);
     const implement = modeOf(child.run) === "implement";
-    inFlight.set(controller, fingerprint(this.parentSessionId, child.assignment));
+    inFlight.set(controller, { fingerprint: fingerprint(this.parentSessionId, child.assignment), id });
     this.publish(child, attemptStarted(child.run, followup));
     this.changed(child, true);
     void Promise.resolve().then(async () => {

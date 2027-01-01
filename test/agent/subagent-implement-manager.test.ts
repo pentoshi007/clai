@@ -225,6 +225,28 @@ describe("implementation subagents in the manager", () => {
     expect(ops.syncPatch).toHaveBeenLastCalledWith(checkout, expect.objectContaining({ status: "discarded" }), patch);
   });
 
+  it("returns the running child for an identical start and runs it once", async () => {
+    const { manager, work } = harness();
+    const first = manager.start(implement("auth", "src/auth"));
+    expect(manager.start(implement("auth", "src/auth"))).toMatchObject({ id: first.id, status: "running" });
+    await settle();
+    expect(work).toHaveLength(1);
+    expect(manager.list()).toHaveLength(1);
+    work[0]!.resolve(REPORT);
+    await manager.wait(first.id);
+    expect(manager.start(implement("auth", "src/auth")).id).not.toBe(first.id);
+  });
+
+  it("starts a new child when the identical one is already stopping", async () => {
+    const { manager } = harness();
+    const research: SubagentAssignment = { title: "Survey", prompt: "Survey the auth flow", cwd, provider: "openai", model: "test" };
+    const first = manager.start(research);
+    await settle();
+    manager.stop(first.id);
+    expect(manager.get(first.id)?.status).toBe("stopping");
+    expect(manager.start(research).id).not.toBe(first.id);
+  });
+
   it("keeps research children free of workspaces", async () => {
     const { manager, ops } = harness();
     manager.start({ title: "Research", prompt: "Read", cwd, provider: "openai", model: "test" });

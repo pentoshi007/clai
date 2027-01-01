@@ -291,11 +291,16 @@ function startChild(manager: SubagentManager, args: ToolCall["args"], context: P
   if (mode === "research" && args.scope !== undefined) throw new Error("scope applies only to mode=implement.");
   const scope = mode === "implement" ? normalizeScope(args.scope, context.cwd) : undefined;
   const callLimit = hacker.role ? HACKER_CALL_LIMITS[hacker.role] : SUBAGENT_CALL_LIMITS[mode];
-  return childResult(summary(manager.start({ title, prompt, context: details, cwd: context.cwd, provider: context.provider, model: context.model,
+  const known = new Set(manager.list().map((run) => run.id));
+  const run = manager.start({ title, prompt, context: details, cwd: context.cwd, provider: context.provider, model: context.model,
     ...startBudgetFields(args, callLimit),
     ...(mode === "implement" ? { mode, scope } : {}),
-    ...hacker })));
+    ...hacker });
+  return childResult(known.has(run.id) ? { ...summary(run), note: alreadyRunningNote(run) } : summary(run));
 }
+
+const alreadyRunningNote = (run: SubagentRun): string =>
+  `Already running as ${run.id} ("${run.title}"). Its result arrives automatically; use subagent.send to change its instructions.`;
 
 function requireChildMode(mode: SubagentMode, parentMode?: string): void {
   if (mode === "implement" && parentMode !== undefined && parentMode !== "agent") throw new Error(`Implementation subagents can edit files and are unavailable in ${parentMode} mode.`);
