@@ -18,8 +18,11 @@ export type ClaimDecision = { readonly ok: true; readonly note?: string } | { re
 export interface ClaimPorts {
   readonly check: (paths: readonly string[], tool: MutationTool | "mcp") => Promise<ClaimDecision>;
   readonly grant: (paths: readonly string[], tool: MutationTool | "mcp") => Promise<ClaimDecision>;
-  readonly ownerOf: (path: string) => ClaimOwner | undefined;
+  readonly ownerOf: (path: string, includeDescendants?: boolean) => ClaimOwner | undefined;
 }
+
+export const ownedWriteRefusal = (path: string, { title, id }: ClaimOwner): string =>
+  `Write denied: ${path} belongs to subagent "${title}" (${id}). Ask the parent with main.send instead of editing it.`;
 
 export interface ClaimReservation {
   readonly root: string;
@@ -29,6 +32,12 @@ export interface ClaimReservation {
   readonly fixed: boolean;
   readonly isolation: "shared" | "worktree";
   readonly held?: boolean | undefined;
+}
+
+interface OwnerQuery {
+  readonly includeDescendants: boolean;
+  readonly sharedModeOnly?: boolean;
+  readonly except?: string;
 }
 
 interface Holder {
@@ -50,13 +59,14 @@ const MANIFEST_NAMES: ReadonlySet<string> = new Set([
 
 export const claimOwnerId = ({ session, id }: Pick<ClaimOwner, "session" | "id">): string => `${session}:${id}`;
 
-export function claimRoot(cwd: string): string {
-  const start = resolve(cwd);
-  for (let dir = start; ; dir = dirname(dir)) {
+export function gitRootOf(cwd: string): string | undefined {
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
     if (existsSync(join(dir, ".git"))) return dir;
-    if (dirname(dir) === dir) return start;
+    if (dirname(dir) === dir) return undefined;
   }
 }
+
+export const claimRoot = (cwd: string): string => gitRootOf(cwd) ?? resolve(cwd);
 
 export function isManifestFile(path: string): boolean {
   const name = basename(path);
@@ -95,7 +105,7 @@ export class ClaimRegistry {
   reserve(owner: ClaimOwner, reservation: ClaimReservation): Promise<{ readonly dropped: readonly string[] }> {
     const id = claimOwnerId(owner);
     this.assertFree(id, reservation);
-    const dropped = reservation.claims.filter((path) => this.holderOf(path, id, false));
+    const dropped = reservation.claims.filter((path) => this.holderOf(path, { includeDescendants: false, except: id }));
     const kept = reservation.claims.filter((path) => !dropped.includes(path));
     const holder: Holder = {
       owner, reservation, sharedKeys: new Set(reservation.sharedFiles.map(fileKey)),
@@ -128,12 +138,8 @@ export class ClaimRegistry {
     return { ok: true, note: this.grantNote(holder, added, unavailable) };
   }
 
-  ownerOf(path: string, options: { readonly includeDescendants: boolean; readonly sharedModeOnly: boolean }): ClaimOwner | undefined {
-    for (const holder of this.holders.values()) {
-      if (options.sharedModeOnly && holder.reservation.isolation !== "shared") continue;
-      if (holds(holder, path, options.includeDescendants)) return holder.owner;
-    }
-    return undefined;
+  ownerOf(path: string, options: OwnerQuery): ClaimOwner | undefined {
+    return this.holderOf(path, options)?.owner;
   }
 
   claims(ownerId: string): readonly string[] {
@@ -158,9 +164,10 @@ export class ClaimRegistry {
     }
   }
 
-  private holderOf(path: string, self: string, includeDescendants: boolean): Holder | undefined {
+  private holderOf(path: string, { includeDescendants, sharedModeOnly = false, except }: OwnerQuery): Holder | undefined {
     for (const [id, holder] of this.holders) {
-      if (id !== self && holds(holder, path, includeDescendants)) return holder;
+      const skipped = id === except || (sharedModeOnly && holder.reservation.isolation !== "shared");
+      if (!skipped && holds(holder, path, includeDescendants)) return holder;
     }
     return undefined;
   }
@@ -176,8 +183,8 @@ export class ClaimRegistry {
   }
 
   private refusal(holder: Holder, ownerId: string, path: string, includeDescendants: boolean): string | undefined {
-    const other = this.holderOf(path, ownerId, includeDescendants);
-    if (other) return `Write denied: ${path} belongs to subagent "${other.owner.title}" (${other.owner.id}). Ask the parent with main.send instead of editing it.`;
+    const other = this.holderOf(path, { includeDescendants, except: ownerId });
+    if (other) return ownedWriteRefusal(path, other.owner);
     if (!holder.reservation.fixed || ownsPath(holder, path)) return undefined;
     const { scope, root } = holder.reservation;
     return `Write denied: ${path} is outside your owned scope (${displayScope(scope, root).join(", ")}). Do not work around this; describe the needed change under Handoff.`;

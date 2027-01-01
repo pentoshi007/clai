@@ -33,7 +33,7 @@ import { buildEngagementSummary, type CacheObservation } from "./engagement-summ
 import type { EngagementPolicyEngine } from "../../safety/engagement-policy.js";
 import { mergeShard } from "./shard-merger.js";
 import { FileGuard, fileVersions } from "../../tools/fs/file-versions.js";
-import { claimOwnerId, claimRegistry, claimRoot, type ClaimPorts } from "./claims.js";
+import { claimOwnerId, claimRegistry, claimRoot, gitRootOf, type ClaimPorts } from "./claims.js";
 import { ElsewhereRuns } from "./elsewhere-runs.js";
 import { fileKey } from "../../tools/fs.js";
 import { readSafeFile } from "./atomic-store.js";
@@ -49,7 +49,10 @@ import {
   syncCheckoutPatch,
   workspaceAvailable,
   writeCheckoutLease,
+  WORKTREE_NEEDS_GIT,
+  WORKTREE_NEEDS_REPOSITORY,
 } from "./workspace.js";
+import { gitExecutable } from "../../os/git-executable.js";
 
 export interface SubagentWorkspaceOps {
   readonly prepare: typeof prepareSubagentWorkspace;
@@ -72,7 +75,9 @@ const DEFAULT_WORKSPACE_OPS: SubagentWorkspaceOps = {
 };
 
 const FINAL_INTEGRATIONS: ReadonlySet<SubagentIntegration["status"]> = new Set(["applied", "none", "discarded", "direct"]);
+const ISOLATIONS: ReadonlySet<SubagentAssignment["isolation"]> = new Set([undefined, "shared", "worktree"]);
 const modeOf = (run: Pick<SubagentAssignment, "mode">): "research" | "implement" => run.mode ?? "research";
+const isolationOf = (run: Pick<SubagentRun, "isolation" | "workspace">): "shared" | "worktree" => run.workspace?.isolation ?? run.isolation ?? "shared";
 const claimRootOf = (run: Pick<SubagentRun, "cwd"> & Partial<Pick<SubagentRun, "workspace">>): string => run.workspace?.source ?? claimRoot(run.cwd);
 const writeCapable = (run: SubagentAssignment): boolean => run.mode === "implement" || run.role !== undefined;
 const writerName = (run: SubagentRun): string => `subagent "${run.title}" (${run.id})`;
@@ -234,16 +239,25 @@ const validScopeList = (scope: unknown): boolean => Array.isArray(scope) && scop
   && scope.every((entry) => typeof entry === "string" && entry.trim().length > 0 && entry.length <= 4096);
 
 function implementOptionsCheck(value: SubagentAssignment, mode: "research" | "implement"): void {
-  if (mode === "research" && (value.fixedScope !== undefined || value.sharedFiles !== undefined)) throw new Error("fixedScope and shared apply only to implementation subagents");
+  const implementOnly = value.fixedScope !== undefined || value.sharedFiles !== undefined || value.isolation !== undefined;
+  if (mode === "research" && implementOnly) throw new Error("fixedScope, shared and isolation apply only to implementation subagents");
+  if (!ISOLATIONS.has(value.isolation)) throw new Error('isolation must be "shared" or "worktree"');
   if (value.fixedScope !== undefined && typeof value.fixedScope !== "boolean") throw new Error("fixedScope must be a boolean");
   if (value.sharedFiles !== undefined && !validSharedFiles(value.sharedFiles, claimRoot(value.cwd))) throw new Error(`shared must list at most ${MAX_SHARED_FILES} literal files inside the project root`);
 }
 
-function implementOptions({ fixedScope, sharedFiles }: SubagentAssignment): Pick<SubagentAssignment, "fixedScope" | "sharedFiles"> {
+function implementOptions({ fixedScope, sharedFiles, isolation }: SubagentAssignment): Pick<SubagentAssignment, "fixedScope" | "sharedFiles" | "isolation"> {
   return {
+    ...(isolation === "worktree" ? { isolation } : {}),
     ...(fixedScope === true ? { fixedScope } : {}),
     ...(sharedFiles?.length ? { sharedFiles: Object.freeze([...sharedFiles]) } : {}),
   };
+}
+
+function assertIsolationAvailable({ isolation, cwd }: SubagentAssignment): void {
+  if (isolation !== "worktree") return;
+  if (!gitExecutable()) throw new Error(WORKTREE_NEEDS_GIT);
+  if (!gitRootOf(cwd)) throw new Error(WORKTREE_NEEDS_REPOSITORY);
 }
 
 function assignmentTextCheck(value: SubagentAssignment): void {
@@ -1028,6 +1042,13 @@ export class SubagentManager {
     return false;
   }
 
+  get hasSharedWriters(): boolean {
+    for (const child of this.live) {
+      if (modeOf(child.run) === "implement" && isolationOf(child.run) === "shared") return true;
+    }
+    return false;
+  }
+
   private assertCapacity(additional: number): void {
     if (this.live.size + additional <= this.limit) return;
     throw new SubagentAdmissionError(`Concurrent subagent limit: ${this.limit}. Wait for capacity instead of retrying.`);
@@ -1068,10 +1089,7 @@ export class SubagentManager {
         }
         return decision;
       },
-      ownerOf: (path) => {
-        const found = claimRegistry.ownerOf(path, { includeDescendants: false, sharedModeOnly: false });
-        return found && claimOwnerId(found) !== owner ? found : undefined;
-      },
+      ownerOf: (path, includeDescendants = false) => claimRegistry.ownerOf(path, { includeDescendants, sharedModeOnly: false, except: owner }),
     };
   }
 
@@ -1147,6 +1165,7 @@ export class SubagentManager {
     const assignment = this.assignment(value);
     const running = this.runningDuplicate(assignment);
     if (running) return this.snapshot(running.run);
+    assertIsolationAvailable(assignment);
     this.assertUnique(assignment);
     this.checkRoleCapacity(assignment);
     this.assertCapacity(1);
@@ -1752,7 +1771,7 @@ export class SubagentManager {
       await this.workspaces.lease?.(existing, child.run.parentSessionId).catch(() => undefined);
       return existing;
     }
-    const workspace = await this.workspaces.prepare({ id: child.run.id, cwd: child.run.cwd, session: child.run.parentSessionId, signal: controller.signal });
+    const workspace = await this.workspaces.prepare({ id: child.run.id, cwd: child.run.cwd, session: child.run.parentSessionId, isolation: isolationOf(child.run), signal: controller.signal });
     const current = this.isCurrent(child, controller);
     const contained = scopeWithin(child.run.scope ?? [], workspace.source);
     if (!current || !contained) {
@@ -1766,7 +1785,7 @@ export class SubagentManager {
     this.changed(child, true);
     emit({ kind: "notice", text: workspace.isolation === "worktree"
       ? `Isolated worktree ready at ${workspace.checkout}; changes merge back into ${workspace.source} when the assignment completes.`
-      : `Working directly in ${workspace.source} (not a git repository); scope ownership prevents overlapping edits.` });
+      : `Working directly in ${workspace.source}; other agents may edit this tree at the same time, and files they own are refused.` });
     return workspace;
   }
 

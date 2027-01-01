@@ -63,6 +63,20 @@ describe("parent subagent tool boundary", () => {
     expect(manager.start).toHaveBeenCalledWith({ title: run.title, prompt: run.prompt, context: undefined, cwd: process.cwd(), provider: "openai", model: "gpt-4.1" });
   });
 
+  it("passes worktree isolation to implementation starts and refuses isolation elsewhere", async () => {
+    const { manager, context, signal } = fixture();
+    const implement = { title: run.title, prompt: run.prompt, mode: "implement", scope: ["src"] };
+    expect((await runSubagentTool({ name: "subagent.start", args: { ...implement, isolation: "worktree" } }, context, signal)).ok).toBe(true);
+    expect(manager.start).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "implement", isolation: "worktree" }));
+    expect((await runSubagentTool({ name: "subagent.start", args: { ...implement, isolation: "shared" } }, context, signal)).ok).toBe(true);
+    expect(manager.start).toHaveBeenLastCalledWith(expect.not.objectContaining({ isolation: expect.anything() }));
+    const invalid = await runSubagentTool({ name: "subagent.start", args: { ...implement, isolation: "copy" } }, context, signal);
+    expect(invalid).toMatchObject({ ok: false, output: expect.stringContaining('isolation must be "shared" or "worktree".') });
+    const research = await runSubagentTool({ name: "subagent.start", args: { title: run.title, prompt: run.prompt, isolation: "worktree" } }, context, signal);
+    expect(research).toMatchObject({ ok: false, output: expect.stringContaining("isolation applies only to mode=implement.") });
+    expect(manager.start).toHaveBeenCalledTimes(2);
+  });
+
   it("returns the running child with a note when the same assignment starts twice", async () => {
     const manager = new SubagentManager("parent", { worker: () => new Promise<string>(() => undefined) });
     manager.setEnabled(true);

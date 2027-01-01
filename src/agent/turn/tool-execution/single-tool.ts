@@ -21,7 +21,7 @@ import { outOfScopeToolMessage } from "../../scope-context.js";
 import { loadSessionPlan } from "../../session-plan.js";
 import { isAbortError } from "../../session-policy.js";
 import { isHackerOrchestrationActive } from "../../subagents/hacker-types.js";
-import { isSubagentTool, runSubagentTool, subagentWriteOwner } from "../../subagents/tools.js";
+import { isSubagentTool, runSubagentTool, sharedTreeEnv, subagentWriteOwner } from "../../subagents/tools.js";
 import { TOOL_ABORT_GRACE_MS, applyDestinationCwd, isEvidenceWorkTool, toolHardBudgetMs, toolStallBudgetMs } from "../../task-evidence.js";
 import { fetchesPage, formatToolContext, saveToolOutput } from "../../tool-output-formatting.js";
 import { canonicalizeTurnCall } from "../loop/canonicalize-turn-call.js";
@@ -402,6 +402,7 @@ class ToolExecution {
       llmProvider: deps.provider(), llmModel: deps.model(), fetchInlineBytes: fetchesPage(call) ? deps.fetchInlineBytes() : undefined,
       sessionId: deps.session.sessionId, taskId: delegation?.taskId, delegationId: delegation?.id, parentTaskId: dispatchedTaskId,
       ...(deps.session.subagents ? { fileGuard: deps.session.subagents.mainFileGuard } : {}),
+      ...sharedTreeEnv(deps.session.subagents, call),
       wakeOnCompletion: true, monitor: { toolName: call.name, toolEventId }, ...options,
     });
   }

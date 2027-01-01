@@ -23,6 +23,7 @@ import { effectiveContextWindowTokens } from "../../src/llm/context-windows.js";
 import { highestReasoningPreference } from "../../src/llm/lowest-reasoning.js";
 import { runSubagent } from "../../src/agent/subagents/worker.js";
 import { normalizeScope } from "../../src/agent/subagents/scope.js";
+import { claimOwnerId, ClaimRegistry } from "../../src/agent/subagents/claims.js";
 
 const REPORT = `Status: complete
 ## Summary
@@ -101,7 +102,7 @@ describe("implementation subagent worker", () => {
     await runSubagent({ ...input, workspace, requestSecret, authorize });
     expect(runToolCall).not.toHaveBeenCalled();
     expect(requestSecret).not.toHaveBeenCalled();
-    expect(authorize).toHaveBeenCalledTimes(isolation === "worktree" ? 1 : 0);
+    expect(authorize).toHaveBeenCalledTimes(1);
   });
 
   it("uses a lean, cache-stable prefix with coding tools only and maximum reasoning", async () => {
@@ -220,5 +221,40 @@ describe("implementation subagent worker", () => {
 
   it("requires a prepared workspace and scope", async () => {
     await expect(runSubagent({ ...input, workspace: undefined })).rejects.toThrow(/prepared workspace/);
+  });
+
+  it("runs dependency installs, node -e and tests in a shared tree with GIT_OPTIONAL_LOCKS=0", async () => {
+    const commands = ["npm install", 'node -e "process.exit(0)"', "npm test"];
+    const calls = commands.map((command, index) => ({ id: `s${index}`, name: "shell.exec", args: { command } }));
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", calls)).mockResolvedValueOnce(completion(REPORT));
+    await runSubagent(input);
+    const executed = vi.mocked(runToolCall).mock.calls;
+    expect(executed.map(([call]) => call.args.command)).toEqual(commands);
+    for (const [, options] of executed) expect(options?.env).toMatchObject({ GIT_OPTIONAL_LOCKS: "0" });
+  });
+
+  it("refuses a shell write to a sibling's file and runs one to a free file", async () => {
+    const registry = new ClaimRegistry();
+    const self = claimOwnerId({ session: "parent", id: "child-impl" });
+    await registry.reserve({ session: "parent", id: "child-impl", title: "Rename export" }, { root: cwd, scope: input.run.scope!, sharedFiles: [], claims: [], fixed: false, isolation: "shared" });
+    await registry.reserve({ session: "parent", id: "other", title: "Database layer" }, { root: cwd, scope: normalizeScope(["src/db"], cwd), sharedFiles: [], claims: [], fixed: false, isolation: "shared" });
+    const claims = {
+      check: (paths: readonly string[], tool: "mcp") => registry.check(self, paths, tool),
+      grant: (paths: readonly string[], tool: "mcp") => registry.grant(self, paths, tool),
+      ownerOf: (path: string, includeDescendants = false) => registry.ownerOf(path, { includeDescendants, except: self }),
+    };
+    const requests: CompletionRequest[] = [];
+    const calls = [
+      { id: "sibling", name: "shell.exec", args: { command: "echo x > src/db/schema.ts" } },
+      { id: "own", name: "shell.exec", args: { command: "echo x > src/own.ts" } },
+    ];
+    vi.mocked(streamWithProvider).mockImplementation(async (request) => {
+      requests.push(structuredClone({ ...request, onGenerationProgress: undefined }));
+      return requests.length === 1 ? completion("", calls) : completion(REPORT);
+    });
+    await runSubagent({ ...input, claims });
+    expect(vi.mocked(runToolCall).mock.calls.map(([call]) => call.args.command)).toEqual(["echo x > src/own.ts"]);
+    const results = requests[1]!.messages.filter((message) => message.role === "tool").map((message) => message.content);
+    expect(results.join("\n")).toContain(`Write denied: ${join(cwd, "src/db/schema.ts")} belongs to subagent "Database layer" (other). Ask the parent with main.send instead of editing it.`);
   });
 });

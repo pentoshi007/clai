@@ -203,10 +203,11 @@ function cleanContextUsage({ contextLimitTokens, contextTokens, compaction }: Su
   };
 }
 
-function cleanImplementFields(run: SubagentRun): Pick<SubagentRun, "mode" | "scope" | "fixedScope" | "sharedFiles" | "claims"> {
+function cleanImplementFields(run: SubagentRun): Pick<SubagentRun, "mode" | "scope" | "isolation" | "fixedScope" | "sharedFiles" | "claims"> {
   if (run.mode !== "implement") return {};
   return {
     mode: "implement", scope: Object.freeze([...(run.scope ?? [])]),
+    ...(run.isolation === "worktree" || run.workspace?.isolation === "worktree" ? { isolation: "worktree" } : {}),
     ...(run.fixedScope === true ? { fixedScope: true } : {}),
     ...(run.sharedFiles?.length ? { sharedFiles: Object.freeze(run.sharedFiles.slice(0, MAX_SHARED_FILES)) } : {}),
     ...(run.claims?.length ? { claims: Object.freeze(run.claims.slice(0, MAX_RUN_CLAIMS)) } : {}),
@@ -330,13 +331,14 @@ function validRoute(run: SubagentRun): boolean {
 
 function validImplementFields(run: SubagentRun): boolean {
   return pathList(run.scope, 32) && run.scope.length > 0 && optionalFlag(run.fixedScope)
+    && optional(run.isolation, (isolation) => isolation === "shared" || isolation === "worktree")
     && optional(run.sharedFiles, (files) => pathList(files, MAX_SHARED_FILES)) && optional(run.claims, (claims) => pathList(claims, MAX_RUN_CLAIMS));
 }
 
 function validRunScope(run: SubagentRun): boolean {
   if (!optional(run.workspace, validWorkspace) || !optional(run.integration, validIntegration)) return false;
   if (run.mode === "implement") return validImplementFields(run);
-  const implementOnly = [run.scope, run.fixedScope, run.sharedFiles, run.claims].every((value) => value === undefined);
+  const implementOnly = [run.scope, run.isolation, run.fixedScope, run.sharedFiles, run.claims].every((value) => value === undefined);
   return (run.mode === undefined || run.mode === "research") && implementOnly;
 }
 

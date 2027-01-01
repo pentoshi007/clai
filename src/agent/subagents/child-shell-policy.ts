@@ -11,6 +11,8 @@ const MAX_DEPTH = 4;
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 const POWERSHELLS = new Set(["powershell", "pwsh"]);
 
+export const SHARED_TREE_ENV: Readonly<Record<string, string>> = Object.freeze({ GIT_OPTIONAL_LOCKS: "0" });
+
 const GIT_REWRITES = new Set([
   "checkout", "switch", "restore", "reset", "clean", "merge", "rebase", "pull", "cherry-pick", "revert", "am", "commit",
   "rm", "mv", "sparse-checkout", "push", "update-ref", "replace", "filter-branch", "gc", "prune",

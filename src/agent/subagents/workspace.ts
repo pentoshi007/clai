@@ -3,6 +3,7 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, readlink, realpath, rm, stat, s
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { exists, git, gitToplevel, patchPreview, runGit, sharedWorkspaceBase, snapshotTree, subagentWorktreeRoot } from "./workspace-git.js";
+import { gitExecutable } from "../../os/git-executable.js";
 import { removeCheckout, removeSubagentWorkspace, writeCheckoutLease } from "./checkout-lifecycle.js";
 export { removeSubagentWorkspace, subagentWorktreeRoot };
 export { sweepSubagentWorktrees, syncCheckoutPatch, writeCheckoutLease } from "./checkout-lifecycle.js";
@@ -48,19 +49,30 @@ async function sourceRoot(root: string, cwd: string, rel: string): Promise<strin
   return (await realpath(alias)) === root ? alias : root;
 }
 
+export const WORKTREE_NEEDS_GIT = 'isolation "worktree" needs git, which is not installed; use "shared".';
+export const WORKTREE_NEEDS_REPOSITORY = 'isolation "worktree" needs a git repository; use "shared".';
+
 export async function prepareSubagentWorkspace(input: {
   readonly id: string;
   readonly cwd: string;
   readonly session: string;
+  readonly isolation: "shared" | "worktree";
   readonly signal?: AbortSignal | undefined;
 }): Promise<SubagentWorkspace> {
+  const worktree = input.isolation === "worktree";
+  if (worktree && !gitExecutable()) throw new Error(WORKTREE_NEEDS_GIT);
   const canonical = await realpath(input.cwd);
   const root = await gitToplevel(canonical, input.signal);
   const cwd = process.platform === "win32" && /~\d/.test(input.cwd) ? resolve(input.cwd) : canonical;
+  if (!root && worktree) throw new Error(WORKTREE_NEEDS_REPOSITORY);
   if (!root) return Object.freeze({ isolation: "shared", source: cwd, checkout: cwd, cwd });
   const rel = relative(root, canonical);
   const top = await sourceRoot(root, cwd, rel);
-  const base = await sharedWorkspaceBase(root, input.signal);
+  if (!worktree) return Object.freeze({ isolation: "shared", source: top, checkout: top, cwd });
+  return createWorktree(input, await sharedWorkspaceBase(root, input.signal), top, rel);
+}
+
+async function createWorktree(input: { readonly id: string; readonly session: string; readonly signal?: AbortSignal | undefined }, base: string, top: string, rel: string): Promise<SubagentWorkspace> {
   input.signal?.throwIfAborted();
   const checkout = join(subagentWorktreeRoot(), createHash("sha256").update(top).digest("hex").slice(0, 12), input.id.replace(/-/g, "").slice(0, 12));
   await removeCheckout(checkout);

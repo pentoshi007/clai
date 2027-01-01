@@ -71,7 +71,7 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
   });
 
   const prepare = async (id: string): Promise<SubagentWorkspace> => {
-    const workspace = await prepareSubagentWorkspace({ id, cwd: repo, session: "parent" });
+    const workspace = await prepareSubagentWorkspace({ id, cwd: repo, session: "parent", isolation: "worktree" });
     created.push(workspace);
     return workspace;
   };
@@ -329,8 +329,19 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
   it("works in place outside git repositories", async () => {
     const plain = join(root, "plain");
     mkdirSync(plain);
-    const workspace = await prepareSubagentWorkspace({ id: "plain-1", cwd: plain, session: "parent" });
+    const workspace = await prepareSubagentWorkspace({ id: "plain-1", cwd: plain, session: "parent", isolation: "shared" });
     expect(workspace).toMatchObject({ isolation: "shared", source: plain, checkout: plain, cwd: plain });
     expect((await integrateSubagentWorkspace(workspace, { label: "x" })).status).toBe("direct");
+  });
+
+  it("edits a git project in place with shared isolation and refuses a worktree outside git", async () => {
+    mkdirSync(join(repo, "pkg"));
+    const shared = await prepareSubagentWorkspace({ id: "shared-1", cwd: join(repo, "pkg"), session: "parent", isolation: "shared" });
+    expect(shared).toEqual({ isolation: "shared", source: repo, checkout: repo, cwd: join(repo, "pkg") });
+    expect(git(repo, "worktree", "list").trim().split("\n")).toHaveLength(1);
+    const plain = join(root, "plain-worktree");
+    mkdirSync(plain);
+    await expect(prepareSubagentWorkspace({ id: "plain-2", cwd: plain, session: "parent", isolation: "worktree" }))
+      .rejects.toThrow('isolation "worktree" needs a git repository; use "shared".');
   });
 });

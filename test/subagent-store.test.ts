@@ -88,6 +88,20 @@ Ordinary \path`;
     expect(restoreSubagentRun({ ...run(), workspace, integration: { ...integration, strays: "src/b" } }, "parent")).toBeUndefined();
   });
 
+  it("round-trips worktree isolation, keeps it for runs saved with a worktree workspace, and rejects unknown values", () => {
+    const { store } = fixture();
+    const workspace = { isolation: "worktree" as const, source: "/repo", checkout: "/data/worktrees/x/child", cwd: "/data/worktrees/x/child", base: "a".repeat(40) };
+    store.save(run({ id: "requested", mode: "implement", scope: ["/repo/src/a"], isolation: "worktree" }));
+    store.save(run({ id: "legacy", mode: "implement", scope: ["/repo/src/b"], workspace }));
+    store.save(run({ id: "default", mode: "implement", scope: ["/repo/src/c"], isolation: "shared" }));
+    const loaded = new Map(store.load("parent").map((entry) => [entry.id, entry]));
+    expect(loaded.get("requested")?.isolation).toBe("worktree");
+    expect(loaded.get("legacy")?.isolation).toBe("worktree");
+    expect(loaded.get("default")).not.toHaveProperty("isolation");
+    expect(restoreSubagentRun({ ...run(), mode: "implement", scope: ["/repo/src/a"], isolation: "copy" }, "parent")).toBeUndefined();
+    expect(restoreSubagentRun({ ...run(), isolation: "worktree" }, "parent")).toBeUndefined();
+  });
+
   it("round-trips a chosen model and effort and drops malformed ones", () => {
     const { store } = fixture();
     const choices = { chosenRoute: { provider: "openai" as const, model: "chosen" }, chosenThinking: { enabled: true, effort: "high" as const } };

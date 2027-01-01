@@ -12,6 +12,8 @@ import { isImplementMutation } from "./implement-tools.js";
 import { resolve } from "node:path";
 import { resolveToolPath } from "../project-root.js";
 import { mutationPaths, SHELL_TOOLS, shellWrites } from "./write-boundary.js";
+import { SHARED_TREE_ENV } from "./child-shell-policy.js";
+import type { ToolRunOptions } from "../../tools/tool-types.js";
 import { awaitsPauseDecision, needsSubagentAttention, subagentAwaitsIntegration } from "./attention.js";
 import { waitUntilSteered, type SteerInbox } from "../turn/steering.js";
 import { ALL_SUBAGENT_TOOL_NAMES } from "../../tools/definitions/subagents.js";
@@ -137,6 +139,10 @@ export function subagentResult(run: SubagentRun, offset = 0, length = 24_000, ac
     ...(offset === 0 && modeOf(run) === "implement" ? integrationView(run) : {}),
     ...(!evidence ? { recentActivity: run.events.slice(-3).map((event) => ({ kind: event.kind, text: excerpt(event.text, 480) })), activityArtifact } : {}),
     ...(run.report === undefined && run.lastKnownSummary ? { summaryAttempt: run.lastKnownSummary.attempt, summaryStatus: run.lastKnownSummary.status } : {}) };
+}
+
+export function sharedTreeEnv(manager: SubagentManager | undefined, call: ToolCall): Pick<ToolRunOptions, "env"> {
+  return call.name === "shell.exec" && manager?.hasSharedWriters ? { env: SHARED_TREE_ENV } : {};
 }
 
 export function subagentWriteOwner(manager: SubagentManager | undefined, call: ToolCall): Pick<SubagentRun, "id" | "title" | "role"> | undefined {
@@ -298,14 +304,25 @@ function startChild(manager: SubagentManager, args: ToolCall["args"], context: P
   return childResult(known.has(run.id) ? { ...summary(run), note: alreadyRunningNote(run) } : summary(run));
 }
 
-function implementFields(args: ToolCall["args"], mode: SubagentMode, cwd: string): Pick<SubagentAssignment, "mode" | "scope" | "sharedFiles" | "fixedScope"> {
+const IMPLEMENT_ONLY_FIELDS = ["scope", "shared", "fixedScope", "isolation"] as const;
+
+function isolationField(value: unknown): Pick<SubagentAssignment, "isolation"> {
+  if (value === undefined || value === "shared") return {};
+  if (value === "worktree") return { isolation: value };
+  throw new Error('isolation must be "shared" or "worktree".');
+}
+
+function implementFields(args: ToolCall["args"], mode: SubagentMode, cwd: string): Pick<SubagentAssignment, "mode" | "scope" | "isolation" | "sharedFiles" | "fixedScope"> {
   if (mode !== "implement") {
-    if (args.scope !== undefined) throw new Error("scope applies only to mode=implement.");
-    if (args.shared !== undefined || args.fixedScope !== undefined) throw new Error("shared and fixedScope apply only to mode=implement.");
+    const field = IMPLEMENT_ONLY_FIELDS.find((name) => args[name] !== undefined);
+    if (field) throw new Error(`${field} applies only to mode=implement.`);
     return {};
   }
   const sharedFiles = normalizeSharedFiles(args.shared, cwd);
-  return { mode, scope: normalizeScope(args.scope, cwd), ...(sharedFiles ? { sharedFiles } : {}), ...(args.fixedScope === true ? { fixedScope: true } : {}) };
+  return {
+    mode, scope: normalizeScope(args.scope, cwd), ...isolationField(args.isolation),
+    ...(sharedFiles ? { sharedFiles } : {}), ...(args.fixedScope === true ? { fixedScope: true } : {}),
+  };
 }
 
 const alreadyRunningNote = (run: SubagentRun): string =>

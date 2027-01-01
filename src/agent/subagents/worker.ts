@@ -434,12 +434,7 @@ class SubagentAttempt {
     const { role, tools } = this.profile;
     if (role) return hackerToolsForRoute(role, provider, model).tools.filter(tool => !MCP_AGENT_TOOL_NAMES.has(tool.name));
     const vision = modelSupportsVision(provider, model);
-    const routed = structuredClone(tools.filter(tool => vision || tool.name !== "image.view"));
-    if (this.implement?.workspace.isolation === "shared") {
-      const shell = routed.find(tool => tool.name === "shell.exec");
-      if (shell) shell.description = "Shared workspace: foreground inspection only. Use file reads, searches or read-only Git commands. Hand executable checks to the parent.";
-    }
-    return routed;
+    return structuredClone(tools.filter(tool => vision || tool.name !== "image.view"));
   }
 
   private refreshFencedSchemas(): void {

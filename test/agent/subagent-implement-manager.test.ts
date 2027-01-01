@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,7 @@ import { gitExecutable } from "../../src/os/git-executable.js";
 import { FileGuard, fileVersions } from "../../src/tools/fs/file-versions.js";
 import { fileKey } from "../../src/tools/fs.js";
 import { claimRegistry } from "../../src/agent/subagents/claims.js";
+import { sharedTreeEnv } from "../../src/agent/subagents/tools.js";
 import { restoreSubagentRun, sanitizeSubagentRun } from "../../src/store/subagents.js";
 
 vi.mock("node:child_process", async (load) => {
@@ -330,6 +331,54 @@ describe("implementation subagents in the manager", () => {
       vi.mocked(gitExecutable).mockReset();
       rmSync(project, { recursive: true, force: true });
     }
+  });
+
+  it("prepares a shared workspace by default and a worktree on request", async () => {
+    const project = realpathSync(mkdtempSync(join(tmpdir(), "clai-isolation-")));
+    mkdirSync(join(project, ".git"));
+    const { manager, ops } = harness();
+    const assignment = { title: "auth", prompt: "Fix auth", cwd: project, provider: "openai" as const, model: "test", mode: "implement" as const, scope: normalizeScope(["src/auth"], project) };
+    try {
+      manager.start(assignment);
+      manager.start({ ...assignment, title: "db", scope: normalizeScope(["src/db"], project), isolation: "worktree" });
+      await vi.waitFor(() => expect(ops.prepare).toHaveBeenCalledTimes(2));
+      expect(ops.prepare.mock.calls.map(([input]) => (input as { isolation?: string }).isolation)).toEqual(["shared", "worktree"]);
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses worktree isolation at admission outside git and when git is not installed", () => {
+    const project = realpathSync(mkdtempSync(join(tmpdir(), "clai-no-repo-")));
+    const { manager, ops } = harness();
+    const assignment = { title: "auth", prompt: "Fix auth", cwd: project, provider: "openai" as const, model: "test", mode: "implement" as const, scope: normalizeScope(["src"], project), isolation: "worktree" as const };
+    try {
+      expect(() => manager.start(assignment)).toThrow('isolation "worktree" needs a git repository; use "shared".');
+      vi.mocked(gitExecutable).mockReturnValue(undefined);
+      expect(() => manager.start(assignment)).toThrow('isolation "worktree" needs git, which is not installed; use "shared".');
+      expect(() => manager.start({ ...assignment, isolation: "copy" as never })).toThrow('isolation must be "shared" or "worktree"');
+      expect(ops.prepare).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(gitExecutable).mockReset();
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+
+  it("gives a live shared writer's parent GIT_OPTIONAL_LOCKS=0 for shell commands only", async () => {
+    const shared = harness(undefined, "developer", "shared");
+    const shell = { name: "shell.exec", args: { command: "git status" } };
+    expect(sharedTreeEnv(shared.manager, shell)).toEqual({});
+    const run = shared.manager.start(implement("auth", "src/auth"));
+    await settle();
+    expect(sharedTreeEnv(shared.manager, shell)).toEqual({ env: { GIT_OPTIONAL_LOCKS: "0" } });
+    expect(sharedTreeEnv(shared.manager, { name: "fs.read", args: { path: "a" } })).toEqual({});
+    shared.work[0]!.resolve(REPORT);
+    await shared.manager.wait(run.id);
+    expect(sharedTreeEnv(shared.manager, shell)).toEqual({});
+    const worktree = harness();
+    worktree.manager.start(implement("db", "src/db"));
+    await settle();
+    expect(sharedTreeEnv(worktree.manager, shell)).toEqual({});
   });
 });
 

@@ -65,7 +65,7 @@ describe("worker tool boundaries", () => {
         const call = await prepareImplementCall(ctx, { name: "fs.writeMany", args: { files } });
         await expect(executeImplementCall(ctx, call, execute, {})).rejects.toThrow(/denied|blocked/i);
       }
-      await expect(prepareImplementCall(ctx, shell("npm run build"))).rejects.toThrow(/inspection/);
+      await expect(prepareImplementCall(ctx, shell("npm run build"))).resolves.toMatchObject({ args: { command: "npm run build" } });
       expect(execute).not.toHaveBeenCalled();
     } finally {
       await rm(root, { recursive: true, force: true });

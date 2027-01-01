@@ -13,6 +13,7 @@ import type { SubagentModelRoute } from "./model-chain.js";
 import type { SubagentWorkerInput } from "./types.js";
 import type { ChildEngagement } from "./child-engagement.js";
 import type { FileGuard } from "../../tools/fs/file-versions.js";
+import { SHARED_TREE_ENV } from "./child-shell-policy.js";
 
 const NETWORK_READS: ReadonlySet<string> = new Set(["web.search", "web.fetch"]);
 const NETWORK_READ_CONCURRENCY = 6;
@@ -153,12 +154,14 @@ export class WorkerTools {
     const { signal, sessionId, activity } = this.ports;
     const { provider, model } = this.ports.route();
     const toolEventId = activity.toolEventId(index);
+    const shell = call.name === "shell.exec";
     return {
       signal,
       sessionId,
       wakeOnCompletion: true,
-      ...(call.name === "shell.exec" && toolEventId ? { monitor: { toolName: call.name, toolEventId } } : {}),
-      ...(this.ports.implement && call.name === "shell.exec" ? { requestSecret: this.ports.requestSecret } : {}),
+      ...(shell ? { env: SHARED_TREE_ENV } : {}),
+      ...(shell && toolEventId ? { monitor: { toolName: call.name, toolEventId } } : {}),
+      ...(this.ports.implement && shell ? { requestSecret: this.ports.requestSecret } : {}),
       onOutput: (chunk: string) => { if (!signal.aborted) activity.toolOutput(index, call, chunk); },
       llmProvider: provider,
       llmModel: model,

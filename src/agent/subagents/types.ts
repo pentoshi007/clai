@@ -123,6 +123,7 @@ export interface SubagentAssignment extends HackerAssignmentFields {
   readonly maxRuntimeMs?: number | undefined;
   readonly mode?: SubagentMode | undefined;
   readonly scope?: readonly string[] | undefined;
+  readonly isolation?: "shared" | "worktree" | undefined;
   readonly fixedScope?: boolean | undefined;
   readonly sharedFiles?: readonly string[] | undefined;
   readonly prompt: string;
