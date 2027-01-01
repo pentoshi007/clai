@@ -290,4 +290,16 @@ describe("hacker shard writes name the destination and keep the child's own work
     guard.recordCompleted(send(`cd ${join(runDir, "missing")}`), done);
     await expect(guard.authorize(send("echo x > ledger.md"))).rejects.toThrow(/unresolved destination/);
   });
+
+  it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)("does not follow a cd into a directory it cannot enter", async () => {
+    const { guard, runDir, targetDir } = fixture("hacker_tester");
+    const locked = join(runDir, "locked");
+    mkdirSync(locked, { mode: 0o600 });
+    const start = { name: "terminal.start", args: { command: "bash", cwd: targetDir } };
+    await guard.authorize(start);
+    guard.recordCompleted(start, { ok: true, output: "", interactiveSession: { operation: "start", sessionId: "t1" } });
+    const send = (text: string) => ({ name: "terminal.send", args: { id: "t1", text } });
+    guard.recordCompleted(send(`cd ${locked}`), done);
+    await expect(guard.authorize(send("echo x > ledger.md"))).rejects.toThrow(/unresolved destination/);
+  });
 });

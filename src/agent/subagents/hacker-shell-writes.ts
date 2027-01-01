@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { shellFilesystemEffects, type FilesystemTarget } from "../../safety/shell-filesystem-effects.js";
@@ -43,13 +43,20 @@ function expandVariables(target: FilesystemTarget, paths: ShardPaths, windowsShe
   return { ...target, path, dynamic: /[$`*?[]/.test(path) || (windowsShell && path.includes("%")) };
 }
 
-const isDirectory = (path: string | undefined): boolean =>
-  path !== undefined && statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+function enterable(path: string): boolean {
+  if (statSync(path, { throwIfNoEntry: false })?.isDirectory() !== true) return false;
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function finalCwd(command: unknown, cwd: string, windowsShell: boolean): string | undefined {
   if (typeof command !== "string") return undefined;
   const next = shellFilesystemEffects(command, cwd, 0, { windowsShell }).finalCwd;
-  return next === cwd || isDirectory(next) ? next : undefined;
+  return next === cwd || (next !== undefined && enterable(next)) ? next : undefined;
 }
 
 export class TerminalCwds {
