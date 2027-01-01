@@ -196,10 +196,17 @@ describe("hacker shard writes name the destination and keep the child's own work
 
   it("does not substitute a shard variable the command itself rebinds", async () => {
     const { guard, runDir } = fixture("hacker_tester", undefined, undefined, false);
-    for (const command of ['CLAI_RUN_DIR=/etc; echo x > "$CLAI_RUN_DIR/out.txt"', 'export CLAI_RUN_DIR=/etc && echo x > "$CLAI_RUN_DIR/out.txt"', "unset CLAI_RUN_DIR; echo x > $CLAI_RUN_DIR/out.txt"]) {
-      await expect(guard.authorize(shell(command, runDir))).rejects.toThrow(/unresolved destination/);
-    }
-    await expect(guard.authorize(shell('echo CLAI_RUN_DIR is set > "$CLAI_RUN_DIR/out.txt"', runDir))).resolves.toBeTypeOf("function");
+    const rebinding = [
+      'CLAI_RUN_DIR=/etc; echo x > "$CLAI_RUN_DIR/out.txt"', 'export CLAI_RUN_DIR=/etc && echo x > "$CLAI_RUN_DIR/out.txt"',
+      "unset CLAI_RUN_DIR; echo x > $CLAI_RUN_DIR/out.txt", `printf -v CLAI_RUN_DIR '%s' "$CLAI_TARGET_DIR"; echo x > "$CLAI_RUN_DIR/ledger.md"`,
+      'mapfile CLAI_RUN_DIR < list; echo x > "$CLAI_RUN_DIR/out.txt"', 'for CLAI_RUN_DIR in /etc; do echo x > "$CLAI_RUN_DIR/out.txt"; done',
+    ];
+    for (const command of rebinding) await expect(guard.authorize(shell(command, runDir))).rejects.toThrow(/unresolved destination/);
+    const reading = [
+      'echo CLAI_RUN_DIR is set > "$CLAI_RUN_DIR/out.txt"', 'read line < "$CLAI_RUN_DIR/in.txt"; echo "$line" > "$CLAI_RUN_DIR/out.txt"',
+      `printf '%s' x > "$CLAI_RUN_DIR/out.txt"`,
+    ];
+    for (const command of reading) await expect(guard.authorize(shell(command, runDir))).resolves.toBeTypeOf("function");
   });
 
   it("resolves %CLAI_RUN_DIR% and leaves $CLAI_RUN_DIR literal under cmd.exe", async () => {

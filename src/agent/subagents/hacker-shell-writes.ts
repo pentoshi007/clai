@@ -22,9 +22,12 @@ const VARIABLE_NAME = "CLAI_(?:RUN|SHARED|TARGET)_DIR";
 const POSIX_VARIABLES = [new RegExp(`\\$\\{(${VARIABLE_NAME})\\}`, "g"), new RegExp(`\\$(${VARIABLE_NAME})\\b`, "g")];
 const WINDOWS_VARIABLES = [new RegExp(`%(${VARIABLE_NAME})%`, "gi")];
 const MKDIR_GROUP = /^(.*?)\{([-\w]+(?:,[-\w]+)+)\}$/;
+const BARE_NAME = `(?<![\\w$%{])${VARIABLE_NAME}\\b`;
 const REBINDINGS = [
-  new RegExp(`(?<![\\w$%{])${VARIABLE_NAME}\\+?=`, "i"),
-  new RegExp(`\\b(?:unset|read|for)\\b[^;&|\\n]*\\b${VARIABLE_NAME}\\b`, "i"),
+  new RegExp(`${BARE_NAME}\\+?=`, "i"),
+  new RegExp(`\\bfor\\s+${BARE_NAME}`, "i"),
+  new RegExp(`\\bprintf\\b[^;&|\\n]*\\s-v\\s*${BARE_NAME}`, "i"),
+  new RegExp(`\\b(?:unset|read|mapfile|readarray|getopts|local)\\b[^;&|\\n]*${BARE_NAME}`, "i"),
 ];
 
 const rebindsShardVariable = (command: unknown): boolean =>
