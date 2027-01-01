@@ -1109,7 +1109,8 @@ export class SubagentManager {
   }
 
   private settleClaims(child: Child): void {
-    if (this.disposed || !this.holdsScope(child)) {
+    const tracked = this.children.get(child.run.id) === child;
+    if (this.disposed || !tracked || !this.holdsScope(child)) {
       void claimRegistry.release(this.claimId(child.run.id));
       return;
     }
@@ -2319,6 +2320,7 @@ export class SubagentManager {
     for (const child of this.children.values()) {
       if (child.run.workspace?.isolation === "worktree") void this.workspaces.remove(child.run.workspace).catch(() => undefined);
       child.controller?.abort(new Error("Subagent history purged"));
+      if (!child.controller) void claimRegistry.release(this.claimId(child.run.id));
       child.checkpoint = undefined;
       clearTimeout(child.persistenceTimer);
     }

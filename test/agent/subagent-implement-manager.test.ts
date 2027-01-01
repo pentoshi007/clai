@@ -172,6 +172,24 @@ describe("implementation subagents in the manager", () => {
     expect(ops.remove).toHaveBeenCalledOnce();
   });
 
+  it("frees the scope of purged children, keeping a running child's claim until its worker ends", async () => {
+    const { manager, work } = harness();
+    const held = manager.start(implement("auth", "src/auth"));
+    await settle();
+    work[0]!.reject(new Error("provider failed"));
+    expect(await manager.wait(held.id)).toMatchObject({ integration: { status: "held" } });
+    const running = manager.start(implement("db", "src/db"));
+    await settle();
+    manager.purge();
+    await settle();
+    expect(() => manager.start(implement("again", "src/auth/session.ts"))).not.toThrow();
+    expect(() => manager.start(implement("db-next", "src/db/pool.ts"))).toThrow(/overlaps running subagent "db"/);
+    work[1]!.reject(new Error("Subagent history purged"));
+    await settle();
+    expect(running.id).not.toBe(held.id);
+    expect(() => manager.start(implement("db-next", "src/db/pool.ts"))).not.toThrow();
+  });
+
   it("holds changes from failed children until the parent applies or discards them", async () => {
     const { manager, work, ops } = harness();
     const run = manager.start(implement("auth", "src/auth"));
