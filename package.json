@@ -94,7 +94,7 @@
     "htmlparser2": "12.0.0",
     "ink": "7.1.1",
     "otpauth": "9.6.0",
-    "react": "19.2.8",
+    "react": "19.2.9",
     "semver": "7.8.6",
     "string-width": "8.2.1",
     "tar": "7.5.24"
@@ -119,14 +119,14 @@
     "encoding-sniffer": "1.0.2"
   },
   "devDependencies": {
-    "@types/node": "26.2.0",
+    "@types/node": "26.6.12",
     "@types/react": "19.2.18",
     "@types/semver": "7.8.0",
     "@vitest/coverage-v8": "4.1.12",
     "fast-check": "4.9.0",
     "ink-testing-library": "4.0.0",
     "react-devtools-core": "7.0.1",
-    "tsx": "4.23.12",
+    "tsx": "4.23.18",
     "typescript": "6.0.3",
     "vitest": "4.1.12"
   },
