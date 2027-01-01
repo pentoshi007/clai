@@ -75,6 +75,18 @@ describe("subagent scope path identity", () => {
     expect(scopeContains(linked, join(real, "src", "x.ts"))).toBe(true);
   });
 
+  it.runIf(process.platform !== "win32")("canonicalizes raw scope entries given through a linked alias of the root", () => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), "clai-scope-raw-")));
+    const real = join(base, "real");
+    mkdirSync(join(real, "src"), { recursive: true });
+    symlinkSync(real, join(base, "link"));
+    const raw = Object.freeze([join(base, "link", "src"), `${join(base, "link", "test")}/**/*.ts`]);
+    expect(scopeContains(raw, join(real, "src", "x.ts"))).toBe(true);
+    expect(scopeContains(raw, join(real, "test", "unit", "x.ts"))).toBe(true);
+    expect(scopeWithin(raw, real)).toBe(true);
+    expect(scopesOverlap(raw, [join(real, "src", "x.ts")])).toBe(`${join(base, "link", "src")} ↔ ${join(real, "src", "x.ts")}`);
+  });
+
   it("matches case-insensitively on macOS", () => {
     Object.defineProperty(process, "platform", { value: "darwin" });
     expect(scopeContains(scope("src/Auth"), join(root, "src/auth/x.ts"))).toBe(true);

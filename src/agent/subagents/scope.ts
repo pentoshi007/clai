@@ -42,6 +42,16 @@ function canonicalEntry(absolute: string, glob: boolean): string {
   return join(canonical(segments.slice(0, index).join(sep) || sep), ...segments.slice(index)).split(sep).join("/");
 }
 
+const canonicalScopes = new WeakMap<readonly string[], readonly string[]>();
+
+function canonicalScope(scope: readonly string[]): readonly string[] {
+  const cached = canonicalScopes.get(scope);
+  if (cached) return cached;
+  const entries = scope.map((entry) => canonicalEntry(resolve(entry), GLOB.test(entry)));
+  if (Object.isFrozen(scope)) canonicalScopes.set(scope, entries);
+  return entries;
+}
+
 export function normalizeScope(value: unknown, cwd: string): readonly string[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_SCOPE_ENTRIES) {
     throw new Error(`scope must list 1 to ${MAX_SCOPE_ENTRIES} files, directories, or globs this child exclusively owns.`);
@@ -64,7 +74,7 @@ export function scopeContains(scope: readonly string[], path: string): boolean {
   const target = comparable(canonical(path));
   let patterns = compiledScopes.get(scope);
   if (!patterns) {
-    patterns = scope.map(entry => GLOB.test(entry) ? globPattern(entry) : comparable(entry));
+    patterns = canonicalScope(scope).map(entry => GLOB.test(entry) ? globPattern(entry) : comparable(entry));
     if (Object.isFrozen(scope)) compiledScopes.set(scope, patterns);
   }
   return patterns.some(pattern => typeof pattern === "string" ? within(pattern, target) : pattern.test(target));
@@ -94,17 +104,17 @@ function pathsMayOverlap(left: string, right: string, includeDescendants: boolea
 }
 
 export function scopesOverlap(left: readonly string[], right: readonly string[], includeDescendants = false): string | undefined {
-  for (const a of left) {
-    for (const b of right) {
-      if (pathsMayOverlap(a, b, includeDescendants)) return `${a} ↔ ${b}`;
-    }
+  const rights = canonicalScope(right);
+  for (const [index, entry] of canonicalScope(left).entries()) {
+    const overlap = rights.findIndex((other) => pathsMayOverlap(entry, other, includeDescendants));
+    if (overlap >= 0) return `${left[index]} ↔ ${right[overlap]}`;
   }
   return undefined;
 }
 
 export function scopeWithin(scope: readonly string[], root: string): boolean {
   const base = comparable(canonical(root));
-  return scope.every((entry) => within(base, literalPrefix(entry)));
+  return canonicalScope(scope).every((entry) => within(base, literalPrefix(entry)));
 }
 
 export function displayScope(scope: readonly string[], cwd: string): readonly string[] {
