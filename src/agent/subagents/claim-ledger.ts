@@ -95,8 +95,8 @@ export class ClaimLedger {
 
   async liveElsewhere(session: string, runId: string): Promise<{ readonly pid: number } | undefined> {
     const text = await readFile(this.file, "utf8").catch(() => undefined);
-    const owners = await liveOwners(parseOwners(text));
-    const owner = owners.find((entry) => entry.pid !== process.pid && entry.session === session && entry.id === runId);
+    const foreign = parseOwners(text).filter((entry) => entry.pid !== process.pid && entry.session === session && entry.id === runId);
+    const [owner] = await liveOwners(foreign);
     return owner && { pid: owner.pid };
   }
 

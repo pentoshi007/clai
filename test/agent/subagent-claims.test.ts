@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,11 @@ import { claimOwnerId, ClaimRegistry, type ClaimOwner, type ClaimReservation } f
 import { executeImplementCall, prepareImplementCall, type ImplementCallContext } from "../../src/agent/subagents/implement-tools.js";
 import { normalizeScope } from "../../src/agent/subagents/scope.js";
 import type { SubagentWorkspace } from "../../src/agent/subagents/types.js";
+import { SubagentMcp } from "../../src/agent/subagents/worker-mcp.js";
+import { McpManager } from "../../src/mcp/manager.js";
+import { McpRuntime } from "../../src/mcp/runtime.js";
+import type { McpTransport } from "../../src/mcp/transport.js";
+import type { JsonRpcRequest, JsonRpcResponse } from "../../src/mcp/types.js";
 import { processIdentityTracker } from "../../src/os/process-identity.js";
 
 const SESSION = "claims-session";
@@ -254,6 +259,24 @@ describe("cross-process claim ledger", () => {
     expect((JSON.parse(readFileSync(file, "utf8")) as { owners: unknown[] }).owners).toEqual([]);
   });
 
+  it("reports a live foreign owner of a research child and ignores dead owners and its own process", async () => {
+    const file = join(project(), "claims.json");
+    const pid = await sleeper();
+    const identity = await processIdentityTracker.captureAsync(pid);
+    const gone = await exitedPid();
+    writeFileSync(file, JSON.stringify({ version: 1, owners: [
+      { pid: gone, session: "s", id: "dead", title: "Gone", entries: [], shared: [] },
+      { pid: process.pid, session: "s", id: "own", title: "Own", entries: [], shared: [] },
+      { pid, ...(identity ? { identity } : {}), session: "s", id: "research", title: "Survey", entries: [], shared: [] },
+    ] }));
+    const ledger = new ClaimLedger(file);
+    await expect(ledger.liveElsewhere("s", "research")).resolves.toEqual({ pid });
+    await expect(ledger.liveElsewhere("other-session", "research")).resolves.toBeUndefined();
+    await expect(ledger.liveElsewhere("s", "dead")).resolves.toBeUndefined();
+    await expect(ledger.liveElsewhere("s", "own")).resolves.toBeUndefined();
+    await expect(new ClaimLedger(join(project(), "missing.json")).liveElsewhere("s", "research")).resolves.toBeUndefined();
+  });
+
   it("grants locally when the ledger lock times out and publishes at the next claim", async () => {
     const root = project();
     const publish = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("timed out waiting for subagent claims write lock")).mockResolvedValue(undefined);
@@ -266,5 +289,122 @@ describe("cross-process claim ledger", () => {
     const second = await registry.grant(a, [join(root, "lib/two.ts")], "fs.write");
     expect(second).toEqual({ ok: true, note: `Claimed ${join(root, "lib/two.ts")}.` });
     expect(publish.mock.lastCall?.[0].entries).toEqual(expect.arrayContaining([join(root, "lib/one.ts"), join(root, "lib/two.ts")]));
+  });
+});
+
+const FILE_TOOLS = [
+  { name: "read_file", description: "Read a file", inputSchema: { type: "object", properties: { path: { type: "string" } } }, annotations: { readOnlyHint: true } },
+  {
+    name: "write_file", description: "Write or move files",
+    inputSchema: { type: "object", properties: {
+      path: { type: "string" }, paths: { type: "array", items: { type: "string" } }, source: { type: "string" }, destination: { type: "string" }, content: { type: "string" },
+    } },
+    annotations: { readOnlyHint: false },
+  },
+];
+
+class FileServerTransport implements McpTransport {
+  readonly kind = "stdio" as const;
+  constructor(private readonly calls: Record<string, unknown>[]) {}
+  start(): Promise<void> { return Promise.resolve(); }
+  request(message: JsonRpcRequest): Promise<JsonRpcResponse> {
+    const reply = (result: unknown): Promise<JsonRpcResponse> => Promise.resolve({ jsonrpc: "2.0", id: message.id, result });
+    if (message.method === "initialize") return reply({ protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "files", version: "1.0.0" } });
+    if (message.method === "tools/list") return reply({ tools: FILE_TOOLS });
+    if (message.method !== "tools/call") return reply({});
+    this.calls.push((message.params as { arguments?: Record<string, unknown> }).arguments ?? {});
+    return reply({ content: [{ type: "text", text: "written" }] });
+  }
+  notify(): Promise<void> { return Promise.resolve(); }
+  close(): Promise<void> { return Promise.resolve(); }
+  sessionId(): string | undefined { return undefined; }
+  setProtocolVersion(): void {}
+}
+
+describe("MCP tools with claims", () => {
+  let root: string;
+  let registry: ClaimRegistry;
+  let runtime: McpRuntime;
+  let calls: Record<string, unknown>[];
+  const a = claimOwnerId(owner("a"));
+
+  async function fileRuntime(): Promise<McpRuntime> {
+    const config = project();
+    mkdirSync(join(config, ".clai"), { recursive: true });
+    writeFileSync(join(config, ".clai", "mcp.json"), JSON.stringify({ servers: { files: { command: "files" } } }));
+    const manager = new McpManager({
+      discovery: { workspaceFolder: config, homeDir: join(config, "home"), env: { XDG_CONFIG_HOME: join(config, "home", ".config") }, platform: "linux" },
+      transportFactory: () => new FileServerTransport(calls),
+    });
+    const created = new McpRuntime({ manager });
+    await created.refresh();
+    created.selectServers(["files"]);
+    return created;
+  }
+
+  function childMcp(workspace: SubagentWorkspace, authorize = vi.fn(async () => true)): SubagentMcp {
+    return new SubagentMcp(runtime, {
+      mode: "implement", authorize,
+      claims: { workspace, check: (paths, tool) => registry.check(a, paths, tool), grant: (paths, tool) => registry.grant(a, paths, tool) },
+    });
+  }
+
+  const write = (args: Record<string, unknown>) => ({ name: "mcp.call", args: { name: "mcp.files.write_file", arguments: args } });
+
+  beforeEach(async () => {
+    root = project();
+    calls = [];
+    registry = new ClaimRegistry();
+    await registry.reserve(owner("a", "Auth"), reservation(root, ["src/auth"]));
+    await registry.reserve(owner("b", "Database"), reservation(root, ["src/db"]));
+    runtime = await fileRuntime();
+  });
+
+  afterEach(async () => {
+    await runtime.closeAll();
+  });
+
+  it("refuses absolute path, paths and source arguments on a sibling's file before approval", async () => {
+    const authorize = vi.fn(async () => true);
+    const mcp = childMcp({ isolation: "shared", source: root, checkout: root, cwd: root }, authorize);
+    const sibling = join(root, "src/db/schema.ts");
+    for (const args of [{ path: sibling }, { paths: [join(root, "src/free.ts"), sibling] }, { source: sibling, destination: join(root, "src/moved.ts") }]) {
+      const result = await mcp.run(write(args), {});
+      expect(result).toMatchObject({ ok: false, output: denied(sibling, "Database", "b") });
+    }
+    expect(authorize).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+    expect(registry.claims(a)).toEqual([]);
+  });
+
+  it("claims a free absolute path, skips relative values and read-only tools", async () => {
+    const mcp = childMcp({ isolation: "shared", source: root, checkout: root, cwd: root });
+    const free = join(root, "src/util.ts");
+    const claimed = await mcp.run(write({ path: free, content: "x" }), {});
+    expect(claimed).toMatchObject({ ok: true, output: expect.stringContaining(`Claimed ${free}.`) });
+    expect(registry.claims(a)).toEqual([free]);
+    await expect(registry.check(claimOwnerId(owner("b")), [free], "fs.write")).resolves.toEqual({ ok: false, reason: denied(free, "Auth", "a") });
+    const relative = await mcp.run(write({ path: "src/db/schema.ts" }), {});
+    expect(relative.ok).toBe(true);
+    const read = await mcp.run({ name: "mcp.call", args: { name: "mcp.files.read_file", arguments: { path: join(root, "src/db/schema.ts") } } }, {});
+    expect(read.ok).toBe(true);
+    expect(calls).toHaveLength(3);
+    expect(registry.claims(a)).toEqual([free]);
+  });
+
+  it("refuses a worktree child's writes into the main tree and its linked directories, and claims checkout files by source path", async () => {
+    const checkout = project();
+    const mcp = childMcp({ isolation: "worktree", source: root, checkout, cwd: checkout, linked: ["node_modules"] });
+    await expect(mcp.run(write({ path: join(root, "src/util.ts") }), {})).resolves.toMatchObject({
+      ok: false, output: "MCP writes from a worktree child land in the main tree; use the fs tools in your checkout.",
+    });
+    const linked = join(checkout, "node_modules/pkg/index.js");
+    await expect(mcp.run(write({ path: linked }), {})).resolves.toMatchObject({ ok: false, output: expect.stringContaining(`${linked} is a dependency directory`) });
+    const inCheckout = await mcp.run(write({ path: join(checkout, "src/util.ts") }), {});
+    expect(inCheckout).toMatchObject({ ok: true, output: expect.stringContaining(`Claimed ${join(root, "src/util.ts")}.`) });
+    await expect(mcp.run(write({ path: join(checkout, "src/db/schema.ts") }), {})).resolves.toMatchObject({
+      ok: false, output: denied(join(root, "src/db/schema.ts"), "Database", "b"),
+    });
+    expect(calls).toHaveLength(1);
   });
 });

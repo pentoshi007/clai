@@ -76,6 +76,9 @@ function owner(context: ImplementCallContext, path: string): string {
   return sibling ? ` It belongs to concurrent subagent "${sibling.title}" (${sibling.id}).` : "";
 }
 
+export const linkedWriteRefusal = (value: string): string =>
+  `Write denied: ${value} is a dependency directory shared with the main workspace. Report dependency changes under Handoff instead.`;
+
 function writeTarget(context: ImplementCallContext, value: unknown): WriteTarget {
   if (typeof value !== "string" || !value.trim()) throw new Error("A non-empty path is required.");
   const { workspace } = context;
@@ -85,7 +88,7 @@ function writeTarget(context: ImplementCallContext, value: unknown): WriteTarget
     if (scopeContains(TEMP_DIRECTORY, target)) return { value, target };
     throw new Error(`Write denied: ${value} is outside your workspace ${workspace.cwd}.`);
   }
-  if (isLinkedPath(workspace, target)) throw new Error(`Write denied: ${value} is a dependency directory shared with the main workspace. Report dependency changes under Handoff instead.`);
+  if (isLinkedPath(workspace, target)) throw new Error(linkedWriteRefusal(value));
   return { value, target, original };
 }
 

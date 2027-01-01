@@ -34,6 +34,7 @@ import type { EngagementPolicyEngine } from "../../safety/engagement-policy.js";
 import { mergeShard } from "./shard-merger.js";
 import { FileGuard, fileVersions } from "../../tools/fs/file-versions.js";
 import { claimOwnerId, claimRegistry, claimRoot, type ClaimPorts } from "./claims.js";
+import { ElsewhereRuns } from "./elsewhere-runs.js";
 import { fileKey } from "../../tools/fs.js";
 import { readSafeFile } from "./atomic-store.js";
 import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY } from "./types.js";
@@ -72,6 +73,7 @@ const DEFAULT_WORKSPACE_OPS: SubagentWorkspaceOps = {
 
 const FINAL_INTEGRATIONS: ReadonlySet<SubagentIntegration["status"]> = new Set(["applied", "none", "discarded", "direct"]);
 const modeOf = (run: Pick<SubagentAssignment, "mode">): "research" | "implement" => run.mode ?? "research";
+const claimRootOf = (run: Pick<SubagentRun, "cwd"> & Partial<Pick<SubagentRun, "workspace">>): string => run.workspace?.source ?? claimRoot(run.cwd);
 const writeCapable = (run: SubagentAssignment): boolean => run.mode === "implement" || run.role !== undefined;
 const writerName = (run: SubagentRun): string => `subagent "${run.title}" (${run.id})`;
 const noteMerge = (title: string, path: string): void => fileVersions.noteWrite(fileKey(path), `${title} (merge)`);
@@ -365,6 +367,7 @@ export class SubagentManager {
   private readonly mcp: McpRuntime | undefined;
   private readonly workspaces: SubagentWorkspaceOps;
   private readonly leases = new HackerLeaseRegistry({ onChange: (leases) => this.persistLeases(leases) });
+  private readonly elsewhere: ElsewhereRuns;
   private readonly stores = new Map<string, OrchestrationStore>();
   private readonly cacheObservations: CacheObservation[] = [];
   private integrationQueue: Promise<unknown> = Promise.resolve();
@@ -400,6 +403,7 @@ export class SubagentManager {
     this.engagementPolicy = options.engagementPolicy;
     this.mcp = options.mcp;
     this.workspaces = options.workspaces ?? DEFAULT_WORKSPACE_OPS;
+    this.elsewhere = new ElsewhereRuns(parentSessionId, (id) => Boolean(this.children.get(id)?.controller), (id, pid) => this.elsewhereChanged(id, pid));
     this.restoreFromStore();
     this.reclaimWorkspaces();
     this.persistLeases([]);
@@ -417,6 +421,37 @@ export class SubagentManager {
       for (const value of [...current].sort((left, right) => left.createdAt - right.createdAt)) this.restoreAttempt(value, true);
     } catch {
     }
+    this.watchElsewhere();
+  }
+
+  private watchElsewhere(): void {
+    for (const { run } of this.children.values()) {
+      if (run.status === "stopped") void this.elsewhere.watch(run.id, claimRootOf(run));
+    }
+  }
+
+  private elsewhereChanged(id: string, pid: number | undefined): void {
+    if (pid === undefined) this.reloadRun(id);
+    this.notify();
+  }
+
+  private reloadRun(id: string): void {
+    if (this.disposed || this.children.get(id)?.controller) return;
+    try {
+      const value = this.store?.load(this.parentSessionId).find((run) => run.id === id);
+      if (value) this.restoreAttempt(value, true);
+    } catch {
+    }
+  }
+
+  runningElsewhere(id: string): number | undefined {
+    return this.elsewhere.pid(id);
+  }
+
+  private assertHere(id: string): void {
+    const pid = this.elsewhere.livePid(id);
+    if (pid === undefined) return;
+    throw new Error(`Subagent "${this.child(id).run.title}" is running in another clai process (pid ${pid}); manage it there or wait until it settles.`);
   }
 
   private holdLoaded(child: Child): void {
@@ -792,6 +827,7 @@ export class SubagentManager {
 
   completeReview(id: string, attempt: number, verdict: ReviewVerdict, note?: string, nextPhase?: OrchestrationPhase): OrchestrationState | undefined {
     const key = `${id}:${attempt}`;
+    this.assertHere(id);
     const target = this.get(id, attempt);
     if (!target) throw new Error(`Unknown child attempt ${key} for reviewDone.`);
     if (!terminal(target.status)) throw new Error("Wait for the attempt to settle before completing its review.");
@@ -1014,9 +1050,8 @@ export class SubagentManager {
   }
 
   private assertScopeAvailable(assignment: SubagentAssignment, id: string, run?: SubagentRun, held = false): Child["reservation"] {
-    if (modeOf(assignment) !== "implement") return undefined;
     return claimRegistry.reserve({ session: this.parentSessionId, id, title: assignment.title }, {
-      root: run?.workspace?.source ?? claimRoot(assignment.cwd), scope: assignment.scope ?? [], sharedFiles: assignment.sharedFiles ?? [],
+      root: claimRootOf(run ?? assignment), scope: assignment.scope ?? [], sharedFiles: assignment.sharedFiles ?? [],
       claims: run?.claims ?? [], fixed: assignment.fixedScope === true, isolation: run?.workspace?.isolation ?? "shared", held,
     });
   }
@@ -1248,6 +1283,7 @@ export class SubagentManager {
 
   send(id: string, draft: SubagentMessageDraft): SubagentRun {
     this.assertAvailable();
+    this.assertHere(id);
     const child = this.child(id);
     this.assertCanDirect(child.assignment);
     const inbox = enqueueMessage(child.run.inbox, messageToSubagent(draft));
@@ -1301,6 +1337,7 @@ export class SubagentManager {
   }
 
   pause(id: string, attempt?: number): SubagentRun {
+    this.assertHere(id);
     const child = this.child(id, attempt);
     if (child.run.status === "paused") return this.snapshot(child.run);
     if (!child.controller || child.run.status !== "running" || child.integrating || child.checkpoint?.finished) {
@@ -1312,6 +1349,7 @@ export class SubagentManager {
   }
 
   stop(id: string, attempt?: number, by: StopSource = "main"): void {
+    this.assertHere(id);
     const child = this.child(id, attempt);
     const reason = STOP_REASON[by];
     if (child.run.queuedAt !== undefined) {
@@ -1360,6 +1398,7 @@ export class SubagentManager {
 
   restart(id: string, value?: SubagentFollowup, options: { attempt?: number | undefined; fresh?: boolean } = {}): SubagentRun {
     this.assertAvailable();
+    this.assertHere(id);
     const child = this.child(id, options.attempt);
     this.assertCanDirect(child.assignment);
     const followup = this.followup(value);
@@ -1700,7 +1739,7 @@ export class SubagentManager {
       async (error: unknown) => this.settle(child, controller, undefined, error, implement ? await this.finishWorkspace(child, controller) : undefined),
     ).finally(() => {
       if (writer) fileVersions.end();
-      if (implement && (!child.controller || child.controller === controller)) this.settleClaims(child);
+      if (!child.controller || child.controller === controller) this.settleClaims(child);
     });
   }
 
@@ -1798,6 +1837,7 @@ export class SubagentManager {
   async integrate(id: string, action: "apply" | "discard", attempt?: number): Promise<SubagentRun> {
     if (this.disposed) throw new Error("Subagent manager is disposed");
     this.assertImplementationAllowed();
+    this.assertHere(id);
     const child = this.child(id, attempt);
     if (child.controller || child.integrating) throw new Error("Wait for the subagent and any integration to settle before integrating its changes");
     const workspace = child.run.workspace;
@@ -2143,6 +2183,7 @@ export class SubagentManager {
       if (child.persistenceTimer || child.activity.length) this.flush(child);
     }
     this.leases.clear();
+    this.elsewhere.dispose();
     this.disposed = true;
     this.idleCheckpoints.clear();
     for (const child of this.children.values()) child.checkpoint = undefined;

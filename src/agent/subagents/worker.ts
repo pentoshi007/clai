@@ -119,8 +119,10 @@ function toolImageMessage(call: ToolCall, result: ToolResult): ChatMessage | und
 
 function subagentMcpFor(input: SubagentWorkerInput, hacker: HackerCallContext | undefined): SubagentMcp | undefined {
   if (!input.mcp) return undefined;
+  const { claims, workspace } = input;
   return new SubagentMcp(input.mcp, {
     mode: input.run.mode ?? "research", role: input.run.role, authorize: input.authorize, scopeGuard: hacker?.scopeGuard,
+    claims: claims && workspace ? { workspace, check: claims.check, grant: claims.grant } : undefined,
   });
 }
 
