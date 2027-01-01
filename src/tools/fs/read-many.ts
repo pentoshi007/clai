@@ -2,18 +2,21 @@ import type { ToolResult } from "../../types.js";
 import { fsRead } from "./read.js";
 import { MAX_FS_READ_FILES, type FsReadFileInput } from "./read-input.js";
 import { boundFsReadOutput, formatFsReadSection } from "./read-sections.js";
+import { readWithStamp, type FileGuard } from "./file-versions.js";
+import { resolveReadPath } from "./internals.js";
 
 const BATCH_MAX_BYTES = 256 * 1024;
 const READ_CONCURRENCY = 3;
 
 export async function fsReadMany(
   files: readonly FsReadFileInput[],
-  options: { confirmed?: boolean | undefined; signal?: AbortSignal | undefined } = {},
+  options: { confirmed?: boolean | undefined; signal?: AbortSignal | undefined; fileGuard?: FileGuard | undefined } = {},
 ): Promise<ToolResult> {
   if (files.length < 1 || files.length > MAX_FS_READ_FILES) {
     return { ok: false, exitCode: 1, output: `fs.read accepts 1–${MAX_FS_READ_FILES} files per call.` };
   }
   options.signal?.throwIfAborted();
+  const { fileGuard, ...readOptions } = options;
   const results: ToolResult[] = new Array(files.length);
   const maxBytes = Math.floor(BATCH_MAX_BYTES / files.length);
   let next = 0;
@@ -23,11 +26,11 @@ export async function fsReadMany(
       const index = next++;
       const { path, ...filters } = files[index]!;
       try {
-        results[index] = await fsRead(path, {
+        results[index] = await readWithStamp(fileGuard, resolveReadPath(path), () => fsRead(path, {
           ...filters,
-          ...options,
+          ...readOptions,
           maxBytes: Math.min(filters.maxBytes ?? maxBytes, maxBytes),
-        });
+        }));
         options.signal?.throwIfAborted();
       } catch (error) {
         options.signal?.throwIfAborted();

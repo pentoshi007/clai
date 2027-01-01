@@ -401,6 +401,7 @@ class ToolExecution {
       userMessages: call.name === "terminal.send" ? deps.messages : undefined,
       llmProvider: deps.provider(), llmModel: deps.model(), fetchInlineBytes: fetchesPage(call) ? deps.fetchInlineBytes() : undefined,
       sessionId: deps.session.sessionId, taskId: delegation?.taskId, delegationId: delegation?.id, parentTaskId: dispatchedTaskId,
+      ...(deps.session.subagents ? { fileGuard: deps.session.subagents.mainFileGuard } : {}),
       wakeOnCompletion: true, monitor: { toolName: call.name, toolEventId }, ...options,
     });
   }

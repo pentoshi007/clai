@@ -12,6 +12,7 @@ import type { WorkerSlice } from "./worker-budget.js";
 import type { SubagentModelRoute } from "./model-chain.js";
 import type { SubagentWorkerInput } from "./types.js";
 import type { ChildEngagement } from "./child-engagement.js";
+import type { FileGuard } from "../../tools/fs/file-versions.js";
 
 const NETWORK_READS: ReadonlySet<string> = new Set(["web.search", "web.fetch"]);
 const NETWORK_READ_CONCURRENCY = 6;
@@ -55,6 +56,7 @@ export interface WorkerToolPorts {
   readonly emit: SubagentWorkerInput["emit"];
   readonly route: () => SubagentModelRoute;
   readonly engagement: ChildEngagement;
+  readonly fileGuard?: FileGuard | undefined;
 }
 
 export class WorkerTools {
@@ -161,6 +163,7 @@ export class WorkerTools {
       llmProvider: provider,
       llmModel: model,
       fetchInlineBytes: TOOL_OUTPUT_LIMIT - 128,
+      fileGuard: this.ports.fileGuard,
     };
   }
 

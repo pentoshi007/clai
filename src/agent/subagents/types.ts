@@ -1,6 +1,7 @@
 import type { ChatMessage, ProviderId, ReasoningPreference, ToolCall } from "../../types.js";
 import type { RiskDecision } from "../../safety/classifier.js";
 import type { EngagementPolicyEngine } from "../../safety/engagement-policy.js";
+import type { FileGuard } from "../../tools/fs/file-versions.js";
 import type { SubagentModelRoute } from "./model-chain.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import type { Identity } from "../../identity.js";
@@ -230,6 +231,7 @@ export interface SubagentWorkerInput {
   readonly askUser?: QuestionPort["ask"] | undefined;
   readonly acquirePrompt?: ((signal?: AbortSignal) => Promise<() => void>) | undefined;
   readonly engagementPolicy?: EngagementPolicyEngine | undefined;
+  readonly fileGuard?: FileGuard | undefined;
   readonly responderLeaseId?: string | undefined;
   readonly scopeContext?: string | undefined;
   readonly projectInstructions?: string | undefined;

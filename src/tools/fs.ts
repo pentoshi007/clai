@@ -16,7 +16,8 @@ import { safeCwd } from "../os/cwd.js";
 import { foldPathCase } from "../os/case-folding.js";
 import { getActiveProjectRoot } from "../agent/project-root.js";
 import { buildFileChange } from "./file-diff.js";
-import { describeWrite } from "./fs/mutations.js";
+import { describeWrite, writeWholeFile, type MutationOptions } from "./fs/mutations.js";
+import { guardedMutation } from "./fs/file-versions.js";
 import { ensureWriteAllowed } from "./fs/internals.js";
 import { resolvePath } from "./fs/internals-2.js";
 export { fsRead } from "./fs/read.js";
@@ -52,6 +53,19 @@ export async function withFileMutation<T>(
     release();
     if (fileMutationLanes.get(key) === current) fileMutationLanes.delete(key);
   }
+}
+
+export async function withFileMutations<T>(
+  paths: readonly string[],
+  operation: () => Promise<T>,
+): Promise<T> {
+  const byKey = new Map(paths.map((path) => [fileKey(path), path]));
+  const ordered = [...byKey].sort(([left], [right]) => (left < right ? -1 : 1)).map(([, path]) => path);
+  const nested = ordered.reduceRight<() => Promise<T>>(
+    (inner, path) => () => withFileMutation(path, inner),
+    operation,
+  );
+  return nested();
 }
 
 function retryableFsError(error: unknown): boolean {
@@ -225,36 +239,70 @@ export interface FsReadOptions {
   caseInsensitive?: boolean | undefined;
 }
 
+async function writeFileWithReceipt(resolved: string, content: string): Promise<ToolResult> {
+  const { before, existed } = await writeWholeFile(resolved, content);
+  const change = buildFileChange({
+    path: resolved,
+    before,
+    after: content,
+    kind: existed ? "overwrite" : "create",
+  });
+  const verb = existed ? "Wrote" : "Created";
+  return {
+    ok: true,
+    output: describeWrite(resolved, content, verb),
+    fileChanges: [change],
+  };
+}
+
 export async function fsWrite(
   path: string,
   content: string,
-  options: { confirmed?: boolean | undefined } = {},
+  options: MutationOptions = {},
 ): Promise<ToolResult> {
   const resolved = ensureWriteAllowed(path, options.confirmed);
-  return withFileMutation(resolved, async () => {
-    let before = "";
-    let existed = false;
-    try {
-      before = await readFile(resolved, "utf8");
-      existed = true;
-    } catch (error: any) {
-      if (error?.code !== "ENOENT") throw error;
-    }
-    await mkdir(dirname(resolved), { recursive: true });
-    await writeFileAtomic(resolved, content);
-    const change = buildFileChange({
-      path: resolved,
-      before,
-      after: content,
-      kind: existed ? "overwrite" : "create",
-    });
-    const verb = existed ? "Wrote" : "Created";
+  return withFileMutation(resolved, () => guardedMutation(options.fileGuard, resolved, "fs.write",
+    () => writeFileWithReceipt(resolved, content)));
+}
+
+async function replaceLinesInFile(
+  resolved: string,
+  startLine: number,
+  endLine: number,
+  content: string,
+): Promise<ToolResult> {
+  const original = await readFile(resolved, "utf8");
+  const newline = original.includes("\r\n") ? "\r\n" : "\n";
+  const hadFinalNewline = original.endsWith("\n");
+  const lines = original.split(/\r?\n/);
+  if (hadFinalNewline) lines.pop();
+  if (endLine > lines.length) {
     return {
-      ok: true,
-      output: describeWrite(resolved, content, verb),
-      fileChanges: [change],
+      ok: false,
+      output: `fs.replaceLines range ${startLine}-${endLine} exceeds ${lines.length} lines`,
+      exitCode: 1,
     };
+  }
+  const replacement = content === "" ? [] : content.split(/\r?\n/);
+  if (replacement.at(-1) === "") replacement.pop();
+  lines.splice(startLine - 1, endLine - startLine + 1, ...replacement);
+  const next = lines.join(newline) + (hadFinalNewline ? newline : "");
+  await writeFileAtomic(resolved, next);
+  const verb =
+    content === ""
+      ? `Deleted lines ${startLine}-${endLine} in`
+      : `Replaced lines ${startLine}-${endLine} in`;
+  const change = buildFileChange({
+    path: resolved,
+    before: original,
+    after: next,
+    kind: "edit",
   });
+  return {
+    ok: true,
+    output: describeWrite(resolved, next, verb),
+    fileChanges: [change],
+  };
 }
 
 export async function fsReplaceLines(
@@ -262,7 +310,7 @@ export async function fsReplaceLines(
   startLine: number,
   endLine: number,
   content: string,
-  options: { confirmed?: boolean | undefined } = {},
+  options: MutationOptions = {},
 ): Promise<ToolResult> {
   const resolved = ensureWriteAllowed(path, options.confirmed);
   if (
@@ -278,40 +326,8 @@ export async function fsReplaceLines(
       exitCode: 1,
     };
   }
-  return withFileMutation(resolved, async () => {
-    const original = await readFile(resolved, "utf8");
-    const newline = original.includes("\r\n") ? "\r\n" : "\n";
-    const hadFinalNewline = original.endsWith("\n");
-    const lines = original.split(/\r?\n/);
-    if (hadFinalNewline) lines.pop();
-    if (endLine > lines.length) {
-      return {
-        ok: false,
-        output: `fs.replaceLines range ${startLine}-${endLine} exceeds ${lines.length} lines`,
-        exitCode: 1,
-      };
-    }
-    const replacement = content === "" ? [] : content.split(/\r?\n/);
-    if (replacement.at(-1) === "") replacement.pop();
-    lines.splice(startLine - 1, endLine - startLine + 1, ...replacement);
-    const next = lines.join(newline) + (hadFinalNewline ? newline : "");
-    await writeFileAtomic(resolved, next);
-    const verb =
-      content === ""
-        ? `Deleted lines ${startLine}-${endLine} in`
-        : `Replaced lines ${startLine}-${endLine} in`;
-    const change = buildFileChange({
-      path: resolved,
-      before: original,
-      after: next,
-      kind: "edit",
-    });
-    return {
-      ok: true,
-      output: describeWrite(resolved, next, verb),
-      fileChanges: [change],
-    };
-  });
+  return withFileMutation(resolved, () => guardedMutation(options.fileGuard, resolved, "fs.replaceLines",
+    () => replaceLinesInFile(resolved, startLine, endLine, content)));
 }
 
 export interface FileWrite {

@@ -1,6 +1,7 @@
 import type { ChatMessage, ProviderId, ToolResult } from "../types.js";
 import type { SecretPort } from "../app/ports/secret-port.js";
 import type { JobMonitorMetadata } from "./jobs.js";
+import type { FileGuard } from "./fs/file-versions.js";
 
 export interface ToolRunOptions {
   signal?: AbortSignal | undefined;
@@ -20,6 +21,7 @@ export interface ToolRunOptions {
   monitor?: JobMonitorMetadata | undefined;
   engagementAuthorization?: { target: string; expiresAt?: string | undefined } | undefined;
   env?: Readonly<Record<string, string>> | undefined;
+  fileGuard?: FileGuard | undefined;
 }
 
 export type ToolHandler = (

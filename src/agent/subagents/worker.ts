@@ -230,6 +230,7 @@ class SubagentAttempt {
     });
     return new WorkerTools({
       root, signal, slice, sessionId, implement, hacker, research, activity, session, mcp: this.subagentMcp, engagement: this.engagement,
+      fileGuard: input.fileGuard,
       requestSecret: this.identity === "developer" && !hacker ? input.requestSecret : undefined,
       emit: event => input.emit(event), route: () => this.candidates[this.routeIndex]!,
     });

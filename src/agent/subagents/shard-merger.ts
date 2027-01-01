@@ -36,7 +36,10 @@ export interface MergeInput {
   readonly capabilities?: readonly CapabilityEntry[] | undefined;
   readonly frontier?: readonly FrontierCell[] | undefined;
   readonly rebuildSurfaces?: boolean | undefined;
+  readonly noteWrite?: NoteWrite | undefined;
 }
+
+type NoteWrite = (path: string) => void;
 
 export interface MergeReceipt {
   readonly childId: string;
@@ -115,7 +118,7 @@ function readIndexedHashes(indexPath: string): Set<string> {
   return known;
 }
 
-function indexEvidence(store: OrchestrationStore, blobs: readonly EvidenceBlob[]): number {
+function indexEvidence(store: OrchestrationStore, blobs: readonly EvidenceBlob[], noteWrite: NoteWrite): number {
   const indexPath = join(store.targetDir, "evidence", "index.jsonl");
   const known = readIndexedHashes(indexPath);
   let indexed = 0;
@@ -126,6 +129,8 @@ function indexEvidence(store: OrchestrationStore, blobs: readonly EvidenceBlob[]
     const relative = `evidence/${digest.slice(0, 12)}-${safeName}`;
     writeAtomicBytes(join(store.targetDir, relative), blob.content);
     appendJsonlLine(indexPath, { sha256: digest, path: relative, name: safeName, bytes: Buffer.byteLength(blob.content), at: Date.now() });
+    noteWrite(join(store.targetDir, relative));
+    noteWrite(indexPath);
     known.add(digest);
     indexed += 1;
   }
@@ -183,6 +188,7 @@ function applyFindingDrafts(
   baseState: OrchestrationState,
   drafts: readonly FindingDraft[],
   childId: string,
+  noteWrite: NoteWrite,
 ): { findings: FindingRecord[]; assigned: MergeReceipt["assigned"]; staleReports: string[] } {
   const findings = [...baseState.findings];
   const assigned: { id: string; fingerprint: string; status: "new" | "merged" | "upgraded" }[] = [];
@@ -196,18 +202,20 @@ function applyFindingDrafts(
     if (merged.status === "new" || merged.status === "upgraded") {
       const path = join(store.targetDir, "findings", `${merged.record.id}-${slug(merged.record.title ?? merged.record.vulnClass)}.md`);
       writeAtomicText(path, findingMarkdown(merged.record, draft));
+      noteWrite(path);
     }
     if (merged.stale && merged.record.submissionDir) staleReports.push(merged.record.submissionDir);
   }
   return { findings, assigned, staleReports };
 }
 
-function rebuildSurfacesIndex(store: OrchestrationStore): number {
+function rebuildSurfacesIndex(store: OrchestrationStore, noteWrite: NoteWrite): number {
   const surfacesDir = join(store.targetDir, "surfaces");
   ensurePrivateDir(surfacesDir);
   const files = readdirSync(surfacesDir).filter((name) => /^S-.*\.md$/i.test(name)).sort();
   const lines = ["# Surfaces index", "", ...files.map((name) => `- [${name.replace(/\.md$/i, "")}](${name})`), ""];
   writeAtomicText(join(surfacesDir, "index.md"), lines.join("\n"));
+  noteWrite(join(surfacesDir, "index.md"));
   return files.length;
 }
 
@@ -216,6 +224,7 @@ function appendUnique<T>(
   incoming: readonly T[] | undefined,
   keyOf: (item: T) => string,
   path: string,
+  noteWrite: NoteWrite,
 ): readonly T[] {
   if (!incoming?.length) return existing;
   const seen = new Set(existing.map(keyOf));
@@ -227,7 +236,9 @@ function appendUnique<T>(
     added.push(item);
     appendJsonlLine(path, item);
   }
-  return added.length ? Object.freeze([...existing, ...added]) : existing;
+  if (!added.length) return existing;
+  noteWrite(path);
+  return Object.freeze([...existing, ...added]);
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -310,17 +321,20 @@ function readShardEvidence(store: OrchestrationStore, childId: string): Evidence
 
 export function mergeShard(input: MergeInput): MergeReceipt {
   const { store, childId, attempt } = input;
+  const noteWrite = input.noteWrite ?? (() => undefined);
   const state = store.loadState() ?? defaultState(store, input.sessionId);
   const drafts = [...(input.findings ?? []), ...readShardFindings(store, childId)];
-  const mergedFindings = applyFindingDrafts(store, state, drafts, childId);
-  const evidenceIndexed = indexEvidence(store, [...(input.evidence ?? []), ...readShardEvidence(store, childId)]);
-  const deadEnds = appendUnique(state.deadEnds, input.deadEnds, (entry) => entry.id, join(store.targetDir, "dead-ends.jsonl"));
-  const capabilities = appendUnique(state.capabilities, input.capabilities, (entry) => entry.id, join(store.targetDir, "capabilities.jsonl"));
-  const frontier = appendUnique(state.frontier, input.frontier, (entry) => entry.key, join(store.targetDir, "frontier.jsonl"));
-  const surfacesIndexed = input.rebuildSurfaces ? rebuildSurfacesIndex(store) : 0;
+  const mergedFindings = applyFindingDrafts(store, state, drafts, childId, noteWrite);
+  const evidenceIndexed = indexEvidence(store, [...(input.evidence ?? []), ...readShardEvidence(store, childId)], noteWrite);
+  const deadEnds = appendUnique(state.deadEnds, input.deadEnds, (entry) => entry.id, join(store.targetDir, "dead-ends.jsonl"), noteWrite);
+  const capabilities = appendUnique(state.capabilities, input.capabilities, (entry) => entry.id, join(store.targetDir, "capabilities.jsonl"), noteWrite);
+  const frontier = appendUnique(state.frontier, input.frontier, (entry) => entry.key, join(store.targetDir, "frontier.jsonl"), noteWrite);
+  const surfacesIndexed = input.rebuildSurfaces ? rebuildSurfacesIndex(store, noteWrite) : 0;
   store.saveState({
     ...state, findings: Object.freeze(mergedFindings.findings), capabilities, deadEnds, frontier, updatedAt: Date.now(),
   });
   store.appendEvent({ kind: "shard_merged", childId, attempt, assigned: mergedFindings.assigned.length, evidenceIndexed, staleReports: mergedFindings.staleReports.length });
+  noteWrite(store.statePath);
+  noteWrite(store.eventsPath);
   return { childId, assigned: mergedFindings.assigned, evidenceIndexed, staleReports: Object.freeze(mergedFindings.staleReports), surfacesIndexed };
 }

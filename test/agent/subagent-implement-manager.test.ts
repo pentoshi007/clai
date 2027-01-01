@@ -7,6 +7,8 @@ import { SubagentManager, type SubagentWorkspaceOps } from "../../src/agent/suba
 import { normalizeScope } from "../../src/agent/subagents/scope.js";
 import type { SubagentAssignment, SubagentIntegration, SubagentStore, SubagentWorkerInput, SubagentWorkspace } from "../../src/agent/subagents/types.js";
 import { gitExecutable } from "../../src/os/git-executable.js";
+import { FileGuard, fileVersions } from "../../src/tools/fs/file-versions.js";
+import { fileKey } from "../../src/tools/fs.js";
 
 vi.mock("node:child_process", async (load) => {
   const actual = await load<typeof import("node:child_process")>();
@@ -235,6 +237,27 @@ describe("implementation subagents in the manager", () => {
     work[0]!.resolve(REPORT);
     await manager.wait(first.id);
     expect(manager.start(implement("auth", "src/auth")).id).not.toBe(first.id);
+  });
+
+  it("gives write-capable children a guard, counts their attempt as writer activity and names merged files", async () => {
+    const { manager, work } = harness();
+    const first = manager.start(implement("auth", "src/auth"));
+    manager.start({ title: "Research", prompt: "Read", cwd, provider: "openai", model: "test" });
+    await settle();
+    const writer = work.find((entry) => entry.input.run.title === "auth")!;
+    const researcher = work.find((entry) => entry.input.run.title === "Research")!;
+    expect(writer.input.fileGuard).toBeInstanceOf(FileGuard);
+    expect(researcher.input.fileGuard).toBeUndefined();
+    expect(fileVersions.guarded(process.hrtime.bigint())).toBe(true);
+    const stampedBeforeEnd = process.hrtime.bigint();
+    researcher.resolve("Status: complete\n## Findings\nNone.");
+    writer.resolve(REPORT);
+    await manager.wait(first.id);
+    await settle();
+    expect(fileVersions.writerOf(fileKey(resolve(cwd, "src/auth/login.ts")))).toBe("auth (merge)");
+    expect(fileVersions.guarded(stampedBeforeEnd)).toBe(true);
+    expect(fileVersions.guarded(process.hrtime.bigint())).toBe(false);
+    expect(manager.mainFileGuard).toBe(manager.mainFileGuard);
   });
 
   it("keeps research children free of workspaces", async () => {

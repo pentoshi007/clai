@@ -32,6 +32,8 @@ import { lintReporterSubmission } from "./reporter-lint.js";
 import { buildEngagementSummary, type CacheObservation } from "./engagement-summary.js";
 import type { EngagementPolicyEngine } from "../../safety/engagement-policy.js";
 import { mergeShard } from "./shard-merger.js";
+import { FileGuard, fileVersions } from "../../tools/fs/file-versions.js";
+import { fileKey } from "../../tools/fs.js";
 import { readSafeFile } from "./atomic-store.js";
 import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY } from "./types.js";
 import { isSubagentContextLimit } from "./context-limit.js";
@@ -70,6 +72,8 @@ const DEFAULT_WORKSPACE_OPS: SubagentWorkspaceOps = {
 const FINAL_INTEGRATIONS: ReadonlySet<SubagentIntegration["status"]> = new Set(["applied", "none", "discarded", "direct"]);
 const modeOf = (run: Pick<SubagentAssignment, "mode">): "research" | "implement" => run.mode ?? "research";
 const writeCapable = (run: SubagentAssignment): boolean => run.mode === "implement" || run.role !== undefined;
+const writerName = (run: SubagentRun): string => `subagent "${run.title}" (${run.id})`;
+const noteMerge = (title: string, path: string): void => fileVersions.noteWrite(fileKey(path), `${title} (merge)`);
 
 type Child = {
   run: SubagentRun;
@@ -341,6 +345,7 @@ export class SubagentManager {
   private readonly requestSecret: SubagentWorkerInput["requestSecret"];
   private readonly acquirePrompt: SubagentWorkerInput["acquirePrompt"];
   private readonly engagementPolicy: (() => EngagementPolicyEngine) | undefined;
+  private mainGuard?: FileGuard | undefined;
   private readonly mcp: McpRuntime | undefined;
   private readonly workspaces: SubagentWorkspaceOps;
   private readonly leases = new HackerLeaseRegistry({ onChange: (leases) => this.persistLeases(leases) });
@@ -774,13 +779,21 @@ export class SubagentManager {
       throw new Error(`Review ${key} is already closed. Cannot apply another verdict.`);
     }
     const store = this.orchestrationStoreFor(target.targetDir);
-    if (verdict === "accepted") this.mergeReviewedShard(store, target);
-    return this.persistCompletedReview(store, target, key, verdict, note, nextPhase);
+    fileVersions.begin();
+    try {
+      if (verdict === "accepted") this.mergeReviewedShard(store, target);
+      return this.persistCompletedReview(store, target, key, verdict, note, nextPhase);
+    } finally {
+      fileVersions.end();
+    }
   }
 
   private mergeReviewedShard(store: OrchestrationStore, run: SubagentRun): void {
     try {
-      mergeShard({ store, childId: run.id, attempt: run.attempt, sessionId: this.parentSessionId, rebuildSurfaces: run.role === "hacker_recon" });
+      mergeShard({
+        store, childId: run.id, attempt: run.attempt, sessionId: this.parentSessionId, rebuildSurfaces: run.role === "hacker_recon",
+        noteWrite: (path) => noteMerge(run.title, path),
+      });
     } catch (error) {
       const detail = sanitizeSubagentText(error instanceof Error ? error.message : String(error));
       try { store.appendEvent({ kind: "shard_merge_failed", childId: run.id, attempt: run.attempt, error: detail }); } catch { }
@@ -949,6 +962,10 @@ export class SubagentManager {
     const key = `${run.id}:${run.attempt}`;
     this.settledAttempts.set(key, child.run);
     if (this.results.has(key)) this.results.set(key, child.run);
+  }
+
+  get mainFileGuard(): FileGuard {
+    return this.mainGuard ??= new FileGuard("the main agent", fileVersions);
   }
 
   get hasActiveWriters(): boolean {
@@ -1570,9 +1587,11 @@ export class SubagentManager {
     const modelChain = resolveSubagentModelChain();
     const hooks = this.workerHooks(child, controller);
     const implement = modeOf(child.run) === "implement";
+    const writer = writeCapable(child.run);
     inFlight.set(controller, { fingerprint: fingerprint(this.parentSessionId, child.assignment), id });
     this.publish(child, attemptStarted(child.run, followup));
     this.changed(child, true);
+    if (writer) fileVersions.begin();
     void Promise.resolve().then(async () => {
       controller.signal.throwIfAborted();
       const workspace = implement ? await this.ensureWorkspace(child, controller, hooks.emit) : undefined;
@@ -1581,6 +1600,7 @@ export class SubagentManager {
         ...hooks, run: this.snapshot(child.run), identity: this.identity?.(), signal: controller.signal, followup, modelChain,
         ...(this.mcp ? { mcp: this.mcp } : {}),
         engagementPolicy: this.engagementPolicy?.(),
+        ...(writer ? { fileGuard: new FileGuard(writerName(child.run), fileVersions) } : {}),
         contextLimitTokens: () => child.run.contextLimitTokens,
         pause: pauser.signal,
         ...this.workerPrompts(child, AbortSignal.any([controller.signal, pauser.signal])),
@@ -1599,7 +1619,9 @@ export class SubagentManager {
     }).then(
       async (outcome) => this.settle(child, controller, outcome, undefined, implement ? await this.finishWorkspace(child, controller, outcome) : undefined),
       async (error: unknown) => this.settle(child, controller, undefined, error, implement ? await this.finishWorkspace(child, controller) : undefined),
-    );
+    ).finally(() => {
+      if (writer) fileVersions.end();
+    });
   }
 
   private retainToolActivity(run: SubagentRun, output: string): readonly string[] {
@@ -1665,6 +1687,9 @@ export class SubagentManager {
     await this.workspaces.lease?.(workspace, run.parentSessionId).catch(() => undefined);
     const patch = this.store?.patchPath?.(run.parentSessionId, run.id);
     const integration = await this.workspaces.integrate(workspace, { label: `subagent:${run.title}`, scope: run.scope, patch, ...mode });
+    if (integration.status === "applied") {
+      for (const { path } of integration.files) noteMerge(run.title, resolve(workspace.source, path));
+    }
     await this.syncCheckoutPatch(run, workspace, integration);
     return this.cleanupIntegratedWorkspace(workspace, integration);
   }
@@ -1701,6 +1726,7 @@ export class SubagentManager {
     const run = child.run;
     child.integrating = true;
     this.live.add(child);
+    fileVersions.begin();
     try {
       return await this.serialize(async () => {
         if (this.disposed || this.children.get(id) !== child) throw new Error("Subagent changed before integration");
@@ -1715,6 +1741,7 @@ export class SubagentManager {
         return child.run;
       });
     } finally {
+      fileVersions.end();
       child.integrating = false;
       this.live.delete(child);
       this.deliverInbox(child);
