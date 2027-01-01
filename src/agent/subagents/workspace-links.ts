@@ -35,11 +35,11 @@ async function linkTo(target: string, path: string): Promise<void> {
   else await copyFile(target, path);
 }
 
-async function workspaceTarget(source: string, entry: string): Promise<string | undefined> {
+async function workspaceTarget(realSource: string, entry: string): Promise<string | undefined> {
   if (!(await lstat(entry)).isSymbolicLink()) return undefined;
   const target = await realpath(entry).catch(() => undefined);
-  if (target === undefined || !scopeContains([source], target)) return undefined;
-  const local = relative(source, target);
+  if (target === undefined || !scopeContains([realSource], target)) return undefined;
+  const local = relative(realSource, target);
   return local && !insideDependencies(local) ? local : undefined;
 }
 
@@ -55,8 +55,9 @@ async function scopedEntries(directory: string): Promise<string[]> {
 
 async function workspaceLinks(source: string, directory: string): Promise<Map<string, string>> {
   const found = new Map<string, string>();
+  const realSource = await realpath(source);
   for (const entry of await scopedEntries(directory)) {
-    const local = await workspaceTarget(source, entry);
+    const local = await workspaceTarget(realSource, entry);
     if (local !== undefined) found.set(relative(directory, entry), local);
   }
   return found;

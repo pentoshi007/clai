@@ -18,6 +18,7 @@ import {
 } from "../../src/agent/subagents/workspace.js";
 import type { SubagentWorkspace } from "../../src/agent/subagents/types.js";
 import { sharedWorkspaceBase } from "../../src/agent/subagents/workspace-git.js";
+import { linkDependencies } from "../../src/agent/subagents/workspace-links.js";
 
 vi.mock("node:fs/promises", async (load) => {
   const actual = await load<typeof import("node:fs/promises")>();
@@ -365,6 +366,18 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
     expect(lstatSync(join(workspace.checkout, "node_modules")).isSymbolicLink()).toBe(false);
     expect(realpathSync(join(workspace.checkout, "node_modules", "dep"))).toBe(join(repo, "node_modules", "dep"));
     expect(workspace.linked).toContain("node_modules");
+  });
+
+  it("points a workspace package link at the checkout when the source is spelled differently from its real path (F2)", async () => {
+    mkdirSync(join(repo, "packages", "lib"), { recursive: true });
+    symlinkSync(join(repo, "packages", "lib"), join(repo, "node_modules", "lib"), linkType);
+    const alias = join(root, "alias");
+    symlinkSync(repo, alias, linkType);
+    const checkout = join(root, "checkout");
+    mkdirSync(join(checkout, "packages", "lib"), { recursive: true });
+    writeFileSync(join(checkout, "packages", "lib", "index.js"), "module.exports = 'child';\n");
+    await linkDependencies(alias, checkout);
+    expect(readFileSync(join(checkout, "node_modules", "lib", "index.js"), "utf8")).toBe("module.exports = 'child';\n");
   });
 
   it("refuses a worktree for a virtualenv with an editable install of the project", async () => {
