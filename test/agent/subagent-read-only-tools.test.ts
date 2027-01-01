@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getActiveProjectRoot } from "../../src/agent/project-root.js";
 import { boundedOutput, executeReadOnlyCall, formatWorkerOutput, prepareReadOnlyCall, READ_ONLY_TOOLS } from "../../src/agent/subagents/read-only-tools.js";
 import { runToolCall } from "../../src/tools/registry.js";
+import type { ToolCall } from "../../src/types.js";
 
 describe("child tools for context gathering", () => {
   let root: string;
@@ -101,5 +102,73 @@ describe("child tools for context gathering", () => {
     const result = await executeReadOnlyCall(root, safe, execute, {});
     expect(execute).toHaveBeenCalledOnce();
     expect(result.ok).toBe(true);
+  });
+});
+
+describe("research shell gate", () => {
+  const platform = process.platform;
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: platform });
+  });
+
+  async function executed(command: string): Promise<unknown> {
+    const execute = vi.fn(async (_call: ToolCall) => ({ ok: true, output: "ok" }));
+    await executeReadOnlyCall("/repo", { name: "shell.exec", args: { command } }, execute, {});
+    return execute.mock.calls[0]?.[0].args.command;
+  }
+
+  it.each([
+    "rg foo src 2>&1",
+    "grep foo src/*.ts 2>/dev/null",
+    "ls ./*.md",
+    "ls src/{auth,db}",
+    "cat src/{a,b}.ts | wc -l",
+    "echo $HOME",
+    "echo ${HOME}",
+    "git show-ref",
+    "git stash show -p stash@{0}",
+    "git branch -a --contains HEAD",
+    "git tag -l 'v1.*'",
+    "git config --get user.name",
+    "git worktree list",
+    "git merge-base HEAD main",
+    "cat src/a.ts 1>&2",
+    "rg foo src &>/dev/null",
+    "grep '[Ee]rror' *.log",
+  ])("runs %j unchanged except for cwd globs", async command => {
+    await expect(executed(command)).resolves.toBe(command.replace("*.log", "./*.log"));
+  });
+
+  it("runs a glob at the cwd as ./ so an expansion cannot become an option", async () => {
+    await expect(executed("grep foo *.ts")).resolves.toBe("grep foo ./*.ts");
+    await expect(executed("ls *.md src/*.md '*.txt'")).resolves.toBe("ls ./*.md src/*.md '*.txt'");
+  });
+
+  it.each([
+    "cat $(echo x)",
+    'cat "$(echo x)"',
+    "cat `echo x`",
+    "rg --pre=x foo .",
+    "rg {--pre=x,foo} .",
+    "git {checkout,x} -- .",
+    "$EDITOR notes.md",
+    "find . -name *.ts",
+    "git branch feature",
+    "git tag v2",
+    "git config user.name x",
+    "git stash",
+    "ls {a,{b,c}}",
+    "echo x > out.txt",
+    "rg foo src &",
+  ])("still refuses %j", async command => {
+    await expect(executed(command)).rejects.toThrow("Research is read-only");
+  });
+
+  it("parses cmd.exe commands with Windows rules", async () => {
+    Object.defineProperty(process, "platform", { value: "win32" });
+    await expect(executed("findstr /s foo src\\*.ts")).resolves.toBe("findstr /s foo src\\*.ts");
+    await expect(executed('dir "C:\\Program Files\\"')).resolves.toBe('dir "C:\\Program Files\\"');
+    await expect(executed("type src\\auth\\x.ts 2>nul")).resolves.toBe("type src\\auth\\x.ts 2>nul");
+    await expect(executed("sort src\\*.txt")).rejects.toThrow("Research is read-only");
   });
 });

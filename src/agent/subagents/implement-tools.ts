@@ -9,7 +9,7 @@ import { prepareReadOnlyCall, READ_ONLY_TOOLS, workerToolResult, type ReadOnlyRe
 import { displayScope, scopeContains } from "./scope.js";
 import { checkWorkspaceTarget, shellWrites } from "./write-boundary.js";
 import { childCommandRefusal } from "./child-shell-policy.js";
-import { isWorkerInspection } from "./inspection.js";
+import { workerInspectionCommand } from "./inspection.js";
 import type { SubagentSibling, SubagentToolAuthorizer, SubagentWorkspace } from "./types.js";
 import { isLinkedPath, rewriteWorkspaceCommand, sourcePath, sourceWorkspaceCommand, workspacePath } from "./workspace.js";
 
@@ -98,14 +98,17 @@ function shellTimeout(value: unknown): number {
   return Math.min(Math.max(1000, Math.trunc(requested)), SHELL_MAX_TIMEOUT_MS);
 }
 
-function checkShellPolicy(workspace: SubagentWorkspace, call: ToolCall, cwd: string): void {
+function policyCommand(workspace: SubagentWorkspace, call: ToolCall, cwd: string): string {
+  const command = String(call.args.command);
   if (workspace.isolation === "worktree") {
-    const refusal = childCommandRefusal(String(call.args.command), { isolation: "worktree", windowsShell: process.platform === "win32" });
+    const refusal = childCommandRefusal(command, { isolation: "worktree", windowsShell: process.platform === "win32" });
     if (refusal) throw new Error(refusal);
-    return;
+    return command;
   }
-  if (!isWorkerInspection(call)) throw new Error("Shared workspace: use inspection commands only. Hand off executable checks to the parent.");
+  const inspection = workerInspectionCommand(call);
+  if (inspection === undefined) throw new Error("Shared workspace: use inspection commands only. Hand off executable checks to the parent.");
   if (shellWrites(call, cwd).length) throw new Error("Use scoped filesystem tools for edits, not shell writes.");
+  return inspection;
 }
 
 function prepareShell(context: ImplementCallContext, call: ToolCall): ToolCall {
@@ -117,8 +120,7 @@ function prepareShell(context: ImplementCallContext, call: ToolCall): ToolCall {
   const prepared = { name: call.name, args: {
     command: rewriteWorkspaceCommand(workspace, command), cwd, timeoutMs: shellTimeout(args.timeoutMs),
   } };
-  checkShellPolicy(workspace, prepared, cwd);
-  return prepared;
+  return { name: call.name, args: { ...prepared.args, command: policyCommand(workspace, prepared, cwd) } };
 }
 
 async function prepareRead(context: ImplementCallContext, call: ToolCall): Promise<ToolCall> {
