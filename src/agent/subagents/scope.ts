@@ -1,4 +1,4 @@
-import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { foldPathCase } from "../../os/case-folding.js";
 import { canonicalizeForContainment } from "../../tools/fs.js";
 
@@ -97,14 +97,25 @@ export function validSharedFiles(value: unknown, root: string): boolean {
 
 const compiledScopes = new WeakMap<readonly string[], readonly (string | RegExp)[]>();
 
+function compiledScope(scope: readonly string[]): readonly (string | RegExp)[] {
+  const cached = compiledScopes.get(scope);
+  if (cached) return cached;
+  const patterns = canonicalScope(scope).map(entry => GLOB.test(entry) ? globPattern(entry) : comparable(entry));
+  if (Object.isFrozen(scope)) compiledScopes.set(scope, patterns);
+  return patterns;
+}
+
+function scopeMatches(scope: readonly string[], canonicalPath: string): boolean {
+  const target = comparable(canonicalPath);
+  return compiledScope(scope).some(pattern => typeof pattern === "string" ? within(pattern, target) : pattern.test(target));
+}
+
 export function scopeContains(scope: readonly string[], path: string): boolean {
-  const target = comparable(canonical(path));
-  let patterns = compiledScopes.get(scope);
-  if (!patterns) {
-    patterns = canonicalScope(scope).map(entry => GLOB.test(entry) ? globPattern(entry) : comparable(entry));
-    if (Object.isFrozen(scope)) compiledScopes.set(scope, patterns);
-  }
-  return patterns.some(pattern => typeof pattern === "string" ? within(pattern, target) : pattern.test(target));
+  return scopeMatches(scope, canonical(path));
+}
+
+export function scopeContainsEntry(scope: readonly string[], path: string): boolean {
+  return scopeMatches(scope, join(canonical(dirname(path)), basename(path)));
 }
 
 function segmentsCompatible(left: string, right: string): boolean {

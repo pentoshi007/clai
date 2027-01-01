@@ -125,6 +125,20 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
     expect(readFileSync(join(repo, "b.txt"), "utf8")).toBe("outside\n");
   });
 
+  it.runIf(process.platform !== "win32")("merges the deletion of an in-scope link to an outside file and keeps the target", async () => {
+    writeFileSync(join(root, "outside.txt"), "keep\n");
+    symlinkSync("../outside.txt", join(repo, "link.txt"));
+    git(repo, "add", "link.txt");
+    git(repo, "commit", "-q", "-m", "link", "--", "link.txt");
+    const workspace = await prepare("link-delete");
+    await unlink(join(workspace.checkout, "link.txt"));
+    const result = await integrateSubagentWorkspace(workspace, { label: "subagent:link", scope: [repo] });
+    expect(result).toMatchObject({ status: "applied" });
+    expect(result.files.map((file) => `${file.change}:${file.path}`)).toEqual(["deleted:link.txt"]);
+    expect(existsSync(join(repo, "link.txt"))).toBe(false);
+    expect(readFileSync(join(root, "outside.txt"), "utf8")).toBe("keep\n");
+  });
+
   it("merges the in-scope file of a run that also produced a stray, then applies the stray", async () => {
     const workspace = await prepare("strays-1");
     mkdirSync(join(workspace.checkout, "src", "a"), { recursive: true });

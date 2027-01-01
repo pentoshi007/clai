@@ -9,7 +9,7 @@ import { removeCheckout, removeSubagentWorkspace, writeCheckoutLease } from "./c
 import { writeFileAtomic } from "../../tools/fs.js";
 export { removeSubagentWorkspace, subagentWorktreeRoot };
 export { sweepSubagentWorktrees, syncCheckoutPatch, writeCheckoutLease } from "./checkout-lifecycle.js";
-import { scopeContains } from "./scope.js";
+import { scopeContains, scopeContainsEntry } from "./scope.js";
 import { checkWorkspaceTarget } from "./write-boundary.js";
 import type { SubagentFileChange, SubagentIntegration, SubagentWorkspace } from "./types.js";
 
@@ -280,10 +280,15 @@ function changeSummary(captured: CapturedChanges): IntegrationSummary {
   return { files: Object.freeze(captured.files), patch: captured.patch || undefined, patchTruncated: captured.patchTruncated || undefined };
 }
 
+const linkChange = (change: RawChange): boolean => change.newMode === "120000" || change.oldMode === "120000";
+
+const changeInScope = (scope: readonly string[], source: string, change: RawChange): boolean =>
+  (linkChange(change) ? scopeContainsEntry : scopeContains)(scope, join(source, change.path));
+
 function partitionByScope(raw: readonly RawChange[], scope: readonly string[] | undefined, source: string): { readonly inside: RawChange[]; readonly strays: RawChange[] } {
   const inside: RawChange[] = [];
   const strays: RawChange[] = [];
-  for (const change of raw) (scope && !scopeContains(scope, join(source, change.path)) ? strays : inside).push(change);
+  for (const change of raw) (scope && !changeInScope(scope, source, change) ? strays : inside).push(change);
   return { inside, strays };
 }
 
@@ -301,7 +306,7 @@ function heldStrays(summary: IntegrationSummary, merged: number, strays: readonl
 }
 
 function changeFacts(workspace: SubagentWorkspace, change: RawChange): ChangeFacts {
-  const symlink = change.newMode === "120000" || change.oldMode === "120000";
+  const symlink = linkChange(change);
   const modeKept = change.status === "D" || symlink || change.oldMode === change.newMode;
   return {
     change, target: join(workspace.source, change.path), symlink,
