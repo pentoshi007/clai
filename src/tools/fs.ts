@@ -13,6 +13,7 @@ import { homedir, tmpdir } from "node:os";
 import type { ToolResult } from "../types.js";
 import { getConfig } from "../store/config.js";
 import { safeCwd } from "../os/cwd.js";
+import { foldPathCase } from "../os/case-folding.js";
 import { getActiveProjectRoot } from "../agent/project-root.js";
 import { buildFileChange } from "./file-diff.js";
 import { describeWrite } from "./fs/mutations.js";
@@ -25,19 +26,19 @@ let atomicWriteCounter = 0;
 const fileMutationLanes = new Map<string, Promise<void>>();
 const RETRYABLE_FS_CODES = new Set(["EAGAIN", "EBUSY", "EMFILE", "ENFILE", "EPERM"]);
 
-function mutationKey(path: string): string {
-  return process.platform === "win32" ? path.toLowerCase() : path;
-}
-
 function mutationTarget(path: string): string {
   return canonicalizeForContainment(path) ?? path;
+}
+
+export function fileKey(path: string): string {
+  return foldPathCase(canonicalizeForContainment(path) ?? resolve(path));
 }
 
 export async function withFileMutation<T>(
   path: string,
   operation: () => Promise<T>,
 ): Promise<T> {
-  const key = mutationKey(mutationTarget(path));
+  const key = fileKey(path);
   const previous = fileMutationLanes.get(key) ?? Promise.resolve();
   let release!: () => void;
   const current = new Promise<void>((resolve) => {
@@ -143,40 +144,46 @@ function isUnderRoot(root: string, target: string): boolean {
   );
 }
 
-function canonicalizeForContainment(path: string): string | undefined {
-  let cursor = resolve(path);
-  let suffix: string[] = [];
-  const visited = new Set<string>();
+type CanonicalStep =
+  | { readonly done: true; readonly path: string | undefined }
+  | { readonly done: false; readonly cursor: string; readonly suffix: readonly string[] };
 
-  while (true) {
-    if (visited.has(cursor)) return undefined;
-    visited.add(cursor);
-    try {
-      const entry = lstatSync(cursor);
-      if (entry.isSymbolicLink()) {
-        try { return resolve(realpathSync.native(cursor), ...suffix); }
-        catch (error) {
-          const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
-          if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;
-        }
-        const linkedPath = readlinkSync(cursor);
-        if (linkedPath.split(/[\\/]/).includes("..")) return undefined;
-        const linked = resolve(dirname(cursor), linkedPath);
-        cursor = resolve(linked, ...suffix);
-        suffix = [];
-        continue;
-      }
-      const canonical = realpathSync.native(cursor);
-      return resolve(canonical, ...suffix);
-    } catch (error) {
-      const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
-      if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;
-      const parent = dirname(cursor);
-      if (parent === cursor) return undefined;
-      suffix.unshift(basename(cursor));
-      cursor = parent;
-    }
+function missingEntry(error: unknown): boolean {
+  const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+function followLink(cursor: string, suffix: readonly string[]): CanonicalStep {
+  try {
+    return { done: true, path: resolve(realpathSync.native(cursor), ...suffix) };
+  } catch (error) {
+    if (!missingEntry(error)) return { done: true, path: undefined };
   }
+  const linkedPath = readlinkSync(cursor);
+  if (linkedPath.split(/[\\/]/).includes("..")) return { done: true, path: undefined };
+  return { done: false, cursor: resolve(resolve(dirname(cursor), linkedPath), ...suffix), suffix: [] };
+}
+
+function canonicalStep(cursor: string, suffix: readonly string[]): CanonicalStep {
+  try {
+    if (lstatSync(cursor).isSymbolicLink()) return followLink(cursor, suffix);
+    return { done: true, path: resolve(realpathSync.native(cursor), ...suffix) };
+  } catch (error) {
+    const parent = dirname(cursor);
+    if (!missingEntry(error) || parent === cursor) return { done: true, path: undefined };
+    return { done: false, cursor: parent, suffix: [basename(cursor), ...suffix] };
+  }
+}
+
+export function canonicalizeForContainment(path: string): string | undefined {
+  let step: CanonicalStep = { done: false, cursor: resolve(path), suffix: [] };
+  const visited = new Set<string>();
+  while (!step.done) {
+    if (visited.has(step.cursor)) return undefined;
+    visited.add(step.cursor);
+    step = canonicalStep(step.cursor, step.suffix);
+  }
+  return step.path;
 }
 
 export function isOutsideActiveFolder(resolvedPath: string): boolean {

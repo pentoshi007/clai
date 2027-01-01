@@ -18,6 +18,7 @@ import type { McpRuntime } from "../../mcp/runtime.js";
 import { attemptSettled, attemptStarted, followupNotice } from "./lifecycle-events.js";
 import { drainMessages, enqueueMessage, MAILBOX_LIMITS, messageToMain, messageToSubagent } from "./mailbox.js";
 import { scopeContains, scopesOverlap, scopeWithin } from "./scope.js";
+import { foldPathCase } from "../../os/case-folding.js";
 import { awaitsPauseDecision, isLiveSubagentRun, readySubagentRun, subagentAwaitsIntegration } from "./attention.js";
 import { workerLimits } from "./worker-budget.js";
 import { compactCheckpoint } from "./compact-checkpoint.js";
@@ -109,16 +110,11 @@ const fingerprint = (parentSessionId: string, assignment: SubagentAssignment): s
   assignment.targetScope ?? null, assignment.requiredReferences ?? [], assignment.parentFindingIds ?? [], assignment.cleanRoom ?? false,
 ])).digest("hex");
 
-const normPath = (path: string): string => {
-  const normalized = path.replace(/\\/g, "/");
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
-};
-
-const CASE_INSENSITIVE_PATHS = process.platform === "win32" || process.platform === "darwin";
+const normPath = (path: string): string => foldPathCase(path.replace(/\\/g, "/"));
 
 function sameOrInside(parent: string, child: string): boolean {
-  const left = CASE_INSENSITIVE_PATHS ? normPath(parent).toLowerCase() : normPath(parent);
-  const right = CASE_INSENSITIVE_PATHS ? normPath(child).toLowerCase() : normPath(child);
+  const left = normPath(parent);
+  const right = normPath(child);
   return right === left || right.startsWith(left.endsWith("/") ? left : `${left}/`);
 }
 

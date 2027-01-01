@@ -1,5 +1,7 @@
-import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { displayScope, normalizeScope, scopeContains, scopesOverlap, scopeWithin } from "../../src/agent/subagents/scope.js";
 
 const root = resolve("/project");
@@ -49,5 +51,44 @@ describe("subagent write scopes", () => {
     expect(scopeWithin(scope("src", "test/**"), root)).toBe(true);
     expect(scopeWithin(normalizeScope(["../other"], root), root)).toBe(false);
     expect(displayScope(scope("src/auth", "."), root)).toEqual([".", "src/auth"]);
+  });
+});
+
+describe("subagent scope path identity", () => {
+  const platform = process.platform;
+  let base: string | undefined;
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: platform });
+    if (base) rmSync(base, { recursive: true, force: true });
+    base = undefined;
+  });
+
+  it.runIf(process.platform !== "win32")("keeps scopes given through a symlinked project root inside the real root", () => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), "clai-scope-link-")));
+    const real = join(base, "real");
+    mkdirSync(join(real, "src"), { recursive: true });
+    symlinkSync(real, join(base, "link"));
+    const linked = normalizeScope(["src", "test/**/*.ts"], join(base, "link"));
+    expect(linked).toEqual([join(real, "src"), `${join(real, "test").split(sep).join("/")}/**/*.ts`]);
+    expect(scopeWithin(linked, real)).toBe(true);
+    expect(scopeContains(linked, join(base, "link", "src", "x.ts"))).toBe(true);
+    expect(scopeContains(linked, join(real, "src", "x.ts"))).toBe(true);
+  });
+
+  it("matches case-insensitively on macOS", () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    expect(scopeContains(scope("src/Auth"), join(root, "src/auth/x.ts"))).toBe(true);
+    expect(scopesOverlap(scope("src/Auth"), scope("src/auth"))).toBeDefined();
+  });
+
+  it("treats NFC and NFD spellings as one path on macOS", () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    expect(scopesOverlap(scope("docs/caf\u00e9"), scope("docs/cafe\u0301"))).toBeDefined();
+    expect(scopeContains(scope("docs/caf\u00e9"), join(root, "docs/cafe\u0301/menu.md"))).toBe(true);
+  });
+
+  it("stays case-sensitive on Linux outside case-insensitive mounts", () => {
+    Object.defineProperty(process, "platform", { value: "linux" });
+    expect(scopeContains(scope("src/Auth"), join(root, "src/auth/x.ts"))).toBe(false);
   });
 });

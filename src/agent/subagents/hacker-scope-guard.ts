@@ -10,6 +10,7 @@ import {
 import { loadScopeForSession, scopeHasRules, scopeTargetStatus, type EngagementScope } from "../../store/scope.js";
 import { outOfScopeToolMessage } from "../scope-context.js";
 import { isCanonicalToolName } from "../../mcp/names.js";
+import { foldPathCase } from "../../os/case-folding.js";
 import { isMcpInvocation } from "../../tools/definitions.js";
 import type { ToolCall } from "../../types.js";
 import { findingNumber, ownsSurfaceFileName, type HackerSubagentRole } from "./hacker-types.js";
@@ -18,12 +19,11 @@ import { checkWorkspaceTarget, mutationPaths, SHELL_TOOLS, shellWrites } from ".
 const MUTATIONS: ReadonlySet<string> = new Set(["fs.write", "fs.writeMany", "fs.edit", "fs.replaceLines", "fs.append", "fs.delete"]);
 const REMOTE_COMMAND = /\b(?:curl|wget|httpie|nmap|masscan|nikto|nuclei|ffuf|gobuster|sqlmap|hydra|metasploit|msfconsole|dig|nslookup|host|ping|traceroute|tracepath|nc|netcat|telnet|ssh|ftp|openssl\s+s_client)\b/i;
 const URL_TEST = /https?:\/\/[^\s"'<>]+/i;
-const CASE_INSENSITIVE_FS = process.platform === "win32" || process.platform === "darwin";
 const noop = (): void => undefined;
 
 const normPath = (value: string): string => {
   const plain = value.startsWith("\\\\?\\UNC\\") ? `\\\\${value.slice(8)}` : value.startsWith("\\\\?\\") ? value.slice(4) : value;
-  return CASE_INSENSITIVE_FS ? plain.toLowerCase() : plain;
+  return foldPathCase(plain);
 };
 
 export interface HackerScopeGuardOptions {
