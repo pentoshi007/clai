@@ -42,6 +42,7 @@ import { getActiveProjectRoot } from "../../agent/project-root.js";
 import type { McpRuntime } from "../../mcp/runtime.js";
 import {
   collectCompactionEnvelopeInput,
+  collectManagerOrchestrationState,
   createCompactionDurableEnvelopeBuilder,
   type CompactionDurableEnvelopePorts,
 } from "../../agent/turn/compaction-durable-envelope.js";
@@ -1264,6 +1265,7 @@ export class SessionController implements Disposable {
         }, this.policy)
       : undefined;
     const projectRoot = getActiveProjectRoot();
+    const orchestration = Boolean(this.subagentsValue.enabled || this.subagentsValue.list().length > 0 || this.subagentsValue.orchestrationState());
     return withSessionAffinity(this.sessionIdValue, () =>
       runSessionCompaction({
         ...source,
@@ -1274,6 +1276,7 @@ export class SessionController implements Disposable {
         purpose: options.purpose,
         continuationPrefix,
         durableEnvelope,
+        orchestration,
         skillScanInput: { cwd: safeCwd(), ...(projectRoot ? { projectRoot } : {}) },
         persist: options.persist !== false,
         compactionId,
@@ -1345,6 +1348,16 @@ export class SessionController implements Disposable {
       getRunningJobs: () => jobs?.running(sessionId) ?? [],
       getRecentJobs: () => jobs?.recent?.(12, sessionId) ?? [],
       getSubagents: () => this.subagentsValue.list(),
+      getOrchestration: () => collectManagerOrchestrationState(
+        this.subagentsValue,
+        isHackerOrchestrationActive({
+          identity: this.identityValue,
+          mode: this.mode,
+          isPlanMode: this.mode === "plan",
+          orchestrationEnabled: this.subagentsValue.enabled,
+          featureEnabled: isHackerOrchestrationFeatureEnabled(getConfig()),
+        }),
+      ),
     };
   }
 

@@ -13,6 +13,7 @@ export interface CompactionReplaySelectionInput {
   readonly model: string;
   readonly contextLimitTokens: number | undefined;
   readonly durableEnvelope: string | undefined;
+  readonly orchestration?: boolean | undefined;
 }
 
 export const selectCompactionReplaySnapshot = (
@@ -27,6 +28,7 @@ export const selectCompactionReplaySnapshot = (
       ...(input.durableEnvelope
         ? { durableState: input.durableEnvelope }
         : {}),
+      ...(input.orchestration ? { orchestration: true } : {}),
     }),
     maxTokens: COMPACTION_MAX_COMPLETION_TOKENS,
     contextLimitTokens: effectiveContextWindowTokens(

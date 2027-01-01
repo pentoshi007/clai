@@ -52,6 +52,7 @@ export interface CompactionAttemptLedger {
 export interface CompactionCoordinatorPorts {
   readonly messages: ChatMessage[];
   readonly identity?: Identity | undefined;
+  readonly orchestration?: (() => boolean) | undefined;
   readonly skillScanInput?: SkillScanInput | undefined;
   readonly provider: () => ProviderId;
   readonly model: () => string;
@@ -144,6 +145,7 @@ async function summarizeAdmitted(
     forcePrefixSlice,
     durableEnvelope: admitted.durableEnvelope,
     identity: ports.identity,
+    ...(ports.orchestration?.() ? { orchestration: true } : {}),
     ...(supermanSkillBlock ? { supermanSkillBlock } : {}),
   });
   try {
@@ -298,6 +300,7 @@ export const createCompactionCoordinator = (ports: CompactionCoordinatorPorts) =
     ports.executionState.replaySnapshot = repaired ? undefined : selectCompactionReplaySnapshot({
       snapshot: ports.lastSuccessfulRequestSnapshot(), history: source,
       provider: ports.provider(), model: ports.model(), contextLimitTokens, durableEnvelope,
+      ...(ports.orchestration?.() ? { orchestration: true } : {}),
     });
     ports.writeStarted(compactionId, beforeTokens, measurement);
     try {

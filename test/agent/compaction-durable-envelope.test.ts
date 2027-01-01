@@ -5,7 +5,8 @@ import {
 } from "../../src/agent/durable-envelope.js";
 import type { OutcomeEnvelope } from "../../src/agent/outcomes.js";
 import type { SessionPlan } from "../../src/store/plan.js";
-import { createCompactionDurableEnvelopeBuilder } from "../../src/agent/turn/compaction-durable-envelope.js";
+import { createCompactionDurableEnvelopeBuilder, collectManagerOrchestrationState } from "../../src/agent/turn/compaction-durable-envelope.js";
+import { SubagentManager } from "../../src/agent/subagents/manager.js";
 import type { SubagentRun } from "../../src/agent/subagents/types.js";
 
 const stagingKey = ["7f3a9c2e", "41b8d6f0"].join("");
@@ -295,5 +296,64 @@ describe("subagent inventory in the envelope", () => {
     expect(envelope).toContain("files: evidence/dl.txt");
     expect(envelope).toContain("spinoffs: S-09");
     expect(envelope).toContain("work: surfaces=[S-04] hosts=[example.test] routes=[/downloads] families=[idor]");
+  });
+
+  it("omits orchestration header for standalone sessions and preserves review, queue, mail, scope and summary state in orchestration mode", async () => {
+    const soloManager = new SubagentManager("solo-session");
+    try {
+      expect(collectManagerOrchestrationState(soloManager, false)).toBeUndefined();
+    } finally {
+      soloManager.dispose();
+    }
+    const implRun: SubagentRun = {
+      id: "impl-1", parentSessionId: "parent", title: "Refactor parser", prompt: "Update parser module", cwd: "/tmp",
+      provider: "openai", model: "test", attempt: 2, status: "running", mode: "implement", scope: ["src/parser.ts"],
+      createdAt: 1, updatedAt: 2, events: [],
+      inbox: [{ id: "m1", from: "main", text: "Keep API stable", timestamp: 3 }],
+      queuedAt: 3,
+      outbox: [{ id: "o1", from: "subagent", text: "Need fixture choice", priority: "urgent", timestamp: 4 }],
+      compaction: { attempt: 2, beforeTokens: 9000, afterTokens: 2000, summary: "private summary", duringTurn: true },
+    };
+    const roleRun: SubagentRun = {
+      id: "hk-2", parentSessionId: "parent", title: "Review auth", prompt: "Audit auth", cwd: "/tmp",
+      provider: "openai", model: "test", attempt: 1, status: "completed", role: "hacker_tester",
+      reviewState: "in_review", resultAcknowledged: false, report: "## Findings\n- Unread secret finding",
+      createdAt: 1, updatedAt: 2, events: [],
+    };
+    const envelope = (await createCompactionDurableEnvelopeBuilder({
+      messages: [], loadPlan: async () => undefined, getProjectRoot: () => undefined, detectPackageManager: () => "npm",
+      getPendingNotifications: () => [], getRunningJobs: () => [], getRecentJobs: () => [],
+      getSubagents: () => [roleRun, implRun],
+      getOrchestration: () => ({
+        enabled: true, hackerActive: true, capacity: 6, live: 1, freeSlots: 5, queuedFollowups: 1, unreadMail: 1,
+        phase: "testing", activeReviewKey: "hk-2:1", queuedReviews: 1,
+        pendingPartitions: 2, assignedPartitions: 1, donePartitions: 3, blockedPartitions: 1, leases: 1,
+        reviewedFindings: 2, unvalidatedFindings: 1, staleReports: 0, capabilities: 1, deadEnds: 1,
+        coverageEpoch: 2, reconRevisions: 1, reviewerRounds: 1, targetDir: "/tmp/target",
+      }),
+    })()) ?? "";
+    expect(envelope).toContain("Orchestration: ON (limit=6, live=1, free=5, queued_followups=1, unread_mail=1, hacker, phase=testing, active_review=hk-2:1, queued_reviews=1, partitions=2p/1a/3d/1b, leases=1, findings=2, unvalidated=1, capabilities=1, dead_ends=1, epoch=2, recon_rev=1, review_rounds=1, target=/tmp/target)");
+    expect(envelope).toContain("[impl-1] Refactor parser (running, attempt 2, queued=1, mail=1 (1 urgent), compacted)");
+    expect(envelope).toContain("work: scope=[src/parser.ts] Update parser module");
+    expect(envelope).toContain("[hk-2] Review auth (completed, hacker_tester, attempt 1, review=in_review, result pending delivery)");
+    expect(envelope).not.toContain("Unread secret finding");
+    expect(envelope).not.toContain("private summary");
+  });
+
+  it("prioritizes active, in-review and paused children above queued/unread children when capped at 20", async () => {
+    const child = (id: string, overrides: Partial<SubagentRun>): SubagentRun => ({
+      id, parentSessionId: "parent", title: id, prompt: "Probe", cwd: "/tmp", provider: "openai", model: "test",
+      attempt: 1, status: "completed", createdAt: 1, updatedAt: 2, events: [], ...overrides,
+    });
+    const attention = Array.from({ length: 22 }, (_, index) => child(`unread-${index}`, { resultAcknowledged: false, report: "pending" }));
+    const inReview = child("active-review", { role: "hacker_tester", reviewState: "in_review", resultAcknowledged: false });
+    const paused = child("paused-one", { status: "paused", resultAcknowledged: false });
+    const envelope = (await createCompactionDurableEnvelopeBuilder({
+      messages: [], loadPlan: async () => undefined, getProjectRoot: () => undefined, detectPackageManager: () => "npm",
+      getPendingNotifications: () => [], getRunningJobs: () => [], getRecentJobs: () => [],
+      getSubagents: () => [inReview, paused, ...attention],
+    })()) ?? "";
+    expect(envelope).toContain("[active-review]");
+    expect(envelope).toContain("[paused-one]");
   });
 });

@@ -63,6 +63,7 @@ import { rehydrateEvidenceFlagsFromPlan } from "./turn/setup/evidence-rehydratio
 import { setUpTaskGate } from "./turn/setup/task-gate-setup.js";
 import { createTurnCounters } from "./turn/turn-counters.js";
 import { createCompactionServices } from "./turn/setup/compaction-services.js";
+import { collectManagerOrchestrationState } from "./turn/compaction-durable-envelope.js";
 import { createTurnHistoryWriter } from "./turn/history-writer.js";
 import {
   awaitsResponderWake,
@@ -504,7 +505,10 @@ function turnCompaction(turn: Turn, conversation: Conversation, progress: Progre
     },
     loadPlan: readPlan, loadPlanStrict: readPlan, projectRoot: getActiveProjectRoot, detectPackageManager,
     pendingNotifications: turn.pendingNotifications, runningJobs: turn.runningJobs, recentJobs: turn.recentJobs,
-    subagents: () => session.subagents?.list() ?? [], requestSnapshot: () => loop.lastSuccessfulRequestSnapshot,
+    subagents: () => session.subagents?.list() ?? [],
+    orchestration: () => collectManagerOrchestrationState(session.subagents, isOrchestrationActiveForTurn(turn, session.subagents?.enabled === true)),
+    orchestrationActive: () => Boolean(session.subagents?.enabled || session.subagents?.orchestrationState()),
+    requestSnapshot: () => loop.lastSuccessfulRequestSnapshot,
     measureRequestTokens: route.measureRequestTokens, thinking: () => thinking,
     outputReserve: toolsAttached => stepBudget({
       provider: loop.provider, model: loop.model, contextLimitTokens: currentContextLimitTokens(),
