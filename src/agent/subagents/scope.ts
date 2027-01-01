@@ -1,4 +1,4 @@
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { foldPathCase } from "../../os/case-folding.js";
 import { canonicalizeForContainment } from "../../tools/fs.js";
 
@@ -40,7 +40,9 @@ function canonicalEntry(absolute: string, glob: boolean): string {
   if (!glob) return canonical(absolute);
   const segments = absolute.split(sep);
   const index = segments.findIndex((segment) => GLOB.test(segment));
-  return join(canonical(segments.slice(0, index).join(sep) || sep), ...segments.slice(index)).split(sep).join("/");
+  const prefix = segments.slice(0, index).join(sep);
+  const { root } = parse(absolute);
+  return join(canonical(prefix.length < root.length ? root : prefix), ...segments.slice(index)).split(sep).join("/");
 }
 
 const canonicalScopes = new WeakMap<readonly string[], readonly string[]>();

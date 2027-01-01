@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { join, parse, resolve, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { displayScope, normalizeScope, scopeContains, scopesOverlap, scopeWithin } from "../../src/agent/subagents/scope.js";
 
@@ -61,6 +61,11 @@ describe("subagent scope path identity", () => {
     Object.defineProperty(process, "platform", { value: platform });
     if (base) rmSync(base, { recursive: true, force: true });
     base = undefined;
+  });
+
+  it.runIf(process.platform === "win32")("keeps a glob at a drive root absolute instead of drive-relative", () => {
+    const { root } = parse(process.cwd());
+    expect(normalizeScope([`${root}*.ts`], process.cwd())).toEqual([`${root.replace(/\\/g, "/")}*.ts`]);
   });
 
   it.runIf(process.platform !== "win32")("keeps scopes given through a symlinked project root inside the real root", () => {
