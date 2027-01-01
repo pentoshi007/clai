@@ -23,7 +23,7 @@ const BRACE_GROUP = /\{([\w.@+/:=%,-]*)\}/y;
 const BRACE_PLACEHOLDER = /\uE000(\d+)\uE001/;
 const MAX_BRACE_WORDS = 256;
 const GLOB_CHARS = /[*?[]/;
-const SUBSTITUTION = /\$\(|`/;
+const SUBSTITUTION = /\$\(|`|\$\{(?![A-Za-z_]\w*\})/;
 const WORD_BOUNDARY = /[\s|;&(]/;
 
 function gitEffect(subcommand: string, arg: string): boolean {

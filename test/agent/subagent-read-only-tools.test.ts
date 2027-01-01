@@ -194,6 +194,9 @@ describe("research shell gate", () => {
     "ls {a,{b,c}}",
     "echo x > out.txt",
     "rg foo src &",
+    "git diff ${PROBE:---output=/tmp/probe}",
+    "rg ${X:=--pre=sh} src",
+    "rg ${X/a/--pre=sh} src",
   ])("still refuses %j", async command => {
     await expect(executed(command)).rejects.toThrow("Research is read-only");
   });
