@@ -2,6 +2,7 @@ import type { ChatMessage } from "../../types.js";
 import { DEFAULT_IDENTITY, type Identity } from "../../identity.js";
 import { compactionPromptAnchors, hasCompletedConversationTurn } from "../context/compaction-recent-history.js";
 import { inheritedInstructionAnchors } from "../context/compaction-user-instructions.js";
+import { buildOrchestratedChunkPrompt, buildOrchestratedCompactionPrompt } from "./orchestrated-compaction-prompt.js";
 import {
   ACTIVE_GOAL_HEADING,
   CONTEXT_GATHERED_HEADING,
@@ -157,19 +158,6 @@ function quality(preserveUnreported?: boolean): string[] {
   ];
 }
 
-function orchestrationLines(orchestration?: boolean): string[] {
-  if (!orchestration) return [];
-  return [
-    "",
-    "ORCHESTRATION",
-    "- Separate main-agent (orchestrator) actions from delegated subagent work: record what the main agent decided, scoped, reviewed, accepted/returned, merged, saved to findings, edited or ran directly, separately from work performed or owned by subagents.",
-    "- Keep a complete roster of relevant subagents (running, queued, paused, awaiting review, unmerged, completed, partial, stopped, error): id, attempt, title, role or mode (research/implement), owned scope or partition, status, delivery/review state, integration state for implement workers, queued follow-ups, unread child mail, and whether private pre-report compaction notes exist.",
-    "- Never treat an unread report, queued follow-up, paused notice, in-flight worker note, unmerged change or unvalidated candidate as read, delivered, saved, merged or complete. Record confirmed conclusions only for results already read; do not duplicate finished partitions or stop healthy workers.",
-    "- When orchestration state is present, preserve the phase, target directory, worker capacity (live/free slots), active review and queued review count, partition counts and blockers, lease count, saved findings vs unvalidated candidates, capabilities, dead ends, and coverage/review revision counts.",
-    "- Under Current state and next steps, list the exact next orchestrator actions (pending review, unread mail, queued follow-up, held integration, next unblocked partition, or waiting for live children). The DURABLE STATE Orchestration and Subagents lines are authoritative for live statuses, capacities, review states, queued counts and read/unread flags.",
-  ];
-}
-
 function sourceLines(source: CompactionSource): string[] {
   switch (source.kind) {
     case "conversation":
@@ -184,6 +172,7 @@ function sourceLines(source: CompactionSource): string[] {
 }
 
 export function buildCompactionUserPrompt(input: CompactionPromptInput): string {
+  if (input.orchestration) return buildOrchestratedCompactionPrompt(input);
   const durable = input.durableState?.trim();
   const identity = input.identity ?? DEFAULT_IDENTITY;
   return [
@@ -192,8 +181,7 @@ export function buildCompactionUserPrompt(input: CompactionPromptInput): string 
     ...situationLines(input),
     ...(durable ? ["", "DURABLE STATE (authoritative for plan, task, job and result statuses):", durable] : []),
     ...FORMAT,
-    ...quality(input.preserveUnreported || input.orchestration),
-    ...orchestrationLines(input.orchestration),
+    ...quality(input.preserveUnreported),
     ...sourceLines(input.source),
   ].join("\n");
 }
@@ -226,6 +214,7 @@ export function buildCompactionChunkPrompt(input: {
   readonly identity?: Identity | undefined;
   readonly orchestration?: boolean | undefined;
 }): string {
+  if (input.orchestration) return buildOrchestratedChunkPrompt(input);
   return [
     `REGION NOTES ${input.index + 1} OF ${input.total}`,
     "",
@@ -237,7 +226,6 @@ export function buildCompactionChunkPrompt(input: {
     "### User instructions — each rule about how to work, quoted exactly, marked session-wide or tied to one task; prompts that ask for work are tasks, not instructions.",
     "### Context gathered — paths with line numbers, symbols, mechanisms, root causes, environment facts, decisions with reasons, used MCP servers/tools and purposes, tool, web and subagent findings.",
     "### Work done — each change as path:line or symbol (before → after), commands with short results, commits and pushes, failed or reverted attempts.",
-    ...(input.orchestration ? ["### Orchestration and subagents — separate main-agent decisions, edits, reviews and saved records from subagent work; record each subagent's id, attempt, role/mode, scope or partition, status, review/delivery/integration state, queued follow-ups, unread mail and confirmed conclusions of already-read results."] : []),
     "### State at the end of the region — what was in progress, pending next steps, open problems.",
     "",
     "Use exact identifiers. Never copy transcript lines, tool-call syntax or long output, and never write secret values.",

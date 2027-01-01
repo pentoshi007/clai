@@ -282,7 +282,7 @@ describe("last successful request settings", () => {
     });
     expect(replay?.messages.slice(0, snapshot.messages.length)).toEqual(snapshot.messages);
     const result = await compactMessagesWithSummary(history, (prompt) => {
-      expect(prompt).toContain("\nORCHESTRATION\n");
+      expect(prompt).toContain("CONTEXT COMPACTION — ORCHESTRATED SESSION");
       expect(prompt).toContain("Orchestration: ON (limit=6, live=1, free=5)");
       return executeCompactionSummary({
         provider: "anthropic", model: original.model, systemContent: "Unused summary system",

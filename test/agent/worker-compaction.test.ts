@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import type { SubagentRun, SubagentCheckpoint } from "../../src/agent/subagents/types.js";
 import { compactCheckpoint } from "../../src/agent/subagents/compact-checkpoint.js";
+import { workerContinuation } from "../../src/agent/subagents/worker-compaction.js";
+import { SUPERMAN_HIDDEN_END, SUPERMAN_HIDDEN_START, hasSupermanInMemory } from "../../src/skills/superman-auto.js";
+import { compactMessagesWithSummary } from "../../src/agent/context/compact-with-summary.js";
 
 const run: SubagentRun = {
   id: "worker", parentSessionId: "parent", title: "Review", attempt: 2, prompt: "Review the log", cwd: ".",
@@ -47,4 +50,36 @@ it("does not drop earlier visible evidence when only a redacted activity history
   expect(compaction.summary).toContain("Unreported offset 27");
   expect(compaction.summary).toContain("Observation 11");
   expect(compaction.summary).toContain("An earlier result");
+});
+
+it("never attaches the superman skill when compacting developer subagents and keeps it for hacker mode", async () => {
+  const supermanBlock = `${SUPERMAN_HIDDEN_START}\n## Auto-attached skill: clai-superman-skill\nCore body\n${SUPERMAN_HIDDEN_END}`;
+  const messages = [
+    ...prefix,
+    { role: "assistant" as const, content: "Inspected src/app.ts" },
+    { role: "user" as const, content: "Continue checking" },
+  ];
+  const devResult = await compactMessagesWithSummary(
+    messages,
+    async () => "## Active goal\nReview\n\n## Current state and next steps\n1. Continue.",
+    { identity: "developer", supermanSkillBlock: supermanBlock, preserveActiveTurn: true, forceDirectSinglePass: true },
+  );
+  expect(hasSupermanInMemory(devResult.messages)).toBe(false);
+  expect(devResult.messages.some(message => message.content.includes(SUPERMAN_HIDDEN_START))).toBe(false);
+
+  const devContinuation = workerContinuation({
+    messages,
+    summary: "## Active goal\nReview\n\n## Current state and next steps\n1. Continue.",
+    identity: "developer",
+    native: true,
+    budgetTokens: 4_000,
+  });
+  expect(hasSupermanInMemory(devContinuation)).toBe(false);
+
+  const hackerResult = await compactMessagesWithSummary(
+    messages,
+    async () => "## Active goal\nAudit\n\n## Current state and next steps\n1. Continue.",
+    { identity: "hacker", supermanSkillBlock: supermanBlock, preserveActiveTurn: true, forceDirectSinglePass: true },
+  );
+  expect(hasSupermanInMemory(hackerResult.messages)).toBe(true);
 });
