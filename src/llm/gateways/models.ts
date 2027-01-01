@@ -3,6 +3,7 @@ import { NON_CHAT_MODEL_ID } from "../catalog-provider.js";
 import { compatibleCatalogFacts } from "../wire/compatible-catalog.js";
 import { parseGatewayWire } from "./routes.js";
 import type { GatewayId } from "./registry.js";
+import { inheritCanonicalLimits, mergeCatalogFacts, withDescriptionContext } from "./context-limits.js";
 
 type Entry = Record<string, unknown>;
 
@@ -18,11 +19,12 @@ function validId(id: unknown): id is string {
 function nexusEntries(entry: Entry): Entry[] {
   const name = entry.name ?? entry.id;
   if (!validId(name)) return [];
-  const canonical = name.replace(/^accounts\/fireworks\/(?:models|routers)\//, "");
+  const router = entry.usage_identifier ?? entry.usageIdentifier;
+  const bareRouter = validId(router) && !router.includes("/") ? router : undefined;
+  const canonical = bareRouter ?? name.replace(/^accounts\/fireworks\/(?:models|routers)\//, "");
   const tags = strings(entry.use_cases ?? entry.useCases);
   if (tags.length && !tags.some((tag) => tag.toLowerCase() === "coding") && canonical !== "auto") return [];
-  const router = entry.usage_identifier ?? entry.usageIdentifier;
-  const aliases = strings(entry.aliases);
+  const aliases = strings(entry.aliases).filter((alias) => alias !== name);
   if (validId(router) && router.includes("/routers/")) aliases.push(router);
   const rows: Entry[] = [];
   const regionOnly = validId(router) && router.includes("/routers/") && router.endsWith("-us") && !router.endsWith(`/${canonical}`);
@@ -69,21 +71,21 @@ function parseEntry(provider: GatewayId, entry: Entry): CatalogFacts | undefined
   const parameters = facts.acceptedParameters;
   const tools = facts.tools ?? (parameters && parameters.includes("tools"));
   if (provider === "openkodo" && tools === false && !facts.maxOutputTokens && !facts.reasoning?.supported) return undefined;
-  return {
+  return withDescriptionContext(entry, {
     ...facts,
     apis,
     wireApi: preferred ?? (wires?.length === 1 ? wires[0] : undefined),
     tools,
-  };
+  });
 }
 
 export function parseGatewayModels(provider: GatewayId, payload: unknown): CatalogFacts[] {
   const result = new Map<string, CatalogFacts>();
   for (const entry of modelEntries(provider, payload)) {
     const facts = parseEntry(provider, entry);
-    if (facts) result.set(facts.id, facts);
+    if (facts) result.set(facts.id, mergeCatalogFacts(result.get(facts.id), facts));
   }
-  return [...result.values()];
+  return inheritCanonicalLimits([...result.values()]);
 }
 
 export function enrichRouterPlus(models: readonly CatalogFacts[], payload: unknown): CatalogFacts[] {

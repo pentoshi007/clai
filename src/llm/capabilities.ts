@@ -599,14 +599,27 @@ export function registerModelCatalogFacts(
   catalogFactsByRoute.set(catalogFactsKey(provider, facts.id), facts);
 }
 
+function lookupRouteCatalogFacts(
+  provider: ProviderId | string,
+  model: string,
+  scope: ReadonlyMap<string, CatalogFacts> | undefined,
+): CatalogFacts | undefined {
+  const get = (key: string): CatalogFacts | undefined =>
+    scope ? scope.get(key) : catalogFactsByRoute.get(catalogFactsKey(provider, key));
+  const key = model.trim().toLowerCase();
+  const short = key.replace(/^accounts\/fireworks\/(?:models|routers)\//, "");
+  const facts = get(key) ?? (short !== key ? get(short) : undefined);
+  if (!facts || facts.contextTokens !== undefined || !facts.canonicalModel) return facts;
+  const canonical = get(facts.canonicalModel.trim().toLowerCase());
+  return canonical?.contextTokens !== undefined ? { ...facts, contextTokens: canonical.contextTokens } : facts;
+}
+
 export function modelCatalogFacts(
   provider: ProviderId | string,
   model: string,
 ): CatalogFacts | undefined {
   const scope = scopedModelCatalogFacts(provider);
-  const facts = scope
-    ? scope.get(model.trim().toLowerCase())
-    : catalogFactsByRoute.get(catalogFactsKey(provider, model));
+  const facts = lookupRouteCatalogFacts(provider, model, scope);
   if (provider === "river") return riverModelFacts(model, facts);
   if (provider === "grok") return facts ?? documentedGrokFacts(model);
   if (provider === "subq") return subqModelFacts(model, facts);
