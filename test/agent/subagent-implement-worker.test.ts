@@ -122,6 +122,10 @@ describe("implementation subagent worker", () => {
     const system = requests[0]!.messages[0]!.content;
     expect(system).toMatch(/^You are an isolated implementation subagent/);
     expect(system).toContain("without compromising correctness, performance, or verification");
+    expect(system).toContain("With isolation shared, other agents edit the same tree at the same time.");
+    expect(system).toContain("Run formatters, fixers and codemods only on paths you own; a tree-wide run rewrites other agents' files.");
+    expect(system).toContain("Use partial if blocked; the parent reviews your changes.");
+    expect(system).not.toContain("inspection-only");
     expect(system).not.toMatch(/ACTIVE PLAN|ORCHESTRATION|# TOOLS|BACKGROUND \/ LONG-RUNNING/);
     expect(requests[0]).toMatchObject({ purpose: "turn", thinking: highestReasoningPreference("openai", "gpt-4.1") });
     expect(requests[1]!.messages.slice(0, requests[0]!.messages.length)).toEqual(requests[0]!.messages);

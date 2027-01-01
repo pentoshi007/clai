@@ -152,6 +152,15 @@ describe("prompt rendering", () => {
     expect(prompt).toMatch(/subagent\.restart with the current attempt[\s\S]*within the original topic/i);
   });
 
+  it("tells the parent how shared implement children, the shared list and discard work", () => {
+    const prompt = renderAgentSystemPrompt("subagent.start, subagent.read");
+    expect(prompt).toContain("list files several children must change, such as an index, routes or package.json, in shared.");
+    expect(prompt).toContain("Implement children edit the shared tree and claim free files on first write; pass isolation worktree for competing experiments");
+    expect(prompt).toContain("After writers settle, run the full verification yourself.");
+    expect(prompt).toContain("subagent.integrate discard reverts a shared child's edits and keeps later edits by others; a held worktree takes apply or discard.");
+    expect(prompt).not.toContain("Git checkouts merge on completion");
+  });
+
   it("agent prompt preserves explicit whole-program and phase-only boundaries", () => {
     const prompt = renderAgentSystemPrompt("task.add, task.update, fs.read");
     expect(prompt).toMatch(/entire roadmap\/folder\/program|whole roadmap\/program/i);
