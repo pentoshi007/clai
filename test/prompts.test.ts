@@ -69,6 +69,15 @@ describe("prompt rendering", () => {
     expect(hacker).toContain("responsible for authorization");
   });
 
+  it("tells both identities to use the syntax of the execution shell named in Environment", () => {
+    for (const identity of ["developer", "hacker"] as const) {
+      const prompt = renderAgentSystemPrompt("shell.exec", { identity });
+      expect(prompt).not.toContain("POSIX `/bin/sh`");
+      expect(prompt).toContain("Commands run in the shell named in Environment; use its syntax.");
+      expect(prompt).toContain("On macOS /bin/bash is bash 3.2: no mapfile, associative arrays or ${var,,}.");
+    }
+  });
+
   it("agent prompt enforces honesty and current-info behavior", () => {
     const prompt = renderAgentSystemPrompt("shell.exec");
     // Anti-fabrication is the headline rule of the rewritten prompt.

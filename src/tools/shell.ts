@@ -33,7 +33,7 @@ export interface ShellExecArgs {
 
 export function resolveShell(): string | undefined {
   if (process.platform === "win32") return process.env.ComSpec ?? "cmd.exe";
-  const candidates = ["/bin/sh", process.env.SHELL, "/bin/bash", "/bin/zsh"];
+  const candidates = ["/bin/bash", "/bin/sh", process.env.SHELL, "/bin/zsh"];
   for (const candidate of candidates) {
     if (candidate && existsSync(candidate)) return candidate;
   }

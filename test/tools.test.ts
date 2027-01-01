@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { shellExec } from "../src/tools/shell.js";
 import { fsRead } from "../src/tools/fs.js";
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -96,5 +96,16 @@ describe("shellExec live output", () => {
     expect(
       events.some((e) => e.stream === "stderr" && e.text.includes("oops")),
     ).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32" || !existsSync("/bin/bash"))("runs commands in /bin/bash when it is installed", async () => {
+    const result = await shellExec({
+      command: "echo $0; [[ 1 == 1 ]] && diff <(echo a) <(echo a) && echo {x,y}",
+      timeoutMs: 5_000,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.output).toContain("/bin/bash");
+    expect(result.output).toContain("x y");
   });
 });
