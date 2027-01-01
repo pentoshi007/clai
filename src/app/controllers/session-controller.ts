@@ -1270,8 +1270,8 @@ export class SessionController implements Disposable {
       : undefined;
     const projectRoot = getActiveProjectRoot();
     const skillScanInput = { cwd: safeCwd(), ...(projectRoot ? { projectRoot } : {}) };
-    const agentInstructionsBlock = (await loadAgentInstructions(skillScanInput).catch(() => undefined))?.block;
-    const subagentIndexBlock = loadSubagentIndexBlock([projectRoot, safeCwd(), ...this.subagentsValue.knownIndexDirs()]);
+    const instructions = await loadAgentInstructions(skillScanInput).catch(() => undefined);
+    const subagentIndexBlock = loadSubagentIndexBlock([projectRoot, skillScanInput.cwd, ...this.subagentsValue.knownIndexDirs()]);
     const orchestration = this.subagentsValue.enabled;
     return withSessionAffinity(this.sessionIdValue, () =>
       runSessionCompaction({
@@ -1283,8 +1283,8 @@ export class SessionController implements Disposable {
         purpose: options.purpose,
         continuationPrefix,
         durableEnvelope,
-        ...(agentInstructionsBlock ? { agentInstructionsBlock } : {}),
-        ...(subagentIndexBlock ? { subagentIndexBlock } : {}),
+        ...(instructions ? { agentInstructionsBlock: instructions.block } : {}),
+        subagentIndexBlock,
         orchestration,
         skillScanInput,
         persist: options.persist !== false,

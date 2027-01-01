@@ -195,7 +195,7 @@ export function transcriptItems(
   return items;
 }
 
-export function isUiOnlyTranscriptItem(item: TranscriptItem): boolean {
+export function isUiOnlyTranscriptItem(item: TranscriptItem | PersistedTranscriptItem): boolean {
   return item.kind === "notice" || item.kind === "turn-summary";
 }
 

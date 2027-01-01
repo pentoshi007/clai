@@ -64,6 +64,24 @@ it("records a portable ID and title for a new child without copying its prompt",
   expect(JSON.parse(readFileSync(index, "utf8"))).toEqual({ id: run.id, title: run.title });
 });
 
+it("restores a developer child's registry directory and repairs a missing index on restart", async () => {
+  const run = manager.start(assignment());
+  await manager.wait(run.id);
+  manager.dispose();
+  const store = new OrchestrationStore(project);
+  rmSync(store.agentsPath);
+  manager = new SubagentManager("local-parent", {
+    store: createSubagentStore(join(root, "empty-history")),
+    worker: async () => "Status: complete\n## Summary\nReviewed local notes.",
+  });
+  manager.setEnabled(true);
+  expect(manager.has(run.id)).toBe(true);
+  expect(manager.knownIndexDirs()).toContain(project);
+  manager.restart(run.id, undefined, { fresh: true });
+  await manager.wait(run.id);
+  expect(store.readAgents()).toEqual([{ id: run.id, title: run.title }]);
+});
+
 it("loads and deduplicates subagent index blocks across compaction without breaking prefix stability", async () => {
   const { loadSubagentIndexBlock, sameOrchestrationDir, SUBAGENT_INDEX_PREFIX } = await import("../../src/agent/subagents/orchestration-store.js");
   const { prepareCompactionCandidateMessages } = await import("../../src/agent/turn/compaction-candidate.js");
@@ -150,10 +168,12 @@ it("loads and deduplicates subagent index blocks across compaction without break
   expect(modern.filter(message => message.role === "system" && message.content.startsWith(SUBAGENT_INDEX_PREFIX))).toHaveLength(0);
 });
 
-it("re-attaches fresh instructions and subagent index after manual compaction while honoring cleared markers", async () => {
+const instructions = "PROJECT INSTRUCTIONS\n- Keep prefix stable.";
+const index = "SUBAGENT INDEX\n- [child-1] Inspect notes";
+
+async function runManual(blocks: readonly string[], deleted = false) {
   const { runSessionCompaction } = await import("../../src/app/controllers/session-compact-helper.js");
   const { EventSequencer } = await import("../../src/app/events/sequencer.js");
-  const { AGENT_INSTRUCTIONS_PREFIX, SUBAGENT_INDEX_PREFIX, latestKeyedBlock } = await import("../../src/agent/injected-blocks.js");
   const router = await import("../../src/llm/router.js");
   const { vi } = await import("vitest");
   const spy = vi.spyOn(router, "completeWithProvider").mockImplementation(async (request) => ({
@@ -162,54 +182,51 @@ it("re-attaches fresh instructions and subagent index after manual compaction wh
     text: "## Active goal\nContinue.\n\n## Current state and next steps\n1. Proceed.",
     finishReason: "stop",
   }));
-  const instructions = `${AGENT_INSTRUCTIONS_PREFIX}\n- Keep prefix stable.`;
-  const index = `${SUBAGENT_INDEX_PREFIX}\n- [child-1] Inspect notes`;
-  const runManual = async (history: { role: "system" | "user" | "assistant"; content: string }[]) => {
-    const sequencer = new EventSequencer("manual-compact");
-    const result = await runSessionCompaction({
-      history,
+  try {
+    return await runSessionCompaction({
+      history: [
+        { role: "system", content: "Stable system prompt" },
+        ...blocks.map(content => ({ role: "system" as const, content })),
+        { role: "user", content: "Turn 1 ".repeat(400) },
+        { role: "assistant", content: "Reply 1 ".repeat(400) },
+        { role: "user", content: "Turn 2 ".repeat(400) },
+        { role: "assistant", content: "Reply 2 ".repeat(400) },
+        { role: "user", content: "Latest question" },
+      ],
       keepRecent: 2,
       signal: new AbortController().signal,
-      agentInstructionsBlock: instructions,
-      subagentIndexBlock: index,
+      agentInstructionsBlock: deleted ? undefined : instructions,
+      subagentIndexBlock: deleted ? undefined : index,
       provider: "openai",
       model: "gpt-4o-mini",
       persist: false,
       compactionId: "c1",
-      sequencer,
+      sequencer: new EventSequencer("manual-compact"),
       emit: () => undefined,
       isCurrent: () => true,
       commit: () => undefined,
       persistNow: async () => undefined,
     });
-    return result.messages;
-  };
-  try {
-    const fresh = await runManual([
-      { role: "system", content: "Stable system prompt" },
-      { role: "user", content: "Turn 1 ".repeat(400) },
-      { role: "assistant", content: "Reply 1 ".repeat(400) },
-      { role: "user", content: "Turn 2 ".repeat(400) },
-      { role: "assistant", content: "Reply 2 ".repeat(400) },
-      { role: "user", content: "Latest question" },
-    ]);
-    expect(latestKeyedBlock(fresh, AGENT_INSTRUCTIONS_PREFIX)).toBe(instructions);
-    expect(latestKeyedBlock(fresh, SUBAGENT_INDEX_PREFIX)).toBe(index);
-    expect(fresh.filter(message => message.content.startsWith(AGENT_INSTRUCTIONS_PREFIX))).toHaveLength(1);
-    expect(fresh.filter(message => message.content.startsWith(SUBAGENT_INDEX_PREFIX))).toHaveLength(1);
-
-    const cleared = await runManual([
-      { role: "system", content: "Stable system prompt" },
-      { role: "system", content: `${AGENT_INSTRUCTIONS_PREFIX}\n(cleared)` },
-      { role: "user", content: "Turn 1 ".repeat(400) },
-      { role: "assistant", content: "Reply 1 ".repeat(400) },
-      { role: "user", content: "Turn 2 ".repeat(400) },
-      { role: "assistant", content: "Reply 2 ".repeat(400) },
-      { role: "user", content: "Latest question" },
-    ]);
-    expect(latestKeyedBlock(cleared, AGENT_INSTRUCTIONS_PREFIX)).toBeUndefined();
-    expect(latestKeyedBlock(cleared, SUBAGENT_INDEX_PREFIX)).toBe(index);
   } finally {
     spy.mockRestore();
   }
+}
+
+it("reports the actual size after reattaching fresh instructions and the index", async () => {
+  const { estimateMessagesTokens } = await import("../../src/agent/request-accounting.js");
+  const result = await runManual([]);
+  expect(result.messages.filter(message => message.content === instructions)).toHaveLength(1);
+  expect(result.messages.filter(message => message.content === index)).toHaveLength(1);
+  expect(result.after).toBe(result.messages.length);
+  expect(result.afterTokens).toBe(estimateMessagesTokens(result.messages));
+});
+
+it("honors cleared markers and removes deleted files during manual compaction", async () => {
+  const { latestKeyedBlock } = await import("../../src/agent/injected-blocks.js");
+  const cleared = await runManual(["PROJECT INSTRUCTIONS\n(cleared)"]);
+  expect(latestKeyedBlock(cleared.messages, "PROJECT INSTRUCTIONS")).toBeUndefined();
+  expect(latestKeyedBlock(cleared.messages, "SUBAGENT INDEX")).toBe(index);
+  const removed = await runManual([instructions, index], true);
+  expect(latestKeyedBlock(removed.messages, "PROJECT INSTRUCTIONS")).toBeUndefined();
+  expect(latestKeyedBlock(removed.messages, "SUBAGENT INDEX")).toBeUndefined();
 });

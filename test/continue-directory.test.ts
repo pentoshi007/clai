@@ -27,10 +27,10 @@ beforeAll(async () => {
   process.env.CLAI_ARTIFACT_DIR = join(dir, "artifacts");
   process.env.CLAI_JOBS_DIR = join(dir, "jobs");
   process.env.CLAI_DISABLE_KEYCHAIN = "1";
-  for (const name of ["here", "elsewhere", "empty", "real"]) {
+  for (const name of ["here", "elsewhere", "empty", "real", "blanks", "visual"]) {
     await mkdir(join(dir, name), { recursive: true });
   }
-  symlinkSync(join(dir, "real"), join(dir, "linked"));
+  symlinkSync(join(dir, "real"), join(dir, "linked"), process.platform === "win32" ? "junction" : "dir");
 });
 
 afterAll(async () => {
@@ -90,4 +90,26 @@ it("keeps the directory a resumed session belongs to", async () => {
     services.dispose();
   }
   expect((await getSession("here-new"))?.cwd).toBe(join(dir, "here"));
+});
+
+it("skips newer empty and notice-only saves without hiding them from explicit resume", async () => {
+  process.chdir(join(dir, "blanks"));
+  await seed("conversation", "local work", process.cwd());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await upsertSession("blank", []);
+  await upsertSession("only-notice", [], undefined, [
+    { id: "n", kind: "notice", level: "info", text: "hello", done: true },
+  ]);
+  const resolved = await resolveResumeTarget({ kind: "latest" });
+  expect(resolved.record?.id).toBe("conversation");
+  expect((await resolveResumeTarget({ kind: "id", id: "blank" })).record?.id).toBe("blank");
+});
+
+it("resumes a real transcript even if the model messages have been cleared", async () => {
+  process.chdir(join(dir, "visual"));
+  await upsertSession("transcript-only", [], undefined, [
+    { id: "u", kind: "user", text: "local work", done: true },
+  ]);
+  const resolved = await resolveResumeTarget({ kind: "latest" });
+  expect(resolved.record?.id).toBe("transcript-only");
 });

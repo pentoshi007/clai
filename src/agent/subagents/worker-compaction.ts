@@ -63,38 +63,49 @@ interface ContinuationInput {
   readonly subagentIndex?: string | undefined;
 }
 
-function hasStandingBlock(messages: readonly ChatMessage[], prefix: string): boolean {
+export function restoreStandingBlocks(messages: ChatMessage[], instructions: string | undefined, index: string | undefined): void {
   const system = messages[0]?.content ?? "";
-  if (system.startsWith(`${prefix}\n`) || system.includes(`\n\n${prefix}\n`)) return true;
-  return latestKeyedBlock(messages, prefix) !== undefined;
+  if (!instructions || !system.includes(instructions) || latestKeyedBlock(messages, AGENT_INSTRUCTIONS_PREFIX)) {
+    upsertAgentInstructionsMessage(messages, instructions);
+  }
+  if (!index || !system.includes(index) || latestKeyedBlock(messages, SUBAGENT_INDEX_PREFIX)) {
+    upsertSubagentIndexMessage(messages, index);
+  }
 }
 
-function restoreStandingBlocks(messages: ChatMessage[], input: ContinuationInput): void {
-  if (input.projectInstructions && !hasStandingBlock(messages, AGENT_INSTRUCTIONS_PREFIX)) {
-    upsertAgentInstructionsMessage(messages, input.projectInstructions);
-  }
-  if (input.subagentIndex && !hasStandingBlock(messages, SUBAGENT_INDEX_PREFIX)) {
-    upsertSubagentIndexMessage(messages, input.subagentIndex);
+function isStandingBlock(message: ChatMessage): boolean {
+  return message.role === "system" && (message.content.startsWith(AGENT_INSTRUCTIONS_PREFIX) || message.content.startsWith(SUBAGENT_INDEX_PREFIX));
+}
+
+function continuationPrefix(input: ContinuationInput): ChatMessage[] {
+  const prefix = input.messages.slice(0, 2);
+  const instructions = "projectInstructions" in input ? input.projectInstructions : latestKeyedBlock(input.messages, AGENT_INSTRUCTIONS_PREFIX);
+  const index = "subagentIndex" in input ? input.subagentIndex : latestKeyedBlock(input.messages, SUBAGENT_INDEX_PREFIX);
+  restoreStandingBlocks(prefix, instructions, index);
+  return prefix;
+}
+
+function restoreParentMessages(messages: ChatMessage[], { followup, direction }: ContinuationInput): void {
+  const current = [followup && followupMessage(followup), direction && { role: "user" as const, content: direction }];
+  for (const message of current) {
+    if (message && !messages.some(other => other.role === "user" && other.content === message.content)) messages.push(message);
   }
 }
 
 export function workerContinuation(input: ContinuationInput): ChatMessage[] {
-  const { messages, native, summary, identity, direction, followup } = input;
-  const history = sourceHistory(messages);
+  const { messages, native, summary, identity } = input;
+  const prefix = continuationPrefix(input);
+  const history = sourceHistory(messages).filter(message => !isStandingBlock(message));
   const source = native ? history : adaptSubagentHistory(history, false, true);
-  const fixed = estimateMessagesTokens([...messages.slice(0, 2), { role: "system", content: summary }]);
+  const fixed = estimateMessagesTokens([...prefix, { role: "system", content: summary }]);
   const chars = Math.max(180, Math.min(6_000, Math.floor((input.budgetTokens - fixed - 384) * 2)));
   const start = expandKeepStartForToolPairs(source, Math.max(0, source.length - 2));
   const count = source.slice(start).filter(message => message.role === "tool").length;
   const limits = { tool: Math.max(180, Math.floor(chars / Math.max(1, count))), assistant: chars, user: chars };
   const continuation = resumeCompactedTurn(source, summary, identity, limits);
   const restored = native ? continuation : adaptSubagentHistory(continuation, true, false);
-  const result = [...messages.slice(0, 2), ...restored];
-  restoreStandingBlocks(result, input);
-  const current = [followup && followupMessage(followup), direction && { role: "user" as const, content: direction }];
-  for (const message of current) {
-    if (message && !result.some(other => other.role === "user" && other.content === message.content)) result.push(message);
-  }
+  const result = [...prefix, ...restored];
+  restoreParentMessages(result, input);
   const memory = result.find(message => message.compaction);
   if (memory && !memory.compaction?.skills?.length && estimateMessagesTokens(result) + 128 >= input.budgetTokens) {
     memory.content = withoutSkillRecovery(memory.content);

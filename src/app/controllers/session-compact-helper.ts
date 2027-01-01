@@ -47,8 +47,7 @@ import {
   AGENT_INSTRUCTIONS_PREFIX,
   SUBAGENT_INDEX_PREFIX,
   isClearedKeyedBlock,
-  upsertAgentInstructionsMessage,
-  upsertSubagentIndexMessage,
+  upsertKeyed,
 } from "../../agent/injected-blocks.js";
 import type {
   AnyAppEvent,
@@ -323,31 +322,24 @@ function isExplicitlyCleared(messages: readonly ChatMessage[], prefix: string): 
   return false;
 }
 
-function replaceBlock(
-  messages: ChatMessage[],
-  prefix: string,
-  block: string,
-  upsert: (target: ChatMessage[], value: string | undefined) => void,
-): void {
-  const kept = messages.filter(message => message.role !== "system" || !message.content.startsWith(prefix));
-  upsert(kept, block);
-  messages.splice(0, messages.length, ...kept);
-}
-
 function attachManualCompactionBlocks(
   result: CompactResult,
   sourceHistory: readonly ChatMessage[],
   options: RunSessionCompactionOptions,
 ): CompactResult {
   if (!result.summarized) return result;
-  const messages = [...result.messages];
-  if (options.agentInstructionsBlock && !isExplicitlyCleared(sourceHistory, AGENT_INSTRUCTIONS_PREFIX)) {
-    replaceBlock(messages, AGENT_INSTRUCTIONS_PREFIX, options.agentInstructionsBlock, upsertAgentInstructionsMessage);
+  const blocks = new Map<string, string | undefined>();
+  if ("agentInstructionsBlock" in options) blocks.set(AGENT_INSTRUCTIONS_PREFIX, options.agentInstructionsBlock);
+  if ("subagentIndexBlock" in options) blocks.set(SUBAGENT_INDEX_PREFIX, options.subagentIndexBlock);
+  if (!blocks.size) return result;
+  const prefixes = [...blocks.keys()];
+  const messages = result.messages.filter(message =>
+    message.role !== "system" || !prefixes.some(prefix => message.content.startsWith(prefix)),
+  );
+  for (const [prefix, block] of blocks) {
+    if (block && !isExplicitlyCleared(sourceHistory, prefix)) upsertKeyed(messages, prefix, block);
   }
-  if (options.subagentIndexBlock && !isExplicitlyCleared(sourceHistory, SUBAGENT_INDEX_PREFIX)) {
-    replaceBlock(messages, SUBAGENT_INDEX_PREFIX, options.subagentIndexBlock, upsertSubagentIndexMessage);
-  }
-  return { ...result, messages };
+  return { ...result, messages, after: messages.length, afterTokens: estimateMessagesTokens(messages) };
 }
 
 async function compactSessionSource(options: RunSessionCompactionOptions, source: ReturnType<typeof sessionSource>) {

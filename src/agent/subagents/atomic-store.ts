@@ -53,21 +53,28 @@ export function writeAtomicJson(path: string, value: unknown): void {
   writeAtomicText(path, JSON.stringify(value));
 }
 
-export function readSafeFile(path: string, maxBytes: number): string | undefined {
+function readWindow(fd: number, maxBytes: number, part: "whole" | "head" | "tail"): string | undefined {
+  const stat = fstatSync(fd);
+  if (!stat.isFile() || (part === "whole" && stat.size > maxBytes)) return undefined;
+  const size = Math.min(stat.size, maxBytes);
+  const start = part === "tail" ? stat.size - size : 0;
+  const buffer = Buffer.alloc(size);
+  let length = 0;
+  while (length < size) {
+    const count = readSync(fd, buffer, length, size - length, start + length);
+    if (!count) break;
+    length += count;
+  }
+  if (part === "whole" && fstatSync(fd).size !== stat.size) return undefined;
+  return buffer.subarray(0, length).toString("utf8");
+}
+
+export function readSafeFile(path: string, maxBytes: number, part: "whole" | "head" | "tail" = "whole"): string | undefined {
   let fd: number | undefined;
   try {
+    if (!O_NOFOLLOW && lstatSync(path).isSymbolicLink()) return undefined;
     fd = openSync(path, constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > maxBytes) return undefined;
-    const buffer = Buffer.alloc(stat.size + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const count = readSync(fd, buffer, length, buffer.length - length, null);
-      if (!count) break;
-      length += count;
-    }
-    if (length > stat.size) return undefined;
-    return buffer.subarray(0, length).toString("utf8");
+    return readWindow(fd, maxBytes, part);
   } catch {
     return undefined;
   } finally {
@@ -86,13 +93,14 @@ export function readSafeJson<T>(path: string, maxBytes: number, valid: (value: u
   }
 }
 
-export function appendJsonlLine(path: string, entry: unknown): void {
+export function appendJsonlLine(path: string, entry: unknown, needsLineBreak = false): void {
   ensurePrivateDir(dirname(path));
+  if (!O_NOFOLLOW && lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("Unsafe append target");
   const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | O_NOFOLLOW | O_NONBLOCK, PRIVATE_FILE_MODE);
   try {
     const info = fstatSync(fd);
-    if (!info.isFile()) throw new Error("Unsafe append target");
-    writeFileSync(fd, `${JSON.stringify(entry)}\n`, "utf8");
+    if (!info.isFile() || info.nlink > 1) throw new Error("Unsafe append target");
+    writeFileSync(fd, `${needsLineBreak ? "\n" : ""}${JSON.stringify(entry)}\n`, "utf8");
   } finally {
     closeSync(fd);
   }

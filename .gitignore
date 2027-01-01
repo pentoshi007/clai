@@ -7,6 +7,7 @@ refactor/evidence/phase-0/reports/mutation/
 .env
 .DS_Store
 .clai/
+.clai-orchestration/
 .claude/
 .hoplite/
 .kilo/

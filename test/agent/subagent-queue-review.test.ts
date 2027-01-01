@@ -181,6 +181,37 @@ describe("orchestration state cleanup", () => {
 });
 
 describe("orchestration session ownership", () => {
+  it("does not take ownership back when a previous session restarts a child", async () => {
+    const { manager, targetDir, assignment, work } = setup();
+    const { id } = manager.start({ ...assignment, role: "hacker_reviewer", targetDir });
+    await tick();
+    work[0]!.resolve(REPORT);
+    await manager.wait(id);
+    const store = new OrchestrationStore(targetDir);
+    const owner = { ...store.loadState()!, sessionId: "another-parent", activeReviewKey: "current:1" };
+    store.saveState(owner);
+    const leases = readFileSync(store.leasesPath, "utf8");
+    expect(manager.restart(id, undefined, { fresh: true }).attempt).toBe(2);
+    await tick();
+    expect(store.loadState()).toEqual(owner);
+    expect(readFileSync(store.leasesPath, "utf8")).toBe(leases);
+    work[1]!.resolve(REPORT);
+    await manager.wait(id);
+    expect(store.loadState()).toEqual(owner);
+  });
+
+  it("does not adopt replaced folder state during a late settlement", async () => {
+    const { manager, targetDir, assignment, work } = setup();
+    const { id } = manager.start({ ...assignment, role: "hacker_reviewer", targetDir });
+    await tick();
+    const store = new OrchestrationStore(targetDir);
+    const moved = { ...store.loadState()!, sessionId: "another-parent", targetDir: join(targetDir, "original") };
+    store.saveState(moved);
+    work[0]!.resolve(REPORT);
+    await manager.wait(id);
+    expect(store.loadState()).toEqual(moved);
+  });
+
   it("preserves the new owner's state and leases on old-session restore and late settlement", async () => {
     const { manager, assignment, targetDir, work } = setup();
     const role = { ...assignment, role: "hacker_tester" as const, targetDir, targetScope: scope };
