@@ -1,10 +1,16 @@
+import { resolve } from "node:path";
 import { commandIndex, commandName, delegatedCommandWords } from "../../safety/shell-command-words.js";
 import { gitSubcommandIndex } from "../../safety/shell-filesystem-effects.js";
 import { permissionShellSyntax, type PermissionSegment, type PermissionWord } from "../../safety/shell-permission-words.js";
+import { resolveToolPath } from "../project-root.js";
+import { ownedWriteRefusal, type ClaimOwner } from "./claims.js";
+import { shellWrites } from "./write-boundary.js";
 
 export interface ChildCommandContext {
+  readonly cwd: string;
   readonly isolation: "shared" | "worktree";
   readonly windowsShell: boolean;
+  readonly ownerOf: (path: string, includeDescendants?: boolean) => ClaimOwner | undefined;
 }
 
 const MAX_DEPTH = 4;
@@ -172,6 +178,18 @@ function commandRefusal(command: string, context: ChildCommandContext, depth: nu
   return undefined;
 }
 
+function ownedTargetRefusal(command: string, context: ChildCommandContext): string | undefined {
+  if (context.isolation !== "shared") return undefined;
+  const call = { name: "shell.exec", args: { command, cwd: context.cwd } };
+  for (const target of shellWrites(call, context.cwd, context.windowsShell)) {
+    if (target.dynamic) continue;
+    const path = target.homeExpansion ? resolveToolPath(target.path) : resolve(target.cwd, target.path);
+    const owner = context.ownerOf(path, !target.mkdir);
+    if (owner) return ownedWriteRefusal(path, owner);
+  }
+  return undefined;
+}
+
 export function childCommandRefusal(command: string, context: ChildCommandContext): string | undefined {
-  return commandRefusal(command, context, 0);
+  return commandRefusal(command, context, 0) ?? ownedTargetRefusal(command, context);
 }

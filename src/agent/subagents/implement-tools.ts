@@ -8,12 +8,11 @@ import type { ToolCall, ToolDefinition, ToolResult } from "../../types.js";
 import { parseFsReadInput } from "../../tools/fs/read-input.js";
 import { prepareReadOnlyCall, READ_ONLY_TOOLS, workerToolResult, type ReadOnlyRegistry } from "./read-only-tools.js";
 import { displayScope, scopeContains } from "./scope.js";
-import { checkWorkspaceTarget, shellWrites } from "./write-boundary.js";
+import { checkWorkspaceTarget } from "./write-boundary.js";
 import { childCommandRefusal } from "./child-shell-policy.js";
 import { checkChildEngagement, NO_ENGAGEMENT, withEngagementNote, type ChildEngagement } from "./child-engagement.js";
-import { resolveToolPath } from "../project-root.js";
 import type { SubagentSibling, SubagentToolAuthorizer, SubagentWorkspace } from "./types.js";
-import { ownedWriteRefusal, type ClaimPorts } from "./claims.js";
+import type { ClaimPorts } from "./claims.js";
 import type { MutationTool } from "../../tools/fs/file-versions.js";
 import { isLinkedPath, rewriteWorkspaceCommand, sourcePath, sourceWorkspaceCommand, workspacePath } from "./workspace.js";
 
@@ -148,22 +147,12 @@ function shellTimeout(value: unknown): number {
   return Math.min(Math.max(1000, Math.trunc(requested)), SHELL_MAX_TIMEOUT_MS);
 }
 
-function ownedShellTarget(context: ImplementCallContext, call: ToolCall, cwd: string): string | undefined {
-  const { claimOwner } = context;
-  if (!claimOwner || context.workspace.isolation !== "shared") return undefined;
-  for (const target of shellWrites(call, cwd)) {
-    if (target.dynamic) continue;
-    const path = target.homeExpansion ? resolveToolPath(target.path) : resolve(target.cwd, target.path);
-    const owner = claimOwner(path, !target.mkdir);
-    if (owner) return ownedWriteRefusal(path, owner);
-  }
-  return undefined;
-}
+const noOwner = (): undefined => undefined;
 
-function policyCommand(context: ImplementCallContext, call: ToolCall, cwd: string): string {
-  const command = String(call.args.command);
-  const policy = { isolation: context.workspace.isolation, windowsShell: process.platform === "win32" };
-  const refusal = childCommandRefusal(command, policy) ?? ownedShellTarget(context, call, cwd);
+function policyCommand(context: ImplementCallContext, command: string, cwd: string): string {
+  const refusal = childCommandRefusal(command, {
+    cwd, isolation: context.workspace.isolation, windowsShell: process.platform === "win32", ownerOf: context.claimOwner ?? noOwner,
+  });
   if (refusal) throw new Error(refusal);
   return command;
 }
@@ -174,10 +163,9 @@ function prepareShell(context: ImplementCallContext, call: ToolCall): ToolCall {
   if (!command) throw new Error("Invalid command");
   const { workspace } = context;
   const cwd = shellCwd(workspace, args.cwd);
-  const prepared = { name: call.name, args: {
-    command: rewriteWorkspaceCommand(workspace, command), cwd, timeoutMs: shellTimeout(args.timeoutMs),
+  return { name: call.name, args: {
+    command: policyCommand(context, rewriteWorkspaceCommand(workspace, command), cwd), cwd, timeoutMs: shellTimeout(args.timeoutMs),
   } };
-  return { name: call.name, args: { ...prepared.args, command: policyCommand(context, prepared, cwd) } };
 }
 
 async function prepareRead(context: ImplementCallContext, call: ToolCall): Promise<ToolCall> {
