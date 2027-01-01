@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import {
@@ -26,6 +26,7 @@ const normPath = (value: string): string => CASE_INSENSITIVE_FS ? value.toLowerC
 export interface HackerScopeGuardOptions {
   readonly role: HackerSubagentRole;
   readonly targetDir: string;
+  readonly projectRoot?: string | undefined;
   readonly runDir: string;
   readonly sharedDir: string;
   readonly ownedSurfaceIds: readonly string[];
@@ -45,7 +46,7 @@ function samePath(left: string, right: string): boolean {
   return normPath(left) === normPath(right);
 }
 
-function resolveReal(path: string): string {
+function resolveReal(path: string, hops = 0): string {
   const absolute = resolve(path);
   const missing: string[] = [];
   let current = absolute;
@@ -54,6 +55,16 @@ function resolveReal(path: string): string {
       const real = realpathSync(current);
       return missing.length ? join(real, ...missing.reverse()) : real;
     } catch {
+      if (hops < 16) {
+        try {
+          if (lstatSync(current).isSymbolicLink()) {
+            const linked = resolve(dirname(current), readlinkSync(current));
+            const next = missing.length ? join(linked, ...missing.reverse()) : linked;
+            return resolveReal(next, hops + 1);
+          }
+        } catch {
+        }
+      }
       const parent = dirname(current);
       if (parent === current) return absolute;
       missing.push(basename(current));
@@ -272,8 +283,19 @@ export class HackerScopeGuard {
   }
 
   private async checkTarget(path: string, mkdir: boolean): Promise<void> {
-    await checkWorkspaceTarget(this.options.targetDir, path);
+    const absolute = resolve(path);
     const target = resolveReal(path);
+    const realRoot = resolveReal(this.options.targetDir);
+    if (this.options.projectRoot) {
+      const projectAbs = resolve(this.options.projectRoot);
+      const projectReal = resolveReal(this.options.projectRoot);
+      const distinctProject = !samePath(projectReal, realRoot);
+      if (distinctProject && (within(projectAbs, absolute) || within(projectReal, target))) {
+        throw new Error(`Write denied: ${path} is inside the main project folder ${this.options.projectRoot}.`);
+      }
+    }
+    if (!within(resolve(this.options.targetDir), absolute) && !within(realRoot, target)) return;
+    await checkWorkspaceTarget(this.options.targetDir, path);
     if (!this.allowedWrite(target, mkdir)) throw new Error(this.writeDeniedMessage(path));
     const run = resolveReal(this.options.runDir);
     if (within(run, target)) {
@@ -290,12 +312,12 @@ export class HackerScopeGuard {
 
   private writeDeniedMessage(path: string): string {
     if (this.options.role === "hacker_reporter") {
-      return `Write denied: ${path} is outside the shard owned by ${this.options.role}. Allowed: ${this.options.runDir}, owned submission/F-NN-*/, and session scratch.`;
+      return `Write denied: ${path} is outside the shard owned by ${this.options.role}. Allowed: ${this.options.runDir}, owned submission/F-NN-*/, and paths outside the main project folder.`;
     }
     if (this.options.role === "hacker_reviewer") {
-      return `Write denied: ${path} is outside the shard owned by ${this.options.role}. Allowed: ${this.options.runDir} and session scratch.`;
+      return `Write denied: ${path} is outside the shard owned by ${this.options.role}. Allowed: ${this.options.runDir} and paths outside the main project folder.`;
     }
-    return `Write denied: ${path} is protected or outside the shard owned by ${this.options.role}. Allowed: ${this.options.runDir}, shared/, evidence/ (except index.jsonl), findings/ drafts (except F-NN*), owned surfaces/S-*.md, and session scratch.`;
+    return `Write denied: ${path} is protected or outside the shard owned by ${this.options.role}. Allowed: ${this.options.runDir}, shared/, evidence/ (except index.jsonl), findings/ drafts (except F-NN*), owned surfaces/S-*.md, and paths outside the main project folder.`;
   }
 
   private allowedWorkingWrite(realTarget: string, parts: readonly string[], mkdir: boolean): boolean {

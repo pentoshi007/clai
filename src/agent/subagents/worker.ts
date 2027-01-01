@@ -235,7 +235,7 @@ class SubagentAttempt {
       requiredReferences: run.requiredReferences ?? resolveRequiredReferences(role, "bug_bounty", run.targetScope?.vulnFamilies ?? []),
       sessionId: run.parentSessionId,
       references: new HackerReferenceGate(checkpoint?.readReferences ?? []),
-      scopeGuard: new HackerScopeGuard({ role, targetDir, runDir, sharedDir, ownedSurfaceIds, parentFindingIds, sessionId: run.parentSessionId }),
+      scopeGuard: new HackerScopeGuard({ role, targetDir, projectRoot: run.cwd, runDir, sharedDir, ownedSurfaceIds, parentFindingIds, sessionId: run.parentSessionId }),
       authorize: this.input.authorize,
       onMutation: this.input.recordMutation,
     };
