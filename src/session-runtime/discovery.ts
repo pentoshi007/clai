@@ -109,15 +109,6 @@ export async function findLiveRuntime(
   return matches[0];
 }
 
-export async function latestLiveRuntime(
-  cwd?: string,
-): Promise<RuntimeMetadata | undefined> {
-  const normalized = cwd?.replace(/[\\/]+$/, "");
-  return (await listLiveRuntimeMetadata()).find(
-    (record) => normalized === undefined || record.cwd.replace(/[\\/]+$/, "") === normalized,
-  );
-}
-
 export async function listLiveSessionRuntimes(): Promise<RuntimeView[]> {
   return (await listLiveRuntimeMetadata()).map((record) => ({
     sessionId: record.sessionId,

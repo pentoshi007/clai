@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   findLiveRuntime: vi.fn(),
   probeRuntime: vi.fn(),
   probePtyCapability: vi.fn(),
-  latestLiveRuntime: vi.fn(),
+  listLiveSessionRuntimes: vi.fn(),
   listSessionSummaries: vi.fn(),
 }));
 
@@ -29,7 +29,7 @@ vi.mock("../../src/session-runtime/discovery.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/session-runtime/discovery.js")>()),
   findLiveRuntime: mocks.findLiveRuntime,
   probeRuntime: mocks.probeRuntime,
-  latestLiveRuntime: mocks.latestLiveRuntime,
+  listLiveSessionRuntimes: mocks.listLiveSessionRuntimes,
 }));
 
 vi.mock("../../src/store/history.js", () => ({
@@ -475,11 +475,11 @@ describe("durable client terminal handoff", () => {
 
   it.each(["live", "saved"])("selects the newest %s session globally for bare resume", async (newest) => {
     const live = { ...metadata("live"), cwd: "/another-project", updatedAt: newest === "live" ? "2026-02-02T00:00:00.000Z" : "2026-01-01T00:00:00.000Z" };
-    mocks.latestLiveRuntime.mockResolvedValue(live);
+    mocks.listLiveSessionRuntimes.mockResolvedValue([live]);
     mocks.listSessionSummaries.mockResolvedValue([{ id: "saved", updatedAt: "2026-02-01T00:00:00.000Z" }]);
     const running = tryRunDurableInteractive({ entryPath: "/tmp/clai-entry.js", childArgs: [], resume: { kind: "latest", scope: "global" } });
     await attached();
-    expect(mocks.latestLiveRuntime).toHaveBeenCalledWith();
+    expect(mocks.listLiveSessionRuntimes).toHaveBeenCalledOnce();
     expect(mocks.listSessionSummaries).toHaveBeenCalledWith(1, { recovery: "blocking" });
     expect(mocks.findLiveRuntime).toHaveBeenCalledWith(newest);
     detach();

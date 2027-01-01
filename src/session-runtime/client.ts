@@ -6,11 +6,10 @@ import { matchTerminalBackground } from "../ui-core/bootstrap/terminal-backgroun
 import { measureTerminal, type TerminalSize } from "../ui-core/layout/terminal-size.js";
 import { mintSessionId } from "../app/controllers/session-id.js";
 import { setRuntimeDetachUnavailableReason } from "./availability.js";
-import { safeCwd } from "../os/cwd.js";
 import { getConfig } from "../store/config.js";
 import {
   findLiveRuntime,
-  latestLiveRuntime,
+  listLiveSessionRuntimes,
   probeRuntime,
 } from "./discovery.js";
 import { enforceIdleRuntimeCap } from "./reaper.js";
@@ -161,42 +160,42 @@ async function ensureRuntime(
   target: RuntimeTarget,
 ): Promise<RuntimeMetadata> {
   const existing = await findLiveRuntime(target.sessionId);
-  if (existing?.phase === "failed") {
-    throw new Error(existing.error ?? "session runtime failed");
+  if (existing?.sessionId === target.sessionId) {
+    if (existing.phase === "failed") throw new Error(existing.error ?? "session runtime failed");
+    return existing;
   }
-  if (existing) return existing;
   const started = await startRuntimeHost(options, target);
   void enforceIdleRuntimeCap(started.sessionId).catch(() => undefined);
   return started;
+}
+
+async function latestTarget(scope: "global" | undefined): Promise<RuntimeTarget> {
+  const { listSessionSummaries } = await import("../store/history.js");
+  const [runtimes, summaries] = await Promise.all([
+    listLiveSessionRuntimes(),
+    listSessionSummaries(scope === "global" ? 1 : 0, { recovery: "blocking" }),
+  ]);
+  if (scope !== "global") {
+    const { latestDirectorySession } = await import("../ui-core/bootstrap/continue-session.js");
+    const chosen = await latestDirectorySession(summaries, runtimes);
+    if (chosen) return { sessionId: chosen.id, resumeId: chosen.id };
+    if (summaries.length) return { sessionId: mintSessionId() };
+    return { sessionId: mintSessionId(), resumeLatest: "directory" };
+  }
+  const live = runtimes[0];
+  const saved = summaries[0];
+  if (live && (!saved || live.sessionId === saved.id || live.updatedAt >= saved.updatedAt)) {
+    return { sessionId: live.sessionId };
+  }
+  if (saved) return { sessionId: saved.id, resumeId: saved.id, cwd: saved.cwd };
+  return { sessionId: mintSessionId(), resumeLatest: "global" };
 }
 
 async function initialTarget(
   resume: ResumeTarget | undefined,
 ): Promise<RuntimeTarget> {
   if (!resume) return { sessionId: mintSessionId() };
-  if (resume.kind === "latest") {
-    if (resume.scope === "global") {
-      const { listSessionSummaries } = await import("../store/history.js");
-      const [live, summaries] = await Promise.all([
-        latestLiveRuntime(),
-        listSessionSummaries(1, { recovery: "blocking" }),
-      ]);
-      const saved = summaries[0];
-      if (live && (!saved || live.sessionId === saved.id || live.updatedAt >= saved.updatedAt)) {
-        return { sessionId: live.sessionId };
-      }
-      if (saved) return { sessionId: saved.id, resumeId: saved.id, cwd: saved.cwd };
-      return { sessionId: mintSessionId(), resumeLatest: "global" };
-    }
-    const live = await latestLiveRuntime(safeCwd());
-    if (live) return { sessionId: live.sessionId };
-    const { resolveResumeTarget } = await import("../ui-core/bootstrap/session-resume.js");
-    const resolved = await resolveResumeTarget(resume);
-    if (resolved.record) {
-      return { sessionId: resolved.record.id, resumeId: resolved.record.id };
-    }
-    return { sessionId: mintSessionId(), resumeLatest: "directory" };
-  }
+  if (resume.kind === "latest") return latestTarget(resume.scope);
   const live = await findLiveRuntime(resume.id);
   if (live) return { sessionId: live.sessionId };
   const { resolveResumeTarget } = await import("../ui-core/bootstrap/session-resume.js");

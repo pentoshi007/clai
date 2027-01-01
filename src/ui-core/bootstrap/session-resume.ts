@@ -1,13 +1,12 @@
 import { clipEndText } from "../rendering/text-width.js";
 import { readArtifactTail } from "../../app/events/artifact-output.js";
-import { realpathSync } from "node:fs";
+import { latestDirectorySession } from "./continue-session.js";
 import { clearActiveProjectRoot } from "../../agent/project-root.js";
 import {
   getSession,
   listSessionSummaries,
   type HistoryRecord,
 } from "../../store/history.js";
-import { safeCwd } from "../../os/cwd.js";
 import { getProviderModel } from "../../store/config.js";
 import {
   loadModelForSession,
@@ -55,37 +54,20 @@ export function restoreArtifactOutputs(
   }
 }
 
-function sameDirectory(left: string | undefined, right: string): boolean {
-  if (!left) return false;
-  const a = left.replace(/[\\/]+$/, "");
-  const b = right.replace(/[\\/]+$/, "");
-  if (a === b) return true;
-  try {
-    return realpathSync(a) === realpathSync(b);
-  } catch {
-    return false;
-  }
-}
-
 async function resolveLatest(scope: "global" | undefined): Promise<ResumeResolution> {
-  const summaries = await listSessionSummaries(scope === "global" ? 1 : CANDIDATE_LIMIT, {
+  const summaries = await listSessionSummaries(scope === "global" ? 1 : 0, {
     recovery: "blocking",
   });
-  if (summaries.length === 0) {
-    return { record: undefined, error: "no saved sessions yet" };
+  const newest = summaries[0];
+  if (!newest) return { record: undefined, error: "no saved sessions yet" };
+  if (scope !== "global") {
+    const local = await latestDirectorySession(summaries);
+    return { record: local?.record, error: undefined };
   }
-  const cwd = safeCwd();
-  const chosen =
-    scope === "global"
-      ? summaries[0]
-      : summaries.find((summary) => sameDirectory(summary.cwd, cwd));
-  if (!chosen) {
-    return { record: undefined, error: undefined };
-  }
-  const record = await getSession(chosen.id);
+  const record = await getSession(newest.id);
   return record
     ? { record, error: undefined }
-    : { record: undefined, error: `session ${chosen.id} could not be read` };
+    : { record: undefined, error: `session ${newest.id} could not be read` };
 }
 
 async function resolveById(id: string): Promise<ResumeResolution> {
