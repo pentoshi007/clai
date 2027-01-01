@@ -78,6 +78,12 @@ function resolveReal(path: string, hops = 0): string {
   }
 }
 
+function confirmedCreations(call: ToolCall, result: ToolResult, created: readonly string[]): readonly string[] {
+  if (result.ok || SHELL_TOOLS.has(call.name)) return created;
+  const written = new Set((result.fileChanges ?? []).map((change) => normPath(resolveReal(change.path))));
+  return created.filter((key) => written.has(key));
+}
+
 function collectUrls(value: unknown, found: string[]): void {
   if (typeof value === "string") {
     for (const match of value.matchAll(/https?:\/\/[^\s"'<>]+/gi)) found.push(match[0]);
@@ -163,7 +169,7 @@ export class HackerScopeGuard {
   recordCompleted(call: ToolCall, result: ToolResult): void {
     const created = this.pendingCreated.get(call);
     this.pendingCreated.delete(call);
-    if (created && (result.ok || SHELL_TOOLS.has(call.name))) this.created.add(created);
+    if (created) this.created.add(confirmedCreations(call, result, created));
     this.terminals.record(call, result);
   }
 

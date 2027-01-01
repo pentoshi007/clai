@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HackerScopeGuard } from "../../src/agent/subagents/hacker-scope-guard.js";
 import { EngagementPolicyEngine } from "../../src/safety/engagement-policy.js";
+import { buildFileChange } from "../../src/tools/file-diff.js";
 import type { EngagementScope } from "../../src/store/scope.js";
 import type { HackerSubagentRole } from "../../src/agent/subagents/hacker-types.js";
 
@@ -250,6 +251,19 @@ describe("hacker shard writes name the destination and keep the child's own work
       ownedSurfaceIds: ["S-002"], sessionId: "sess-1", loadScope: async () => undefined,
     });
     await expect(other.authorize(edit)).rejects.toThrow(/existing shared work/);
+  });
+
+  it("keeps the creations a partly failed fs.writeMany confirmed, and only those", async () => {
+    const { guard, sharedDir } = fixture("hacker_tester");
+    const [written, failed] = [join(sharedDir, "a.md"), join(sharedDir, "b.md")];
+    const batch = { name: "fs.writeMany", args: { files: [{ path: written, content: "a" }, { path: failed, content: "b" }] } };
+    await guard.authorize(batch);
+    writeFileSync(written, "a");
+    writeFileSync(failed, "b");
+    const change = buildFileChange({ path: written, before: "", after: "a", kind: "create" });
+    guard.recordCompleted(batch, { ok: false, output: `Failed 1 file(s):\n  ${failed}: EACCES`, fileChanges: [change] });
+    await expect(guard.authorize({ name: "fs.write", args: { path: written, content: "aa" } })).resolves.toBeTypeOf("function");
+    await expect(guard.authorize({ name: "fs.write", args: { path: failed, content: "bb" } })).rejects.toThrow(/existing shared work/);
   });
 
   it("follows a terminal's cwd from terminal.start and literal cd, and forgets it after a dynamic cd", async () => {
