@@ -24,6 +24,7 @@ import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js
 import { redactSecretsCached } from "../../store/redaction-cache.js";
 import { excerpt, recentToolExchanges } from "./diagnostics.js";
 import { deliveryEvidence, PAUSE_DECISION, pauseDescription, REQUESTED_PAUSE } from "./handoff.js";
+import { mergedFiles } from "./workspace.js";
 
 export function isSubagentTool(name: string): boolean {
   return ALL_SUBAGENT_TOOL_NAMES.includes(name);
@@ -110,13 +111,19 @@ function strayView(integration: SubagentIntegration) {
   return strays.length ? { strays: strays.length, strayFiles: strays.slice(0, 4).map(path => excerpt(path, 160)) } : {};
 }
 
+function heldNote(integration: SubagentIntegration): string {
+  const merged = mergedFiles(integration).length;
+  if (!merged) return "Not merged. Review before continuing, applying or discarding.";
+  return `Merged ${merged} files in scope. Held ${integration.files.length - merged} outside scope. Review them, then apply or discard the held files.`;
+}
+
 function integrationView(run: SubagentRun) {
   const integration = run.integration;
   if (!integration) return unintegratedView(run);
   const pending = subagentAwaitsIntegration(run);
   const guidance = {
     applied: integration.markers?.length ? "Resolve conflict markers before continuing." : "Merged. Review the changes.",
-    held: "Not merged. Review before continuing, applying or discarding.",
+    held: heldNote(integration),
     conflict: "Not merged. Review both versions. Applying may write conflict markers.",
     discarded: "Changes discarded.",
     none: "No changes.",

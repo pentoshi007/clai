@@ -225,6 +225,19 @@ describe("parent subagent tool boundary", () => {
     expect(last.nextOffset).toBeUndefined();
   });
 
+  it("tells the parent which files a partly merged held result already merged", async () => {
+    const { manager, context, signal } = fixture();
+    const files = [{ path: "src/a.ts", change: "modified" as const }, { path: "docs/b.md", change: "added" as const }];
+    const partial: SubagentRun = { ...run, mode: "implement", integration: { status: "held", files, strays: ["docs/b.md"] } };
+    const fullyHeld: SubagentRun = { ...run, mode: "implement", integration: { status: "held", files } };
+    const note = async (value: SubagentRun) => {
+      manager.wait.mockResolvedValue(value);
+      return data((await runSubagentTool({ name: "subagent.wait", args: { id: run.id } }, context, signal)).output).integration.note;
+    };
+    expect(await note(partial)).toBe("Merged 1 files in scope. Held 1 outside scope. Review them, then apply or discard the held files.");
+    expect(await note(fullyHeld)).toBe("Not merged. Review before continuing, applying or discarding.");
+  });
+
   it("paginates long reports without losing the remaining evidence", async () => {
     const { manager, context, signal } = fixture();
     const report = "A".repeat(24000) + "Decisive evidence at src/worker.ts:42";
