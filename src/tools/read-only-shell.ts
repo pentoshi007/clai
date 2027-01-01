@@ -48,12 +48,16 @@ function hasInspectionSideEffects(name: string, args: string[]): boolean {
 }
 
 function printsLineRange([flag, range, ...paths]: string[]): boolean {
-  return flag === "-n" && /^\d+(?:,\d+)?p$/.test(range ?? "") && paths.every(path => !path.startsWith("-"));
+  const ranges = range?.split(";") ?? [];
+  return flag === "-n" && ranges.length > 0 && ranges.every(item => /^\d+(?:,\d+)?p$/.test(item))
+    && paths.every(path => !path.startsWith("-"));
 }
 
-function searchesTrackedText([command, ...args]: string[]): boolean {
-  if (command !== "grep" || !args.length) return false;
-  return args.every(arg => !arg.startsWith("-") || arg === "--" || /^-[nFiIlw]+$/.test(arg));
+function searchesTrackedText(words: string[]): boolean {
+  const index = words.findIndex(word => word !== "--no-pager" && word !== "--no-optional-locks");
+  if (words[index] !== "grep" || index === words.length - 1) return false;
+  return words.slice(index + 1).every(arg => !arg.startsWith("-") || arg === "--"
+    || /^-[enFiIlw]+$/.test(arg) || /^--(?:line-number|fixed-strings|ignore-case|files-with-matches)$/.test(arg));
 }
 
 export function isReadOnlyInspection(name: string, args: string[]): boolean {

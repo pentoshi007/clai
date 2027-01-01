@@ -64,7 +64,9 @@ describe("hacker worker profiles", () => {
       }
     }
   });
+});
 
+describe("hacker route tool catalogs", () => {
   it.each(HACKER_ROLES)("advertises the parent mailbox once to %s", role => {
     const { tools } = hackerToolsForRoute(role, "openai", "gpt-5");
     expect(tools.filter(tool => tool.name === "main.send")).toHaveLength(1);

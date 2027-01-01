@@ -61,6 +61,35 @@ describe("orchestration store", () => {
     expect(readFileSync(path, "utf8")).toBe(raw);
     expect(() => store.runDir("../escape")).toThrow(/Invalid child ID/);
   });
+});
+
+describe("orchestration checkpoint size limits", () => {
+  it("bounds inline attachments without rewriting the prefix or losing pending tools", () => {
+    const checkpoint: SubagentCheckpoint = {
+      messages: [
+        { role: "system", content: "core" }, { role: "user", content: "task" },
+        { role: "user", content: "Preview", images: [{ mediaType: "image/png", dataBase64: "x".repeat(8000) }] },
+        { role: "assistant", content: "", toolCalls: [{ name: "fs.read", id: "read", args: { path: "file" } }] },
+      ],
+      pending: { native: true, next: 0, calls: [{ name: "fs.read", args: { path: "file" } }] },
+    };
+    const bounded = boundCheckpoint(checkpoint, 1200);
+    expect(Buffer.byteLength(JSON.stringify(bounded))).toBeLessThanOrEqual(1200);
+    expect(bounded.messages.slice(0, 2)).toEqual(checkpoint.messages.slice(0, 2));
+    expect(bounded.pending).toEqual(checkpoint.pending);
+    expect(bounded.messages[2]?.content).toContain("omitted");
+    expect(checkpoint.messages[2]?.images).toHaveLength(1);
+  });
+
+  it("uses serialized bytes for multibyte text and fails explicitly if the prefix alone cannot fit", () => {
+    const prefix = [{ role: "system" as const, content: "core" }, { role: "user" as const, content: "task" }];
+    const checkpoint: SubagentCheckpoint = { messages: [...prefix, { role: "assistant", content: "語\n".repeat(4000) }] };
+    const bounded = boundCheckpoint(checkpoint, 340);
+    expect(Buffer.byteLength(JSON.stringify(bounded))).toBeLessThanOrEqual(340);
+    expect(bounded.messages.slice(0, 2)).toEqual(prefix);
+    expect(boundCheckpoint(bounded, 340)).toBe(bounded);
+    expect(() => boundCheckpoint(checkpoint, 16)).toThrow(/checkpoint/i);
+  });
 
   it("bounds oversized checkpoints while keeping the system and first user message", () => {
     const big = "x".repeat(5000);

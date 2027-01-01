@@ -10,12 +10,22 @@ const target = (call: ToolCall) => isMainAgentTargetCall(call, undefined, ["serv
 describe("manager follow-ups on existing work", () => {
   it.each([
     `git grep -n -F '${url}' -- reports`,
+    `git --no-pager grep --line-number --fixed-strings -e '${url}' -- reports`,
+    `rg -F '${url}' reports | sed -n '1,4p;9,12p'`,
     `printf '%s\\n' '${url}' | wc -c`,
     `rg -F '${url}' reports | sed -n '1,10p'`,
   ])("treats URLs in local evidence as data: %s", command => {
     const call = { name: "shell.exec", args: { command } };
     expect(target(call)).toBe(false);
     expect(engagementActionsForToolCall(call)).toEqual([]);
+  });
+
+  it("checks a known target after resolving an MCP call without blocking unrelated tools", () => {
+    const name = "mcp.reader.fetch";
+    expect(target({ name: "mcp.call", args: { name, arguments: { url } } })).toBe(true);
+    expect(target({ name, args: { url } })).toBe(true);
+    expect(target({ name, args: { url: "https://docs.example.test/help" } })).toBe(false);
+    expect(target({ name: "mcp.tools", args: { query: url } })).toBe(false);
   });
 
   it("keeps explicit edits on existing work local instead of triggering a new delegation", () => {

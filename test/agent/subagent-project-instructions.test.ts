@@ -130,22 +130,37 @@ describe("subagent project instructions", () => {
     await writeRules(project, CLAI_RULE);
     reply(completion(HACKER_REPORT));
     const resume = (attempt: number, limit: number) => runSubagent({
-      ...workerInput({ attempt, role: "hacker_reviewer", targetDir: project }),
+      ...workerInput({ attempt, role: "hacker_tester", targetDir: project }),
       checkpoint, contextLimitTokens: () => limit,
     });
     await resume(1, 65_536);
-    const second = requests.length;
     await writeRules(project, "Changed while paused.");
     await resume(2, 65_536);
-    const third = requests.length;
     await resume(3, 128_000);
+    expect(requests).toHaveLength(3);
     expect(systemOf(0)).toContain(CLAI_RULE);
-    expect(systemOf(second) === systemOf(0)).toBe(true);
-    expect(assignmentOf(second)).toBe(assignmentOf(0));
-    expect(requests[second]!.tools).toEqual(requests[0]!.tools);
-    expect(systemOf(third).length).toBeGreaterThan(systemOf(0).length);
+    expect(systemOf(1)).toBe(systemOf(0));
+    expect(assignmentOf(1)).toBe(assignmentOf(0));
+    expect(requests[1]!.tools).toEqual(requests[0]!.tools);
+    expect(systemOf(2).length).toBeGreaterThan(systemOf(0).length);
   });
+});
 
+describe("subagent route and tool protocol", () => {
+  it("keeps every native result adjacent to its call batch before attaching images", async () => {
+    const images = [{ mediaType: "image/png", dataBase64: "abcd" }];
+    vi.mocked(runToolCall).mockResolvedValueOnce({ ok: true, output: "Preview", images });
+    reply({ ...readCall(), toolCalls: [
+      { id: "image", name: "image.view", args: { path: "preview.png" } },
+      { id: "file", name: "fs.read", args: { path: "src/example.ts" } },
+    ] }, completion(REPORT));
+    await runSubagent(workerInput());
+    const { messages } = requests[1]!;
+    expect(messages.slice(2).map(message => message.role)).toEqual(["assistant", "tool", "tool", "user"]);
+    expect(messages.slice(3, 5).map(message => message.toolCallId)).toEqual(["image", "file"]);
+    expect(messages.at(-1)?.images).toEqual(images);
+    expect(checkpoint?.messages.slice(0, messages.length)).toEqual(messages);
+  });
   it.each(["research", "implement"] as const)("only advertises supported image tools to text-only %s workers", async mode => {
     const run = workerInput({ mode, model: "gpt-3.5-turbo", scope: ["src"] });
     reply(completion(mode === "research" ? REPORT : "Status: partial\n## Summary\nInspected files.\n## Changes\nNo changes.\n## Verification\nNot run.\n## Handoff\nCheck the image."));
@@ -153,6 +168,17 @@ describe("subagent project instructions", () => {
     const tools = requests[0]!.tools!.map(tool => tool.name);
     expect(tools).toContain("image.ocr");
     expect(tools).not.toContain("image.view");
+  });
+
+  it.each(["shared", "worktree"] as const)("describes the actual %s workspace restrictions in shell.exec", async isolation => {
+    reply(completion("Status: partial\n## Summary\nInspected files.\n## Changes\nNo changes.\n## Verification\nNot run.\n## Handoff\nRun checks."));
+    const workspace = { isolation, cwd: project, source: project, checkout: project };
+    await runSubagent({ ...workerInput({ mode: "implement", scope: ["src"] }), workspace });
+    const shell = requests[0]!.tools!.find(tool => tool.name === "shell.exec")!;
+    if (isolation === "shared") {
+      expect(shell.description).toMatch(/inspection only/i);
+      expect(shell.description).not.toContain("build, test");
+    } else expect(shell.description).toContain("build, test");
   });
 
   it("updates the fenced tool catalog after a model change without changing the assignment", async () => {
@@ -165,7 +191,9 @@ describe("subagent project instructions", () => {
     expect(systemOf(1).includes("image.view")).toBe(false);
     expect(assignmentOf(1)).toBe(assignmentOf(0));
   });
+});
 
+describe("subagent instruction placement", () => {
   it("places the instructions before the fenced tool protocol", async () => {
     await writeRules(project, CLAI_RULE);
     vi.mocked(resolveToolDialect).mockReturnValue("none");

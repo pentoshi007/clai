@@ -29,6 +29,22 @@ describe("subagent write scopes", () => {
     expect(scopesOverlap(scope("src"), scope("src/db/*.md"))).toBeDefined();
   });
 
+  it.each([
+    ["src/*.ts", "src/*.md"], ["src/auth-*.ts", "src/db-*.ts"],
+    ["src/auth-*/**", "src/docs"], ["src/*.ts", "src/docs/readme"],
+  ])("does not block provably disjoint path segments: %s and %s", (a, b) => {
+    expect(scopesOverlap(scope(a), scope(b), true)).toBeUndefined();
+    expect(scopesOverlap(scope(b), scope(a), true)).toBeUndefined();
+  });
+
+  it.each([
+    ["src/*.ts", "src/*.test.ts"], ["src/a*", "src/auth-*.ts"], ["src/**/api/*", "src/db/api/file"],
+    ["src/*.ts", "src/module.ts/child.md"], ["src/*/auth/*.ts", "src/users/auth/**"],
+  ])("still blocks paths that might overlap: %s and %s", (a, b) => {
+    expect(scopesOverlap(scope(a), scope(b), true)).toBeDefined();
+    expect(scopesOverlap(scope(b), scope(a), true)).toBeDefined();
+  });
+
   it("checks containment in a project root and displays relative entries", () => {
     expect(scopeWithin(scope("src", "test/**"), root)).toBe(true);
     expect(scopeWithin(normalizeScope(["../other"], root), root)).toBe(false);

@@ -62,19 +62,33 @@ export function scopeContains(scope: readonly string[], path: string): boolean {
   return patterns.some(pattern => typeof pattern === "string" ? within(pattern, target) : pattern.test(target));
 }
 
+function segmentsCompatible(left: string, right: string): boolean {
+  if (left === right) return true;
+  if (!GLOB.test(left)) return GLOB.test(right) && globPattern(right).test(left);
+  if (!GLOB.test(right)) return globPattern(left).test(right);
+  const a = left.split(GLOB);
+  const b = right.split(GLOB);
+  const sameStart = a[0]!.startsWith(b[0]!) || b[0]!.startsWith(a[0]!);
+  return sameStart && (a.at(-1)!.endsWith(b.at(-1)!) || b.at(-1)!.endsWith(a.at(-1)!));
+}
+
+function pathsMayOverlap(left: string, right: string, includeDescendants: boolean): boolean {
+  const a = comparable(left).split("/");
+  const b = comparable(right).split("/");
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i]!.includes("**") || b[i]!.includes("**")) break;
+    if (!segmentsCompatible(a[i]!, b[i]!)) return false;
+  }
+  if (includeDescendants || GLOB.test(left) === GLOB.test(right)) return true;
+  const [glob, literal] = GLOB.test(left) ? [left, right] : [right, left];
+  const path = comparable(literal);
+  return !/[^./]\.[a-z][a-z0-9]*$/i.test(path) || within(path, literalPrefix(glob)) || globPattern(glob).test(path);
+}
+
 export function scopesOverlap(left: readonly string[], right: readonly string[], includeDescendants = false): string | undefined {
   for (const a of left) {
     for (const b of right) {
-      const pa = literalPrefix(a);
-      const pb = literalPrefix(b);
-      if (!within(pa, pb) && !within(pb, pa)) continue;
-      const globbed = GLOB.test(a) || GLOB.test(b);
-      if (!globbed || (GLOB.test(a) && GLOB.test(b))) return `${a} ↔ ${b}`;
-      const [glob, literal] = GLOB.test(a) ? [a, b] : [b, a];
-      const path = comparable(literal);
-      const prefix = literalPrefix(glob);
-      const possibleDirectory = includeDescendants || !/[^./]\.[a-z][a-z0-9]*$/i.test(path);
-      if (globPattern(glob).test(path) || within(path, prefix) || (possibleDirectory && within(prefix, path))) return `${a} ↔ ${b}`;
+      if (pathsMayOverlap(a, b, includeDescendants)) return `${a} ↔ ${b}`;
     }
   }
   return undefined;

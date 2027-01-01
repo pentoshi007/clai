@@ -12,9 +12,10 @@ vi.mock("../../src/llm/router.js", () => ({
 }));
 
 vi.mock("../../src/llm/capability/tool-dialect.js", () => ({
-  resolveToolDialect: () => "none",
+  resolveToolDialect: vi.fn(() => "none"),
 }));
 
+import { resolveToolDialect } from "../../src/llm/capability/tool-dialect.js";
 import { runSubagent } from "../../src/agent/subagents/worker.js";
 
 const dirs: string[] = [];
@@ -54,6 +55,7 @@ function workerInput(targetDir: string, maxToolCalls: number, sendToMain = vi.fn
 
 beforeEach(() => {
   streamMock.mockReset();
+  vi.mocked(resolveToolDialect).mockReturnValue("none");
 });
 
 afterEach(() => {
@@ -89,6 +91,39 @@ describe("hacker worker wrap-up and protocol recovery", () => {
     expect(wrapUpPrompt).not.toContain("<childId>");
   });
 
+  it("honors a smaller assignment limit in the native wrap-up round", async () => {
+    vi.mocked(resolveToolDialect).mockReturnValue("openai");
+    const targetDir = mkdtempSync(join(tmpdir(), "clai-wrap-cap-"));
+    dirs.push(targetDir);
+    const sendToMain = vi.fn();
+    const calls = [1, 2].map(n => ({ name: "main.send", id: `msg-${n}`, args: { message: `fact ${n}` } }));
+    streamMock
+      .mockImplementationOnce(async request => ({ ...completion(request, ""), toolCalls: calls, finishReason: "tool_calls" }))
+      .mockImplementationOnce(async request => completion(request, partialReport));
+    const result = await runSubagent(workerInput(targetDir, 1, sendToMain));
+    expect(result).toContain("Status: partial");
+    expect(sendToMain).not.toHaveBeenCalled();
+    expect(streamMock.mock.calls[0]![0].messages.at(-1).content).toContain("max 1 call");
+  });
+
+  it("rejects a native call outside the wrap-up catalog without spending the remaining call", async () => {
+    vi.mocked(resolveToolDialect).mockReturnValue("openai");
+    const targetDir = mkdtempSync(join(tmpdir(), "clai-wrap-tools-"));
+    dirs.push(targetDir);
+    const sendToMain = vi.fn();
+    const read = { name: "fs.read", id: "read", args: { path: "notes.txt" } };
+    const message = { name: "main.send", id: "msg", args: { message: "handoff" } };
+    streamMock
+      .mockImplementationOnce(async request => ({ ...completion(request, ""), toolCalls: [read], finishReason: "tool_calls" }))
+      .mockImplementationOnce(async request => ({ ...completion(request, ""), toolCalls: [message], finishReason: "tool_calls" }))
+      .mockImplementationOnce(async request => completion(request, partialReport));
+    await runSubagent(workerInput(targetDir, 1, sendToMain));
+    expect(streamMock.mock.calls[0]![0].tools).not.toContainEqual(expect.objectContaining({ name: "fs.read" }));
+    expect(sendToMain).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("fenced protocol recovery", () => {
   it("recovers from a hallucinated excluded fenced tool without killing the attempt", async () => {
     const targetDir = mkdtempSync(join(tmpdir(), "clai-deny-"));
     dirs.push(targetDir);

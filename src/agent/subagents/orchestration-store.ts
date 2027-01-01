@@ -49,19 +49,28 @@ function validCheckpoint(value: unknown): value is SubagentCheckpoint {
   return isRecord(value) && Array.isArray(value.messages);
 }
 
-function shrinkMessages(messages: readonly ChatMessage[], maxChars: number, keepFirst: number): ChatMessage[] {
+function shrinkMessages(messages: readonly ChatMessage[], maxChars: number, omitImages: boolean): ChatMessage[] {
   return messages.map((message, index) => {
-    if (index < keepFirst || message.content.length <= maxChars) return message;
-    return { ...message, content: `${message.content.slice(0, maxChars)}${TRUNCATED_MARKER}` };
+    if (index < 2) return message;
+    const truncate = message.content.length > maxChars;
+    const content = truncate ? message.content.slice(0, maxChars) + TRUNCATED_MARKER : message.content;
+    if (!omitImages || !message.images?.length) return truncate ? { ...message, content } : message;
+    return { ...message, images: undefined, content: `${content}\n[Images omitted for checkpoint size]` };
   });
 }
 
 export function boundCheckpoint(checkpoint: SubagentCheckpoint, maxBytes = MAX_CHECKPOINT_BYTES): SubagentCheckpoint {
   if (Buffer.byteLength(JSON.stringify(checkpoint)) <= maxBytes) return checkpoint;
-  const firstPass = { ...checkpoint, messages: shrinkMessages(checkpoint.messages, CHECKPOINT_MESSAGE_LIMIT, 2) };
+  const firstPass = { ...checkpoint, messages: shrinkMessages(checkpoint.messages, CHECKPOINT_MESSAGE_LIMIT, false) };
   if (Buffer.byteLength(JSON.stringify(firstPass)) <= maxBytes) return firstPass;
-  const tightChars = Math.max(32, Math.floor(maxBytes / Math.max(16, firstPass.messages.length * 3)));
-  return { ...checkpoint, messages: shrinkMessages(checkpoint.messages, tightChars, 2) };
+  let limit = CHECKPOINT_MESSAGE_LIMIT;
+  for (;;) {
+    const bounded = { ...checkpoint, messages: shrinkMessages(checkpoint.messages, limit, true) };
+    const bytes = Buffer.byteLength(JSON.stringify(bounded));
+    if (bytes <= maxBytes) return bounded;
+    if (!(limit > 0)) throw new Error(`Checkpoint prefix and required metadata exceed ${maxBytes} bytes.`);
+    limit = Math.floor(limit * Math.min(0.5, maxBytes / bytes));
+  }
 }
 
 function childSegment(childId: string): string {

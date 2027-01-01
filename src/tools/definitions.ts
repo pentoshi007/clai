@@ -1,4 +1,5 @@
 import type { ToolDefinition } from "../types.js";
+import { isCanonicalToolName } from "../mcp/names.js";
 import { toSnakeWireName, toWireName } from "../llm/tool-protocol.js";
 import { byName, knownDefinitions } from "./definitions/selection.js";
 import { USER_ASK_TOOL_NAME } from "./user-ask.js";
@@ -39,6 +40,10 @@ export const MCP_CONTROL_TOOL_NAMES = new Set([
   "mcp.execute",
   "mcp.search",
 ]);
+
+export function isMcpInvocation(name: string): boolean {
+  return isCanonicalToolName(name) && !MCP_CONTROL_TOOL_NAMES.has(name);
+}
 
 export const MCP_AGENT_TOOL_NAMES = new Set([
   ...MCP_CONTROL_TOOL_NAMES,

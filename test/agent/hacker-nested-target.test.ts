@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { HackerScopeGuard } from "../../src/agent/subagents/hacker-scope-guard.js";
@@ -36,6 +36,16 @@ describe("a target folder nested inside the main project", () => {
   it.each(["ledger.md", "surfaces/S-002-other.md", "report.md"])("keeps %s protected", async (path) => {
     const { targetDir, write } = nestedTarget();
     await expect(write(join(targetDir, path))).rejects.toThrow(/Write denied/);
+  });
+
+  it("checks home-relative shell writes against the expanded project path", async () => {
+    const { targetDir, runDir } = nestedTarget();
+    const guard = new HackerScopeGuard({
+      role: "hacker_recon", projectRoot: join(homedir(), "clai-project"), targetDir, runDir,
+      sharedDir: join(targetDir, "shared"), ownedSurfaceIds: [], sessionId: "s", windowsShell: false,
+    });
+    const call = { name: "shell.exec", args: { command: "touch ~/clai-project/report.md" } };
+    await expect(guard.authorize(call)).rejects.toThrow(/main project folder/);
   });
 
   it("keeps the rest of the project protected, including through a link inside the target", async () => {

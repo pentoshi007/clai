@@ -199,14 +199,14 @@ export function childResponderContextMessage(input: {
   return lines.join("\n");
 }
 
-export function buildWrapUpPrompt(runDir: string, attempt: number): string {
+export function buildWrapUpPrompt(runDir: string, attempt: number, tools: readonly string[], calls: number): string {
   return [
     "BUDGET WRAP-UP — do not start new target probes or new hypotheses.",
     "Flush everything you have learned into your shard now:",
     `1. Write/update your owned surfaces/S-*.md and files inside ${runDir}.`,
     `2. Write ${joinPosix(runDir, `debrief-a${attempt}.json`)} with FALSIFIED_CLAIMS, OBSERVED_DELTAS, ADJACENT_PIVOTS, SPINOFF_SURFACES, CREATED_FILES.`,
     "3. Return Status: partial with the required sections.",
-    "Allowed tools for this wrap-up: fs.write, fs.edit, fs.append, fs.writeMany, main.send (max 3 calls). No literal secrets in the report.",
+    `Allowed tools for this wrap-up: ${tools.join(", ")} (max ${calls} call${calls === 1 ? "" : "s"}). No literal secrets in the report.`,
   ].join("\n");
 }
 
