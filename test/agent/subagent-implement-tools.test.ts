@@ -16,14 +16,6 @@ const context = (authorize = vi.fn(async () => true)): ImplementCallContext & { 
   ({ workspace, scope: normalizeScope(["src/auth"], source), authorize });
 
 describe("implementation tool confinement", () => {
-  const platform = process.platform;
-  beforeEach(() => {
-    Object.defineProperty(process, "platform", { value: "linux" });
-  });
-  afterEach(() => {
-    Object.defineProperty(process, "platform", { value: platform });
-  });
-
   it("redirects main-tree and relative writes into the checkout", async () => {
     const ctx = context();
     expect((await prepareImplementCall(ctx, { name: "fs.write", args: { path: join(source, "src/auth/a.ts"), content: "x" } })).args.path).toBe(join(checkout, "src/auth/a.ts"));
@@ -42,85 +34,95 @@ describe("implementation tool confinement", () => {
     expect(call.args).toEqual({ command: `cd ${checkout} && npm test`, cwd: checkout, timeoutMs: 600_000 });
   });
 
-  const F3_COMMANDS = [
-    "npm test",
-    "npm test 2>&1",
-    "npm test > /dev/null 2>&1",
-    "npx vitest run test/auth.test.ts 2>&1 | tail -30",
-    "grep -rn foo src/*.ts",
-    "ls src/{auth,db}",
-    "node --version && echo $SHELL",
-    "python3 - <<'EOF'\nimport sys\nif len(sys.argv) > 4:\n    print(sys.argv)\nEOF",
-    "git stash list",
-    "echo value > file",
-    "rm -f src/db.ts",
-  ];
+  describe("POSIX shell commands", () => {
+    const platform = process.platform;
+    beforeEach(() => {
+      Object.defineProperty(process, "platform", { value: "linux" });
+    });
+    afterEach(() => {
+      Object.defineProperty(process, "platform", { value: platform });
+    });
 
-  it.each(F3_COMMANDS)("lets a worktree child run ordinary commands: %j", async command => {
-    await expect(prepareImplementCall(context(), { name: "shell.exec", args: { command } })).resolves.toMatchObject({ name: "shell.exec" });
-  });
+    const F3_COMMANDS = [
+      "npm test",
+      "npm test 2>&1",
+      "npm test > /dev/null 2>&1",
+      "npx vitest run test/auth.test.ts 2>&1 | tail -30",
+      "grep -rn foo src/*.ts",
+      "ls src/{auth,db}",
+      "node --version && echo $SHELL",
+      "python3 - <<'EOF'\nimport sys\nif len(sys.argv) > 4:\n    print(sys.argv)\nEOF",
+      "git stash list",
+      "echo value > file",
+      "rm -f src/db.ts",
+    ];
 
-  const GIT_REWRITES = [
-    "X=1 git commit -am x",
-    "env git reset --hard",
-    "bash -c 'git checkout -- .'",
-    "git status && git push",
-    "sudo git clean -fdx",
-    "find . -name '*.orig' -exec git rm {} \\;",
-    "bash <<'EOF'\ngit reset --hard\nEOF",
-    "2>/dev/null bash <<'EOF'\ngit reset --hard\nEOF",
-    "cat <<'EOF' | >log.txt bash\ngit checkout -- .\nEOF",
-    "git -C packages/lib rebase main",
-    "git stash",
-    "git stash pop",
-    "git branch -D feature",
-    "git branch --force main HEAD~1",
-    "git tag -d v1",
-    "git apply fix.patch",
-    "git apply --stat --apply fix.patch",
-    "git worktree add ../x",
-    "git submodule update --init",
-    "git reflog expire --all",
-    "git notes add -m note",
-  ];
-
-  it.each(GIT_REWRITES)("refuses git commands that rewrite shared state: %j", async command => {
-    await expect(prepareImplementCall(context(), { name: "shell.exec", args: { command } }))
-      .rejects.toThrow(/^git [\w-]+ can overwrite other agents' work or shared history; only the parent runs it\. Report the needed step under Handoff\.$/);
-  });
-
-  const GIT_READS = [
-    "git show-ref", "git ls-remote origin", "git diff-index HEAD", "git add src/x.ts", "git status", "git log -3 --oneline",
-    "git stash show -p", "git branch --list", "git branch feature", "git tag -l", "git apply --check fix.patch",
-    "git worktree list", "git submodule status", "git reflog", "git notes", "git fetch origin",
-  ];
-
-  it.each(GIT_READS)("runs git commands outside the refusal table: %j", async command => {
-    await expect(prepareImplementCall(context(), { name: "shell.exec", args: { command } })).resolves.toMatchObject({ name: "shell.exec" });
-  });
-
-  const DEPENDENCY_CHANGES = [
-    "npm i", "npm install left-pad", "npm ci", "pnpm add zod", "yarn", "yarn --frozen-lockfile", "yarn add react", "bun install",
-    "pip install requests", "pip3 uninstall requests", "python -m pip install requests", "python3 -m pip install -e .", "uv pip install httpx",
-    "uv add httpx", "poetry add httpx", "pipenv install", "cargo add serde", "go get example.com/x", "go mod tidy",
-    "gem install rails", "bundle install", "composer require monolog/monolog", "dotnet add package Serilog",
-  ];
-
-  it.each(DEPENDENCY_CHANGES)("refuses dependency changes from a worktree checkout: %j", async command => {
-    await expect(prepareImplementCall(context(), { name: "shell.exec", args: { command } }))
-      .rejects.toThrow("Installing from a worktree changes the main tree's dependencies. Report the needed change under Handoff.");
-  });
-
-  it.each(["npm run build", "pnpm test", "yarn test", "yarn --version", "yarn -v", "yarn --help", "cargo test", "go test ./...", "uv run pytest", "python3 -m pytest", "pip list"])(
-    "runs package scripts and checks that leave dependencies alone: %j",
-    async command => {
+    it.each(F3_COMMANDS)("lets a worktree child run ordinary commands: %j", async command => {
       await expect(prepareImplementCall(context(), { name: "shell.exec", args: { command } })).resolves.toMatchObject({ name: "shell.exec" });
-    },
-  );
+    });
 
-  it("allows node -e writes into the main tree, which only an OS sandbox could stop", async () => {
-    const command = `node -e "require('fs').writeFileSync('${source}/src/db/x.ts', 'x')"`;
-    await expect(prepareImplementCall(context(), { name: "shell.exec", args: { command } })).resolves.toMatchObject({ name: "shell.exec" });
+    const GIT_REWRITES = [
+      "X=1 git commit -am x",
+      "env git reset --hard",
+      "bash -c 'git checkout -- .'",
+      "git status && git push",
+      "sudo git clean -fdx",
+      "find . -name '*.orig' -exec git rm {} \\;",
+      "bash <<'EOF'\ngit reset --hard\nEOF",
+      "2>/dev/null bash <<'EOF'\ngit reset --hard\nEOF",
+      "cat <<'EOF' | >log.txt bash\ngit checkout -- .\nEOF",
+      "git -C packages/lib rebase main",
+      "git stash",
+      "git stash pop",
+      "git branch -D feature",
+      "git branch --force main HEAD~1",
+      "git tag -d v1",
+      "git apply fix.patch",
+      "git apply --stat --apply fix.patch",
+      "git worktree add ../x",
+      "git submodule update --init",
+      "git reflog expire --all",
+      "git notes add -m note",
+    ];
+
+    it.each(GIT_REWRITES)("refuses git commands that rewrite shared state: %j", async command => {
+      await expect(prepareImplementCall(context(), { name: "shell.exec", args: { command } }))
+        .rejects.toThrow(/^git [\w-]+ can overwrite other agents' work or shared history; only the parent runs it\. Report the needed step under Handoff\.$/);
+    });
+
+    const GIT_READS = [
+      "git show-ref", "git ls-remote origin", "git diff-index HEAD", "git add src/x.ts", "git status", "git log -3 --oneline",
+      "git stash show -p", "git branch --list", "git branch feature", "git tag -l", "git apply --check fix.patch",
+      "git worktree list", "git submodule status", "git reflog", "git notes", "git fetch origin",
+    ];
+
+    it.each(GIT_READS)("runs git commands outside the refusal table: %j", async command => {
+      await expect(prepareImplementCall(context(), { name: "shell.exec", args: { command } })).resolves.toMatchObject({ name: "shell.exec" });
+    });
+
+    const DEPENDENCY_CHANGES = [
+      "npm i", "npm install left-pad", "npm ci", "pnpm add zod", "yarn", "yarn --frozen-lockfile", "yarn add react", "bun install",
+      "pip install requests", "pip3 uninstall requests", "python -m pip install requests", "python3 -m pip install -e .", "uv pip install httpx",
+      "uv add httpx", "poetry add httpx", "pipenv install", "cargo add serde", "go get example.com/x", "go mod tidy",
+      "gem install rails", "bundle install", "composer require monolog/monolog", "dotnet add package Serilog",
+    ];
+
+    it.each(DEPENDENCY_CHANGES)("refuses dependency changes from a worktree checkout: %j", async command => {
+      await expect(prepareImplementCall(context(), { name: "shell.exec", args: { command } }))
+        .rejects.toThrow("Installing from a worktree changes the main tree's dependencies. Report the needed change under Handoff.");
+    });
+
+    it.each(["npm run build", "pnpm test", "yarn test", "yarn --version", "yarn -v", "yarn --help", "cargo test", "go test ./...", "uv run pytest", "python3 -m pytest", "pip list"])(
+      "runs package scripts and checks that leave dependencies alone: %j",
+      async command => {
+        await expect(prepareImplementCall(context(), { name: "shell.exec", args: { command } })).resolves.toMatchObject({ name: "shell.exec" });
+      },
+    );
+
+    it("allows node -e writes into the main tree, which only an OS sandbox could stop", async () => {
+      const command = `node -e "require('fs').writeFileSync('${source}/src/db/x.ts', 'x')"`;
+      await expect(prepareImplementCall(context(), { name: "shell.exec", args: { command } })).resolves.toMatchObject({ name: "shell.exec" });
+    });
   });
 
   it("asks for approval with project-equivalent paths", async () => {
