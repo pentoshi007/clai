@@ -17,6 +17,7 @@ export interface ToolWatchdogState {
 
 export interface ToolWatchdog {
   readonly resetStallTimer: () => void;
+  readonly suspend: () => () => void;
   readonly run: (startWork: () => Promise<ToolResult>) => Promise<ToolResult>;
   readonly state: () => ToolWatchdogState;
   readonly abortResult: () => ToolResult;
@@ -24,6 +25,7 @@ export interface ToolWatchdog {
 }
 
 interface WatchdogRuntime {
+  suspended: boolean;
   stalled: boolean;
   hardTimedOut: boolean;
   forceSettled: boolean;
@@ -45,7 +47,7 @@ const armStallTimer = (
   runtime: WatchdogRuntime,
 ): void => {
   if (runtime.stallTimer) clearTimeout(runtime.stallTimer);
-  if (input.stallBudgetMs <= 0) return;
+  if (input.stallBudgetMs <= 0 || runtime.suspended) return;
   runtime.stallTimer = setTimeout(() => {
     if (input.controller.signal.aborted) return;
     runtime.stalled = true;
@@ -101,7 +103,7 @@ const armHardTimer = (
   input: ToolWatchdogInput,
   runtime: WatchdogRuntime,
 ): void => {
-  if (input.hardBudgetMs <= 0) return;
+  if (input.hardBudgetMs <= 0 || runtime.suspended) return;
   runtime.hardTimer = setTimeout(() => {
     if (runtime.settled) return;
     runtime.hardTimedOut = true;
@@ -112,6 +114,20 @@ const armHardTimer = (
     armGraceForceSettle(input, runtime);
   }, input.hardBudgetMs);
   unref(runtime.hardTimer);
+};
+
+const suspendBudgets = (
+  input: ToolWatchdogInput,
+  runtime: WatchdogRuntime,
+): (() => void) => {
+  runtime.suspended = true;
+  if (runtime.stallTimer) clearTimeout(runtime.stallTimer);
+  if (runtime.hardTimer) clearTimeout(runtime.hardTimer);
+  return () => {
+    runtime.suspended = false;
+    armStallTimer(input, runtime);
+    armHardTimer(input, runtime);
+  };
 };
 
 const trackSettlement = (
@@ -156,6 +172,7 @@ const abortResultFor = (
 
 export const createToolWatchdog = (input: ToolWatchdogInput): ToolWatchdog => {
   const runtime: WatchdogRuntime = {
+    suspended: false,
     stalled: false,
     hardTimedOut: false,
     forceSettled: false,
@@ -186,6 +203,7 @@ export const createToolWatchdog = (input: ToolWatchdogInput): ToolWatchdog => {
 
   return {
     resetStallTimer: () => armStallTimer(input, runtime),
+    suspend: () => suspendBudgets(input, runtime),
     run,
     state: () => ({
       stalledByWatchdog: runtime.stalled,

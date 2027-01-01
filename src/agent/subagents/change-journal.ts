@@ -21,6 +21,7 @@ export interface CapturedChange {
   readonly before?: Uint8Array | undefined;
   readonly after?: Uint8Array | undefined;
   readonly mode?: number | undefined;
+  readonly foreign?: boolean | undefined;
 }
 
 const EMPTY = Buffer.alloc(0);
@@ -102,7 +103,7 @@ export class ChangeJournal {
 
   recordCaptured(via: Exclude<JournalVia, "fs">, change: CapturedChange): Promise<void> {
     return this.recording(change.path, async (rel) => {
-      await this.record(rel, via, capturedFile(change.before, change.mode));
+      await this.record(rel, via, capturedFile(change.before, change.mode), change.foreign === true);
       if (!this.index.files[rel]) return;
       const mode = (await lstat(join(this.root, rel)).catch(() => undefined))?.mode;
       await this.updateAfter(rel, capturedFile(change.after, mode === undefined ? undefined : mode & 0o7777));
@@ -179,11 +180,11 @@ export class ChangeJournal {
     return rel.split(sep).join("/");
   }
 
-  private async record(rel: string, via: JournalVia, current: CurrentFile): Promise<void> {
+  private async record(rel: string, via: JournalVia, current: CurrentFile, foreign = false): Promise<void> {
     if (this.index.files[rel]) return;
     const before = this.stopped === undefined ? await this.stored(current) : undefined;
     if (!before) return this.unrecorded(rel);
-    this.index.files[rel] = { before, via };
+    this.index.files[rel] = { before, via, ...(foreign ? { foreign: true } : {}) };
   }
 
   private async updateAfter(rel: string, current: CurrentFile): Promise<void> {

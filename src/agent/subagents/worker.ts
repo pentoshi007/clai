@@ -17,6 +17,7 @@ import { estimateMessagesTokens, estimateToolSchemaTokens, RESERVED_OUTPUT_TOKEN
 import { looksLikeTruncatedToolCall, parseAllToolCalls } from "../tool-call-parser.js";
 import { boundedOutput, formatWorkerOutput } from "./read-only-tools.js";
 import type { ImplementCallContext } from "./implement-tools.js";
+import { SharedCommands } from "./shared-commands.js";
 import { assignmentMessage, directionText, followupMessage, historyContext, HistoryTokenMeter } from "./worker-history.js";
 import { subagentContextLimit } from "./context-limit.js";
 import { subagentReportProblem, subagentReportStatus } from "./report.js";
@@ -118,12 +119,21 @@ function toolImageMessage(call: ToolCall, result: ToolResult): ChatMessage | und
   };
 }
 
-function subagentMcpFor(input: SubagentWorkerInput, hacker: HackerCallContext | undefined): SubagentMcp | undefined {
+function subagentMcpFor(input: SubagentWorkerInput, hacker: HackerCallContext | undefined, commands: SharedCommands | undefined): SubagentMcp | undefined {
   if (!input.mcp) return undefined;
   const { claims, workspace } = input;
   return new SubagentMcp(input.mcp, {
     mode: input.run.mode ?? "research", role: input.run.role, authorize: input.authorize, scopeGuard: hacker?.scopeGuard,
-    claims: claims && workspace ? { workspace, check: claims.check, grant: claims.grant } : undefined,
+    claims: claims && workspace ? { workspace, check: claims.check, grant: claims.grant, commands } : undefined,
+  });
+}
+
+function sharedCommandsFor(input: SubagentWorkerInput): SharedCommands | undefined {
+  const { workspace, run } = input;
+  if (run.mode !== "implement" || run.role || workspace?.isolation !== "shared") return undefined;
+  return new SharedCommands({
+    root: workspace.source, title: run.title, writer: input.fileGuard?.agent, journal: input.journal, claims: input.claims,
+    notify: (text) => input.emit({ kind: "notice", text }),
   });
 }
 
@@ -205,14 +215,15 @@ class SubagentAttempt {
     this.repeats = new RepeatGuard(checkpoint?.repeatedEvidence);
     this.pendingFollowup = initialFollowup(run.followup, checkpoint, followup);
     this.engagement = { sessionId: run.parentSessionId, engine: input.engagementPolicy ?? new EngagementPolicyEngine(), signal };
+    const commands = sharedCommandsFor(input);
     if (this.profile.mode === "implement") {
       this.implement = {
         workspace: input.workspace!, scope: run.scope!, authorize: input.authorize, siblings: input.siblings, onMutation: input.recordMutation, engagement: this.engagement,
-        checkClaims: input.claims?.check, grantClaims: input.claims?.grant, claimOwner: input.claims?.ownerOf, journal: input.journal,
+        checkClaims: input.claims?.check, grantClaims: input.claims?.grant, claimOwner: input.claims?.ownerOf, journal: input.journal, commands,
       };
     }
     if (run.role) this.hacker = this.hackerContext(run, checkpoint);
-    this.subagentMcp = subagentMcpFor(input, this.hacker);
+    this.subagentMcp = subagentMcpFor(input, this.hacker, commands);
     if (input.responderLeaseId) this.responder = { leaseId: input.responderLeaseId, claimed: new Set(checkpoint?.responderClaimed) };
     this.executor = this.buildWorkerTools();
   }

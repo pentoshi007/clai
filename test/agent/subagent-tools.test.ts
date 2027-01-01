@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { runSubagentTool, orchestrationContext } from "../../src/agent/subagents/tools.js";
+import { runSubagentTool, orchestrationContext, sharedTreeGitRefusal } from "../../src/agent/subagents/tools.js";
 import { SubagentManager } from "../../src/agent/subagents/manager.js";
 import type { SubagentRun } from "../../src/agent/subagents/types.js";
 import { runSingleTool } from "../../src/agent/turn/tool-execution/single-tool.js";
@@ -11,7 +11,7 @@ import { SUBAGENT_TOOL_NAMES } from "../../src/tools/definitions/subagents.js";
 import { createToolRouting } from "../../src/agent/turn/tool-routing.js";
 import { composeTurnMessages } from "../../src/agent/turn/setup/turn-messages.js";
 import { buildTurnHistory } from "../../src/agent/tool-call-parser.js";
-import type { ChatMessage } from "../../src/types.js";
+import type { ChatMessage, ToolCall } from "../../src/types.js";
 
 const run: SubagentRun = {
   id: "child-1", parentSessionId: "parent", title: "Inspect routes", prompt: "Find relevant routes",
@@ -332,5 +332,28 @@ describe("orchestration cache prefix", () => {
       expect(definitions.some((definition) => definition.name === name)).toBe(true);
       expect(getCompactToolDefinitions().some((definition) => definition.name === name)).toBe(true);
     }
+  });
+});
+
+describe("main agent git commands while shared writers are live", () => {
+  const live = { hasSharedWriters: true } as unknown as SubagentManager;
+  const idle = { hasSharedWriters: false } as unknown as SubagentManager;
+  const shell = (command: string): ToolCall => ({ name: "shell.exec", args: { command } });
+  const refusal = (subcommand: string): string =>
+    `Blocked while subagents edit the shared tree: git ${subcommand} can overwrite their files. Wait for them to settle or stop them.`;
+
+  it("refuses git stash and git commit while a shared child is live and allows git status", () => {
+    expect(sharedTreeGitRefusal(live, shell("git stash"))).toBe(refusal("stash"));
+    expect(sharedTreeGitRefusal(live, shell('git commit -am "wip"'))).toBe(refusal("commit"));
+    expect(sharedTreeGitRefusal(live, shell("cd src && sh -c 'git checkout -- .'"))).toBe(refusal("checkout"));
+    expect(sharedTreeGitRefusal(live, { name: "terminal.send", args: { id: "t1", text: "git reset --hard" } })).toBe(refusal("reset"));
+    for (const command of ["git status", "git stash list", "git diff --stat", "git log --oneline", "git add src/a.ts"]) {
+      expect(sharedTreeGitRefusal(live, shell(command))).toBeUndefined();
+    }
+  });
+
+  it("refuses nothing without live shared children", () => {
+    expect(sharedTreeGitRefusal(idle, shell("git stash"))).toBeUndefined();
+    expect(sharedTreeGitRefusal(undefined, shell('git commit -m "x"'))).toBeUndefined();
   });
 });

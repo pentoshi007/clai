@@ -92,6 +92,14 @@ async function unignoredPaths(top: string, excludes: readonly string[], env: Nod
   return excludes.filter(path => !ignored.has(normalize(path)));
 }
 
+const PATHSPEC_ARGUMENT_LIMIT = 64;
+
+function addCommand(excluded: readonly string[]): { readonly args: readonly string[]; readonly input?: Buffer } {
+  const pathspecs = [".", ...excluded];
+  if (excluded.length <= PATHSPEC_ARGUMENT_LIMIT) return { args: ["add", "-A", "--", ...pathspecs] };
+  return { args: ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], input: Buffer.from(`${pathspecs.join("\0")}\0`) };
+}
+
 export async function snapshotTree(top: string, excludes: readonly string[], signal?: AbortSignal): Promise<string> {
   const scratch = join(subagentWorktreeRoot(), ".index");
   await mkdir(scratch, { recursive: true });
@@ -105,17 +113,21 @@ export async function snapshotTree(top: string, excludes: readonly string[], sig
     }
     const env = { GIT_INDEX_FILE: index };
     const excluded = (await unignoredPaths(top, excludes, env, signal)).map(path => `:(exclude,literal)${path}`);
-    await git(["add", "-A", "--", ".", ...excluded], { cwd: top, env, signal });
+    const { args, input } = addCommand(excluded);
+    await runGit(args, { cwd: top, env, signal, input });
     return await git(["write-tree"], { cwd: top, env, signal });
   } finally {
     await rm(index, { force: true }).catch(() => undefined);
   }
 }
 
-async function captureBase(top: string, signal: AbortSignal): Promise<string> {
+export function dataDirExcludes(top: string): string[] {
   const dataRel = relative(top, getDataDir());
-  const excludes = dataRel && !dataRel.startsWith("..") && !isAbsolute(dataRel) ? [dataRel.split(sep).join("/")] : [];
-  const tree = await snapshotTree(top, excludes, signal);
+  return dataRel && !dataRel.startsWith("..") && !isAbsolute(dataRel) ? [dataRel.split(sep).join("/")] : [];
+}
+
+async function captureBase(top: string, signal: AbortSignal): Promise<string> {
+  const tree = await snapshotTree(top, dataDirExcludes(top), signal);
   const head = await git(["rev-parse", "--verify", "--quiet", "HEAD"], { cwd: top, signal, allowCodes: [1] });
   return git(["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", "clai subagent base"], {
     cwd: top, env: GIT_IDENTITY, signal,

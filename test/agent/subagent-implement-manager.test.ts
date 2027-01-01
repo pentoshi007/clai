@@ -10,7 +10,7 @@ import { gitExecutable } from "../../src/os/git-executable.js";
 import { FileGuard, fileVersions } from "../../src/tools/fs/file-versions.js";
 import { fileKey } from "../../src/tools/fs.js";
 import { claimRegistry } from "../../src/agent/subagents/claims.js";
-import { sharedTreeEnv } from "../../src/agent/subagents/tools.js";
+import { sharedTreeEnv, sharedTreeGitRefusal } from "../../src/agent/subagents/tools.js";
 import { restoreSubagentRun, sanitizeSubagentRun } from "../../src/store/subagents.js";
 
 vi.mock("node:child_process", async (load) => {
@@ -379,6 +379,23 @@ describe("implementation subagents in the manager", () => {
     worktree.manager.start(implement("db", "src/db"));
     await settle();
     expect(sharedTreeEnv(worktree.manager, shell)).toEqual({});
+  });
+
+  it("refuses the main agent's git stash and commit only while a shared writer runs", async () => {
+    const shared = harness(undefined, "developer", "shared");
+    const stash = { name: "shell.exec", args: { command: "git stash" } };
+    const commit = { name: "shell.exec", args: { command: 'git commit -m "wip"' } };
+    const run = shared.manager.start(implement("auth", "src/auth"));
+    await settle();
+    expect(sharedTreeGitRefusal(shared.manager, stash)).toBe("Blocked while subagents edit the shared tree: git stash can overwrite their files. Wait for them to settle or stop them.");
+    expect(sharedTreeGitRefusal(shared.manager, commit)).toContain("git commit can overwrite their files");
+    shared.work[0]!.resolve(REPORT);
+    await shared.manager.wait(run.id);
+    expect([sharedTreeGitRefusal(shared.manager, stash), sharedTreeGitRefusal(shared.manager, commit)]).toEqual([undefined, undefined]);
+    const worktree = harness();
+    worktree.manager.start(implement("db", "src/db"));
+    await settle();
+    expect(sharedTreeGitRefusal(worktree.manager, stash)).toBeUndefined();
   });
 });
 

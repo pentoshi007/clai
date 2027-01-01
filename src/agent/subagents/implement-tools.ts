@@ -14,6 +14,8 @@ import { checkChildEngagement, NO_ENGAGEMENT, withEngagementNote, type ChildEnga
 import type { SubagentSibling, SubagentToolAuthorizer, SubagentWorkspace } from "./types.js";
 import type { ClaimPorts } from "./claims.js";
 import type { ChangeJournal } from "./change-journal.js";
+import { isWorkerInspection } from "./inspection.js";
+import type { SharedCommandOutcome, SharedCommands } from "./shared-commands.js";
 import type { MutationTool } from "../../tools/fs/file-versions.js";
 import { isLinkedPath, rewriteWorkspaceCommand, sourcePath, sourceWorkspaceCommand, workspacePath } from "./workspace.js";
 
@@ -56,6 +58,7 @@ export interface ImplementCallContext {
   readonly grantClaims?: ClaimPorts["grant"] | undefined;
   readonly claimOwner?: ClaimPorts["ownerOf"] | undefined;
   readonly journal?: ChangeJournal | undefined;
+  readonly commands?: SharedCommands | undefined;
 }
 
 interface WriteTarget {
@@ -283,6 +286,16 @@ function ownerNote(context: ImplementCallContext, call: ToolCall): string | unde
 const withNote = (result: ToolResult, note: string | undefined): ToolResult =>
   note ? { ...result, output: `${result.output}\n${note}` } : result;
 
+const sharedCommand = (context: ImplementCallContext, call: ToolCall): SharedCommands | undefined =>
+  call.name === "shell.exec" && !isWorkerInspection(call) ? context.commands : undefined;
+
+async function runCall(context: ImplementCallContext, call: ToolCall, execute: ReadOnlyRegistry, options: ToolRunOptions): Promise<SharedCommandOutcome<ToolResult>> {
+  const confirmed = !MUTATIONS.has(call.name) && call.name !== "shell.exec" && readsInsideWorkspace(context, call);
+  const work = () => execute(call, { ...options, ...(confirmed ? { confirmed: true } : {}) });
+  const commands = sharedCommand(context, call);
+  return commands ? commands.run(String(call.args.command), "shell", work, options.signal) : { result: await work() };
+}
+
 export async function executeImplementCall(
   context: ImplementCallContext,
   call: ToolCall,
@@ -297,12 +310,11 @@ export async function executeImplementCall(
   const clearance = context.engagement ? await checkChildEngagement(call, context.engagement) : NO_ENGAGEMENT;
   try {
     const claimed = await grantWrite(context, call);
-    const confirmed = !MUTATIONS.has(call.name) && call.name !== "shell.exec" && readsInsideWorkspace(context, call);
-    const result = await execute(call, { ...options, ...(confirmed ? { confirmed: true } : {}) });
+    const { result, note } = await runCall(context, call, execute, options);
     if (result.ok && MUTATIONS.has(call.name)) recordMutations(context, call);
     options.signal?.throwIfAborted();
-    const noted = withNote(withNote(workerToolResult(call.name, result), claimed ?? ownerNote(context, call)), context.journal?.takeNotice());
-    return withEngagementNote(noted, clearance);
+    const notes = [claimed ?? ownerNote(context, call), note, context.journal?.takeNotice()];
+    return withEngagementNote(notes.reduce(withNote, workerToolResult(call.name, result)), clearance);
   } finally {
     clearance.release();
   }

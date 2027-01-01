@@ -82,12 +82,11 @@ function gitActionRewrites(subcommand: string, args: readonly string[]): boolean
   return GIT_REWRITES.has(subcommand);
 }
 
-function gitRefusal(args: readonly PermissionWord[]): string | undefined {
+function gitRewrite(args: readonly PermissionWord[]): string | undefined {
   const index = gitSubcommandIndex(args);
   if (index < 0) return undefined;
   const subcommand = args[index]!.value;
-  const rest = args.slice(index + 1).map(({ value }) => value);
-  return gitActionRewrites(subcommand, rest) ? gitRefusalText(subcommand) : undefined;
+  return gitActionRewrites(subcommand, args.slice(index + 1).map(({ value }) => value)) ? subcommand : undefined;
 }
 
 function pythonModuleAction(args: readonly string[]): string | undefined {
@@ -139,21 +138,21 @@ function nestedScript(name: string, args: readonly PermissionWord[], windowsShel
   return flag < 0 ? undefined : literalText(args.slice(flag + 1));
 }
 
-function wordsRefusal(words: readonly PermissionWord[], context: ChildCommandContext, depth: number): string | undefined {
+type CommandCheck = (name: string, args: readonly PermissionWord[]) => string | undefined;
+
+function wordsVerdict(words: readonly PermissionWord[], check: CommandCheck, windowsShell: boolean, depth: number): string | undefined {
   const plain = withoutRedirects(words);
   const head = commandIndex(plain);
   const name = commandName(plain[head]).replace(/\.cmd$/, "");
   const args = plain.slice(head + 1);
-  const refusal = name === "git" ? gitRefusal(args) : undefined;
-  if (refusal) return refusal;
-  if (context.isolation === "worktree" && changesDependencies(name, args.map(({ value }) => value))) return DEPENDENCY_REFUSAL;
-  if (depth >= MAX_DEPTH) return undefined;
+  const verdict = check(name, args);
+  if (verdict !== undefined || depth >= MAX_DEPTH) return verdict;
   for (const delegated of delegatedCommandWords(name, args)) {
-    const nested = wordsRefusal(delegated, context, depth + 1);
-    if (nested) return nested;
+    const nested = wordsVerdict(delegated, check, windowsShell, depth + 1);
+    if (nested !== undefined) return nested;
   }
-  const script = nestedScript(name, args, context.windowsShell);
-  return script === undefined ? undefined : commandRefusal(script, { ...context, windowsShell: name === "cmd" }, depth + 1);
+  const script = nestedScript(name, args, windowsShell);
+  return script === undefined ? undefined : commandVerdict(script, check, name === "cmd", depth + 1);
 }
 
 function heredocRunsInShell(segments: readonly PermissionSegment[], index: number): boolean {
@@ -163,19 +162,34 @@ function heredocRunsInShell(segments: readonly PermissionSegment[], index: numbe
   return pipedIntoShell || SHELLS.has(commandName(own.words[commandIndex(own.words)]));
 }
 
-function heredocRefusal(segments: readonly PermissionSegment[], index: number, context: ChildCommandContext, depth: number): string | undefined {
+function heredocVerdict(segments: readonly PermissionSegment[], index: number, check: CommandCheck, windowsShell: boolean, depth: number): string | undefined {
   const body = segments[index]!.heredoc;
   if (body === undefined || depth >= MAX_DEPTH || !heredocRunsInShell(segments, index)) return undefined;
-  return commandRefusal(body, context, depth + 1);
+  return commandVerdict(body, check, windowsShell, depth + 1);
 }
 
-function commandRefusal(command: string, context: ChildCommandContext, depth: number): string | undefined {
-  const { segments } = permissionShellSyntax(command, { windowsShell: context.windowsShell });
+function commandVerdict(command: string, check: CommandCheck, windowsShell: boolean, depth: number): string | undefined {
+  const { segments } = permissionShellSyntax(command, { windowsShell });
   for (const [index, segment] of segments.entries()) {
-    const refusal = wordsRefusal(segment.words, context, depth) ?? heredocRefusal(segments, index, context, depth);
-    if (refusal) return refusal;
+    const verdict = wordsVerdict(segment.words, check, windowsShell, depth) ?? heredocVerdict(segments, index, check, windowsShell, depth);
+    if (verdict !== undefined) return verdict;
   }
   return undefined;
+}
+
+const gitRewriteCheck: CommandCheck = (name, args) => name === "git" ? gitRewrite(args) : undefined;
+
+export function rewritingGitSubcommand(command: string, windowsShell: boolean): string | undefined {
+  return commandVerdict(command, gitRewriteCheck, windowsShell, 0);
+}
+
+function childCheck(isolation: ChildCommandContext["isolation"]): CommandCheck {
+  return (name, args) => {
+    const git = gitRewriteCheck(name, args);
+    if (git !== undefined) return gitRefusalText(git);
+    const worktreeInstall = isolation === "worktree" && changesDependencies(name, args.map(({ value }) => value));
+    return worktreeInstall ? DEPENDENCY_REFUSAL : undefined;
+  };
 }
 
 function ownedTargetRefusal(command: string, context: ChildCommandContext): string | undefined {
@@ -191,5 +205,5 @@ function ownedTargetRefusal(command: string, context: ChildCommandContext): stri
 }
 
 export function childCommandRefusal(command: string, context: ChildCommandContext): string | undefined {
-  return commandRefusal(command, context, 0) ?? ownedTargetRefusal(command, context);
+  return commandVerdict(command, childCheck(context.isolation), context.windowsShell, 0) ?? ownedTargetRefusal(command, context);
 }

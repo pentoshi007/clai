@@ -64,6 +64,7 @@ async function keepCopy(target: JournalTarget, path: string, current: CurrentFil
 
 async function revertPath(target: JournalTarget, path: string, absolute: string, signal?: AbortSignal): Promise<Outcome> {
   const entry = target.index.files[path]!;
+  if (entry.foreign) return "kept";
   const current = await currentFile(absolute);
   if (sameContent(current.state, entry.before)) return "unchanged";
   const replacement = await replacementFor(target, entry, current, signal);

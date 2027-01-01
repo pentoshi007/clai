@@ -18,6 +18,7 @@ export interface JournalEntry {
   readonly before: JournalState;
   after?: JournalState | undefined;
   readonly via: JournalVia;
+  readonly foreign?: true | undefined;
   additions?: number | undefined;
   deletions?: number | undefined;
 }

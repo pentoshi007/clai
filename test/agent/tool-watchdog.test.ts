@@ -117,6 +117,34 @@ describe("tool watchdog", () => {
     }
   });
 
+  it("does not count a suspended wait against the stall and hard budgets", async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const notices: string[] = [];
+      const guard = watchdog(controller, notices, { stallBudgetMs: 3_000, hardBudgetMs: 5_000, graceMs: 1_000 });
+      let resume!: () => void;
+      guard.resetStallTimer();
+      const pending = guard.run(() => {
+        resume = guard.suspend();
+        return new Promise<ToolResult>(() => {});
+      });
+      vi.advanceTimersByTime(60_000);
+      expect(controller.signal.aborted).toBe(false);
+      resume();
+      vi.advanceTimersByTime(2_999);
+      expect(controller.signal.aborted).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(controller.signal.aborted).toBe(true);
+      vi.advanceTimersByTime(1_000);
+      await expect(pending).resolves.toMatchObject({ exitCode: 124 });
+      expect(notices[0]).toBe("shell.exec has been running for >3s without output — cancelling stalled tool");
+      guard.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("force-settles after an external abort that the tool ignores", async () => {
     vi.useFakeTimers();
     try {

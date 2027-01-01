@@ -17,6 +17,7 @@ import { isReadOnlyMcpAgentTool, mcpAgentOutput, runMcpAgentTool } from "../turn
 import type { HackerScopeGuard } from "./hacker-scope-guard.js";
 import type { HackerSubagentRole } from "./hacker-types.js";
 import type { ClaimPorts } from "./claims.js";
+import type { SharedCommands } from "./shared-commands.js";
 import { linkedWriteRefusal } from "./implement-tools.js";
 import { scopeContains } from "./scope.js";
 import type { SubagentToolAuthorizer, SubagentWorkspace } from "./types.js";
@@ -37,13 +38,16 @@ export interface SubagentMcpOptions {
   readonly role?: HackerSubagentRole | undefined;
   readonly authorize?: SubagentToolAuthorizer | undefined;
   readonly scopeGuard?: HackerScopeGuard | undefined;
-  readonly claims?: (Pick<ClaimPorts, "check" | "grant"> & { readonly workspace: SubagentWorkspace }) | undefined;
+  readonly claims?: (Pick<ClaimPorts, "check" | "grant"> & { readonly workspace: SubagentWorkspace; readonly commands?: SharedCommands | undefined }) | undefined;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const deniedResult = (output: string): ToolResult => ({ ok: false, exitCode: 1, output });
+
+const withNote = (result: ToolResult, note: string | undefined): ToolResult =>
+  note ? { ...result, output: `${result.output}\n${note}` } : result;
 
 function absolutePathArguments(args: Record<string, unknown>): string[] {
   return PATH_ARGUMENTS.flatMap((name) => {
@@ -166,11 +170,13 @@ export class SubagentMcp {
     const refusal = await this.approvalRefusal(tool.canonicalName, args);
     if (refusal) return refusal;
     const note = await this.claimStep(claimed, "grant");
-    const result = await this.scoped.callTool(tool.canonicalName, args, {
+    const work = () => this.scoped.callTool(tool.canonicalName, args, {
       ...(options.signal ? { signal: options.signal } : {}),
       ...(options.onOutput ? { onProgress: (message: string) => options.onOutput?.(message, "stdout") } : {}),
     });
-    return note ? { ...result, output: `${result.output}\n${note}` } : result;
+    const commands = claimed.length ? this.options.claims?.commands : undefined;
+    const outcome = commands ? await commands.run(tool.canonicalName, "mcp", work, options.signal) : { result: await work() };
+    return [note, outcome.note].reduce(withNote, outcome.result);
   }
 
   private claimedPaths(tool: McpToolMetadata, args: Record<string, unknown>): string[] {

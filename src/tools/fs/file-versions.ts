@@ -108,7 +108,7 @@ export class FileGuard {
   private readonly stamps = new Map<string, FileStamp>();
 
   constructor(
-    private readonly agent: string,
+    readonly agent: string,
     private readonly versions: FileVersions,
     private readonly journal?: { before(path: string): Promise<void>; after(path: string): Promise<void> },
   ) {}

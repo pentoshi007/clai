@@ -12,7 +12,10 @@ import { isImplementMutation } from "./implement-tools.js";
 import { resolve } from "node:path";
 import { resolveToolPath } from "../project-root.js";
 import { mutationPaths, SHELL_TOOLS, shellWrites } from "./write-boundary.js";
-import { SHARED_TREE_ENV } from "./child-shell-policy.js";
+import { rewritingGitSubcommand, SHARED_TREE_ENV } from "./child-shell-policy.js";
+import { claimRoot } from "./claims.js";
+import { acquireVerificationLane, laneHolder, laneNotice } from "./verification-lane.js";
+import { isReadOnlyShellCall } from "../../tools/read-only-shell.js";
 import type { ToolRunOptions } from "../../tools/tool-types.js";
 import { awaitsPauseDecision, needsSubagentAttention, subagentAwaitsIntegration } from "./attention.js";
 import { waitUntilSteered, type SteerInbox } from "../turn/steering.js";
@@ -143,6 +146,29 @@ export function subagentResult(run: SubagentRun, offset = 0, length = 24_000, ac
 
 export function sharedTreeEnv(manager: SubagentManager | undefined, call: ToolCall): Pick<ToolRunOptions, "env"> {
   return call.name === "shell.exec" && manager?.hasSharedWriters ? { env: SHARED_TREE_ENV } : {};
+}
+
+export function sharedTreeGitRefusal(manager: SubagentManager | undefined, call: ToolCall): string | undefined {
+  const command = call.name === "terminal.send" ? call.args.text : call.args.command;
+  if (!manager?.hasSharedWriters || !SHELL_TOOLS.has(call.name) || typeof command !== "string") return undefined;
+  const subcommand = rewritingGitSubcommand(command, process.platform === "win32");
+  if (subcommand === undefined) return undefined;
+  return `Blocked while subagents edit the shared tree: git ${subcommand} can overwrite their files. Wait for them to settle or stop them.`;
+}
+
+const foregroundCommand = (call: ToolCall): boolean =>
+  call.name === "shell.exec" && typeof call.args.command === "string" && call.args.background !== "always" && call.args.responder !== true;
+
+export async function withMainVerificationLane<T>(manager: SubagentManager | undefined, call: ToolCall, signal: AbortSignal, notify: (text: string) => void, work: () => Promise<T>): Promise<T> {
+  if (!manager?.hasSharedWriters || !foregroundCommand(call) || isReadOnlyShellCall(call)) return work();
+  const cwd = typeof call.args.cwd === "string" && call.args.cwd ? call.args.cwd : ".";
+  const holder = laneHolder("the main agent", String(call.args.command));
+  const release = await acquireVerificationLane(claimRoot(resolveToolPath(cwd)), holder, signal, (current) => notify(laneNotice(current)));
+  try {
+    return await work();
+  } finally {
+    release();
+  }
 }
 
 export function subagentWriteOwner(manager: SubagentManager | undefined, call: ToolCall): Pick<SubagentRun, "id" | "title" | "role"> | undefined {

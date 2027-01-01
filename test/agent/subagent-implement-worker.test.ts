@@ -256,5 +256,6 @@ describe("implementation subagent worker", () => {
     expect(vi.mocked(runToolCall).mock.calls.map(([call]) => call.args.command)).toEqual(["echo x > src/own.ts"]);
     const results = requests[1]!.messages.filter((message) => message.role === "tool").map((message) => message.content);
     expect(results.join("\n")).toContain(`Write denied: ${join(cwd, "src/db/schema.ts")} belongs to subagent "Database layer" (other). Ask the parent with main.send instead of editing it.`);
+    expect(results.find((content) => content.includes("Wrote file"))).toContain("Shell edits are not journaled here, so discard cannot revert them. Prefer the fs tools.");
   });
 });
