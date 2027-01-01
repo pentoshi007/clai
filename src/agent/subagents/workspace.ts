@@ -253,90 +253,178 @@ async function applyWrite(plan: PlannedWrite): Promise<void> {
   }
 }
 
-export async function integrateSubagentWorkspace(workspace: SubagentWorkspace, options: {
+interface IntegrateOptions {
   readonly label: string;
   readonly scope?: readonly string[] | undefined;
   readonly force?: boolean | undefined;
   readonly hold?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
-}): Promise<SubagentIntegration> {
+}
+
+type IntegrationSummary = Pick<SubagentIntegration, "files" | "patch" | "patchTruncated">;
+
+interface ChangeFacts {
+  readonly change: RawChange;
+  readonly target: string;
+  readonly base: string | undefined;
+  readonly child: string | undefined;
+  readonly symlink: boolean;
+  readonly executable: boolean | undefined;
+}
+
+type ChangePlan =
+  | { readonly kind: "write"; readonly write: PlannedWrite; readonly markers: boolean }
+  | { readonly kind: "unchanged" }
+  | { readonly kind: "conflict" }
+  | { readonly kind: "submodule" };
+
+interface MergePlan {
+  readonly writes: PlannedWrite[];
+  readonly conflicts: string[];
+  readonly markers: string[];
+  readonly unresolved: string[];
+  readonly skipped: string[];
+}
+
+const MAX_LISTED_STRAYS = 20;
+
+function changeSummary(captured: CapturedChanges): IntegrationSummary {
+  return { files: Object.freeze(captured.files), patch: captured.patch || undefined, patchTruncated: captured.patchTruncated || undefined };
+}
+
+function partitionByScope(raw: readonly RawChange[], scope: readonly string[] | undefined, source: string): { readonly inside: RawChange[]; readonly strays: RawChange[] } {
+  const inside: RawChange[] = [];
+  const strays: RawChange[] = [];
+  for (const change of raw) (scope && !scopeContains(scope, join(source, change.path)) ? strays : inside).push(change);
+  return { inside, strays };
+}
+
+function strayField(strays: readonly RawChange[]): Pick<SubagentIntegration, "strays"> {
+  return strays.length ? { strays: Object.freeze(strays.map((change) => change.path)) } : {};
+}
+
+function heldStrays(summary: IntegrationSummary, merged: number, strays: readonly RawChange[]): SubagentIntegration {
+  const listed = strays.slice(0, MAX_LISTED_STRAYS).map((change) => change.path).join(", ");
+  const more = strays.length > MAX_LISTED_STRAYS ? ` and ${strays.length - MAX_LISTED_STRAYS} more` : "";
+  return Object.freeze({
+    status: "held", ...summary, ...strayField(strays),
+    detail: `Merged ${merged} files in scope. Held ${strays.length} outside scope: ${listed}${more}. Apply to include them or discard to drop them.`,
+  });
+}
+
+function changeFacts(workspace: SubagentWorkspace, change: RawChange): ChangeFacts {
+  const symlink = change.newMode === "120000" || change.oldMode === "120000";
+  const modeKept = change.status === "D" || symlink || change.oldMode === change.newMode;
+  return {
+    change, target: join(workspace.source, change.path), symlink,
+    base: change.status === "A" ? undefined : change.oldSha,
+    child: change.status === "D" ? undefined : change.newSha,
+    executable: modeKept ? undefined : change.newMode === "100755",
+  };
+}
+
+async function plannedWrite(workspace: SubagentWorkspace, facts: ChangeFacts, sha: string | undefined, signal?: AbortSignal): Promise<PlannedWrite> {
+  const link = facts.change.newMode === "120000";
+  const content = sha === undefined ? null : link ? await blob(workspace, sha, signal) : await smudged(workspace, facts.change.path, sha, signal);
+  return { path: facts.target, symlink: link, executable: facts.executable, content };
+}
+
+function modeOnly(facts: ChangeFacts): ChangePlan {
+  if (facts.executable === undefined || facts.child === undefined) return { kind: "unchanged" };
+  return { kind: "write", write: { path: facts.target, symlink: false, executable: facts.executable }, markers: false };
+}
+
+async function textInputs(workspace: SubagentWorkspace, facts: ChangeFacts, ours: MainState, signal?: AbortSignal) {
+  const oursSha = ours.kind === "entry" && !ours.link ? ours.sha : undefined;
+  if (facts.symlink || !oursSha || !facts.base || !facts.child) return undefined;
+  const [mine, base, theirs] = await Promise.all([blob(workspace, oursSha, signal), blob(workspace, facts.base, signal), blob(workspace, facts.child, signal)]);
+  return isText(mine) && isText(base) && isText(theirs) ? { mine, base, theirs } : undefined;
+}
+
+async function mergeChange(workspace: SubagentWorkspace, facts: ChangeFacts, ours: MainState, options: IntegrateOptions): Promise<ChangePlan> {
+  const inputs = await textInputs(workspace, facts, ours, options.signal);
+  if (!inputs) return { kind: "conflict" };
+  const merged = await mergeText(inputs.mine, inputs.base, inputs.theirs, options.label, options.signal);
+  if (merged.conflicts && !options.force) return { kind: "conflict" };
+  const write = await plannedWrite(workspace, facts, await storeBlob(workspace, merged.text, options.signal), options.signal);
+  return { kind: "write", write, markers: merged.conflicts > 0 };
+}
+
+async function planChange(workspace: SubagentWorkspace, change: RawChange, options: IntegrateOptions): Promise<ChangePlan> {
+  if (change.oldMode === "160000" || change.newMode === "160000") return { kind: "submodule" };
+  const facts = changeFacts(workspace, change);
+  await checkWorkspaceTarget(workspace.source, facts.target, true);
+  const ours = await mainState(workspace, change.path, options.signal);
+  if (ours.kind === "directory") return { kind: "conflict" };
+  const oursSha = ours.kind === "missing" ? undefined : ours.sha;
+  if (oursSha === facts.child) return modeOnly(facts);
+  if (oursSha === facts.base) return { kind: "write", write: await plannedWrite(workspace, facts, facts.child, options.signal), markers: false };
+  return mergeChange(workspace, facts, ours, options);
+}
+
+function recordPlan(merge: MergePlan, path: string, planned: ChangePlan): void {
+  if (planned.kind === "submodule") merge.skipped.push(path);
+  if (planned.kind === "conflict") {
+    merge.conflicts.push(path);
+    merge.unresolved.push(path);
+  }
+  if (planned.kind !== "write") return;
+  merge.writes.push(planned.write);
+  if (!planned.markers) return;
+  merge.conflicts.push(path);
+  merge.markers.push(path);
+}
+
+async function planChanges(workspace: SubagentWorkspace, changes: readonly RawChange[], options: IntegrateOptions): Promise<MergePlan> {
+  const merge: MergePlan = { writes: [], conflicts: [], markers: [], unresolved: [], skipped: [] };
+  for (const change of changes) {
+    options.signal?.throwIfAborted();
+    recordPlan(merge, change.path, await planChange(workspace, change, options));
+  }
+  return merge;
+}
+
+function conflictResult(summary: IntegrationSummary, merge: MergePlan, force: boolean): SubagentIntegration {
+  const detail = merge.skipped.length ? `Submodule pointer changes require manual review: ${merge.skipped.join(", ")}`
+    : force ? "Binary or structural conflicts require manual resolution. No changes were applied." : undefined;
+  return Object.freeze({ status: "conflict", ...summary, conflicts: Object.freeze([...merge.conflicts, ...merge.skipped]), detail });
+}
+
+function appliedResult(summary: IntegrationSummary, merge: MergePlan): SubagentIntegration {
+  return Object.freeze({
+    status: "applied", ...summary,
+    ...(merge.conflicts.length ? { conflicts: Object.freeze(merge.conflicts) } : {}),
+    ...(merge.markers.length ? { markers: Object.freeze(merge.markers) } : {}),
+  });
+}
+
+async function applyPlans(workspace: SubagentWorkspace, writes: readonly PlannedWrite[]): Promise<void> {
+  for (const write of writes) {
+    await checkWorkspaceTarget(workspace.source, write.path, write.content !== undefined);
+    await applyWrite(write);
+  }
+}
+
+export async function integrateSubagentWorkspace(workspace: SubagentWorkspace, options: IntegrateOptions): Promise<SubagentIntegration> {
   if (workspace.isolation === "shared") return Object.freeze({ status: "direct", files: Object.freeze([]) });
   if (!(await exists(workspace.checkout))) {
     return Object.freeze({ status: "failed", files: Object.freeze([]), detail: "The isolated checkout no longer exists; its changes cannot be integrated." });
   }
   const captured = await captureChanges(workspace, options.signal);
-  const summary = { files: Object.freeze(captured.files), patch: captured.patch || undefined, patchTruncated: captured.patchTruncated || undefined };
+  const summary = changeSummary(captured);
   if (!captured.raw.length) return Object.freeze({ status: "none", ...summary });
-  const scope = options.scope;
-  const outside = scope && captured.raw.find(change => !scopeContains(scope, join(workspace.source, change.path)));
-  if (outside) return Object.freeze({ status: "held", ...summary,
-    detail: `Not merged: ${outside.path} is outside the assigned scope. Review and remove out-of-scope changes before applying, or discard.` });
-  if (options.hold) return Object.freeze({ status: "held", ...summary });
-  const plans: PlannedWrite[] = [];
-  const conflicts: string[] = [];
-  const markers: string[] = [];
-  const skipped: string[] = [];
-  for (const change of captured.raw) {
-    options.signal?.throwIfAborted();
-    if (change.oldMode === "160000" || change.newMode === "160000") {
-      skipped.push(change.path);
-      continue;
-    }
-    const target = join(workspace.source, change.path);
-    await checkWorkspaceTarget(workspace.source, target, true);
-    const baseSha = change.status === "A" ? undefined : change.oldSha;
-    const childSha = change.status === "D" ? undefined : change.newSha;
-    const symlinkChange = change.newMode === "120000" || change.oldMode === "120000";
-    const executable = change.status === "D" || symlinkChange || change.oldMode === change.newMode ? undefined : change.newMode === "100755";
-    const plan = async (sha: string | undefined): Promise<PlannedWrite> => ({
-      path: target, symlink: change.newMode === "120000", executable,
-      content: sha === undefined ? null : change.newMode === "120000" ? await blob(workspace, sha, options.signal) : await smudged(workspace, change.path, sha, options.signal),
-    });
-    const ours = await mainState(workspace, change.path, options.signal);
-    if (ours.kind === "directory") {
-      conflicts.push(change.path);
-      continue;
-    }
-    const oursSha = ours.kind === "missing" ? undefined : ours.sha;
-    if (oursSha === childSha) {
-      if (executable !== undefined && childSha !== undefined) plans.push({ path: target, symlink: false, executable });
-      continue;
-    }
-    if (oursSha === baseSha) {
-      plans.push(await plan(childSha));
-      continue;
-    }
-    if (!symlinkChange && oursSha && baseSha && childSha && ours.kind === "entry" && !ours.link) {
-      const [mine, base, theirs] = await Promise.all([oursSha, baseSha, childSha].map((sha) => blob(workspace, sha, options.signal)));
-      if (isText(mine!) && isText(base!) && isText(theirs!)) {
-        const merged = await mergeText(mine!, base!, theirs!, options.label, options.signal);
-        if (merged.conflicts === 0 || options.force) {
-          if (merged.conflicts) {
-            conflicts.push(change.path);
-            markers.push(change.path);
-          }
-          plans.push(await plan(await storeBlob(workspace, merged.text, options.signal)));
-          continue;
-        }
-      }
-    }
-    conflicts.push(change.path);
-  }
-  const unresolved = conflicts.filter(path => !markers.includes(path));
-  if (unresolved.length || skipped.length) {
-    const detail = skipped.length ? `Submodule pointer changes require manual review: ${skipped.join(", ")}`
-      : options.force ? "Binary or structural conflicts require manual resolution. No changes were applied." : undefined;
-    return Object.freeze({ status: "conflict", ...summary, conflicts: Object.freeze([...conflicts, ...skipped]), detail });
-  }
-  for (const write of plans) {
-    await checkWorkspaceTarget(workspace.source, write.path, write.content !== undefined);
-    await applyWrite(write);
-  }
-  return Object.freeze({
-    status: "applied", ...summary,
-    ...(conflicts.length ? { conflicts: Object.freeze(conflicts) } : {}),
-    ...(markers.length ? { markers: Object.freeze(markers) } : {}),
-  });
+  const { inside, strays } = partitionByScope(captured.raw, options.force ? undefined : options.scope, workspace.source);
+  if (options.hold) return Object.freeze({ status: "held", ...summary, ...strayField(strays) });
+  const merge = await planChanges(workspace, inside, options);
+  if (merge.unresolved.length || merge.skipped.length) return conflictResult(summary, merge, options.force === true);
+  await applyPlans(workspace, merge.writes);
+  return strays.length ? heldStrays(summary, inside.length, strays) : appliedResult(summary, merge);
+}
+
+export function discardedFiles(integration: SubagentIntegration | undefined): readonly SubagentFileChange[] {
+  const strays = new Set(integration?.strays ?? []);
+  const files = integration?.files ?? [];
+  return strays.size ? Object.freeze(files.filter((file) => strays.has(file.path))) : files;
 }
 
 export async function removeSubagentWorkspace(workspace: SubagentWorkspace): Promise<void> {

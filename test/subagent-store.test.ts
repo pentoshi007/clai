@@ -78,6 +78,16 @@ Ordinary \path`;
     expect(restoreSubagentRun({ ...paused, status: "running" }, "parent")).toBeUndefined();
   });
 
+  it("round-trips held strays and rejects malformed stray lists", () => {
+    const { store } = fixture();
+    const workspace = { isolation: "worktree" as const, source: "/repo", checkout: "/data/worktrees/x/child", cwd: "/data/worktrees/x/child", base: "a".repeat(40) };
+    const integration = { status: "held" as const, files: [{ path: "src/b/two.ts.snap", change: "added" as const }], strays: ["src/b/two.ts.snap"] };
+    store.save(run({ mode: "implement", scope: ["/repo/src/a"], workspace, integration }));
+    expect(store.load("parent")[0]?.integration).toEqual(integration);
+    expect(restoreSubagentRun({ ...run(), workspace, integration: { ...integration, strays: [""] } }, "parent")).toBeUndefined();
+    expect(restoreSubagentRun({ ...run(), workspace, integration: { ...integration, strays: "src/b" } }, "parent")).toBeUndefined();
+  });
+
   it("round-trips a chosen model and effort and drops malformed ones", () => {
     const { store } = fixture();
     const choices = { chosenRoute: { provider: "openai" as const, model: "chosen" }, chosenThinking: { enabled: true, effort: "high" as const } };

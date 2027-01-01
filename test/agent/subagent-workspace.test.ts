@@ -92,17 +92,61 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
     expect(git(repo, "show", `${next}:b.txt`)).toBe("updated");
   });
 
-  it("bounds a large patch preview and never applies an out-of-scope change, even on forced apply", async () => {
+  it("bounds a large patch preview, merges in-scope changes and holds strays until apply", async () => {
     const workspace = await prepare("scope");
     writeFileSync(join(workspace.checkout, "a.txt"), "large\n".repeat(65_536));
     writeFileSync(join(workspace.checkout, "b.txt"), "outside\n");
-    for (const force of [false, true]) {
-      const result = await integrateSubagentWorkspace(workspace, { label: "worker", scope: [join(repo, "a.txt")], force });
-      expect(result).toMatchObject({ status: "held", patchTruncated: true, detail: expect.stringContaining("b.txt") });
-      expect(result.patch?.length).toBeLessThanOrEqual(16_000);
-      expect(readFileSync(join(repo, "b.txt"), "utf8")).toBe("uncommitted\n");
-      expect(readFileSync(join(repo, "a.txt"), "utf8")).toMatch(/^one/);
-    }
+    const scope = [join(repo, "a.txt")];
+    const held = await integrateSubagentWorkspace(workspace, { label: "worker", scope });
+    expect(held).toMatchObject({ status: "held", patchTruncated: true, strays: ["b.txt"] });
+    expect(held.patch?.length).toBeLessThanOrEqual(16_000);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("large\n".repeat(65_536));
+    expect(readFileSync(join(repo, "b.txt"), "utf8")).toBe("uncommitted\n");
+    const applied = await integrateSubagentWorkspace(workspace, { label: "worker", scope, force: true });
+    expect(applied.status).toBe("applied");
+    expect(readFileSync(join(repo, "b.txt"), "utf8")).toBe("outside\n");
+  });
+
+  it("merges the in-scope file of a run that also produced a stray, then applies the stray", async () => {
+    const workspace = await prepare("strays-1");
+    mkdirSync(join(workspace.checkout, "src", "a"), { recursive: true });
+    mkdirSync(join(workspace.checkout, "src", "b"), { recursive: true });
+    writeFileSync(join(workspace.checkout, "src", "a", "one.ts"), "export const one = 1;\n");
+    writeFileSync(join(workspace.checkout, "src", "b", "two.ts.snap"), "snapshot\n");
+    const scope = [join(repo, "src", "a")];
+    const held = await integrateSubagentWorkspace(workspace, { label: "subagent:strays", scope });
+    expect(held).toMatchObject({
+      status: "held", strays: ["src/b/two.ts.snap"],
+      detail: "Merged 1 files in scope. Held 1 outside scope: src/b/two.ts.snap. Apply to include them or discard to drop them.",
+    });
+    expect(readFileSync(join(repo, "src", "a", "one.ts"), "utf8")).toBe("export const one = 1;\n");
+    expect(existsSync(join(repo, "src", "b", "two.ts.snap"))).toBe(false);
+    const applied = await integrateSubagentWorkspace(workspace, { label: "subagent:strays", scope, force: true });
+    expect(applied.status).toBe("applied");
+    expect(applied.files.map((file) => file.path).sort()).toEqual(["src/a/one.ts", "src/b/two.ts.snap"]);
+    expect(readFileSync(join(repo, "src", "b", "two.ts.snap"), "utf8")).toBe("snapshot\n");
+    expect(readFileSync(join(repo, "src", "a", "one.ts"), "utf8")).toBe("export const one = 1;\n");
+  });
+
+  it("writes nothing when an in-scope change conflicts next to a stray", async () => {
+    const workspace = await prepare("strays-2");
+    writeFileSync(join(workspace.checkout, "a.txt"), "one\nchild\nthree\nfour\nfive\n");
+    writeFileSync(join(workspace.checkout, "e.txt"), "stray\n");
+    writeFileSync(join(repo, "a.txt"), "one\nmain\nthree\nfour\nfive\n");
+    const result = await integrateSubagentWorkspace(workspace, { label: "subagent:test", scope: [join(repo, "a.txt")] });
+    expect(result).toMatchObject({ status: "conflict", conflicts: ["a.txt"] });
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\nmain\nthree\nfour\nfive\n");
+    expect(existsSync(join(repo, "e.txt"))).toBe(false);
+  });
+
+  it("merges nothing for an unfinished attempt and lists its strays", async () => {
+    const workspace = await prepare("strays-3");
+    writeFileSync(join(workspace.checkout, "a.txt"), "ONE\ntwo\nthree\nfour\nfive\n");
+    writeFileSync(join(workspace.checkout, "e.txt"), "stray\n");
+    const result = await integrateSubagentWorkspace(workspace, { label: "x", scope: [join(repo, "a.txt")], hold: true });
+    expect(result).toMatchObject({ status: "held", strays: ["e.txt"] });
+    expect(result.detail).toBeUndefined();
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\ntwo\nthree\nfour\nfive\n");
   });
 
   it("snapshots the working tree, links dependencies, and leaves the user's index untouched", async () => {

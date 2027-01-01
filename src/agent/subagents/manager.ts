@@ -35,6 +35,7 @@ import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY } from "./types.js";
 import { isSubagentContextLimit } from "./context-limit.js";
 import { excerpt, TOOL_ACTIVITY_CHARS, TOOL_ACTIVITY_LIMIT } from "./diagnostics.js";
 import {
+  discardedFiles,
   integrateSubagentWorkspace,
   prepareSubagentWorkspace,
   removeSubagentWorkspace,
@@ -1660,7 +1661,7 @@ export class SubagentManager {
   private async resolveWorkspace(workspace: SubagentWorkspace, run: SubagentRun, action: "apply" | "discard"): Promise<SubagentIntegration> {
     if (action === "discard") {
       await this.workspaces.remove(workspace);
-      return Object.freeze({ status: "discarded", files: run.integration?.files ?? [] });
+      return Object.freeze({ status: "discarded", files: discardedFiles(run.integration) });
     }
     const result = await this.workspaces.integrate(workspace, { label: `subagent:${run.title}`, scope: run.scope, force: true });
     await this.cleanupIntegratedWorkspace(workspace, result);

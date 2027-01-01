@@ -93,6 +93,7 @@ export interface SubagentIntegration {
   readonly files: readonly SubagentFileChange[];
   readonly conflicts?: readonly string[] | undefined;
   readonly markers?: readonly string[] | undefined;
+  readonly strays?: readonly string[] | undefined;
   readonly patch?: string | undefined;
   readonly patchTruncated?: boolean | undefined;
   readonly detail?: string | undefined;

@@ -1,6 +1,6 @@
 import type { ToolCall, ToolResult, ProviderId, SubagentResultReceipt } from "../../types.js";
 import type { SubagentManager } from "./manager.js";
-import { DEFAULT_SUBAGENT_CAPACITY, MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHARS, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, type SubagentMode, type SubagentRun } from "./types.js";
+import { DEFAULT_SUBAGENT_CAPACITY, MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHARS, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, type SubagentIntegration, type SubagentMode, type SubagentRun } from "./types.js";
 import { HACKER_CALL_LIMITS, isHackerRole, ORCHESTRATION_PHASES, type HackerSubagentRole, type OrchestrationPhase, type OrchestrationState, type ReviewVerdict, type TargetScopeClaim } from "./hacker-types.js";
 import { validTargetScope } from "./hacker-assignment.js";
 import { resolveRequiredReferences } from "./hacker-references.js";
@@ -93,11 +93,21 @@ function summary(run: SubagentRun) {
   };
 }
 
+function unintegratedView(run: SubagentRun) {
+  const settledCheckout = run.workspace?.isolation === "worktree" && run.status !== "running" && run.status !== "stopping";
+  return settledCheckout
+    ? { integration: { status: "held", note: "Changes were not integrated; apply or discard them with subagent.integrate.", checkout: run.workspace?.checkout } }
+    : {};
+}
+
+function strayView(integration: SubagentIntegration) {
+  const strays = integration.strays ?? [];
+  return strays.length ? { strays: strays.length, strayFiles: strays.slice(0, 4).map(path => excerpt(path, 160)) } : {};
+}
+
 function integrationView(run: SubagentRun) {
   const integration = run.integration;
-  if (!integration) return run.workspace?.isolation === "worktree" && run.status !== "running" && run.status !== "stopping"
-    ? { integration: { status: "held", note: "Changes were not integrated; apply or discard them with subagent.integrate.", checkout: run.workspace.checkout } }
-    : {};
+  if (!integration) return unintegratedView(run);
   const pending = subagentAwaitsIntegration(run);
   const guidance = {
     applied: integration.markers?.length ? "Resolve conflict markers before continuing." : "Merged. Review the changes.",
@@ -112,6 +122,7 @@ function integrationView(run: SubagentRun) {
     status: integration.status, note: guidance, fileCount: integration.files.length,
     files: integration.files.slice(0, 4).map(file => excerpt(file.path, 160)),
     conflicts: integration.conflicts?.length, markers: integration.markers?.length,
+    ...strayView(integration),
     ...(integration.detail ? { detail: excerpt(integration.detail, 320) } : {}),
     ...(pending && run.workspace ? { checkout: run.workspace.checkout } : {}),
     ...(integration.files.length || integration.patch ? { details: "subagent.read view=changes" } : {}),

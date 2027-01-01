@@ -9,7 +9,7 @@ import { deliveryEvidence } from "../agent/subagents/handoff.js";
 import { SUBAGENT_CALL_LIMITS, validWorkerRuntime } from "../agent/subagents/types.js";
 import { HACKER_CALL_LIMITS } from "../agent/subagents/hacker-types.js";
 import { sanitizeHackerFields, validHackerFields } from "../agent/subagents/hacker-assignment.js";
-import type { SubagentPause, SubagentEvent, SubagentIntegration, SubagentMessage, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
+import type { SubagentPause, SubagentEvent, SubagentFileChange, SubagentIntegration, SubagentMessage, SubagentRun, SubagentStore, SubagentWorkspace } from "../agent/subagents/types.js";
 import { redactSecrets } from "../llm/provider.js";
 import { sanitizeDisplayText } from "../ui-core/rendering/sanitize-display.js";
 import { getHistoryDir } from "./paths.js";
@@ -53,18 +53,26 @@ function validWorkspace(value: unknown): value is SubagentWorkspace {
     && (workspace.linked === undefined || pathList(workspace.linked, 256));
 }
 
+const FILE_CHANGE_KINDS = ["added", "modified", "deleted"];
+const optionalCount = (value: unknown): boolean => value === undefined || Number.isSafeInteger(value);
+const optionalPaths = (value: unknown): boolean => value === undefined || pathList(value, MAX_INTEGRATION_FILES);
+const optionalText = (value: unknown, maximum: number): boolean => value === undefined || (typeof value === "string" && value.length <= maximum);
+const optionalFlag = (value: unknown): boolean => value === undefined || typeof value === "boolean";
+
+function validFileChange(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const file = value as SubagentFileChange;
+  return pathText(file.path) && FILE_CHANGE_KINDS.includes(file.change) && optionalCount(file.additions) && optionalCount(file.deletions);
+}
+
+const validFiles = (value: unknown): boolean => Array.isArray(value) && value.length <= MAX_INTEGRATION_FILES && value.every(validFileChange);
+
 function validIntegration(value: unknown): value is SubagentIntegration {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const integration = value as SubagentIntegration;
-  return INTEGRATION_STATUSES.includes(integration.status)
-    && Array.isArray(integration.files) && integration.files.length <= MAX_INTEGRATION_FILES
-    && integration.files.every((file) => file && pathText(file.path) && ["added", "modified", "deleted"].includes(file.change)
-      && (file.additions === undefined || Number.isSafeInteger(file.additions)) && (file.deletions === undefined || Number.isSafeInteger(file.deletions)))
-    && (integration.conflicts === undefined || pathList(integration.conflicts, MAX_INTEGRATION_FILES))
-    && (integration.markers === undefined || pathList(integration.markers, MAX_INTEGRATION_FILES))
-    && (integration.patch === undefined || (typeof integration.patch === "string" && integration.patch.length <= MAX_PATCH_CHARS))
-    && (integration.patchTruncated === undefined || typeof integration.patchTruncated === "boolean")
-    && (integration.detail === undefined || (typeof integration.detail === "string" && integration.detail.length <= 4096));
+  return INTEGRATION_STATUSES.includes(integration.status) && validFiles(integration.files)
+    && [integration.conflicts, integration.markers, integration.strays].every(optionalPaths)
+    && optionalText(integration.patch, MAX_PATCH_CHARS) && optionalFlag(integration.patchTruncated) && optionalText(integration.detail, 4096);
 }
 
 function sanitizeWorkspace(workspace: SubagentWorkspace | undefined): SubagentWorkspace | undefined {
@@ -89,6 +97,7 @@ function sanitizeIntegration(integration: SubagentIntegration | undefined): Suba
     status: integration.status, files: Object.freeze(files),
     ...(integration.conflicts ? { conflicts: list(integration.conflicts) } : {}),
     ...(integration.markers ? { markers: list(integration.markers) } : {}),
+    ...(integration.strays ? { strays: list(integration.strays) } : {}),
     ...(patch ? { patch } : {}),
     ...(integration.patchTruncated ? { patchTruncated: true } : {}),
     ...(integration.detail ? { detail: sanitizeSubagentText(integration.detail).slice(0, 4096) } : {}),
