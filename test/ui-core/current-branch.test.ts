@@ -9,7 +9,8 @@ import { currentGitBranch } from "../../src/ui-core/current-branch.js";
 
 vi.mock("../../src/os/git-executable.js", () => ({ gitExecutable: vi.fn() }));
 
-const git = findExecutableSync("git");
+const { resolveGitExecutable } = await vi.importActual<typeof import("../../src/os/git-executable.js")>("../../src/os/git-executable.js");
+const git = resolveGitExecutable(process.platform, findExecutableSync("git"));
 
 describe.skipIf(!git)("current git branch of the status rows", () => {
   let repo: string;

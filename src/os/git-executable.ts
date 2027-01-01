@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { posix } from "node:path";
+import { posix, win32 } from "node:path";
 import { findExecutableSync } from "./command.js";
 
 const DARWIN_SHIM = "/usr/bin/git";
@@ -21,16 +21,20 @@ function darwinDeveloperDirs(): string[] {
   return dirs.filter((dir): dir is string => Boolean(dir));
 }
 
+const developerDir = (dir: string): string => /\.app\/?$/.test(dir) ? posix.join(dir, "Contents", "Developer") : dir;
+
 export function resolveGitExecutable(
   platform: NodeJS.Platform,
   found: string | undefined,
   options: { readonly developerDirs?: readonly string[]; readonly exists?: (file: string) => boolean } = {},
 ): string | undefined {
+  const paths = platform === "win32" ? win32 : posix;
+  if (found !== undefined && !paths.isAbsolute(found)) return paths.resolve(found);
   if (platform !== "darwin" || found !== DARWIN_SHIM) return found;
   const exists = options.exists ?? existsSync;
   return (options.developerDirs ?? darwinDeveloperDirs())
     .filter((dir) => posix.isAbsolute(dir))
-    .map((dir) => posix.join(dir, "usr", "bin", "git"))
+    .map((dir) => posix.join(developerDir(dir), "usr", "bin", "git"))
     .find((git) => git !== DARWIN_SHIM && exists(git));
 }
 

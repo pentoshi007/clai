@@ -1,3 +1,4 @@
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findExecutableSync } from "../../src/os/command.js";
 import { gitExecutable, resolveGitExecutable } from "../../src/os/git-executable.js";
@@ -51,6 +52,16 @@ describe("resolveGitExecutable", () => {
 
   it("uses the Command Line Tools when nothing else is configured", () => {
     expect(resolveGitExecutable("darwin", SHIM, { exists: installed(TOOLS) })).toBe("/Library/Developer/CommandLineTools/usr/bin/git");
+  });
+
+  it("reads an Xcode app bundle in DEVELOPER_DIR as its Contents/Developer directory", () => {
+    vi.stubEnv("DEVELOPER_DIR", "/Applications/Xcode-beta.app");
+    expect(resolveGitExecutable("darwin", SHIM, { exists: installed(SELECTED) })).toBe(gitIn(SELECTED));
+    expect(resolveGitExecutable("darwin", SHIM, { developerDirs: ["/Applications/Xcode-beta.app/"], exists: installed(SELECTED) })).toBe(gitIn(SELECTED));
+  });
+
+  it("makes a git found through a relative PATH entry absolute", () => {
+    expect(resolveGitExecutable(process.platform, join("tools", "git"))).toBe(resolve("tools", "git"));
   });
 
   it("never returns the shim itself and ignores relative developer directories", () => {
