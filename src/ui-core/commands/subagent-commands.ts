@@ -303,10 +303,19 @@ function controlSubagent({ session }: AppServices, action: SubagentControl, id: 
   }
 }
 
+function resolvedCleanly(integration: SubagentRun["integration"]): boolean {
+  if (integration?.status === "applied") return !integration.markers?.length;
+  return integration?.status === "direct" && !integration.conflicts?.length;
+}
+
+function resolvedNotice(run: SubagentRun, action: SubagentIntegrateAction): string {
+  const parts = [...subagentRunTags(run).slice(1), run.integration?.detail].filter(Boolean);
+  return `${run.title} · ${parts.join(" · ") || run.integration?.status || action}`;
+}
+
 function resolveSubagentChanges({ session }: AppServices, action: SubagentIntegrateAction, id: string): void {
   void session.integrateSubagent(id, action).then(
-    (run) => session.notice(run.integration?.status === "applied" && !run.integration.markers?.length ? "info" : "warn",
-      `${run.title} · ${subagentRunTags(run).slice(1).join(" · ") || run.integration?.status || action}`),
+    (run) => session.notice(resolvedCleanly(run.integration) ? "info" : "warn", resolvedNotice(run, action)),
     (error: unknown) => session.notice("warn", errorText(error)),
   );
 }
@@ -324,7 +333,7 @@ function subagentOptions(services: AppServices, manager: OrchestrationManager): 
       return {
         value: run.id, label: run.title, active: viewed === run.id, ...STATUS_ICON[run.status],
         description: [
-          services.agents.label(run.id), run.status, ...subagentRunTags(run), subagentDurationLabel(run, now),
+          services.agents.label(run.id), run.status, ...subagentRunTags(run, manager.runningElsewhere(run.id)), subagentDurationLabel(run, now),
           run.id, `attempt ${run.attempt}`, `${provider}/${model}`,
         ].filter(Boolean).join(" · "),
       };

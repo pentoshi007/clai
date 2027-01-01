@@ -15,6 +15,10 @@ function run(extra: Partial<SubagentRun> = {}): SubagentRun {
 const infoValue = (snapshot: SubagentRun, label: string): string | undefined =>
   agentInfoRows(snapshot, 1000).find((row) => row.label === label)?.value;
 
+const sharedTree = { isolation: "shared" as const, source: "/workspace", checkout: "/workspace", cwd: "/workspace/pkg" };
+const worktree = { isolation: "worktree" as const, source: "/workspace", checkout: "/tmp/checkout", cwd: "/tmp/checkout" };
+const twoFiles = [{ path: "src/a.ts", change: "modified" as const }, { path: "src/b.ts", change: "added" as const }];
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -67,6 +71,31 @@ describe("agent details", () => {
     expect(infoValue(resumed, "Recovery")).toBe("saved conversation checkpoint");
     expect(infoValue(run({ attempt: 2, recovery: "history" }), "Recovery")).toContain("exact checkpoint unavailable");
   });
+
+  it("shows claims, shared files, kept files and the shared tree for a reverted shared run (4.13)", () => {
+    const kept = "Kept 1 files changed by others after this child: src/b.ts.";
+    const reverted = run({
+      mode: "implement", status: "completed", workspace: sharedTree, claims: ["/workspace/src/extra.ts"], sharedFiles: ["/workspace/package.json"],
+      integration: { status: "discarded", files: twoFiles, conflicts: ["src/b.ts"], detail: kept },
+    });
+    expect(infoValue(reverted, "Workspace")).toBe("/workspace (shared tree)");
+    expect(infoValue(reverted, "Claims")).toBe("src/extra.ts");
+    expect(infoValue(reverted, "Shared")).toBe("package.json");
+    expect(infoValue(reverted, "Kept")).toBe("src/b.ts");
+    expect(infoValue(reverted, "Changes")).toBe(`changes reverted · 2 files · ${kept}`);
+    expect(infoValue({ ...reverted, integration: { status: "direct", files: twoFiles } }, "Changes"))
+      .toBe("edited the shared tree · /subagents discard reverts it · 2 files");
+  });
+
+  it("shows strays of a held worktree run and keeps its conflicts under Changes (4.13)", () => {
+    const held = run({ mode: "implement", status: "partial", workspace: worktree, integration: { status: "held", files: twoFiles, strays: ["docs/notes.md"] } });
+    expect(infoValue(held, "Strays")).toBe("docs/notes.md");
+    expect(infoValue(held, "Workspace")).toBe("/tmp/checkout (isolated worktree of /workspace)");
+    const conflict = { ...held, integration: { status: "conflict" as const, files: twoFiles, conflicts: ["src/b.ts"] } };
+    expect(infoValue(conflict, "Kept")).toBeUndefined();
+    expect(infoValue(conflict, "Changes")).toContain("conflicts: src/b.ts");
+    expect(infoValue({ ...held, integration: { status: "discarded", files: twoFiles } }, "Changes")).toBe("changes discarded · 2 files");
+  });
 });
 
 describe("implementation tags", () => {
@@ -79,6 +108,31 @@ describe("implementation tags", () => {
     expect(subagentRunTags(run({
       mode: "implement", workspace, status: "completed", integration: { status: "applied", files: [{ path: "a.ts", change: "added" }] },
     }))).toEqual(["implement", "merged 1 file"]);
+  });
+
+  it("tags shared runs, grown claims, held strays and reverts (4.13)", () => {
+    const shared = (extra: Partial<SubagentRun> = {}): SubagentRun => run({ mode: "implement", workspace: sharedTree, ...extra });
+    const settled = (integration: NonNullable<SubagentRun["integration"]>): SubagentRun => shared({ status: "completed", integration });
+    expect(subagentRunTags(shared())).toEqual(["implement", "shared"]);
+    expect(subagentRunTags(shared({ claims: ["/workspace/c.ts", "/workspace/d.ts"] }))).toEqual(["implement", "shared", "+2 claimed"]);
+    expect(subagentRunTags(run({ mode: "implement", workspace: worktree, status: "partial", integration: { status: "held", files: twoFiles, strays: ["docs/notes.md"] } })))
+      .toEqual(["implement", "held · 1 outside scope", "/subagents apply|discard"]);
+    expect(subagentRunTags(settled({ status: "direct", files: twoFiles }))).toEqual(["implement", "shared", "edited 2 files"]);
+    expect(subagentRunTags(settled({ status: "discarded", files: twoFiles }))).toEqual(["implement", "reverted"]);
+    expect(subagentRunTags(settled({ status: "discarded", files: twoFiles, conflicts: ["src/b.ts"] }))).toEqual(["implement", "reverted · 1 kept"]);
+    expect(subagentRunTags(run({ mode: "implement", workspace: worktree, status: "completed", integration: { status: "discarded", files: twoFiles } })))
+      .toEqual(["implement", "discarded"]);
+  });
+
+  it("shows a restored shared run as shared again and a run live elsewhere without actions (R4)", () => {
+    const restored = run({
+      mode: "implement", workspace: sharedTree, status: "completed",
+      integration: { status: "direct", files: twoFiles, detail: "Restored 2 files reverted by discard." },
+    });
+    expect(subagentRunTags(restored)).toEqual(["implement", "shared", "edited 2 files"]);
+    const held = run({ mode: "implement", workspace: worktree, status: "partial", integration: { status: "held", files: twoFiles }, inbox: [{ id: "m1", text: "hi", from: "user", timestamp: 1 }] });
+    expect(subagentRunTags(held, 4242)).toEqual(["implement", "elsewhere · pid 4242"]);
+    expect(subagentRunTags(run({ status: "stopped" }), 4242)).toEqual(["elsewhere · pid 4242"]);
   });
 });
 

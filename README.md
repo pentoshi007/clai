@@ -112,7 +112,7 @@ clai pairs **2 identities** with **3 modes**.
 - **49 model providers + rotation & fallback:** Store up to 10 keys/accounts per provider with automatic rotation on rate limits, quota, auth, or server errors. Enable cross-provider failover with `/fallback on` (restrict with `/freeonly on`).
 - **Goals (`/goal <condition>`):** Keeps working turn after turn until an evaluator confirms the condition holds.
 - **Persistent sessions (`/minimise`):** Detach while the agent keeps running; reattach later or from multiple terminals/SSH windows at once.
-- **Parallel subagents (`/orchestrator on`):** Delegate independent research or implementation tasks (1–15 workers, default 6; Git worktree isolation for edits).
+- **Parallel subagents (`/orchestrator on`):** Delegate independent research or implementation tasks (1–15 workers, default 6; workers share the tree and claim their files, with revertible edits and optional Git worktrees).
 - **Interactive terminals & background jobs:** Drive SSH, REPLs, debuggers, and DB consoles across turns. Eligible foreground commands move to Responder at timeout without restarting. Press `Ctrl+B` to move one sooner.
 - **[Browser automation](guides/usage.md#browser-automation):** `clai browser attach` verifies your running Chrome Default profile and pins one tab per agent. Supports batched actions, existing logins and local test-account TOTP; never silently switches profiles.
 - **MCP servers (`/mcp`):** Built-in `chrome`, `firefox`, `caido`, and `zap`, plus `burp-dast`, `gmail`, 12 catalog presets, and custom stdio/HTTP/SSE/OAuth servers.
@@ -142,7 +142,7 @@ Best starting combo: `clai` (`developer` + `agent`) + `.clai/context.md` + `/rtk
 | Workflow | Recommended setup |
 | --- | --- |
 | **Daily coding & bug fixes** | `developer` + `agent` + `.clai/context.md` + `/rtk on` + `@mcp:context7` |
-| **Large features / refactors** | `/plan` → review with `/view-plan` → `/implement` + `/orchestrator on` (`/orchestrator models`, Git worktrees isolate parallel edits) |
+| **Large features / refactors** | `/plan` → review with `/view-plan` → `/implement` + `/orchestrator on` (`/orchestrator models`; workers claim their files in the shared tree) |
 | **Unattended build/test loop** | `agent` + `/permissions auto-allow` (or `full-access`) + `/goal "all tests pass and npm run build exits 0"` + `/minimise` |
 | **Web UI & login verification** | `agent` + Chrome 144+ with `chrome://inspect/#remote-debugging` enabled + `agent-browser` 0.45.1+ |
 | **High-uptime / rate-limited APIs** | Repeat `clai set <provider>` (up to 10 keys) + `/fallback on` (+ `/freeonly on` for free-category fallback) |
