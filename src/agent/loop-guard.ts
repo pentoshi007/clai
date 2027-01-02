@@ -836,7 +836,7 @@ export class LoopGuard {
         kind: "unchanged-success",
         reason:
           `${name} completed with an empty result and identical arguments. ` +
-          "Do not repeat it unchanged; use a different action, wait for an observable state change, or provide one new structured retry reason.",
+          "Do not repeat it unchanged; use a different action or wait for an observable state change. If the repeat is intentional, call loop.reset first.",
       };
     }
 
@@ -851,7 +851,7 @@ export class LoopGuard {
         kind: "unchanged-success",
         reason:
           `${name} already completed with identical arguments. ` +
-          "Do not replay the exact same side effect without changing its arguments.",
+          "Do not replay the exact same side effect without changing its arguments. If the replay is intentional, call loop.reset first.",
       };
     }
 
@@ -890,7 +890,7 @@ export class LoopGuard {
         kind: "unchanged-success",
         reason:
           `${name} already completed with identical arguments and no observed state change. ` +
-          "Reuse the prior observation; choose a different action unless the job state, arguments, or retry reason changes.",
+          "Reuse the prior observation or choose a different action. If the repeat is intentional, call loop.reset first.",
       };
     }
 
@@ -942,7 +942,7 @@ export class LoopGuard {
         kind: "failed-retry",
         reason:
           `${name} previously failed with identical arguments, including in an interrupted turn. ` +
-          "Change the command/args, fix the environment, or provide one new structured retry reason.",
+          "Change the command/args or fix the environment. If the identical retry is intentional, call loop.reset first.",
       };
     }
 
@@ -969,7 +969,7 @@ export class LoopGuard {
         kind: "failed-retry",
         reason:
           `${name} failed with identical arguments and may have partially delivered its side effect. ` +
-          "Do not replay it without changed arguments or an explicit structured retry reason.",
+          "Do not replay it without changed arguments. If the replay is intentional and safe, call loop.reset first.",
       };
     }
     if (READ_ONLY_TOOLS.has(name) && !this.failedReadRetryUsed.has(sig)) {
@@ -992,7 +992,7 @@ export class LoopGuard {
     return {
       block: true,
       kind: "failed-retry",
-      reason: `${name} previously failed with identical arguments. Change the command/args, fix the environment, or provide a structured retry reason.`,
+      reason: `${name} previously failed with identical arguments. Change the command/args or fix the environment. If the identical retry is intentional, call loop.reset first.`,
     };
   }
 

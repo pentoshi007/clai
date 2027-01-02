@@ -8,8 +8,9 @@ import type { SubagentAssignment, SubagentRun, SubagentWorkerInput } from "../..
 import { HistoryTokenMeter } from "../../src/agent/subagents/worker-history.js";
 import { FileSubagentStore, SUBAGENT_LIMITS } from "../../src/store/subagents.js";
 import type { ChatMessage } from "../../src/types.js";
+import { useSubagentProject } from "../helpers/subagent-project-hooks.js";
 
-const assignment: SubagentAssignment = { title: "Inspect", prompt: "Read a module", cwd: process.cwd(), provider: "openai", model: "test" };
+const assignment: SubagentAssignment = { title: "Inspect", prompt: "Read a module", cwd: useSubagentProject(), provider: "openai", model: "test" };
 
 describe("subagent resource bounds", () => {
   it("counts private tool output but keeps it off fallback routes and out of retained history", () => {

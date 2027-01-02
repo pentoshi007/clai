@@ -36,7 +36,7 @@ import {
 import { createSessionPolicy, isAbortError, type SessionPolicy } from "../../agent/session-policy.js";
 import { resetSecurityReminderState } from "../../agent/security-reminders.js";
 import { promptCacheReading } from "../../llm/prompt-cache-observation.js";
-import { SubagentManager } from "../../agent/subagents/manager.js";
+import { SubagentManager, type SubagentStopOutcome } from "../../agent/subagents/manager.js";
 import { claimDiscardedAttemptUsage, knownAttemptUsage, type OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import { getActiveProjectRoot } from "../../agent/project-root.js";
 import type { McpRuntime } from "../../mcp/runtime.js";
@@ -907,6 +907,7 @@ export class SessionController implements Disposable {
 
   private activateUserWork(): void {
     this.responder?.activate();
+    this.subagentsValue.resumeDraining();
     this.subagentDelivery.activate();
     this.loopRecovery.clear();
   }
@@ -1076,6 +1077,7 @@ export class SessionController implements Disposable {
 
   messageSubagent(id: string, text: string): void {
     this.actionableSubagent(id);
+    this.subagentsValue.resumeDraining();
     this.subagentsValue.send(id, { text, from: "user" });
     this.subagentDelivery.activate();
   }
@@ -1084,8 +1086,8 @@ export class SessionController implements Disposable {
     this.subagentsValue.pause(id);
   }
 
-  stopSubagent(id: string): void {
-    this.subagentsValue.stop(id, undefined, "user");
+  stopSubagent(id: string): SubagentStopOutcome {
+    return this.subagentsValue.stop(id, undefined, "user");
   }
 
   restartSubagent(id: string): void {
@@ -1521,16 +1523,15 @@ export class SessionController implements Disposable {
     this.prompts.preservePendingPriority();
     this.turn.abort();
     this.compactAbort?.abort();
-    const children = this.subagentsValue.list().filter((run) => run.status === "running");
-    for (const child of children) this.subagentsValue.stop(child.id);
+    const stopped = this.subagentsValue.stopAll();
     this.notifyState();
     const [jobs, interactive] = await Promise.all([
       this.deps.jobs?.cancelAll(this.sessionIdValue),
       this.deps.interactiveSessions?.cancelOwner(this.sessionIdValue),
     ]);
     const result = mergeCancelAllResult(jobs, interactive);
-    return children.length > 0
-      ? { ...result, output: `${result.output}\nRequested stop for ${children.length} subagent(s).` }
+    return stopped > 0
+      ? { ...result, output: `${result.output}\nRequested stop for ${stopped} subagent(s).` }
       : result;
   }
 

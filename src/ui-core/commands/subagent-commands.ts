@@ -15,6 +15,7 @@ import {
 import { subagentDurationLabel } from "../rendering/duration.js";
 import { MAIN_AGENT_ID } from "../agents/agent-id.js";
 import { subagentRoute } from "../agents/subagent-session.js";
+import { SUBAGENT_STOP_NOTICE } from "../agents/subagent-stop-notice.js";
 
 const STATUS_ICON: Readonly<Record<SubagentStatus, { readonly icon: string; readonly tone: PickerOptionTone }>> = {
   running: { icon: "⟳", tone: "warn" },
@@ -293,14 +294,23 @@ function controlSubagent({ session }: AppServices, action: SubagentControl, id: 
     const manager = session.subagents;
     if ((action === "send" || action === "restart") && !manager.enabled) throw new Error("Orchestration is off. Use /orchestrator on first.");
     if (!manager.has(id)) throw new Error(`Unknown subagent: ${id}`);
-    if (action === "send") session.messageSubagent(id, message);
-    else if (action === "pause") session.pauseSubagent(id);
-    else if (action === "stop") session.stopSubagent(id);
-    else session.restartSubagent(id);
-    session.notice("info", `${CONTROL_NOTICE[action]} · ${id}`);
+    runControl(session, action, id, message);
   } catch (error) {
     session.notice("warn", errorText(error));
   }
+}
+
+function runControl(session: AppServices["session"], action: SubagentControl, id: string, message: string): void {
+  if (action === "send") session.messageSubagent(id, message);
+  else if (action === "pause") session.pauseSubagent(id);
+  else if (action === "stop") return noticeStop(session, id);
+  else session.restartSubagent(id);
+  session.notice("info", `${CONTROL_NOTICE[action]} · ${id}`);
+}
+
+function noticeStop(session: AppServices["session"], id: string): void {
+  const notice = SUBAGENT_STOP_NOTICE[session.stopSubagent(id)];
+  session.notice(notice.level, `${notice.text} · ${id}`);
 }
 
 function resolvedCleanly(integration: SubagentRun["integration"], action: SubagentIntegrateAction): boolean {

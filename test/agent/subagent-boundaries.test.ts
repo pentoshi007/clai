@@ -10,8 +10,9 @@ import { runSubagentTool } from "../../src/agent/subagents/tools.js";
 import type { SubagentWorkerInput } from "../../src/agent/subagents/types.js";
 import { SubagentInbox } from "../../src/agent/turn/subagent-inbox.js";
 import type { SteerInbox } from "../../src/agent/turn/steering.js";
+import { useSubagentProject } from "../helpers/subagent-project-hooks.js";
 
-const assignment = { title: "Inspect", prompt: "Find the caller", cwd: process.cwd(), provider: "openai" as const, model: "test" };
+const assignment = { title: "Inspect", prompt: "Find the caller", cwd: useSubagentProject(), provider: "openai" as const, model: "test" };
 const signal = new AbortController().signal;
 const shell = (command: string) => ({ name: "shell.exec", args: { command } });
 

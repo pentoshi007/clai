@@ -3,7 +3,7 @@ import type { ToolCall, ToolResult } from "../../types.js";
 import { boundedOutput, executeReadOnlyCall, prepareReadOnlyCall, TOOL_OUTPUT_LIMIT } from "./read-only-tools.js";
 import { executeImplementCall, prepareImplementCall, type ImplementCallContext } from "./implement-tools.js";
 import { executeHackerCall, prepareHackerCall, type HackerCallContext } from "./hacker-tools.js";
-import { researchReadIdentity, type ReadIdentity, type ResearchEvidence } from "./research-evidence.js";
+import { versionedReadIdentity, type ReadIdentity, type ResearchEvidence } from "./research-evidence.js";
 import { isSessionTool, type SessionTools } from "./session-tools.js";
 import { isSubagentMcpCallName, type SubagentMcp } from "./worker-mcp.js";
 import { settleOperation } from "./worker-stream.js";
@@ -134,7 +134,7 @@ export class WorkerTools {
     if (mcpOutcome) return mcpOutcome;
     const safe = await this.prepareScopedCall(call);
     signal.throwIfAborted();
-    const read = research && researchReadIdentity(safe);
+    const read = research && await versionedReadIdentity(safe);
     const cached = research?.reuse(read);
     if (cached) return { result: cached };
     dispatched();

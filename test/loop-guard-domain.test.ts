@@ -29,6 +29,19 @@ describe("loop guard semantics", () => {
     expect(guard.shouldBlock("shell.exec", args, { retryReason: { code: "", detail: "" } }).block).toBe(true);
   });
 
+  it("names loop.reset in the identical-retry block, and loop.reset unlocks the retry", () => {
+    const guard = new LoopGuard();
+    const args = { command: "build" };
+    guard.recordAttempt(0, "shell.exec", args, false, 1, "failed");
+    guard.recordAttempt(1, "shell.exec", args, false, 1, "failed");
+    const blocked = guard.shouldBlock("shell.exec", args);
+    expect(blocked).toMatchObject({ block: true, kind: "failed-retry" });
+    expect(blocked.reason).toContain("call loop.reset first");
+    expect(blocked.reason).not.toContain("retry reason");
+    guard.resetAllSequenceCounts();
+    expect(guard.shouldBlock("shell.exec", args).block).toBe(false);
+  });
+
   it("canonicalizes command whitespace and never blocks successful re-reads", () => {
     const guard = new LoopGuard();
     guard.recordAttempt(1, "fs.read", { path: "a" }, true);

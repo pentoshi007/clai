@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CompletionRequest, CompletionResult } from "../../src/types.js";
 import { runAgent, createSessionPolicy } from "../../src/modes/agent.js";
 import { SubagentManager } from "../../src/agent/subagents/manager.js";
+import { useSubagentProject } from "../helpers/subagent-project-hooks.js";
 
+const projectCwd = useSubagentProject();
 const stream = vi.hoisted(() => vi.fn());
 
 vi.mock("../../src/llm/router.js", async (importOriginal) => ({
@@ -29,7 +31,7 @@ describe("parent turn subagent delivery", () => {
     } });
     managers.push(manager);
     manager.setEnabled(true);
-    const { id } = manager.start({ ...route, title: "Research", prompt: "Inspect the export", cwd: process.cwd() });
+    const { id } = manager.start({ ...route, title: "Research", prompt: "Inspect the export", cwd: projectCwd });
     expect((await manager.wait(id)).status).toBe("paused");
     const session = createSessionPolicy(manager.parentSessionId);
     session.subagents = manager;
@@ -61,7 +63,7 @@ describe("parent turn subagent delivery", () => {
     });
     managers.push(manager);
     manager.setEnabled(true);
-    manager.start({ title: "Research", prompt: "Inspect the delegated implementation", provider: "openai", model: "gpt-4o-mini", cwd: process.cwd() });
+    manager.start({ title: "Research", prompt: "Inspect the delegated implementation", provider: "openai", model: "gpt-4o-mini", cwd: projectCwd });
     const session = createSessionPolicy(manager.parentSessionId);
     session.subagents = manager;
     let delivered = false;

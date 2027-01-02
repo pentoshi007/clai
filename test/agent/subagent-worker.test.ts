@@ -296,6 +296,19 @@ describe("isolated read-only subagent worker", () => {
     expect(repair.content).toContain(`Tool call not run: ${problem}`);
   });
 
+  it("reads a changed file again instead of reusing the stale excerpt", async () => {
+    const read = completion('```tool\n{"name":"fs.read","args":{"path":"src/example.ts"}}\n```');
+    vi.mocked(streamWithProvider)
+      .mockResolvedValueOnce(read)
+      .mockImplementationOnce(async () => {
+        await writeFile(join(cwd, "src", "example.ts"), "export const answer = 43;\n");
+        return read;
+      })
+      .mockResolvedValueOnce(completion());
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    expect(runToolCall).toHaveBeenCalledTimes(2);
+  });
+
   it("uses independent child affinity without inheriting parent messages", async () => {
     const affinities: string[] = [];
     vi.mocked(streamWithProvider).mockImplementation(async (request) => {

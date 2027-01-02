@@ -485,6 +485,7 @@ class ToolExecution {
       outcomeState: deps.outcomeState, maxSteps: deps.maxSteps, codingSession: deps.codingSession(), identity: deps.session.identity,
       attemptCount: attempt => deps.loopGuard.getAttemptCount(attempt.name, attempt.args), moveTurn: deps.moveTurn,
       deferMessage: message => deps.deferredPostToolMessages.push(message),
+      hasPlan: () => Boolean(deps.toolState.pendingSessionStatePlan?.tasks.length),
     }, deps.toolState, { call, result, toolEventId, artifactPath, dispatchedTaskId, probeStateKey: stateKey });
     await saveOutcomeState(deps.outcomeState);
     deps.loopGuard.recordAttempt(deps.step(), call.name, call.args, result.ok, result.exitCode, result.output, stateKey ? { stateKey } : undefined);

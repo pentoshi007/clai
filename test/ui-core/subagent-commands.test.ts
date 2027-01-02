@@ -46,7 +46,7 @@ function fixture() {
     setOrchestrationEnabled: vi.fn((enabled: boolean) => current.setEnabled(enabled)),
     messageSubagent: vi.fn((id: string, text: string) => { current.send(id, { text, from: "user" }); }),
     pauseSubagent: vi.fn((id: string) => { current.pause(id); }),
-    stopSubagent: vi.fn((id: string) => { current.stop(id, undefined, "user"); }),
+    stopSubagent: vi.fn((id: string) => current.stop(id, undefined, "user")),
     restartSubagent: vi.fn((id: string) => { current.restart(id); }),
     integrateSubagent: vi.fn(async (id: string, action: "apply" | "discard") => ({
       ...current.get(id)!, status: "completed" as const, mode: "implement" as const, integration: { status: action === "apply" ? "applied" as const : "discarded" as const, files: [] },
@@ -263,6 +263,20 @@ describe("shared orchestration commands", () => {
     await flush();
     expect(f.workers.get(id)?.followup).toEqual({ prompt: "Report only the missing evidence", from: "user" });
     expect(f.manager.get(id)?.attempt).toBe(2);
+  });
+
+  it("says a merging agent stops after integration and a finished one has nothing to stop", async () => {
+    const f = fixture();
+    const { id } = f.manager.start(assignment);
+    await flush();
+    f.stopSubagent.mockReturnValueOnce("integrating");
+    await f.dispatch(`/subagents stop ${id}`);
+    expect(f.notice).toHaveBeenLastCalledWith("warn", `Merging completed changes; stop after integration · ${id}`);
+    await f.dispatch(`/subagents stop ${id}`);
+    expect(f.notice).toHaveBeenLastCalledWith("info", `Stop requested · ${id}`);
+    await flush();
+    await f.dispatch(`/subagents stop ${id}`);
+    expect(f.notice).toHaveBeenLastCalledWith("warn", `Not running; nothing to stop · ${id}`);
   });
 
   it("switches between live agents and the main agent without cancelling work", async () => {

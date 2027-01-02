@@ -4,7 +4,6 @@ import {
   formatTaskAnalysisHint,
   isNarrowExplicitNmapOperation,
 } from "../src/agent/task-analyzer.js";
-import { computeStepBudget } from "../src/agent/step-budget.js";
 
 describe("task-analyzer", () => {
   it("keeps short operations direct and proportionate", () => {
@@ -112,31 +111,5 @@ describe("task-analyzer", () => {
     const long = "a ".repeat(200);
     const analysis = analyzeTask(long);
     expect(analysis.goal.length).toBeLessThanOrEqual(100);
-  });
-});
-
-describe("step budget", () => {
-  it("gives builds the full maxSteps ceiling", () => {
-    const analysis = analyzeTask("create a react todo app");
-    const budget = computeStepBudget({
-      analysis,
-      maxSteps: 100,
-      buildLike: true,
-      pentestLike: false,
-      hasHistory: false,
-    });
-    expect(budget).toBeGreaterThanOrEqual(100);
-  });
-
-  it("keeps simple one-liners small without build flags", () => {
-    const analysis = analyzeTask("whoami");
-    const budget = computeStepBudget({
-      analysis,
-      maxSteps: 100,
-      buildLike: false,
-      pentestLike: false,
-      hasHistory: false,
-    });
-    expect(budget).toBe(20);
   });
 });

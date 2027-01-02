@@ -13,6 +13,7 @@ export default defineConfig({
     // its modules load, so no test writes to (or races on) the developer's
     // real home-directory config/data. See test/vitest.setup.ts.
     setupFiles: ["./test/vitest.setup.ts"],
+    globalSetup: ["./test/global-setup.ts"],
     // Coverage is opt-in (`--coverage`) so the default suite keeps its
     // recorded runtime. The provider is pinned to the Vitest version in
     // package.json.

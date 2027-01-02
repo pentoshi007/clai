@@ -13,6 +13,8 @@ import { publishRouteReasoningVocabulary } from "../../llm/route-vocabulary.js";
 import { formatContextChip } from "../../llm/token-usage.js";
 import { getProviderModel } from "../../store/config.js";
 import type { ProviderId, ReasoningPreference } from "../../types.js";
+import type { SubagentStopOutcome } from "../../agent/subagents/manager.js";
+import { SUBAGENT_STOP_NOTICE } from "./subagent-stop-notice.js";
 
 const subagentSessions = new WeakSet<SessionController>();
 
@@ -72,6 +74,12 @@ function subagentState(base: SessionState, run: SubagentRun, queued: readonly st
   };
 }
 
+function noticeIntegrating(base: SessionController, outcome: SubagentStopOutcome): void {
+  if (outcome !== "integrating") return;
+  const notice = SUBAGENT_STOP_NOTICE.integrating;
+  base.notice(notice.level, notice.text);
+}
+
 export function createSubagentSession(base: SessionController, id: string, spool: OutputSpool, jobs?: JobsPort): SessionController {
   const run = (): SubagentRun | undefined => base.subagents.get(id);
   const queue = new WeakMap<readonly SubagentMessage[], readonly string[]>();
@@ -116,7 +124,7 @@ export function createSubagentSession(base: SessionController, id: string, spool
     },
     submit: async (text: string) => send(text),
     enqueue: send,
-    abort: () => attempt(() => base.stopSubagent(id)),
+    abort: () => attempt(() => noticeIntegrating(base, base.stopSubagent(id))),
     takeQueued: withdraw,
     removeQueued: withdraw,
     sendQueuedNow: () => base.notice("info", "The agent reads waiting messages at its next step"),

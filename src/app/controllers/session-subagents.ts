@@ -30,8 +30,10 @@ function hackerWakePrompt(manager: SubagentManager): string {
   return parts.join(" ");
 }
 
+const NO_PROGRESS_WAKE_LIMIT = 2;
+
 const undelivered = (manager: SubagentManager): readonly string[] => [
-  ...manager.pendingResults().map((run) => `${run.id}:${run.attempt}`),
+  ...manager.pendingResults().map((run) => `${run.id}:${run.attempt}:${run.reviewState ?? ""}`),
   ...manager.pendingMail().map(({ message }) => message.id),
 ];
 
@@ -43,6 +45,9 @@ export class SessionSubagents {
   private generation = 0;
   private wakeRequested = false;
   private wakeDrain: Promise<void> | undefined;
+  private readonly presented = new Set<string>();
+  private idleWakes = 0;
+  private halted = false;
 
   constructor(private readonly deps: SessionSubagentsDeps) {}
 
@@ -70,6 +75,9 @@ export class SessionSubagents {
   activate(): void {
     if (this.disposed) return;
     this.active = true;
+    this.presented.clear();
+    this.idleWakes = 0;
+    this.halted = false;
     this.scheduleWake();
   }
 
@@ -80,7 +88,7 @@ export class SessionSubagents {
   }
 
   scheduleWake(): void {
-    if (!this.active || this.disposed || !this.manager?.enabled) return;
+    if (!this.active || this.disposed || !this.manager?.enabled || !this.freshKeys(this.manager).length) return;
     this.wakeRequested = true;
     if (this.deps.isBusy() || this.wakeDrain) return;
     const generation = this.generation;
@@ -102,7 +110,7 @@ export class SessionSubagents {
     if (generation !== this.generation || !this.active || !manager?.enabled) return;
     if (this.deps.isBusy()) return;
     this.wakeRequested = false;
-    if (manager.parentSessionId !== this.deps.sessionId() || !undelivered(manager).length) return;
+    if (manager.parentSessionId !== this.deps.sessionId() || !this.freshKeys(manager).length) return;
     if (this.deps.hasQueuedWork()) {
       await this.deps.continueQueue();
       return;
@@ -110,12 +118,27 @@ export class SessionSubagents {
     await this.runWakeTurn(manager, generation);
   }
 
+  private freshKeys(manager: SubagentManager): readonly string[] {
+    if (this.halted) return [];
+    return undelivered(manager).filter((key) => !this.presented.has(key));
+  }
+
   private async runWakeTurn(manager: SubagentManager, generation: number): Promise<void> {
-    const pending = new Set(undelivered(manager));
+    const pending = undelivered(manager);
+    for (const key of pending) this.presented.add(key);
     const prompt = this.deps.hackerOrchestration?.() ? hackerWakePrompt(manager) : DEV_WAKE_PROMPT;
     const result = await this.deps.runTurn(prompt);
     if (generation !== this.generation) return;
-    this.wakeRequested = result.status === "completed" && undelivered(manager).some((key) => !pending.has(key));
+    this.settleWake(manager, pending, result.status);
+  }
+
+  private settleWake(manager: SubagentManager, pending: readonly string[], status: "completed" | "aborted" | "error"): void {
+    const remaining = new Set(undelivered(manager));
+    const progressed = pending.some((key) => !remaining.has(key));
+    if (progressed) this.presented.clear();
+    this.idleWakes = progressed ? 0 : this.idleWakes + 1;
+    this.halted = status === "error" || this.idleWakes >= NO_PROGRESS_WAKE_LIMIT;
+    this.wakeRequested = status === "completed" && this.freshKeys(manager).length > 0;
   }
 
   dispose(): void {

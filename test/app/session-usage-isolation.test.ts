@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionController } from "../../src/app/controllers/session-controller.js";
+import { useSubagentProject } from "../helpers/subagent-project-hooks.js";
 import { SessionUsageLedger, usageCacheHitRate } from "../../src/app/controllers/session-usage-ledger.js";
 import { formatSessionUsage } from "../../src/ui-core/rendering/format-usage.js";
 import { renderExitSummary } from "../../src/ui-core/rendering/exit-summary.js";
@@ -59,7 +60,7 @@ function session() {
   return value;
 }
 
-const assignment = { cwd: process.cwd(), provider: "codex" as const, model: "gpt-5.4" };
+const assignment = { cwd: useSubagentProject(), provider: "codex" as const, model: "gpt-5.4" };
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe("session usage attribution", () => {

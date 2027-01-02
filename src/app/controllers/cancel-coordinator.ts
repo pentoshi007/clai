@@ -27,6 +27,7 @@ export interface CancelCoordinatorSession {
   readonly subagents?: {
     list(): readonly { readonly id: string; readonly status: string }[];
     stop?(id: string): void;
+    stopAll?(): number;
   };
   getState(): {
     readonly running: boolean;
@@ -101,6 +102,7 @@ export class CancelCoordinator {
 
   stopSubagents(): number {
     const manager = this.deps.session.subagents;
+    if (manager?.stopAll) return manager.stopAll();
     if (!manager?.stop) return 0;
     const running = manager.list().filter((run) => run.status === "running");
     for (const run of running) manager.stop(run.id);

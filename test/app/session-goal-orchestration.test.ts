@@ -3,7 +3,9 @@ import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
 import { SessionController } from "../../src/app/controllers/session-controller.js";
 import { SessionSubagents } from "../../src/app/controllers/session-subagents.js";
 import { SubagentManager } from "../../src/agent/subagents/manager.js";
+import { useSubagentProject } from "../helpers/subagent-project-hooks.js";
 
+const projectCwd = useSubagentProject();
 const sessions: SessionController[] = [];
 const flush = async () => {
   for (let i = 0; i < 8; i += 1) await Promise.resolve();
@@ -34,7 +36,7 @@ describe("SessionSubagents pendingWake", () => {
     delivery.bind(manager);
     delivery.activate();
 
-    manager.start({ title: "Inspect", prompt: "Inspect code", cwd: process.cwd(), provider: "openai", model: "test" });
+    manager.start({ title: "Inspect", prompt: "Inspect code", cwd: projectCwd, provider: "openai", model: "test" });
     await flush();
     resolveWorker("Status: complete\n## Findings\nDone\n## Evidence\nsrc/a.ts:1\n## Next steps\nNone\n## Coverage gaps\nNone");
     await flush();

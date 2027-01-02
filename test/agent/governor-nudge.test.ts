@@ -36,7 +36,7 @@ function envelope(): OutcomeEnvelope {
   };
 }
 
-function makeWiring(codingSession: boolean): Wiring {
+function makeWiring(codingSession: boolean, hasPlan = false): Wiring {
   const deferred: ChatMessage[] = [];
   const state = {
     retryDependenciesChanged: false,
@@ -59,6 +59,7 @@ function makeWiring(codingSession: boolean): Wiring {
     attemptCount: () => 2,
     moveTurn: () => undefined,
     deferMessage: (message) => deferred.push(message),
+    hasPlan: () => hasPlan,
   };
   return { deferred, state, ports };
 }
@@ -93,11 +94,20 @@ describe("progress governor nudges", () => {
   });
 
   it("escalates the second fire instead of repeating the first note", () => {
-    const wiring = makeWiring(false);
+    const wiring = makeWiring(false, true);
     for (let step = 1; step <= 8; step += 1) runNoDelta(wiring, step);
     const notes = governorNotes(wiring);
     expect(notes[0]!.content).not.toContain("Update the plan");
     expect(notes[1]!.content).toContain("Update the plan");
+  });
+
+  it("gives no plan advice on the second fire when no plan exists", () => {
+    const wiring = makeWiring(false);
+    for (let step = 1; step <= 8; step += 1) runNoDelta(wiring, step);
+    const notes = governorNotes(wiring);
+    expect(notes).toHaveLength(2);
+    expect(notes[1]!.content).not.toMatch(/Update the plan|task\.(?:add|update)/);
+    expect(notes[1]!.content).toContain("most important unknown");
   });
 
   it("never overrides a user stop or continue prompt", () => {

@@ -9,8 +9,9 @@ import { SubagentInbox } from "../../src/agent/turn/subagent-inbox.js";
 import { createCompactionDurableEnvelopeBuilder } from "../../src/agent/turn/compaction-durable-envelope.js";
 import { FileSubagentStore } from "../../src/store/subagents.js";
 import type { ChatMessage, ToolCall } from "../../src/types.js";
+import { useSubagentProject } from "../helpers/subagent-project-hooks.js";
 
-const assignment = { title: "Route", prompt: "Verify the route", provider: "openai" as const, model: "test", cwd: process.cwd() };
+const assignment = { title: "Route", prompt: "Verify the route", provider: "openai" as const, model: "test", cwd: useSubagentProject() };
 const pause: SubagentPause = { status: "paused", reason: "tool_calls", elapsedMs: 71_000, toolCalls: 150, recentCalls: ["fs.read route.ts", "shell.exec rg api_key=test-key"] };
 const summary = "Status: partial\n## Findings\nFound route.\n## Evidence\nroute.ts:1\n## Next steps\nCheck consumer.\n## Coverage gaps\nConsumer not checked.\n" + "Evidence. ".repeat(5000);
 const budget = { maxRequestTokens: 2000, estimateTokens: (messages: ChatMessage[]) => messages.reduce((sum, m) => sum + m.content.length, 0) };

@@ -30,6 +30,7 @@ export interface OutcomeAccountingPorts {
   readonly attemptCount: (call: ToolCall) => number;
   readonly moveTurn: (to: "exploring", reason: string) => void;
   readonly deferMessage: (message: ChatMessage) => void;
+  readonly hasPlan?: (() => boolean) | undefined;
 }
 
 export interface OutcomeAccountingInput {
@@ -76,20 +77,22 @@ const applySuccess = (
 const isAutonomousHacker = (ports: OutcomeAccountingPorts): boolean =>
   ports.identity === "hacker" || ports.outcomeState.outcome.kind === "pentest";
 
+const secondReflection = (reason: string, planActive: boolean): string =>
+  planActive
+    ? `PROGRESS GOVERNOR: ${reason}. Update the plan to match what you now know — ` +
+      "task.update the current task, task.add the discovery, or task.update done what the evidence already settles — before running more tools."
+    : `PROGRESS GOVERNOR: ${reason}. State what the evidence already settles and what is still unknown, then run only the action that tests the most important unknown.`;
+
 const governorMessage = (
   reason: string,
   reflects: number,
   autonomousHacker: boolean,
+  planActive: boolean,
 ): string => {
   if (reflects <= 1) {
     return `PROGRESS GOVERNOR: ${reason}. Reassess the current premise and choose the next action that can produce criterion-linked evidence.`;
   }
-  if (reflects === 2 && !autonomousHacker) {
-    return (
-      `PROGRESS GOVERNOR: ${reason}. Update the plan to match what you now know — ` +
-      "task.update the current task, task.add the discovery, or task.update done what the evidence already settles — before running more tools."
-    );
-  }
+  if (reflects === 2 && !autonomousHacker) return secondReflection(reason, planActive);
   if (autonomousHacker) {
     return (
       "PROGRESS GOVERNOR: this exact line of work has stopped producing new evidence. " +
@@ -138,6 +141,7 @@ const governActivity = (
       governed.reason,
       state.governorReflects,
       autonomousHacker,
+      ports.hasPlan?.() ?? false,
     ),
   });
 };

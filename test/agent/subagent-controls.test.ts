@@ -10,8 +10,9 @@ import { canonicalNameFor, wireNameFor } from "../../src/tools/definitions.js";
 import { retiredToolGuidance } from "../../src/tools/retired-tools.js";
 import { SubagentInbox } from "../../src/agent/turn/subagent-inbox.js";
 import type { ToolCall } from "../../src/types.js";
+import { useSubagentProject } from "../helpers/subagent-project-hooks.js";
 
-const assignment = { title: "Inspect route", prompt: "Check routing for /account", cwd: process.cwd(), provider: "openai" as const, model: "test" };
+const assignment = { title: "Inspect route", prompt: "Check routing for /account", cwd: useSubagentProject(), provider: "openai" as const, model: "test" };
 const signal = new AbortController().signal;
 const call = (manager: SubagentManager, name: string, args: ToolCall["args"], mode = "agent") =>
   runSubagentTool({ name: `subagent.${name}`, args }, { ...assignment, manager, mode }, signal);

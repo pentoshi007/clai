@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SubagentWorkerInput } from "../../../src/agent/subagents/types.js";
+import { useSubagentProject } from "../../helpers/subagent-project-hooks.js";
 import { createTurnOutcome } from "../../../src/agent/turn-outcome.js";
 import { runSubagent } from "../../../src/agent/subagents/worker.js";
 import { MAIN_AGENT_ID } from "../../../src/ui-core/agents/agent-id.js";
@@ -13,6 +14,7 @@ import { createHarness, type Harness } from "../../classic/app/harness.js";
 vi.mock("../../../src/agent/subagents/worker.js", () => ({ runSubagent: vi.fn() }));
 
 const REPORT = "Status: complete\n\n## Findings\nFound it.\n\n## Evidence\n- src/a.ts:1\n\n## Next steps\nNone.\n\n## Coverage gaps\nNone.";
+const projectCwd = useSubagentProject();
 
 interface Work {
   readonly input: SubagentWorkerInput;
@@ -41,7 +43,7 @@ afterEach(() => {
 });
 
 async function start(title: string): Promise<{ id: string; work: Work }> {
-  const { id } = services.session.subagents.start({ title, prompt: `Inspect ${title}`, cwd: process.cwd(), provider: "openai", model: "test" });
+  const { id } = services.session.subagents.start({ title, prompt: `Inspect ${title}`, cwd: projectCwd, provider: "openai", model: "test" });
   await vi.waitFor(() => expect(work.some(({ input }) => input.run.id === id)).toBe(true));
   return { id, work: work.find(({ input }) => input.run.id === id)! };
 }

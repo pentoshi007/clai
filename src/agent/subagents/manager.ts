@@ -38,6 +38,7 @@ import { ElsewhereRuns } from "./elsewhere-runs.js";
 import { ChangeJournal, pruneJournals } from "./change-journal.js";
 import { fileKey } from "../../tools/fs.js";
 import { readSafeFile } from "./atomic-store.js";
+import { engagementTypeAt } from "./engagement-type.js";
 import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY } from "./types.js";
 import { isSubagentContextLimit } from "./context-limit.js";
 import { excerpt, TOOL_ACTIVITY_CHARS, TOOL_ACTIVITY_LIMIT } from "./diagnostics.js";
@@ -113,6 +114,7 @@ type Child = {
 };
 type Waiter = { check: () => void; reject: (error: Error) => void };
 type StopSource = "main" | "user";
+export type SubagentStopOutcome = "stopping" | "stopped" | "integrating" | "idle";
 export type SubagentActivityListener = (activity: SubagentActivity) => void;
 export interface SubagentMail {
   readonly run: SubagentRun;
@@ -226,14 +228,6 @@ function reviewNextActiveKey(currentKey: string | undefined, key: string, state:
 function normalizePhaseAfter(nextPhase: OrchestrationPhase | undefined, verdict: string, current: OrchestrationPhase): OrchestrationPhase {
   if (nextPhase) return nextPhase;
   return verdict === "reopen_recon" ? "recon" : current;
-}
-
-function engagementTypeAt(targetDir: string): EngagementType {
-  const scopeText = readSafeFile(join(targetDir, "scope.md"), 16 * 1024) ?? "";
-  const match = /engagement_type\s*:\s*(bug_bounty|pentest|vapt|ctf|red_team)\b/i.exec(scopeText);
-  const value = match?.[1]?.toLowerCase();
-  if (value === "bug_bounty" || value === "pentest" || value === "vapt" || value === "ctf" || value === "red_team") return value;
-  return "pentest";
 }
 
 function assignmentScopeCheck(value: SubagentAssignment, mode: "research" | "implement"): void {
@@ -437,6 +431,7 @@ export class SubagentManager {
   private readonly cacheObservations: CacheObservation[] = [];
   private integrationQueue: Promise<unknown> = Promise.resolve();
   private drainingInboxes = false;
+  private drainSuspended = false;
 
   constructor(
     readonly parentSessionId: string,
@@ -1433,23 +1428,41 @@ export class SubagentManager {
     return this.snapshot(child.run);
   }
 
-  stop(id: string, attempt?: number, by: StopSource = "main"): void {
+  stop(id: string, attempt?: number, by: StopSource = "main"): SubagentStopOutcome {
     this.assertHere(id);
     const child = this.child(id, attempt);
     const reason = STOP_REASON[by];
-    if (child.run.queuedAt !== undefined) {
-      child.run = this.snapshot({ ...child.run, inbox: undefined, queuedAt: undefined, updatedAt: Date.now() });
-      this.changed(child, true);
-      this.checkWaiters();
-    }
+    if (child.run.queuedAt !== undefined) this.clearQueuedInbox(child);
     if (child.run.status === "paused") {
       this.stopPausedChild(child, reason);
-      return;
+      return "stopped";
     }
-    if (!child.controller || child.run.status !== "running" || child.integrating) return;
+    if (child.integrating) return "integrating";
+    if (!child.controller || child.run.status !== "running") return "idle";
     child.run = { ...child.run, status: "stopping", updatedAt: Date.now(), inbox: undefined, error: reason };
     child.controller.abort(new Error(reason));
     this.changed(child, true);
+    return "stopping";
+  }
+
+  stopAll(): number {
+    this.drainSuspended = true;
+    const children = [...this.children.values()];
+    for (const child of children) if (child.run.queuedAt !== undefined) this.clearQueuedInbox(child);
+    const running = children.filter((child) => child.run.status === "running");
+    return running.filter((child) => this.stop(child.run.id, child.run.attempt) === "stopping").length;
+  }
+
+  resumeDraining(): void {
+    if (!this.drainSuspended) return;
+    this.drainSuspended = false;
+    this.drainPendingInboxes();
+  }
+
+  private clearQueuedInbox(child: Child): void {
+    child.run = this.snapshot({ ...child.run, inbox: undefined, queuedAt: undefined, updatedAt: Date.now() });
+    this.changed(child, true);
+    this.checkWaiters();
   }
 
   private stopPausedChild(child: Child, reason: string): void {
@@ -1552,7 +1565,7 @@ export class SubagentManager {
   }
 
   private drainPendingInboxes(): void {
-    if (this.drainingInboxes || !this.enabled || this.live.size >= this.limit) return;
+    if (this.drainSuspended || this.drainingInboxes || !this.enabled || this.live.size >= this.limit) return;
     this.drainingInboxes = true;
     try {
       const pending = [...this.children.values()].filter(child => child.run.queuedAt !== undefined);

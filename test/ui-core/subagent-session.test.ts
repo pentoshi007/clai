@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionController } from "../../src/app/controllers/session-controller.js";
+import { useSubagentProject } from "../helpers/subagent-project-hooks.js";
 import type { RunTurnHandlers } from "../../src/app/ports/agent-port.js";
 import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
 import * as subagentStore from "../../src/store/subagents.js";
@@ -8,6 +9,7 @@ import { runSubagent } from "../../src/agent/subagents/worker.js";
 
 vi.mock("../../src/agent/subagents/worker.js", () => ({ runSubagent: vi.fn() }));
 
+const projectCwd = useSubagentProject();
 const sessions: SessionController[] = [];
 afterEach(() => {
   for (const session of sessions.splice(0)) session.dispose();
@@ -61,7 +63,7 @@ describe("session-owned orchestration", () => {
     });
     const { session } = fixture(true);
     session.subagents.setEnabled(true);
-    const assignment = { title: "Inspect", prompt: "completed", cwd: process.cwd(), provider: "openai" as const, model: "test-model" };
+    const assignment = { title: "Inspect", prompt: "completed", cwd: projectCwd, provider: "openai" as const, model: "test-model" };
     const completed = session.subagents.start(assignment);
     await session.subagents.wait(completed.id);
     const first = session.subagents.start({ ...assignment, prompt: "first" });
@@ -81,6 +83,55 @@ describe("session-owned orchestration", () => {
     expect(session.subagents.get(completed.id)).toMatchObject({ status: "completed", report: "saved report" });
     expect(session.subagents.enabled).toBe(true);
     expect((await session.cancelAll()).output).not.toContain("Requested stop");
+  });
+
+  async function queuedFollowupScenario() {
+    const started: string[] = [];
+    vi.mocked(runSubagent).mockImplementation(async ({ run, signal }) => {
+      started.push(`${run.prompt}:${run.attempt}`);
+      if (run.prompt === "completed") return "saved report";
+      return new Promise<string>((resolve) => {
+        signal.addEventListener("abort", () => resolve("cancelled"), { once: true });
+      });
+    });
+    const { session } = fixture(true);
+    session.subagents.setEnabled(true);
+    session.subagents.setCapacity(2);
+    const assignment = { title: "Inspect", prompt: "completed", cwd: projectCwd, provider: "openai" as const, model: "test-model" };
+    const completed = session.subagents.start(assignment);
+    await session.subagents.wait(completed.id);
+    const first = session.subagents.start({ ...assignment, prompt: "first" });
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    const second = session.subagents.start({ ...assignment, prompt: "second" });
+    await vi.waitFor(() => expect(started).toHaveLength(3));
+    const siblings = [first, second];
+    const settleSiblings = async () => {
+      await Promise.all(siblings.map(({ id }) => session.subagents.wait(id)));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+    const restarts = () => started.filter((entry) => entry === "completed:2");
+    return { session, completed, settleSiblings, restarts };
+  }
+
+  it("cancelAll clears a queued follow-up so no new attempt starts when the stopped siblings settle", async () => {
+    const { session, completed, settleSiblings, restarts } = await queuedFollowupScenario();
+    session.messageSubagent(completed.id, "Check the consumer too");
+    expect(session.subagents.get(completed.id)?.queuedAt).toBeDefined();
+    await session.cancelAll();
+    await settleSiblings();
+    expect(restarts()).toEqual([]);
+    expect(session.subagents.get(completed.id)?.queuedAt).toBeUndefined();
+  });
+
+  it("holds follow-ups queued after cancelAll until the next user action", async () => {
+    const { session, completed, settleSiblings, restarts } = await queuedFollowupScenario();
+    await session.cancelAll();
+    session.subagents.send(completed.id, { text: "Check the consumer too", from: "main" });
+    expect(session.subagents.get(completed.id)?.queuedAt).toBeDefined();
+    await settleSiblings();
+    expect(restarts()).toEqual([]);
+    session.subagents.resumeDraining();
+    await vi.waitFor(() => expect(restarts()).toEqual(["completed:2"]));
   });
 
   it("injects the same default-off manager into turn policy and keeps no-history memory-only", async () => {

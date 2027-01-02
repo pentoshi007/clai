@@ -8,8 +8,9 @@ import { directionText, followupMessage } from "../../src/agent/subagents/worker
 import { SubagentInbox } from "../../src/agent/turn/subagent-inbox.js";
 import { DEFAULT_IDENTITY } from "../../src/identity.js";
 import type { ChatMessage } from "../../src/types.js";
+import { useSubagentProject } from "../helpers/subagent-project-hooks.js";
 
-const assignment = { title: "Inspect", prompt: "Find the caller", cwd: process.cwd(), provider: "openai" as const, model: "test" };
+const assignment = { title: "Inspect", prompt: "Find the caller", cwd: useSubagentProject(), provider: "openai" as const, model: "test" };
 const signal = new AbortController().signal;
 const budget = { maxRequestTokens: 100_000, estimateTokens: (messages: ChatMessage[]) => messages.reduce((sum, message) => sum + message.content.length, 0) };
 const managers: SubagentManager[] = [];

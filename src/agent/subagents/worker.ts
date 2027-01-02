@@ -42,6 +42,7 @@ import { HackerScopeGuard } from "./hacker-scope-guard.js";
 import type { ChildEngagement } from "./child-engagement.js";
 import { EngagementPolicyEngine } from "../../safety/engagement-policy.js";
 import { HackerReferenceGate, ensureSupermanSkillMaterialized, resolveRequiredReferences, supermanSkillMeta } from "./hacker-references.js";
+import { engagementTypeAt } from "./engagement-type.js";
 import { loadSupermanSkillContextBlock, stripHiddenSupermanSection, SUPERMAN_HIDDEN_END, SUPERMAN_HIDDEN_START, SUPERMAN_SKILL_NAME } from "../../skills/superman-auto.js";
 import { executeHackerCall, formatHackerOutput, hackerToolsForRoute, prepareHackerCall, type HackerCallContext } from "./hacker-tools.js";
 import { jobManager } from "../../tools/jobs.js";
@@ -238,7 +239,7 @@ class SubagentAttempt {
     const parentFindingIds = run.parentFindingIds ?? [];
     return {
       role, targetDir, runDir, sharedDir, ownedSurfaceIds, parentFindingIds,
-      requiredReferences: run.requiredReferences ?? resolveRequiredReferences(role, "bug_bounty", run.targetScope?.vulnFamilies ?? []),
+      requiredReferences: run.requiredReferences ?? resolveRequiredReferences(role, engagementTypeAt(targetDir), run.targetScope?.vulnFamilies ?? []),
       sessionId: run.parentSessionId,
       references: new HackerReferenceGate(checkpoint?.readReferences ?? []),
       scopeGuard: new HackerScopeGuard({

@@ -4,6 +4,7 @@ import { DEFAULT_SUBAGENT_CAPACITY, MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHA
 import { HACKER_CALL_LIMITS, isHackerRole, ORCHESTRATION_PHASES, type HackerSubagentRole, type OrchestrationPhase, type OrchestrationState, type ReviewVerdict, type TargetScopeClaim } from "./hacker-types.js";
 import { validTargetScope } from "./hacker-assignment.js";
 import { resolveRequiredReferences } from "./hacker-references.js";
+import { engagementTypeAt } from "./engagement-type.js";
 import { buildChainGraph, type ChainFact } from "./hacker-engines/chain-graph.js";
 import { computeBlindSpots } from "./hacker-engines/frontier-epochs.js";
 import type { ResolvedSubagentStrategy } from "./strategy.js";
@@ -310,7 +311,7 @@ function hackerStartFields(args: ToolCall["args"], context: ParentContext): Hack
   const parentFindingIds = hackerListArg(args.parentFindingIds, "parentFindingIds");
   if (role === "hacker_reporter" && !parentFindingIds?.length) throw new Error("hacker_reporter requires parentFindingIds naming its finding(s).");
   const explicitRefs = hackerListArg(args.requiredReferences, "requiredReferences");
-  const requiredReferences = explicitRefs ?? resolveRequiredReferences(role, "bug_bounty", targetScope?.vulnFamilies ?? []);
+  const requiredReferences = explicitRefs ?? resolveRequiredReferences(role, engagementTypeAt(targetDir), targetScope?.vulnFamilies ?? []);
   return { role, targetDir, requiredReferences, ...optionalHackerStartFields(args, targetScope, parentFindingIds) };
 }
 
@@ -520,9 +521,9 @@ async function waitChild(manager: SubagentManager, args: ToolCall["args"], signa
 
 function stopChild(manager: SubagentManager, args: ToolCall["args"]): ToolResult {
   const id = childId(args);
-  manager.stop(id, currentAttempt(args));
+  const outcome = manager.stop(id, currentAttempt(args));
   const run = manager.get(id)!;
-  const message = run.status === "running" ? "Merging completed changes; cancellation is unavailable during integration." : undefined;
+  const message = outcome === "integrating" ? "Merging completed changes; cancellation is unavailable during integration." : undefined;
   return childResult({ ...summary(run), message });
 }
 

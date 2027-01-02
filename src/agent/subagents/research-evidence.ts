@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { ToolCall, ToolResult } from "../../types.js";
 import { isReadOnlyShellCall } from "../../tools/read-only-shell.js";
@@ -43,6 +44,29 @@ export function researchReadIdentity(call: ToolCall): ReadIdentity | undefined {
   if (call.name === "shell.exec") return searchIdentity(call);
   const { timeoutMs: _timeout, ...args } = normalizeOperationArgs(call.name, call.args);
   return { key: `${CONTENT_READS.has(call.name) ? CONTENT : ""}${digest([call.name, args])}` };
+}
+
+function pathOf(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  return value && typeof value === "object" && "path" in value && typeof value.path === "string" ? value.path : undefined;
+}
+
+function readPaths(args: ToolCall["args"]): string[] {
+  const listed = [args.path, ...(Array.isArray(args.paths) ? args.paths : []), ...(Array.isArray(args.files) ? args.files : [])];
+  return listed.map(pathOf).filter((path): path is string => Boolean(path));
+}
+
+async function fileVersion(path: string): Promise<string> {
+  const stats = await stat(path, { bigint: true }).catch(() => undefined);
+  return stats ? `${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}` : "missing";
+}
+
+export async function versionedReadIdentity(call: ToolCall): Promise<ReadIdentity | undefined> {
+  const identity = researchReadIdentity(call);
+  const paths = identity?.key.startsWith(CONTENT) ? readPaths(call.args) : [];
+  if (!identity || !paths.length) return identity;
+  const versions = await Promise.all(paths.map(fileVersion));
+  return { ...identity, key: `${CONTENT}${digest([identity.key, versions])}` };
 }
 
 function remember<K, V>(map: Map<K, V>, key: K, value: V, capacity: number): void {

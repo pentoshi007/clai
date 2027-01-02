@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { declaredAnswer } from "../helpers/declared-answer.js";
+import { useSubagentProject } from "../helpers/subagent-project-hooks.js";
 import type { AgentEvent } from "../../src/agent/events.js";
 import { runAgentTurn } from "../../src/agent/runner.js";
 import { createSessionPolicy } from "../../src/agent/session-policy.js";
@@ -7,6 +8,7 @@ import type { SubagentManager as SubagentManagerType } from "../../src/agent/sub
 import type { SteerBatch, SteerEntry, SteerInbox } from "../../src/agent/turn/steering.js";
 import type { ChatMessage, CompletionRequest, CompletionResult } from "../../src/types.js";
 
+const projectCwd = useSubagentProject();
 const stream = vi.hoisted(() => vi.fn());
 const runTool = vi.hoisted(() => vi.fn());
 
@@ -299,7 +301,7 @@ describe("mid-turn steering delivery", () => {
       prompt: "Inspect the delegated implementation",
       provider: ROUTE.provider,
       model: ROUTE.model,
-      cwd: process.cwd(),
+      cwd: projectCwd,
     });
     const session = createSessionPolicy(manager.parentSessionId);
     session.subagents = manager;
