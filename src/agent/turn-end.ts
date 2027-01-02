@@ -198,5 +198,7 @@ export function readAcceptedTurnEnd(call: ToolCall, ok: boolean): TurnEndSummary
 }
 
 export function turnEndFallbackText(accepted: TurnEndSummary): string {
-  return accepted.summary || `Assessment closed (${REASON_LABELS[accepted.reason]})`;
+  if (accepted.summary) return accepted.summary;
+  if (accepted.reason === "followup_on_existing_work") return "The requested follow-up or scoped task is complete.";
+  return `Assessment closed (${REASON_LABELS[accepted.reason]})`;
 }

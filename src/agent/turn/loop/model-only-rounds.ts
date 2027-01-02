@@ -102,12 +102,11 @@ export const handleModelOnlyRound = (
 ): ModelOnlyRoundDecision => {
   const unread = ports.unreadResponderIds();
   if (unread.length) return requestResponderReview(ports, input, unread);
-  if (input.orchestratorNudge) {
-    ports.commitAssistantRetry(input.assistantVisible);
-    input.onOrchestratorNudge?.();
-    ports.messages.push(ports.recoveryUserMessage(input.orchestratorNudge));
-    return { kind: "continue-round" };
-  }
-  if (input.requireTurnEnd) return requestTurnEndOrContinue(ports, input);
-  return { kind: "proceed" };
+  if (!input.requireTurnEnd) return { kind: "proceed" };
+  if (!input.orchestratorNudge) return requestTurnEndOrContinue(ports, input);
+  ports.commitAssistantRetry(input.assistantVisible);
+  input.onOrchestratorNudge?.();
+  const reminder = `If you answered the question or completed the specific tasks requested, send the answer with turn.end({"reason":"4"}) and stop. Only if this work is part of the current request: ${input.orchestratorNudge}`;
+  ports.messages.push(ports.recoveryUserMessage(reminder));
+  return { kind: "continue-round" };
 };

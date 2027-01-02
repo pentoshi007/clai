@@ -93,3 +93,16 @@ describe("awaitsResponderWake", () => {
     expect(awaitsResponderWake([job({ wakeOnCompletion: undefined })], true)).toBe(true);
   });
 });
+
+it("puts the bounded stop option before pending orchestration work and leaves ordinary answers alone", () => {
+  const { ports, messages } = makePorts();
+  const orchestratorNudge = "Dispatch the next partition.";
+  expect(handleModelOnlyRound(ports, input({ requireTurnEnd: false, orchestratorNudge })).kind).toBe("proceed");
+  expect(messages).toEqual([]);
+  expect(handleModelOnlyRound(ports, input({ requireTurnEnd: true, orchestratorNudge })).kind).toBe("continue-round");
+  expect(messages[0]?.content).toMatch(/turn\.end.*"4".*only if.*Dispatch/i);
+  const pending = makePorts({ unread: ["job-2"] });
+  handleModelOnlyRound(pending.ports, input({ requireTurnEnd: true, orchestratorNudge }));
+  expect(pending.messages[0]?.content).toContain("job-2");
+  expect(pending.messages[0]?.content).not.toContain(orchestratorNudge);
+});
