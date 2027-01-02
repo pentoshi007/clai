@@ -54,7 +54,7 @@ import { awaitsPauseDecision, isLiveSubagentRun } from "../../agent/subagents/at
 import { isHackerOrchestrationActive } from "../../agent/subagents/hacker-types.js";
 import { loadSubagentIndexBlock } from "../../agent/subagents/orchestration-store.js";
 import { loadAgentInstructions } from "../../instructions/load.js";
-import type { SubagentRun } from "../../agent/subagents/types.js";
+import type { SubagentIntegrateAction, SubagentRun } from "../../agent/subagents/types.js";
 import { subagentAwaitsIntegration } from "../../ui-core/rendering/subagent-source.js";
 import { previousTurnSignal } from "./turn-continuation.js";
 import type { PreviousTurnSignal } from "../../agent/continue-orient.js";
@@ -90,6 +90,7 @@ import { withSessionAffinity } from "../../llm/session-affinity.js";
 import type { ConfirmationPort } from "../ports/confirm-port.js";
 import { confirmToolExecution } from "../../agent/confirm-port.js";
 import { createPromptMutex } from "../../agent/turn/tool-call-preparation.js";
+import { EngagementPolicyEngine } from "../../safety/engagement-policy.js";
 import { isPentestToolCall } from "../../safety/classifier.js";
 import { DEFAULT_PERMISSION_MODE } from "../../safety/permission-mode.js";
 import type { ReasoningPreference, ToolCall } from "../../types.js";
@@ -1054,7 +1055,7 @@ export class SessionController implements Disposable {
     return run;
   }
 
-  async integrateSubagent(id: string, action: "apply" | "discard"): Promise<SubagentRun> {
+  async integrateSubagent(id: string, action: SubagentIntegrateAction): Promise<SubagentRun> {
     const { attempt } = this.actionableSubagent(id);
     const run = await this.subagentsValue.integrate(id, action, attempt);
     this.notifyState();
@@ -1093,6 +1094,7 @@ export class SessionController implements Disposable {
       mcp: this.deps.mcp,
       askUser: this.deps.askUser,
       acquirePrompt: signal => (this.policy.promptMutex ??= createPromptMutex()).acquire(signal),
+      engagementPolicy: () => (this.policy.engagementPolicy ??= new EngagementPolicyEngine()),
     });
     manager.setImplementationAllowed(this.mode === "agent");
     this.ultraOrchestration = this.thinkingValue.ultra === true;

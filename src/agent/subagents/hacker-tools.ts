@@ -9,6 +9,7 @@ import { parseFsReadInput } from "../../tools/fs/read-input.js";
 import { boundFsReadOutput, isFsReadMultiOutput, skillReadOutput } from "../../tools/fs/read-sections.js";
 import { HACKER_SESSION_TOOLS, isSessionTool } from "./session-tools.js";
 import { HackerScopeGuard, isOutboundTargetCall } from "./hacker-scope-guard.js";
+import { hackerShellVariables } from "./hacker-shell-writes.js";
 import { HackerReferenceGate, supermanReferencePath } from "./hacker-references.js";
 import type { HackerSubagentRole } from "./hacker-types.js";
 import type { SubagentToolAuthorizer } from "./types.js";
@@ -251,6 +252,14 @@ function mutationTargets(call: ToolCall): readonly string[] {
   return typeof args.path === "string" ? [args.path] : [];
 }
 
+function withNotes(result: ToolResult, notes: readonly string[]): ToolResult {
+  return notes.length ? { ...result, output: [result.output, ...notes].join("\n\n") } : result;
+}
+
+function runOptions(context: HackerCallContext, call: ToolCall, options: ToolRunOptions): ToolRunOptions {
+  return call.name === "shell.exec" ? { ...options, env: { ...options.env, ...hackerShellVariables(context) } } : options;
+}
+
 export async function executeHackerCall(
   context: HackerCallContext,
   call: ToolCall,
@@ -261,18 +270,20 @@ export async function executeHackerCall(
   if (!hackerRoleToolNames(context.role).has(call.name)) throw new Error(`Tool denied: ${call.name}`);
   const probing = (context.role === "hacker_recon" || context.role === "hacker_tester") && isOutboundTargetCall(call);
   const missing = probing ? context.references.missing(context.requiredReferences) : [];
-  const release = await context.scopeGuard.authorize(call);
+  const notes: string[] = [];
+  const release = await context.scopeGuard.authorize(call, options.signal, (note) => notes.push(note));
   try {
     await authorizeCall(context, call);
     options.signal?.throwIfAborted();
-    const result = await execute(call, options);
+    const result = await execute(call, runOptions(context, call, options));
+    context.scopeGuard.recordCompleted(call, result);
     recordReadReferences(context, call, result);
     if (result.ok && MUTATIONS.has(call.name)) {
       for (const target of mutationTargets(call)) context.onMutation?.(target);
     }
     options.signal?.throwIfAborted();
-    if (!missing.length) return result;
-    return { ...result, output: `${result.output}\n\n${referenceReminder(missing)}` };
+    if (missing.length) notes.push(referenceReminder(missing));
+    return withNotes(result, notes);
   } finally {
     release();
   }

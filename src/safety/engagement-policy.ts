@@ -140,10 +140,32 @@ export interface PolicyLease {
   release: () => void;
 }
 
+export type ReadyPolicyLease = PolicyLease & { readonly waitedMs: number };
+
+type EngagementLimit = "concurrency" | "rate";
+
+interface ReadyWaiter {
+  readonly scope: EngagementScope;
+  readonly action: EngagementAction;
+  readonly queuedAt: number;
+  readonly grant: (lease: ReadyPolicyLease) => void;
+}
+
+const idleRelease = (): void => undefined;
+
+const limitReached = (limit: EngagementLimit): string => `engagement ${limit} limit reached`;
+
+function limitThatNeverFrees(scope: EngagementScope): EngagementLimit | undefined {
+  if (scope.maxConcurrency !== undefined && scope.maxConcurrency < 1) return "concurrency";
+  return scope.maxRate === 0 ? "rate" : undefined;
+}
+
 export class EngagementPolicyEngine {
   private tokens = Number.POSITIVE_INFINITY;
   private lastRefill: number | undefined;
   private active = 0;
+  private readonly waiters: ReadyWaiter[] = [];
+  private refillTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -163,17 +185,12 @@ export class EngagementPolicyEngine {
     return true;
   }
 
-  acquire(scope: EngagementScope | undefined, action: EngagementAction): PolicyLease {
-    const now = this.now();
-    const decision = evaluateEngagementAction(scope, action, now);
-    const idle = () => undefined;
-    if (!decision.allowed || !scope || decision.exempt) return { decision, release: idle };
-    if (this.active >= (scope.maxConcurrency ?? Number.POSITIVE_INFINITY)) {
-      return { decision: { ...decision, allowed: false, reason: "engagement concurrency limit reached" }, release: idle };
-    }
-    if (!this.charge(scope.maxRate, now)) {
-      return { decision: { ...decision, allowed: false, reason: "engagement rate limit reached" }, release: idle };
-    }
+  private admit(scope: EngagementScope, now: number): EngagementLimit | undefined {
+    if (this.active >= (scope.maxConcurrency ?? Number.POSITIVE_INFINITY)) return "concurrency";
+    return this.charge(scope.maxRate, now) ? undefined : "rate";
+  }
+
+  private lease(decision: PolicyDecision): PolicyLease {
     this.active += 1;
     let released = false;
     return {
@@ -182,8 +199,71 @@ export class EngagementPolicyEngine {
         if (released) return;
         released = true;
         this.active -= 1;
+        this.serveWaiters();
       },
     };
+  }
+
+  acquire(scope: EngagementScope | undefined, action: EngagementAction): PolicyLease {
+    const now = this.now();
+    const decision = evaluateEngagementAction(scope, action, now);
+    if (!decision.allowed || !scope || decision.exempt) return { decision, release: idleRelease };
+    const limit = this.admit(scope, now);
+    if (limit) return { decision: { ...decision, allowed: false, reason: limitReached(limit) }, release: idleRelease };
+    return this.lease(decision);
+  }
+
+  acquireReady(scope: EngagementScope | undefined, action: EngagementAction, signal: AbortSignal): Promise<ReadyPolicyLease> {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    const now = this.now();
+    const decision = evaluateEngagementAction(scope, action, now);
+    if (!decision.allowed || !scope || decision.exempt) return Promise.resolve({ decision, release: idleRelease, waitedMs: 0 });
+    const closed = limitThatNeverFrees(scope);
+    if (closed) return Promise.resolve({ decision: { ...decision, allowed: false, reason: limitReached(closed) }, release: idleRelease, waitedMs: 0 });
+    if (!this.waiters.length && !this.admit(scope, now)) return Promise.resolve({ ...this.lease(decision), waitedMs: 0 });
+    return this.enqueue(scope, action, now, signal);
+  }
+
+  private enqueue(scope: EngagementScope, action: EngagementAction, queuedAt: number, signal: AbortSignal): Promise<ReadyPolicyLease> {
+    return new Promise((resolve, reject) => {
+      const cancel = () => {
+        this.waiters.splice(this.waiters.indexOf(waiter), 1);
+        this.serveWaiters();
+        reject(signal.reason);
+      };
+      const waiter: ReadyWaiter = {
+        scope, action, queuedAt,
+        grant: (lease) => {
+          signal.removeEventListener("abort", cancel);
+          resolve(lease);
+        },
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      this.waiters.push(waiter);
+      this.serveWaiters();
+    });
+  }
+
+  private serveWaiters(): void {
+    clearTimeout(this.refillTimer);
+    this.refillTimer = undefined;
+    for (let head = this.waiters[0]; head; head = this.waiters[0]) {
+      const now = this.now();
+      const decision = evaluateEngagementAction(head.scope, head.action, now);
+      const limit = decision.allowed ? this.admit(head.scope, now) : undefined;
+      if (limit) {
+        if (limit === "rate") this.refillTimer = setTimeout(() => this.serveWaiters(), this.nextTokenMs(head.scope));
+        return;
+      }
+      this.waiters.shift();
+      const lease = decision.allowed ? this.lease(decision) : { decision, release: idleRelease };
+      head.grant({ ...lease, waitedMs: now - head.queuedAt });
+    }
+  }
+
+  private nextTokenMs(scope: EngagementScope): number {
+    const rate = scope.maxRate ?? Number.POSITIVE_INFINITY;
+    return Math.max(1, Math.ceil(((1 - this.tokens) / rate) * 1_000));
   }
 }
 
@@ -234,7 +314,7 @@ interface BareTarget {
 
 function bareTargets(command: string): BareTarget[] {
   return [...command.matchAll(
-    /(?:^|[\s'"=(,])((?:[a-z0-9-]+\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::(\d{1,5}))?(?=[\s'"),;]|$)/gi,
+    /(?:^|[\s'"=(,@])((?:[a-z0-9-]+\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::(\d{1,5}))?(?=[\s'"),;]|$)/gi,
   )]
     .map((match) => {
       const target = match[1];

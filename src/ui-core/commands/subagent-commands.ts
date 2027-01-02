@@ -4,7 +4,7 @@ import { getConfig, getSubagentModelChain, updateConfig } from "../../store/conf
 import { resolveSubagentStrategy, subagentStrategySetting, type SubagentStrategySetting } from "../../agent/subagents/strategy.js";
 import { subagentContextLimit } from "../../agent/subagents/context-limit.js";
 import { openSubagentModelEditor } from "./subagent-models-editor.js";
-import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY, type SubagentRun, type SubagentStatus } from "../../agent/subagents/types.js";
+import { DEFAULT_SUBAGENT_CAPACITY, MAX_SUBAGENT_CAPACITY, type SubagentIntegrateAction, type SubagentRun, type SubagentStatus } from "../../agent/subagents/types.js";
 import { HACKER_ROLE_DEFAULTS, HACKER_ROLES } from "../../agent/subagents/hacker-types.js";
 import type { PickerOption, PickerOptionTone } from "../rendering/picker-filter.js";
 import {
@@ -272,7 +272,9 @@ export function handleOrchestration(services: AppServices, invocation: CommandIn
 
 type SubagentControl = "send" | "pause" | "stop" | "restart";
 
-const SUBAGENT_USAGE = "usage: /subagents [id|send id <message>|pause id|stop id|restart id|apply id|discard id]";
+const SUBAGENT_USAGE = "usage: /subagents [id|send id <message>|pause id|stop id|restart id|apply id|discard id|rebase id]";
+const CHANGE_ACTIONS: ReadonlySet<string> = new Set(["apply", "discard", "rebase"]);
+const isChangeAction = (action: string): action is SubagentIntegrateAction => CHANGE_ACTIONS.has(action);
 
 const CONTROL_NOTICE: Readonly<Record<SubagentControl, string>> = {
   send: "Message sent", pause: "Pause requested", stop: "Stop requested", restart: "Restarted",
@@ -301,10 +303,19 @@ function controlSubagent({ session }: AppServices, action: SubagentControl, id: 
   }
 }
 
-function resolveSubagentChanges({ session }: AppServices, action: "apply" | "discard", id: string): void {
+function resolvedCleanly(integration: SubagentRun["integration"]): boolean {
+  if (integration?.status === "applied") return !integration.markers?.length;
+  return integration?.status === "direct" && !integration.conflicts?.length;
+}
+
+function resolvedNotice(run: SubagentRun, action: SubagentIntegrateAction): string {
+  const parts = [...subagentRunTags(run).slice(1), run.integration?.detail].filter(Boolean);
+  return `${run.title} · ${parts.join(" · ") || run.integration?.status || action}`;
+}
+
+function resolveSubagentChanges({ session }: AppServices, action: SubagentIntegrateAction, id: string): void {
   void session.integrateSubagent(id, action).then(
-    (run) => session.notice(run.integration?.status === "applied" && !run.integration.markers?.length ? "info" : "warn",
-      `${run.title} · ${subagentRunTags(run).slice(1).join(" · ") || run.integration?.status || action}`),
+    (run) => session.notice(resolvedCleanly(run.integration) ? "info" : "warn", resolvedNotice(run, action)),
     (error: unknown) => session.notice("warn", errorText(error)),
   );
 }
@@ -322,7 +333,7 @@ function subagentOptions(services: AppServices, manager: OrchestrationManager): 
       return {
         value: run.id, label: run.title, active: viewed === run.id, ...STATUS_ICON[run.status],
         description: [
-          services.agents.label(run.id), run.status, ...subagentRunTags(run), subagentDurationLabel(run, now),
+          services.agents.label(run.id), run.status, ...subagentRunTags(run, manager.runningElsewhere(run.id)), subagentDurationLabel(run, now),
           run.id, `attempt ${run.attempt}`, `${provider}/${model}`,
         ].filter(Boolean).join(" · "),
       };
@@ -371,8 +382,8 @@ export function handleSubagents(services: AppServices, invocation: CommandInvoca
   const [action, id, ...rest] = input.split(/\s+/).filter(Boolean);
   if (!action) return openSubagentPicker(services);
   if (isControl(action)) return controlSubagent(services, action, id, input.replace(/^\S+\s*\S*\s*/, ""));
-  if ((action === "apply" || action === "discard") && id && !rest.length) return resolveSubagentChanges(services, action, id);
-  if (id || action === "apply" || action === "discard") {
+  if (isChangeAction(action) && id && !rest.length) return resolveSubagentChanges(services, action, id);
+  if (id || isChangeAction(action)) {
     services.session.notice("warn", SUBAGENT_USAGE);
     return;
   }

@@ -8,8 +8,8 @@ import {
   type ScrollBoxRenderable,
 } from "@opentui/core";
 import { homedir } from "node:os";
-import { execFile } from "node:child_process";
 import { safeCwd } from "../../../os/cwd.js";
+import { currentGitBranch } from "../../../ui-core/current-branch.js";
 import { renderColumns } from "../../../ui-core/rendering/text-width.js";
 import type { SessionController, SessionState } from "../../../app/controllers/session-controller.js";
 import { useServices } from "../../../ui-core/react/providers.js";
@@ -278,13 +278,11 @@ function useLocation() {
     let cancelled = false;
     function refresh(): void {
       const display = displayCwd();
-      execFile("git", ["rev-parse", "--abbrev-ref", "HEAD"],
-        { cwd: safeCwd(), timeout: 1500, encoding: "utf8" },
-        (err, stdout) => {
-          if (cancelled) return;
-          setCwd(display);
-          setBranch(err ? undefined : stdout.trim() || undefined);
-        });
+      void currentGitBranch(safeCwd()).then((branch) => {
+        if (cancelled) return;
+        setCwd(display);
+        setBranch(branch);
+      });
     }
     refresh();
     const timer = setInterval(refresh, 5000);

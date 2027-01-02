@@ -9,7 +9,7 @@ import {
   invokesDeleteCommand,
   wordsInvokeCommand,
 } from "./shell-command-words.js";
-import { permissionShellSyntax, type PermissionWord } from "./shell-permission-words.js";
+import { permissionShellSyntax, type PermissionSegment, type PermissionSyntax, type PermissionWord } from "./shell-permission-words.js";
 
 export interface FilesystemTarget {
   readonly path: string;
@@ -35,6 +35,7 @@ export interface ShellFilesystemEffects {
   uncertainDelete: boolean;
   uncertainWrite: boolean;
   uncertainCwd?: boolean;
+  finalCwd?: string;
   filesystemOnly: boolean;
 }
 
@@ -112,7 +113,7 @@ function collectWriteTargets(command: string, args: readonly PermissionWord[], c
   effects.uncertainWrite ||= destinations.length === 0 || args.some(({ dynamic, value }) => dynamic || /^-t|^--(?:target-directory|reference|size)(?:=|$)/.test(value));
 }
 
-function gitSubcommandIndex(args: readonly PermissionWord[]): number {
+export function gitSubcommandIndex(args: readonly PermissionWord[]): number {
   let index = 0;
   while (index < args.length && args[index]!.value.startsWith("-")) {
     index += gitValueOptions.has(args[index]!.value) ? 2 : 1;
@@ -195,52 +196,124 @@ function analyzeSegment(
   effects.filesystemOnly &&= literalOutput || command === "true" || readOnlyShellCommands.has(command);
 }
 
+interface SegmentWalk {
+  readonly syntax: PermissionSyntax;
+  readonly effects: ShellFilesystemEffects;
+  readonly depth: number;
+  readonly windowsShell: boolean;
+  cwd: string;
+  uncertainCwd: boolean;
+}
+
+const REDIRECT_INPUT_OPS: ReadonlySet<string> = new Set(["<", "<&", "<<", "<<-", "<<<"]);
+const directoryCommands = new Set(["cd", "pushd", "popd"]);
+const environmentChange = /\b(?:env\s+[^;|]*(?:--(?:chdir|split-string)(?:=|\s)|-[A-Za-z]*[CS])|sudo\s+[^;|]*(?:--(?:chdir|chroot)(?:=|\s)|-[A-Za-z]*[DR]))/;
+
+function recordRedirect(operator: PermissionWord, destination: PermissionWord | undefined, cwd: string, effects: ShellFilesystemEffects): void {
+  if (!destination) {
+    effects.uncertainWrite = true;
+    return;
+  }
+  const duplicatesDescriptor = /^\d+$/.test(destination.value);
+  const writesFile = duplicatesDescriptor ? operator.value !== ">&" : !isIgnorableRedirectPath(destination.value);
+  if (writesFile) effects.writes.push(target(destination, cwd));
+}
+
+function commandWords(words: readonly PermissionWord[], cwd: string, effects: ShellFilesystemEffects): PermissionWord[] {
+  const kept: PermissionWord[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!;
+    if (word.operator && REDIRECT_OUTPUT_OPS.has(word.value)) recordRedirect(word, words[++i], cwd, effects);
+    else if (word.operator && REDIRECT_INPUT_OPS.has(word.value)) i++;
+    else kept.push(word);
+  }
+  return kept;
+}
+
+function literalCd(words: readonly PermissionWord[], head: number): PermissionWord | undefined {
+  const directory = words[head + 1];
+  if (commandName(words[head]) !== "cd" || !directory || words.length !== head + 2) return undefined;
+  const literal = !directory.dynamic && !directory.homeExpansion && !directory.value.startsWith("-");
+  return literal ? directory : undefined;
+}
+
+function standaloneSegment(syntax: PermissionSyntax, index: number): boolean {
+  return syntax.successChain && !syntax.segments[index]!.piped && !syntax.segments[index + 1]?.piped;
+}
+
+function followDirectory(walk: SegmentWalk, index: number, words: readonly PermissionWord[], head: number): void {
+  const directory = literalCd(words, head);
+  if (directory && standaloneSegment(walk.syntax, index)) walk.cwd = resolve(walk.cwd, directory.value);
+  else walk.uncertainCwd = true;
+}
+
+function heredocRunsCommands(segments: readonly PermissionSegment[], index: number, base: string): boolean {
+  const next = segments[index + 1];
+  const pipedIntoShell = next !== undefined && next.piped && shells.has(commandName(next.words[commandIndex(next.words)]));
+  return shells.has(base) || base === "ssh" || pipedIntoShell;
+}
+
+function closingParen(text: string, start: number): number {
+  let depth = 1;
+  for (let index = start; index < text.length; index += 1) {
+    if (text[index] === "(") depth += 1;
+    else if (text[index] === ")" && --depth === 0) return index;
+  }
+  return text.length;
+}
+
+function substitutions(text: string): string[] {
+  const found = [...text.matchAll(/(?<!\\)`([^`]*)`/g)].map((match) => match[1]!);
+  for (let index = text.indexOf("$("); index >= 0; index = text.indexOf("$(", index + 2)) {
+    if (text[index - 1] !== "\\") found.push(text.slice(index + 2, closingParen(text, index + 2)));
+  }
+  return found;
+}
+
+function analyzeHeredoc(walk: SegmentWalk, index: number, base: string): void {
+  const { heredoc, heredocExpands } = walk.syntax.segments[index]!;
+  if (heredoc === undefined || walk.depth >= 4) return;
+  const runs = heredocRunsCommands(walk.syntax.segments, index, base);
+  const commands = runs ? [heredoc] : heredocExpands ? substitutions(heredoc) : [];
+  for (const command of commands) {
+    mergeEffects(walk.effects, shellFilesystemEffects(command, walk.cwd, walk.depth + 1, { windowsShell: walk.windowsShell }));
+  }
+}
+
+function walkSegment(walk: SegmentWalk, index: number): void {
+  const segment = walk.syntax.segments[index]!;
+  const words = commandWords(segment.words, walk.cwd, walk.effects);
+  const head = commandIndex(words);
+  const base = commandName(words[head]);
+  if (directoryCommands.has(base)) return followDirectory(walk, index, words, head);
+  analyzeSegment(words, walk.cwd, walk.effects, walk.depth, walk.windowsShell);
+  if (segment.piped && shells.has(base)) walk.effects.uncertainDelete = true;
+  analyzeHeredoc(walk, index, base);
+}
+
+function changesEnvironment(command: string, syntax: PermissionSyntax): boolean {
+  return environmentChange.test(command)
+    || /\bCDPATH\s*=/.test(command)
+    || syntax.segments.some(({ words }) => ["eval", "source", ".", "function"].includes(words[0]?.value ?? ""));
+}
+
+function markUncertain(command: string, effects: ShellFilesystemEffects): void {
+  effects.uncertainDelete ||= effects.deletes.length > 0 || invokesDeleteCommand(command);
+  effects.uncertainWrite ||= effects.writes.length > 0;
+  effects.filesystemOnly = false;
+}
+
 export function shellFilesystemEffects(
   command: string, cwd: string, depth = 0, options: { readonly windowsShell?: boolean | undefined } = {},
 ): ShellFilesystemEffects {
   const windowsShell = options.windowsShell ?? process.platform === "win32";
   const effects: ShellFilesystemEffects = { deletes: [], writes: [], uncertainDelete: false, uncertainWrite: false, filesystemOnly: true };
   const syntax = permissionShellSyntax(command, { windowsShell });
-  let currentCwd = cwd;
-  let uncertainCwd = false;
-  for (const [index, segment] of syntax.segments.entries()) {
-    const words = segment.words;
-    const withoutRedirects: PermissionWord[] = [];
-    for (let i = 0; i < words.length; i++) {
-      const word = words[i]!;
-      if (word.operator && REDIRECT_OUTPUT_OPS.has(word.value)) {
-        const destination = words[++i];
-        if (!destination) effects.uncertainWrite = true;
-        else if (/^\d+$/.test(destination.value) ? word.value !== ">&" : !isIgnorableRedirectPath(destination.value)) {
-          effects.writes.push(target(destination, currentCwd));
-        }
-        continue;
-      }
-      if (word.operator && (word.value === "<" || word.value === "<&")) { i++; continue; }
-      withoutRedirects.push(word);
-    }
-    const head = commandIndex(withoutRedirects);
-    const base = commandName(withoutRedirects[head]);
-    if (base === "cd" || base === "pushd" || base === "popd") {
-      const directory = withoutRedirects[head + 1];
-      const standalone = !segment.piped && !syntax.segments[index + 1]?.piped;
-      if (base === "cd" && directory && !directory.dynamic && !directory.homeExpansion && !directory.value.startsWith("-")
-        && withoutRedirects.length === head + 2 && standalone && syntax.successChain) {
-        currentCwd = resolve(currentCwd, directory.value);
-      } else uncertainCwd = true;
-      continue;
-    }
-    analyzeSegment(withoutRedirects, currentCwd, effects, depth, windowsShell);
-    if (segment.piped && shells.has(base)) effects.uncertainDelete = true;
-  }
-  const changesEnvironment = /\b(?:env\s+[^;|]*(?:--(?:chdir|split-string)(?:=|\s)|-[A-Za-z]*[CS])|sudo\s+[^;|]*(?:--(?:chdir|chroot)(?:=|\s)|-[A-Za-z]*[DR]))/.test(command)
-    || /\bCDPATH\s*=/.test(command)
-    || syntax.segments.some(({ words }) => ["eval", "source", ".", "function"].includes(words[0]?.value ?? ""));
-  if (uncertainCwd || changesEnvironment) effects.uncertainCwd = true;
-  if (syntax.uncertain || uncertainCwd || changesEnvironment) {
-    effects.uncertainDelete ||= effects.deletes.length > 0 || invokesDeleteCommand(command);
-    effects.uncertainWrite ||= effects.writes.length > 0;
-    effects.filesystemOnly = false;
-  }
+  const walk: SegmentWalk = { syntax, effects, depth, windowsShell, cwd, uncertainCwd: false };
+  syntax.segments.forEach((_, index) => walkSegment(walk, index));
+  const environment = changesEnvironment(command, syntax);
+  if (walk.uncertainCwd || environment) effects.uncertainCwd = true;
+  else effects.finalCwd = walk.cwd;
+  if (syntax.uncertain || walk.uncertainCwd || environment) markUncertain(command, effects);
   return effects;
 }

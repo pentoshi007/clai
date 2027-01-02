@@ -11,6 +11,12 @@ import type { ToolHandler, ToolRunOptions } from "../tool-types.js";
 import { prepareElevatedBackgroundCommand, tryRunElevatedWithoutTty } from "../elevated-shell.js";
 import { optionalNumber, optionalString, requireString } from "./args.js";
 
+type CommandEnv = Readonly<Record<string, string>> | undefined;
+
+function commandEnv(execution: { readonly env?: CommandEnv }, options: ToolRunOptions | undefined): CommandEnv {
+  return options?.env ? { ...execution.env, ...options.env } : execution.env;
+}
+
 async function startShellJob(
   command: string,
   cwd: string | undefined,
@@ -22,13 +28,14 @@ async function startShellJob(
     signal: options?.signal,
     onOutput: options?.onOutput,
     requestSecret: options?.requestSecret,
+    env: options?.env,
   });
   if (elevated && !elevated.prepared) return elevated.result;
   const execution = await prepareRtkExecution(command, options?.signal, options?.sessionId);
   return jobManager.startJob(elevated?.prepared ? elevated.spec : execution.command, {
     cwd,
     requestedCommand: command,
-    env: execution.env,
+    env: commandEnv(execution, options),
     onSpawn: execution.onSpawn,
     authorization: options?.engagementAuthorization,
     name,
@@ -55,7 +62,7 @@ async function runForegroundShell(
   }, onTimeout) : undefined;
   const run = { cwd, timeoutMs, signal: options.signal, onOutput: options.onOutput, offerForeground };
   if (looksInteractiveStdin(command)) {
-    const elevated = await tryRunElevatedWithoutTty(command, { ...run, requestSecret: options.requestSecret });
+    const elevated = await tryRunElevatedWithoutTty(command, { ...run, requestSecret: options.requestSecret, env: options.env });
     if (elevated) return elevated;
     const isRoot = process.getuid?.() === 0;
     if (!isRoot && !getAllowInteractiveStdinInherit()) {
@@ -75,7 +82,7 @@ async function runForegroundShell(
     ...run,
     command: execution.command,
     requestedCommand: command,
-    env: execution.env,
+    env: commandEnv(execution, options),
     onSpawn: execution.onSpawn,
     interactiveStdin: getAllowInteractiveStdinInherit() ? "auto" : false,
   });

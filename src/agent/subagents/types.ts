@@ -1,5 +1,9 @@
 import type { ChatMessage, ProviderId, ReasoningPreference, ToolCall } from "../../types.js";
 import type { RiskDecision } from "../../safety/classifier.js";
+import type { EngagementPolicyEngine } from "../../safety/engagement-policy.js";
+import type { FileGuard } from "../../tools/fs/file-versions.js";
+import type { ClaimPorts } from "./claims.js";
+import type { ChangeJournal } from "./change-journal.js";
 import type { SubagentModelRoute } from "./model-chain.js";
 import type { OperationUsageSnapshot } from "../../llm/operation-usage.js";
 import type { Identity } from "../../identity.js";
@@ -70,6 +74,8 @@ export interface SubagentActivity {
 
 export type SubagentMode = "research" | "implement";
 
+export type SubagentIntegrateAction = "apply" | "discard" | "rebase";
+
 export type SubagentStrategy = "peer" | "tiered";
 
 export interface SubagentWorkspace {
@@ -93,6 +99,7 @@ export interface SubagentIntegration {
   readonly files: readonly SubagentFileChange[];
   readonly conflicts?: readonly string[] | undefined;
   readonly markers?: readonly string[] | undefined;
+  readonly strays?: readonly string[] | undefined;
   readonly patch?: string | undefined;
   readonly patchTruncated?: boolean | undefined;
   readonly detail?: string | undefined;
@@ -119,6 +126,9 @@ export interface SubagentAssignment extends HackerAssignmentFields {
   readonly maxRuntimeMs?: number | undefined;
   readonly mode?: SubagentMode | undefined;
   readonly scope?: readonly string[] | undefined;
+  readonly isolation?: "shared" | "worktree" | undefined;
+  readonly fixedScope?: boolean | undefined;
+  readonly sharedFiles?: readonly string[] | undefined;
   readonly prompt: string;
   readonly context?: string | undefined;
   readonly cwd: string;
@@ -162,6 +172,7 @@ export interface SubagentRun extends SubagentAssignment {
   readonly followup?: SubagentFollowup | undefined;
   readonly workspace?: SubagentWorkspace | undefined;
   readonly integration?: SubagentIntegration | undefined;
+  readonly claims?: readonly string[] | undefined;
 }
 
 export interface SubagentSummary {
@@ -183,6 +194,7 @@ export interface SubagentCheckpoint {
   readonly nativeTools?: boolean | undefined;
   readonly route?: SubagentModelRoute | undefined;
   readonly reportReason?: string | undefined;
+  readonly compactionToolReplies?: number | undefined;
   readonly finished?: boolean | undefined;
   readonly repeatedEvidence?: readonly [string, number][] | undefined;
   readonly research?: { readonly reads: readonly [string, string][]; readonly hits: readonly string[] } | undefined;
@@ -227,6 +239,10 @@ export interface SubagentWorkerInput {
   readonly requestSecret?: SecretPort["request"] | undefined;
   readonly askUser?: QuestionPort["ask"] | undefined;
   readonly acquirePrompt?: ((signal?: AbortSignal) => Promise<() => void>) | undefined;
+  readonly engagementPolicy?: EngagementPolicyEngine | undefined;
+  readonly fileGuard?: FileGuard | undefined;
+  readonly claims?: ClaimPorts | undefined;
+  readonly journal?: ChangeJournal | undefined;
   readonly responderLeaseId?: string | undefined;
   readonly scopeContext?: string | undefined;
   readonly projectInstructions?: string | undefined;
@@ -260,4 +276,6 @@ export interface SubagentStore {
   saveAttempt?(run: SubagentRun): void;
   appendActivity?(run: SubagentRun, events: readonly SubagentEvent[]): void;
   activityPath?(parentSessionId: string, id: string): string | undefined;
+  patchPath?(parentSessionId: string, childId: string): string | undefined;
+  journalDirectory?(parentSessionId: string, childId: string): string | undefined;
 }

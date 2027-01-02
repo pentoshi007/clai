@@ -25,7 +25,7 @@ const INTEGRATION_LABEL: Readonly<Record<SubagentIntegration["status"], string>>
   conflict: "conflicts · /subagents apply or discard",
   discarded: "changes discarded",
   none: "no file changes",
-  direct: "edited the main workspace in place",
+  direct: "edited the shared tree · /subagents discard reverts it",
   failed: "integration failed · /subagents apply or discard",
 };
 
@@ -36,12 +36,21 @@ const count = (value: number, noun: string): string => `${value} ${noun}${value 
 const paths = (label: string, values: readonly string[] | undefined): string | undefined =>
   values?.length ? `${label} ${values.join(", ")}` : undefined;
 
-function integrationValue({ integration, role }: SubagentRun): string | undefined {
-  if (role) return undefined;
-  return integration && [
-    INTEGRATION_LABEL[integration.status],
+const sharedTree = (run: SubagentRun): boolean => run.workspace?.isolation === "shared";
+
+const listed = (values: readonly string[] | undefined): string | undefined => values?.length ? values.join(", ") : undefined;
+
+const projectPaths = (run: SubagentRun, values: readonly string[] | undefined): string | undefined =>
+  values?.length ? displayScope(values, run.workspace?.source ?? run.cwd).join(", ") : undefined;
+
+function integrationValue(run: SubagentRun): string | undefined {
+  const { integration } = run;
+  if (run.role || !integration) return undefined;
+  const shared = sharedTree(run);
+  return [
+    shared && integration.status === "discarded" ? "changes reverted" : INTEGRATION_LABEL[integration.status],
     integration.files.length ? count(integration.files.length, "file") : undefined,
-    paths("conflicts:", integration.conflicts), paths("markers in", integration.markers), integration.detail,
+    shared ? undefined : paths("conflicts:", integration.conflicts), paths("markers in", integration.markers), integration.detail,
   ].filter(Boolean).join(" · ");
 }
 
@@ -52,7 +61,8 @@ function limitsValue(run: SubagentRun): string | undefined {
 
 function workspaceValue({ workspace, cwd, role, targetDir }: SubagentRun): string {
   if (role) return targetDir ?? cwd;
-  return workspace?.isolation === "worktree" ? `${workspace.checkout} (isolated worktree of ${workspace.source})` : cwd;
+  if (workspace?.isolation === "worktree") return `${workspace.checkout} (isolated worktree of ${workspace.source})`;
+  return workspace ? `${workspace.source} (shared tree)` : cwd;
 }
 
 function targetScopeValue(scope: TargetScopeClaim | undefined): string | undefined {
@@ -94,7 +104,11 @@ export function agentInfoRows(run: SubagentRun, now: number): readonly AgentInfo
     ["Review", reviewValue(run)],
     ["Limits", limitsValue(run)],
     ["Paused", run.status === "paused" && run.pause ? pauseDescription(run.pause) : undefined],
+    ["Claims", projectPaths(run, run.claims)],
+    ["Shared", projectPaths(run, run.sharedFiles)],
     ["Changes", integrationValue(run)],
+    ["Kept", sharedTree(run) ? listed(run.integration?.conflicts) : undefined],
+    ["Strays", listed(run.integration?.strays)],
     ["Error", run.error],
     ["Recovery", run.attempt > 1 && run.recovery ? RECOVERY_LABEL[run.recovery] : undefined],
   ];

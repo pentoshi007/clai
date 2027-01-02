@@ -97,12 +97,20 @@ function targetScopeLine(scope: TargetScopeClaim | undefined): string {
   return `[Assigned targetScope] surfaceIds=[${scope.surfaceIds.join(", ")}] hosts=[${scope.hosts.join(", ")}] routePrefixes=[${scope.routePrefixes.join(", ")}] vulnFamilies=[${scope.vulnFamilies.join(", ")}] accountIds=[${scope.accountIds.join(", ")}] leaseMode=${scope.leaseMode} requiresBrowser=${scope.requiresBrowser} requiresOtpMail=${scope.requiresOtpMail}`;
 }
 
+function shellVariablesLine(windows: boolean): string {
+  const variable = (name: string): string => (windows ? `%${name}%` : "$" + name);
+  const output = windows ? `${variable("CLAI_RUN_DIR")}\\out.txt` : `${variable("CLAI_RUN_DIR")}/out.txt`;
+  return `Shell variables: ${variable("CLAI_RUN_DIR")} (your run dir), ${variable("CLAI_SHARED_DIR")}, ${variable("CLAI_TARGET_DIR")}. ` +
+    `Write command output to ${variable("CLAI_RUN_DIR")}, for example tool -o "${output}"; read targetDir files by absolute path instead of cd into targetDir.`;
+}
+
 function environmentBlock(runDir: string, targetDir: string, projectRoot: string): string {
   const system = detectSystem();
   return [
     "REQUEST ENVIRONMENT",
     `OS: ${system.osName} ${system.release} ${system.arch}`,
     `Shell: ${system.shell}`,
+    shellVariablesLine(system.platform === "win32"),
     `Working directory: ${runDir} (private run dir; default shell cwd)`,
     `Session scratch: ${join(runDir, "scratch")}`,
     `Target directory: ${targetDir}`,
@@ -166,7 +174,7 @@ function writablePathsLine(role: HackerSubagentRole, paths: { targetDir: string;
   if (role === "hacker_reviewer") {
     return `[Writable paths] ${runDir} (except run metadata) and ${external}. Protected: main project folder ${projectRoot}, all targetDir paths outside your run dir (canonical, shared/, evidence/, surfaces/, findings/, submission/), and other run dirs.`;
   }
-  return `[Writable paths] ${runDir} (editable in place except meta.json, events.jsonl, checkpoint-a*.json, report-a*.md), owned surfaces/S-*.md (editable in place), new files only in ${sharedDir}, evidence/ (except index.jsonl) and findings/ drafts (except F-NN*) — never overwrite existing files in shared/, evidence/ or findings/ — and ${external}. Protected: main project folder ${projectRoot}, ledger.md, scope.md, summary.json, *.jsonl indexes, surfaces/index.md, unowned surfaces/S-*, findings/F-NN*, reports/, .clai-orchestration outside your run dir, and other subagents' files.`;
+  return `[Writable paths] ${runDir} (editable in place except meta.json, events.jsonl, checkpoint-a*.json, report-a*.md), owned surfaces/S-*.md (editable in place), new files only in ${sharedDir}, evidence/ (except index.jsonl) and findings/ drafts (except F-NN*) — never overwrite existing files in shared/, evidence/ or findings/ — and ${external}. Protected: main project folder ${projectRoot}, ledger.md, scope.md, summary.json, *.jsonl indexes, surfaces/index.md, unowned surfaces/S-*, findings/F-NN*, reports/, .clai-orchestration outside your run dir, and other subagents' files. You may edit files you created in shared/, evidence/ and findings/ drafts.`;
 }
 
 function hackerAssignmentMessage(input: SubagentWorkerInput, root: string): string {

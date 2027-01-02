@@ -1,17 +1,22 @@
 import type { ToolCall, ToolResult, ProviderId, SubagentResultReceipt } from "../../types.js";
 import type { SubagentManager } from "./manager.js";
-import { DEFAULT_SUBAGENT_CAPACITY, MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHARS, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, type SubagentMode, type SubagentRun } from "./types.js";
+import { DEFAULT_SUBAGENT_CAPACITY, MAX_SENT_CONTEXT_CHARS, MAX_SENT_MESSAGE_CHARS, MAX_SUBAGENT_CAPACITY, MAX_SUBAGENT_RUNTIME_MS, SUBAGENT_CALL_LIMITS, type SubagentAssignment, type SubagentIntegrateAction, type SubagentIntegration, type SubagentMode, type SubagentRun } from "./types.js";
 import { HACKER_CALL_LIMITS, isHackerRole, ORCHESTRATION_PHASES, type HackerSubagentRole, type OrchestrationPhase, type OrchestrationState, type ReviewVerdict, type TargetScopeClaim } from "./hacker-types.js";
 import { validTargetScope } from "./hacker-assignment.js";
 import { resolveRequiredReferences } from "./hacker-references.js";
 import { buildChainGraph, type ChainFact } from "./hacker-engines/chain-graph.js";
 import { computeBlindSpots } from "./hacker-engines/frontier-epochs.js";
 import type { ResolvedSubagentStrategy } from "./strategy.js";
-import { displayScope, normalizeScope } from "./scope.js";
+import { displayScope, normalizeScope, normalizeSharedFiles } from "./scope.js";
 import { isImplementMutation } from "./implement-tools.js";
 import { resolve } from "node:path";
 import { resolveToolPath } from "../project-root.js";
 import { mutationPaths, SHELL_TOOLS, shellWrites } from "./write-boundary.js";
+import { rewritingGitSubcommand, SHARED_TREE_ENV } from "./child-shell-policy.js";
+import { claimRoot } from "./claims.js";
+import { acquireVerificationLane, laneHolder, laneNotice } from "./verification-lane.js";
+import { isReadOnlyShellCall } from "../../tools/read-only-shell.js";
+import type { ToolRunOptions } from "../../tools/tool-types.js";
 import { awaitsPauseDecision, needsSubagentAttention, subagentAwaitsIntegration } from "./attention.js";
 import { waitUntilSteered, type SteerInbox } from "../turn/steering.js";
 import { ALL_SUBAGENT_TOOL_NAMES } from "../../tools/definitions/subagents.js";
@@ -19,6 +24,7 @@ import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js
 import { redactSecretsCached } from "../../store/redaction-cache.js";
 import { excerpt, recentToolExchanges } from "./diagnostics.js";
 import { deliveryEvidence, PAUSE_DECISION, pauseDescription, REQUESTED_PAUSE } from "./handoff.js";
+import { mergedFiles } from "./workspace.js";
 
 export function isSubagentTool(name: string): boolean {
   return ALL_SUBAGENT_TOOL_NAMES.includes(name);
@@ -93,15 +99,31 @@ function summary(run: SubagentRun) {
   };
 }
 
+function unintegratedView(run: SubagentRun) {
+  const settledCheckout = run.workspace?.isolation === "worktree" && run.status !== "running" && run.status !== "stopping";
+  return settledCheckout
+    ? { integration: { status: "held", note: "Changes were not integrated; apply or discard them with subagent.integrate.", checkout: run.workspace?.checkout } }
+    : {};
+}
+
+function strayView(integration: SubagentIntegration) {
+  const strays = integration.strays ?? [];
+  return strays.length ? { strays: strays.length, strayFiles: strays.slice(0, 4).map(path => excerpt(path, 160)) } : {};
+}
+
+function heldNote(integration: SubagentIntegration): string {
+  const merged = mergedFiles(integration).length;
+  if (!merged) return "Not merged. Review before continuing, applying or discarding.";
+  return `Merged ${merged} files in scope. Held ${integration.files.length - merged} outside scope. Review them, then apply or discard the held files.`;
+}
+
 function integrationView(run: SubagentRun) {
   const integration = run.integration;
-  if (!integration) return run.workspace?.isolation === "worktree" && run.status !== "running" && run.status !== "stopping"
-    ? { integration: { status: "held", note: "Changes were not integrated; apply or discard them with subagent.integrate.", checkout: run.workspace.checkout } }
-    : {};
+  if (!integration) return unintegratedView(run);
   const pending = subagentAwaitsIntegration(run);
   const guidance = {
     applied: integration.markers?.length ? "Resolve conflict markers before continuing." : "Merged. Review the changes.",
-    held: "Not merged. Review before continuing, applying or discarding.",
+    held: heldNote(integration),
     conflict: "Not merged. Review both versions. Applying may write conflict markers.",
     discarded: "Changes discarded.",
     none: "No changes.",
@@ -112,6 +134,7 @@ function integrationView(run: SubagentRun) {
     status: integration.status, note: guidance, fileCount: integration.files.length,
     files: integration.files.slice(0, 4).map(file => excerpt(file.path, 160)),
     conflicts: integration.conflicts?.length, markers: integration.markers?.length,
+    ...strayView(integration),
     ...(integration.detail ? { detail: excerpt(integration.detail, 320) } : {}),
     ...(pending && run.workspace ? { checkout: run.workspace.checkout } : {}),
     ...(integration.files.length || integration.patch ? { details: "subagent.read view=changes" } : {}),
@@ -128,7 +151,34 @@ export function subagentResult(run: SubagentRun, offset = 0, length = 24_000, ac
     ...(run.report === undefined && run.lastKnownSummary ? { summaryAttempt: run.lastKnownSummary.attempt, summaryStatus: run.lastKnownSummary.status } : {}) };
 }
 
-export function subagentWriteOwner(manager: SubagentManager | undefined, call: ToolCall): SubagentRun | undefined {
+export function sharedTreeEnv(manager: SubagentManager | undefined, call: ToolCall): Pick<ToolRunOptions, "env"> {
+  return call.name === "shell.exec" && manager?.hasSharedWriters ? { env: SHARED_TREE_ENV } : {};
+}
+
+export function sharedTreeGitRefusal(manager: SubagentManager | undefined, call: ToolCall): string | undefined {
+  const command = call.name === "terminal.send" ? call.args.text : call.args.command;
+  if (!manager?.hasSharedWriters || !SHELL_TOOLS.has(call.name) || typeof command !== "string") return undefined;
+  const subcommand = rewritingGitSubcommand(command, process.platform === "win32");
+  if (subcommand === undefined) return undefined;
+  return `Blocked while subagents edit the shared tree: git ${subcommand} can overwrite their files. Wait for them to settle or stop them.`;
+}
+
+const foregroundCommand = (call: ToolCall): boolean =>
+  call.name === "shell.exec" && typeof call.args.command === "string" && call.args.background !== "always" && call.args.responder !== true;
+
+export async function withMainVerificationLane<T>(manager: SubagentManager | undefined, call: ToolCall, signal: AbortSignal, notify: (text: string) => void, work: () => Promise<T>): Promise<T> {
+  if (!manager?.hasSharedWriters || !foregroundCommand(call) || isReadOnlyShellCall(call)) return work();
+  const cwd = typeof call.args.cwd === "string" && call.args.cwd ? call.args.cwd : ".";
+  const holder = laneHolder("the main agent", String(call.args.command));
+  const release = await acquireVerificationLane(claimRoot(resolveToolPath(cwd)), holder, signal, (current) => notify(laneNotice(current)));
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
+export function subagentWriteOwner(manager: SubagentManager | undefined, call: ToolCall): Pick<SubagentRun, "id" | "title" | "role"> | undefined {
   if (!manager) return;
   if (SHELL_TOOLS.has(call.name)) {
     if (!manager.hasActiveWriters) return;
@@ -277,14 +327,39 @@ function startChild(manager: SubagentManager, args: ToolCall["args"], context: P
   const mode = startModeFor(args, Boolean(hacker.role));
   if (mode !== "research" && mode !== "implement") throw new Error("mode must be research or implement.");
   requireChildMode(mode, context.mode);
-  if (mode === "research" && args.scope !== undefined) throw new Error("scope applies only to mode=implement.");
-  const scope = mode === "implement" ? normalizeScope(args.scope, context.cwd) : undefined;
+  const implement = implementFields(args, mode, context.cwd);
   const callLimit = hacker.role ? HACKER_CALL_LIMITS[hacker.role] : SUBAGENT_CALL_LIMITS[mode];
-  return childResult(summary(manager.start({ title, prompt, context: details, cwd: context.cwd, provider: context.provider, model: context.model,
+  const known = new Set(manager.list().map((run) => run.id));
+  const run = manager.start({ title, prompt, context: details, cwd: context.cwd, provider: context.provider, model: context.model,
     ...startBudgetFields(args, callLimit),
-    ...(mode === "implement" ? { mode, scope } : {}),
-    ...hacker })));
+    ...implement,
+    ...hacker });
+  return childResult(known.has(run.id) ? { ...summary(run), note: alreadyRunningNote(run) } : summary(run));
 }
+
+const IMPLEMENT_ONLY_FIELDS = ["scope", "shared", "fixedScope", "isolation"] as const;
+
+function isolationField(value: unknown): Pick<SubagentAssignment, "isolation"> {
+  if (value === undefined || value === "shared") return {};
+  if (value === "worktree") return { isolation: value };
+  throw new Error('isolation must be "shared" or "worktree".');
+}
+
+function implementFields(args: ToolCall["args"], mode: SubagentMode, cwd: string): Pick<SubagentAssignment, "mode" | "scope" | "isolation" | "sharedFiles" | "fixedScope"> {
+  if (mode !== "implement") {
+    const field = IMPLEMENT_ONLY_FIELDS.find((name) => args[name] !== undefined);
+    if (field) throw new Error(`${field} applies only to mode=implement.`);
+    return {};
+  }
+  const sharedFiles = normalizeSharedFiles(args.shared, cwd);
+  return {
+    mode, scope: normalizeScope(args.scope, cwd), ...isolationField(args.isolation),
+    ...(sharedFiles ? { sharedFiles } : {}), ...(args.fixedScope === true ? { fixedScope: true } : {}),
+  };
+}
+
+const alreadyRunningNote = (run: SubagentRun): string =>
+  `Already running as ${run.id} ("${run.title}"). Its result arrives automatically; use subagent.send to change its instructions.`;
 
 function requireChildMode(mode: SubagentMode, parentMode?: string): void {
   if (mode === "implement" && parentMode !== undefined && parentMode !== "agent") throw new Error(`Implementation subagents can edit files and are unavailable in ${parentMode} mode.`);
@@ -444,10 +519,22 @@ function stopChild(manager: SubagentManager, args: ToolCall["args"]): ToolResult
   return childResult({ ...summary(run), message });
 }
 
+function integrateAction(value: unknown): SubagentIntegrateAction {
+  if (value === "apply" || value === "discard" || value === "rebase") return value;
+  throw new Error("action must be apply, discard or rebase.");
+}
+
+function markersArg(args: ToolCall["args"], action: SubagentIntegrateAction): boolean {
+  if (args.markers === undefined) return false;
+  if (typeof args.markers !== "boolean" || action !== "apply") throw new Error("markers applies only to action=apply and must be true or false.");
+  return args.markers;
+}
+
 async function integrateChild(manager: SubagentManager, args: ToolCall["args"], parentMode?: string): Promise<ToolResult> {
-  if (args.action !== "apply" && args.action !== "discard") throw new Error("action must be apply or discard.");
+  const action = integrateAction(args.action);
+  const markers = markersArg(args, action);
   requireChildMode("implement", parentMode);
-  const run = await manager.integrate(childId(args), args.action, currentAttempt(args));
+  const run = await manager.integrate(childId(args), action, currentAttempt(args), { markers });
   return childResult({ ...summary(run), ...integrationView(run) });
 }
 

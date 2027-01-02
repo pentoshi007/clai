@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import { isSkillDocumentPath } from "../../skills/registry.js";
-import { isWorkerInspection } from "./inspection.js";
+import { workerInspectionCommand } from "./inspection.js";
+import { checkChildEngagement, NO_ENGAGEMENT, withEngagementNote, type ChildEngagement } from "./child-engagement.js";
 import { TOOL_DEFINITIONS } from "../../tools/definitions.js";
 import type { ToolRunOptions } from "../../tools/tool-types.js";
 import type { ToolCall, ToolDefinition, ToolResult } from "../../types.js";
@@ -148,14 +149,31 @@ export async function prepareReadOnlyCall(root: string, call: ToolCall): Promise
 
 export type ReadOnlyRegistry = (call: ToolCall, options: ToolRunOptions) => Promise<ToolResult>;
 
-export async function executeReadOnlyCall(root: string, call: ToolCall, execute: ReadOnlyRegistry, options: ToolRunOptions): Promise<ToolResult> {
-  options.signal?.throwIfAborted();
-  const safe = await prepareReadOnlyCall(root, call);
-  if (safe.name === "shell.exec" && !isWorkerInspection(safe)) {
+function inspectionCall(call: ToolCall): ToolCall {
+  if (call.name !== "shell.exec") return call;
+  const command = workerInspectionCommand(call);
+  if (command === undefined) {
     throw new Error("Research is read-only. Use a simple inspection command with quoted globs or fs.read; no scripts or writes.");
   }
+  return { name: call.name, args: { ...call.args, command } };
+}
+
+export async function executeReadOnlyCall(
+  root: string,
+  call: ToolCall,
+  execute: ReadOnlyRegistry,
+  options: ToolRunOptions,
+  engagement?: ChildEngagement,
+): Promise<ToolResult> {
   options.signal?.throwIfAborted();
-  const result = await execute(safe, options);
-  options.signal?.throwIfAborted();
-  return workerToolResult(call.name, result);
+  const safe = inspectionCall(await prepareReadOnlyCall(root, call));
+  const clearance = engagement ? await checkChildEngagement(safe, engagement) : NO_ENGAGEMENT;
+  try {
+    options.signal?.throwIfAborted();
+    const result = await execute(safe, options);
+    options.signal?.throwIfAborted();
+    return withEngagementNote(workerToolResult(call.name, result), clearance);
+  } finally {
+    clearance.release();
+  }
 }

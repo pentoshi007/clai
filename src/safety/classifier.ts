@@ -31,11 +31,13 @@ export function isPrivateIpv4(value: string): boolean {
   return false;
 }
 
-function commandContainsNetworkScanner(command: string): boolean {
-  const mentioned = networkScanTools.some((tool) =>
-    new RegExp(`(?:^|[\\s;&|])${tool}(?=[\\s;&|]|$)`, "i").test(command),
-  );
-  return mentioned && !isLocalInventory(command);
+const NETWORK_SCANNER_WORD = new RegExp(`(?:^|[\\s;&|])(?:${networkScanTools.join("|")})(?=[\\s;&|]|$)`, "gi");
+const VERSION_OR_HELP_ONLY = /^[ \t]+(?:--version|-V|version|-h|--help)[ \t]*(?:[;&|\n]|$)/;
+
+export function commandContainsNetworkScanner(command: string): boolean {
+  const runsScanner = [...command.matchAll(NETWORK_SCANNER_WORD)]
+    .some((match) => !VERSION_OR_HELP_ONLY.test(command.slice(match.index + match[0].length)));
+  return runsScanner && !isLocalInventory(command);
 }
 
 const PRIVATE_TLD_RE =

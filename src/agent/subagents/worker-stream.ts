@@ -1,12 +1,13 @@
-import { streamWithProvider } from "../../llm/router.js";
+import { streamWithProvider, type StreamWithProviderOptions } from "../../llm/router.js";
 import { observePromptCache } from "../../llm/prompt-cache-observation.js";
 import { auditLog } from "../../store/logs.js";
 import { retireRejectedReasoningReplay } from "../../llm/routing/attempt-request.js";
 import { markStreamEmittedBytes } from "../../llm/stream-progress.js";
+import type { ProviderStreamEvent } from "../../llm/stream-events.js";
 import { SUBAGENT_LIMITS } from "../../store/subagents.js";
 import type { ChatMessage, CompletionRequest, CompletionResult } from "../../types.js";
 import { markSubagentRouteFailure } from "./model-chain.js";
-import { sharedProviderPacer } from "./provider-pacer.js";
+import { prefixWarmKey, sharedPrefixWarmGate, sharedProviderPacer, type PrefixWarmHandle } from "./provider-pacer.js";
 import { boundedOutput } from "./read-only-tools.js";
 import type { SubagentWorkerInput } from "./types.js";
 import type { ReplyActivity } from "./worker-activity.js";
@@ -52,20 +53,62 @@ function recordWorkerCache(value: CompletionResult, history: ChatMessage[], inpu
   input.recordPromptCache?.(payload);
 }
 
+interface StreamHooks {
+  readonly deadline: AbortSignal;
+  readonly activity: ReplyActivity;
+  readonly onHistoryChange: () => void;
+  readonly onOutput: () => void;
+  readonly waitOutTransientErrors: boolean;
+}
+
+function childStreamOptions(
+  input: SubagentWorkerInput,
+  history: ChatMessage[],
+  hooks: StreamHooks,
+  active: () => boolean,
+  onEvent: (event: ProviderStreamEvent) => void,
+): StreamWithProviderOptions {
+  return {
+    allowProviderFallback: false, adoptFallback: false,
+    ...(hooks.waitOutTransientErrors ? {} : { maxRetries: 0, retryRateLimits: false }),
+    onStatus: (text) => {
+      if (!active()) return;
+      input.emit({ kind: "notice", text: boundedOutput(text) });
+      hooks.activity.onStatus(text);
+    },
+    onStreamEvent: (event) => {
+      if (active()) onEvent(event);
+    },
+    onSuccessfulRequest: (snapshot) => {
+      if (active() && snapshot.forceReasoningReplay === false) {
+        retireRejectedReasoningReplay(history, snapshot.provider, snapshot.model);
+        hooks.onHistoryChange();
+      }
+    },
+    ...(input.recordOperationUsage ? { onOperationUsage: input.recordOperationUsage } : {}),
+  };
+}
+
 export async function streamSubagentReply(
   request: CompletionRequest & { signal: AbortSignal },
   input: SubagentWorkerInput,
   history: ChatMessage[],
   reporting: boolean,
-  hooks: { deadline: AbortSignal; activity: ReplyActivity; onHistoryChange: () => void; onOutput: () => void; waitOutTransientErrors: boolean },
+  hooks: StreamHooks,
 ): Promise<{ value: CompletionResult; streamedBytes: number }> {
   const { signal } = request;
   const { activity } = hooks;
   let streamedBytes = 0;
   let emittedOutput = false;
   let responseOpen = true;
+  let warmth: PrefixWarmHandle | undefined;
   const active = (): boolean => !signal.aborted && responseOpen;
   const live = liveReply((event) => { if (active() || event.live === "drop") input.emit(event); }, reporting);
+  const onEvent = (event: ProviderStreamEvent): void => {
+    warmth?.streamed();
+    if (event.type === "reasoning_delta") { emittedOutput = true; hooks.onOutput(); }
+    activity.onStreamEvent(event);
+  };
   try {
     const stream = () => streamWithProvider({
       ...request,
@@ -74,33 +117,15 @@ export async function streamSubagentReply(
       },
     }, (text) => {
       if (!active() || !text) return;
+      warmth?.streamed();
       hooks.onOutput();
       emittedOutput = true;
       streamedBytes += Buffer.byteLength(text);
       if (streamedBytes > SUBAGENT_LIMITS.report) throw new Error("Incomplete report: response exceeds the transport safety limit");
       live.push(text);
       activity.onToken(text);
-    }, {
-      allowProviderFallback: false, adoptFallback: false,
-      ...(hooks.waitOutTransientErrors ? {} : { maxRetries: 0, retryRateLimits: false }),
-      onStatus: (text) => {
-        if (!active()) return;
-        input.emit({ kind: "notice", text: boundedOutput(text) });
-        activity.onStatus(text);
-      },
-      onStreamEvent: (event) => {
-        if (!active()) return;
-        if (event.type === "reasoning_delta") { emittedOutput = true; hooks.onOutput(); }
-        activity.onStreamEvent(event);
-      },
-      onSuccessfulRequest: (snapshot) => {
-        if (active() && snapshot.forceReasoningReplay === false) {
-          retireRejectedReasoningReplay(history, snapshot.provider, snapshot.model);
-          hooks.onHistoryChange();
-        }
-      },
-      ...(input.recordOperationUsage ? { onOperationUsage: input.recordOperationUsage } : {}),
-    });
+    }, childStreamOptions(input, history, hooks, active, onEvent));
+    warmth = await sharedPrefixWarmGate().enter(prefixWarmKey(request), signal);
     const value = await settleOperation(signal, () => input.run.role
       ? sharedProviderPacer().run(request.provider ?? input.run.provider, signal, stream, 3, () => !emittedOutput)
       : stream(), hooks.deadline);
@@ -113,6 +138,7 @@ export async function streamSubagentReply(
     activity.discard();
     throw markStreamEmittedBytes(error, streamedBytes);
   } finally {
+    warmth?.streamed();
     responseOpen = false;
     live.close();
   }

@@ -1,4 +1,5 @@
 import { arch, platform, release, type } from 'node:os';
+import { resolveShell } from '../tools/shell.js';
 import { safeCwd } from './cwd.js';
 
 export interface SystemInfo {
@@ -18,7 +19,7 @@ export function detectSystem(): SystemInfo {
     osName,
     arch: arch(),
     release: release(),
-    shell: process.env.SHELL ?? process.env.ComSpec ?? 'unknown',
+    shell: resolveShell() ?? process.env.SHELL ?? 'unknown',
     cwd: safeCwd(),
   };
 }
