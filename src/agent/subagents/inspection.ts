@@ -149,9 +149,12 @@ function inspects(name: string, args: readonly string[], windowsShell: boolean):
   return isReadOnlyInspection(name, [...args]);
 }
 
+const DYNAMIC_OPTION_COMMANDS = new Set(["find", "git", "sed", "sort", "uniq"]);
+
 function allowedArgument(word: PermissionWord, name: string, windowsShell: boolean): boolean {
   if (!word.dynamic) return true;
   if (SUBSTITUTION.test(word.value)) return false;
+  if (DYNAMIC_OPTION_COMMANDS.has(name) || word.value.startsWith("-")) return false;
   return !GLOB_CHARS.test(word.value) || (windowsShell ? WINDOWS_GLOB_COMMANDS : GLOB_COMMANDS).has(name);
 }
 

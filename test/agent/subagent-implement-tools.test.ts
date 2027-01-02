@@ -76,7 +76,10 @@ describe("implementation tool confinement", () => {
       "git stash pop",
       "git branch -D feature",
       "git branch --force main HEAD~1",
+      "git branch feature",
       "git tag -d v1",
+      "git tag v2",
+      "cat <<EOF\n$(git reset --hard)\nEOF",
       "git apply fix.patch",
       "git apply --stat --apply fix.patch",
       "git worktree add ../x",
@@ -92,8 +95,11 @@ describe("implementation tool confinement", () => {
 
     const GIT_READS = [
       "git show-ref", "git ls-remote origin", "git diff-index HEAD", "git add src/x.ts", "git status", "git log -3 --oneline",
-      "git stash show -p", "git branch --list", "git branch feature", "git tag -l", "git apply --check fix.patch",
+      "git stash show -p", "git branch --list", "git branch --show-current", "git tag -l", "git tag -v v1", "git apply --check fix.patch",
       "git worktree list", "git submodule status", "git reflog", "git notes", "git fetch origin",
+      "cat <<'EOF'\n$(git reset --hard)\nEOF",
+      "cat <<EOF\ngit reset --hard\nEOF",
+      "npm install --dry-run",
     ];
 
     it.each(GIT_READS)("runs git commands outside the refusal table: %j", async command => {
@@ -218,5 +224,21 @@ describe("implementation writes under the OS temp directory", () => {
     await expect(prepareImplementCall(ctx, { name: "fs.write", args: { path: join(base, "alias", "src", "auth", "a.ts"), content: "x" } }))
       .rejects.toThrow(/outside your workspace/);
     await expect(prepareImplementCall(ctx, { name: "fs.write", args: { path: join(base, "notes.txt"), content: "x" } })).resolves.toMatchObject({ name: "fs.write" });
+    symlinkSync(child, join(base, "checkout-alias"), process.platform === "win32" ? "junction" : "dir");
+    const restricted: ImplementCallContext = { ...ctx, checkClaims: async () => ({ ok: false, reason: "Write denied: owned by sibling" }) };
+    await expect(prepareImplementCall(restricted, { name: "fs.write", args: { path: join(base, "checkout-alias", "src", "other.ts"), content: "x" } }))
+      .rejects.toThrow(/owned by sibling/);
+  });
+
+  it("checks ownership on delegated literal scripts such as xargs sh -c", async () => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), "clai-delegated-")));
+    const owned = join(base, "owned.txt");
+    const ctx: ImplementCallContext = {
+      workspace: { isolation: "shared", source: base, checkout: base, cwd: base, linked: [] },
+      scope: normalizeScope(["src"], base),
+      claimOwner: (path) => (path === owned ? { session: "s", id: "b", title: "Other" } : undefined),
+    };
+    await expect(prepareImplementCall(ctx, { name: "shell.exec", args: { command: "printf x | xargs sh -c 'printf x > owned.txt'" } }))
+      .rejects.toThrow(/belongs to subagent "Other"/);
   });
 });

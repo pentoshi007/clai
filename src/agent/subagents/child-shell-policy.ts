@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { commandIndex, commandName, delegatedCommandWords } from "../../safety/shell-command-words.js";
-import { gitSubcommandIndex } from "../../safety/shell-filesystem-effects.js";
+import { gitSubcommandIndex, heredocSubstitutions } from "../../safety/shell-filesystem-effects.js";
 import { permissionShellSyntax, type PermissionSegment, type PermissionWord } from "../../safety/shell-permission-words.js";
 import { resolveToolPath } from "../project-root.js";
 import { ownedWriteRefusal, type ClaimOwner } from "./claims.js";
@@ -32,10 +32,9 @@ const GIT_WRITE_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   submodule: new Set(["update", "add", "deinit"]),
   reflog: new Set(["expire", "delete"]),
 };
-const GIT_WRITE_FLAGS: Readonly<Record<string, { readonly short: RegExp; readonly long: ReadonlySet<string> }>> = {
-  branch: { short: /^-[A-Za-z]*[dDmMcCf][A-Za-z]*$/, long: new Set(["--delete", "--move", "--copy", "--force"]) },
-  tag: { short: /^-[A-Za-z]*[df][A-Za-z]*$/, long: new Set(["--delete", "--force"]) },
-};
+const GIT_BRANCH_LIST_FLAGS = /^(?:-[arlvi]|-vv|--(?:all|remotes|list|verbose|show-current|ignore-case|omit-empty|no-color|no-column|no-abbrev)|--(?:color|column)(?:=.+)?|--(?:sort|format|abbrev)=.+|--(?:contains|no-contains|merged|no-merged|points-at)=.+)$/;
+const GIT_TAG_LIST_FLAGS = /^(?:-[liv]|-n\d*|--(?:list|verify|ignore-case|omit-empty|no-color|no-column)|--(?:color|column)(?:=.+)?|--(?:sort|format)=.+|--(?:contains|no-contains|merged|no-merged|points-at)=.+)$/;
+const GIT_VALUE_LIST_FLAGS = /^--(?:contains|no-contains|merged|no-merged|points-at)$/;
 const GIT_APPLY_CHECKS = new Set(["--check", "--stat", "--numstat", "--summary"]);
 
 const DEPENDENCY_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -72,13 +71,23 @@ function actionAfter(args: readonly string[], word: string): string | undefined 
   return firstAction(args.slice(args.indexOf(word) + 1));
 }
 
+function gitRefListing(subcommand: "branch" | "tag", args: readonly string[]): boolean {
+  const flags = subcommand === "branch" ? GIT_BRANCH_LIST_FLAGS : GIT_TAG_LIST_FLAGS;
+  const allowsNames = args.some((arg) => arg === "-l" || arg === "--list" || (subcommand === "tag" && (arg === "-v" || arg === "--verify")));
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (GIT_VALUE_LIST_FLAGS.test(arg)) index++;
+    else if (arg.startsWith("-") ? !flags.test(arg) : !allowsNames) return false;
+  }
+  return true;
+}
+
 function gitActionRewrites(subcommand: string, args: readonly string[]): boolean {
   const readOnly = GIT_READ_ONLY_ACTIONS[subcommand];
   if (readOnly) return !readOnly.allowed.has(firstAction(args) ?? readOnly.bare);
   const writes = GIT_WRITE_ACTIONS[subcommand];
   if (writes) return writes.has(firstAction(args) ?? "");
-  const flags = GIT_WRITE_FLAGS[subcommand];
-  if (flags) return args.some((arg) => flags.long.has(arg) || flags.short.test(arg));
+  if (subcommand === "branch" || subcommand === "tag") return !gitRefListing(subcommand, args);
   if (subcommand === "apply") return args.includes("--apply") || !args.some((arg) => GIT_APPLY_CHECKS.has(arg));
   return GIT_REWRITES.has(subcommand);
 }
@@ -107,6 +116,7 @@ function goChangesModules(args: readonly string[]): boolean {
 }
 
 function changesDependencies(name: string, args: readonly string[]): boolean {
+  if (args.includes("--dry-run")) return false;
   const pip = pipAction(name, args);
   if (pip !== undefined) return PIP_ACTIONS.has(pip);
   if (name === "go") return goChangesModules(args);
@@ -167,9 +177,14 @@ function heredocRunsInShell(segments: readonly PermissionSegment[], index: numbe
 }
 
 function heredocVerdict(segments: readonly PermissionSegment[], index: number, check: CommandCheck, windowsShell: boolean, depth: number): string | undefined {
-  const body = segments[index]!.heredoc;
-  if (body === undefined || depth >= MAX_DEPTH || !heredocRunsInShell(segments, index)) return undefined;
-  return commandVerdict(body, check, windowsShell, depth + 1);
+  const { heredoc, heredocExpands } = segments[index]!;
+  if (heredoc === undefined || depth >= MAX_DEPTH) return undefined;
+  const commands = heredocRunsInShell(segments, index) ? [heredoc] : heredocExpands ? heredocSubstitutions(heredoc) : [];
+  for (const command of commands) {
+    const verdict = commandVerdict(command, check, windowsShell, depth + 1);
+    if (verdict !== undefined) return verdict;
+  }
+  return undefined;
 }
 
 function commandVerdict(command: string, check: CommandCheck, windowsShell: boolean, depth: number): string | undefined {

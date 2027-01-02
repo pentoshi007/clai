@@ -198,6 +198,10 @@ export class McpScopedRuntime {
     this.selection = { mode: "servers", serverNames: [serverName] };
   }
 
+  serverCwd(serverName: string): { readonly known: true; readonly cwd: string } | { readonly known: false } {
+    return this.host.serverCwd(serverName);
+  }
+
   promptCatalog(options: McpPromptOptions): McpPromptCatalog {
     const view = this.mcpView();
     const tools = activeTools(view.snapshot, view.selection).filter(tool => !(options.askMode || this.readOnlyTargets) || tool.readOnly);

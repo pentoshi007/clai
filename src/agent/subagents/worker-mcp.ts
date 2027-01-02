@@ -49,11 +49,15 @@ const deniedResult = (output: string): ToolResult => ({ ok: false, exitCode: 1, 
 const withNote = (result: ToolResult, note: string | undefined): ToolResult =>
   note ? { ...result, output: `${result.output}\n${note}` } : result;
 
-function absolutePathArguments(args: Record<string, unknown>): string[] {
-  return PATH_ARGUMENTS.flatMap((name) => {
+function pathArguments(args: Record<string, unknown>): string[] {
+  const direct = PATH_ARGUMENTS.flatMap((name) => {
     const value = args[name];
-    return (Array.isArray(value) ? value : [value]).filter((entry): entry is string => typeof entry === "string" && isAbsolute(entry));
+    return (Array.isArray(value) ? value : [value]).filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
   });
+  const nested = Array.isArray(args.files)
+    ? args.files.flatMap((entry) => isRecord(entry) && typeof entry.path === "string" && entry.path.trim().length > 0 ? [entry.path] : [])
+    : [];
+  return [...direct, ...nested];
 }
 
 function claimTarget(workspace: SubagentWorkspace, value: string): string | undefined {
@@ -182,7 +186,14 @@ export class SubagentMcp {
   private claimedPaths(tool: McpToolMetadata, args: Record<string, unknown>): string[] {
     const { claims } = this.options;
     if (!claims || tool.readOnly) return [];
-    return absolutePathArguments(args).flatMap((value) => claimTarget(claims.workspace, value) ?? []);
+    const base = this.scoped.serverCwd(tool.serverName);
+    return pathArguments(args).flatMap((value) => {
+      if (!isAbsolute(value) && !base.known) {
+        throw new Error(`Write denied: relative path "${value}" cannot be verified because MCP server "${tool.serverName}" has an unknown working directory. Pass an absolute path.`);
+      }
+      const resolved = isAbsolute(value) ? value : resolve(base.known ? base.cwd : ".", value);
+      return claimTarget(claims.workspace, resolved) ?? [];
+    });
   }
 
   private async claimStep(paths: readonly string[], step: "check" | "grant"): Promise<string | undefined> {

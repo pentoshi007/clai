@@ -51,7 +51,7 @@ function samePath(left: string, right: string): boolean {
   return normPath(left) === normPath(right);
 }
 
-function resolveReal(path: string, hops = 0): string {
+export function resolveReal(path: string, hops = 0): string {
   const absolute = resolve(path);
   const missing: string[] = [];
   let current = absolute;
@@ -78,10 +78,18 @@ function resolveReal(path: string, hops = 0): string {
   }
 }
 
-function confirmedCreations(call: ToolCall, result: ToolResult, created: readonly string[]): readonly string[] {
-  if (result.ok || SHELL_TOOLS.has(call.name)) return created;
+interface PendingCreation {
+  readonly key: string;
+  readonly absolute: string;
+}
+
+function confirmedCreations(call: ToolCall, result: ToolResult, created: readonly PendingCreation[]): readonly string[] {
+  if (SHELL_TOOLS.has(call.name)) {
+    return result.ok ? created.filter(({ absolute }) => existsSync(absolute)).map(({ key }) => key) : [];
+  }
+  if (result.ok) return created.map(({ key }) => key);
   const written = new Set((result.fileChanges ?? []).map((change) => normPath(resolveReal(change.path))));
-  return created.filter((key) => written.has(key));
+  return created.filter(({ key }) => written.has(key)).map(({ key }) => key);
 }
 
 function collectUrls(value: unknown, found: string[]): void {
@@ -138,7 +146,7 @@ export class HackerScopeGuard {
   private readonly windowsShell: boolean;
   private readonly created: CreatedFiles;
   private readonly terminals: TerminalCwds;
-  private readonly pendingCreated = new WeakMap<ToolCall, string[]>();
+  private readonly pendingCreated = new WeakMap<ToolCall, PendingCreation[]>();
 
   constructor(private readonly options: HackerScopeGuardOptions) {
     this.engine = options.engine ?? new EngagementPolicyEngine();
@@ -270,7 +278,7 @@ export class HackerScopeGuard {
     if (attempt.mkdir || this.options.role === "hacker_reporter" || this.ownsSurfaceFile(target)) return;
     const key = normPath(target);
     if (!existsSync(attempt.absolute)) {
-      this.pendingCreated.set(call, [...(this.pendingCreated.get(call) ?? []), key]);
+      this.pendingCreated.set(call, [...(this.pendingCreated.get(call) ?? []), { key, absolute: attempt.absolute }]);
       return;
     }
     if (this.created.has(key)) return;

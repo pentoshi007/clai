@@ -76,14 +76,15 @@ export function isManifestFile(path: string): boolean {
 
 function ownsPath(holder: Holder, path: string): boolean {
   const key = fileKey(path);
-  return holder.grown.has(key) || holder.sharedKeys.has(key) || scopeContains(holder.reservation.scope, path);
+  return holder.grown.has(key) || holder.sharedKeys.has(key) || scopeContains(holder.reservation.scope, path) || scopeContains([...holder.grown.values()], path);
 }
 
 function holds(holder: Holder, path: string, includeDescendants: boolean): boolean {
   const { scope } = holder.reservation;
-  if (holder.grown.has(fileKey(path)) || scopeContains(scope, path)) return true;
+  const grown = [...holder.grown.values()];
+  if (holder.grown.has(fileKey(path)) || scopeContains(scope, path) || scopeContains(grown, path)) return true;
   if (!includeDescendants) return false;
-  return Boolean(scopesOverlap([path], scope, true)) || [...holder.grown.values()].some((claim) => scopeContains([path], claim));
+  return Boolean(scopesOverlap([path], scope, true)) || grown.some((claim) => scopeContains([path], claim));
 }
 
 function overlapError(other: Holder, overlap: string): Error {

@@ -58,7 +58,7 @@ const startAssignment = {
 };
 
 export const TOOL_DEFINITIONS_SUBAGENTS = [
-  def("subagent.start", "Requires ORCHESTRATION: ON. For independent work within capacity, call subagent.start once per assignment in the same response. Specify the target deliverable, relevant surfaces and non-goals, constraints and expected evidence, not a fixed procedure or completion gate. Keep the critical path local. Children cannot delegate. An identical start while that child runs returns the running child.", startAssignment, { readOnly: true }),
+  def("subagent.start", "Requires ORCHESTRATION: ON. For substantive work after setup, call subagent.start once per independent assignment in the same response within capacity. Specify the target deliverable, relevant surfaces and non-goals, constraints and expected evidence, not a fixed procedure or completion gate. Handle directly only orientation/setup, Q&A or checks on existing work, final verification, or tiny tasks. Children cannot delegate. An identical start while that child runs returns the running child.", startAssignment, { readOnly: true }),
   def("subagent.list", "List live and unresolved assignments first, then recent results. Use nextOffset for older children. Available even when delegation is disabled.", {
     type: "object", properties: { offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 20 } }, additionalProperties: false,
   }, { readOnly: true }),

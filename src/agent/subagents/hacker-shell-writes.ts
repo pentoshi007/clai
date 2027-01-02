@@ -1,6 +1,8 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { permissionShellSyntax } from "../../safety/shell-permission-words.js";
+import { commandIndex, commandName } from "../../safety/shell-command-words.js";
 import { shellFilesystemEffects, type FilesystemTarget } from "../../safety/shell-filesystem-effects.js";
 import type { ToolCall, ToolResult } from "../../types.js";
 import { shellWrites } from "./write-boundary.js";
@@ -62,6 +64,17 @@ function finalCwd(command: unknown, cwd: string, windowsShell: boolean): string 
   return next === cwd || (next !== undefined && enterable(next)) ? next : undefined;
 }
 
+function nextTerminalCwd(text: unknown, current: string, windowsShell: boolean): string | undefined {
+  if (typeof text !== "string") return current;
+  const syntax = permissionShellSyntax(text, { windowsShell });
+  if (syntax.uncertain) return undefined;
+  if (syntax.segments.length === 1) return finalCwd(text, current, windowsShell);
+  const changesDir = syntax.segments.some(({ words }) => DIRECTORY_COMMANDS.has(commandName(words[commandIndex(words)])));
+  return changesDir ? undefined : current;
+}
+
+const DIRECTORY_COMMANDS = new Set(["cd", "pushd", "popd"]);
+
 export class TerminalCwds {
   private readonly cwds = new Map<string, string | undefined>();
 
@@ -87,7 +100,7 @@ export class TerminalCwds {
     const id = call.args.id;
     if (typeof id !== "string" || !this.cwds.has(id)) return;
     const current = this.cwds.get(id);
-    this.cwds.set(id, current === undefined ? undefined : finalCwd(call.args.text, current, this.windowsShell));
+    this.cwds.set(id, current === undefined ? undefined : nextTerminalCwd(call.args.text, current, this.windowsShell));
   }
 }
 

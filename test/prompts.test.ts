@@ -140,6 +140,9 @@ describe("prompt rendering", () => {
 
   it("guides lean, scoped subagent briefs without prescribing a fixed workflow", () => {
     const prompt = renderAgentSystemPrompt("subagent.start, subagent.read");
+    expect(prompt).toMatch(/primary role is to orchestrate subagents/i);
+    expect(prompt).toMatch(/sword for a needle/i);
+    expect(prompt).not.toContain("Keep the critical path local");
     expect(prompt).toMatch(/target goal and deliverable/i);
     expect(prompt).toMatch(/relevant surfaces and non-goals/i);
     expect(prompt).toMatch(/appropriate depth and technicality/i);

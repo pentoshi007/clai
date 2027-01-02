@@ -17,6 +17,7 @@ import type { ChangeJournal } from "./change-journal.js";
 import { isWorkerInspection } from "./inspection.js";
 import type { SharedCommandOutcome, SharedCommands } from "./shared-commands.js";
 import type { MutationTool } from "../../tools/fs/file-versions.js";
+import { resolveReal } from "./hacker-scope-guard.js";
 import { isLinkedPath, rewriteWorkspaceCommand, sourcePath, sourceWorkspaceCommand, workspacePath } from "./workspace.js";
 
 const MUTATION_TOOLS = ["fs.write", "fs.writeMany", "fs.edit", "fs.replaceLines", "fs.append", "fs.delete"] as const;
@@ -84,18 +85,26 @@ function owner(context: ImplementCallContext, path: string): string {
 export const linkedWriteRefusal = (value: string): string =>
   `Write denied: ${value} is a dependency directory shared with the main workspace. Report dependency changes under Handoff instead.`;
 
+function checkoutTarget(workspace: SubagentWorkspace, value: string, target: string): WriteTarget | undefined {
+  const canonicalCheckout = resolveReal(workspace.checkout);
+  if (!scopeContains([canonicalCheckout], target)) return undefined;
+  const view = { ...workspace, checkout: canonicalCheckout };
+  const original = workspace.isolation === "shared" ? target : sourcePath(view, target);
+  if (original === undefined || !scopeContains([workspace.source], original)) return undefined;
+  if (isLinkedPath(view, target)) throw new Error(linkedWriteRefusal(value));
+  return { value, target, original };
+}
+
 function writeTarget(context: ImplementCallContext, value: unknown): WriteTarget {
   if (typeof value !== "string" || !value.trim()) throw new Error("A non-empty path is required.");
   const { workspace } = context;
   const target = workspacePath(workspace, value.trim());
-  const original = workspace.isolation === "shared" ? target : sourcePath(workspace, target);
-  if (original === undefined || !scopeContains([workspace.source], original)) {
-    const scratch = scopeContains(TEMP_DIRECTORY, target) && !scopeContains([workspace.source], target);
-    if (scratch) return { value, target };
-    throw new Error(`Write denied: ${value} is outside your workspace ${workspace.cwd}.`);
-  }
-  if (isLinkedPath(workspace, target)) throw new Error(linkedWriteRefusal(value));
-  return { value, target, original };
+  const canonicalTarget = resolveReal(target);
+  const inside = checkoutTarget(workspace, value, canonicalTarget);
+  if (inside) return inside;
+  const scratch = scopeContains(TEMP_DIRECTORY, canonicalTarget) && !scopeContains([resolveReal(workspace.source)], canonicalTarget);
+  if (scratch) return { value, target };
+  throw new Error(`Write denied: ${value} is outside your workspace ${workspace.cwd}.`);
 }
 
 function scopeRefusal(context: ImplementCallContext, targets: readonly WriteTarget[]): string | undefined {

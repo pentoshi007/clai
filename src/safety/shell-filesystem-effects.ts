@@ -193,6 +193,9 @@ function analyzeSegment(
   if (words.some(({ value, dynamic }) => dynamic && invokesDeleteCommand(value))) effects.uncertainDelete = true;
   if (embeddedCommandTexts(command, args).some(invokesDeleteCommand)) effects.uncertainDelete = true;
   if (delegated.some((nested) => wordsInvokeCommand(nested, writeCommands))) effects.uncertainWrite = true;
+  if (depth < 4 && command !== "find") {
+    for (const nested of delegated) analyzeSegment(nested, cwd, effects, depth + 1, windowsShell);
+  }
   effects.filesystemOnly &&= literalOutput || command === "true" || readOnlyShellCommands.has(command);
 }
 
@@ -262,7 +265,7 @@ function closingParen(text: string, start: number): number {
   return text.length;
 }
 
-function substitutions(text: string): string[] {
+export function heredocSubstitutions(text: string): string[] {
   const found = [...text.matchAll(/(?<!\\)`([^`]*)`/g)].map((match) => match[1]!);
   for (let index = text.indexOf("$("); index >= 0; index = text.indexOf("$(", index + 2)) {
     if (text[index - 1] !== "\\") found.push(text.slice(index + 2, closingParen(text, index + 2)));
@@ -274,7 +277,7 @@ function analyzeHeredoc(walk: SegmentWalk, index: number, base: string): void {
   const { heredoc, heredocExpands } = walk.syntax.segments[index]!;
   if (heredoc === undefined || walk.depth >= 4) return;
   const runs = heredocRunsCommands(walk.syntax.segments, index, base);
-  const commands = runs ? [heredoc] : heredocExpands ? substitutions(heredoc) : [];
+  const commands = runs ? [heredoc] : heredocExpands ? heredocSubstitutions(heredoc) : [];
   for (const command of commands) {
     mergeEffects(walk.effects, shellFilesystemEffects(command, walk.cwd, walk.depth + 1, { windowsShell: walk.windowsShell }));
   }
@@ -312,8 +315,9 @@ export function shellFilesystemEffects(
   const walk: SegmentWalk = { syntax, effects, depth, windowsShell, cwd, uncertainCwd: false };
   syntax.segments.forEach((_, index) => walkSegment(walk, index));
   const environment = changesEnvironment(command, syntax);
-  if (walk.uncertainCwd || environment) effects.uncertainCwd = true;
+  const uncertain = syntax.uncertain || walk.uncertainCwd || environment;
+  if (uncertain) effects.uncertainCwd = true;
   else effects.finalCwd = walk.cwd;
-  if (syntax.uncertain || walk.uncertainCwd || environment) markUncertain(command, effects);
+  if (uncertain) markUncertain(command, effects);
   return effects;
 }

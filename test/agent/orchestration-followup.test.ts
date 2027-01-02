@@ -19,9 +19,11 @@ describe("manager follow-ups on existing work", () => {
   it("guides the main agent with prompts instead of restricting direct target interaction", () => {
     expect(HACKER_ORCHESTRATION_OVERLAY).toContain("small requested edits");
     expect(HACKER_ORCHESTRATION_OVERLAY).toContain("without spawning");
-    expect(HACKER_ORCHESTRATION_OVERLAY).toContain("Prefer delegating");
+    expect(HACKER_ORCHESTRATION_OVERLAY).toContain("set up the base on a fresh assignment");
+    expect(HACKER_ORCHESTRATION_OVERLAY).toContain("instead of running streaks of direct commands");
     expect(HACKER_ORCHESTRATION_OVERLAY).toContain("SUBAGENT INDEX");
     expect(HACKER_ORCHESTRATION_OVERLAY).not.toContain("Direct target probing is not a local follow-up");
+    expect(HACKER_ORCHESTRATION_OVERLAY).not.toContain("when delegation is unnecessary");
   });
 
   it.each([`git grep -n '${url}' && curl '${url}'`, `printf '%s\\n' '${url}' | curl '${url}'`])("retains engagement-policy classification for real outbound actions: %s", command => {

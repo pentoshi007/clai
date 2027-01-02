@@ -221,6 +221,14 @@ describe("implementation tools with claims", () => {
     expect(registry.claims(claimOwnerId(owner("a")))).toEqual([]);
     await expect(prepareImplementCall(context("a"), { name: "fs.write", args: { path: "/etc/hosts", content: "x" } })).rejects.toThrow(/outside your workspace/);
   });
+
+  it("blocks descendant writers once another worker grows a claim on a directory", async () => {
+    const dir = join(root, "generated");
+    await expect(registry.grant(claimOwnerId(owner("a")), [dir], "fs.delete")).resolves.toMatchObject({ ok: true });
+    await expect(registry.grant(claimOwnerId(owner("b")), [join(dir, "new.ts")], "fs.write")).resolves.toMatchObject({
+      ok: false, reason: denied(join(dir, "new.ts"), "Auth", "a"),
+    });
+  });
 });
 
 async function sleeper(): Promise<number> {
@@ -428,7 +436,7 @@ describe("MCP tools with claims", () => {
     const authorize = vi.fn(async () => true);
     const mcp = childMcp({ isolation: "shared", source: root, checkout: root, cwd: root }, authorize);
     const sibling = join(root, "src/db/schema.ts");
-    for (const args of [{ path: sibling }, { paths: [join(root, "src/free.ts"), sibling] }, { source: sibling, destination: join(root, "src/moved.ts") }]) {
+    for (const args of [{ path: sibling }, { paths: [join(root, "src/free.ts"), sibling] }, { source: sibling, destination: join(root, "src/moved.ts") }, { files: [{ path: sibling, content: "x" }] }]) {
       const result = await mcp.run(write(args), {});
       expect(result).toMatchObject({ ok: false, output: denied(sibling, "Database", "b") });
     }

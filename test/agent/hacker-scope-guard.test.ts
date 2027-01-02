@@ -152,7 +152,7 @@ describe("hacker scope guard", () => {
 
   it("allows direct writes outside the project while blocking canonical files, other subagents, symlinks into project, and a distinct main projectRoot", async () => {
     const recon = fixture("hacker_recon");
-    await expect(recon.guard.authorize({ name: "shell.exec", args: { command: `mkdir -p evidence/recon surfaces "${join(recon.runDir, "evidence")}" 2>/dev/null)` } })).resolves.toBeTypeOf("function");
+    await expect(recon.guard.authorize({ name: "shell.exec", args: { command: `mkdir -p evidence/recon surfaces "${join(recon.runDir, "evidence")}" 2>/dev/null` } })).resolves.toBeTypeOf("function");
     await expect(recon.guard.authorize({ name: "shell.exec", args: { command: "(echo hi >/dev/null)" } })).resolves.toBeTypeOf("function");
     const tester = fixture("hacker_tester");
     await expect(tester.guard.authorize({ name: "shell.exec", args: { command: "cp $R/evidence/p3-probe1.txt evidence/p3-probe1.txt 2>&1; ls -l evidence/p3-probe1.txt 2>&1" } })).resolves.toBeTypeOf("function");
@@ -327,5 +327,32 @@ describe("hacker shard writes name the destination and keep the child's own work
     const send = (text: string) => ({ name: "terminal.send", args: { id: "t1", text } });
     guard.recordCompleted(send(`cd "${locked}"`), done);
     await expect(guard.authorize(send("echo x > ledger.md"))).rejects.toThrow(/unresolved destination/);
+  });
+
+  it("does not record shell creation ownership when the command fails or does not create the file", async () => {
+    const { guard, sharedDir } = fixture("hacker_tester");
+    const target = join(sharedDir, "maybe.txt");
+    const failed = { name: "shell.exec", args: { command: `echo x > "${target}"` } };
+    await guard.authorize(failed);
+    guard.recordCompleted(failed, { ok: false, exitCode: 1, output: "failed" });
+    writeFileSync(target, "other-worker");
+    await expect(guard.authorize({ name: "fs.write", args: { path: target } })).rejects.toThrow(/existing shared work/);
+  });
+
+  it("forgets terminal cwd after a chained cd that may not execute", async () => {
+    const { guard, runDir, targetDir } = fixture("hacker_tester");
+    const start = { name: "terminal.start", args: { command: "bash", cwd: runDir } };
+    await guard.authorize(start);
+    guard.recordCompleted(start, { ok: true, output: "", interactiveSession: { operation: "start", sessionId: "t1" } });
+    const send = (text: string) => ({ name: "terminal.send", args: { id: "t1", text } });
+    guard.recordCompleted(send(`false && cd "${targetDir}"`), done);
+    await expect(guard.authorize(send("echo x > out.txt"))).rejects.toThrow(/unresolved destination/);
+  });
+
+  it("treats uncertain shell syntax as having an unknown final cwd", async () => {
+    const { shellFilesystemEffects } = await import("../../src/safety/shell-filesystem-effects.js");
+    const effects = shellFilesystemEffects("cd /tmp && echo 'unclosed", "/work");
+    expect(effects.uncertainCwd).toBe(true);
+    expect(effects.finalCwd).toBeUndefined();
   });
 });

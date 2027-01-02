@@ -39,11 +39,11 @@ export function orchestrationContext(
   if (!enabled) return "ORCHESTRATION: OFF. Subagent tools are disabled. Only the user can enable them with /orchestration on.";
   if (hacker) {
     const free = Math.max(0, hacker.capacity - hacker.live);
-    return `ORCHESTRATION: ON · HACKER PHASE: ${hacker.phase ?? "testing"} · active_review=${hacker.activeReview ?? 0} · queued=${hacker.queued ?? 0} · live=${hacker.live}/${hacker.capacity} · free_slots=${free} · free_tester_slots=${hacker.freeTesterSlots ?? free} · pending_partitions=${hacker.pendingPartitions ?? 0}. Use orchestration.status for leases and chains.`;
+    return `ORCHESTRATION: ON · HACKER PHASE: ${hacker.phase ?? "testing"} · active_review=${hacker.activeReview ?? 0} · queued=${hacker.queued ?? 0} · live=${hacker.live}/${hacker.capacity} · free_slots=${free} · free_tester_slots=${hacker.freeTesterSlots ?? free} · pending_partitions=${hacker.pendingPartitions ?? 0}. Use orchestration.status for leases and chains. Orchestrate substantive phases via subagents after setup; work directly only for orientation/setup, Q&A, quick checks, or small edits.`;
   }
   if (!strategy) return "ORCHESTRATION: ON. Follow the orchestration rules in your instructions.";
   const route = `${strategy.route.provider}/${strategy.route.model}`;
-  return `ORCHESTRATION: ON · STRATEGY: ${strategy.strategy.toUpperCase()} · ${route} · concurrent limit ${capacity}. Delegate only if it saves work or time. Keep the critical path local.`;
+  return `ORCHESTRATION: ON · STRATEGY: ${strategy.strategy.toUpperCase()} · ${route} · concurrent limit ${capacity}. Orchestrate substantive work after setup; work directly only for orientation/base setup, questions or checks on existing work, final verification, or tiny tasks.`;
 }
 
 const modeOf = (run: Pick<SubagentRun, "mode">): SubagentMode => run.mode ?? "research";

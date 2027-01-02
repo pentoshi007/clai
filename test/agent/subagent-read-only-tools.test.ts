@@ -198,6 +198,8 @@ describe("research shell gate", () => {
     "git diff ${PROBE:---output=/tmp/probe}",
     "rg ${X:=--pre=sh} src",
     "rg ${X/a/--pre=sh} src",
+    "find ./victim -de${CLAI_UNSET_REVIEW}lete",
+    "rg -${CLAI_FLAG} foo src",
   ])("still refuses %j", async command => {
     await expect(executed(command)).rejects.toThrow("Research is read-only");
   });
