@@ -153,7 +153,10 @@ describe("hacker tool preparation and execution", () => {
     const ctx = context("hacker_tester", { authorize, references: new HackerReferenceGate(["operations.md"]) });
     await expect(executeHackerCall(ctx, { name: "shell.exec", args: { command: "sqlmap -u https://api.example.test/?id=1" } }, execute, {})).rejects.toThrow(/Denied by the session permission policy/);
     expect(authorize).toHaveBeenCalled();
-    await expect(executeHackerCall(ctx, { name: "creds.get", args: { id: "c1" } }, execute, {})).rejects.toThrow(/Denied by the session permission policy/);
+    const signal = new AbortController().signal;
+    const request = { name: "creds.get", args: { id: "c1" } };
+    await expect(executeHackerCall(ctx, request, execute, { signal })).rejects.toThrow(/Denied by the session permission policy/);
+    expect(authorize).toHaveBeenLastCalledWith(request, expect.anything(), { signal });
     const allowed = context("hacker_tester", { authorize: async () => true, references: new HackerReferenceGate(["operations.md"]) });
     await expect(executeHackerCall(allowed, { name: "creds.get", args: { id: "c1" } }, execute, {})).resolves.toMatchObject({ ok: true });
   });

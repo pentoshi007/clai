@@ -8,7 +8,7 @@ export interface ToolConfirmationContext extends PromptOrigin {
 
 export interface ConfirmationPort {
   confirmTool(call: ToolCall, context?: ToolConfirmationContext): Promise<boolean>;
-  confirmPentest(call?: ToolCall): Promise<boolean>;
+  confirmPentest(call?: ToolCall, origin?: PromptOrigin): Promise<boolean>;
   confirmAgentSwitch?(info: {
     reason: string;
     tools: string[];

@@ -1,7 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { requiresWorkerConsent } from "./worker-approval.js";
-import { classifyToolCall, isPentestToolCall } from "../../safety/classifier.js";
+import { authorizeWorkerCall } from "./worker-approval.js";
 import { TOOL_DEFINITIONS } from "../../tools/definitions.js";
 import type { ToolRunOptions } from "../../tools/tool-types.js";
 import type { ToolCall, ToolDefinition, ToolResult } from "../../types.js";
@@ -228,18 +227,6 @@ function sourceView(context: ImplementCallContext, call: ToolCall): ToolCall {
   return { name: call.name, args };
 }
 
-async function authorize(context: ImplementCallContext, call: ToolCall): Promise<void> {
-  const subject = sourceView(context, call);
-  const decision = classifyToolCall(subject);
-  if (decision.level === "block") throw new Error(`Blocked: ${call.name} — ${decision.reason}. Use a safer allowed method.`);
-  const gated = decision.level === "confirm" || requiresWorkerConsent(subject) || isPentestToolCall(subject);
-  if (!gated) return;
-  if (!context.authorize || !(await context.authorize(subject, decision))) {
-    const reason = isPentestToolCall(subject) ? "Network tool requires session authorization" : decision.reason;
-    throw new Error(`Denied by the session permission policy: ${call.name} — ${reason}. Report what remains under Handoff.`);
-  }
-}
-
 const readsInsideWorkspace = (context: ImplementCallContext, call: ToolCall): boolean => {
   const args = record(call.args);
   const paths = [args.path, ...(Array.isArray(args.paths) ? args.paths : []), ...(Array.isArray(args.files) ? args.files.map((file) => record(file).path) : [])]
@@ -316,7 +303,7 @@ export async function executeImplementCall(
 ): Promise<ToolResult> {
   options.signal?.throwIfAborted();
   if (!IMPLEMENT_TOOL_NAMES.has(call.name)) throw new Error(`Tool denied: ${call.name}`);
-  await authorize(context, call);
+  await authorizeWorkerCall(sourceView(context, call), context.authorize, options.signal);
   await checkCallTargets(context, call);
   options.signal?.throwIfAborted();
   const clearance = context.engagement ? await checkChildEngagement(call, context.engagement) : NO_ENGAGEMENT;

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { modelSupportsVision } from "../../llm/capabilities.js";
-import { classifyToolCall, isPentestToolCall } from "../../safety/classifier.js";
+import { authorizeWorkerCall } from "./worker-approval.js";
 import { TOOL_DEFINITIONS } from "../../tools/definitions.js";
 import { mcpCodeEnabled } from "../../tools/definitions/mcp-code.js";
 import type { ToolRunOptions } from "../../tools/tool-types.js";
@@ -233,17 +233,6 @@ function referenceReminder(missing: readonly string[]): string {
   return `[Reference reminder] Required references not yet read in full: ${paths.join(", ")}. Read them before continuing probes; you may also fs.read any other reference under the skill's references/ directory that fits your assigned work, target and scope.`;
 }
 
-async function authorizeCall(context: HackerCallContext, call: ToolCall): Promise<void> {
-  const decision = classifyToolCall(call);
-  if (decision.level === "block") throw new Error(`Blocked: ${call.name} — ${decision.reason}. Use a safer allowed method.`);
-  const gated = decision.level === "confirm" || isPentestToolCall(call) || call.name === "creds.get";
-  if (!gated) return;
-  if (!context.authorize || !(await context.authorize(call, decision))) {
-    const reason = isPentestToolCall(call) ? "Network tool requires session authorization" : decision.reason;
-    throw new Error(`Denied by the session permission policy: ${call.name} — ${reason}. Report what remains in your report.`);
-  }
-}
-
 function mutationTargets(call: ToolCall): readonly string[] {
   const args = call.args ?? {};
   if (call.name === "fs.writeMany" && Array.isArray(args.files)) {
@@ -271,9 +260,9 @@ export async function executeHackerCall(
   const probing = (context.role === "hacker_recon" || context.role === "hacker_tester") && isOutboundTargetCall(call);
   const missing = probing ? context.references.missing(context.requiredReferences) : [];
   const notes: string[] = [];
+  await authorizeWorkerCall(call, context.authorize, options.signal);
   const release = await context.scopeGuard.authorize(call, options.signal, (note) => notes.push(note));
   try {
-    await authorizeCall(context, call);
     options.signal?.throwIfAborted();
     const result = await execute(call, runOptions(context, call, options));
     context.scopeGuard.recordCompleted(call, result);

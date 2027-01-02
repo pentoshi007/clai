@@ -6,7 +6,7 @@ import {
   engagementActionsForToolCall,
   evaluateEngagementAction,
 } from "../../safety/engagement-policy.js";
-import { loadScopeForSession, type EngagementScope } from "../../store/scope.js";
+import { loadScopeForSession, scopeTargetStatus, type EngagementScope } from "../../store/scope.js";
 import { outOfScopeToolMessage } from "../scope-context.js";
 import { isCanonicalToolName } from "../../mcp/names.js";
 import { foldPathCase } from "../../os/case-folding.js";
@@ -92,18 +92,14 @@ function confirmedCreations(call: ToolCall, result: ToolResult, created: readonl
   return created.filter(({ key }) => written.has(key)).map(({ key }) => key);
 }
 
-function collectUrls(value: unknown, found: string[]): void {
+function collectUrls(value: unknown, found: { url: string; method: string }[], method = "GET"): void {
   if (typeof value === "string") {
-    for (const match of value.matchAll(/https?:\/\/[^\s"'<>]+/gi)) found.push(match[0]);
+    for (const match of value.matchAll(/https?:\/\/[^\s"'<>]+/gi)) found.push({ url: match[0], method });
     return;
   }
-  if (Array.isArray(value)) {
-    for (const entry of value) collectUrls(entry, found);
-    return;
-  }
-  if (value && typeof value === "object") {
-    for (const entry of Object.values(value)) collectUrls(entry, found);
-  }
+  if (!value || typeof value !== "object") return;
+  const explicit = "method" in value && typeof value.method === "string" ? value.method.trim() : "";
+  for (const entry of Object.values(value)) collectUrls(entry, found, explicit || method);
 }
 
 export function isOutboundTargetCall(call: ToolCall): boolean {
@@ -203,36 +199,26 @@ export class HackerScopeGuard {
   private async checkWebFetch(call: ToolCall): Promise<void> {
     const url = typeof call.args.url === "string" ? call.args.url : "";
     if (!url) return;
-    const method = typeof call.args.method === "string" && call.args.method.trim() ? call.args.method.trim() : "GET";
-    const action = actionFromUrl({ url, method, phase: "enumeration", capability: "passive" });
-    assertFetchTargetAllowed(await this.scope(), action.target);
+    assertFetchTargetAllowed(await this.scope(), actionFromUrl({ url }).target);
   }
 
   async checkMcpArguments(args: Record<string, unknown>): Promise<void> {
-    const urls: string[] = [];
+    const urls: { url: string; method: string }[] = [];
     collectUrls(args, urls);
     if (!urls.length) return;
     const scope = await this.scope();
-    if (this.publicUrlRole()) {
-      for (const url of urls) this.checkPublicMcpUrl(scope, url);
-      return;
-    }
-    for (const url of urls) {
-      const action = actionFromUrl({ url, method: "GET", phase: "enumeration", capability: "passive" });
+    const publicRole = this.options.role === "hacker_reviewer" || this.options.role === "hacker_reporter";
+    for (const input of urls) {
+      const action = actionFromUrl(input);
+      if (publicRole && scope && action.capability === "passive" && scopeTargetStatus(action.target, scope) === "unlisted") {
+        assertFetchTargetAllowed(scope, action.target);
+        continue;
+      }
       const decision = evaluateEngagementAction(scope, action);
       if (!decision.allowed) {
         throw new Error(outOfScopeToolMessage({ target: action.target, reason: decision.reason, allowed: scope?.authorizedTargets }));
       }
     }
-  }
-
-  private publicUrlRole(): boolean {
-    return this.options.role === "hacker_reviewer" || this.options.role === "hacker_reporter";
-  }
-
-  private checkPublicMcpUrl(scope: EngagementScope | undefined, url: string): void {
-    const action = actionFromUrl({ url, method: "GET", phase: "enumeration", capability: "passive" });
-    assertFetchTargetAllowed(scope, action.target);
   }
 
   private checkProjectBoundary(path: string, target: string, realRoot: string): void {

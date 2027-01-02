@@ -286,7 +286,7 @@ class ToolExecution {
       call, toolEventId, parentSignal, level: decision.level, reason: decision.reason,
     }, {
       autoConfirm: Boolean(deps.options.autoConfirm), session: deps.session, confirmPort: deps.confirmPort,
-      acquirePrompt: () => deps.promptMutex.acquire(), writeToolBlocked: deps.writeToolBlocked, emitToolResult: deps.emitToolResult,
+      acquirePrompt: () => deps.promptMutex.acquire(parentSignal), writeToolBlocked: deps.writeToolBlocked, emitToolResult: deps.emitToolResult,
     });
     if (authorization.kind === "stop") return authorization.result;
     parentSignal.throwIfAborted();

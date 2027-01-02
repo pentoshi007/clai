@@ -91,8 +91,8 @@ import type { ConfirmationPort } from "../ports/confirm-port.js";
 import { confirmToolExecution, ensurePentestAuthorization } from "../../agent/confirm-port.js";
 import { createPromptMutex } from "../../agent/turn/tool-call-preparation.js";
 import { EngagementPolicyEngine } from "../../safety/engagement-policy.js";
-import { isPentestToolCall, type RiskDecision } from "../../safety/classifier.js";
-import { DEFAULT_PERMISSION_MODE } from "../../safety/permission-mode.js";
+import type { RiskDecision } from "../../safety/classifier.js";
+import { filesystemPermission } from "../../safety/filesystem-permissions.js";
 import type { ReasoningPreference, ToolCall } from "../../types.js";
 import type { PromptOrigin } from "../ports/prompt-origin.js";
 import type { SecretPort, SecretRequest } from "../ports/secret-port.js";
@@ -1084,17 +1084,18 @@ export class SessionController implements Disposable {
   }
 
   private createSubagents(): SubagentManager {
+    const policy = this.policy;
     const manager = new SubagentManager(this.sessionIdValue, {
       identity: () => this.identityValue,
       mainThinking: () => (this.provider && this.model ? { provider: this.provider, model: this.model, thinking: this.thinkingValue } : undefined),
       ...(this.deps.noHistory ? {} : { store: createSubagentStore() }),
       onOperationUsage: (snapshot, subagentId) => this.recordAuxiliaryOperation(snapshot, subagentId),
-      authorize: (call, decision, origin) => this.authorizeSubagentTool(call, decision, origin),
+      authorize: (call, decision, origin) => this.authorizeSubagentTool(policy, call, decision, origin),
       requestSecret: this.deps.requestSecret && (request => this.requestSecret(request)),
       mcp: this.deps.mcp,
       askUser: this.deps.askUser,
-      acquirePrompt: signal => (this.policy.promptMutex ??= createPromptMutex()).acquire(signal),
-      engagementPolicy: () => (this.policy.engagementPolicy ??= new EngagementPolicyEngine()),
+      acquirePrompt: signal => (policy.promptMutex ??= createPromptMutex()).acquire(signal),
+      engagementPolicy: () => (policy.engagementPolicy ??= new EngagementPolicyEngine()),
     });
     manager.setImplementationAllowed(this.mode === "agent");
     this.ultraOrchestration = this.thinkingValue.ultra === true;
@@ -1119,27 +1120,28 @@ export class SessionController implements Disposable {
     }
   }
 
-  private async authorizeSubagentTool(call: ToolCall, decision: RiskDecision, origin: PromptOrigin = {}): Promise<boolean> {
-    const config = getConfig();
-    const mode = config.permissions ?? DEFAULT_PERMISSION_MODE;
-    const pentest = isPentestToolCall(call);
-    const consent = requiresWorkerConsent(call);
+  private async authorizeSubagentTool(policy: SessionPolicy, call: ToolCall, decision: RiskDecision, origin: PromptOrigin = {}): Promise<boolean> {
+    const active = () => this.policy === policy && !origin.signal?.aborted;
+    if (!active() || decision.level === "block") return false;
     const confirm = this.deps.confirm;
-    if (!confirm) return !consent && (mode === "full-access" || mode === "allow-all");
-    const release = await (this.policy.promptMutex ??= createPromptMutex()).acquire(origin.signal);
+    const release = await (policy.promptMutex ??= createPromptMutex()).acquire(origin.signal);
     try {
-      if (origin.signal?.aborted) return false;
-      if (!(await ensurePentestAuthorization(call, false, this.policy, confirm))) return false;
-      if (consent) return await confirm.confirmTool(call, { ...origin, reason: decision.reason });
-      if (pentest && decision.level !== "confirm") return true;
-      return await confirmToolExecution(call, false, this.policy, confirm, { reason: `Requested by a ${this.subagentRoleLabel()} subagent: ${decision.reason}` });
+      if (!active()) return false;
+      if (!(await ensurePentestAuthorization(call, false, policy, confirm, origin))) return false;
+      if (!active()) return false;
+      const approved = await this.confirmWorkerOperation(policy, call, decision, origin);
+      return active() && approved;
     } finally {
       release();
     }
   }
 
-  private subagentRoleLabel(): string {
-    return this.identityValue === "hacker" ? "hacker" : "implementation";
+  private async confirmWorkerOperation(policy: SessionPolicy, call: ToolCall, decision: RiskDecision, origin: PromptOrigin): Promise<boolean> {
+    const confirm = this.deps.confirm;
+    if (requiresWorkerConsent(call)) return confirm?.confirmTool(call, { ...origin, reason: decision.reason }) ?? false;
+    if (decision.level === "safe" && filesystemPermission(call, getConfig().permissions) !== "confirm") return true;
+    const role = policy.identity === "hacker" ? "hacker" : "implementation";
+    return confirmToolExecution(call, false, policy, confirm, { ...origin, reason: `Requested by a ${role} subagent: ${decision.reason}` });
   }
 
   private recordAuxiliaryOperation(snapshot: OperationUsageSnapshot, subagentId: string): void {

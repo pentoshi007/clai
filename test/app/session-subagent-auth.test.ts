@@ -94,3 +94,52 @@ describe("SessionController subagent pentest authorization", () => {
     expect(confirmTool).not.toHaveBeenCalled();
   });
 });
+
+const safe = { level: "safe", reason: "Read-only operation" } as const;
+const requester = { number: 3, title: "Review" };
+
+describe("independent worker permissions", () => {
+  it("does not reuse session consent for a protected deletion", async () => {
+    updateConfig({ permissions: "default", pentestAuthorized: true });
+    const confirmTool = vi.fn(async () => false);
+    const authorize = makeSession({ confirmTool, confirmPentest: vi.fn() });
+    const call = { name: "shell.exec", args: { command: "nmap && rm old.txt" } };
+    expect(await authorize(call, safe, { requester })).toBe(false);
+    expect(confirmTool).toHaveBeenCalledWith(call, expect.objectContaining({ requester, reason: expect.stringContaining("delete") }));
+  });
+
+  it("honors configured grants without a UI but refuses an unverifiable deletion", async () => {
+    updateConfig({ permissions: "default", pentestAuthorized: true });
+    expect(await makeSession()(SCAN, safe)).toBe(true);
+    updateConfig({ permissions: "allow-all" });
+    expect(await makeSession()({ name: "fs.delete", args: {} }, { level: "confirm", reason: "deletion" })).toBe(false);
+  });
+
+  it("checks cancellation before authorizing even without a prompt", async () => {
+    updateConfig({ permissions: "full-access" });
+    expect(await makeSession()(SCAN, safe, { signal: AbortSignal.abort() })).toBe(false);
+  });
+
+  it("does not persist a positive answer after cancellation", async () => {
+    updateConfig({ permissions: "default", pentestAuthorized: false });
+    const controller = new AbortController();
+    const confirmPentest = vi.fn(async () => { controller.abort(); return true; });
+    const authorize = makeSession({ confirmPentest, confirmTool: vi.fn() });
+    const origin = { signal: controller.signal, requester };
+    expect(await authorize(SCAN, safe, origin)).toBe(false);
+    expect(confirmPentest).toHaveBeenCalledWith(SCAN, origin);
+    expect(await authorize(SCAN, safe)).toBe(true);
+    expect(confirmPentest).toHaveBeenCalledTimes(2);
+  });
+
+  it("serializes a shared session grant without allowing stale session work", async () => {
+    updateConfig({ permissions: "default", pentestAuthorized: false });
+    const confirmPentest = vi.fn(async () => true);
+    const authorize = makeSession({ confirmPentest, confirmTool: vi.fn() });
+    expect(await Promise.all([authorize(SCAN, safe), authorize(SCAN, safe)])).toEqual([true, true]);
+    expect(confirmPentest).toHaveBeenCalledOnce();
+    sessions[0]!.reset();
+    expect(await authorize(SCAN, safe)).toBe(false);
+    expect(confirmPentest).toHaveBeenCalledOnce();
+  });
+});

@@ -135,8 +135,9 @@ describe("implementation tool confinement", () => {
     const ctx = context();
     const execute = vi.fn(async () => ({ ok: true, output: "deleted" }));
     const prepared = await prepareImplementCall(ctx, { name: "fs.delete", args: { path: "src/auth/old.ts" } });
-    await executeImplementCall(ctx, prepared, execute, {});
-    expect(ctx.authorize).toHaveBeenCalledWith({ name: "fs.delete", args: { path: join(source, "src/auth/old.ts") } }, expect.objectContaining({ level: "confirm" }));
+    const signal = new AbortController().signal;
+    await executeImplementCall(ctx, prepared, execute, { signal });
+    expect(ctx.authorize).toHaveBeenCalledWith({ name: "fs.delete", args: { path: join(source, "src/auth/old.ts") } }, expect.objectContaining({ level: "confirm" }), { signal });
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({ args: { path: join(checkout, "src/auth/old.ts") } }), expect.anything());
   });
 

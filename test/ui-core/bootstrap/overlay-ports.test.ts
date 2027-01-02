@@ -101,3 +101,21 @@ it("disposes suspended and queued agent dialogs without transferring an answer",
   await expect(Promise.all([secret, confirm, question])).resolves.toEqual([undefined, false, undefined]);
   expect(overlay.getState().kind).toBe("none");
 });
+
+it("queues attributed approvals and cancels only their own active or pending prompt", async () => {
+  const overlay = new OverlayController(new FocusController());
+  const port = createOverlayConfirmPort(overlay);
+  const first = new AbortController();
+  const second = new AbortController();
+  const requester = { number: 7, title: "Review" };
+  const grant = port.confirmPentest({ name: "shell.exec", args: {} }, { requester, signal: first.signal });
+  const deletion = port.confirmTool({ name: "fs.delete", args: { path: "old.txt" } }, { requester, reason: "Delete", signal: second.signal });
+  expect(overlay.getState()).toMatchObject({ kind: "confirm", request: { kind: "pentest", requester, prompt: expect.stringContaining("sub-7") } });
+  first.abort();
+  await expect(grant).resolves.toBe(false);
+  expect(overlay.getState()).toMatchObject({ kind: "confirm", request: { requester, viewPath: "old.txt" } });
+  overlay.openOperationReview();
+  second.abort();
+  await expect(deletion).resolves.toBe(false);
+  expect(overlay.isOpen()).toBe(false);
+});

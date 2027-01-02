@@ -204,7 +204,9 @@ describe("implementation subagent worker", () => {
         : completion(REPORT);
     });
     await runSubagent(input);
-    expect(input.authorize).toHaveBeenCalledWith(expect.objectContaining({ name: "fs.write" }), expect.objectContaining({ level: "confirm" }));
+    expect(input.authorize).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "fs.write" }), expect.objectContaining({ level: "confirm" }), { signal: expect.any(AbortSignal) },
+    );
     expect(vi.mocked(runToolCall)).not.toHaveBeenCalled();
     expect(requests[1]!.messages.find((message) => message.role === "tool")?.content).toMatch(/Denied by the session permission policy/);
   });

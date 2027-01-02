@@ -9,7 +9,7 @@ import type { ConfirmationPort, ToolConfirmationContext } from "../../app/ports/
 import type { SecretPort } from "../../app/ports/secret-port.js";
 import type { QuestionPort } from "../../app/ports/question-port.js";
 import { promptTitle } from "../rendering/prompt-title.js";
-import type { OverlayController } from "../controllers/overlay-controller.js";
+import type { ConfirmRequest, OverlayController } from "../controllers/overlay-controller.js";
 import {
   PENTEST_PROMPT_TEXT,
   agentSwitchPromptText,
@@ -60,44 +60,29 @@ export async function loadDeletePreview(path: string): Promise<string> {
 }
 
 export function createOverlayConfirmPort(overlay: OverlayController): ConfirmationPort {
+  const queue = async (request: ConfirmRequest, preview?: () => void) =>
+    await overlay.queuePrompt(request, () => overlay.openConfirm(request, undefined, preview)) ?? false;
+
   return {
     async confirmTool(call: ToolCall, context?: ToolConfirmationContext): Promise<boolean> {
       const reason = context?.reason || "This tool requires approval under the current permission policy.";
       const operation = formatOperationReview(call);
-      const review = reason
-        ? { ...operation, body: `Reason: ${reviewDisplayText(reason)}\n\n${operation.body}` }
-        : operation;
-      const isDelete = call.name === "fs.delete";
-      const path =
-        typeof call.args.path === "string" ? call.args.path.trim() : "";
-      if (isDelete && path) {
-        const prompt = deletePromptText(path, { viewHint: true });
-        const request = { kind: "tool" as const, prompt, reason, viewPath: path, review };
-        return overlay.openConfirm(
-          request,
-          undefined,
-          () => {
-            void (async () => {
-              const body = await loadDeletePreview(path);
-              const state = overlay.getState();
-              if (state.kind !== "confirm" || state.request !== request) return;
-              overlay.openPager(review.title, `${review.body}\n\nExisting deletion target (content preview limited to ${PREVIEW_MAX_BYTES} bytes):\n${reviewDisplayText(body)}`, undefined, path, "plain");
-            })();
-          },
-        );
-      }
-      const prompt = toolPromptText(call);
-      if (!context?.requester) return overlay.openConfirm({ kind: "tool", prompt, reason, review });
-      const title = promptTitle(context, call.name);
-      const request = { ...context, kind: "tool" as const, prompt: `${title}\n${reason}\n${prompt}`, review };
-      return await overlay.queuePrompt(request, () => overlay.openConfirm(request)) ?? false;
-    },
-    async confirmPentest(call?: ToolCall): Promise<boolean> {
-      return overlay.openConfirm({
-        kind: "pentest",
-        prompt: PENTEST_PROMPT_TEXT,
-        review: call ? formatOperationReview(call) : undefined,
+      const review = { ...operation, body: `Reason: ${reviewDisplayText(reason)}\n\n${operation.body}` };
+      const path = call.name === "fs.delete" && typeof call.args.path === "string" ? call.args.path.trim() : "";
+      const question = path ? deletePromptText(path, { viewHint: true }) : toolPromptText(call);
+      const prompt = context?.requester ? `${promptTitle(context, call.name)}\n${question}` : question;
+      const request: ConfirmRequest = { ...context, kind: "tool", prompt, reason, review, viewPath: path || undefined };
+      if (!path) return queue(request);
+      return queue(request, async () => {
+        const body = await loadDeletePreview(path);
+        const state = overlay.getState();
+        if (state.kind !== "confirm" || state.request !== request) return;
+        overlay.openPager(review.title, `${review.body}\n\nExisting deletion target (content preview limited to ${PREVIEW_MAX_BYTES} bytes):\n${reviewDisplayText(body)}`, undefined, path, "plain");
       });
+    },
+    async confirmPentest(call, origin): Promise<boolean> {
+      const prompt = origin?.requester ? `${promptTitle(origin, "Session authorization")}\n${PENTEST_PROMPT_TEXT}` : PENTEST_PROMPT_TEXT;
+      return queue({ ...origin, kind: "pentest", prompt, review: call ? formatOperationReview(call) : undefined });
     },
     async confirmAgentSwitch(info: { reason: string; tools: string[] }): Promise<boolean> {
       return overlay.openConfirm({

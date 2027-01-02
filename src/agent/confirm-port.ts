@@ -3,6 +3,7 @@ import { isPentestToolCall } from "../safety/classifier.js";
 import { filesystemPermissionDecision } from "../safety/filesystem-permissions.js";
 import { DEFAULT_PERMISSION_MODE } from "../safety/permission-mode.js";
 import type { ConfirmationPort } from "../app/ports/confirm-port.js";
+import type { PromptOrigin } from "../app/ports/prompt-origin.js";
 import {
   createStdioConfirmPort,
   createStdioSecretPort,
@@ -27,46 +28,43 @@ export async function ensurePentestAuthorization(
   call: ToolCall,
   autoConfirm: boolean,
   session: SessionPolicy,
-  confirmPort: ConfirmPort,
+  confirmPort: ConfirmPort | undefined,
+  origin?: PromptOrigin,
 ): Promise<boolean> {
+  if (origin?.signal?.aborted) return false;
   if (!isPentestToolCall(call)) return true;
   const config = getConfig();
   const mode = config.permissions ?? DEFAULT_PERMISSION_MODE;
-  if (mode === "allow-all" || mode === "full-access") return true;
-  if (config.pentestAuthorized) return true;
-  if (session.pentestAuthorized.value) return true;
-
-  if (autoConfirm) {
-    session.pentestAuthorized.value = true;
-    return true;
-  }
-
-  const ok = await confirmPort.confirmPentest(call);
-  if (!ok) return false;
+  if (mode !== "default") return true;
+  if (config.pentestAuthorized || session.pentestAuthorized.value) return true;
+  const approved = autoConfirm || await confirmPort?.confirmPentest(call, origin);
+  if (!approved || origin?.signal?.aborted) return false;
   session.pentestAuthorized.value = true;
   return true;
+}
+
+function toolPromptReason(call: ToolCall, session: SessionPolicy, autoConfirm: boolean, forceConfirm: boolean, reason: string): string | undefined {
+  const config = getConfig();
+  const mode = config.permissions ?? DEFAULT_PERMISSION_MODE;
+  const filesystem = filesystemPermissionDecision(call, mode);
+  if (filesystem.permission === "confirm") return filesystem.reason;
+  if (filesystem.permission === "allow" || mode !== "default") return;
+  if (forceConfirm) return reason;
+  if (autoConfirm || session.allow.has(call.name) || config.allowAlwaysTools.includes(call.name)) return;
+  return reason;
 }
 
 export async function confirmToolExecution(
   call: ToolCall,
   autoConfirm: boolean,
   session: SessionPolicy,
-  confirmPort: ConfirmPort,
-  options?: { forceConfirm?: boolean | undefined; reason?: string | undefined },
+  confirmPort: ConfirmPort | undefined,
+  options: PromptOrigin & { forceConfirm?: boolean | undefined; reason?: string | undefined } = {},
 ): Promise<boolean> {
-  const config = getConfig();
-  const mode = config.permissions ?? DEFAULT_PERMISSION_MODE;
-  if (mode === "full-access") return true;
-  const filesystem = filesystemPermissionDecision(call, mode);
-  if (filesystem.permission === "confirm") {
-    return confirmPort.confirmTool(call, { reason: filesystem.reason });
-  }
-  if (filesystem.permission === "allow" || mode === "allow-all") return true;
-  const context = { reason: options?.reason || "Default permissions require approval for this tool." };
-  if (options?.forceConfirm) return confirmPort.confirmTool(call, context);
-  if (autoConfirm) return true;
-  if (session.allow.has(call.name)) return true;
-  if (config.allowAlwaysTools.includes(call.name)) return true;
-
-  return confirmPort.confirmTool(call, context);
+  const { reason, forceConfirm, ...origin } = options;
+  if (origin.signal?.aborted) return false;
+  const message = toolPromptReason(call, session, autoConfirm, Boolean(forceConfirm), reason || "Default permissions require approval for this tool.");
+  if (!message) return true;
+  const approved = await confirmPort?.confirmTool(call, { ...origin, reason: message });
+  return Boolean(approved && !origin.signal?.aborted);
 }

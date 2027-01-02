@@ -372,3 +372,19 @@ describe("hacker shard writes name the destination and keep the child's own work
     await expect(guard.authorize(shell(`cat <<EOF > out.txt\nunterminated`, runDir))).rejects.toThrow(/unresolved destination/);
   });
 });
+
+it.each(["hacker_reviewer", "hacker_reporter"] as const)("applies listed target restrictions to %s MCP calls, not unlisted documentation", async role => {
+  const check = (scope: EngagementScope, url: string) => fixture(role, scope).guard.checkMcpArguments({ request: { url } });
+  const url = "https://api.example.test/restricted";
+  const expired = { ...activeScope, expiresAt: "2000-01-01T00:00:00Z" };
+  await expect(check(expired, url)).rejects.toThrow(/time window/);
+  await expect(check({ ...activeScope, allowedPorts: [8080] }, url)).rejects.toThrow(/port/);
+  await expect(check({ ...activeScope, allowedPaths: ["/docs"] }, url)).rejects.toThrow(/path/);
+  await expect(check(expired, "https://docs.example.org/")).resolves.toBeUndefined();
+});
+
+it("checks the method on the nested MCP request containing the URL", async () => {
+  const { guard } = fixture("hacker_reviewer", { ...activeScope, allowedMethods: ["GET"] });
+  const request = { method: "POST", url: "https://api.example.test/" };
+  await expect(guard.checkMcpArguments({ arguments: { request } })).rejects.toThrow(/method is not authorized/);
+});
