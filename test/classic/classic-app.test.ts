@@ -40,6 +40,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 vi.mock("../../src/classic/app/git-branch.js", () => ({
   readBranchFromGitDir: () => Promise.resolve(undefined),
 }));
+vi.mock("../../src/os/git-executable.js", () => ({ gitExecutable: () => "git" }));
 import type { PersistencePort } from "../../src/app/ports/persistence-port.js";
 import { ClassicApp, statusRowText } from "../../src/classic/app/ClassicApp.js";
 import {

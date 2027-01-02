@@ -139,7 +139,7 @@ describe("hacker worker path resolution and cross-OS scope guard", () => {
   it("blocks cd-based and dynamic shell writes into projectRoot and unresolved terminal.send relative writes", async () => {
     const fixture = guardFixture("hacker_recon", { windowsShell: true });
     const { guard, runDir, projectRoot } = fixture;
-    await expect(guard.authorize({ name: "shell.exec", args: { command: `cd ${projectRoot} && echo x > rel.txt`, cwd: runDir } })).rejects.toThrow(/main project folder/);
+    await expect(guard.authorize({ name: "shell.exec", args: { command: `cd "${projectRoot}" && echo x > rel.txt`, cwd: runDir } })).rejects.toThrow(/main project folder/);
     await expect(guard.authorize({ name: "shell.exec", args: { command: 'cd "$UNKNOWN_DIR" && echo x > rel.txt', cwd: runDir } })).rejects.toThrow(/unresolved destination/);
     await expect(guard.authorize({ name: "shell.exec", args: { command: "echo x > %TEMP%\\out.txt", cwd: runDir } })).rejects.toThrow(/unresolved destination/);
     await expect(guard.authorize({ name: "terminal.send", args: { id: "t1", text: "echo x > relative.txt" } })).rejects.toThrow(/unresolved destination/);

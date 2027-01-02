@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { runSubagentTool, orchestrationContext } from "../../src/agent/subagents/tools.js";
+import { runSubagentTool, orchestrationContext, sharedTreeGitRefusal } from "../../src/agent/subagents/tools.js";
 import { SubagentManager } from "../../src/agent/subagents/manager.js";
 import type { SubagentRun } from "../../src/agent/subagents/types.js";
 import { runSingleTool } from "../../src/agent/turn/tool-execution/single-tool.js";
@@ -11,7 +11,7 @@ import { SUBAGENT_TOOL_NAMES } from "../../src/tools/definitions/subagents.js";
 import { createToolRouting } from "../../src/agent/turn/tool-routing.js";
 import { composeTurnMessages } from "../../src/agent/turn/setup/turn-messages.js";
 import { buildTurnHistory } from "../../src/agent/tool-call-parser.js";
-import type { ChatMessage } from "../../src/types.js";
+import type { ChatMessage, ToolCall } from "../../src/types.js";
 
 const run: SubagentRun = {
   id: "child-1", parentSessionId: "parent", title: "Inspect routes", prompt: "Find relevant routes",
@@ -61,6 +61,41 @@ describe("parent subagent tool boundary", () => {
     const result = await runSubagentTool({ name: "subagent.start", args: { title: run.title, prompt: run.prompt, cwd: "/", model: "other" } }, context, signal);
     expect(result.ok).toBe(true);
     expect(manager.start).toHaveBeenCalledWith({ title: run.title, prompt: run.prompt, context: undefined, cwd: process.cwd(), provider: "openai", model: "gpt-4.1" });
+  });
+
+  it("passes worktree isolation to implementation starts and refuses isolation elsewhere", async () => {
+    const { manager, context, signal } = fixture();
+    const implement = { title: run.title, prompt: run.prompt, mode: "implement", scope: ["src"] };
+    expect((await runSubagentTool({ name: "subagent.start", args: { ...implement, isolation: "worktree" } }, context, signal)).ok).toBe(true);
+    expect(manager.start).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "implement", isolation: "worktree" }));
+    expect((await runSubagentTool({ name: "subagent.start", args: { ...implement, isolation: "shared" } }, context, signal)).ok).toBe(true);
+    expect(manager.start).toHaveBeenLastCalledWith(expect.not.objectContaining({ isolation: expect.anything() }));
+    const invalid = await runSubagentTool({ name: "subagent.start", args: { ...implement, isolation: "copy" } }, context, signal);
+    expect(invalid).toMatchObject({ ok: false, output: expect.stringContaining('isolation must be "shared" or "worktree".') });
+    const research = await runSubagentTool({ name: "subagent.start", args: { title: run.title, prompt: run.prompt, isolation: "worktree" } }, context, signal);
+    expect(research).toMatchObject({ ok: false, output: expect.stringContaining("isolation applies only to mode=implement.") });
+    expect(manager.start).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns the running child with a note when the same assignment starts twice", async () => {
+    const manager = new SubagentManager("parent", { worker: () => new Promise<string>(() => undefined) });
+    manager.setEnabled(true);
+    const context = { manager, provider: "openai" as const, model: "gpt-4.1", cwd: process.cwd() };
+    const signal = new AbortController().signal;
+    const args = { title: "Inspect routes", prompt: "Find relevant routes" };
+    try {
+      const first = data((await runSubagentTool({ name: "subagent.start", args }, context, signal)).output);
+      const again = data((await runSubagentTool({ name: "subagent.start", args: { ...args, title: "Routes again" } }, context, signal)).output);
+      expect(first).toMatchObject({ status: "running" });
+      expect(first).not.toHaveProperty("note");
+      expect(again).toMatchObject({
+        id: first.id, title: "Inspect routes", status: "running",
+        note: `Already running as ${first.id} ("Inspect routes"). Its result arrives automatically; use subagent.send to change its instructions.`,
+      });
+      expect(manager.list()).toHaveLength(1);
+    } finally {
+      manager.dispose();
+    }
   });
 
   it("defaults to three recent conversation events and reads reports separately", async () => {
@@ -190,6 +225,19 @@ describe("parent subagent tool boundary", () => {
     expect(last.nextOffset).toBeUndefined();
   });
 
+  it("tells the parent which files a partly merged held result already merged", async () => {
+    const { manager, context, signal } = fixture();
+    const files = [{ path: "src/a.ts", change: "modified" as const }, { path: "docs/b.md", change: "added" as const }];
+    const partial: SubagentRun = { ...run, mode: "implement", integration: { status: "held", files, strays: ["docs/b.md"] } };
+    const fullyHeld: SubagentRun = { ...run, mode: "implement", integration: { status: "held", files } };
+    const note = async (value: SubagentRun) => {
+      manager.wait.mockResolvedValue(value);
+      return data((await runSubagentTool({ name: "subagent.wait", args: { id: run.id } }, context, signal)).output).integration.note;
+    };
+    expect(await note(partial)).toBe("Merged 1 files in scope. Held 1 outside scope. Review them, then apply or discard the held files.");
+    expect(await note(fullyHeld)).toBe("Not merged. Review before continuing, applying or discarding.");
+  });
+
   it("paginates long reports without losing the remaining evidence", async () => {
     const { manager, context, signal } = fixture();
     const report = "A".repeat(24000) + "Decisive evidence at src/worker.ts:42";
@@ -297,5 +345,44 @@ describe("orchestration cache prefix", () => {
       expect(definitions.some((definition) => definition.name === name)).toBe(true);
       expect(getCompactToolDefinitions().some((definition) => definition.name === name)).toBe(true);
     }
+  });
+});
+
+describe("main agent git commands while shared writers are live", () => {
+  const live = { hasSharedWriters: true } as unknown as SubagentManager;
+  const idle = { hasSharedWriters: false } as unknown as SubagentManager;
+  const shell = (command: string): ToolCall => ({ name: "shell.exec", args: { command } });
+  const refusal = (subcommand: string): string =>
+    `Blocked while subagents edit the shared tree: git ${subcommand} can overwrite their files. Wait for them to settle or stop them.`;
+
+  it("refuses git stash and git commit while a shared child is live and allows git status", () => {
+    expect(sharedTreeGitRefusal(live, shell("git stash"))).toBe(refusal("stash"));
+    expect(sharedTreeGitRefusal(live, shell('git commit -am "wip"'))).toBe(refusal("commit"));
+    expect(sharedTreeGitRefusal(live, shell("cd src && sh -c 'git checkout -- .'"))).toBe(refusal("checkout"));
+    expect(sharedTreeGitRefusal(live, { name: "terminal.send", args: { id: "t1", text: "git reset --hard" } })).toBe(refusal("reset"));
+    for (const command of ["git status", "git stash list", "git diff --stat", "git log --oneline", "git add src/a.ts"]) {
+      expect(sharedTreeGitRefusal(live, shell(command))).toBeUndefined();
+    }
+  });
+
+  it("refuses nothing without live shared children", () => {
+    expect(sharedTreeGitRefusal(idle, shell("git stash"))).toBeUndefined();
+    expect(sharedTreeGitRefusal(undefined, shell('git commit -m "x"'))).toBeUndefined();
+  });
+});
+
+describe("subagent.integrate arguments", () => {
+  it("passes rebase and markers to the manager and keeps markers to apply", async () => {
+    const integrate = vi.fn(async () => ({ ...run, mode: "implement" as const }));
+    const { manager, context, signal } = fixture();
+    const owner = Object.assign(manager, { integrate }) as unknown as SubagentManager;
+    const call = (args: Record<string, unknown>) => runSubagentTool({ name: "subagent.integrate", args: { id: run.id, attempt: 1, ...args } }, { ...context, manager: owner, mode: "agent" }, signal);
+    expect((await call({ action: "rebase" })).ok).toBe(true);
+    expect((await call({ action: "apply", markers: true })).ok).toBe(true);
+    expect(integrate.mock.calls.map((args) => [args[1], args[3]])).toEqual([["rebase", { markers: false }], ["apply", { markers: true }]]);
+    for (const args of [{ action: "discard", markers: true }, { action: "apply", markers: "yes" }]) {
+      expect((await call(args)).output).toBe("markers applies only to action=apply and must be true or false.");
+    }
+    expect((await call({ action: "merge" })).output).toBe("action must be apply, discard or rebase.");
   });
 });

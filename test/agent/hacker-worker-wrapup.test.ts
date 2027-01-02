@@ -118,7 +118,11 @@ describe("hacker worker wrap-up and protocol recovery", () => {
       .mockImplementationOnce(async request => ({ ...completion(request, ""), toolCalls: [message], finishReason: "tool_calls" }))
       .mockImplementationOnce(async request => completion(request, partialReport));
     await runSubagent(workerInput(targetDir, 1, sendToMain));
-    expect(streamMock.mock.calls[0]![0].tools).not.toContainEqual(expect.objectContaining({ name: "fs.read" }));
+    expect(streamMock.mock.calls[0]![0].tools).toContainEqual(expect.objectContaining({ name: "fs.read" }));
+    expect(streamMock.mock.calls[1]![0].tools).toEqual(streamMock.mock.calls[0]![0].tools);
+    expect(streamMock.mock.calls[1]![0].messages.find((entry: { toolCallId?: string }) => entry.toolCallId === "read")).toMatchObject({
+      content: "Tool denied: fs.read. Use only the provided wrap-up tools or return the required report.", ok: false,
+    });
     expect(sendToMain).toHaveBeenCalledTimes(1);
   });
 });

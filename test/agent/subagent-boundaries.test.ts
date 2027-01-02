@@ -15,6 +15,10 @@ const assignment = { title: "Inspect", prompt: "Find the caller", cwd: process.c
 const signal = new AbortController().signal;
 const shell = (command: string) => ({ name: "shell.exec", args: { command } });
 
+const shellSpecificInspections = process.platform === "win32"
+  ? ["grep -rn answer src 2>nul | head -20"]
+  : ["grep -rn answer src 2>/dev/null | head -20", "sed -n '12,40p' src/index.ts", "git log --oneline | sed -n '2p'"];
+
 describe("worker tool boundaries", () => {
   it.each([
     "git tag v2", "git diff --output=patch.txt", "git reset --hard", "git grep --open=viewer text", "git grep --open-files text",
@@ -28,9 +32,9 @@ describe("worker tool boundaries", () => {
   });
 
   it.each([
-    "git status --short", "git tag --sort=-version:refname | head -10", "grep -rn answer src 2>/dev/null | head -20",
+    "git status --short", "git tag --sort=-version:refname | head -10",
     "git --no-pager diff --stat", "git --no-optional-locks status -sb", "git branch --show-current", "git remote -v",
-    "sed -n '12,40p' src/index.ts", "git log --oneline | sed -n '2p'",
+    "sed -n 12,40p src/index.ts", "git log --oneline | sed -n 2p", ...shellSpecificInspections,
   ])("allows bounded inspection: %s", async command => {
     const execute = vi.fn(async () => ({ ok: true, output: "result" }));
     await executeReadOnlyCall(assignment.cwd, shell(command), execute, {});
@@ -61,7 +65,7 @@ describe("worker tool boundaries", () => {
         const call = await prepareImplementCall(ctx, { name: "fs.writeMany", args: { files } });
         await expect(executeImplementCall(ctx, call, execute, {})).rejects.toThrow(/denied|blocked/i);
       }
-      await expect(prepareImplementCall(ctx, shell("npm run build"))).rejects.toThrow(/inspection/);
+      await expect(prepareImplementCall(ctx, shell("npm run build"))).resolves.toMatchObject({ args: { command: "npm run build" } });
       expect(execute).not.toHaveBeenCalled();
     } finally {
       await rm(root, { recursive: true, force: true });

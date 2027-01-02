@@ -69,6 +69,15 @@ describe("prompt rendering", () => {
     expect(hacker).toContain("responsible for authorization");
   });
 
+  it("tells both identities to use the syntax of the execution shell named in Environment", () => {
+    for (const identity of ["developer", "hacker"] as const) {
+      const prompt = renderAgentSystemPrompt("shell.exec", { identity });
+      expect(prompt).not.toContain("POSIX `/bin/sh`");
+      expect(prompt).toContain("Commands run in the shell named in Environment; use its syntax.");
+      expect(prompt).toContain("On macOS /bin/bash is bash 3.2: no mapfile, associative arrays or ${var,,}.");
+    }
+  });
+
   it("agent prompt enforces honesty and current-info behavior", () => {
     const prompt = renderAgentSystemPrompt("shell.exec");
     // Anti-fabrication is the headline rule of the rewritten prompt.
@@ -141,6 +150,15 @@ describe("prompt rendering", () => {
     expect(prompt).toMatch(/Research children stop once they have enough evidence or reach their budget/i);
     expect(prompt).toContain("subagent.read view=tools");
     expect(prompt).toMatch(/subagent\.restart with the current attempt[\s\S]*within the original topic/i);
+  });
+
+  it("tells the parent how shared implement children, the shared list and discard work", () => {
+    const prompt = renderAgentSystemPrompt("subagent.start, subagent.read");
+    expect(prompt).toContain("list files several children must change, such as an index, routes or package.json, in shared.");
+    expect(prompt).toContain("Implement children edit the shared tree and claim free files on first write; pass isolation worktree for competing experiments");
+    expect(prompt).toContain("After writers settle, run the full verification yourself.");
+    expect(prompt).toContain("subagent.integrate discard reverts a shared child's edits and keeps later edits by others; a held worktree takes apply, rebase or discard.");
+    expect(prompt).not.toContain("Git checkouts merge on completion");
   });
 
   it("agent prompt preserves explicit whole-program and phase-only boundaries", () => {

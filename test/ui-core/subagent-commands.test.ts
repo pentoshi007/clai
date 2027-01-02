@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ElsewhereRuns } from "../../src/agent/subagents/elsewhere-runs.js";
 import { SubagentManager } from "../../src/agent/subagents/manager.js";
 import type { SubagentAssignment, SubagentWorkerInput } from "../../src/agent/subagents/types.js";
 import { buildDefaultCommandRegistry } from "../../src/app/commands/registry.js";
@@ -323,6 +324,57 @@ describe("shared orchestration commands", () => {
     await flush();
     expect(f.integrateSubagent).toHaveBeenLastCalledWith(run.id, "discard");
     await f.dispatch("/subagents apply");
-    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("apply id|discard id"));
+    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("apply id|discard id|rebase id"));
+    await f.dispatch(`/subagents rebase ${run.id}`);
+    await flush();
+    expect(f.integrateSubagent).toHaveBeenLastCalledWith(run.id, "rebase");
+    await f.dispatch("/subagents rebase");
+    expect(f.notice).toHaveBeenLastCalledWith("warn", expect.stringContaining("rebase id"));
+  });
+
+  it("reverts a shared run with discard, restores it with apply and shows the manager's messages (4.13, R4)", async () => {
+    const f = fixture();
+    const run = f.manager.start(assignment);
+    const workspace = { isolation: "shared" as const, source: process.cwd(), checkout: process.cwd(), cwd: process.cwd() };
+    const files = [{ path: "src/a.ts", change: "modified" as const }, { path: "src/b.ts", change: "modified" as const }];
+    const kept = "Kept 1 files changed by others after this child: src/b.ts.";
+    const settled = { ...run, status: "completed" as const, mode: "implement" as const, workspace };
+    f.integrateSubagent.mockResolvedValueOnce({ ...settled, integration: { status: "discarded", files, conflicts: ["src/b.ts"], detail: kept } });
+    await f.dispatch(`/subagents discard ${run.id}`);
+    await flush();
+    expect(f.integrateSubagent).toHaveBeenLastCalledWith(run.id, "discard");
+    expect(f.notice).toHaveBeenLastCalledWith("warn", `${run.title} · reverted · 1 kept · ${kept}`);
+    const restored = "Restored 2 files reverted by discard.";
+    f.integrateSubagent.mockResolvedValueOnce({ ...settled, integration: { status: "direct", files, detail: restored } });
+    await f.dispatch(`/subagents apply ${run.id}`);
+    await flush();
+    expect(f.notice).toHaveBeenLastCalledWith("info", `${run.title} · shared · edited 2 files · ${restored}`);
+    f.integrateSubagent.mockRejectedValueOnce(new Error("Shared runs are already in the tree. Use discard to revert them."));
+    await f.dispatch(`/subagents apply ${run.id}`);
+    await flush();
+    expect(f.notice).toHaveBeenLastCalledWith("warn", "Shared runs are already in the tree. Use discard to revert them.");
+  });
+
+  it("shows a run live in another process as elsewhere and accepts no action for it (R4)", async () => {
+    const f = fixture();
+    const { id, title } = f.manager.start(assignment);
+    await flush();
+    f.manager.stop(id, undefined, "user");
+    await flush();
+    vi.spyOn(ElsewhereRuns.prototype, "pid").mockReturnValue(4242);
+    vi.spyOn(ElsewhereRuns.prototype, "livePid").mockReturnValue(4242);
+    cleanups.push(() => vi.restoreAllMocks());
+    await f.dispatch("/subagents");
+    const state = f.overlay.getState();
+    const description = state.kind === "picker" ? state.request.options.find((option) => option.value === id)?.description : undefined;
+    expect(description).toContain("elsewhere · pid 4242");
+    f.press("escape");
+    const refused = `Subagent "${title}" is running in another clai process (pid 4242); manage it there or wait until it settles.`;
+    for (const command of [`send ${id} Report the evidence`, `pause ${id}`, `stop ${id}`, `restart ${id}`]) {
+      await f.dispatch(`/subagents ${command}`);
+      expect(f.notice).toHaveBeenLastCalledWith("warn", refused);
+    }
+    await flush();
+    expect(f.manager.get(id)).toMatchObject({ status: "stopped", attempt: 1 });
   });
 });

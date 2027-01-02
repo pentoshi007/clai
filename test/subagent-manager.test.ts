@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SubagentManager } from "../src/agent/subagents/manager.js";
 import { ProviderError } from "../src/llm/http.js";
 import { mintSessionId } from "../src/app/controllers/session-persistence.js";
+import { EngagementPolicyEngine } from "../src/safety/engagement-policy.js";
 import type { SubagentAssignment, SubagentCheckpoint, SubagentRun, SubagentStore, SubagentWorkerInput } from "../src/agent/subagents/types.js";
 
 const assignment: SubagentAssignment = { title: "Investigate", prompt: "Read the implementation", cwd: "/tmp", provider: "openai", model: "test" };
@@ -27,6 +28,22 @@ afterEach(async () => {
 });
 
 describe("SubagentManager", () => {
+  it("hands every child the session engagement engine", async () => {
+    const engine = new EngagementPolicyEngine();
+    const work: SubagentWorkerInput[] = [];
+    const manager = new SubagentManager("parent", {
+      engagementPolicy: () => engine,
+      worker: (input) => new Promise<string>((resolve) => { work.push(input); settlements.push(() => resolve("done")); }),
+    });
+    managers.push(manager);
+    manager.setEnabled(true);
+    manager.start(assignment);
+    manager.start({ ...assignment, title: "Second", prompt: "Read the tests" });
+    await tick();
+    expect(work).toHaveLength(2);
+    for (const input of work) expect(input.engagementPolicy).toBe(engine);
+  });
+
   it("tracks each attempt start through activity, settlement, acknowledgement, and restart", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1000);
@@ -247,7 +264,7 @@ describe("SubagentManager", () => {
     current.manager.setEnabled(true);
     next.manager.setEnabled(true);
     const first = current.manager.start(assignment);
-    expect(() => current.manager.start({ ...assignment, title: "Different title" })).toThrow(/Duplicate/);
+    expect(current.manager.start({ ...assignment, title: "Different title" }).id).toBe(first.id);
     expect(() => next.manager.start({ ...assignment, title: "Different title", context: "" })).toThrow(/Duplicate/);
     await tick();
     current.manager.stop(first.id);
