@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { createSubagentProject } from "../helpers/subagent-project.js";
 import { runSubagentTool, orchestrationContext, sharedTreeGitRefusal } from "../../src/agent/subagents/tools.js";
 import { SubagentManager } from "../../src/agent/subagents/manager.js";
 import type { SubagentRun } from "../../src/agent/subagents/types.js";
@@ -13,9 +14,12 @@ import { composeTurnMessages } from "../../src/agent/turn/setup/turn-messages.js
 import { buildTurnHistory } from "../../src/agent/tool-call-parser.js";
 import type { ChatMessage, ToolCall } from "../../src/types.js";
 
+const project = createSubagentProject();
+afterAll(project.dispose);
+
 const run: SubagentRun = {
   id: "child-1", parentSessionId: "parent", title: "Inspect routes", prompt: "Find relevant routes",
-  cwd: process.cwd(), provider: "openai", model: "gpt-4.1", attempt: 1,
+  cwd: project.cwd, provider: "openai", model: "gpt-4.1", attempt: 1,
   status: "completed", createdAt: 1, updatedAt: 2, report: "src/routes.ts:12 validates ownership",
   events: [1, 2, 3, 4].map((sequence) => ({ sequence, kind: "assistant", text: `message ${sequence}`, timestamp: sequence })),
 };
@@ -26,7 +30,7 @@ function fixture(enabled = true) {
     stop: vi.fn(), restart: vi.fn(() => run), wait: vi.fn(async () => run),
     waitAny: vi.fn<() => Promise<SubagentRun | undefined>>(async () => run), acknowledgeResult: vi.fn(),
   };
-  const context = { manager: manager as unknown as SubagentManager, provider: "openai" as const, model: "gpt-4.1", cwd: process.cwd() };
+  const context = { manager: manager as unknown as SubagentManager, provider: "openai" as const, model: "gpt-4.1", cwd: project.cwd };
   return { manager, context, signal: new AbortController().signal };
 }
 
@@ -60,7 +64,7 @@ describe("parent subagent tool boundary", () => {
     const { manager, context, signal } = fixture();
     const result = await runSubagentTool({ name: "subagent.start", args: { title: run.title, prompt: run.prompt, cwd: "/", model: "other" } }, context, signal);
     expect(result.ok).toBe(true);
-    expect(manager.start).toHaveBeenCalledWith({ title: run.title, prompt: run.prompt, context: undefined, cwd: process.cwd(), provider: "openai", model: "gpt-4.1" });
+    expect(manager.start).toHaveBeenCalledWith({ title: run.title, prompt: run.prompt, context: undefined, cwd: project.cwd, provider: "openai", model: "gpt-4.1" });
   });
 
   it("passes worktree isolation to implementation starts and refuses isolation elsewhere", async () => {
@@ -80,7 +84,7 @@ describe("parent subagent tool boundary", () => {
   it("returns the running child with a note when the same assignment starts twice", async () => {
     const manager = new SubagentManager("parent", { worker: () => new Promise<string>(() => undefined) });
     manager.setEnabled(true);
-    const context = { manager, provider: "openai" as const, model: "gpt-4.1", cwd: process.cwd() };
+    const context = { manager, provider: "openai" as const, model: "gpt-4.1", cwd: project.cwd };
     const signal = new AbortController().signal;
     const args = { title: "Inspect routes", prompt: "Find relevant routes" };
     try {
@@ -253,7 +257,7 @@ describe("parent subagent tool boundary", () => {
   it("reads delivered report pages from their original attempt after restart", async () => {
     const report = "A".repeat(24000) + "Original final evidence";
     const manager = new SubagentManager("pagination", { worker: async ({ run }) => run.attempt === 1 ? report : "Different follow-up report" });
-    const context = { manager, provider: "openai" as const, model: "test", cwd: process.cwd() };
+    const context = { manager, provider: "openai" as const, model: "test", cwd: project.cwd };
     const signal = new AbortController().signal;
     try {
       manager.setEnabled(true);

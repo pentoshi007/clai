@@ -591,11 +591,15 @@ describe("hacker orchestration senior audit — additional parity and responder 
     expect(typeof payload.blindSpotCount).toBe("number");
   });
 
-  it("keeps developer evidence headers and developer orchestration context unchanged", () => {
+  it("keeps evidence headers and dispatch guidance specific to each identity", () => {
     expect(subagentEvidenceHeader([{ mode: "research" }])).toContain("READ-ONLY SUBAGENT EVIDENCE");
     expect(subagentEvidenceHeader([{ mode: "implement" }])).toContain("SUBAGENT RESULT");
     expect(subagentEvidenceHeader([{ mode: "research", role: "hacker_tester" }])).toContain("HACKER SUBAGENT RESULT");
-    expect(orchestrationContext(true, undefined, 3)).toContain("Follow the orchestration rules");
-    expect(orchestrationContext(true, undefined, 4, { live: 1, capacity: 4 })).toContain("HACKER");
+    const developer = orchestrationContext(true, undefined, 3);
+    expect(developer).toContain("subagent.start");
+    expect(developer).not.toContain("HACKER");
+    const hacker = orchestrationContext(true, undefined, 4, { live: 1, capacity: 4 });
+    expect(hacker).toContain("HACKER");
+    expect(hacker).toContain("subagent.start");
   });
 });

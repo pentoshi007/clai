@@ -69,12 +69,12 @@ export const callSchedulingContract = "Run independent tools and foreground comm
 
 const taskPlacementContract = "Set one-based position on a new task or batch to insert directly. Use task.move only for existing tasks.";
 
-const HACKER_ORCHESTRATION_CONTRACT_LINE = "Hacker orchestration is active: follow the phase machine (Entry Router → Recon → Recon Review → Plan Partitions → Testing → Global Review → Validation Gate → Reporting → Complete), the single-in-review queue, single-writer shards, and release reviews with subagent.reviewDone or subagent.send; only the main agent uses turn.end (never instruct subagents to call turn.end).";
+const HACKER_ORCHESTRATION_CONTRACT_LINE = "Hacker orchestration is active: on substantial work establish scope and a baseline, then use subagent.start for ready, authorized assignments. Follow the phase machine and single-writer rules. Review one report at a time; release it with subagent.reviewDone or subagent.send. Handle questions, brief research and small edits directly when cheaper. Never resume unrelated work. Only the main agent uses turn.end (never instruct subagents to call turn.end).";
 
 function compactExecutionContract(orchestrationActive = false): string {
   const subagentLine = orchestrationActive
     ? HACKER_ORCHESTRATION_CONTRACT_LINE
-    : "Subagents require ORCHESTRATION: ON. When ON, orchestrate: work directly only to understand the task and set up the base, answer questions or run checks on existing work, verify final integration, or handle tiny tasks where a subagent is overkill; delegate substantive investigations and changes (independent ones in parallel, dependent ones in sequence) within the session limit, never duplicating work or filling slots. PEER: whole deliverables. TIERED: focused evidence or specified fixes. Respect user constraints, dependencies and disjoint scopes. Use subagent.send for corrections, answers and followups; wait only when blocked; stop obsolete work. Verify results and resolve retained changes with subagent.integrate.";
+    : "Subagents require ORCHESTRATION: ON. On substantial work, establish the baseline and plan, then call subagent.start as soon as assignments are ready. Work directly on questions, brief research, small changes, quick checks and final verification when more efficient. PEER: whole deliverables. TIERED: focused evidence or specified fixes. Respect user constraints, dependencies and disjoint scopes. Never fill slots for their own sake or duplicate work. Use subagent.send for corrections, answers and followups; wait only when blocked; stop obsolete work. Verify results and resolve retained changes with subagent.integrate.";
   return `# EXECUTION CONTRACT
 
 - ${subagentLine}
@@ -365,7 +365,7 @@ function renderPromptTemplate(
 const SUBAGENT_PROMPT_LINE_RE = /^- Subagents require ORCHESTRATION:.*\n/m;
 
 const SUBAGENT_PROMPT_BLOCK = (() => {
-  const start = sharedPrompt.indexOf("**Subagents (soft trigger");
+  const start = sharedPrompt.indexOf("**Subagents:**");
   const end = sharedPrompt.indexOf("- Start slow work early", start);
   if (start < 0 || end < 0) return "";
   return sharedPrompt.slice(start, end);
@@ -374,12 +374,12 @@ const SUBAGENT_PROMPT_BLOCK = (() => {
 export function applySubagentAvailability(
   prompt: string,
   available: boolean,
+  hackerOrchestration = false,
 ): string {
-  if (available) return prompt;
-  const withoutBlock = SUBAGENT_PROMPT_BLOCK
-    ? prompt.replace(SUBAGENT_PROMPT_BLOCK, "")
-    : prompt;
-  return withoutBlock.replace(SUBAGENT_PROMPT_LINE_RE, "");
+  if (available && !hackerOrchestration) return prompt;
+  const replacement = available ? `${HACKER_ORCHESTRATION_CONTRACT_LINE}\n\n` : "";
+  const adjusted = SUBAGENT_PROMPT_BLOCK ? prompt.replace(SUBAGENT_PROMPT_BLOCK, replacement) : prompt;
+  return adjusted.replace(SUBAGENT_PROMPT_LINE_RE, "");
 }
 
 export function applyImageViewAvailability(
@@ -545,7 +545,7 @@ export function renderAgentSystemPrompt(
   },
 ): string {
   const identity = promptIdentity(options?.identity, options?.pentest);
-  const orchestrationActive = options?.orchestrationActive === true;
+  const orchestrationActive = identity === "hacker" && options?.subagents !== false && options?.orchestrationActive === true;
   let template: string;
   if (options?.nativeTools) {
     const slim =
@@ -569,6 +569,7 @@ export function renderAgentSystemPrompt(
   const stablePrompt = applySubagentAvailability(
     applyImageViewAvailability(rendered, options?.imageView !== false),
     options?.subagents !== false,
+    orchestrationActive,
   );
   const workflow = workflowTemplate(stablePrompt, identity) + findingInstructions(identity, orchestrationActive, options?.nativeTools);
   return `${workflow}\n\n${FS_EDIT_DISCIPLINE}${BROWSER_POLICY}`;
@@ -586,7 +587,7 @@ export function renderCompactAgentSystemPrompt(
   },
 ): string {
   const identity = promptIdentity(options?.identity);
-  const orchestrationActive = options?.orchestrationActive === true;
+  const orchestrationActive = identity === "hacker" && options?.subagents !== false && options?.orchestrationActive === true;
   const stableEnvironment = Boolean(options?.stableEnvironment);
   const rendered = renderPromptTemplate(
     options?.nativeTools ? compactAgentPromptNative(identity, orchestrationActive) : compactAgentPrompt(identity, orchestrationActive),
@@ -596,6 +597,7 @@ export function renderCompactAgentSystemPrompt(
   const stablePrompt = applySubagentAvailability(
     applyImageViewAvailability(rendered, options?.imageView !== false),
     options?.subagents !== false,
+    orchestrationActive,
   );
   const workflow = workflowTemplate(stablePrompt, identity) + findingInstructions(identity, orchestrationActive, options?.nativeTools);
   return `${workflow}\n\n${BROWSER_POLICY}`;

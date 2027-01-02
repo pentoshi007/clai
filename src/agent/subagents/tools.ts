@@ -31,20 +31,22 @@ export function isSubagentTool(name: string): boolean {
   return ALL_SUBAGENT_TOOL_NAMES.includes(name);
 }
 
+const DISPATCH_RULE = "For substantial new work, do only the orientation, baseline setup and planning needed to assign it. As soon as a useful assignment is ready, call subagent.start; do not wait for compaction or do the assignment yourself. Handle questions, brief research, quick checks and small follow-ups directly when that is more efficient. Stay within the current request; never create work to fill slots. Verify results yourself.";
+
 export function orchestrationContext(
   enabled: boolean,
   strategy?: ResolvedSubagentStrategy,
   capacity = DEFAULT_SUBAGENT_CAPACITY,
   hacker?: { readonly live: number; readonly capacity: number; readonly phase?: string | undefined; readonly activeReview?: number | undefined; readonly queued?: number | undefined; readonly pendingPartitions?: number | undefined; readonly freeTesterSlots?: number | undefined } | undefined,
 ): string {
-  if (!enabled) return "ORCHESTRATION: OFF. Subagent tools are disabled. Only the user can enable them with /orchestration on.";
+  if (!enabled) return "ORCHESTRATION: OFF. Work directly. Subagent tools are disabled. Only the user can enable them with /orchestration on.";
   if (hacker) {
     const free = Math.max(0, hacker.capacity - hacker.live);
-    return `ORCHESTRATION: ON · HACKER PHASE: ${hacker.phase ?? "testing"} · active_review=${hacker.activeReview ?? 0} · queued=${hacker.queued ?? 0} · live=${hacker.live}/${hacker.capacity} · free_slots=${free} · free_tester_slots=${hacker.freeTesterSlots ?? free} · pending_partitions=${hacker.pendingPartitions ?? 0}. Use orchestration.status for leases and chains. Orchestrate substantive phases via subagents after setup; work directly only for orientation/setup, Q&A, quick checks, or small edits.`;
+    return `ORCHESTRATION: ON · HACKER PHASE: ${hacker.phase ?? "idle"} · active_review=${hacker.activeReview ?? 0} · queued=${hacker.queued ?? 0} · live=${hacker.live}/${hacker.capacity} · free_slots=${free} · free_tester_slots=${hacker.freeTesterSlots ?? free} · pending_partitions=${hacker.pendingPartitions ?? 0}. ${DISPATCH_RULE} Respect scope and role boundaries. Use orchestration.status for leases and chains.`;
   }
-  if (!strategy) return "ORCHESTRATION: ON. Follow the orchestration rules in your instructions.";
+  if (!strategy) return `ORCHESTRATION: ON. ${DISPATCH_RULE}`;
   const route = `${strategy.route.provider}/${strategy.route.model}`;
-  return `ORCHESTRATION: ON · STRATEGY: ${strategy.strategy.toUpperCase()} · ${route} · concurrent limit ${capacity}. Orchestrate substantive work after setup; work directly only for orientation/base setup, questions or checks on existing work, final verification, or tiny tasks.`;
+  return `ORCHESTRATION: ON · STRATEGY: ${strategy.strategy.toUpperCase()} · ${route} · concurrent limit ${capacity}. ${DISPATCH_RULE}`;
 }
 
 const modeOf = (run: Pick<SubagentRun, "mode">): SubagentMode => run.mode ?? "research";

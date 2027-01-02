@@ -204,7 +204,9 @@ Inside clai:
 
 Delegation is **off** by default. Turn it on with `/orchestrator on` (or `/effort ultra`).
 
-With orchestration on, the main agent can answer questions from saved work, run local checks, and make small edits you request without starting another worker. For example, it can correct a label in a report without restarting the assessment. Normal approvals still apply, and files owned by a running worker must wait until that worker finishes. In hacker mode, direct target interaction is not a local follow-up.
+In both identities, orchestration tells the main agent to establish the baseline and plan for a substantial new task, then delegate suitable assignments as soon as they’re ready. The main agent checks the results. Questions, brief research, quick checks and small edits can stay with the main agent. For example, correcting a report label does not restart a finished assessment.
+
+`/orchestrator off` keeps the selected reasoning effort and makes the main agent work directly. Normal approvals, scope limits and file ownership still apply. A file owned by a running worker must wait until that worker finishes.
 
 | Command | Effect |
 | --- | --- |

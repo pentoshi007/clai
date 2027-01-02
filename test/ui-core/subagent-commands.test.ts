@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { createSubagentProject } from "../helpers/subagent-project.js";
 import { ElsewhereRuns } from "../../src/agent/subagents/elsewhere-runs.js";
 import { SubagentManager } from "../../src/agent/subagents/manager.js";
 import type { SubagentAssignment, SubagentWorkerInput } from "../../src/agent/subagents/types.js";
@@ -9,10 +10,13 @@ import { SubagentFeeds } from "../../src/ui-core/agents/subagent-feeds.js";
 import { attachCommandHandlers } from "../../src/ui-core/commands/command-handlers.js";
 import { createHarness } from "../classic/panels/harness.js";
 
+const project = createSubagentProject();
+afterAll(project.dispose);
+
 const assignment: SubagentAssignment = {
   title: "Inspect tests",
   prompt: "Review the test coverage",
-  cwd: process.cwd(),
+  cwd: project.cwd,
   provider: "openai",
   model: "test-model",
 };
@@ -335,7 +339,7 @@ describe("shared orchestration commands", () => {
   it("reverts a shared run with discard, restores it with apply and shows the manager's messages (4.13, R4)", async () => {
     const f = fixture();
     const run = f.manager.start(assignment);
-    const workspace = { isolation: "shared" as const, source: process.cwd(), checkout: process.cwd(), cwd: process.cwd() };
+    const workspace = { isolation: "shared" as const, source: project.cwd, checkout: project.cwd, cwd: project.cwd };
     const files = [{ path: "src/a.ts", change: "modified" as const }, { path: "src/b.ts", change: "modified" as const }];
     const kept = "Kept 1 files changed by others after this child: src/b.ts.";
     const settled = { ...run, status: "completed" as const, mode: "implement" as const, workspace };

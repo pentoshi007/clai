@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { render } from "ink-testing-library";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createSubagentProject } from "../../helpers/subagent-project.js";
 import { createTurnOutcome } from "../../../src/agent/turn-outcome.js";
 import type { SubagentWorkerInput } from "../../../src/agent/subagents/types.js";
 import { runSubagent } from "../../../src/agent/subagents/worker.js";
@@ -14,6 +15,9 @@ import { closeRow, labelRow } from "../../ui-core/agents/rail-rows.js";
 import { createHarness, type Harness } from "./harness.js";
 
 vi.mock("../../../src/agent/subagents/worker.js", () => ({ runSubagent: vi.fn() }));
+
+const project = createSubagentProject();
+afterAll(project.dispose);
 
 const COLUMNS = 100;
 const RAIL_COLUMN = COLUMNS - 2;
@@ -61,7 +65,7 @@ function pressTab(label: string): void {
 }
 
 async function start(title: string): Promise<string> {
-  const { id } = h.services.session.subagents.start({ title, prompt: `Inspect the ${title}`, cwd: process.cwd(), provider: "openai", model: "test" });
+  const { id } = h.services.session.subagents.start({ title, prompt: `Inspect the ${title}`, cwd: project.cwd, provider: "openai", model: "test" });
   await vi.waitFor(() => expect(inputs.has(id)).toBe(true));
   return id;
 }
@@ -201,4 +205,25 @@ it("attributes permission review, queues the masked dialog and clears a cancelle
   h.wiring.panels.handlePaste("fixture2");
   h.wiring.panels.handleKey("enter");
   expect(await next).toBe("fixture2");
+});
+
+it.each(["developer", "hacker"] as const)("keeps %s worker approval and cancellation separate from the next caller", async identity => {
+  const { session, commands, ports, overlay } = h.services;
+  session.setIdentity(identity);
+  await commands.dispatch({ name: "orchestration", args: "off" });
+  expect(session.subagents.enabled).toBe(false);
+  await commands.dispatch({ name: "effort", args: "ultra" });
+  expect(session.subagents.enabled).toBe(true);
+  const controller = new AbortController();
+  const requester = { number: 2, title: "Review docs" };
+  const grant = ports.confirm!.confirmPentest(undefined, { requester, signal: controller.signal });
+  const next = ports.confirm!.confirmTool({ name: "fs.delete", args: { path: "old.txt" } }, { requester: "main", reason: "Check the old draft" });
+  await shows("sub-2 · Session authorization · Review docs");
+  controller.abort();
+  await expect(grant).resolves.toBe(false);
+  await shows("main · fs.delete");
+  expect(lines().join("\n").match(/Check the old draft/g)).toHaveLength(1);
+  h.wiring.panels.handleKey("n");
+  await expect(next).resolves.toBe(false);
+  expect(overlay.isOpen()).toBe(false);
 });
