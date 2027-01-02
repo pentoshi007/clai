@@ -74,8 +74,10 @@ import { imageBudgetFor } from "../../attachments/image-content.js";
 import { capturedStableSystem } from "../../agent/compaction-executor.js";
 import {
   runSessionCompaction,
+  type ReportedCompaction,
   type SessionCompactResult,
 } from "./session-compact-helper.js";
+import type { CompactResult } from "../../agent/context/compact-with-summary.js";
 import { settlePersistedResponderResults } from "./responder-settlement.js";
 import type { TranscriptItem as ClassicTranscriptItem } from "../ports/transcript-item.js";
 import { asSessionId, type AnyAppEvent, type SessionId, type TurnId, type TypedAppEvent } from "../events/app-event.js";
@@ -256,7 +258,8 @@ export class SessionController implements Disposable {
   private readonly turnEndListeners = new Set<TurnEndListener>();
   private readonly stateListeners = new Set<SessionStateListener>();
 
-  private history: ChatMessage[] = [];
+  private historyValue: ChatMessage[] = [];
+  private historyVersion = 0;
   private readonly prompts: SessionPromptQueue;
   private readonly loopRecovery: SessionLoopRecovery;
   private readonly goal: SessionGoal;
@@ -696,6 +699,15 @@ export class SessionController implements Disposable {
 
   get messages(): readonly ChatMessage[] {
     return this.history;
+  }
+
+  private get history(): ChatMessage[] {
+    return this.historyValue;
+  }
+
+  private set history(messages: ChatMessage[]) {
+    this.historyValue = messages;
+    this.historyVersion += 1;
   }
 
   subscribe(listener: SessionStateListener): () => void {
@@ -1296,21 +1308,24 @@ export class SessionController implements Disposable {
         compactionId,
         sequencer: this.sequencer,
         emit: this.deps.emit,
-        isCurrent: () => generation === this.lifecycleGeneration && version === this.contentVersion &&
+        isCurrent: () => generation === this.lifecycleGeneration && version === this.historyVersion &&
           source.contextLimitTokens === customContextLimit(source.provider, source.model),
-        commit: (result, reported) => {
-          this.history = pathBackedMessages(result.messages);
-          if (result.summarized) {
-            this.contentVersion += 1;
-            this.lastMainRequestSnapshot = undefined;
-            resetSecurityReminderState(this.policy, reported.afterTokens);
-            this.noteContextCompacted(reported.afterTokens, reported.scope, compactionId);
-          }
-          this.notifyState();
-        },
+        sameSession: () => generation === this.lifecycleGeneration,
+        commit: (result, reported) => this.commitCompaction(result, reported, compactionId),
         persistNow: () => this.persistNow(),
       }),
     this.identityValue);
+  }
+
+  private commitCompaction(result: CompactResult, reported: ReportedCompaction, compactionId: string): void {
+    this.history = pathBackedMessages(result.messages);
+    if (result.summarized) {
+      this.contentVersion += 1;
+      this.lastMainRequestSnapshot = undefined;
+      resetSecurityReminderState(this.policy, reported.afterTokens);
+      this.noteContextCompacted(reported.afterTokens, reported.scope, compactionId);
+    }
+    this.notifyState();
   }
 
   async compact(
@@ -1327,7 +1342,7 @@ export class SessionController implements Disposable {
 
     const source = this.compactionSource();
     const generation = this.lifecycleGeneration;
-    const version = this.contentVersion;
+    const version = this.historyVersion;
     const compactionId = String(this.sequencer.ids.message());
     const abortController = new AbortController();
     this.compactingFlag = true;

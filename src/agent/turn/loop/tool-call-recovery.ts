@@ -1,26 +1,12 @@
 import type { ChatMessage } from "../../../types.js";
 import type { SalvagedWrite } from "../../tool-call-parser.js";
-import {
-  countToolFences,
-  looksLikeTruncatedToolCall,
-  salvageTruncatedWrite,
-} from "../../tool-call-parser.js";
+import { salvageTruncatedWrite } from "../../tool-call-parser.js";
 import { stripThinking } from "../../../ui/thinking.js";
 import { toolNudge } from "../../../prompts/index.js";
-import { DSML_ANY_RE } from "../../parser/dsml.js";
-import { hasSqmlCall } from "../../parser/sqml.js";
-import { detachedArgumentStart } from "../../parser/detached-arguments.js";
 import { stripToolCallSurfaces } from "../../../ui-core/rendering/strip-tool-surfaces.js";
-
-const SENTINEL_TOOL_CALL =
-  /<\|tool_call(?:s_section)?_begin\|>|<\|tool_call_argument_begin\|>|<\s*[|｜]+\s*tool[_▁\s](?:calls?[_▁\s]begin|sep)\s*[|｜]+\s*>/i;
+import { unrunCallProblem, type UnrunCallInput, type UnrunCallProblem } from "./reply-call-detection.js";
 
 const MAX_SENTINEL_RETRIES = 3;
-
-const hasSentinelMarkup = (text: string): boolean =>
-  SENTINEL_TOOL_CALL.test(text) || DSML_ANY_RE.test(text) || hasSqmlCall(text);
-
-const FENCED_CALL_SHAPE = /```tool\s*\n[\s\S]*?"(?:name|args)"\s*:/i;
 
 export interface SalvagedWriteOutcome {
   readonly ok: boolean;
@@ -46,12 +32,6 @@ export interface ToolCallRecoveryPorts {
 }
 
 export type ToolCallRecoveryDecision = "retry" | "proceed" | "exhausted";
-
-function sentinelSource(visible: string, thinking?: string): string | undefined {
-  if (hasSentinelMarkup(visible)) return visible;
-  if (thinking && hasSentinelMarkup(thinking) && !stripToolCallSurfaces(visible).trim()) return thinking;
-  return undefined;
-}
 
 function bareArgsNudge(ports: ToolCallRecoveryPorts, problem = "arguments without a complete named call"): string {
   const protocol = ports.toolsAttached ? "the platform tool interface" : "a fenced ```tool block with name and args";
@@ -243,24 +223,27 @@ const recoverMalformedFence = async (
   return "retry";
 };
 
+const recoverUnrunCall = (
+  ports: ToolCallRecoveryPorts,
+  state: ToolCallRecoveryState,
+  visible: string,
+  problem: UnrunCallProblem,
+): ToolCallRecoveryDecision | Promise<ToolCallRecoveryDecision> => {
+  switch (problem.kind) {
+    case "markup": return recoverBareArgs(ports, state, stripToolCallSurfaces(visible).trim(), problem.problem);
+    case "detached-arguments": return recoverBareArgs(ports, state, visible.slice(0, problem.start).trimEnd());
+    case "bare-arguments": return recoverBareArgs(ports, state, visible);
+    case "sentinel": return recoverSentinel(ports, state, visible, problem.dsml);
+    case "truncated": return recoverTruncated(ports, state, visible);
+    case "malformed-fence": return recoverMalformedFence(ports, state, visible);
+  }
+};
+
 export const recoverMissingToolCall = async (
   ports: ToolCallRecoveryPorts,
   state: ToolCallRecoveryState,
-  input: {
-    readonly visible: string;
-    readonly thinking?: string | undefined;
-    readonly bareArgsOnly: boolean;
-    readonly markupProblem?: string | undefined;
-  },
+  input: UnrunCallInput,
 ): Promise<ToolCallRecoveryDecision> => {
-  const { visible, thinking, markupProblem } = input;
-  if (markupProblem) return recoverBareArgs(ports, state, stripToolCallSurfaces(visible).trim(), markupProblem);
-  const fragment = detachedArgumentStart(visible);
-  if (fragment !== undefined) return recoverBareArgs(ports, state, visible.slice(0, fragment).trimEnd());
-  if (input.bareArgsOnly && visible.startsWith("{")) return recoverBareArgs(ports, state, visible);
-  const sentinel = sentinelSource(visible, thinking);
-  if (sentinel) return recoverSentinel(ports, state, visible, DSML_ANY_RE.test(sentinel));
-  if (looksLikeTruncatedToolCall(visible)) return recoverTruncated(ports, state, visible);
-  if (countToolFences(visible) && FENCED_CALL_SHAPE.test(visible)) return recoverMalformedFence(ports, state, visible);
-  return "proceed";
+  const problem = unrunCallProblem(input);
+  return problem ? recoverUnrunCall(ports, state, input.visible, problem) : "proceed";
 };

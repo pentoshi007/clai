@@ -49,7 +49,7 @@ const deferredImageMessage = (
   };
 };
 
-const nativeHistoryToolName = (
+export const nativeHistoryToolName = (
   messages: readonly ChatMessage[],
   toolCallId: string,
   fallback: string,

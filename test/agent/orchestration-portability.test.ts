@@ -145,15 +145,14 @@ it("loads and deduplicates subagent index blocks across compaction without break
     native: true,
     budgetTokens: 4_000,
     projectInstructions: instructions,
-    subagentIndex: block,
   });
   expect(legacy.slice(0, 2)).toEqual([{ role: "system", content: "Legacy worker system" }, { role: "user", content: "Task" }]);
   expect(latestKeyedBlock(legacy, "PROJECT INSTRUCTIONS")).toBe(instructions);
-  expect(latestKeyedBlock(legacy, SUBAGENT_INDEX_PREFIX)).toBe(block);
+  expect(latestKeyedBlock(legacy, SUBAGENT_INDEX_PREFIX)).toBeUndefined();
 
   const modern = workerContinuation({
     messages: [
-      { role: "system", content: `Worker system\n\n${instructions}\n\n${block}` },
+      { role: "system", content: `Worker system\n\n${instructions}` },
       { role: "user", content: "Task" },
       { role: "assistant", content: "Progress" },
     ],
@@ -162,7 +161,6 @@ it("loads and deduplicates subagent index blocks across compaction without break
     native: true,
     budgetTokens: 4_000,
     projectInstructions: instructions,
-    subagentIndex: block,
   });
   expect(modern.filter(message => message.role === "system" && message.content.startsWith("PROJECT INSTRUCTIONS"))).toHaveLength(0);
   expect(modern.filter(message => message.role === "system" && message.content.startsWith(SUBAGENT_INDEX_PREFIX))).toHaveLength(0);
@@ -204,6 +202,7 @@ async function runManual(blocks: readonly string[], deleted = false) {
       sequencer: new EventSequencer("manual-compact"),
       emit: () => undefined,
       isCurrent: () => true,
+      sameSession: () => true,
       commit: () => undefined,
       persistNow: async () => undefined,
     });

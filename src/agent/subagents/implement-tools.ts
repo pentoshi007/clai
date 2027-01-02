@@ -1,4 +1,4 @@
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { authorizeWorkerCall } from "./worker-approval.js";
 import { TOOL_DEFINITIONS } from "../../tools/definitions.js";
@@ -215,7 +215,7 @@ function sourceView(context: ImplementCallContext, call: ToolCall): ToolCall {
   const { workspace } = context;
   if (workspace.isolation === "shared") return call;
   const args = record(call.args);
-  const back = (value: unknown): unknown => typeof value === "string" ? sourcePath(workspace, value) ?? value : value;
+  const back = (value: unknown): unknown => typeof value === "string" ? sourcePath(workspace, checkoutPath(workspace, value)) ?? value : value;
   if (typeof args.path === "string") args.path = back(args.path);
   if (typeof args.cwd === "string") args.cwd = back(args.cwd);
   if (Array.isArray(args.paths)) args.paths = args.paths.map(back);
@@ -231,19 +231,26 @@ const readsInsideWorkspace = (context: ImplementCallContext, call: ToolCall): bo
   const args = record(call.args);
   const paths = [args.path, ...(Array.isArray(args.paths) ? args.paths : []), ...(Array.isArray(args.files) ? args.files.map((file) => record(file).path) : [])]
     .filter((path): path is string => typeof path === "string" && isAbsolute(path));
-  return paths.length > 0 && paths.every((path) => sourcePath(context.workspace, resolve(path)) !== undefined);
+  return paths.length > 0 && paths.every((path) => sourcePath(context.workspace, checkoutPath(context.workspace, resolve(path))) !== undefined);
 };
 
+function checkoutPath(workspace: SubagentWorkspace, path: string): string {
+  const rel = relative(resolveReal(workspace.checkout), path);
+  const inside = !rel.startsWith("..") && !isAbsolute(rel);
+  return inside ? join(workspace.checkout, rel) : path;
+}
+
 async function checkCallTargets(context: ImplementCallContext, call: ToolCall): Promise<void> {
-  const { checkout } = context.workspace;
+  const { workspace } = context;
+  const { checkout } = workspace;
   if (MUTATIONS.has(call.name)) {
     for (const { target, original } of mutationEntries(call).map((value) => writeTarget(context, value))) {
-      if (original !== undefined) await checkWorkspaceTarget(checkout, target);
+      if (original !== undefined) await checkWorkspaceTarget(checkout, checkoutPath(workspace, target));
     }
     return;
   }
   const cwd = call.args.cwd;
-  if (call.name === "shell.exec" && typeof cwd === "string" && cwd !== checkout) await checkWorkspaceTarget(checkout, cwd);
+  if (call.name === "shell.exec" && typeof cwd === "string" && cwd !== checkout) await checkWorkspaceTarget(checkout, checkoutPath(workspace, cwd));
 }
 
 function recordMutations(context: ImplementCallContext, call: ToolCall): void {

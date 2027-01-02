@@ -6,7 +6,7 @@ import type { CompletionRequest, CompletionResult, NativeToolCall } from "../../
 import type { SubagentMessage, SubagentRun, SubagentWorkerInput, SubagentWorkspace } from "../../src/agent/subagents/types.js";
 
 vi.mock("../../src/llm/router.js", () => ({ streamWithProvider: vi.fn() }));
-vi.mock("../../src/tools/registry.js", () => ({ runToolCall: vi.fn() }));
+vi.mock("../../src/tools/registry.js", async (importOriginal) => ({ ...await importOriginal<typeof import("../../src/tools/registry.js")>(), runToolCall: vi.fn() }));
 vi.mock("../../src/llm/capability/tool-dialect.js", () => ({ resolveToolDialect: vi.fn(() => "openai") }));
 vi.mock("../../src/store/context-limits.js", () => ({ customContextLimit: vi.fn(() => undefined) }));
 vi.mock("../../src/llm/context-windows.js", async (importOriginal) => ({
@@ -116,7 +116,7 @@ describe("implementation subagent worker", () => {
     await expect(runSubagent(input)).resolves.toBe(REPORT);
     const names = requests[0]!.tools!.map((tool) => tool.name);
     expect(names).toEqual(expect.arrayContaining(["fs.read", "fs.edit", "fs.write", "fs.delete", "shell.exec", "web.search"]));
-    expect(names.filter((name) => /^(?:plan|task|main)\./.test(name))).toEqual(["plan.create", "task.add", "task.update", "main.send"]);
+    expect(names.filter((name) => /^(?:plan|task|main)\./.test(name))).toEqual(["main.send"]);
     expect(names.filter(name => /^(user|creds|job)\./.test(name))).toEqual(["user.ask", "job.read", "creds.list", "creds.get"]);
     expect(names.some(name => /^(?:subagent|mcp|terminal|turn|agent|rea)\./.test(name))).toBe(false);
     const system = requests[0]!.messages[0]!.content;
@@ -136,6 +136,16 @@ describe("implementation subagent worker", () => {
       expect.objectContaining({ name: "fs.write", args: expect.objectContaining({ path: join(cwd, "src/example.ts") }) }),
       expect.anything(),
     );
+  });
+
+  it("runs wire-named native writes and shell calls like the main agent", async () => {
+    const calls = [
+      { id: "w1", name: "fs_write", args: { path: "src/example.ts", content: "export const ANSWER = 42;\n" } },
+      { id: "s1", name: "shell_exec", args: { command: "echo ok" } },
+    ];
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", calls)).mockResolvedValueOnce(completion(REPORT));
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    expect(vi.mocked(runToolCall).mock.calls.map(([call]) => call.name)).toEqual(["fs.write", "shell.exec"]);
   });
 
   it("honors a smaller implementation budget, closes pending tool ids and never replays the remaining edit", async () => {
@@ -209,6 +219,32 @@ describe("implementation subagent worker", () => {
     );
     expect(vi.mocked(runToolCall)).not.toHaveBeenCalled();
     expect(requests[1]!.messages.find((message) => message.role === "tool")?.content).toMatch(/Denied by the session permission policy/);
+  });
+
+  it("keeps working after rounds that only used unknown tool names", async () => {
+    const unknown = ["fs.reed", "plan.make", "repo.search"].map((name, index) => completion("", [{ id: `u${index}`, name, args: {} }]));
+    const write = completion("", [{ id: "w1", name: "fs.write", args: { path: "src/example.ts", content: "export const ANSWER = 42;\n" } }]);
+    vi.mocked(streamWithProvider)
+      .mockResolvedValueOnce(unknown[0]!).mockResolvedValueOnce(unknown[1]!).mockResolvedValueOnce(unknown[2]!)
+      .mockResolvedValueOnce(write).mockResolvedValueOnce(completion(REPORT));
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    expect(vi.mocked(runToolCall).mock.calls.map(([call]) => call.name)).toEqual(["fs.write"]);
+    const reply = vi.mocked(streamWithProvider).mock.calls[1]![0].messages.find((message) => message.toolCallId === "u0");
+    expect(reply?.content).toContain("Tool denied: fs.reed is not one of this subagent's tools. Did you mean fs.read?");
+    expect(reply?.content).toMatch(/Use one of: .*fs\.edit.*fs\.write/);
+  });
+
+  it("names the refused calls when repeated refusals stop the child", async () => {
+    const outside = () => completion("", [{ id: "w1", name: "fs.write", args: { path: "src/db/index.ts", content: "x" } }]);
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(outside()).mockResolvedValueOnce(outside()).mockResolvedValueOnce(outside());
+    await expect(runSubagent(input)).rejects.toThrow(/three unsuccessful rounds\. Last issue: tool calls refused: fs\.write \(.*outside your owned scope/);
+    expect(runToolCall).not.toHaveBeenCalled();
+  });
+
+  it("counts a repeated unknown tool name toward the repair limit", async () => {
+    const typo = () => completion("", [{ id: "u1", name: "fs.reed", args: {} }]);
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(typo()).mockResolvedValueOnce(typo()).mockResolvedValueOnce(typo()).mockResolvedValueOnce(typo());
+    await expect(runSubagent(input)).rejects.toThrow(/Last issue: tool calls refused: fs\.reed \(Tool denied: fs\.reed is not one of this subagent's tools/);
   });
 
   it("settles a punctuated completion on the first reply", async () => {

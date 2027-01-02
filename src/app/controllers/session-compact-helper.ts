@@ -119,6 +119,7 @@ interface RunSessionCompactionOptions {
   readonly sequencer: EventSequencer;
   readonly emit: (event: AnyAppEvent) => void;
   readonly isCurrent: () => boolean;
+  readonly sameSession: () => boolean;
   readonly commit: (result: CompactResult, reported: ReportedCompaction) => void;
   readonly persistNow: () => Promise<void>;
 }
@@ -389,6 +390,19 @@ function emitCompactionResult(
   emit(options, "compaction-completed", { ...event, beforeTokens, summary, afterTokens, contextScope: scope });
 }
 
+function reportCompactionFailure(
+  options: RunSessionCompactionOptions,
+  event: ReturnType<typeof sessionMeasurement>["event"],
+  retainedTokens: number,
+  error: unknown,
+): void {
+  if (!options.persist || !options.sameSession()) return;
+  const message = error instanceof Error ? error.message : String(error);
+  emit(options, "compaction-failed", {
+    ...event, message: compactionFailureMessage({ message, policyLimited: isOperationPolicyError(error) }), retainedTokens,
+  });
+}
+
 export async function runSessionCompaction(options: RunSessionCompactionOptions): Promise<SessionCompactResult> {
   const source = sessionSource(options);
   const { event, beforeTokens, report } = sessionMeasurement(options, source);
@@ -403,13 +417,7 @@ export async function runSessionCompaction(options: RunSessionCompactionOptions)
     if (result.summarized) options.commit(result, reported);
     if (options.persist) emitCompactionResult(options, event, result, reported);
   } catch (error) {
-    if (options.persist && options.isCurrent()) {
-      const message = error instanceof Error ? error.message : String(error);
-      emit(options, "compaction-failed", {
-        ...event, message: compactionFailureMessage({ message, policyLimited: isOperationPolicyError(error) }),
-        retainedTokens: beforeTokens,
-      });
-    }
+    reportCompactionFailure(options, event, beforeTokens, error);
     throw error;
   }
   if (options.persist && result.summarized) await options.persistNow();

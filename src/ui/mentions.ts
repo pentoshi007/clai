@@ -195,7 +195,7 @@ export function stabilizeDroppedFilesInText(
   for (const match of matches) {
     const isImage = Boolean(imageMediaType(match.resolved));
     const stable = match.resolved;
-    rewritten = rewritten.replace(match.raw, formatAttachmentReference(stable, baseDir));
+    rewritten = rewritten.replace(match.raw, () => formatAttachmentReference(stable, baseDir));
     files.push(stable);
     if (isImage) images.push(stable);
   }
@@ -218,7 +218,7 @@ export function stabilizeDroppedImagesInText(
   const images: string[] = [];
   for (const match of matches) {
     const stable = match.resolved;
-    rewritten = rewritten.replace(match.raw, formatAttachmentReference(stable));
+    rewritten = rewritten.replace(match.raw, () => formatAttachmentReference(stable));
     images.push(stable);
   }
   return { text: rewritten, images };

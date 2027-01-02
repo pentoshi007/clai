@@ -104,11 +104,6 @@ export class SubagentMcp {
     return isSubagentMcpCallName(call.name);
   }
 
-  allowsName(name: string): boolean {
-    const canonical = canonicalMcpName(name);
-    return this.controlNames.has(canonical) || (isCanonicalToolName(canonical) && !MCP_AGENT_TOOL_NAMES.has(canonical));
-  }
-
   schemasForRoute(provider: ProviderId, model: string): ToolDefinition[] {
     const base = TOOL_DEFINITIONS.filter((tool) => this.controlNames.has(tool.name)).map(forSubagent);
     const code = this.controlNames.has("mcp.execute") ? [mcpCodeDefinition] : [];

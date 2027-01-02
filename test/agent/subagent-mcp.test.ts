@@ -284,6 +284,21 @@ describe("subagent MCP access in developer and hacker identities", () => {
     expect(systemPrompt).toContain('"mcp.call"');
   });
 
+  it.each(["hacker_tester", undefined] as const)("runs native MCP wire names like the main agent (role %s)", async (role) => {
+    const runtime = makeRuntime();
+    await runtime.refresh();
+    runtime.selectServers(["docs"]);
+    const lookupTool = runtime.getTool("mcp.docs.lookup")!;
+    scriptSteps([
+      { name: lookupTool.wireName, args: { q: "wire" } },
+      { name: "mcp_call", args: { name: "mcp.docs.lookup", arguments: { q: "gateway" } } },
+      { name: "report" },
+    ], role ? roleReport(role) : RESEARCH_REPORT);
+    const result = await runSubagent(baseInput(runtime, role ? { role } : {}));
+    expect(result).toContain("Status: complete");
+    expect(transportCalls.map((entry) => entry.args.q)).toEqual(["wire", "gateway"]);
+  });
+
   it("keeps system[0], assignment and request.tools byte-identical and message history append-only across MCP calls and mcp.enable changes", async () => {
     const withMcp = makeRuntime();
     await withMcp.refresh();

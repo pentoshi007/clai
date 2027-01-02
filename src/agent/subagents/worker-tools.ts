@@ -14,6 +14,7 @@ import type { SubagentWorkerInput } from "./types.js";
 import type { ChildEngagement } from "./child-engagement.js";
 import type { FileGuard } from "../../tools/fs/file-versions.js";
 import { SHARED_TREE_ENV } from "./child-shell-policy.js";
+import { unknownToolResult } from "./unknown-tool.js";
 
 const NETWORK_READS: ReadonlySet<string> = new Set(["web.search", "web.fetch"]);
 const NETWORK_READ_CONCURRENCY = 6;
@@ -30,6 +31,7 @@ function distinctNetworkReads(calls: readonly ToolCall[]): ToolCall[] {
 export interface ToolExecution {
   readonly result: ToolResult;
   readonly ran: boolean;
+  readonly unknown?: boolean | undefined;
 }
 
 interface Dispatch {
@@ -56,6 +58,7 @@ export interface WorkerToolPorts {
   readonly activity: WorkerActivity;
   readonly emit: SubagentWorkerInput["emit"];
   readonly route: () => SubagentModelRoute;
+  readonly offered: () => ReadonlySet<string>;
   readonly engagement: ChildEngagement;
   readonly fileGuard?: FileGuard | undefined;
 }
@@ -67,7 +70,7 @@ export class WorkerTools {
 
   prefetch(calls: readonly ToolCall[], next: number): void {
     if (!this.ports.research) return;
-    const reads = distinctNetworkReads(calls.slice(next));
+    const reads = distinctNetworkReads(calls.slice(next)).filter((call) => this.offers(call));
     if (reads.length < 2 || this.ports.slice.remainingCalls <= calls.length - next) return;
     for (const call of reads) {
       const index = calls.indexOf(call);
@@ -80,10 +83,15 @@ export class WorkerTools {
 
   async run(call: ToolCall, index: number): Promise<ToolExecution> {
     this.ports.activity.startTool(index, call);
+    if (!this.offers(call)) return { result: unknownToolResult(call.name, this.ports.offered()), ran: false, unknown: true };
     const execution = await (this.prefetched.get(call) ?? this.execute(call, index, false));
     if (execution.unannounced) this.announce(call);
     const result = this.ports.research?.observe(execution.read, execution.result) ?? execution.result;
     return { result, ran: execution.ran };
+  }
+
+  private offers(call: ToolCall): boolean {
+    return this.ports.offered().has(call.name) || isSubagentMcpCallName(call.name);
   }
 
   private async execute(call: ToolCall, index: number, quiet: boolean): Promise<Execution> {

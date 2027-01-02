@@ -6,7 +6,7 @@ import type { CompletionRequest, CompletionResult, NativeToolCall, ToolResult } 
 import type { SubagentCheckpoint, SubagentRun, SubagentWorkerInput } from "../../src/agent/subagents/types.js";
 
 vi.mock("../../src/llm/router.js", () => ({ streamWithProvider: vi.fn() }));
-vi.mock("../../src/tools/registry.js", () => ({ runToolCall: vi.fn() }));
+vi.mock("../../src/tools/registry.js", async (importOriginal) => ({ ...await importOriginal<typeof import("../../src/tools/registry.js")>(), runToolCall: vi.fn() }));
 vi.mock("../../src/llm/capability/tool-dialect.js", () => ({ resolveToolDialect: vi.fn(() => "openai") }));
 vi.mock("../../src/store/context-limits.js", () => ({ customContextLimit: vi.fn(() => undefined) }));
 vi.mock("../../src/llm/context-windows.js", async (importOriginal) => ({
@@ -176,7 +176,7 @@ describe("isolated read-only subagent worker", () => {
     expect(requests[0]!.messages).toEqual(snapshots[0]);
     expect(requests[1]!.messages.slice(0, 2)).toEqual(snapshots[0]);
     expect(requests[0]!.tools).toBe(requests[1]!.tools);
-    expect(requests[0]!.tools!.map((tool) => tool.name).sort()).toEqual(["creds.get", "creds.list", "fs.read", "image.ocr", "image.view", "job.read", "main.send", "pdf.read", "plan.create", "shell.exec", "skill.list", "skill.load", "task.add", "task.update", "user.ask", "web.fetch", "web.search"]);
+    expect(requests[0]!.tools!.map((tool) => tool.name).sort()).toEqual(["creds.get", "creds.list", "fs.read", "image.ocr", "image.view", "job.read", "main.send", "pdf.read", "shell.exec", "skill.list", "skill.load", "user.ask", "web.fetch", "web.search"]);
     expect(requests[0]!.messages[0]!.content).not.toContain(input.run.prompt);
     expect(requests[0]!.messages[0]!.content).not.toContain(cwd);
     expect(requests[0]!.messages[0]!.content.length).toBeLessThan(1800);
@@ -229,10 +229,71 @@ describe("isolated read-only subagent worker", () => {
     expect(runToolCall).toHaveBeenCalledOnce();
   });
 
-  it("does not let the fenced parser canonicalize an alias into authority", async () => {
-    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion('```tool\n{"name":"functions.fs.read","args":{"path":"src/example.ts"}}\n```'));
-    await expect(runSubagent(input)).rejects.toThrow("aliases");
+  it("canonicalizes aliases and wire names like the main agent without widening the child's tools", async () => {
+    const text = [
+      '```tool\n{"name":"functions.fs.read","args":{"path":"src/example.ts"}}\n```',
+      '```tool\n{"name":"fs_write","args":{"path":"src/example.ts","content":"changed"}}\n```',
+    ].join("\n");
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion(text)).mockResolvedValueOnce(completion());
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    expect(vi.mocked(runToolCall).mock.calls.map(([call]) => call.name)).toEqual(["fs.read"]);
+    expect(await readFile(join(cwd, "src/example.ts"), "utf8")).toBe("export const answer = 42;\n");
+  });
+
+  it("runs native wire-named calls and still denies wire names outside the child's set", async () => {
+    const calls = [
+      call("fs_read", { path: "src/example.ts" }, "read"),
+      call("subagent_start", { title: "x", prompt: "y" }, "spawn"),
+      call("findings_add", { title: "x", category: "ready", evidence: "y" }, "finding"),
+    ];
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion("", calls)).mockResolvedValueOnce(completion());
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    expect(vi.mocked(runToolCall).mock.calls.map(([call]) => call.name)).toEqual(["fs.read"]);
+    const results = vi.mocked(streamWithProvider).mock.calls[1]![0].messages.filter((message) => message.role === "tool");
+    expect(results.map((message) => [message.toolCallId, message.name, message.ok])).toEqual([
+      ["read", "fs_read", true], ["spawn", "subagent_start", false], ["finding", "findings_add", false],
+    ]);
+  });
+
+  it.each([
+    ["DSML", '<｜DSML｜tool_calls>\n<｜DSML｜invoke name="fs_read">\n<｜DSML｜parameter name="path" string="true">src/example.ts</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜tool_calls>'],
+    ["XML", '<tool_call>{"name":"fs_read","args":{"path":"src/example.ts"}}</tool_call>'],
+    ["classic alias", '```tool\n{"name":"Read","args":{"file_path":"src/example.ts"}}\n```'],
+  ])("runs a %s text tool call through the main agent's parser", async (_format, text) => {
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion(`Reading first.\n${text}`)).mockResolvedValueOnce(completion());
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    const calls = vi.mocked(runToolCall).mock.calls.map(([call]) => [call.name, String(call.args.path).endsWith(join("src", "example.ts"))]);
+    expect(calls).toEqual([["fs.read", true]]);
+  });
+
+  it("asks for a complete call instead of failing on a truncated text tool call", async () => {
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion('```tool\n{"name":"fs.read","args":{"path":"src/ex')).mockResolvedValueOnce(completion());
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
     expect(runToolCall).not.toHaveBeenCalled();
+    const repair = vi.mocked(streamWithProvider).mock.calls[1]![0].messages.at(-1)!;
+    expect(repair.content).toContain("incomplete or truncated tool call");
+  });
+
+  it.each([
+    ["bare tool arguments", completion('{"path":"src/example.ts","pattern":"answer"}')],
+    ["a provider reasoning block", { ...completion("Reading first."), reasoningBlock: { text: '```tool\n{"name":"fs_read","args":{"path":"src/example.ts"}}\n```' } }],
+  ])("recovers a tool call from %s like the main agent", async (_source, reply) => {
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(reply).mockResolvedValueOnce(completion());
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    expect(vi.mocked(runToolCall).mock.calls.map(([call]) => call.name)).toEqual(["fs.read"]);
+  });
+
+  it.each([
+    ["unparsed DSML markup", '<｜DSML｜tool_calls>\n<｜DSML｜invoke name="fs_read">', "malformed DSML tool-call markup"],
+    ["sentinel markup", "<|tool_calls_section_begin|> <|tool_call_begin|>functions.fs_read:0", "malformed tool-call markup"],
+    ["detached shell arguments", 'Listing files.\n{"command":"ls","timeoutMs":5000}', "tool arguments without a complete named call"],
+    ["arguments without a tool name", '{"path":"src/example.ts"}', "incomplete tool arguments"],
+  ])("asks for a complete call instead of ending on %s", async (_case, text, problem) => {
+    vi.mocked(streamWithProvider).mockResolvedValueOnce(completion(text)).mockResolvedValueOnce(completion());
+    await expect(runSubagent(input)).resolves.toBe(REPORT);
+    expect(runToolCall).not.toHaveBeenCalled();
+    const repair = vi.mocked(streamWithProvider).mock.calls[1]![0].messages.at(-1)!;
+    expect(repair.content).toContain(`Tool call not run: ${problem}`);
   });
 
   it("uses independent child affinity without inheriting parent messages", async () => {

@@ -12,10 +12,8 @@ import { expandKeepStartForToolPairs } from "../tool-history.js";
 import { withoutSkillRecovery } from "../context/compaction-skills.js";
 import {
   AGENT_INSTRUCTIONS_PREFIX,
-  SUBAGENT_INDEX_PREFIX,
   latestKeyedBlock,
   upsertAgentInstructionsMessage,
-  upsertSubagentIndexMessage,
 } from "../injected-blocks.js";
 import { adaptSubagentHistory } from "./model-chain.js";
 import { followupMessage } from "./worker-history.js";
@@ -60,28 +58,23 @@ interface ContinuationInput {
   readonly direction?: string | undefined;
   readonly followup?: SubagentFollowup | undefined;
   readonly projectInstructions?: string | undefined;
-  readonly subagentIndex?: string | undefined;
 }
 
-export function restoreStandingBlocks(messages: ChatMessage[], instructions: string | undefined, index: string | undefined): void {
+export function restoreStandingBlocks(messages: ChatMessage[], instructions: string | undefined): void {
   const system = messages[0]?.content ?? "";
   if (!instructions || !system.includes(instructions) || latestKeyedBlock(messages, AGENT_INSTRUCTIONS_PREFIX)) {
     upsertAgentInstructionsMessage(messages, instructions);
   }
-  if (!index || !system.includes(index) || latestKeyedBlock(messages, SUBAGENT_INDEX_PREFIX)) {
-    upsertSubagentIndexMessage(messages, index);
-  }
 }
 
 function isStandingBlock(message: ChatMessage): boolean {
-  return message.role === "system" && (message.content.startsWith(AGENT_INSTRUCTIONS_PREFIX) || message.content.startsWith(SUBAGENT_INDEX_PREFIX));
+  return message.role === "system" && message.content.startsWith(AGENT_INSTRUCTIONS_PREFIX);
 }
 
 function continuationPrefix(input: ContinuationInput): ChatMessage[] {
   const prefix = input.messages.slice(0, 2);
   const instructions = "projectInstructions" in input ? input.projectInstructions : latestKeyedBlock(input.messages, AGENT_INSTRUCTIONS_PREFIX);
-  const index = "subagentIndex" in input ? input.subagentIndex : latestKeyedBlock(input.messages, SUBAGENT_INDEX_PREFIX);
-  restoreStandingBlocks(prefix, instructions, index);
+  restoreStandingBlocks(prefix, instructions);
   return prefix;
 }
 

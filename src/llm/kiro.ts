@@ -11,6 +11,7 @@ import {
   type ProviderAuth,
 } from "./provider.js";
 import { ProviderError } from "./http.js";
+import { fromWireName } from "./tool-protocol.js";
 import {
   decodeKiroKey,
   discoverKiroModelsDetailed,
@@ -1039,8 +1040,15 @@ function flushKiroDeltas(
     if (event.kind === "token") onToken(event.text);
     else if (event.kind === "reasoning") {
       emitStreamReasoningDelta(request.onStreamEvent, event.text);
-    } else request.onToolCallDelta?.(event.delta);
+    } else request.onToolCallDelta?.(event.delta.name ? { ...event.delta, name: canonicalToolName(event.delta.name) } : event.delta);
   }
+}
+
+const canonicalToolName = (name: string): string => fromWireName(name) ?? name;
+
+function withCanonicalToolNames(result: CompletionResult): CompletionResult {
+  if (!result.toolCalls?.length) return result;
+  return { ...result, toolCalls: result.toolCalls.map((call) => ({ ...call, name: canonicalToolName(call.name) })) };
 }
 
 interface KiroConsumeInput {
@@ -1246,8 +1254,8 @@ async function streamKiroTurn(input: KiroTurnInput): Promise<CompletionResult> {
     request, credential, route.upstream, route.agentic, route.thinking, flags.systemField);
   const auxiliary = request.purpose !== undefined && request.purpose !== "turn";
   const useCreateResponse = auxiliary ? flags.createResponseAuxiliary : flags.createResponse;
-  return trackedKiroAttempt(request.signal, async () =>
-    consumeKiroResponse({
+  return trackedKiroAttempt(request.signal, async () => withCanonicalToolNames(
+    await consumeKiroResponse({
       ...(await openKiroResponse(plan, credential, useCreateResponse, request.signal)),
       request,
       onToken: input.onToken,
@@ -1255,7 +1263,7 @@ async function streamKiroTurn(input: KiroTurnInput): Promise<CompletionResult> {
       upstream: route.upstream,
       requestedModel: input.requestedModel,
       additionalFields: plan.additionalFields,
-    }));
+    })));
 }
 
 export const kiroProvider: LlmProvider = {

@@ -65,6 +65,7 @@ function harness(history: ChatMessage[]) {
       sequencer: new EventSequencer("sess-test" as never),
       emit: () => undefined,
       isCurrent: () => true,
+      sameSession: () => true,
       commit: (result: { messages: ChatMessage[] }) => {
         committed.push(result.messages);
       },

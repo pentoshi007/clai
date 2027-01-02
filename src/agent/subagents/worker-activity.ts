@@ -1,6 +1,5 @@
 import { completionGenerationMetrics } from "../../llm/generation-metrics.js";
 import type { ProviderStreamEvent } from "../../llm/stream-events.js";
-import type { SessionPlan } from "../../store/plan.js";
 import { sanitizeDisplayText } from "../../ui-core/rendering/sanitize-display.js";
 import type { CompletionResult, ToolCall, ToolResult } from "../../types.js";
 import type { AgentEvent } from "../events.js";
@@ -159,10 +158,6 @@ export class WorkerActivity {
 
   prompt(text: string): void {
     this.emit({ type: "user-steer", text });
-  }
-
-  plan(plan: SessionPlan): void {
-    this.emit({ type: "plan-update", plan });
   }
 
   startCompaction(beforeTokens: number): void {

@@ -6,7 +6,7 @@ import type { CompletionRequest, CompletionResult } from "../../src/types.js";
 import type { SubagentCheckpoint, SubagentRun, SubagentWorkerInput } from "../../src/agent/subagents/types.js";
 
 vi.mock("../../src/llm/router.js", () => ({ streamWithProvider: vi.fn() }));
-vi.mock("../../src/tools/registry.js", () => ({ runToolCall: vi.fn() }));
+vi.mock("../../src/tools/registry.js", async (importOriginal) => ({ ...await importOriginal<typeof import("../../src/tools/registry.js")>(), runToolCall: vi.fn() }));
 vi.mock("../../src/llm/capability/tool-dialect.js", () => ({ resolveToolDialect: vi.fn(() => "openai") }));
 
 import { streamWithProvider } from "../../src/llm/router.js";
@@ -15,6 +15,7 @@ import { resolveToolDialect } from "../../src/llm/capability/tool-dialect.js";
 import { runSubagent } from "../../src/agent/subagents/worker.js";
 import { FENCED_PROTOCOL } from "../../src/agent/subagents/worker-profile.js";
 import { invalidateInstructionCache, loadAgentInstructions } from "../../src/instructions/load.js";
+import { SUBAGENT_INDEX_PREFIX } from "../../src/agent/durable-blocks.js";
 
 const CLAI_RULE = "Keep every function under sixty lines.";
 const RECORDED_RULE = "Do not add comments in code.";
@@ -256,12 +257,12 @@ describe("subagent index isolation", () => {
     await runSubagent({ ...workerInput({ attempt: 2 }), checkpoint, followup: { prompt: "Confirm the export." } });
     const resumed = requests[1]!.messages;
     expect(resumed.slice(0, prefix.length)).toEqual(prefix);
-    expect(JSON.stringify(resumed)).toContain("New sibling");
+    expect(JSON.stringify(resumed)).not.toContain("New sibling");
     expect(JSON.stringify(resumed)).toContain(CLAI_RULE);
     expect(JSON.stringify(resumed)).toContain(RECORDED_RULE);
   });
 
-  it("keeps a changing registry outside the fixed worker and fenced schema prefix", async () => {
+  it("never sends the parent's subagent registry to workers and keeps the fenced schema prefix fixed", async () => {
     vi.mocked(resolveToolDialect).mockReturnValue("none");
     reply(completion(REPORT));
     await writeIndex("First sibling");
@@ -269,7 +270,16 @@ describe("subagent index isolation", () => {
     await writeIndex("Later sibling");
     await runSubagent(workerInput());
     expect(systemOf(0) === systemOf(1)).toBe(true);
-    expect(JSON.stringify(requests[0]!.messages)).toContain("First sibling");
-    expect(JSON.stringify(requests[1]!.messages)).toContain("Later sibling");
+    expect(JSON.stringify(requests[0]!.messages)).not.toContain("First sibling");
+    expect(JSON.stringify(requests[1]!.messages)).not.toContain("Later sibling");
+  });
+
+  it("drops a registry block saved by an older worker when it resumes", async () => {
+    reply(completion(REPORT));
+    await runSubagent(workerInput());
+    const legacy = { role: "system" as const, content: `${SUBAGENT_INDEX_PREFIX}\n- [old] Legacy sibling` };
+    const saved = { ...checkpoint!, messages: [...checkpoint!.messages, legacy] };
+    await runSubagent({ ...workerInput({ attempt: 2 }), checkpoint: saved, followup: { prompt: "Confirm the export." } });
+    expect(JSON.stringify(requests[1]!.messages)).not.toContain("Legacy sibling");
   });
 });

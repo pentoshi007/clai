@@ -95,6 +95,49 @@ describe("fsEdit", () => {
     expect(result.ok).toBe(true);
     expect(readFileSync(file, "utf8")).toBe("first line\r\nmodified line\r\nthird line\r\n");
   });
+  it.each(["pid=$$", "[$&]", "head $` tail", "head $' tail", 'escape("\\\\$&")'])("writes %s from newText literally", async (newText) => {
+    const dir = makeTempDir("fsedit");
+    dirs.push(dir);
+    const file = join(dir, "dollar.txt");
+    writeFileSync(file, "a\nX\nb\n");
+
+    const result = await fsEdit(file, "X", newText);
+    expect(result.ok).toBe(true);
+    expect(readFileSync(file, "utf8")).toBe(`a\n${newText}\nb\n`);
+  });
+
+  it("keeps replacement patterns literal for every expected occurrence", async () => {
+    const dir = makeTempDir("fsedit");
+    dirs.push(dir);
+    const file = join(dir, "dollar-many.txt");
+    writeFileSync(file, "X one X\n");
+
+    const result = await fsEdit(file, "X", "$'$`$&$$", 2);
+    expect(result.ok).toBe(true);
+    expect(readFileSync(file, "utf8")).toBe("$'$`$&$$ one $'$`$&$$\n");
+  });
+
+  it("keeps replacement patterns literal on line-ending normalized matches", async () => {
+    const dir = makeTempDir("fsedit");
+    dirs.push(dir);
+    const file = join(dir, "dollar-crlf.txt");
+    writeFileSync(file, "first\r\nsecond\r\n");
+
+    const result = await fsEdit(file, "first\nsecond", "echo $$\nsed $'s/a/b/'");
+    expect(result.ok).toBe(true);
+    expect(readFileSync(file, "utf8")).toBe("echo $$\r\nsed $'s/a/b/'\r\n");
+  });
+
+  it("keeps replacement patterns literal on trailing-whitespace tolerant matches", async () => {
+    const dir = makeTempDir("fsedit");
+    dirs.push(dir);
+    const file = join(dir, "dollar-trim.txt");
+    writeFileSync(file, "alpha\nbeta\n");
+
+    const result = await fsEdit(file, "alpha  ", "[$&]  ");
+    expect(result.ok).toBe(true);
+    expect(readFileSync(file, "utf8")).toBe("[$&]\nbeta\n");
+  });
 });
 
 describe("fsDelete", () => {

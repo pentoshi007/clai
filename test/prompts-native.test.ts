@@ -140,4 +140,9 @@ describe("native prompts", () => {
     expect(p).toMatch(/http:\/\/localhost|<port>|job id|URL \+ job id/i);
     expect(p).toMatch(/Do NOT (?:call plan\.create again|re-plan) only to add/i);
   });
+
+  it("keeps dollar sequences in rendered template values literal", () => {
+    const tools = "a$$b $& c $' d";
+    expect(renderAgentSystemPrompt(tools)).toContain(`Available tools: ${tools}`);
+  });
 });

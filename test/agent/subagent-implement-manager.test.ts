@@ -399,7 +399,7 @@ describe("implementation subagents in the manager", () => {
       manager.start(assignment);
       manager.start({ ...assignment, title: "db", scope: normalizeScope(["src/db"], project), isolation: "worktree" });
       await vi.waitFor(() => expect(ops.prepare).toHaveBeenCalledTimes(2));
-      expect(ops.prepare.mock.calls.map(([input]) => (input as { isolation?: string }).isolation)).toEqual(["shared", "worktree"]);
+      expect(ops.prepare.mock.calls.map(([input]) => (input as { isolation?: string }).isolation).sort()).toEqual(["shared", "worktree"]);
     } finally {
       rmSync(project, { recursive: true, force: true });
     }

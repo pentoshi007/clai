@@ -6,7 +6,7 @@ import type { CompletionRequest, CompletionResult, NativeToolCall, ToolCall } fr
 import type { SubagentCheckpoint, SubagentRun, SubagentWorkerInput, SubagentWorkspace } from "../../src/agent/subagents/types.js";
 
 vi.mock("../../src/llm/router.js", () => ({ streamWithProvider: vi.fn() }));
-vi.mock("../../src/tools/registry.js", () => ({ runToolCall: vi.fn() }));
+vi.mock("../../src/tools/registry.js", async (importOriginal) => ({ ...await importOriginal<typeof import("../../src/tools/registry.js")>(), runToolCall: vi.fn() }));
 vi.mock("../../src/llm/capability/tool-dialect.js", () => ({ resolveToolDialect: vi.fn(() => "openai") }));
 vi.mock("../../src/store/context-limits.js", () => ({ customContextLimit: vi.fn(() => undefined) }));
 vi.mock("../../src/llm/context-windows.js", async (importOriginal) => ({

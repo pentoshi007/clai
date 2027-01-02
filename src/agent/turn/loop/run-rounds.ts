@@ -28,7 +28,7 @@ import { isProviderMeasuredPrompt } from "../../../llm/provider-context-usage.js
 import { loadScopeForSession } from "../../../store/scope.js";
 import { looksLikeTruncatedToolCall } from "../../tool-call-parser.js";
 import { outputBudgetExhausted } from "./output-budget.js";
-import { recognizeBareToolJson } from "../../tool-call-parser.js";
+import { BARE_CALL_NOTICE, parseTextToolCall, recoverBareToolCall } from "./reply-call-detection.js";
 import { reconcileToolCallIds } from "./call-binding.js";
 import { saveOutcomeState } from "../../outcomes.js";
 import { settleUnrunCalls } from "./unrun-calls.js";
@@ -43,7 +43,7 @@ import { getConfig, isHackerOrchestrationFeatureEnabled } from "../../../store/c
 import { auditLog } from "../../../store/logs.js";
 import { jobManager } from "../../../tools/jobs.js";
 import { rememberThinking } from "../../../ui/thinking.js";
-import { collapseRepeatedText, looksLikePromptLeak, parseToolCall, textBeforeToolCall } from "../../tool-call-parser.js";
+import { collapseRepeatedText, looksLikePromptLeak, textBeforeToolCall } from "../../tool-call-parser.js";
 import { accountCompletionUsage, interpretCompletion } from "./completion-interpretation.js";
 import { firstNativeToolCall, publishToolCards, syncNativeToolCallCards } from "./native-tool-calls.js";
 import { canonicalizeTurnCall } from "./canonicalize-turn-call.js";
@@ -311,16 +311,10 @@ export const runTurnRounds = async (
       if (nativeToolCalls.length) {
         call = firstNativeToolCall(nativeToolCalls, deps.mcpRuntime);
       } else if (!markupProblem) {
-        call = parseToolCall(assistantText.visible, {
-          strict: getConfig().parserStrict,
-        });
-        if (!call && assistantText.hasThinking) {
-          call = parseToolCall(assistantText.thinkContent, {
-            strict: getConfig().parserStrict, fromThinking: true,
-          });
-          if (call) {
-            deps.writeNotice("info", "recovered tool call from thinking content");
-          }
+        const parsed = parseTextToolCall(assistantText, getConfig().parserStrict);
+        call = parsed?.call;
+        if (parsed?.source === "thinking") {
+          deps.writeNotice("info", "recovered tool call from thinking content");
         }
       }
       if (call && !call.args?.__nativeParseError) {
@@ -523,29 +517,12 @@ export const runTurnRounds = async (
       let bareArgsOnly = false;
       recoveredFromBareJson = false;
       if (!call && !markupProblem) {
-        const bare = recognizeBareToolJson(assistantText.visible);
-        if (bare?.call) {
-          call = bare.call;
+        const bare = recoverBareToolCall(assistantText);
+        bareArgsOnly = bare.argsOnly;
+        if (bare.detected) {
+          call = bare.detected.call;
           recoveredFromBareJson = true;
-          deps.writeNotice(
-            "info",
-            "recovered an unfenced tool call from bare JSON",
-          );
-        } else if (bare?.argsOnly) {
-          bareArgsOnly = true;
-        }
-      }
-      if (!call && !markupProblem && assistantText.hasThinking) {
-        const bareThink = recognizeBareToolJson(assistantText.thinkContent);
-        if (bareThink?.call) {
-          call = bareThink.call;
-          recoveredFromBareJson = true;
-          deps.writeNotice(
-            "info",
-            "recovered an unfenced tool call from thinking content",
-          );
-        } else if (bareThink?.argsOnly) {
-          bareArgsOnly = true;
+          deps.writeNotice("info", BARE_CALL_NOTICE[bare.detected.source]);
         }
       }
       if (!call) {

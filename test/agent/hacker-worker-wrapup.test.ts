@@ -125,6 +125,22 @@ describe("hacker worker wrap-up and protocol recovery", () => {
     });
     expect(sendToMain).toHaveBeenCalledTimes(1);
   });
+
+  it("runs wire-named native calls in a hacker role like the main agent", async () => {
+    vi.mocked(resolveToolDialect).mockReturnValue("openai");
+    const targetDir = mkdtempSync(join(tmpdir(), "clai-wire-"));
+    dirs.push(targetDir);
+    const sendToMain = vi.fn();
+    const message = { name: "main_send", id: "msg", args: { message: "handoff" } };
+    streamMock
+      .mockImplementationOnce(async request => ({ ...completion(request, ""), toolCalls: [message], finishReason: "tool_calls" }))
+      .mockImplementationOnce(async request => completion(request, completeReport));
+    await expect(runSubagent(workerInput(targetDir, 50, sendToMain))).resolves.toContain("Status: complete");
+    expect(sendToMain).toHaveBeenCalledOnce();
+    const result = streamMock.mock.calls[1]![0].messages.find((entry: { toolCallId?: string }) => entry.toolCallId === "msg");
+    expect(result).toMatchObject({ name: "main_send" });
+    expect(result.content).not.toContain("Tool denied");
+  });
 });
 
 describe("fenced protocol recovery", () => {

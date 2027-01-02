@@ -193,7 +193,7 @@ describe("Kiro CreateResponse protocol", () => {
     expect(result.finishReason).toBe("tool_calls");
     expect(result.toolCalls).toEqual([{
       id: "call_1",
-      name: "fs_read",
+      name: "fs.read",
       args: { path: "a" },
       rawArguments: '{"path":"a"}',
     }]);

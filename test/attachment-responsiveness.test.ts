@@ -48,6 +48,15 @@ describe("attachment responsiveness", () => {
     expect(result.text).toBe(`${formatAttachmentReference(image)} ${formatAttachmentReference(document)}`);
   });
 
+  it("keeps dollar sequences in dropped file names literal", () => {
+    const dir = workspace();
+    const document = join(dir, "notes$&$$.txt");
+    writeFileSync(document, "notes\n");
+    const result = stabilizeDroppedFilesInText(document, dir);
+    expect(result.files).toEqual([document]);
+    expect(result.text).toBe(formatAttachmentReference(document));
+  });
+
   it("lets input and rendering timers run while an image converter works", async () => {
     const dir = workspace();
     slowConverter(dir);

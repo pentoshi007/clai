@@ -315,7 +315,7 @@ async function editFile(
       exitCode: 1,
     };
   }
-  const updated = content.replaceAll(target.oldText, target.newText);
+  const updated = content.replaceAll(target.oldText, () => target.newText);
   await writeFileAtomic(resolved, updated);
   const change = buildFileChange({
     path: resolved,

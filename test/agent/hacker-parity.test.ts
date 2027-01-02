@@ -123,7 +123,7 @@ describe("solo hacker parity — worker core and cache guards", () => {
 describe("solo hacker parity — tools, prompts and reports", () => {
   it("keeps HACKER_SESSION_TOOLS exact and excludes main-agent coordination tools", () => {
     expect(HACKER_SESSION_TOOLS.map((tool) => tool.name)).toEqual(["main.send", "user.ask", "job.read", "loop.reset"]);
-    expect(SESSION_TOOLS.map((tool) => tool.name)).toEqual(["plan.create", "task.add", "task.update", "main.send", "user.ask", "job.read"]);
+    expect(SESSION_TOOLS.map((tool) => tool.name)).toEqual(["main.send", "user.ask", "job.read"]);
     for (const role of HACKER_ROLES) {
       const names = HACKER_ROLE_TOOL_NAMES[role];
       for (const tool of ["plan.create", "task.add", "task.update", "subagent.start", "agent.handoff", "turn.end", "orchestration.status", "subagent.reviewDone"]) {
@@ -141,7 +141,7 @@ describe("solo hacker parity — tools, prompts and reports", () => {
       expect(profile.tools.filter(tool => tool.name === "user.ask")).toHaveLength(1);
       expect(profile.toolNames.has("user.ask")).toBe(true);
     }
-    expect(PROFILES.research.toolNames.has("plan.create")).toBe(true);
+    for (const profile of Object.values(PROFILES)) expect(profile.toolNames.has("plan.create")).toBe(false);
     expect(PROFILES.research.toolNames.has("fs.write")).toBe(false);
     expect(PROFILES.implement.toolNames.has("fs.write")).toBe(true);
     expect(PROFILES.research.system).toContain("read-only context gatherer");

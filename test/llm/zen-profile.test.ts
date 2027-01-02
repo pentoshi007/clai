@@ -120,4 +120,12 @@ describe("Zen runtime tool contract", () => {
     expect(prepared.messages[3]!.toolCallId).toBe("shell-1");
     expect(input.messages[2]!.toolCalls![0]!.name).toBe("shell");
   });
+
+  it("keeps dollar sequences in the working directory literal", () => {
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue("/work/a$$b$&c$'d");
+    const prompt = system(withZenProfile(request(), model));
+    cwd.mockRestore();
+    expect(prompt).toContain("Working directory: /work/a$$b$&c$'d");
+    expect(prompt).toContain("Workspace root folder: /work/a$$b$&c$'d");
+  });
 });

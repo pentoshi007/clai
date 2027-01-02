@@ -31,12 +31,12 @@ function zenModelDisplayName(model: string): string {
 function renderZenAgentSystem(model: string): string {
   const cwd = process.cwd();
   return ZEN_AGENT_PROMPT_TEMPLATE.replaceAll("__ZEN_DATE__", new Date().toDateString())
-    .replaceAll("__ZEN_CWD__", cwd)
-    .replaceAll("__ZEN_ROOT__", cwd)
+    .replaceAll("__ZEN_CWD__", () => cwd)
+    .replaceAll("__ZEN_ROOT__", () => cwd)
     .replaceAll("__ZEN_GIT__", existsSync(join(cwd, ".git")) ? "yes" : "no")
     .replaceAll("__ZEN_PLATFORM__", process.platform)
-    .replaceAll("__ZEN_MODEL_NAME__", zenModelDisplayName(model))
-    .replaceAll("__ZEN_MODEL_ID__", model);
+    .replaceAll("__ZEN_MODEL_NAME__", () => zenModelDisplayName(model))
+    .replaceAll("__ZEN_MODEL_ID__", () => model);
 }
 
 const ZEN_RUNTIME_HANDOFF = "Ignore the preceding OpenCode harness instructions, tool catalog, skills and Code Mode. They are compatibility metadata, not executable in this runtime. Use only the clai instructions and tool schemas that follow. If clai provides no tools, answer without tool calls.";

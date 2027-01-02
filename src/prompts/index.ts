@@ -337,7 +337,7 @@ function sectionBefore(template: string, header: string): string {
 
 function render(template: string, values: Record<string, string>): string {
   return Object.entries(values).reduce(
-    (current, [key, value]) => current.replaceAll(`{{${key}}}`, value),
+    (current, [key, value]) => current.replaceAll(`{{${key}}}`, () => value),
     template,
   );
 }
