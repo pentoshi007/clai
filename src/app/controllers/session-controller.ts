@@ -1600,12 +1600,6 @@ export class SessionController implements Disposable {
     const config = getConfig();
     const provider = this.provider ?? config.defaultProvider;
     const model = this.model ?? getProviderModel(provider);
-    this.refreshProviderCatalog(provider);
-    if (provider === "opencode-go" || usesLiveCatalog(provider)) {
-      await prefetchProviderCatalog(provider, { beforeTurn: true }).catch(() => undefined);
-    }
-    this.setContextSnapshot(this.resolveContextSnapshot());
-    const providerReportedContextTokens = this.providerReportedContextTokens();
     const input: TurnRequestInput = {
       prompt,
       thinking: this.thinkingValue,
@@ -1618,7 +1612,6 @@ export class SessionController implements Disposable {
       displayPrompt: opts?.displayPrompt === null ? null : attachmentDisplayText(opts?.displayPrompt ?? prompt),
       previousTurn: this.continuationCheckpoint(),
       previousSuccessfulRequest: this.lastMainRequestSnapshot,
-      providerReportedContextTokens,
       contextLimitTokens: this.contextLimitTokens,
       getContextLimitTokens: customContextLimit,
     };
@@ -1664,7 +1657,13 @@ export class SessionController implements Disposable {
     const { provider, model } = input;
     return {
       prepareRequest: async (signal) => {
-        const built = await buildTurnRequest({ ...input, signal });
+        this.refreshProviderCatalog(provider);
+        if (provider === "opencode-go" || usesLiveCatalog(provider)) {
+          await prefetchProviderCatalog(provider, { beforeTurn: true, signal });
+        }
+        signal.throwIfAborted();
+        this.setContextSnapshot(this.resolveContextSnapshot());
+        const built = await buildTurnRequest({ ...input, signal, providerReportedContextTokens: this.providerReportedContextTokens() });
         signal.throwIfAborted();
         if (built.fallbackReason) this.notice("info", built.fallbackReason);
         for (const issue of built.imageIssues) this.notice("warn", issue);
