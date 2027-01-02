@@ -91,6 +91,10 @@ const canonical = [
   "test/agent/user-ask.test.ts",
   "test/credentials.test.ts",
   "test/conformance/composer-steering.test.ts",
+  "test/ui-core/composer/submission-timing.test.ts",
+  "test/store/findings.test.ts",
+  "test/ui-core/rendering/findings-view.test.ts",
+  "test/agent/findings-isolation.test.ts",
   "test/agent/steer-request-boundary.test.ts",
   "test/rea",
   "test/agent/stable-catalog-cache-continuity.test.ts",
@@ -106,6 +110,8 @@ const openTui = [
   "test/tui-v2/app/tool-parity.test.ts",
   "test/tui-v2/follow-up-mode.test.ts",
   "test/tui-v2/compacted-card-native.test.ts",
+  "test/tui-v2/pager-code-copy.test.ts",
+  "test/tui-v2/session-panes.test.ts",
 ];
 
 const macHost = [
@@ -135,6 +141,8 @@ const windowsClassic = [
   "test/classic/blocks/job-call-cards.test.ts",
   "test/classic/blocks/subagent-call-cards.test.ts",
   "test/classic/blocks/compacted-cards.test.ts",
+  "test/classic/app/pager-code-copy.test.ts",
+  "test/classic/app/findings.test.ts",
 ];
 
 const presentation = [
