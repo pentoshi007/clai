@@ -111,6 +111,7 @@ vi.mock("react", async (importOriginal) => {
 
 vi.mock("@opentui/react", () => ({
   useKeyboard: vi.fn(),
+  useRenderer: () => ({ clearSelection: vi.fn() }),
   useTerminalDimensions: () => ({ width: 100, height: 30 }),
 }));
 

@@ -10,6 +10,8 @@ import { formatCommandHelpMarkdown } from "../../../src/ui-core/rendering/format
 import { renderMarkdown } from "../../../src/ui-core/rendering/markdown.js";
 import { stripAnsiSequences } from "../../../src/ui-core/rendering/sanitize-display.js";
 import { findPagerMatches } from "../../../src/ui-core/state/pager-search.js";
+import { codeBlockCopyAt } from "../../../src/ui-core/rendering/code-block-copy.js";
+import { BARE_BLOCK, copyTabs, PAGER_MARKDOWN, SHELL_BLOCK, TEXT_BLOCK } from "../../fixtures/pager-code-blocks.js";
 
 describe("stripPagerLineGutters", () => {
   it("removes file-modal line numbers so markdown can render", () => {
@@ -223,5 +225,22 @@ describe("formatCommandHelpMarkdown", () => {
     expect(outputLine).toBeDefined();
     expect(outputLine!.startsWith("- `")).toBe(true);
     expect(outputLine!.split("|").length).toBeGreaterThan(2); // usage pipes only
+  });
+});
+
+describe("formatted pager code blocks", () => {
+  it.each([24, 40, 60, 100])("adds a working copy tab to text, unlabelled and language fences at %i columns", (width) => {
+    const { mode, lines } = preparePagerDisplay({ body: PAGER_MARKDOWN, width, mode: "force" });
+    expect(mode).toBe("markdown");
+    const plain = lines.map((line) => line.plain);
+    const tabs = copyTabs(plain);
+    expect(tabs).toHaveLength(3);
+    expect(tabs.map(({ row, column }) => codeBlockCopyAt(plain, row, column))).toEqual([TEXT_BLOCK, BARE_BLOCK, SHELL_BLOCK]);
+    expect(plain.some((line) => line.includes("↪"))).toBe(width < 90);
+  });
+
+  it("keeps plain pager pages free of copy tabs", () => {
+    const { lines } = preparePagerDisplay({ body: PAGER_MARKDOWN, width: 80, mode: "plain" });
+    expect(copyTabs(lines.map((line) => line.plain))).toEqual([]);
   });
 });

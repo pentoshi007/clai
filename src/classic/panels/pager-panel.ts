@@ -88,6 +88,7 @@ function logicalPagerLines(
       literalQuotes: appearance?.literalQuotes,
       lineChangeColors: appearance?.lineChangeColors,
       diffLines: appearance?.diffLines,
+      copyLabel: true,
     };
     const rendered = renderMarkdownLines(appearance?.diffLines ? body : formattedPagerBody(body), options);
     if (rendered.length > 0) return rendered;

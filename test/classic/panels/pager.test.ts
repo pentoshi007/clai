@@ -17,6 +17,8 @@ import {
 } from "../../../src/classic/panels/pager-panel.js";
 import { colorInk, createHarness, ink, rowsOf } from "./harness.js";
 import type { ArtifactPagerSource } from "../../../src/ui-core/rendering/artifact-pager-source.js";
+import { codeBlockCopyAt } from "../../../src/ui-core/rendering/code-block-copy.js";
+import { BARE_BLOCK, copyTabs, PAGER_MARKDOWN, SHELL_BLOCK, TEXT_BLOCK } from "../../fixtures/pager-code-blocks.js";
 
 const BODY = Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join("\n");
 const SEARCH_MATCH_OPEN = colorInk.style("\u0000", { bg: "searchMatch", fg: "searchMatchText" }).split("\u0000")[0]!;
@@ -430,5 +432,18 @@ describe("pager controller wiring", () => {
     harness.press("q");
     expect(harness.overlay.getState().kind).toBe("none");
     expect(dispose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("classic formatted pager code blocks", () => {
+  it.each([40, 80, 120])("adds copy tabs whose blocks copy exactly at %i columns", (columns) => {
+    const lines = pagerLines(PAGER_MARKDOWN, columns, 40, "formatted").map(stripAnsi);
+    const tabs = copyTabs(lines);
+    expect(tabs).toHaveLength(3);
+    expect(tabs.map(({ row, column }) => codeBlockCopyAt(lines, row, column))).toEqual([TEXT_BLOCK, BARE_BLOCK, SHELL_BLOCK]);
+  });
+
+  it("leaves raw pager pages without copy tabs", () => {
+    expect(copyTabs(pagerLines(PAGER_MARKDOWN, 80, 40, "raw").map(stripAnsi))).toEqual([]);
   });
 });
