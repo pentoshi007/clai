@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { findBunExecutable } from "../../src/os/bun-runtime.js";
-import { fitsInlineResponse, responseEdges, responseSearchExcerpt } from "../../src/tui-v2/components/transcript/response-preview.js";
+import { fitsInlineResponse, responseChunks, responseEdges, responseSearchExcerpt } from "../../src/tui-v2/components/transcript/response-preview.js";
 import { findMatches } from "../../src/ui-core/state/transcript-search.js";
 import { hydrateSessionVisual } from "../../src/ui-core/state/transcript-hydrate.js";
 
@@ -29,6 +29,21 @@ it("keeps bounded, display-safe edges without breaking surrogate pairs", () => {
   expect(tail.split("\n").length).toBeLessThanOrEqual(5);
   const edge = "x".repeat(383);
   expect(responseEdges(`${edge}🧪${"a".repeat(33000)}🧪${edge}`)).toEqual({ head: edge, tail: edge });
+});
+
+it("splits a full response into bounded display chunks without losing text or surrogate pairs", () => {
+  const lines = Array.from({ length: 1_000 }, (_, index) => `line ${index}`);
+  const tall = lines.join("\r\n");
+  const chunks = responseChunks(tall);
+  expect(chunks.length).toBeGreaterThan(1);
+  expect(chunks.every(chunk => chunk.split("\n").length <= 200 && chunk.length <= 16_384)).toBe(true);
+  expect(chunks.join("\n")).toBe(lines.join("\n"));
+  const wide = `${"a".repeat(16_383)}🧪${"b".repeat(20_000)}\nend`;
+  const pieces = responseChunks(wide);
+  expect(pieces.every(chunk => chunk.length <= 16_384)).toBe(true);
+  expect(pieces.join("").replace(/\n/g, "")).toBe(wide.replace(/\n/g, ""));
+  expect(pieces.join("")).toContain("🧪");
+  expect(responseChunks("\u001b[31mred\u001b[0m")).toEqual(["red"]);
 });
 
 it("limits the search excerpt to the chosen occurrence even among adjacent hits", () => {

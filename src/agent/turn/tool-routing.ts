@@ -102,23 +102,23 @@ function metaTools(input: ToolRoutingInput): string[] {
   return [...shared, ...FINDING_TOOL_NAMES];
 }
 
-function toolNames(input: ToolRoutingInput, provider: ProviderId, model: string): string[] {
-  const hacker = hackerOrchestrationActive(input);
+function toolNames(input: ToolRoutingInput, hacker: boolean): string[] {
   const names = [...availableToolNames(), ...metaTools(input)];
   if (input.mcpPresent) {
     names.push(...mcpAgentToolNames(input.mode === "ask"));
     if (input.mode === "agent" && mcpCodeEnabled()) names.push("mcp.execute");
   }
   if (hacker) names.push("subagent.reviewDone", "orchestration.status");
-  return names.filter(name => nameAllowed(name, provider, model, input.subagents) && hackerToolAllowed(name, hacker));
+  return names.filter(name => hackerToolAllowed(name, hacker));
 }
 
 function createToolDefSelector(
   input: ToolRoutingInput,
   identity: Identity,
-  schemas: Map<string, ToolDefinition[]>,
-  routeToolNames: (provider: ProviderId, model: string) => string[],
+  hacker: boolean,
+  routeToolNames: ToolRouting["routeToolNames"],
 ) {
+  const schemas = new Map<string, ToolDefinition[]>();
   return (
     native: boolean,
     _compact: boolean,
@@ -130,7 +130,6 @@ function createToolDefSelector(
     const cached = schemas.get(key);
     if (cached) return cached.slice();
     const allow = new Set(routeToolNames(provider, model));
-    const hacker = hackerOrchestrationActive(input);
     const catalog = getToolDefinitions();
     if (identity === "hacker") catalog.push(...FINDING_TOOLS);
     if (hacker) catalog.push(...HACKER_ORCHESTRATION_CONTROL_DEFINITIONS);
@@ -149,8 +148,10 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
   const identity = input.identity ?? DEFAULT_IDENTITY;
   const compactPromptModes = input.compactPromptModes ?? new Map<string, boolean>();
   const systems = new Map<string, string>();
-  const schemas = new Map<string, ToolDefinition[]>();
-  const routeToolNames = (provider: ProviderId, model: string) => toolNames(input, provider, model);
+  const hacker = hackerOrchestrationActive(input);
+  const names = toolNames(input, hacker);
+  const routeToolNames = (provider: ProviderId, model: string) =>
+    names.filter(name => nameAllowed(name, provider, model, input.subagents));
 
   const resolveNativeTools = (
     provider: ProviderId,
@@ -160,7 +161,7 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
     return { dialect, native: dialect !== "none" };
   };
 
-  const selectToolDefs = createToolDefSelector(input, identity, schemas, routeToolNames);
+  const selectToolDefs = createToolDefSelector(input, identity, hacker, routeToolNames);
 
   const compactPromptFor = (provider: ProviderId, model: string): boolean => {
     const route = JSON.stringify([identity, provider, model]);
@@ -187,7 +188,7 @@ export const createToolRouting = (input: ToolRoutingInput): ToolRouting => {
       imageView,
       subagents: input.subagents,
       identity,
-      orchestrationActive: hackerOrchestrationActive(input),
+      orchestrationActive: hacker,
       ...(native ? { slimNative: getReliabilityPolicy().slimNativePrompt } : {}),
     });
     systems.set(key, system);

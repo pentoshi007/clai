@@ -79,6 +79,8 @@ describe("turn.end contract and reminder loop", () => {
       reason: "only_human_blockers",
       summary: "Turnstile only",
     });
+    expect(TURN_END_REMINDER_TEXT).toContain("explicitly asked to do only specific task(s)");
+    expect(TURN_END_REMINDER_TEXT).toContain("do NOT start extra unrequested work");
   });
 
   it("stops nagging after an accepted prior turn.end unless the new prompt is a pentest task", () => {

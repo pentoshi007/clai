@@ -41,6 +41,23 @@ export function severity(score: number): string {
   return score > 0 ? "LOW" : "INFO";
 }
 
+const NUMBER_PREFIX = /^[[(]?F-?0*(\d+)\b[\])]?\s*[:.–—-]?\s*/i;
+
+export function findingNumber(id: string): string {
+  return `F${id.slice(1).padStart(2, "0")}`;
+}
+
+export function sessionFindingId(value: unknown): string | undefined {
+  const number = typeof value === "string" ? /^f0*(\d+)$/i.exec(value.trim()) : null;
+  return number ? `f${Number(number[1])}` : undefined;
+}
+
+export function withoutNumberPrefix(title: string, number: number): string {
+  const prefix = NUMBER_PREFIX.exec(title);
+  if (!prefix || Number(prefix[1]) !== number) return title;
+  return title.slice(prefix[0].length) || title;
+}
+
 export function findingTitle(entry: Finding): string {
   return entry.cvss === null ? entry.title : `${entry.title} [${severity(entry.cvss)} ${entry.cvss.toFixed(1)}]`;
 }
@@ -89,21 +106,25 @@ function flag(value: unknown, field: string): boolean {
   return value;
 }
 
+function parseOptional<T>(value: unknown, required: boolean, parse: (value: unknown) => T): T | null {
+  return !required && value == null ? null : parse(value);
+}
+
 export function parseFinding(id: string, fields: Record<string, unknown>): Finding {
   const category = fields.category === undefined ? "ready" : choice(fields.category, findingCategories, "category");
-  const optional = category !== "ready";
+  const ready = category === "ready";
   return {
     id, category,
-    title: text(fields.title, "title", 200).replace(/\s+/g, " "),
-    cvss: optional && fields.cvss == null ? null : score(fields.cvss),
+    title: withoutNumberPrefix(text(fields.title, "title", 200).replace(/\s+/g, " "), Number(id.slice(1))),
+    cvss: parseOptional(fields.cvss, ready, score),
     description: text(fields.description ?? "", "description", 4000),
     evidence: text(fields.evidence, "evidence", 2000),
-    impact: optional && fields.impact == null ? null : text(fields.impact, "impact", 2000),
-    impactLevel: optional && fields.impactLevel == null ? null : choice(fields.impactLevel, impactLevels, "impactLevel"),
+    impact: parseOptional(fields.impact, ready, value => text(value, "impact", 2000)),
+    impactLevel: parseOptional(fields.impactLevel, ready, value => choice(value, impactLevels, "impactLevel")),
     payout: payout(fields.payout),
-    trivial: optional && fields.trivial == null ? null : flag(fields.trivial, "trivial"),
-    easyToFind: fields.easyToFind == null ? null : flag(fields.easyToFind, "easyToFind"),
-    duplicateRisk: fields.duplicateRisk == null ? null : choice(fields.duplicateRisk, duplicateRisks, "duplicateRisk"),
+    trivial: parseOptional(fields.trivial, ready, value => flag(value, "trivial")),
+    easyToFind: parseOptional(fields.easyToFind, false, value => flag(value, "easyToFind")),
+    duplicateRisk: parseOptional(fields.duplicateRisk, false, value => choice(value, duplicateRisks, "duplicateRisk")),
   };
 }
 
@@ -116,7 +137,7 @@ function impactRank(entry: Finding): number {
   return entry.impactLevel ? impactLevels.indexOf(entry.impactLevel) : -1;
 }
 
-export type RankedFinding = Finding & { readonly reportedSeverity?: string };
+export type RankedFinding = Finding & { readonly reportedSeverity?: string; readonly label?: string };
 
 function severityRank(entry: RankedFinding): number {
   const band = entry.cvss === null ? entry.reportedSeverity : severity(entry.cvss);
@@ -153,7 +174,7 @@ function insertAt(entries: Finding[], entry: Finding, position: unknown): void {
 function checkDuplicate(entries: readonly Finding[], entry: Finding): void {
   const title = entry.title.toLowerCase();
   const existing = entries.find(other => other.title.toLowerCase() === title);
-  if (existing) throw new Error(`Title already recorded as ${existing.id}. Update it instead.`);
+  if (existing) throw new Error(`Title already recorded as ${findingNumber(existing.id)}. Update it instead.`);
 }
 
 const fields = ["title", "category", "cvss", "impact", "impactLevel", "description", "evidence", "payout", "trivial", "easyToFind", "duplicateRisk"];
@@ -176,7 +197,8 @@ export function editFindings(current: Findings, action: string, args: Record<str
   validateEdit(action, args);
   const entries = [...current.entries];
   const add = action === "findings.add";
-  const index = entries.findIndex(entry => entry.id === args.id);
+  const target = sessionFindingId(args.id);
+  const index = entries.findIndex(entry => entry.id === target);
   const prior = entries[index];
   if (!add && !prior) throw new Error("Unknown finding id. Check findings.list.");
   const id = prior?.id ?? `f${entries.length + 1}`;

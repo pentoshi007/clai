@@ -1,7 +1,6 @@
 import { paneDocument } from "../../ui-core/controllers/findings-controller.js";
-import { execFile as execFileCallback } from "node:child_process";
-import { promisify } from "node:util";
 import { safeCwd } from "../../os/cwd.js";
+import { currentGitBranch } from "../../ui-core/current-branch.js";
 import { composerActionPort } from "../../ui-core/composer/composer-action-port.js";
 import { promptPlanApprovalIfNeeded } from "../../ui-core/plan/plan-lifecycle.js";
 import { readTerminalSize, RESIZE_DEBOUNCE_MS } from "../chrome/use-terminal-size.js";
@@ -16,7 +15,6 @@ import type { ClassicAppSnapshot, WiringHost } from "./wiring-types.js";
 const ANIMATION_INTERVAL_MS = 250;
 const TICK_INTERVAL_MS = 1000;
 const BRANCH_REFRESH_INTERVAL_MS = 5000;
-const execFile = promisify(execFileCallback);
 
 async function refreshBranch(host: WiringHost): Promise<void> {
   if (host.disposed) return;
@@ -29,19 +27,7 @@ async function refreshBranch(host: WiringHost): Promise<void> {
     host.schedulePaint();
   }
 
-  let branch = await readBranchFromGitDir(cwd);
-  if (branch === undefined) {
-    try {
-      const result = await execFile(
-        "git",
-        ["rev-parse", "--abbrev-ref", "HEAD"],
-        { cwd, timeout: 1500, encoding: "utf8" },
-      );
-      branch = result.stdout.trim() || undefined;
-    } catch {
-      branch = undefined;
-    }
-  }
+  const branch = (await readBranchFromGitDir(cwd)) ?? (await currentGitBranch(cwd));
 
   if (host.disposed || request !== host.branchRefreshRequest) return;
   if (safeCwd() !== cwd || host.cwdValue !== cwd) return;

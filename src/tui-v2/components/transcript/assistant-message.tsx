@@ -13,9 +13,10 @@ import {
 } from "../../../ui-core/rendering/streaming-markdown.js";
 import { ResponseBody, responseParts, responseWeight, type ResponsePart } from "./response-body.js";
 import { ObjectRenderCache, objectIdentity } from "../../../ui-core/rendering/object-render-cache.js";
-import { useServices } from "../../../ui-core/react/providers.js";
-import { fitsInlineResponse, responseEdges } from "./response-preview.js";
+import { fitsInlineResponse, responseChunks, responseEdges } from "./response-preview.js";
 import { useClickWithoutDrag } from "./use-click-without-drag.js";
+import { useServices } from "../../../ui-core/react/providers.js";
+import { useTranscriptField } from "../../../ui-core/react/use-transcript-meta.js";
 
 const BODY_INDENT = 2;
 
@@ -54,24 +55,52 @@ function useResponseParts(item: AssistantItem, wrapWidth: number, theme: Theme, 
   }, [item, wrapWidth, theme, colorMode]);
 }
 
-function ResponsePreview(props: { text: string; theme: Theme; searchExcerpt: string | undefined }): ReactNode {
+function ResponseToggle(props: { label: string; theme: Theme; onToggle: () => void }): ReactNode {
+  const click = useClickWithoutDrag(props.onToggle);
+  return (
+    <text
+      selectable={false}
+      style={{ fg: props.theme.cyan }}
+      onMouseDown={event => { event.stopPropagation(); click.onMouseDown(event); }}
+      onMouseUp={click.onMouseUp}
+      content={props.label}
+    />
+  );
+}
+
+function ResponsePreview(props: { text: string; theme: Theme; searchExcerpt: string | undefined; onExpand: () => void }): ReactNode {
   const { text, theme, searchExcerpt } = props;
-  const { overlay } = useServices();
-  const click = useClickWithoutDrag(() => overlay.openPager("Response", text, undefined, undefined, "plain"));
   const { head, tail } = searchExcerpt === undefined ? responseEdges(text) : { head: searchExcerpt, tail: "" };
   return (
     <>
       {head && <text selectable wrapMode="char" content={head} style={{ fg: theme.response }} />}
-      <text
-        selectable={false}
-        style={{ fg: theme.cyan }}
-        onMouseDown={event => { event.stopPropagation(); click.onMouseDown(event); }}
-        onMouseUp={click.onMouseUp}
-        content="⋯ Large response · click to open full text"
-      />
+      <ResponseToggle label="⋯ Large response · click to show full text" theme={theme} onToggle={props.onExpand} />
       {tail && <text selectable wrapMode="char" content={tail} style={{ fg: theme.response }} />}
     </>
   );
+}
+
+function FullResponse(props: { id: string; text: string; theme: Theme; onCollapse: () => void }): ReactNode {
+  const { text, theme, onCollapse } = props;
+  const chunks = useMemo(() => responseChunks(text), [text]);
+  return (
+    <>
+      <ResponseToggle label="⋯ Full response · click to collapse" theme={theme} onToggle={onCollapse} />
+      <box id={`${props.id}-full`} style={{ flexDirection: "column", width: "100%" }}>
+        {chunks.map((chunk, index) => <text key={index} selectable wrapMode="word" content={chunk || " "} style={{ fg: theme.response }} />)}
+      </box>
+      <ResponseToggle label="⋯ End of full response · click to collapse" theme={theme} onToggle={onCollapse} />
+    </>
+  );
+}
+
+function LargeResponse(props: { item: AssistantItem; theme: Theme; searchExcerpt: string | undefined }): ReactNode {
+  const { item, theme } = props;
+  const { transcript } = useServices();
+  const expanded = useTranscriptField(transcript, state => state.itemOverrides.get(item.id) === true);
+  const toggle = () => transcript.toggleItemOverride(item.id, false);
+  if (expanded) return <FullResponse id={item.id} text={item.text} theme={theme} onCollapse={toggle} />;
+  return <ResponsePreview text={item.text} theme={theme} searchExcerpt={props.searchExcerpt} onExpand={toggle} />;
 }
 
 export function AssistantMessage(props: {
@@ -101,7 +130,7 @@ export function AssistantMessage(props: {
       <text content=" " selectable />
       <box style={{ flexDirection: "column", paddingLeft: BODY_INDENT, width: "100%", marginBottom: 1 }}>
         {lines ? <ResponseBody parts={lines} foreground={theme.response} background={theme.background} />
-          : <ResponsePreview text={item.text} theme={theme} searchExcerpt={props.searchExcerpt} />}
+          : <LargeResponse item={item} theme={theme} searchExcerpt={props.searchExcerpt} />}
       </box>
     </box>
   );

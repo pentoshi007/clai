@@ -37,7 +37,7 @@
 | Goal | Setup |
 | --- | --- |
 | **Feature work & debugging** | `developer` + `agent` + `.clai/context.md` + `/rtk on` + `/mcp add context7` (live docs) & `/mcp add github` (`@mcp:context7`, or `/mcp all`) |
-| **Large multi-file refactors** | `/plan` → review with `/view-plan` → `/implement` + `/orchestrator on` + `/orchestrator limit 3` (`/orchestrator models` to pick fast vs strong workers; Git worktrees isolate edits) |
+| **Large multi-file refactors** | `/plan` → review with `/view-plan` → `/implement` + `/orchestrator on` + `/orchestrator limit 3` (`/orchestrator models` to pick fast vs strong workers; workers share the tree and claim their files) |
 | **Walk-away execution** | `agent` + `/permissions auto-allow` (or `full-access`) + `/goal "all tests pass and npm run build exits 0"` + `/minimise` |
 | **Web UI & login verification** | `agent` + `agent-browser` + [enable remote debugging and approve the connection](#browser-automation) in your signed-in Chrome |
 | **Better research / docs search** | `clai set tavily --from-env TAVILY_API_KEY` + `/search tavily` (or `brave` / `exa` instead of default DuckDuckGo) |
@@ -204,7 +204,9 @@ Inside clai:
 
 Delegation is **off** by default. Turn it on with `/orchestrator on` (or `/effort ultra`).
 
-With orchestration on, the main agent can answer questions from saved work, run local checks, and make small edits you request without starting another worker. For example, it can correct a label in a report without restarting the assessment. Normal approvals still apply, and files owned by a running worker must wait until that worker finishes. In hacker mode, direct target interaction is not a local follow-up.
+In both identities, orchestration tells the main agent to establish the baseline and plan for a substantial new task, then delegate suitable assignments as soon as they’re ready. The main agent checks the results. Questions, brief research, quick checks and small edits can stay with the main agent. For example, correcting a report label does not restart a finished assessment.
+
+`/orchestrator off` keeps the selected reasoning effort and makes the main agent work directly. Normal approvals, scope limits and file ownership still apply. A file owned by a running worker must wait until that worker finishes.
 
 | Command | Effect |
 | --- | --- |
@@ -215,18 +217,27 @@ With orchestration on, the main agent can answer questions from saved work, run 
 | `/subagents` / `/subagents <id>` | List agents, or open one in its tab |
 | `/subagents send <id> <message>` | Message a worker in any state; a settled worker continues in a new attempt |
 | `/subagents pause <id>` | Pause a worker and keep its progress |
-| `/subagents stop <id>` | Stop a worker (does not roll back edits) |
+| `/subagents stop <id>` | Stop a worker (does not roll back edits; `discard` does) |
 | `/subagents restart <id>` | Resume an interrupted worker in a new attempt |
-| `/subagents apply <id>` / `discard <id>` | Merge or discard held changes from a worktree |
+| `/subagents discard <id>` | Shared run: revert its recorded edits, keeping files others changed since. Worktree run: drop its held changes |
+| `/subagents apply <id>` | Worktree run: merge its held or conflicting changes. Shared run: undo a discard |
+| `/subagents rebase <id>` | Worktree run: merge the current project into its checkout and resume it to resolve conflicts |
 
 - Each worker opens in its own tab on the right edge with the same transcript, tool cards, plan pane and composer as the main agent. Tabs are yellow while a worker runs or is paused, green once it completes or stops, and red if it fails. Click a tab or press `Ctrl+PageUp`/`Ctrl+PageDown` to switch; `✖` closes the tab without stopping the worker, and `/subagents` reopens it.
-- Type in a worker's tab to message it directly. The worker is told whether a message came from you or from the main agent, and its report always goes back to the main agent. Click the title block above the composer for its ID, model, workspace, limits and status.
+- Type in a worker's tab to message it directly. The worker is told whether a message came from you or from the main agent, and its report always goes back to the main agent. Click the title block above the composer for its ID, model, workspace, limits, status, claims, shared files and changes.
 - `/model`, `/models`, `/provider`, `/effort`, `/context` and `/compact` act on the worker whose tab is open. A model chosen there applies from the next step and takes priority over `/orchestrator models`, which stays as the fallback. Mode, identity, goal, plan approval and `/clear` belong to the main agent.
 - With many workers the tabs shrink to numbers, then to one row each. Scroll the list with the wheel or its `▲`/`▼` rows.
 - **Research** workers are read-only (paused at 150 tool calls if unfinished).
-- **Implement** workers own disjoint files/folders (paused at 300 tool calls if unfinished) and use Git worktrees when in a Git repo. Complete in-scope changes auto-merge; held/conflicting changes stay available for `/subagents apply` or `discard`.
+- **Implement** workers edit the project tree directly by default (shared isolation), in and outside Git repos, so the main agent and other workers see their edits right away (paused at 300 tool calls if unfinished).
+  - **Claims:** each worker owns the files and folders of its scope. Writing a file nobody owns claims it for that worker (tag `+N claimed`, **Claims** row). A file owned by another running worker is refused with the owner's name, and the worker asks the main agent instead. A worker started with a fixed scope is refused outside it.
+  - **Shared files:** up to 8 files that several workers edit together, such as an index, a route table or `package.json`, are never claimed (**Shared** row). Manifests and lockfiles are shared by default. A whole-file write to a file another agent changed since the last read is refused until the file is read again.
+  - **Discard reverts:** a shared worker's edits are journaled, both fs tool edits and, in Git repos, shell edits. `/subagents discard <id>` puts the files back and keeps any file someone changed after the worker (`reverted · N kept`, **Kept** row). `/subagents apply <id>` undoes that discard. Shell edits outside Git repos, or after shell tracking switched off because a snapshot took too long, are not journaled and cannot be reverted; the worker is told when that happens.
+  - **Worktrees:** a worker started with worktree isolation edits a private Git checkout that merges on completion. In-scope changes merge automatically. Changes outside the scope or in conflict stay held (`held · N outside scope`, **Strays** row) for `/subagents apply`, `rebase` or `discard`. `rebase` merges the current project into the checkout and resumes the worker to resolve the conflicts there, so `apply` never has to write conflict markers into your tree. Worktrees need Git, no submodules and no editable Python install of the project. Dependency folders are linked from the main tree, so worktree workers may not install or remove packages.
+  - **Verification lane:** shell commands of shared workers that are not plain inspections, and the main agent's foreground shell commands while shared workers run, take turns per project, so two builds never delete `dist/` or claim a port at the same time. A waiting command shows `Waiting for the verification lane (held by …)`, and its timeout starts once it runs. Inspections, background jobs and Responder jobs never wait.
+  - **Git:** workers never run git commands that rewrite the tree, refs or history (`checkout`, `reset`, `commit`, `merge`, `rebase`, `stash`, `push` and similar); they name the step in their report. The main agent is refused them too while shared workers run, so wait for the workers to settle or stop them first.
 - Any worker idle for 30 minutes without output pauses automatically and releases its slot.
-- Outside Git repos, edits happen in place and shell access is read-only. Worktrees are not an OS sandbox — run trusted project commands only.
+- A worker running in another clai session of the same project shows `elsewhere · pid <pid>` and accepts no control commands here; manage it from that session.
+- The shell rules prevent accidents between agents; they are not a sandbox. A worker's shell command can still write files the rules cannot see, for example with `node -e`, so run trusted project commands only.
 
 ## Commands, jobs, interactive terminals, and RTK
 
@@ -333,6 +344,7 @@ Minimal `.clai/mcp.json`:
 | Scope blocks a request unexpectedly | Check `/scope status` — exclusions always override targets, and invalid scope files must be fixed or cleared (`/scope clear`). |
 | Goal stopped unexpectedly | Run `/goal` to see the pause/clear reason (auth failure, 3 no-tool turns, rate limit, etc.). |
 | Subagent paused before finishing | Open it with `/subagents <id>` and send a message naming the remaining work. |
-| Hold/conflict after parallel Git edits | Inspect with `/subagents <id>`, then `/subagents apply <id>` or `/subagents discard <id>`. |
+| Hold/conflict after parallel Git edits | Inspect with `/subagents <id>`, then `/subagents rebase <id>` to let the worker resolve it, `/subagents apply <id>`, or `/subagents discard <id>`. |
+| A worker's edits in the shared tree are unwanted | `/subagents discard <id>` reverts them; `/subagents apply <id>` restores them. |
 | `Ctrl+B` does nothing in tmux | Press `Ctrl+B` twice (default tmux prefix). |
 | `agent-browser` can't attach to Chrome | Run `clai browser doctor` on the desktop. Check [profile, approval and host](#browser-automation); a new browser won't have the same login. |

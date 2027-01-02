@@ -103,7 +103,7 @@ Recon fails by omission, not by error. Work this list per target and mark every 
 
 **Scope and seeds**
 
-- [ ] Scope copied verbatim into `scope.md`; wildcard meaning, exclusions, rate limits, and prohibited techniques understood
+- [ ] All program guidelines copied verbatim into `scope.md` (in-scope and out-of-scope assets, exclusions and invalid classes, known issues, expected/payable findings, relevancy guidelines, submission guidelines, rate limits, prohibited techniques); wildcard meaning understood
 - [ ] Every root domain, IP range, app ID, repo, and cloud account in scope listed as seeds
 - [ ] Test accounts for every role/tenant the program allows; unauthenticated vantage always included
 

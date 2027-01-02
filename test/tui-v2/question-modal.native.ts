@@ -5,6 +5,7 @@ import { App } from "../../src/tui-v2/app/App.js";
 import { createCompositionRoot } from "../../src/ui-core/bootstrap/composition-root.js";
 import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js";
 import { ServicesProvider } from "../../src/ui-core/react/providers.js";
+import { attachCommandHandlers } from "../../src/ui-core/commands/command-handlers.js";
 import type { QuestionAnswer, QuestionRequest } from "../../src/app/ports/question-port.js";
 
 const services = createCompositionRoot({
@@ -12,6 +13,7 @@ const services = createCompositionRoot({
   persistence: { async saveSession() {}, async loadPlan() { return undefined; }, async savePlan() {}, async deletePlan() {} },
   capabilities: detectCapabilities({ env: { COLORTERM: "truecolor" }, stdoutIsTTY: true, stdinIsTTY: true, columns: 100, rows: 30 }),
 });
+attachCommandHandlers(services);
 const setup = await testRender(createElement(ServicesProvider, { services, children: createElement(App) }), {
   width: 100, height: 30, kittyKeyboard: true, useThread: false,
 });
@@ -121,6 +123,31 @@ try {
   assert.match(after, /MAIN · STORAGE 1\/2/);
   await settle(() => setup.mockInput.pressEscape());
   assert.equal(await answers, undefined);
+  for (const identity of ["developer", "hacker"] as const) {
+    await act(async () => {
+      services.session.setIdentity(identity);
+      await services.commands.dispatch({ name: "effort", args: "ultra" });
+    });
+    assert.equal(services.session.identity, identity);
+    assert.equal(services.session.subagents.enabled, true);
+    const controller = new AbortController();
+    let grant!: Promise<boolean>;
+    let deletion!: Promise<boolean>;
+    const prompt = await settle(() => {
+      grant = services.ports.confirm!.confirmPentest(undefined, { requester: child.requester, signal: controller.signal });
+      deletion = services.ports.confirm!.confirmTool({ name: "fs.delete", args: { path: "old.txt" } }, { requester: "main", reason: "Check the old draft" });
+    });
+    assert.match(prompt, /sub-2 · Session authorization · Review docs/);
+    const confirm = await settle(() => controller.abort());
+    assert.equal(await grant, false);
+    assert.match(confirm, /main · fs\.delete/);
+    assert.equal(confirm.match(/Check the old draft/g)?.length, 1);
+    await settle(() => setup.mockInput.pressKey("n"));
+    assert.equal(await deletion, false);
+    await act(async () => { await services.commands.dispatch({ name: "orchestration", args: "off" }); });
+    assert.equal(services.session.subagents.enabled, false);
+    assert.equal(services.session.getState().thinking.ultra, true);
+  }
   console.log("Native question modal passed");
 } finally {
   setup.renderer.destroy();

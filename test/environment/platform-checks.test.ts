@@ -31,17 +31,26 @@ describe("local macOS checks", () => {
   ] as const)("does not extend %s runs", async (_, args) => {
     expect(await isFullSuite([...args])).toBe(false);
   });
+});
 
+describe("platform suite coverage", () => {
   it.each(["darwin", "win32"])("keeps %s groups focused so they cannot trigger another full run", async platform => {
     const { host, canonical } = platformSuites(platform);
     expect(host[0]).toContain("--host");
     expect(host[0]).toContain("test/mcp");
     expect(canonical[0]).toContain("test/rea");
     expect(canonical[0]).toContain("test/ui-core/ui-selection.test.ts");
+    expect(canonical[0]).toContain("test/ui-core/orchestration-modes.test.ts");
+    expect(canonical[0]).toContain("test/app/session-subagent-auth.test.ts");
+    expect(host[0]).toContain("test/session-runtime/view-manager.test.ts");
     if (platform === "win32") {
+      expect(canonical[0]).toContain("test/classic/app/agent-tabs.test.ts");
       expect(canonical[0]).toContain("test/classic/no-opentui.test.ts");
       expect(canonical.flat().some(path => path.startsWith("test/tui-v2/"))).toBe(false);
     } else {
+      expect(host[0]).toContain("test/classic");
+      expect(canonical[0]).toContain("test/tui-v2/agent-tabs.test.ts");
+      expect(canonical[0]).toContain("test/tui-v2/question-modal.test.ts");
       expect(canonical[0]).toContain("test/tui-v2/compacted-card-native.test.ts");
       expect(canonical[1]).toContain("test/tui-v2/presentation-native.test.ts");
     }

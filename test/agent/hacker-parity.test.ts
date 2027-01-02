@@ -147,6 +147,19 @@ describe("solo hacker parity — tools, prompts and reports", () => {
     expect(PROFILES.research.system).toContain("read-only context gatherer");
   });
 
+  it("tells role children about their shell variables and the shared files they may edit", () => {
+    const targetDir = mkdtempSync(join(tmpdir(), "clai-parity-"));
+    dirs.push(targetDir);
+    const tester = assignmentMessage(workerInput({ run: { ...run, targetDir } }), targetDir);
+    const variables = process.platform === "win32"
+      ? 'Shell variables: %CLAI_RUN_DIR% (your run dir), %CLAI_SHARED_DIR%, %CLAI_TARGET_DIR%. Write command output to %CLAI_RUN_DIR%, for example tool -o "%CLAI_RUN_DIR%\\out.txt";'
+      : 'Shell variables: $CLAI_RUN_DIR (your run dir), $CLAI_SHARED_DIR, $CLAI_TARGET_DIR. Write command output to $CLAI_RUN_DIR, for example tool -o "$CLAI_RUN_DIR/out.txt";';
+    expect(tester).toContain(`${variables} read targetDir files by absolute path instead of cd into targetDir.`);
+    expect(tester).toContain("You may edit files you created in shared/, evidence/ and findings/ drafts.");
+    const reviewer = assignmentMessage(workerInput({ run: { ...run, role: "hacker_reviewer", targetDir } }), targetDir);
+    expect(reviewer).not.toContain("You may edit files you created");
+  });
+
   it("delivers the child user[0] parity blocks and keeps the developer assignment byte-identical", () => {
     const targetDir = mkdtempSync(join(tmpdir(), "clai-parity-"));
     dirs.push(targetDir);

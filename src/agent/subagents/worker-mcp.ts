@@ -1,3 +1,4 @@
+import { isAbsolute, resolve } from "node:path";
 import type { McpRuntime } from "../../mcp/runtime.js";
 import type { McpToolMetadata } from "../../mcp/types.js";
 import { isCanonicalToolName } from "../../mcp/names.js";
@@ -15,7 +16,12 @@ import { createMcpTurnContext } from "../turn/setup/mcp-context.js";
 import { isReadOnlyMcpAgentTool, mcpAgentOutput, runMcpAgentTool } from "../turn/mcp-agent-tools.js";
 import type { HackerScopeGuard } from "./hacker-scope-guard.js";
 import type { HackerSubagentRole } from "./hacker-types.js";
-import type { SubagentToolAuthorizer } from "./types.js";
+import type { ClaimPorts } from "./claims.js";
+import type { SharedCommands } from "./shared-commands.js";
+import { linkedWriteRefusal } from "./implement-tools.js";
+import { scopeContains } from "./scope.js";
+import type { SubagentToolAuthorizer, SubagentWorkspace } from "./types.js";
+import { isLinkedPath, sourcePath } from "./workspace.js";
 
 const FULL_CONTROL_NAMES = [
   "rea.manage", "mcp.list", "mcp.tools", "mcp.call", "mcp.enable", "mcp.connect", "mcp.search",
@@ -23,17 +29,46 @@ const FULL_CONTROL_NAMES = [
 
 const RESEARCH_CONTROL_NAMES = ["mcp.list", "mcp.tools", "mcp.call", "mcp.enable", "mcp.search"] as const;
 
+const PATH_ARGUMENTS = ["path", "paths", "file_path", "filePath", "source", "destination"] as const;
+
+const MAIN_TREE_REFUSAL = "MCP writes from a worktree child land in the main tree; use the fs tools in your checkout.";
+
 export interface SubagentMcpOptions {
   readonly mode: "research" | "implement";
   readonly role?: HackerSubagentRole | undefined;
   readonly authorize?: SubagentToolAuthorizer | undefined;
   readonly scopeGuard?: HackerScopeGuard | undefined;
+  readonly claims?: (Pick<ClaimPorts, "check" | "grant"> & { readonly workspace: SubagentWorkspace; readonly commands?: SharedCommands | undefined }) | undefined;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const deniedResult = (output: string): ToolResult => ({ ok: false, exitCode: 1, output });
+
+const withNote = (result: ToolResult, note: string | undefined): ToolResult =>
+  note ? { ...result, output: `${result.output}\n${note}` } : result;
+
+function pathArguments(args: Record<string, unknown>): string[] {
+  const direct = PATH_ARGUMENTS.flatMap((name) => {
+    const value = args[name];
+    return (Array.isArray(value) ? value : [value]).filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
+  });
+  const nested = Array.isArray(args.files)
+    ? args.files.flatMap((entry) => isRecord(entry) && typeof entry.path === "string" && entry.path.trim().length > 0 ? [entry.path] : [])
+    : [];
+  return [...direct, ...nested];
+}
+
+function claimTarget(workspace: SubagentWorkspace, value: string): string | undefined {
+  const target = resolve(value);
+  const inProject = scopeContains([workspace.source], target);
+  if (workspace.isolation === "shared") return inProject ? target : undefined;
+  if (isLinkedPath(workspace, target)) throw new Error(linkedWriteRefusal(value));
+  const original = sourcePath(workspace, target);
+  if (original === undefined && inProject) throw new Error(MAIN_TREE_REFUSAL);
+  return original;
+}
 
 const forSubagent = (tool: ToolDefinition): ToolDefinition =>
   tool.name === "mcp.enable"
@@ -134,17 +169,45 @@ export class SubagentMcp {
     if (this.readOnlyTargets && !tool.readOnly) {
       return deniedResult(`This subagent is read-only: mutating MCP tool ${tool.canonicalName} cannot run here. Report the exact call for the parent agent to execute.`);
     }
-    const decision = this.scoped.classify(tool.canonicalName);
-    if (decision?.level === "confirm") {
-      const targetCall: ToolCall = { name: tool.canonicalName, args };
-      if (!(await this.permitted(targetCall, decision))) {
-        return deniedResult(`Denied by the session permission policy: ${tool.canonicalName} — ${decision.reason}.`);
-      }
-    }
-    return this.scoped.callTool(tool.canonicalName, args, {
+    const claimed = this.claimedPaths(tool, args);
+    await this.claimStep(claimed, "check");
+    const refusal = await this.approvalRefusal(tool.canonicalName, args);
+    if (refusal) return refusal;
+    const note = await this.claimStep(claimed, "grant");
+    const work = () => this.scoped.callTool(tool.canonicalName, args, {
       ...(options.signal ? { signal: options.signal } : {}),
       ...(options.onOutput ? { onProgress: (message: string) => options.onOutput?.(message, "stdout") } : {}),
     });
+    const commands = claimed.length ? this.options.claims?.commands : undefined;
+    const outcome = commands ? await commands.run(tool.canonicalName, "mcp", work, options.signal) : { result: await work() };
+    return [note, outcome.note].reduce(withNote, outcome.result);
+  }
+
+  private claimedPaths(tool: McpToolMetadata, args: Record<string, unknown>): string[] {
+    const { claims } = this.options;
+    if (!claims || tool.readOnly) return [];
+    const base = this.scoped.serverCwd(tool.serverName);
+    return pathArguments(args).flatMap((value) => {
+      if (!isAbsolute(value) && !base.known) {
+        throw new Error(`Write denied: relative path "${value}" cannot be verified because MCP server "${tool.serverName}" has an unknown working directory. Pass an absolute path.`);
+      }
+      const resolved = isAbsolute(value) ? value : resolve(base.known ? base.cwd : ".", value);
+      return claimTarget(claims.workspace, resolved) ?? [];
+    });
+  }
+
+  private async claimStep(paths: readonly string[], step: "check" | "grant"): Promise<string | undefined> {
+    const { claims } = this.options;
+    if (!claims || !paths.length) return undefined;
+    const decision = await claims[step](paths, "mcp");
+    if (!decision.ok) throw new Error(decision.reason);
+    return decision.note;
+  }
+
+  private async approvalRefusal(name: string, args: Record<string, unknown>): Promise<ToolResult | undefined> {
+    const decision = this.scoped.classify(name);
+    if (decision?.level !== "confirm" || await this.permitted({ name, args }, decision)) return undefined;
+    return deniedResult(`Denied by the session permission policy: ${name} — ${decision.reason}.`);
   }
 
   private async permitted(call: ToolCall, decision: RiskDecision): Promise<boolean> {

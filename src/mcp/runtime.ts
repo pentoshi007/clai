@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import {
   fromWireName,
   registerWireName,
@@ -672,6 +673,14 @@ export class McpRuntime {
   isParallelSafe(name: string): boolean {
     const tool = this.getTool(name);
     return tool?.readOnly === true && (tool.serverName !== REA_SERVER || !canManageRea(this.state.snapshot));
+  }
+
+  serverCwd(serverName: string): { readonly known: true; readonly cwd: string } | { readonly known: false } {
+    const server = this.manager.getDiscovery().servers.find((entry) => entry.name === serverName);
+    if (!server || server.config.transport !== "stdio") return { known: false };
+    const configured = server.config.cwd;
+    const base = this.manager.discoveryWorkspaceFolder ?? process.cwd();
+    return { known: true, cwd: configured ? resolve(base, configured) : process.cwd() };
   }
 
   private secretsFor(serverName: string): readonly string[] {

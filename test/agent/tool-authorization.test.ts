@@ -84,10 +84,11 @@ describe("tool authorization", () => {
     );
     expect(outcome).toEqual({ kind: "proceed", pentestJustConfirmed: false });
     expect(confirm).not.toHaveBeenCalled();
-    expect(released).toEqual(["released"]);
+    expect(released).toEqual([]);
   });
 
   it("stops when pentest authorization is refused", async () => {
+    isPentest.mockReturnValue(true);
     pentestAuth.mockResolvedValue(false);
     const outcome = await authorizeToolExecution(
       input({ name: "shell.exec", args: { command: "nmap -sV lab" } }, "confirm"),
@@ -101,14 +102,13 @@ describe("tool authorization", () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
-  it("skips the second prompt when pentest was just authorized", async () => {
+  it("keeps a distinct tool confirmation after a session authorization", async () => {
     isPentest.mockReturnValue(true);
-    const outcome = await authorizeToolExecution(
-      input({ name: "shell.exec", args: { command: "nmap -sV lab" } }, "confirm"),
-      ports(),
-    );
+    const request = input({ name: "shell.exec", args: { command: "nmap -sV lab" } }, "confirm");
+    const outcome = await authorizeToolExecution(request, ports());
     expect(outcome).toEqual({ kind: "proceed", pentestJustConfirmed: true });
-    expect(confirm).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(confirm.mock.calls[0]![4].signal).toBe(request.parentSignal);
   });
 
   it("stops when the confirmation is declined", async () => {
@@ -131,7 +131,7 @@ describe("tool authorization", () => {
     );
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(confirm.mock.calls[0]![1]).toBe(false);
-    expect(confirm.mock.calls[0]![4]).toEqual({ forceConfirm: true, reason: "destructive pattern" });
+    expect(confirm.mock.calls[0]![4]).toMatchObject({ forceConfirm: true, reason: "destructive pattern", signal: expect.any(AbortSignal) });
   });
 
   it("forces confirmation for writes outside the working directory", () => {

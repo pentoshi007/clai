@@ -63,7 +63,9 @@ export class RuntimeViewManager {
     confirmTool: (call, context) => this.ask(
       (view, signal) => view.ports.confirm!.confirmTool(call, context && { ...context, signal }), false, context?.signal,
     ),
-    confirmPentest: (call) => this.ask((view) => view.ports.confirm!.confirmPentest(call), false),
+    confirmPentest: (call, origin) => this.ask(
+      (view, signal) => view.ports.confirm!.confirmPentest(call, { ...origin, signal }), false, origin?.signal,
+    ),
     confirmAgentSwitch: (info) => this.ask((view) => view.ports.confirm!.confirmAgentSwitch!(info), false),
   };
   readonly requestSecret: SecretPort["request"] = request => this.ask(

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { shellExec } from "../src/tools/shell.js";
+import { toolRegistry_SHELL_1 } from "../src/tools/handlers/shell-1.js";
 import { fsRead } from "../src/tools/fs.js";
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -96,5 +97,23 @@ describe("shellExec live output", () => {
     expect(
       events.some((e) => e.stream === "stderr" && e.text.includes("oops")),
     ).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32" || !existsSync("/bin/bash"))("runs commands in /bin/bash when it is installed", async () => {
+    const result = await shellExec({
+      command: "echo $0; [[ 1 == 1 ]] && diff <(echo a) <(echo a) && echo {x,y}",
+      timeoutMs: 5_000,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.output).toContain("/bin/bash");
+    expect(result.output).toContain("x y");
+  });
+
+  it("passes the tool run environment to foreground shell.exec", async () => {
+    const command = process.platform === "win32" ? "echo %CLAI_PROBE%" : 'echo "$CLAI_PROBE"';
+    const result = await toolRegistry_SHELL_1["shell.exec"]!({ command, timeoutMs: 5_000 }, { env: { CLAI_PROBE: "from-run-options" } });
+    expect(result.ok).toBe(true);
+    expect(result.output).toContain("from-run-options");
   });
 });

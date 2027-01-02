@@ -8,10 +8,12 @@ import { detectCapabilities } from "../../src/ui-core/bootstrap/capabilities.js"
 import { attachCommandHandlers } from "../../src/ui-core/commands/command-handlers.js";
 import { ServicesProvider } from "../../src/ui-core/react/providers.js";
 import { App } from "../../src/tui-v2/app/App.js";
+import { createSubagentProject } from "../helpers/subagent-project.js";
 
 const HEIGHT = 24;
 
 async function verifyRailEdge(width: number): Promise<void> {
+  const project = createSubagentProject();
   const manager = new SubagentManager("rail-edge-parent", {
     worker: (input) => new Promise<string>((resolve) => {
       input.signal.addEventListener("abort", () => resolve("stopped"), { once: true });
@@ -56,7 +58,7 @@ async function verifyRailEdge(width: number): Promise<void> {
     assert.doesNotMatch(original, /✖/, "the rail stays hidden while main is the only tab");
     let id = "";
     const docked = await settle(() => {
-      ({ id } = manager.start({ title: "Edge", prompt: "check the right edge", cwd: process.cwd(), provider: "openai", model: "test" }));
+      ({ id } = manager.start({ title: "Edge", prompt: "check the right edge", cwd: project.cwd, provider: "openai", model: "test" }));
     });
     assert.match(docked, /✖/);
     assert.ok(lastColumn(docked).includes("─"), `tab separators should reach column ${width}\n${docked}`);
@@ -71,6 +73,7 @@ async function verifyRailEdge(width: number): Promise<void> {
       setup.renderer.destroy();
     });
     await setup.renderer.idle();
+    project.dispose();
   }
 }
 

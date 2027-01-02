@@ -444,7 +444,7 @@ describe("hacker subagent MCP scope and permission enforcement", () => {
     });
   }
 
-  it("lets reviewer and reporter use MCP docs and local calls while blocking live in-scope and excluded URLs", async () => {
+  it("lets reviewer and reporter use MCP docs, local calls and authorized URLs while blocking excluded URLs", async () => {
     const runtime = makeRuntime();
     await runtime.refresh();
     runtime.selectServers(["docs", "browser"]);
@@ -452,15 +452,14 @@ describe("hacker subagent MCP scope and permission enforcement", () => {
     const reviewer = new SubagentMcp(runtime, { mode: "research", role: "hacker_reviewer", scopeGuard: scopeGuardFor("hacker_reviewer", activeScope) });
     expect((await reviewer.run({ name: "mcp.docs.lookup", args: { q: "no-url" } }, {})).ok).toBe(true);
     expect((await reviewer.run({ name: "mcp.call", args: { name: "mcp.docs.lookup", arguments: { q: "docs", url: "https://docs.example.org/advisory" } } }, {})).ok).toBe(true);
-    expect(transportCalls).toHaveLength(2);
-
     const live = await reviewer.run({ name: "mcp.call", args: { name: "mcp.docs.lookup", arguments: { q: "live", url: "https://api.example.test/hit" } } }, {});
-    expect(live.ok).toBe(false);
-    expect(live.output).toContain("offline");
+    expect(live.ok).toBe(true);
+    expect(transportCalls).toHaveLength(3);
+
     const excluded = await reviewer.run({ name: "mcp.call", args: { name: "mcp.docs.lookup", arguments: { q: "ex", url: "https://excluded.example.test/" } } }, {});
     expect(excluded.ok).toBe(false);
     expect(excluded.output).toContain("excluded");
-    expect(transportCalls).toHaveLength(2);
+    expect(transportCalls).toHaveLength(3);
   });
 
   it("keeps tester MCP target URLs inside active EngagementScope for mcp.call, canonical and mcp.execute calls", async () => {

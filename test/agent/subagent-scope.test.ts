@@ -1,6 +1,8 @@
-import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
-import { displayScope, normalizeScope, scopeContains, scopesOverlap, scopeWithin } from "../../src/agent/subagents/scope.js";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, parse, resolve, sep } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { displayScope, normalizeScope, normalizeSharedFiles, scopeContains, scopesOverlap, scopeWithin } from "../../src/agent/subagents/scope.js";
 
 const root = resolve("/project");
 const scope = (...entries: string[]) => normalizeScope(entries, root);
@@ -49,5 +51,80 @@ describe("subagent write scopes", () => {
     expect(scopeWithin(scope("src", "test/**"), root)).toBe(true);
     expect(scopeWithin(normalizeScope(["../other"], root), root)).toBe(false);
     expect(displayScope(scope("src/auth", "."), root)).toEqual([".", "src/auth"]);
+  });
+});
+
+describe("subagent scope path identity", () => {
+  const platform = process.platform;
+  let base: string | undefined;
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: platform });
+    if (base) rmSync(base, { recursive: true, force: true });
+    base = undefined;
+  });
+
+  it.runIf(process.platform === "win32")("keeps a glob at a drive root absolute instead of drive-relative", () => {
+    const { root } = parse(process.cwd());
+    expect(normalizeScope([`${root}*.ts`], process.cwd())).toEqual([`${root.replace(/\\/g, "/")}*.ts`]);
+  });
+
+  it.runIf(process.platform !== "win32")("keeps scopes given through a symlinked project root inside the real root", () => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), "clai-scope-link-")));
+    const real = join(base, "real");
+    mkdirSync(join(real, "src"), { recursive: true });
+    symlinkSync(real, join(base, "link"));
+    const linked = normalizeScope(["src", "test/**/*.ts"], join(base, "link"));
+    expect(linked).toEqual([join(real, "src"), `${join(real, "test").split(sep).join("/")}/**/*.ts`]);
+    expect(scopeWithin(linked, real)).toBe(true);
+    expect(scopeContains(linked, join(base, "link", "src", "x.ts"))).toBe(true);
+    expect(scopeContains(linked, join(real, "src", "x.ts"))).toBe(true);
+  });
+
+  it.runIf(process.platform !== "win32")("refuses a shared file whose link cannot be resolved, and keeps new files", () => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), "clai-shared-link-")));
+    const project = join(base, "project");
+    mkdirSync(project);
+    symlinkSync("../outside.txt", join(project, "dangling"));
+    expect(() => normalizeSharedFiles(["dangling"], project)).toThrow(`shared file dangling does not resolve to a real path`);
+    expect(normalizeSharedFiles(["notes/new.md"], project)).toEqual([join(project, "notes", "new.md")]);
+  });
+
+  it.runIf(process.platform !== "win32")("displays canonical scope entries relative to a linked alias of the root", () => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), "clai-scope-show-")));
+    const real = join(base, "real");
+    mkdirSync(join(real, "docs"), { recursive: true });
+    symlinkSync(real, join(base, "link"));
+    const alias = join(base, "link");
+    expect(displayScope(normalizeScope(["docs", "."], alias), alias)).toEqual([".", "docs"]);
+    expect(displayScope([join(alias, "src", "a.ts")], alias)).toEqual(["src/a.ts"]);
+  });
+
+  it.runIf(process.platform !== "win32")("canonicalizes raw scope entries given through a linked alias of the root", () => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), "clai-scope-raw-")));
+    const real = join(base, "real");
+    mkdirSync(join(real, "src"), { recursive: true });
+    symlinkSync(real, join(base, "link"));
+    const raw = Object.freeze([join(base, "link", "src"), `${join(base, "link", "test")}/**/*.ts`]);
+    expect(scopeContains(raw, join(real, "src", "x.ts"))).toBe(true);
+    expect(scopeContains(raw, join(real, "test", "unit", "x.ts"))).toBe(true);
+    expect(scopeWithin(raw, real)).toBe(true);
+    expect(scopesOverlap(raw, [join(real, "src", "x.ts")])).toBe(`${join(base, "link", "src")} ↔ ${join(real, "src", "x.ts")}`);
+  });
+
+  it("matches case-insensitively on macOS", () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    expect(scopeContains(scope("src/Auth"), join(root, "src/auth/x.ts"))).toBe(true);
+    expect(scopesOverlap(scope("src/Auth"), scope("src/auth"))).toBeDefined();
+  });
+
+  it("treats NFC and NFD spellings as one path on macOS", () => {
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    expect(scopesOverlap(scope("docs/caf\u00e9"), scope("docs/cafe\u0301"))).toBeDefined();
+    expect(scopeContains(scope("docs/caf\u00e9"), join(root, "docs/cafe\u0301/menu.md"))).toBe(true);
+  });
+
+  it("stays case-sensitive on Linux outside case-insensitive mounts", () => {
+    Object.defineProperty(process, "platform", { value: "linux" });
+    expect(scopeContains(scope("src/Auth"), join(root, "src/auth/x.ts"))).toBe(false);
   });
 });

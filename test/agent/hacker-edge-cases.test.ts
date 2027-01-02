@@ -112,6 +112,17 @@ describe("hacker orchestration edge cases", () => {
     expect(() => manager.start(assignment(queuedDir, "S-012", "logout.example.test", { targetScope: scope("S-012", "logout.example.test", { leaseMode: "disruptive", accountIds: ["acct-b"] }) }))).toThrow(/disruptive_tail blocked by pending partition p1/);
   });
 
+  it("returns the live hacker child for an identical start and still refuses a different overlapping one", async () => {
+    const targetDir = mkdtempSync(join(tmpdir(), "clai-edge-duplicate-"));
+    dirs.push(targetDir);
+    const { manager, work } = controlled();
+    const first = manager.start(assignment(targetDir, "S-001", "api.example.test"));
+    expect(manager.start(assignment(targetDir, "S-001", "api.example.test")).id).toBe(first.id);
+    expect(() => manager.start(assignment(targetDir, "S-001", "other.example.test"))).toThrow(/surface:S-001/);
+    await tick();
+    expect(work).toHaveLength(1);
+  });
+
   it("re-acquires the lease on follow-up and preserves reports when orchestration is disabled", async () => {
     const targetDir = mkdtempSync(join(tmpdir(), "clai-edge-followup-"));
     dirs.push(targetDir);

@@ -21,7 +21,7 @@ import { outOfScopeToolMessage } from "../../scope-context.js";
 import { loadSessionPlan } from "../../session-plan.js";
 import { isAbortError } from "../../session-policy.js";
 import { isHackerOrchestrationActive } from "../../subagents/hacker-types.js";
-import { isSubagentTool, runSubagentTool, subagentWriteOwner } from "../../subagents/tools.js";
+import { isSubagentTool, runSubagentTool, sharedTreeEnv, sharedTreeGitRefusal, subagentWriteOwner, withMainVerificationLane } from "../../subagents/tools.js";
 import { TOOL_ABORT_GRACE_MS, applyDestinationCwd, isEvidenceWorkTool, toolHardBudgetMs, toolStallBudgetMs } from "../../task-evidence.js";
 import { fetchesPage, formatToolContext, saveToolOutput } from "../../tool-output-formatting.js";
 import { canonicalizeTurnCall } from "../loop/canonicalize-turn-call.js";
@@ -31,7 +31,7 @@ import { reconcileScaffoldOutcome } from "../scaffold-outcome.js";
 import { decideScaffoldPreflight } from "../scaffold-preflight.js";
 import { autostartPlanTask, claimAutostartTask } from "../task-autostart.js";
 import { invalidToolCall } from "../tool-call-preparation.js";
-import { createToolWatchdog } from "../tool-watchdog.js";
+import { createToolWatchdog, type ToolWatchdog } from "../tool-watchdog.js";
 import { authorizeToolExecution } from "./authorization.js";
 import { resolveToolDispatch, settleUnlinkedDelegation, type ToolDispatchOutcome, type ToolDispatchPorts } from "./dispatch.js";
 import { recordEngagementOutcome } from "./engagement-checkpoint.js";
@@ -107,7 +107,10 @@ class ToolExecution {
   }
 
   private checkOwnership(): SingleToolResult | undefined {
-    const owner = subagentWriteOwner(this.deps.session.subagents, this.call);
+    const { subagents } = this.deps.session;
+    const gitRefusal = sharedTreeGitRefusal(subagents, this.call);
+    if (gitRefusal) return this.blocked(gitRefusal);
+    const owner = subagentWriteOwner(subagents, this.call);
     if (!owner) return undefined;
     const kind = owner.role ?? "implementation";
     return this.blocked(`Blocked: ${this.call.name} targets files owned by running ${kind} subagent "${owner.title}" (${owner.id}). Leave its scope alone until it settles; wait for its result or stop it if the assignment is no longer needed.`);
@@ -283,7 +286,7 @@ class ToolExecution {
       call, toolEventId, parentSignal, level: decision.level, reason: decision.reason,
     }, {
       autoConfirm: Boolean(deps.options.autoConfirm), session: deps.session, confirmPort: deps.confirmPort,
-      acquirePrompt: () => deps.promptMutex.acquire(), writeToolBlocked: deps.writeToolBlocked, emitToolResult: deps.emitToolResult,
+      acquirePrompt: () => deps.promptMutex.acquire(parentSignal), writeToolBlocked: deps.writeToolBlocked, emitToolResult: deps.emitToolResult,
     });
     if (authorization.kind === "stop") return authorization.result;
     parentSignal.throwIfAborted();
@@ -372,7 +375,7 @@ class ToolExecution {
         lease?.release();
         parentSignal.removeEventListener("abort", onParentAbort);
       },
-    }, () => this.startWork(dispatch, options, controller.signal, onOutput));
+    }, () => this.startWork(dispatch, options, controller.signal, onOutput, watchdog));
     return { supervised, jobId };
   }
 
@@ -390,18 +393,34 @@ class ToolExecution {
     });
   }
 
-  private startWork(dispatch: Dispatch, options: EngagementRunOptions, signal: AbortSignal, onOutput: (chunk: string) => void): Promise<ToolResult> {
-    const { deps, call, toolEventId } = this;
+  private startWork(dispatch: Dispatch, options: EngagementRunOptions, signal: AbortSignal, onOutput: (chunk: string) => void, watchdog: ToolWatchdog): Promise<ToolResult> {
     const remote = this.startMcp(signal);
     if (remote) return remote;
+    const { deps, call } = this;
+    let resume: (() => void) | undefined;
+    const waiting = (text: string): void => {
+      resume = watchdog.suspend();
+      deps.writeNotice("info", text);
+    };
+    return withMainVerificationLane(deps.session.subagents, call, signal, waiting, (laneHeld) => {
+      resume?.();
+      return this.runLocal(dispatch, options, signal, onOutput, laneHeld);
+    });
+  }
+
+  private runLocal(dispatch: Dispatch, options: EngagementRunOptions, signal: AbortSignal, onOutput: (chunk: string) => void, laneHeld: boolean): Promise<ToolResult> {
+    const { deps, call, toolEventId } = this;
     const { delegation, dispatchedTaskId } = dispatch;
-    return runToolCall(call, {
+    const localCall = laneHeld && call.name === "shell.exec" ? { name: call.name, args: { ...call.args, background: "never" } } : call;
+    return runToolCall(localCall, {
       signal, onOutput, confirmed: true, userPrompt: deps.prompt,
       requestSecret: request => (deps.options.requestSecret ?? stdioSecretRequester)({ ...request, operation: request.operation ?? call, signal }),
       userMessages: call.name === "terminal.send" ? deps.messages : undefined,
       llmProvider: deps.provider(), llmModel: deps.model(), fetchInlineBytes: fetchesPage(call) ? deps.fetchInlineBytes() : undefined,
       sessionId: deps.session.sessionId, taskId: delegation?.taskId, delegationId: delegation?.id, parentTaskId: dispatchedTaskId,
-      wakeOnCompletion: true, monitor: { toolName: call.name, toolEventId }, ...options,
+      ...(deps.session.subagents ? { fileGuard: deps.session.subagents.mainFileGuard } : {}),
+      ...sharedTreeEnv(deps.session.subagents, call),
+      wakeOnCompletion: true, ...(laneHeld ? {} : { monitor: { toolName: call.name, toolEventId } }), ...options,
     });
   }
 

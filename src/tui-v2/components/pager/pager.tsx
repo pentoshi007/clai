@@ -1,8 +1,8 @@
 /** @jsxImportSource @opentui/react */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useKeyboard } from "@opentui/react";
-import { RGBA, StyledText, TextAttributes, type ScrollBoxRenderable, type TextChunk } from "@opentui/core";
+import { useKeyboard, useRenderer } from "@opentui/react";
+import { RGBA, StyledText, TextAttributes, type MouseEvent, type ScrollBoxRenderable, type TextChunk } from "@opentui/core";
 import { useTerminalDimensionsContext } from "../../hooks/terminal-dimensions.js";
 import { overlaySize } from "../../../ui-core/layout/overlay-size.js";
 import type { AppServices } from "../../../ui-core/bootstrap/composition-root.js";
@@ -20,6 +20,8 @@ import { usePagerDocument, type PagerDocument } from "./pager-document.js";
 import { usePagerViewport } from "./pager-viewport.js";
 import { usePagerFind } from "./pager-find.js";
 import { bgColor } from "../../rendering/terminal-color.js";
+import { codeBlockCopyAt } from "../../../ui-core/rendering/code-block-copy.js";
+import { copyCodeBlock } from "../../../ui-core/actions/copy-code-block.js";
 
 export interface PagerProps {
   readonly services: AppServices;
@@ -79,6 +81,7 @@ function usePagerLayout(props: PagerProps, doc: PagerDocument, cols: number, mod
 }
 
 function usePagerView(props: PagerProps) {
+  const renderer = useRenderer();
   const geometry = useGeometry();
   const scroll = useRef<ScrollBoxRenderable>(null);
   const doc = usePagerDocument(props.source, props.body, scroll);
@@ -101,7 +104,7 @@ function usePagerView(props: PagerProps) {
     flash(next === "formatted" ? "view: formatted (markdown)" : "view: raw");
     queueMicrotask(() => scroll.current?.scrollTo(0));
   };
-  return { ...props, geometry, layout, doc, viewport, scroll, find, mode, changeMode, status, flash };
+  return { ...props, renderer, geometry, layout, doc, viewport, scroll, find, mode, changeMode, status, flash };
 }
 type View = ReturnType<typeof usePagerView>;
 
@@ -236,13 +239,22 @@ function styledPagerRow(v: View, row: PagerRow, offset: number): StyledText | un
   return new StyledText(slicePagerSpans(line.styled.chunks, offset, row.line.length));
 }
 
+function copyCodeBlockAt(v: View, row: PagerRow, event: MouseEvent): void {
+  if (row.kind !== "markdown" || event.button !== 0 || !event.target) return;
+  const code = codeBlockCopyAt(v.layout.lines, row.index, (row.textOffset ?? 0) + event.x - event.target.screenX);
+  if (code === undefined) return;
+  event.preventDefault();
+  v.renderer.clearSelection();
+  copyCodeBlock(v.services, code);
+}
+
 function renderRow(v: View, row: PagerRow): ReactNode {
   const { layout, find, theme } = v;
   const offset = row.textOffset ?? 0;
   const search = pagerRowSearch(find.grouped.get(row.index), offset, row.textLength ?? row.line.length);
   const styled = styledPagerRow(v, row, offset);
   const styledMode = row.kind === "markdown" || styled !== undefined;
-  return <box key={row.key} style={{ height: 1, flexShrink: 0, width: "100%" }}>
+  return <box key={row.key} style={{ height: 1, flexShrink: 0, width: "100%" }} onMouseDown={event => copyCodeBlockAt(v, row, event)}>
     <PagerLine id={pagerRowId(row)} line={row.line} index={row.index} theme={theme} matches={search.matches} activeMatchIndex={search.active}
       hasQuery={find.active} highlightPath={styledMode ? "" : layout.path} spans={row.spans}
       styled={styled} markdownMode={styledMode}

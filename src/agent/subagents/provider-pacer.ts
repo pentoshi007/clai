@@ -1,8 +1,12 @@
+import { createHash } from "node:crypto";
 import { ProviderError } from "../../llm/http.js";
+import type { CompletionRequest } from "../../types.js";
 
 export const DEFAULT_PROVIDER_CONCURRENCY = 3;
 const BASE_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 30_000;
+const PREFIX_WARM_MS = 4 * 60_000;
+const PREFIX_LEADER_WAIT_MS = 5_000;
 
 export interface ProviderPacerOptions {
   readonly maxConcurrent?: number | undefined;
@@ -121,4 +125,78 @@ const sharedPacer = new ProviderPacer();
 
 export function sharedProviderPacer(): ProviderPacer {
   return sharedPacer;
+}
+
+export interface PrefixWarmHandle {
+  readonly streamed: () => void;
+}
+
+interface PrefixWarmth {
+  readonly warmAt?: number;
+  readonly waiters: Set<() => void>;
+}
+
+export function prefixWarmKey({ provider, model, messages, tools }: Pick<CompletionRequest, "provider" | "model" | "messages" | "tools">): string {
+  const system = messages.find(message => message.role === "system")?.content ?? "";
+  return createHash("sha256").update(JSON.stringify([provider ?? "", model ?? "", system, tools ?? []])).digest("hex");
+}
+
+export class PrefixWarmGate {
+  private readonly keys = new Map<string, PrefixWarmth>();
+
+  enter(key: string, signal: AbortSignal, maxWaitMs = PREFIX_LEADER_WAIT_MS): Promise<PrefixWarmHandle> {
+    if (signal.aborted) return Promise.reject(abortError(signal));
+    this.forgetCold(Date.now());
+    const entry = this.keys.get(key);
+    const leaderPending = entry !== undefined && entry.warmAt === undefined;
+    if (leaderPending) return this.follow(key, entry, signal, maxWaitMs);
+    if (!entry) this.keys.set(key, { waiters: new Set() });
+    return Promise.resolve(this.handle(key));
+  }
+
+  private forgetCold(now: number): void {
+    for (const [key, { warmAt }] of this.keys) {
+      if (warmAt !== undefined && now - warmAt >= PREFIX_WARM_MS) this.keys.delete(key);
+    }
+  }
+
+  private follow(key: string, entry: PrefixWarmth, signal: AbortSignal, maxWaitMs: number): Promise<PrefixWarmHandle> {
+    return new Promise((resolve, reject) => {
+      const settle = (): void => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", abort);
+        entry.waiters.delete(release);
+      };
+      const release = (): void => {
+        settle();
+        resolve(this.handle(key));
+      };
+      const abort = (): void => {
+        settle();
+        reject(abortError(signal));
+      };
+      const timer = setTimeout(release, maxWaitMs);
+      entry.waiters.add(release);
+      signal.addEventListener("abort", abort, { once: true });
+    });
+  }
+
+  private handle(key: string): PrefixWarmHandle {
+    let done = false;
+    return {
+      streamed: () => {
+        if (done) return;
+        done = true;
+        const waiters = [...this.keys.get(key)?.waiters ?? []];
+        this.keys.set(key, { warmAt: Date.now(), waiters: new Set() });
+        for (const release of waiters) release();
+      },
+    };
+  }
+}
+
+const sharedGate = new PrefixWarmGate();
+
+export function sharedPrefixWarmGate(): PrefixWarmGate {
+  return sharedGate;
 }

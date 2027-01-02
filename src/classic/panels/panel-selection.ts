@@ -117,6 +117,12 @@ export class PanelSelection {
     this.setRange(undefined);
   }
 
+  lineAt(x: number, y: number): { readonly lines: readonly string[]; readonly line: number; readonly column: number } | undefined {
+    const surface = this.surface;
+    if (!surface || !this.contains(surface, x, y)) return undefined;
+    return { lines: surface.lines, line: surface.offset + y - surface.top, column: x - surface.left };
+  }
+
   press(x: number, y: number): boolean {
     this.finish();
     this.setRange(undefined);

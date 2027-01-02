@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { modelSupportsVision } from "../../llm/capabilities.js";
-import { classifyToolCall, isPentestToolCall } from "../../safety/classifier.js";
+import { authorizeWorkerCall } from "./worker-approval.js";
 import { TOOL_DEFINITIONS } from "../../tools/definitions.js";
 import { mcpCodeEnabled } from "../../tools/definitions/mcp-code.js";
 import type { ToolRunOptions } from "../../tools/tool-types.js";
@@ -9,6 +9,7 @@ import { parseFsReadInput } from "../../tools/fs/read-input.js";
 import { boundFsReadOutput, isFsReadMultiOutput, skillReadOutput } from "../../tools/fs/read-sections.js";
 import { HACKER_SESSION_TOOLS, isSessionTool } from "./session-tools.js";
 import { HackerScopeGuard, isOutboundTargetCall } from "./hacker-scope-guard.js";
+import { hackerShellVariables } from "./hacker-shell-writes.js";
 import { HackerReferenceGate, supermanReferencePath } from "./hacker-references.js";
 import type { HackerSubagentRole } from "./hacker-types.js";
 import type { SubagentToolAuthorizer } from "./types.js";
@@ -232,23 +233,20 @@ function referenceReminder(missing: readonly string[]): string {
   return `[Reference reminder] Required references not yet read in full: ${paths.join(", ")}. Read them before continuing probes; you may also fs.read any other reference under the skill's references/ directory that fits your assigned work, target and scope.`;
 }
 
-async function authorizeCall(context: HackerCallContext, call: ToolCall): Promise<void> {
-  const decision = classifyToolCall(call);
-  if (decision.level === "block") throw new Error(`Blocked: ${call.name} — ${decision.reason}. Use a safer allowed method.`);
-  const gated = decision.level === "confirm" || isPentestToolCall(call) || call.name === "creds.get";
-  if (!gated) return;
-  if (!context.authorize || !(await context.authorize(call, decision))) {
-    const reason = isPentestToolCall(call) ? "Network tool requires session authorization" : decision.reason;
-    throw new Error(`Denied by the session permission policy: ${call.name} — ${reason}. Report what remains in your report.`);
-  }
-}
-
 function mutationTargets(call: ToolCall): readonly string[] {
   const args = call.args ?? {};
   if (call.name === "fs.writeMany" && Array.isArray(args.files)) {
     return args.files.map((file) => record(file).path).filter((path): path is string => typeof path === "string");
   }
   return typeof args.path === "string" ? [args.path] : [];
+}
+
+function withNotes(result: ToolResult, notes: readonly string[]): ToolResult {
+  return notes.length ? { ...result, output: [result.output, ...notes].join("\n\n") } : result;
+}
+
+function runOptions(context: HackerCallContext, call: ToolCall, options: ToolRunOptions): ToolRunOptions {
+  return call.name === "shell.exec" ? { ...options, env: { ...options.env, ...hackerShellVariables(context) } } : options;
 }
 
 export async function executeHackerCall(
@@ -261,18 +259,20 @@ export async function executeHackerCall(
   if (!hackerRoleToolNames(context.role).has(call.name)) throw new Error(`Tool denied: ${call.name}`);
   const probing = (context.role === "hacker_recon" || context.role === "hacker_tester") && isOutboundTargetCall(call);
   const missing = probing ? context.references.missing(context.requiredReferences) : [];
-  const release = await context.scopeGuard.authorize(call);
+  const notes: string[] = [];
+  await authorizeWorkerCall(call, context.authorize, options.signal);
+  const release = await context.scopeGuard.authorize(call, options.signal, (note) => notes.push(note));
   try {
-    await authorizeCall(context, call);
     options.signal?.throwIfAborted();
-    const result = await execute(call, options);
+    const result = await execute(call, runOptions(context, call, options));
+    context.scopeGuard.recordCompleted(call, result);
     recordReadReferences(context, call, result);
     if (result.ok && MUTATIONS.has(call.name)) {
       for (const target of mutationTargets(call)) context.onMutation?.(target);
     }
     options.signal?.throwIfAborted();
-    if (!missing.length) return result;
-    return { ...result, output: `${result.output}\n\n${referenceReminder(missing)}` };
+    if (missing.length) notes.push(referenceReminder(missing));
+    return withNotes(result, notes);
   } finally {
     release();
   }

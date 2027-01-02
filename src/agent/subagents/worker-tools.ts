@@ -11,6 +11,9 @@ import type { WorkerActivity } from "./worker-activity.js";
 import type { WorkerSlice } from "./worker-budget.js";
 import type { SubagentModelRoute } from "./model-chain.js";
 import type { SubagentWorkerInput } from "./types.js";
+import type { ChildEngagement } from "./child-engagement.js";
+import type { FileGuard } from "../../tools/fs/file-versions.js";
+import { SHARED_TREE_ENV } from "./child-shell-policy.js";
 
 const NETWORK_READS: ReadonlySet<string> = new Set(["web.search", "web.fetch"]);
 const NETWORK_READ_CONCURRENCY = 6;
@@ -53,6 +56,8 @@ export interface WorkerToolPorts {
   readonly activity: WorkerActivity;
   readonly emit: SubagentWorkerInput["emit"];
   readonly route: () => SubagentModelRoute;
+  readonly engagement: ChildEngagement;
+  readonly fileGuard?: FileGuard | undefined;
 }
 
 export class WorkerTools {
@@ -142,23 +147,27 @@ export class WorkerTools {
     const options = this.runOptions(call, index);
     if (implement) return executeImplementCall(implement, call, runToolCall, options);
     if (hacker) return executeHackerCall(hacker, call, runToolCall, options);
-    return executeReadOnlyCall(root, call, runToolCall, options);
+    return executeReadOnlyCall(root, call, runToolCall, options, this.ports.engagement);
   }
 
   private runOptions(call: ToolCall, index: number) {
     const { signal, sessionId, activity } = this.ports;
     const { provider, model } = this.ports.route();
     const toolEventId = activity.toolEventId(index);
+    const shell = call.name === "shell.exec";
+    const sharedShell = shell && this.ports.implement?.workspace.isolation === "shared";
     return {
       signal,
       sessionId,
       wakeOnCompletion: true,
-      ...(call.name === "shell.exec" && toolEventId ? { monitor: { toolName: call.name, toolEventId } } : {}),
-      ...(this.ports.implement && call.name === "shell.exec" ? { requestSecret: this.ports.requestSecret } : {}),
+      ...(shell ? { env: SHARED_TREE_ENV } : {}),
+      ...(shell && !sharedShell && toolEventId ? { monitor: { toolName: call.name, toolEventId } } : {}),
+      ...(this.ports.implement && shell ? { requestSecret: this.ports.requestSecret } : {}),
       onOutput: (chunk: string) => { if (!signal.aborted) activity.toolOutput(index, call, chunk); },
       llmProvider: provider,
       llmModel: model,
       fetchInlineBytes: TOOL_OUTPUT_LIMIT - 128,
+      fileGuard: this.ports.fileGuard,
     };
   }
 

@@ -14,6 +14,7 @@ import { App } from "../../src/tui-v2/app/App.js";
 import { AGENT_RAIL_WIDTH } from "../../src/ui-core/agents/agent-rail.js";
 import { colorHex, themeFor, type Theme } from "../../src/ui-core/rendering/theme.js";
 import { closeRow, labelRow } from "../ui-core/agents/rail-rows.js";
+import { createSubagentProject } from "../helpers/subagent-project.js";
 
 const WIDTH = 120;
 const HEIGHT = 40;
@@ -91,8 +92,9 @@ const assertTabTone = (frame: string, label: string, token: keyof Theme): void =
   const { spans } = setup.captureSpans().lines[tabRow(frame, label)]!;
   assert.ok(spans.some((span) => span.text.trim() === label[0] && span.fg.equals(expected)), `${label} should use ${token}`);
 };
+const project = createSubagentProject();
 const start = (title: string, prompt: string) =>
-  manager.start({ title, prompt, cwd: process.cwd(), provider: "openai", model: "test" });
+  manager.start({ title, prompt, cwd: project.cwd, provider: "openai", model: "test" });
 
 let main: Promise<unknown> | undefined;
 try {
@@ -167,6 +169,7 @@ try {
     await main;
     manager.dispose();
     services.dispose();
+    project.dispose();
     setup.renderer.destroy();
   });
   await setup.renderer.idle();

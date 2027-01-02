@@ -70,6 +70,15 @@ const canonical = [
   "test/ui-core/ui-selection.test.ts",
   "test/ui-core/rendering/reasoning-markdown.test.ts",
   "test/ui-core/effort-picker.test.ts",
+  "test/ui-core/orchestration-modes.test.ts",
+  "test/ui-core/bootstrap/overlay-ports.test.ts",
+  "test/app/session-subagent-auth.test.ts",
+  "test/app/session-subagent-lifecycle.test.ts",
+  "test/agent/tool-authorization.test.ts",
+  "test/agent/turn-end.test.ts",
+  "test/agent/model-only-rounds.test.ts",
+  "test/agent/orchestration-index.test.ts",
+  "test/safety/shell-execution-evidence.test.ts",
   "test/store/history-session-thinking.test.ts",
   "test/ui-core/session-model-picker.test.ts",
   "test/app/session-context-limit-trigger.test.ts",
@@ -82,6 +91,10 @@ const canonical = [
   "test/agent/user-ask.test.ts",
   "test/credentials.test.ts",
   "test/conformance/composer-steering.test.ts",
+  "test/ui-core/composer/submission-timing.test.ts",
+  "test/store/findings.test.ts",
+  "test/ui-core/rendering/findings-view.test.ts",
+  "test/agent/findings-isolation.test.ts",
   "test/agent/steer-request-boundary.test.ts",
   "test/rea",
   "test/agent/stable-catalog-cache-continuity.test.ts",
@@ -92,8 +105,13 @@ const openTui = [
   "test/tui-v2/context-limit-chip.test.ts",
   "test/tui-v2/thinking-markdown.test.ts",
   "test/tui-v2/question-modal.test.ts",
+  "test/tui-v2/agent-tabs.test.ts",
+  "test/tui-v2/expanded-overlays.test.ts",
+  "test/tui-v2/app/tool-parity.test.ts",
   "test/tui-v2/follow-up-mode.test.ts",
   "test/tui-v2/compacted-card-native.test.ts",
+  "test/tui-v2/pager-code-copy.test.ts",
+  "test/tui-v2/session-panes.test.ts",
 ];
 
 const macHost = [
@@ -108,6 +126,8 @@ const windowsClassic = [
   "test/classic/no-opentui.test.ts",
   "test/classic/architecture.test.ts",
   "test/classic/app/footer-layout.test.ts",
+  "test/classic/app/agent-tabs.test.ts",
+  "test/classic/expanded-overlays.test.ts",
   "test/classic/app/settings.test.ts",
   "test/classic/composer/chip-colors.test.ts",
   "test/classic/panels/picker.test.ts",
@@ -121,6 +141,8 @@ const windowsClassic = [
   "test/classic/blocks/job-call-cards.test.ts",
   "test/classic/blocks/subagent-call-cards.test.ts",
   "test/classic/blocks/compacted-cards.test.ts",
+  "test/classic/app/pager-code-copy.test.ts",
+  "test/classic/app/findings.test.ts",
 ];
 
 const presentation = [

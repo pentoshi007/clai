@@ -16,17 +16,24 @@ function isDue(provider: ProviderId, now: number): boolean {
 
 export function prefetchProviderCatalog(
   provider: ProviderId | undefined,
-  options?: { now?: number; beforeTurn?: boolean } | undefined,
+  options?: { now?: number; beforeTurn?: boolean; signal?: AbortSignal } | undefined,
 ): Promise<void> {
   if (!provider) return Promise.resolve();
   const task = prefetch(provider, options?.now ?? Date.now());
-  if (!options?.beforeTurn || !customDefinitionFor(provider)?.api) return task;
+  if (!options?.beforeTurn) return task;
+  const { signal } = options;
+  const bounded = customDefinitionFor(provider)?.api !== undefined;
+  if (!bounded && !signal) return task;
   return new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, 1_500);
-    void task.then(() => {
+    const finish = () => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
       resolve();
-    });
+    };
+    const timer = bounded ? setTimeout(finish, 1_500) : undefined;
+    if (signal?.aborted) return finish();
+    signal?.addEventListener("abort", finish, { once: true });
+    void task.then(finish);
   });
 }
 

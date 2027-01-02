@@ -51,3 +51,39 @@ it("routes Classic Tab and Enter to the selected busy mode without touching the 
     h.dispose();
   }
 });
+
+it("shows the submitted draft once in Classic while the catalog is pending", async () => {
+  const catalog = Promise.withResolvers<string[]>();
+  const discovery = await import("../../../src/llm/model-discovery.js");
+  const list = vi.spyOn(discovery, "listProviderModels").mockReturnValue(catalog.promise);
+  const run = vi.spyOn(heldComposerTurn, "runTurn");
+  const h = createHarness({ agent: heldComposerTurn });
+  const { session } = h.services;
+  session.setProvider("opencode-go");
+  const ui = render(createElement(ServicesProvider, {
+    services: h.services, children: createElement(ClassicApp, { wiring: h.wiring }),
+  }));
+  const frame = () => stripAnsi(ui.lastFrame() ?? "");
+  try {
+    h.wiring.composer.setText("show my prompt now");
+    h.wiring.handleData("\r");
+    expect(h.wiring.composer.text).toBe("");
+    expect(list).toHaveBeenCalledWith("opencode-go");
+    await vi.waitFor(() => expect(frame()).toContain("type to steer a message"));
+    expect(frame().match(/show my prompt now/g)).toHaveLength(1);
+    expect(run).not.toHaveBeenCalled();
+    catalog.resolve([]);
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    expect(frame().match(/show my prompt now/g)).toHaveLength(1);
+  } finally {
+    catalog.resolve([]);
+    const ended = new Promise<void>(resolve => session.onTurnEnd(() => resolve()));
+    if (session.getState().running) {
+      session.abort();
+      await ended;
+    }
+    ui.unmount();
+    ui.cleanup();
+    h.dispose();
+  }
+});

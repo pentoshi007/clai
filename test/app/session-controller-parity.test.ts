@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as config from "../../src/store/config.js";
+import * as instructions from "../../src/instructions/load.js";
 import { COMPACTION_MAX_COMPLETION_TOKENS } from "../../src/agent/compaction-summary.js";
 import type { AgentPort, RunTurnRequest } from "../../src/app/ports/agent-port.js";
 import type { ChatMessage, SuccessfulRequestSnapshot } from "../../src/types.js";
@@ -118,6 +119,7 @@ describe("SessionController parity helpers (V2-080)", () => {
   });
 
   beforeEach(() => {
+    vi.spyOn(instructions, "loadAgentInstructions").mockResolvedValue({ files: [], block: undefined, chars: 0 });
     completeWithProvider.mockReset();
     completeWithProvider.mockResolvedValue({
       text: "User goals: resumed work. Work completed: history + follow-up.",

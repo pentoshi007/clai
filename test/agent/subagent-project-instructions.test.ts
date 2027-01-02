@@ -170,15 +170,13 @@ describe("subagent route and tool protocol", () => {
     expect(tools).not.toContain("image.view");
   });
 
-  it.each(["shared", "worktree"] as const)("describes the actual %s workspace restrictions in shell.exec", async isolation => {
+  it.each(["shared", "worktree"] as const)("shows the static implementation shell.exec description to a %s child", async isolation => {
     reply(completion("Status: partial\n## Summary\nInspected files.\n## Changes\nNo changes.\n## Verification\nNot run.\n## Handoff\nRun checks."));
     const workspace = { isolation, cwd: project, source: project, checkout: project };
     await runSubagent({ ...workerInput({ mode: "implement", scope: ["src"] }), workspace });
     const shell = requests[0]!.tools!.find(tool => tool.name === "shell.exec")!;
-    if (isolation === "shared") {
-      expect(shell.description).toMatch(/inspection only/i);
-      expect(shell.description).not.toContain("build, test");
-    } else expect(shell.description).toContain("build, test");
+    expect(shell.description).toContain("build, test");
+    expect(shell.description).not.toMatch(/inspection only/i);
   });
 
   it("updates the fenced tool catalog after a model change without changing the assignment", async () => {

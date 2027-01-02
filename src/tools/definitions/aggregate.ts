@@ -368,14 +368,14 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   ),
   def(
     "turn.end",
-    'Hacker agent-mode stop gate. Emit this TOGETHER with your final response text in the same response (no extra round trip). Applies to active security testing, not Q&A/report/assistance on existing work. Reasons: exhaustive_no_findings ("1"), exhaustive_all_found ("2"), only_human_blockers ("3"), or followup_on_existing_work ("4").',
+    'Hacker agent-mode stop gate. Emit this TOGETHER with your final response text in the same response (no extra round trip). Applies to active end-to-end security testing, not Q&A/report/assistance on existing work or turns explicitly scoped to specific task(s). Reasons: exhaustive_no_findings ("1"), exhaustive_all_found ("2"), only_human_blockers ("3"), or followup_on_existing_work ("4").',
     {
       type: "object",
       properties: {
         reason: {
           type: "string",
-          enum: ["exhaustive_no_findings", "exhaustive_all_found", "only_human_blockers", "followup_on_existing_work"],
-          description: '1/exhaustive_no_findings: all in-scope surfaces tested with all techniques/research, no real-impact in-scope issue exists; 2/exhaustive_all_found: all in-scope surfaces/severities exhaustively tested, all discoverable vulns found (<2% chance missed); 3/only_human_blockers: 100% of self-testable in-scope surfaces/variations covered, only human-assistance blockers remain; 4/followup_on_existing_work: answered a question, report, confirmation, or assistance request on existing work with no new security testing requested.',
+          enum: ["exhaustive_no_findings", "exhaustive_all_found", "only_human_blockers", "followup_on_existing_work", "1", "2", "3", "4"],
+          description: '1/exhaustive_no_findings: all in-scope surfaces tested with all techniques/research, no real-impact in-scope issue exists; 2/exhaustive_all_found: all in-scope surfaces/severities exhaustively tested, all discoverable vulns found (<2% chance missed); 3/only_human_blockers: 100% of self-testable in-scope surfaces/variations covered, only human-assistance blockers remain; 4/followup_on_existing_work: answered a question/report/confirmation/assistance request on existing work, or finished the specific task(s) the user explicitly requested even when more testing could be done.',
         },
         summary: {
           type: "string",

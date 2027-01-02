@@ -1,9 +1,9 @@
 import net from "node:net";
 import type { ToolCall } from "../types.js";
 import { networkScanTools } from "./patterns.js";
-import { isLocalInventory } from "./local-inventory.js";
 import { normalizeScopeTarget } from "../store/scope.js";
 import { ClassifyOptions, RiskDecision, classifyInteractiveInput, classifyShellCommand } from "./shell-classification.js";
+import { commandVerdict, type CommandCheck } from "./shell-execution.js";
 import { stringArg } from "./tool-classification.js";
 export { classifyToolCall } from "./tool-classification.js";
 export { classifyInteractiveInput, classifyShellCommand };
@@ -31,11 +31,17 @@ export function isPrivateIpv4(value: string): boolean {
   return false;
 }
 
-function commandContainsNetworkScanner(command: string): boolean {
-  const mentioned = networkScanTools.some((tool) =>
-    new RegExp(`(?:^|[\\s;&|])${tool}(?=[\\s;&|]|$)`, "i").test(command),
-  );
-  return mentioned && !isLocalInventory(command);
+const SCANNER_SET: ReadonlySet<string> = new Set(networkScanTools);
+const VERSION_OR_HELP_ARG = /^(?:--version|-V|version|-h|--help)$/;
+
+const scannerCheck: CommandCheck = (name, args) => {
+  if (!SCANNER_SET.has(name)) return;
+  if (args.length === 1 && VERSION_OR_HELP_ARG.test(args[0]!.value)) return;
+  return name;
+};
+
+export function commandContainsNetworkScanner(command: string): boolean {
+  return commandVerdict(command, scannerCheck, process.platform === "win32") !== undefined;
 }
 
 const PRIVATE_TLD_RE =

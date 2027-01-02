@@ -25,7 +25,7 @@ Run `clai --help` or `clai <command> --help` for live CLI usage. Inside clai, ru
 | `/fallback [on\|off]` | Toggle cross-provider fallback (off by default) |
 | `/freeonly [on\|off]` | Restrict fallback to free-category providers |
 | `/orchestrator [on\|off\|status\|models\|limit [1-15]\|strategy [auto\|peer\|tiered]]` | Configure subagent delegation |
-| `/subagents [id\|send id <message>\|pause id\|stop id\|restart id\|apply id\|discard id]` | Open, message and control subagents; resolve held worktree edits |
+| `/subagents [id\|send id <message>\|pause id\|stop id\|restart id\|apply id\|discard id\|rebase id]` | Open, message and control subagents; revert or restore shared runs; merge, rebase or drop held worktree edits ([details](#subagent-changes)) |
 | `/rea [install\|setup\|update\|use\|on\|off\|status\|reconnect\|guide\|engines\|<task>]` | Reverse Engineer Anything ([REA.md](../REA.md)) |
 | `/setup` | Install/update security tools listed in the [superman skill's setup inventory](../resources/skills/clai-superman-skill/references/setup-inventory.md) |
 | `/rtk [on\|off\|status\|install\|update]` | Manage foreground shell output compression |
@@ -51,6 +51,14 @@ Run `clai --help` or `clai <command> --help` for live CLI usage. Inside clai, ru
 | `/update` | Check and install updates |
 | `/help`, `/shortcuts` | Show command list / keyboard shortcuts |
 | `/exit`, `/quit` | Exit clai |
+
+### Subagent changes
+
+- Implement workers edit the shared project tree by default. Each owns its scope and claims other free files it writes; files owned by another running worker are refused. Up to 8 shared files (and all manifests and lockfiles) can be edited by several workers.
+- Shared run: `discard` reverts the worker's journaled edits and keeps files others changed since; `apply` undoes a discard.
+- Worktree run (a private Git checkout): `apply` merges held or conflicting changes without writing conflict markers, `rebase` merges the current project into the checkout and resumes the worker to resolve conflicts, and `discard` drops the changes.
+- Shell commands of shared workers that change files, and the main agent's foreground shell commands while they run, take turns in a per-project verification lane.
+- These rules prevent accidents between agents; they are not a sandbox. See [Subagents and orchestration](usage.md#subagents-and-orchestration).
 
 ## Prompt mentions
 

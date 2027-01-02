@@ -132,7 +132,7 @@ it("persists categories and promotes a pending observation only when its evidenc
   }
   expect(await loadFindings(session)).toEqual(board);
   const result = await runFindingsTool(session, { name: "findings.update", args: { id: "f1", ...base, category: "ready" } });
-  expect(result.output).toContain("#1/3 f1 [ready]");
+  expect(result.output).toContain("#1/3 F01 [ready]");
   expect((await loadFindings(session)).entries[0]).toMatchObject({ id: "f1", category: "ready" });
 });
 
@@ -158,7 +158,7 @@ it("lowers easy, high-duplicate and zero-payout records without filtering them o
   }
   const list = (offset: number) => runFindingsTool(session, { name: "findings.list", args: { offset } }, true);
   expect((await list(0)).output).toContain("nextOffset: 25");
-  expect((await list(25)).output).toBe("26. f26 [needs_work] Item 26");
+  expect((await list(25)).output).toBe("26. F26 [needs_work] Item 26");
 });
 
 it("sorts legacy findings files that predate category fields on load", async () => {
@@ -175,4 +175,19 @@ it("sorts legacy findings files that predate category fields on load", async () 
   const board = await loadFindings(legacySession);
   expect(board.entries.map(entry => entry.title)).toEqual(["High legacy", "Low legacy"]);
   expect(board.entries.every(entry => entry.category === "ready")).toBe(true);
+});
+
+it("returns a stable finding number apart from rank, accepts it as an id and never repeats it in the title", async () => {
+  const tool = (name: string, args: Record<string, unknown>) => runFindingsTool(session, { name, args });
+  const saved = await tool("findings.add", { ...base, title: "[F01] Bookings" });
+  expect(saved.output).toBe("#1/1 F01 [ready] Bookings [MEDIUM 5.6]");
+  expect((await tool("findings.add", { ...base, title: "Admin", cvss: 8 })).output).toContain("#1/2 F02 [ready] Admin");
+  expect((await tool("findings.list", {})).output).toContain("2. F01 [ready] Bookings");
+  expect((await tool("findings.update", { id: "f01", title: "F01: Booking conflict" })).output).toContain("#2/2 F01 [ready] Booking conflict");
+  expect((await tool("findings.move", { id: "F01", position: 1 })).output).toContain("#1/2 F01 [ready]");
+  expect((await tool("findings.list", { id: "F01" })).output).toContain("F01 [ready] Booking conflict");
+  expect((await tool("findings.list", { id: "f1" })).output).toContain("Evidence: report 1");
+  expect((await tool("findings.add", { ...base, title: "Booking conflict" })).output).toContain("already recorded as F01");
+  expect(await tool("findings.update", { id: "F-01", title: "Worker file" })).toMatchObject({ ok: false });
+  expect((await loadFindings(session)).entries.map(entry => entry.id)).toEqual(["f1", "f2"]);
 });

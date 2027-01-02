@@ -88,10 +88,10 @@ it("stays hidden until an entry appears, then shows, expands and hides findings 
   await shows("ctrl+H:findings");
   expect(h.wiring.planVisibleValue).toBe(false);
   h.wiring.actions.handle("app.toggle-plan", "ctrl+h", { text: "" });
-  await shows("+ Bookings [MEDIUM 5.6]");
-  click("+ Bookings");
+  await shows("+ F01 Bookings [MEDIUM 5.6]");
+  click("+ F01 Bookings");
   await shows("Recorded impact");
-  click("- Bookings");
+  click("- F01 Bookings");
   await hides("Recorded impact");
   h.wiring.actions.handle("plan.toggle-detail", "enter", { text: "" });
   await shows("Recorded impact");
@@ -126,24 +126,24 @@ it("collapses individual categories without losing leaf state or the other categ
   await shows("- Needs more work (1)");
   await shows("- No verified impact (1)");
   await shows("3 recorded");
-  click("+ Waiting");
+  click("+ F01 Waiting");
   await shows("Waiting notes");
   click("- Needs more work");
   await hides("Waiting");
-  await shows("+ Small");
-  await shows("+ Closed");
+  await shows("+ F03 Small");
+  await shows("+ F02 Closed");
   click("- Ready for submission");
-  await hides("+ Small");
+  await hides("+ F03 Small");
   h.wiring.panels.handlePlanKey("down", true);
   h.wiring.panels.handlePlanKey("right", true);
   await shows("Waiting notes");
-  await hides("+ Small");
+  await hides("+ F03 Small");
   click("- No verified impact");
-  await hides("+ Closed");
+  await hides("+ F02 Closed");
   click("+ Ready for submission");
-  await shows("+ Small");
+  await shows("+ F03 Small");
   await shows("Waiting notes");
-  await hides("+ Closed");
+  await hides("+ F02 Closed");
 });
 
 it("pages findings selection by viewport page instead of nudging line offset", () => {
@@ -185,7 +185,7 @@ it("renders titled classic findings with green entries and muted dim description
   expect(frame.title).toBe("Findings · Acme Auth Audit");
   expect(frame.counter).toBe("pentest · 1 recorded");
   expect(frame.metaColor).toBe("muted");
-  expect(frame.body.some(line => line.includes(ink.fg("success", "  - Auth bypass [HIGH 8.2]")))).toBe(true);
+  expect(frame.body.some(line => line.includes(ink.fg("success", "  - F01 Auth bypass [HIGH 8.2]")))).toBe(true);
   const detail = frame.body[2]!;
   expect(stripAnsi(detail)).toContain("Skips token check");
   expect(detail).toBe(ink.style(stripAnsi(detail), { fg: "muted", dim: true }));

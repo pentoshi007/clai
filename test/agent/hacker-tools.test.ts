@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,8 @@ import { executeHackerCall, formatHackerOutput, HACKER_ROLE_TOOL_NAMES, prepareH
 import { HackerScopeGuard } from "../../src/agent/subagents/hacker-scope-guard.js";
 import { HackerReferenceGate, supermanReferencePath } from "../../src/agent/subagents/hacker-references.js";
 import { HACKER_ROLES, type HackerSubagentRole } from "../../src/agent/subagents/hacker-types.js";
+import { actionFromUrl, EngagementPolicyEngine } from "../../src/safety/engagement-policy.js";
+import type { EngagementScope } from "../../src/store/scope.js";
 import type { ToolCall, ToolResult } from "../../src/types.js";
 
 const dirs: string[] = [];
@@ -88,6 +90,42 @@ describe("hacker tool preparation and execution", () => {
     await expect(prepareHackerCall(ctx, { name: "turn.end", args: {} })).rejects.toThrow(/Tool denied: turn.end/);
   });
 
+  it("gives shell.exec the run variables and keeps files the child created editable", async () => {
+    const ctx = context("hacker_tester", { requiredReferences: [], authorize: async () => true });
+    const run = vi.fn(async (call: ToolCall) => {
+      if (call.name === "fs.write") writeFileSync(String(call.args.path), String(call.args.content));
+      return ok("done");
+    });
+    await executeHackerCall(ctx, { name: "shell.exec", args: { command: "echo hi", cwd: ctx.runDir } }, run, {});
+    expect(run).toHaveBeenLastCalledWith(expect.anything(), { env: { CLAI_RUN_DIR: ctx.runDir, CLAI_SHARED_DIR: ctx.sharedDir, CLAI_TARGET_DIR: ctx.targetDir } });
+    const notes = join(ctx.sharedDir, "notes.md");
+    await executeHackerCall(ctx, { name: "fs.write", args: { path: notes, content: "one" } }, run, {});
+    expect(run).toHaveBeenLastCalledWith(expect.anything(), {});
+    await expect(executeHackerCall(ctx, { name: "fs.write", args: { path: notes, content: "two" } }, run, {})).resolves.toMatchObject({ ok: true });
+  });
+
+  it("appends the engagement wait to the tool result", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00Z") });
+    try {
+      const engine = new EngagementPolicyEngine();
+      const scope: EngagementScope = { authorizedTargets: ["api.example.test"], maxConcurrency: 1 };
+      const base = context("hacker_tester", { requiredReferences: [], authorize: async () => true });
+      const scopeGuard = new HackerScopeGuard({
+        role: "hacker_tester", targetDir: base.targetDir, runDir: base.runDir, sharedDir: base.sharedDir,
+        ownedSurfaceIds: ["S-001"], sessionId: "sess-1", loadScope: async () => scope, engine,
+      });
+      const held = engine.acquire(scope, actionFromUrl({ url: "https://api.example.test/" }));
+      const probe: ToolCall = { name: "shell.exec", args: { command: "curl https://api.example.test/v1/users" } };
+      const pending = executeHackerCall({ ...base, scopeGuard }, probe, async () => ok("done"), { signal: new AbortController().signal });
+      await vi.advanceTimersByTimeAsync(1500);
+      held.release();
+      const result = await pending;
+      expect(result.output).toBe("done\n\nWaited 1.5 s for the engagement concurrency limit (1 at once).");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reminds about unread required references without blocking the probe", async () => {
     const ctx = context("hacker_tester");
     const probe: ToolCall = { name: "web.fetch", args: { url: "https://api.example.test/" } };
@@ -115,7 +153,10 @@ describe("hacker tool preparation and execution", () => {
     const ctx = context("hacker_tester", { authorize, references: new HackerReferenceGate(["operations.md"]) });
     await expect(executeHackerCall(ctx, { name: "shell.exec", args: { command: "sqlmap -u https://api.example.test/?id=1" } }, execute, {})).rejects.toThrow(/Denied by the session permission policy/);
     expect(authorize).toHaveBeenCalled();
-    await expect(executeHackerCall(ctx, { name: "creds.get", args: { id: "c1" } }, execute, {})).rejects.toThrow(/Denied by the session permission policy/);
+    const signal = new AbortController().signal;
+    const request = { name: "creds.get", args: { id: "c1" } };
+    await expect(executeHackerCall(ctx, request, execute, { signal })).rejects.toThrow(/Denied by the session permission policy/);
+    expect(authorize).toHaveBeenLastCalledWith(request, expect.anything(), { signal });
     const allowed = context("hacker_tester", { authorize: async () => true, references: new HackerReferenceGate(["operations.md"]) });
     await expect(executeHackerCall(allowed, { name: "creds.get", args: { id: "c1" } }, execute, {})).resolves.toMatchObject({ ok: true });
   });

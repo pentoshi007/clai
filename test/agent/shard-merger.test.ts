@@ -24,6 +24,31 @@ const draft = (overrides: Partial<FindingDraft> = {}): FindingDraft => ({
 });
 
 describe("shard merger", () => {
+  it("reports every file it writes so stale-write checks can name the merge", () => {
+    const target = store();
+    const written: string[] = [];
+    mergeShard({
+      store: target, childId: "child-1", attempt: 1, findings: [draft()], evidence: [{ name: "capture.txt", content: "bytes" }],
+      deadEnds: [{ id: "D-1", intent: "probe", vector: "idor", host: "api.example.test", routeTemplate: "/v1/users", principal: "user-a" }], rebuildSurfaces: true, noteWrite: (path) => written.push(path),
+    });
+    const evidence = readFileSync(join(target.targetDir, "evidence", "index.jsonl"), "utf8");
+    const blob = (JSON.parse(evidence.trim()) as { path: string }).path;
+    expect(new Set(written)).toEqual(new Set([
+      join(target.targetDir, "findings", "F-01-idor-on-user-export.md"),
+      join(target.targetDir, blob), join(target.targetDir, "evidence", "index.jsonl"),
+      join(target.targetDir, "dead-ends.jsonl"), join(target.targetDir, "surfaces", "index.md"),
+      target.statePath, target.eventsPath,
+    ]));
+  });
+
+  it("reports the saved state even when appending the merge event fails", () => {
+    const target = store();
+    const written: string[] = [];
+    target.appendEvent = () => { throw new Error("disk full"); };
+    expect(() => mergeShard({ store: target, childId: "child-1", attempt: 1, findings: [draft()], noteWrite: (path) => written.push(path) })).toThrow("disk full");
+    expect(written).toContain(target.statePath);
+  });
+
   it("assigns sequential F-NN ids and dedupes identical findings", () => {
     const target = store();
     const first = mergeShard({ store: target, childId: "child-1", attempt: 1, findings: [draft()] });

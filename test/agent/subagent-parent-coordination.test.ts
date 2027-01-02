@@ -149,10 +149,10 @@ describe("parent waits and follow-ups", () => {
     const { manager, work, messages } = setup();
     const inbox = new SubagentInbox(manager, "parent", messages);
     const run = manager.start({ title: "auth", prompt: "Fix auth", cwd, provider: "openai", model: "test", mode: "implement", scope: normalizeScope(["src/auth"], cwd) });
-    await settle();
+    await vi.waitFor(() => expect(work[0]).toBeDefined(), { timeout: 10_000 });
     if (outcome === "stopped") manager.stop(run.id, undefined, "user");
     work[0]!.resolve(outcome === "paused" ? { status: "paused", reason: "requested", elapsedMs: 1, toolCalls: 1, recentCalls: [] } as unknown as string : HELD);
-    await settle();
+    await vi.waitFor(() => expect(manager.get(run.id)?.integration?.status).toBe("held"), { timeout: 10_000 });
     expect(manager.get(run.id)).toMatchObject({ status: outcome, integration: { status: "held" } });
     acknowledge(manager);
     await inbox.beforeFinal();
@@ -162,7 +162,7 @@ describe("parent waits and follow-ups", () => {
   it("reminds a turn woken by an undelivered result about its unmerged changes", async () => {
     const { manager, work, messages } = setup();
     const run = manager.start({ title: "auth", prompt: "Fix auth", cwd, provider: "openai", model: "test", mode: "implement", scope: normalizeScope(["src/auth"], cwd) });
-    await settle();
+    await vi.waitFor(() => expect(work[0]).toBeDefined(), { timeout: 10_000 });
     work[0]!.resolve(HELD);
     await manager.wait(run.id);
     const woken = new SubagentInbox(manager, "parent", messages);
@@ -175,7 +175,7 @@ describe("parent waits and follow-ups", () => {
     const { manager, work, messages } = setup();
     const inbox = new SubagentInbox(manager, "parent", messages);
     const run = manager.start({ title: "auth", prompt: "Fix auth", cwd, provider: "openai", model: "test", mode: "implement", scope: normalizeScope(["src/auth"], cwd) });
-    await settle();
+    await vi.waitFor(() => expect(work[0]).toBeDefined(), { timeout: 10_000 });
     work[0]!.resolve(HELD);
     await manager.wait(run.id);
     acknowledge(manager);

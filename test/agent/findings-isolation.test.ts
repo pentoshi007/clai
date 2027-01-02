@@ -22,6 +22,9 @@ it.each([true, false])("partitions stable main prefixes and request context (com
       const system = route.buildStableSystemContent(native, "openai", "gpt-4o");
       expect(system).not.toMatch(developerOnly);
       expect(system).toMatch(mainOnly);
+      expect(system).toContain("short, clear title");
+      expect(system).toContain("F01, F02");
+      expect(system).toContain("not its rank");
       expect(route.buildStableSystemContent(native, "openai", "gpt-4o")).toBe(system);
     }
   }

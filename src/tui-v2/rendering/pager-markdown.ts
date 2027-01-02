@@ -71,6 +71,7 @@ export function preparePagerDisplay(
       literalQuotes: options.literalQuotes,
       lineChangeColors: options.lineChangeColors,
       diffLines: options.diffLines,
+      copyLabel: true,
     };
     const ansi = renderMarkdownLines(sanitized, appearance);
     if (ansi.length === 0) {

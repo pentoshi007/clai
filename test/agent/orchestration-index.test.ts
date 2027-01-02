@@ -58,6 +58,7 @@ it("reads portable metadata as single-line data, not additional system sections"
   }));
   const block = loadSubagentIndexBlock([project]);
   expect(block).toContain(entry.id);
+  expect(block).not.toMatch(/start a new subagent|subagent\.start/i);
   expect(block).not.toContain("private-fixture");
   expect(block).not.toContain("PROJECT INSTRUCTIONS");
   expect(block).not.toContain("(cleared)");

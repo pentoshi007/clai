@@ -21,7 +21,7 @@ export const toolRegistry_FILES_2: Record<string, ToolHandler> = {
       requireStringAllowEmpty(args, "oldText"),
       requireStringAllowEmpty(args, "newText"),
       optionalNumber(args, "expectedReplacements"),
-      { confirmed: options?.confirmed },
+      { confirmed: options?.confirmed, fileGuard: options?.fileGuard },
     );
   },
   async "fs.replaceLines"(args, options) {
@@ -40,7 +40,7 @@ export const toolRegistry_FILES_2: Record<string, ToolHandler> = {
       requireNumber(args, "startLine"),
       requireNumber(args, "endLine"),
       content,
-      { confirmed: options?.confirmed },
+      { confirmed: options?.confirmed, fileGuard: options?.fileGuard },
     );
   },
   async "fs.append"(args, options) {
@@ -52,6 +52,7 @@ export const toolRegistry_FILES_2: Record<string, ToolHandler> = {
           "start" | "end" | undefined,
         expectedPriorBytes: optionalNumber(args, "expectedPriorBytes"),
         confirmed: options?.confirmed,
+        fileGuard: options?.fileGuard,
       },
     );
   },
@@ -59,7 +60,7 @@ export const toolRegistry_FILES_2: Record<string, ToolHandler> = {
     return fsDelete(
       requireString(args, "path"),
       typeof args.recursive === "boolean" ? args.recursive : undefined,
-      { confirmed: options?.confirmed },
+      { confirmed: options?.confirmed, fileGuard: options?.fileGuard },
     );
   },
 };

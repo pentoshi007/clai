@@ -82,38 +82,29 @@ const refused = (
 const runPrompts = async (
   input: ToolAuthorizationInput,
   ports: ToolAuthorizationPorts,
+  forceConfirm: boolean,
+  network: boolean,
 ): Promise<ToolAuthorizationOutcome> => {
-  input.parentSignal.throwIfAborted();
-  const needsPentestAuth =
-    isPentestToolCall(input.call) &&
-    !getConfig().pentestAuthorized &&
-    !ports.session.pentestAuthorized.value;
-  const authorized = await ensurePentestAuthorization(
-    input.call,
-    ports.autoConfirm,
-    ports.session,
-    ports.confirmPort,
-  );
-  restoreInteractiveStdin();
-  if (!authorized) {
-    return refused(input, ports, "Pentest authorization not confirmed.");
+  const { call, parentSignal: signal } = input;
+  const { session, confirmPort, autoConfirm } = ports;
+  signal.throwIfAborted();
+  const origin = { requester: "main" as const, signal };
+  const pentestJustConfirmed = network && !getConfig().pentestAuthorized && !session.pentestAuthorized.value;
+  if (pentestJustConfirmed) {
+    const authorized = await ensurePentestAuthorization(call, autoConfirm, session, confirmPort, origin);
+    restoreInteractiveStdin();
+    signal.throwIfAborted();
+    if (!authorized) return refused(input, ports, "Pentest authorization not confirmed.");
   }
-
-  const forceConfirm = requiresPathConfirmation(input.call);
-  if ((input.level !== "confirm" && !forceConfirm) || (needsPentestAuth && !forceConfirm)) {
-    return { kind: "proceed", pentestJustConfirmed: needsPentestAuth };
+  if (input.level === "confirm" || forceConfirm) {
+    const confirmed = await confirmToolExecution(call, !forceConfirm && autoConfirm, session, confirmPort, {
+      ...origin, forceConfirm, reason: input.reason,
+    });
+    restoreInteractiveStdin();
+    signal.throwIfAborted();
+    if (!confirmed) return refused(input, ports, "Cancelled.");
   }
-
-  const confirmed = await confirmToolExecution(
-    input.call,
-    forceConfirm ? false : ports.autoConfirm,
-    ports.session,
-    ports.confirmPort,
-    { forceConfirm, reason: input.reason },
-  );
-  restoreInteractiveStdin();
-  if (!confirmed) return refused(input, ports, "Cancelled.");
-  return { kind: "proceed", pentestJustConfirmed: false };
+  return { kind: "proceed", pentestJustConfirmed };
 };
 
 export const authorizeToolExecution = async (
@@ -121,9 +112,13 @@ export const authorizeToolExecution = async (
   ports: ToolAuthorizationPorts,
 ): Promise<ToolAuthorizationOutcome> => {
   if (input.level === "block") return blockedByClassifier(input, ports);
+  input.parentSignal.throwIfAborted();
+  const network = isPentestToolCall(input.call);
+  const forceConfirm = requiresPathConfirmation(input.call);
+  if (!network && !forceConfirm && input.level === "safe") return { kind: "proceed", pentestJustConfirmed: false };
   const releasePrompt = await ports.acquirePrompt();
   try {
-    return await runPrompts(input, ports);
+    return await runPrompts(input, ports, forceConfirm, network);
   } finally {
     releasePrompt();
   }

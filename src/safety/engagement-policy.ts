@@ -3,6 +3,7 @@ import { canonicalScopePath, type ScopePhase } from "../store/scope-config.js";
 import type { EngagementScope } from "../store/scope.js";
 import { isAddressScopeRule, targetMatchesScopeRules } from "../store/scope-targets.js";
 import { isReadOnlyShellCall } from "../tools/read-only-shell.js";
+import { shellActionText } from "./shell-execution.js";
 import { isBlockedAddress } from "../tools/web/ssrf-guard.js";
 import type { ToolCall } from "../types.js";
 import {
@@ -140,10 +141,32 @@ export interface PolicyLease {
   release: () => void;
 }
 
+export type ReadyPolicyLease = PolicyLease & { readonly waitedMs: number };
+
+type EngagementLimit = "concurrency" | "rate";
+
+interface ReadyWaiter {
+  readonly scope: EngagementScope;
+  readonly action: EngagementAction;
+  readonly queuedAt: number;
+  readonly grant: (lease: ReadyPolicyLease) => void;
+}
+
+const idleRelease = (): void => undefined;
+
+const limitReached = (limit: EngagementLimit): string => `engagement ${limit} limit reached`;
+
+function limitThatNeverFrees(scope: EngagementScope): EngagementLimit | undefined {
+  if (scope.maxConcurrency !== undefined && scope.maxConcurrency < 1) return "concurrency";
+  return scope.maxRate === 0 ? "rate" : undefined;
+}
+
 export class EngagementPolicyEngine {
   private tokens = Number.POSITIVE_INFINITY;
   private lastRefill: number | undefined;
   private active = 0;
+  private readonly waiters: ReadyWaiter[] = [];
+  private refillTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -163,17 +186,12 @@ export class EngagementPolicyEngine {
     return true;
   }
 
-  acquire(scope: EngagementScope | undefined, action: EngagementAction): PolicyLease {
-    const now = this.now();
-    const decision = evaluateEngagementAction(scope, action, now);
-    const idle = () => undefined;
-    if (!decision.allowed || !scope || decision.exempt) return { decision, release: idle };
-    if (this.active >= (scope.maxConcurrency ?? Number.POSITIVE_INFINITY)) {
-      return { decision: { ...decision, allowed: false, reason: "engagement concurrency limit reached" }, release: idle };
-    }
-    if (!this.charge(scope.maxRate, now)) {
-      return { decision: { ...decision, allowed: false, reason: "engagement rate limit reached" }, release: idle };
-    }
+  private admit(scope: EngagementScope, now: number): EngagementLimit | undefined {
+    if (this.active >= (scope.maxConcurrency ?? Number.POSITIVE_INFINITY)) return "concurrency";
+    return this.charge(scope.maxRate, now) ? undefined : "rate";
+  }
+
+  private lease(decision: PolicyDecision): PolicyLease {
     this.active += 1;
     let released = false;
     return {
@@ -182,8 +200,71 @@ export class EngagementPolicyEngine {
         if (released) return;
         released = true;
         this.active -= 1;
+        this.serveWaiters();
       },
     };
+  }
+
+  acquire(scope: EngagementScope | undefined, action: EngagementAction): PolicyLease {
+    const now = this.now();
+    const decision = evaluateEngagementAction(scope, action, now);
+    if (!decision.allowed || !scope || decision.exempt) return { decision, release: idleRelease };
+    const limit = this.admit(scope, now);
+    if (limit) return { decision: { ...decision, allowed: false, reason: limitReached(limit) }, release: idleRelease };
+    return this.lease(decision);
+  }
+
+  acquireReady(scope: EngagementScope | undefined, action: EngagementAction, signal: AbortSignal): Promise<ReadyPolicyLease> {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    const now = this.now();
+    const decision = evaluateEngagementAction(scope, action, now);
+    if (!decision.allowed || !scope || decision.exempt) return Promise.resolve({ decision, release: idleRelease, waitedMs: 0 });
+    const closed = limitThatNeverFrees(scope);
+    if (closed) return Promise.resolve({ decision: { ...decision, allowed: false, reason: limitReached(closed) }, release: idleRelease, waitedMs: 0 });
+    if (!this.waiters.length && !this.admit(scope, now)) return Promise.resolve({ ...this.lease(decision), waitedMs: 0 });
+    return this.enqueue(scope, action, now, signal);
+  }
+
+  private enqueue(scope: EngagementScope, action: EngagementAction, queuedAt: number, signal: AbortSignal): Promise<ReadyPolicyLease> {
+    return new Promise((resolve, reject) => {
+      const cancel = () => {
+        this.waiters.splice(this.waiters.indexOf(waiter), 1);
+        this.serveWaiters();
+        reject(signal.reason);
+      };
+      const waiter: ReadyWaiter = {
+        scope, action, queuedAt,
+        grant: (lease) => {
+          signal.removeEventListener("abort", cancel);
+          resolve(lease);
+        },
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      this.waiters.push(waiter);
+      this.serveWaiters();
+    });
+  }
+
+  private serveWaiters(): void {
+    clearTimeout(this.refillTimer);
+    this.refillTimer = undefined;
+    for (let head = this.waiters[0]; head; head = this.waiters[0]) {
+      const now = this.now();
+      const decision = evaluateEngagementAction(head.scope, head.action, now);
+      const limit = decision.allowed ? this.admit(head.scope, now) : undefined;
+      if (limit) {
+        if (limit === "rate") this.refillTimer = setTimeout(() => this.serveWaiters(), this.nextTokenMs(head.scope));
+        return;
+      }
+      this.waiters.shift();
+      const lease = decision.allowed ? this.lease(decision) : { decision, release: idleRelease };
+      head.grant({ ...lease, waitedMs: now - head.queuedAt });
+    }
+  }
+
+  private nextTokenMs(scope: EngagementScope): number {
+    const rate = scope.maxRate ?? Number.POSITIVE_INFINITY;
+    return Math.max(1, Math.ceil(((1 - this.tokens) / rate) * 1_000));
   }
 }
 
@@ -234,7 +315,7 @@ interface BareTarget {
 
 function bareTargets(command: string): BareTarget[] {
   return [...command.matchAll(
-    /(?:^|[\s'"=(,])((?:[a-z0-9-]+\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::(\d{1,5}))?(?=[\s'"),;]|$)/gi,
+    /(?:^|[\s'"=(,@])((?:[a-z0-9-]+\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::(\d{1,5}))?(?=[\s'"),;]|$)/gi,
   )]
     .map((match) => {
       const target = match[1];
@@ -337,21 +418,19 @@ export function evaluateInteractiveEngagementInput(
   };
 }
 
-export function engagementActionForToolCall(call: ToolCall): EngagementAction | undefined {
-  return isReadOnlyShellCall(call) ? undefined : shellEngagementAction(call);
+function engagementCommand(call: ToolCall): string | undefined {
+  if (call.name !== "shell.exec" && call.name !== "terminal.start" && call.name !== "terminal.send") return;
+  if (isReadOnlyShellCall(call)) return;
+  const command = call.name === "terminal.send" ? call.args.text : call.args.command;
+  return shellActionText(String(command ?? ""));
 }
 
-function shellEngagementAction(call: ToolCall): EngagementAction | undefined {
-  if (
-    call.name !== "shell.exec" &&
-    call.name !== "terminal.start" &&
-    call.name !== "terminal.send"
-  ) {
-    return undefined;
-  }
-  const command = String(
-    call.name === "terminal.send" ? call.args.text ?? "" : call.args.command ?? "",
-  );
+export function engagementActionForToolCall(call: ToolCall): EngagementAction | undefined {
+  const command = engagementCommand(call);
+  return command ? shellEngagementAction(call, command) : undefined;
+}
+
+function shellDestinations(call: ToolCall, command: string) {
   const urlToken = command.match(/https?:\/\/[^\s'"<>]+/i)?.[0];
   const parsedUrl = urlToken ? safeParseUrl(urlToken) : undefined;
   const namesRemoteTarget =
@@ -360,71 +439,42 @@ function shellEngagementAction(call: ToolCall): EngagementAction | undefined {
     /\b(?:curl|wget|httpie|nmap|masscan|nikto|nuclei|ffuf|gobuster|sqlmap|hydra|metasploit|msfconsole|dig|nslookup|host|ping|traceroute|tracepath|nc|netcat|telnet|ssh|ftp|openssl\s+s_client|rm\s+-rf|mkfs|shutdown|reboot|crontab|launchctl|systemctl\s+enable|schtasks|reverse.shell|exploit|payload)\b/i.test(command);
 
   const candidates = namesRemoteTarget ? bareTargets(command) : [];
-  const bareTarget = candidates.at(-1);
-  const url = parsedUrl ? urlToken : undefined;
-  const host = parsedUrl ? parsedUrl.hostname : bareTarget?.target;
-  if (!host) return undefined;
-  const method =
-    /\bcurl\b[^\n]*\s-X\s+([A-Z]+)/i.exec(command)?.[1] ?? "GET";
-  if (
-    isLoopbackScopeTarget(host) &&
-    /^(?:GET|HEAD|OPTIONS)$/i.test(method) &&
-    candidates.every((candidate) => isLoopbackScopeTarget(candidate.target))
-  ) {
-    return undefined;
-  }
+  return { candidates, url: urlToken, parsedUrl };
+}
+
+function shellIntent(command: string): Pick<EngagementAction, "phase" | "capability"> {
   const destructive = /\b(?:rm\s+-rf|mkfs|dd\s+if=|shutdown|reboot|drop\s+(?:database|table)|delete\s+from)\b/i.test(command);
   const persistence = /\b(?:crontab|launchctl|systemctl\s+enable|schtasks|authorized_keys|startup|persistence)\b/i.test(command);
   const exploitation = /\b(?:sqlmap|hydra|metasploit|msfconsole|exploit|payload|reverse.shell|csrf|xss|union\s+select)\b/i.test(command);
   const authentication = /\b(?:login|auth|password|credential|jwt|session|hydra)\b/i.test(command);
-  const phase: EngagementPhase = destructive || persistence
-    ? "post-exploitation"
-    : exploitation
-      ? "exploitation"
-      : authentication
-        ? "authentication"
-        : "enumeration";
-  const capability: ActionCapability = destructive
-    ? "destructive"
-    : persistence
-      ? "persistence"
-      : exploitation
-        ? "exploitation"
-        : authentication
-          ? "authentication"
-          : "active-enumeration";
-  return {
-    target: host,
-    ...(parsedUrl
-      ? {
-          url: url,
-          port: Number(parsedUrl.port || (parsedUrl.protocol === "https:" ? 443 : 80)),
-          path: parsedUrl.pathname,
-        }
-      : bareTarget?.port !== undefined
-        ? { port: bareTarget.port }
-        : {}),
-    method,
-    phase,
-    capability,
-  };
+  if (destructive) return { phase: "post-exploitation", capability: "destructive" };
+  if (persistence) return { phase: "post-exploitation", capability: "persistence" };
+  if (exploitation) return { phase: "exploitation", capability: "exploitation" };
+  if (authentication) return { phase: "authentication", capability: "authentication" };
+  return { phase: "enumeration", capability: "active-enumeration" };
+}
+
+function shellEngagementAction(call: ToolCall, command: string): EngagementAction | undefined {
+  const { candidates, url, parsedUrl } = shellDestinations(call, command);
+  const bareTarget = candidates.at(-1);
+  const target = parsedUrl?.hostname ?? bareTarget?.target;
+  if (!target) return;
+  const method = /\bcurl\b[^\n]*\s-X\s+([A-Z]+)/i.exec(command)?.[1] ?? "GET";
+  const localRead = isLoopbackScopeTarget(target) && /^(?:GET|HEAD|OPTIONS)$/i.test(method);
+  if (localRead && candidates.every(candidate => isLoopbackScopeTarget(candidate.target))) return;
+  const action = { target, method, ...shellIntent(command) };
+  if (!parsedUrl) return { ...action, port: bareTarget?.port };
+  const port = Number(parsedUrl.port || (parsedUrl.protocol === "https:" ? 443 : 80));
+  return { ...action, url, port, path: parsedUrl.pathname };
 }
 
 export function engagementActionsForToolCall(
   call: ToolCall,
 ): EngagementAction[] {
-  const primary = engagementActionForToolCall(call);
+  const command = engagementCommand(call);
+  if (!command) return [];
+  const primary = shellEngagementAction(call, command);
   if (!primary) return [];
-  if (
-    call.name !== "shell.exec" &&
-    call.name !== "terminal.start" &&
-    call.name !== "terminal.send"
-  ) {
-    return [primary];
-  }
-  const command = String(
-    call.name === "terminal.send" ? call.args.text ?? "" : call.args.command ?? "",
-  );
   const urlTargets = [...command.matchAll(/https?:\/\/[^\s'"<>]+/gi)]
     .map((match): BareTarget | undefined => {
       const parsed = safeParseUrl(match[0]);

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCompositionRoot, type AppServices } from "../../src/ui-core/bootstrap/composition-root.js";
+import { resolveUiChoice } from "../../src/ui-core/bootstrap/ui-selection.js";
 import { createTurnOutcome } from "../../src/agent/turn-outcome.js";
 import type { AgentPort, RunTurnHandlers, RunTurnRequest } from "../../src/app/ports/agent-port.js";
 import { RuntimeViewManager } from "../../src/session-runtime/view-manager.js";
@@ -40,6 +41,50 @@ function fixture(agent?: AgentPort) {
   const attach = (id: string, columns = 120, rows = 40): void => manager.receive({ type: "view-attach", clientId: id, columns, rows, terminal: { ui: "classic", env: { TERM: "xterm-256color" } } });
   return { bridge, manager, shared, mounted, attach, run };
 }
+
+function attachViews(manager: RuntimeViewManager, platform: NodeJS.Platform) {
+  const tty = { platform, stdoutIsTTY: true, stdinIsTTY: true, columns: 120, rows: 40 };
+  for (const clientId of ["classic", "tui"]) {
+    const ui = resolveUiChoice({ ui: clientId }, {}, tty);
+    expect(ui).toBe(platform === "win32" ? "classic" : clientId);
+    if (ui === "noninteractive") throw new Error("expected interactive view");
+    manager.receive({ type: "view-attach", clientId, columns: tty.columns, rows: tty.rows, terminal: { ui, env: { TERM: "xterm-256color" } } });
+  }
+}
+
+describe.each(["linux", "darwin", "win32"] as const)("%s orchestration attachments", platform => {
+  it.each(["developer", "hacker"] as const)("shares %s mode, keeps Ultra and cancels the right worker prompt", async identity => {
+    const { manager, shared, mounted } = fixture();
+    shared.session.setIdentity(identity);
+    attachViews(manager, platform);
+    await vi.waitFor(() => expect(mounted).toHaveLength(2));
+    const classic = mounted[0]!.services;
+    const other = mounted[1]!.services;
+    expect(other.session.identity).toBe(identity);
+    expect(await classic.commands.dispatch({ name: "effort", args: "ultra" })).toBe(true);
+    expect(other.session.subagents.enabled).toBe(true);
+    expect(other.session.subagents).toBe(classic.session.subagents);
+    expect(await other.commands.dispatch({ name: "orchestration", args: "off" })).toBe(true);
+    expect(classic.session.subagents.enabled).toBe(false);
+    expect(classic.session.getState().thinking).toMatchObject({ enabled: true, ultra: true });
+    expect(await other.commands.dispatch({ name: "orchestration", args: "on" })).toBe(true);
+    expect(classic.session.subagents.enabled).toBe(true);
+    const controller = new AbortController();
+    const requester = { number: 2, title: "Review" };
+    const grant = manager.confirm.confirmPentest(undefined, { requester, signal: controller.signal });
+    const prompt = { kind: "confirm", request: { kind: "pentest", requester } };
+    await vi.waitFor(() => expect(other.overlay.getState()).toMatchObject(prompt));
+    expect(classic.overlay.isOpen()).toBe(false);
+    await manager.detach("tui");
+    await vi.waitFor(() => expect(classic.overlay.getState()).toMatchObject(prompt));
+    controller.abort();
+    await expect(grant).resolves.toBe(false);
+    expect(classic.overlay.isOpen()).toBe(false);
+    expect(await classic.commands.dispatch({ name: "orchestration", args: "off" })).toBe(true);
+    expect(shared.session.subagents.enabled).toBe(false);
+    expect(shared.session.getState().thinking).toMatchObject({ enabled: true, ultra: true });
+  });
+});
 
 describe("independent attachment views", () => {
   it("carries Windows Terminal truecolor through the attachment frame into Classic view services", async () => {

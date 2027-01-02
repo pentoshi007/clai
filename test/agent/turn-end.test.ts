@@ -6,7 +6,18 @@ import { getToolDefinitions, RUNNER_META_TOOL_NAMES } from "../../src/tools/defi
 import { isQuietMetaTool } from "../../src/app/adapters/quiet-meta-tools.js";
 import { finalizeTurn } from "../../src/agent/turn/finalizer.js";
 import { runMetaTool, type MetaToolPorts } from "../../src/agent/turn/tool-execution/meta-tools.js";
-import { TURN_END_MAX_REMINDERS } from "../../src/agent/turn-end.js";
+import { TURN_END_MAX_REMINDERS, turnEndFallbackText } from "../../src/agent/turn-end.js";
+
+it("accepts advertised short stop reasons in strict tool schemas", () => {
+  const tool = getToolDefinitions().find(entry => entry.name === "turn.end");
+  expect(tool?.parameters).toMatchObject({ properties: { reason: { enum: expect.arrayContaining(["1", "2", "3", "4", "followup_on_existing_work"]) } } });
+});
+
+it("does not announce assessment closure when only the requested work is complete", () => {
+  const text = turnEndFallbackText({ reason: "followup_on_existing_work", summary: "" });
+  expect(text).not.toMatch(/assessment closed/i);
+  expect(text).toContain("requested");
+});
 
 describe("turn.end scoping", () => {
   it("keeps turn.end out of RUNNER_META_TOOL_NAMES and quiet meta tools while registering its schema", () => {

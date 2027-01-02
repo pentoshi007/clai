@@ -25,19 +25,19 @@ const REASON_LABELS: Readonly<Record<TurnEndReason, string>> = {
   exhaustive_no_findings: "1 (exhaustive_no_findings): all in-scope surfaces tested with all techniques/research; no real-impact in-scope issue exists.",
   exhaustive_all_found: "2 (exhaustive_all_found): all in-scope surfaces and severities exhaustively tested; all discoverable vulnerabilities found (<2% chance missed).",
   only_human_blockers: "3 (only_human_blockers): 100% of self-testable in-scope surfaces/variations covered; only human-assistance blockers remain.",
-  followup_on_existing_work: "4 (followup_on_existing_work): answered a question, report, confirmation, or assistance request on existing work; no new security testing requested.",
+  followup_on_existing_work: "4 (followup_on_existing_work): answered a question/report/confirmation/assistance request on existing work, or finished the specific task(s) the user explicitly requested without starting unrequested extra work.",
 };
 
 export const TURN_END_TOOL_OPTIONS_TEXT = [
   `1. exhaustive_no_findings (or "1") — all in-scope surfaces are fully tested within scope/rules with all applicable techniques, methods, variants, and research; finding any real-impact in-scope issue is impossible or does not exist, and nothing remains.`,
   `2. exhaustive_all_found (or "2") — all in-scope surfaces and applicable severity levels are exhaustively tested within scope/rules; all discoverable vulnerabilities are found and verified (<2% chance another researcher/agent finds one you missed), and nothing remains.`,
   `3. only_human_blockers (or "3") — 100% of self-testable in-scope surfaces and variations within scope/rules are covered; every remaining item strictly requires human assistance you cannot perform yourself.`,
-  `4. followup_on_existing_work (or "4") — user asked a question, confirmation, CVSS/impact/payout assessment, report writing/editing, summary, or assistance on already existing work; no new security testing was requested.`,
+  `4. followup_on_existing_work (or "4") — user asked a question, confirmation, CVSS/impact/payout assessment, report writing/editing, summary, or assistance on already existing work, OR explicitly asked for only specific task(s) (even when more testing could be done) and those requested task(s) are finished; no further unrequested work was asked.`,
 ].join("\n");
 
 export const TURN_END_REMINDER_TEXT = [
-  `You tried to stop without calling ${TURN_END_TOOL_NAME}. This gate enforces autonomy on active security testing — NOT on questions, confirmations, report writing/edits, or assistance on existing completed work.`,
-  `If the user only asked about or requested help with existing work (or a prior turn already closed with only_human_blockers and the user neither unblocked a prerequisite nor asked for new testing), do NOT restart testing or burn tokens on repetitive checks — send your answer together with ${TURN_END_TOOL_NAME}({"reason":"4","summary":"..."}).`,
+  `You tried to stop without calling ${TURN_END_TOOL_NAME}. This gate enforces autonomy on active end-to-end security testing — NOT on questions, confirmations, report writing/edits, assistance on existing completed work, or turns explicitly scoped to specific task(s).`,
+  `If the user only asked about/for help with existing work, explicitly asked to do only specific task(s) that are now finished (even if more testing could be done beyond what they asked), or a prior turn already closed with only_human_blockers and the user neither unblocked a prerequisite nor asked for new testing, do NOT start extra unrequested work or burn tokens on repetitive checks — send your answer together with ${TURN_END_TOOL_NAME}({"reason":"4","summary":"..."}).`,
   `Otherwise, if none of the 4 conditions below truly applies, continue active testing now with your next tool call. If one applies, emit your final response text TOGETHER with ${TURN_END_TOOL_NAME}({"reason":"...","summary":"..."}) in the same response:`,
   TURN_END_TOOL_OPTIONS_TEXT,
   "Only during active testing: if you found a new unescalated issue, try to escalate/chain it to higher real impact within scope/rules before documenting and moving on.",
@@ -198,5 +198,7 @@ export function readAcceptedTurnEnd(call: ToolCall, ok: boolean): TurnEndSummary
 }
 
 export function turnEndFallbackText(accepted: TurnEndSummary): string {
-  return accepted.summary || `Assessment closed (${REASON_LABELS[accepted.reason]})`;
+  if (accepted.summary) return accepted.summary;
+  if (accepted.reason === "followup_on_existing_work") return "The requested follow-up or scoped task is complete.";
+  return `Assessment closed (${REASON_LABELS[accepted.reason]})`;
 }

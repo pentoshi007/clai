@@ -7,6 +7,8 @@ const INLINE_LINES = 1_024;
 const INLINE_LINE_CHARS = 8_192;
 const EXCERPT_CHARS = 384;
 const EXCERPT_LINES = 5;
+const CHUNK_LINES = 200;
+const CHUNK_CHARS = 16_384;
 
 export function fitsInlineResponse(text: string): boolean {
   if (text.length > INLINE_CHARS) return false;
@@ -29,6 +31,37 @@ export function responseEdges(text: string): { head: string; tail: string } {
   const head = graphemeSlice(text, 0, EXCERPT_CHARS).split("\n", EXCERPT_LINES).join("\n");
   const tail = graphemeSlice(text, Math.max(0, text.length - EXCERPT_CHARS)).trimEnd().split("\n").slice(-EXCERPT_LINES).join("\n");
   return { head: cleanExcerpt(head).trimEnd(), tail: cleanExcerpt(tail).trimStart() };
+}
+
+function linePieces(line: string): string[] {
+  const pieces: string[] = [];
+  let start = 0;
+  while (line.length - start > CHUNK_CHARS) {
+    const split = start + CHUNK_CHARS - Number(/[\uD800-\uDBFF]/.test(line[start + CHUNK_CHARS - 1]!));
+    pieces.push(line.slice(start, split));
+    start = split;
+  }
+  pieces.push(line.slice(start));
+  return pieces;
+}
+
+export function responseChunks(text: string): string[] {
+  const chunks: string[] = [];
+  let lines: string[] = [];
+  let size = 0;
+  for (const line of sanitizeDisplayText(text).split("\n")) {
+    for (const piece of linePieces(line)) {
+      if (lines.length === CHUNK_LINES || size + piece.length > CHUNK_CHARS) {
+        chunks.push(lines.join("\n"));
+        lines = [];
+        size = 0;
+      }
+      lines.push(piece);
+      size += piece.length + 1;
+    }
+  }
+  chunks.push(lines.join("\n"));
+  return chunks;
 }
 
 export function responseSearchExcerpt(text: string, matches: readonly TranscriptMatch[], index: number): string {
