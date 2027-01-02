@@ -25,11 +25,13 @@ See [recon and surface expansion](recon-surface.md#functional-sibling-hosts-and-
 
 ## What the program expects and pays for (read before testing)
 
-Scope tells you where you may test; the program description, severity taxonomy, reward table, VRT/impact examples, known issues and invalid-class list tell you what the company actually wants and will pay for. Read them before the first probe and record them verbatim in `scope.md` or the ledger:
+Scope tells you where you may test; the program description, severity taxonomy, reward table, VRT/impact examples, known issues, invalid-class list, relevancy guidelines and submission guidelines tell you what the company actually wants, will pay for and how to submit without rejection. Read them before the first probe and record them verbatim in `scope.md`:
 
 - **Accepted classes and impact examples:** the vulnerability types and demonstrated impacts the program lists as eligible (e.g., account takeover, SQLi, SSRF to metadata, stored XSS to admin) and the severity/payout mapping.
 - **Explicitly rejected or low-value classes:** known issues, out-of-scope vulnerability types, self-XSS, open redirect alone, hygiene and best-practice gaps — record them so you do not burn budget or submit something that will be marked not applicable.
 - **Program-specific wording:** how the program describes accepted impact and severity, so reports map to its own language and taxonomy.
+- **Relevancy guidelines:** what the program considers relevant and rewardable — required impact, affected data or users, out-of-scope vulnerability types, duplicate policy and any "not applicable" criteria — so candidates are judged against the program's own bar before investing in them.
+- **Submission guidelines:** the program's required submission channel, report format and fields, required proof (PoC, reproduction steps, impact statement, screenshots or video) and the reasons reports get rejected (missing impact, out-of-scope asset, known issue, duplicate, hygiene-only, non-reproducible) — record them so the report passes triage on the first try.
 
 In scope is not the same as payable: even medium/high issues without genuine company risk or matching program expectations drop to low/info/N/A (never submit intended behavior or trivial test data). Prioritize accepted classes first while still recording every severity, and when a finding misses an accepted class, note what stronger impact would make it payable. Keep this list in mind during recon, testing, triage and report writing.
 

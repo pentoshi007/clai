@@ -22,7 +22,7 @@ The core skill mandates one folder per target. Use this layout unless the user o
 
 ```text
 <target>/
-  scope.md          # program rules verbatim, in/out scope, reward/impact rules, rate limits
+  scope.md          # all program guidelines verbatim: in/out scope, exclusions, expected/payable findings, relevancy, submission, rate limits
   instructions.md   # accounts and constraints; credentials by secure reference only
   ledger.md         # live working ledger AND checkpoints (no separate checkpoint.md)
   plan.md           # big/significant targets only: phase-wise plan after recon, before testing
@@ -45,7 +45,7 @@ Single-source-of-truth, sealed `submission/`, and MCP-first rules live in `SKILL
 
 Treat scope as a machine-checkable allowlist, not a paragraph you remember: apex domains, wildcards, CIDRs, and explicit exclusions, with deny winning over allow and default-deny for anything unlisted. Extract the operator's explicit constraints as deny/allow rules with concrete targets filled in — never deictic wording like "current target"; never invent a constraint the request did not state; when unsure whether an operation is allowed, treat it as deny. Check every new host, redirect target, and callback destination against it before the request leaves — including hosts discovered mid-chain (a redirect or SSRF hop does not inherit scope). Audit finished PoCs for out-of-scope hosts before reporting. When scope language is ambiguous, resolve it before acting on the uncertain asset and continue independent in-scope work meanwhile.
 
-Program accepted classes, impact examples, severity/payout taxonomy, known issues, and invalid classes go in `scope.md` before the first request ([bug bounty](bug-bounty.md#what-the-program-expects-and-pays-for-read-before-testing)).
+All program guidelines go in `scope.md` before the first request: in-scope and out-of-scope assets, exclusions and invalid classes, known issues, expected/payable findings (accepted classes, impact examples, severity/payout taxonomy, reward tables and payout floors on bug bounty), relevancy guidelines, submission guidelines (how to submit and what the report must contain to avoid rejection), rate limits, testing windows, credentials and disclosure rules ([bug bounty](bug-bounty.md#what-the-program-expects-and-pays-for-read-before-testing)).
 
 **Read-only by default.** Hunting and validation default to non-state-changing operations. State-changing proof (writes, deletes, purchases, cache purges, exercising found credentials) requires the engagement to allow it explicitly; when in doubt, prove with controlled assets you created. Reports are never auto-submitted where the workflow requires operator approval.
 
@@ -75,7 +75,7 @@ The plan is the engagement's route through the whole map:
 
 ## Learn before you hunt (pre-hunt intelligence)
 
-Before testing, read the program's accepted classes, impact examples, severity/payout taxonomy, known issues and invalid classes, and record them in `scope.md` or the ledger ([bug bounty](bug-bounty.md#what-the-program-expects-and-pays-for-read-before-testing)). Check disclosed reports and hacktivity for the program and stack, fingerprint exact versions/builds, read advisories and fix diffs for the anti-pattern, and study the developers' mental model (new features, integrations, migrations, admin/support tooling). Hunt clusters: when bug A confirms, sweep the same feature under other roles, the same pattern on other endpoints, and the same developer-era code. Start wide to find the soft branch, then go deep with the ladder. Keep one target note with roles, features, objects, and open questions; that note plus the ledger is your memory across sessions and compactions.
+Before testing, read all program guidelines — in-scope and out-of-scope assets, exclusions and invalid classes, known issues, expected/payable findings (accepted classes, impact examples, severity/payout taxonomy, reward tables and payout floors on bug bounty), relevancy guidelines, submission guidelines (how to submit and what the report must contain to avoid rejection), rate limits, testing windows, credentials and disclosure rules — and record them verbatim in `scope.md` ([bug bounty](bug-bounty.md#what-the-program-expects-and-pays-for-read-before-testing)). Check disclosed reports and hacktivity for the program and stack, fingerprint exact versions/builds, read advisories and fix diffs for the anti-pattern, and study the developers' mental model (new features, integrations, migrations, admin/support tooling). Hunt clusters: when bug A confirms, sweep the same feature under other roles, the same pattern on other endpoints, and the same developer-era code. Start wide to find the soft branch, then go deep with the ladder. Keep one target note with roles, features, objects, and open questions; that note plus the ledger is your memory across sessions and compactions.
 
 ## A lightweight working ledger
 
