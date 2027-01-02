@@ -15,6 +15,7 @@ export interface PermissionSegment {
 export interface PermissionSyntax {
   readonly segments: readonly PermissionSegment[];
   readonly uncertain: boolean;
+  readonly cwdUncertain: boolean;
   readonly successChain: boolean;
 }
 
@@ -47,6 +48,7 @@ interface LexState {
   quotedWord: boolean;
   bodiesUnknown: boolean;
   uncertain: boolean;
+  cwdUncertain: boolean;
   successChain: boolean;
   piped: boolean;
   posixShell: boolean;
@@ -186,6 +188,7 @@ function consumeHeredocBodies(command: string, start: number, state: LexState): 
     attachHeredoc(state, heredoc, body.text);
     if (!body.terminated) {
       state.uncertain = true;
+      state.cwdUncertain = true;
       return command.length;
     }
     position = body.next;
@@ -194,10 +197,15 @@ function consumeHeredocBodies(command: string, start: number, state: LexState): 
 }
 
 function consumeNewline(command: string, index: number, state: LexState): number {
-  state.successChain = false;
   flushSegment(state, false);
   state.delimiterFor = undefined;
-  return state.heredocs.length ? consumeHeredocBodies(command, index + 1, state) : index;
+  if (!state.heredocs.length) {
+    state.successChain = false;
+    return index;
+  }
+  const next = consumeHeredocBodies(command, index + 1, state);
+  if (command.slice(next + 1).trim()) state.successChain = false;
+  return next;
 }
 
 function consumeQuoted(state: LexState, char: string): void {
@@ -225,8 +233,19 @@ function consumeSeparator(char: string, next: string | undefined, index: number,
   return next === char || (char === "|" && next === "&") ? index + 1 : index;
 }
 
+function isBrace(char: string): boolean {
+  return char === "{" || char === "}";
+}
+
+function endsToken(next: string | undefined): boolean {
+  return next === undefined || /[\s;|&]/.test(next);
+}
+
 function appendWordChar(char: string, next: string | undefined, state: LexState): void {
-  if (char === "{" || char === "}") state.uncertain = true;
+  if (isBrace(char)) {
+    state.uncertain = true;
+    state.cwdUncertain ||= !state.started && endsToken(next);
+  }
   if (char === "~" && !state.started) {
     state.homeExpansion = true;
     state.dynamic ||= Boolean(next && next !== "/" && !/\s/.test(next));
@@ -259,6 +278,7 @@ function consumeUnquotedChar(command: string, index: number, state: LexState): n
   }
   if (GROUP_CHARS.has(char)) {
     state.uncertain = true;
+    state.cwdUncertain = true;
     flushSegment(state, false);
     return index;
   }
@@ -269,8 +289,10 @@ function consumeUnquotedChar(command: string, index: number, state: LexState): n
 function consumeEscape(next: string | undefined, state: LexState): void {
   state.started = true;
   state.quotedWord = true;
-  if (next === undefined) state.uncertain = true;
-  else if (next !== "\n") state.word += next;
+  if (next === undefined) {
+    state.uncertain = true;
+    state.cwdUncertain = true;
+  } else if (next !== "\n") state.word += next;
 }
 
 function consumeAnsiCEscape(command: string, index: number, state: LexState): number {
@@ -281,6 +303,7 @@ function consumeAnsiCEscape(command: string, index: number, state: LexState): nu
   }
   state.undecoded = true;
   state.uncertain = true;
+  state.cwdUncertain = true;
   return index + 1;
 }
 
@@ -314,8 +337,10 @@ function consumeWindowsChar(command: string, index: number, state: LexState): nu
   if (char === "^" && state.quote !== '"') {
     const next = command[index + 1];
     state.started = true;
-    if (next === undefined) state.uncertain = true;
-    else state.word += next;
+    if (next === undefined) {
+      state.uncertain = true;
+      state.cwdUncertain = true;
+    } else state.word += next;
     return index + 1;
   }
   const literal = char === "\\" || char === "%" || (char === "'" && !state.quote);
@@ -330,13 +355,16 @@ export function permissionShellSyntax(command: string, options: { readonly windo
   const windowsShell = options.windowsShell === true;
   const state: LexState = {
     segments: [], words: [], word: "", started: false, dynamic: false,
-    homeExpansion: false, quote: "", ansiC: false, undecoded: false, quotedWord: false, bodiesUnknown: false, uncertain: false, successChain: true, piped: false,
+    homeExpansion: false, quote: "", ansiC: false, undecoded: false, quotedWord: false, bodiesUnknown: false, uncertain: false, cwdUncertain: false, successChain: true, piped: false,
     posixShell: !windowsShell, delimiterFor: undefined, heredocs: [],
   };
   for (let i = 0; i < command.length; i++) {
     i = windowsShell ? consumeWindowsChar(command, i, state) : consumeChar(command, i, state);
   }
-  if (state.quote) state.uncertain = true;
+  if (state.quote) {
+    state.uncertain = true;
+    state.cwdUncertain = true;
+  }
   flushSegment(state, false);
-  return { segments: state.segments, uncertain: state.uncertain, successChain: state.successChain };
+  return { segments: state.segments, uncertain: state.uncertain, cwdUncertain: state.cwdUncertain, successChain: state.successChain };
 }

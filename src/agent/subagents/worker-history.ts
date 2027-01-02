@@ -25,7 +25,7 @@ const PROJECT_CONTEXT_CHARS = 2000;
 const GOAL_ANCHORS: Readonly<Record<HackerSubagentRole, string>> = {
   hacker_recon: "Map every in-scope surface to saturation, write owned surfaces/S-*.md and surface-manifest.json inside your run directory ([Run dir]), then report Status: complete with the required sections. Do not probe for vulnerabilities.",
   hacker_tester: "Disposition every surface in your targetScope (tested with evidence or an explicit gap), then report Status: complete with the required sections. Stay inside targetScope.",
-  hacker_reviewer: "Finish the global review with classified gaps, chains and duplicates, then report Status: complete. Do not contact targets.",
+  hacker_reviewer: "Finish the global review with classified gaps, chains and duplicates, then report Status: complete.",
   hacker_validator: "Decide PASS, REJECTED, NEEDS-EVIDENCE or MERGED with reproduced exchanges and a benign negative control, then report Status: complete.",
   hacker_reporter: "Produce a lint-clean submission/F-NN-<slug>/report.md and report Status: complete with the lint result.",
 };

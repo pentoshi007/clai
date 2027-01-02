@@ -67,7 +67,7 @@ function finalCwd(command: unknown, cwd: string, windowsShell: boolean): string 
 function nextTerminalCwd(text: unknown, current: string, windowsShell: boolean): string | undefined {
   if (typeof text !== "string") return current;
   const syntax = permissionShellSyntax(text, { windowsShell });
-  if (syntax.uncertain) return undefined;
+  if (syntax.cwdUncertain) return undefined;
   if (syntax.segments.length === 1) return finalCwd(text, current, windowsShell);
   const changesDir = syntax.segments.some(({ words }) => DIRECTORY_COMMANDS.has(commandName(words[commandIndex(words)])));
   return changesDir ? undefined : current;

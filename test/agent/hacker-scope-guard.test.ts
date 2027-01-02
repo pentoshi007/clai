@@ -99,14 +99,17 @@ describe("hacker scope guard", () => {
     await expect(guard.authorize({ name: "web.fetch", args: { url: "https://anything.example.test/" } })).resolves.toBeTypeOf("function");
   });
 
-  it("keeps the reviewer offline while allowing public documentation fetches", async () => {
+  it("allows the reviewer to contact in-scope targets and public docs while blocking excluded and out-of-scope hosts", async () => {
     const { guard } = fixture("hacker_reviewer", activeScope);
-    await expect(guard.authorize({ name: "shell.exec", args: { command: "curl https://api.example.test/" } })).rejects.toThrow(/offline/);
+    await expect(guard.authorize({ name: "shell.exec", args: { command: "curl https://api.example.test/" } })).resolves.toBeTypeOf("function");
+    await expect(guard.authorize({ name: "shell.exec", args: { command: "curl https://other.example.test/" } })).rejects.toThrow(/OUT_OF_SCOPE/);
+    await expect(guard.authorize({ name: "shell.exec", args: { command: "curl https://excluded.example.test/" } })).rejects.toThrow(/explicitly excluded/);
     await expect(guard.authorize({ name: "shell.exec", args: { command: "python3 analyze.py" } })).resolves.toBeTypeOf("function");
-    await expect(guard.authorize({ name: "web.fetch", args: { url: "https://api.example.test/" } })).rejects.toThrow(/offline/);
+    await expect(guard.authorize({ name: "web.fetch", args: { url: "https://api.example.test/" } })).resolves.toBeTypeOf("function");
     await expect(guard.authorize({ name: "web.fetch", args: { url: "https://docs.example.org/advisory" } })).resolves.toBeTypeOf("function");
+    await expect(guard.authorize({ name: "web.fetch", args: { url: "https://excluded.example.test/" } })).rejects.toThrow(/explicitly excluded/);
     await expect(guard.authorize({ name: "mcp.call", args: { name: "proxy.search", arguments: {} } })).resolves.toBeTypeOf("function");
-    await expect(guard.authorize({ name: "mcp.call", args: { name: "proxy.replay", arguments: { url: "https://api.example.test/" } } })).rejects.toThrow(/offline/);
+    await expect(guard.authorize({ name: "mcp.call", args: { name: "proxy.replay", arguments: { url: "https://api.example.test/" } } })).resolves.toBeTypeOf("function");
     await expect(guard.authorize({ name: "mcp.call", args: { name: "docs.fetch", arguments: { url: "https://docs.example.org/advisory" } } })).resolves.toBeTypeOf("function");
     await expect(guard.authorize({ name: "mcp.call", args: { name: "proxy.replay", arguments: { url: "https://excluded.example.test/" } } })).rejects.toThrow(/explicitly excluded/);
   });
@@ -357,5 +360,15 @@ describe("hacker shard writes name the destination and keep the child's own work
     const win = shellFilesystemEffects('cd C:\\tmp && echo "unclosed', "C:\\work", 0, { windowsShell: true });
     expect(win.uncertainCwd).toBe(true);
     expect(win.finalCwd).toBeUndefined();
+  });
+
+  it("allows literal relative destinations alongside cleanly terminated heredocs, here-strings and brace args", async () => {
+    const { guard, runDir } = fixture("hacker_tester", undefined, undefined, false);
+    await expect(guard.authorize(shell(`cd "${runDir}" && cat <<'EOF' > notes.md\nhello\nEOF`, runDir))).resolves.toBeTypeOf("function");
+    await expect(guard.authorize(shell(`cat <<< "hello" > out.txt`, runDir))).resolves.toBeTypeOf("function");
+    await expect(guard.authorize(shell(`echo {a,b} > out.txt`, runDir))).resolves.toBeTypeOf("function");
+    const python = shell(`cd "${runDir}" && ls -la | head -30; python3 - <<'EOF'\nif 300000 > 200000:\n    print('ok')\nEOF`, runDir);
+    await expect(guard.authorize(python)).resolves.toBeTypeOf("function");
+    await expect(guard.authorize(shell(`cat <<EOF > out.txt\nunterminated`, runDir))).rejects.toThrow(/unresolved destination/);
   });
 });

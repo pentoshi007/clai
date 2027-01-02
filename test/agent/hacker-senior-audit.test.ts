@@ -106,10 +106,10 @@ describe("hacker orchestration senior audit — scope and ownership", () => {
     await expect(guard.authorize({ name: "mcp.call", args: { url: "https://banned.example.test/hit" } })).rejects.toThrow(/explicitly excluded/);
   });
 
-  it("matches main-agent web.fetch scope parity and keeps reviewer offline while allowing public docs", async () => {
+  it("matches main-agent web.fetch scope parity for testers and reviewers while blocking excluded targets", async () => {
     const parentId = `web-scope-${Date.now()}`;
     scopes.push(parentId);
-    await saveSessionScope(parentId, { authorizedTargets: ["allowed.example.test"], allowedMethods: ["GET"] });
+    await saveSessionScope(parentId, { authorizedTargets: ["allowed.example.test"], excludedTargets: ["excluded.example.test"], allowedMethods: ["GET"] });
     const targetDir = tempDir();
     const base = {
       targetDir, runDir: join(targetDir, ".clai-orchestration/runs/r"), sharedDir: join(targetDir, "shared"),
@@ -122,7 +122,8 @@ describe("hacker orchestration senior audit — scope and ownership", () => {
 
     const reviewer = new HackerScopeGuard({ ...base, role: "hacker_reviewer" });
     await expect(reviewer.authorize({ name: "web.fetch", args: { url: "https://owasp.org/www-community/" } })).resolves.toBeTypeOf("function");
-    await expect(reviewer.authorize({ name: "web.fetch", args: { url: "https://allowed.example.test/" } })).rejects.toThrow(/offline/);
+    await expect(reviewer.authorize({ name: "web.fetch", args: { url: "https://allowed.example.test/" } })).resolves.toBeTypeOf("function");
+    await expect(reviewer.authorize({ name: "web.fetch", args: { url: "https://excluded.example.test/" } })).rejects.toThrow(/explicitly excluded/);
   });
 
   it("applies single-writer write containment to shell redirections as well as fs tools", async () => {

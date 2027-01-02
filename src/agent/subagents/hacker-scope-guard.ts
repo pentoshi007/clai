@@ -6,7 +6,7 @@ import {
   engagementActionsForToolCall,
   evaluateEngagementAction,
 } from "../../safety/engagement-policy.js";
-import { loadScopeForSession, scopeHasRules, scopeTargetStatus, type EngagementScope } from "../../store/scope.js";
+import { loadScopeForSession, type EngagementScope } from "../../store/scope.js";
 import { outOfScopeToolMessage } from "../scope-context.js";
 import { isCanonicalToolName } from "../../mcp/names.js";
 import { foldPathCase } from "../../os/case-folding.js";
@@ -188,9 +188,6 @@ export class HackerScopeGuard {
   private async checkShell(call: ToolCall, signal: AbortSignal | undefined, onWait: ((note: string) => void) | undefined): Promise<() => void> {
     await this.checkShellWrites(call);
     const actions = engagementActionsForToolCall(call);
-    if (this.options.role === "hacker_reviewer" && actions.length) {
-      throw new Error("hacker_reviewer is offline: outbound target network is blocked. Analyze retained evidence only.");
-    }
     if (!actions.length) return noop;
     const { release, note } = await clearEngagementActions({ engine: this.engine, scope: await this.scope(), signal }, call, actions);
     if (note) onWait?.(note);
@@ -208,11 +205,7 @@ export class HackerScopeGuard {
     if (!url) return;
     const method = typeof call.args.method === "string" && call.args.method.trim() ? call.args.method.trim() : "GET";
     const action = actionFromUrl({ url, method, phase: "enumeration", capability: "passive" });
-    const scope = await this.scope();
-    assertFetchTargetAllowed(scope, action.target);
-    if (this.options.role === "hacker_reviewer" && scope && scopeHasRules(scope) && scopeTargetStatus(action.target, scope) === "authorized") {
-      throw new Error("hacker_reviewer is offline: fetching in-scope targets is blocked. Use public advisories and documentation only.");
-    }
+    assertFetchTargetAllowed(await this.scope(), action.target);
   }
 
   async checkMcpArguments(args: Record<string, unknown>): Promise<void> {
@@ -220,8 +213,8 @@ export class HackerScopeGuard {
     collectUrls(args, urls);
     if (!urls.length) return;
     const scope = await this.scope();
-    if (this.offlineMcpRole()) {
-      for (const url of urls) this.checkOfflineMcpUrl(scope, url);
+    if (this.publicUrlRole()) {
+      for (const url of urls) this.checkPublicMcpUrl(scope, url);
       return;
     }
     for (const url of urls) {
@@ -233,16 +226,13 @@ export class HackerScopeGuard {
     }
   }
 
-  private offlineMcpRole(): boolean {
+  private publicUrlRole(): boolean {
     return this.options.role === "hacker_reviewer" || this.options.role === "hacker_reporter";
   }
 
-  private checkOfflineMcpUrl(scope: EngagementScope | undefined, url: string): void {
+  private checkPublicMcpUrl(scope: EngagementScope | undefined, url: string): void {
     const action = actionFromUrl({ url, method: "GET", phase: "enumeration", capability: "passive" });
     assertFetchTargetAllowed(scope, action.target);
-    if (this.options.role === "hacker_reviewer" && scope && scopeHasRules(scope) && scopeTargetStatus(action.target, scope) === "authorized") {
-      throw new Error("hacker_reviewer is offline: contacting in-scope targets via MCP is blocked. Use retained evidence and public documentation only.");
-    }
   }
 
   private checkProjectBoundary(path: string, target: string, realRoot: string): void {

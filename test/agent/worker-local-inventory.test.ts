@@ -19,12 +19,32 @@ describe("worker inventory and cwd classification", () => {
   it.each([
     "which nmap; nmap",
     "command -v nmap && nmap",
-    "command -v nmap > output",
     'for t in git nmap node; do "$t"; done',
-    'echo "$(command -v nmap && touch unsafe)"',
-  ])("keeps non-inventory commands gated: %s", command => {
+    'sudo nmap -sV 10.0.0.1',
+    'sh -c "ffuf -u https://target.test/FUZZ"',
+    'echo "$(nmap 10.0.0.1)"',
+    "bash <<'EOF'\nnuclei -u https://target.test\nEOF",
+  ])("gates commands that actually execute a network scanner: %s", command => {
     expect(isLocalInventory(command)).toBe(false);
     expect(isPentestToolCall({ name: "shell.exec", args: { command } })).toBe(true);
+  });
+
+  it.each([
+    "command -v nmap > output",
+    'echo "$(command -v nmap && touch unsafe)"',
+    "wc -c /tmp/references/web-api.md && which ffuf nmap sqlmap",
+    'echo "run ffuf later"',
+    "grep -n nuclei notes.md",
+    "cat <<'EOF'\nrun nmap 10.0.0.1\nEOF",
+  ])("does not treat non-executing scanner mentions as network tools: %s", command => {
+    expect(isPentestToolCall({ name: "shell.exec", args: { command } })).toBe(false);
+  });
+
+  it.each([
+    "command -v nmap > output",
+    'echo "$(command -v nmap && touch unsafe)"',
+  ])("still rejects non-inventory commands from local inventory: %s", command => {
+    expect(isLocalInventory(command)).toBe(false);
   });
 
   it("tracks a successful cwd change across a pipeline, not across a piped cd", () => {

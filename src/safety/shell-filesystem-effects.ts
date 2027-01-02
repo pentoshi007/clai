@@ -315,9 +315,9 @@ export function shellFilesystemEffects(
   const walk: SegmentWalk = { syntax, effects, depth, windowsShell, cwd, uncertainCwd: false };
   syntax.segments.forEach((_, index) => walkSegment(walk, index));
   const environment = changesEnvironment(command, syntax);
-  const uncertain = syntax.uncertain || walk.uncertainCwd || environment;
-  if (uncertain) effects.uncertainCwd = true;
+  const uncertainCwd = syntax.cwdUncertain || walk.uncertainCwd || environment;
+  if (uncertainCwd) effects.uncertainCwd = true;
   else effects.finalCwd = walk.cwd;
-  if (uncertain) markUncertain(command, effects);
+  if (syntax.uncertain || uncertainCwd) markUncertain(command, effects);
   return effects;
 }

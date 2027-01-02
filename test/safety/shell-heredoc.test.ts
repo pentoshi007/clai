@@ -74,9 +74,15 @@ describe("heredoc bodies in shell permission parsing", () => {
     expect(writes("cat <<EOF # note\nbody > x\nEOF")).toEqual([]);
   });
 
-  it("keeps heredoc commands uncertain for read-only and permission checks", () => {
-    expect(permissionShellSyntax("cat <<'EOF'\nhello\nEOF").uncertain).toBe(true);
-    expect(effects("cat <<'EOF'\nhello\nEOF").filesystemOnly).toBe(false);
+  it("keeps heredoc commands uncertain for read-only checks without poisoning cwd tracking", () => {
+    const syntax = permissionShellSyntax("cat <<'EOF'\nhello\nEOF");
+    expect(syntax.uncertain).toBe(true);
+    expect(syntax.cwdUncertain).toBe(false);
+    const parsed = effects("cat <<'EOF' > out.txt\nhello\nEOF");
+    expect(parsed.filesystemOnly).toBe(false);
+    expect(parsed.uncertainCwd).toBeUndefined();
+    expect(parsed.finalCwd).toBe(cwd);
+    expect(permissionShellSyntax("cat <<EOF\nhello").cwdUncertain).toBe(true);
   });
 
   it("keeps lexing each line as a command for cmd.exe, which has no heredocs", () => {
