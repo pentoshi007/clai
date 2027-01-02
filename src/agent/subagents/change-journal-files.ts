@@ -24,7 +24,7 @@ export interface JournalEntry {
 }
 
 export interface RevertedCopy extends JournalState {
-  readonly left: { readonly exists: boolean; readonly sha256?: string | undefined };
+  readonly left: { readonly exists: boolean; readonly mode?: number | undefined; readonly sha256?: string | undefined };
 }
 
 export interface JournalIndex {
@@ -70,6 +70,13 @@ export async function currentFile(path: string, limit = FILE_LIMIT): Promise<Cur
 
 export const sameContent = (left: JournalState, right: JournalState): boolean =>
   left.exists === right.exists && (!left.exists || (left.sha256 !== undefined && left.sha256 === right.sha256));
+
+export const modeDiffers = (left: JournalState, right: JournalState): boolean =>
+  process.platform !== "win32" && left.exists && right.exists
+  && left.mode !== undefined && right.mode !== undefined && left.mode !== right.mode;
+
+export const sameState = (left: JournalState, right: JournalState): boolean =>
+  sameContent(left, right) && !modeDiffers(left, right);
 
 export class JournalFiles {
   constructor(readonly directory: string) {}

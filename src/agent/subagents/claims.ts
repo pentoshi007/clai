@@ -51,6 +51,7 @@ interface Holder {
   reserved: Promise<unknown>;
 }
 
+export const MAX_RUN_CLAIMS = 512;
 const CLAIM_HINT_AFTER = 64;
 const MANIFEST_NAMES: ReadonlySet<string> = new Set([
   "package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", ".yarnrc.yml",
@@ -135,6 +136,9 @@ export class ClaimRegistry {
     if (!decision.ok || !holder) return decision;
     const added = [...new Map(paths.map((path) => [fileKey(path), path])).values()].filter((path) => this.claimable(holder, path));
     if (!added.length) return decision;
+    if (holder.grown.size + added.length > MAX_RUN_CLAIMS) {
+      return { ok: false, reason: `Claim limit reached (${MAX_RUN_CLAIMS} files). Stop and report what remains under Handoff.` };
+    }
     for (const path of added) holder.grown.set(fileKey(path), path);
     const { refusal, unclaimed, unavailable } = await this.publish(holder);
     for (const path of refusal ? added : unclaimed) holder.grown.delete(fileKey(path));

@@ -15,6 +15,7 @@ import { mutationPaths, SHELL_TOOLS, shellWrites } from "./write-boundary.js";
 import { rewritingGitSubcommand, SHARED_TREE_ENV } from "./child-shell-policy.js";
 import { claimRoot } from "./claims.js";
 import { acquireVerificationLane, laneHolder, laneNotice } from "./verification-lane.js";
+import { resolveShellExecBackgroundPolicy } from "../../tools/command-intent.js";
 import { isReadOnlyShellCall } from "../../tools/read-only-shell.js";
 import type { ToolRunOptions } from "../../tools/tool-types.js";
 import { awaitsPauseDecision, needsSubagentAttention, subagentAwaitsIntegration } from "./attention.js";
@@ -163,16 +164,20 @@ export function sharedTreeGitRefusal(manager: SubagentManager | undefined, call:
   return `Blocked while subagents edit the shared tree: git ${subcommand} can overwrite their files. Wait for them to settle or stop them.`;
 }
 
-const foregroundCommand = (call: ToolCall): boolean =>
-  call.name === "shell.exec" && typeof call.args.command === "string" && call.args.background !== "always" && call.args.responder !== true;
+function foregroundCommand(call: ToolCall): boolean {
+  if (call.name !== "shell.exec" || typeof call.args.command !== "string") return false;
+  return !resolveShellExecBackgroundPolicy({ command: call.args.command, background: call.args.background, responder: call.args.responder }).wantsBackground;
+}
 
-export async function withMainVerificationLane<T>(manager: SubagentManager | undefined, call: ToolCall, signal: AbortSignal, notify: (text: string) => void, work: () => Promise<T>): Promise<T> {
-  if (!manager?.hasSharedWriters || !foregroundCommand(call) || isReadOnlyShellCall(call)) return work();
+export async function withMainVerificationLane<T>(manager: SubagentManager | undefined, call: ToolCall, signal: AbortSignal, notify: (text: string) => void, work: (laneHeld: boolean) => Promise<T>): Promise<T> {
+  if (!manager?.hasSharedWriters || !foregroundCommand(call) || isReadOnlyShellCall(call)) return work(false);
   const cwd = typeof call.args.cwd === "string" && call.args.cwd ? call.args.cwd : ".";
+  const resolved = resolveToolPath(cwd);
   const holder = laneHolder("the main agent", String(call.args.command));
-  const release = await acquireVerificationLane(claimRoot(resolveToolPath(cwd)), holder, signal, (current) => notify(laneNotice(current)));
+  const root = manager.sharedWorkspaceRoot?.(resolved) ?? claimRoot(resolved);
+  const release = await acquireVerificationLane(root, holder, signal, (current) => notify(laneNotice(current)));
   try {
-    return await work();
+    return await work(true);
   } finally {
     release();
   }

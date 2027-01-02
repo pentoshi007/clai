@@ -85,6 +85,8 @@ describe("agent details", () => {
     expect(infoValue(reverted, "Changes")).toBe(`changes reverted · 2 files · ${kept}`);
     expect(infoValue({ ...reverted, integration: { status: "direct", files: twoFiles } }, "Changes"))
       .toBe("edited the shared tree · /subagents discard reverts it · 2 files");
+    expect(subagentRunTags({ ...reverted, integration: { status: "direct", files: twoFiles, conflicts: ["src/b.ts"] } }))
+      .toContain("edited 2 files · 1 kept");
   });
 
   it("shows strays of a held worktree run and keeps its conflicts under Changes (4.13)", () => {

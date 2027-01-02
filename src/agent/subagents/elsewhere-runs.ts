@@ -39,7 +39,10 @@ export class ElsewhereRuns {
       this.clear(id);
       return;
     }
-    if (this.pid(id) === found.pid) return;
+    if (this.pid(id) === found.pid) {
+      this.changed(id, found.pid);
+      return;
+    }
     this.marks.set(id, { pid: found.pid, root });
     this.timer ??= setInterval(() => this.recheck(), RECHECK_MS);
     this.timer.unref();

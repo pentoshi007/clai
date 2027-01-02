@@ -2,7 +2,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { buildFileChange, formatUnifiedPreview } from "../../tools/file-diff.js";
 import {
-  currentFile, emptyIndex, FILE_LIMIT, JournalFiles, sha256,
+  currentFile, emptyIndex, FILE_LIMIT, JournalFiles, modeDiffers, sha256,
   type CurrentFile, type JournalEntry, type JournalIndex, type JournalState, type JournalVia,
 } from "./change-journal-files.js";
 import { restoreJournal, revertJournal } from "./change-journal-revert.js";
@@ -42,7 +42,8 @@ function changeKind({ before, after }: JournalEntry): SubagentFileChange["change
   if (!after) return undefined;
   if (!before.exists) return after.exists ? "added" : undefined;
   if (!after.exists) return "deleted";
-  return before.sha256 !== undefined && before.sha256 === after.sha256 ? undefined : "modified";
+  if (before.sha256 !== undefined && before.sha256 === after.sha256) return modeDiffers(before, after) ? "modified" : undefined;
+  return "modified";
 }
 
 export class ChangeJournal {
@@ -146,7 +147,7 @@ export class ChangeJournal {
   }
 
   private target() {
-    return { files: this.files, root: this.root, index: this.index, save: () => this.save() };
+    return { files: this.files, root: this.root, index: this.index, save: () => this.save(), limit: this.limit };
   }
 
   private async save(): Promise<void> {

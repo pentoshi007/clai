@@ -134,6 +134,7 @@ describe("change journal", () => {
     await childWrite("a.txt", original);
     await childWrite("b.txt", "n".repeat(600));
     expect(journal.takeNotice()).toBeUndefined();
+    expect((await journal.patch(4096)).patch).toContain("n".repeat(600));
     const { reverted } = await journal.revert("Child (revert)");
     expect(reverted).toEqual(["b.txt"]);
     expect(read("a.txt").toString()).toBe(original);
@@ -190,6 +191,30 @@ describe("change journal", () => {
     expect(journal.changes()).toEqual([]);
     await expect(journal.revert("Child (revert)")).resolves.toEqual({ reverted: [], kept: ["crashed.txt"] });
     expect(read("crashed.txt").toString()).toBe("half written\n");
+  });
+
+  it("retains recovery copies for kept files on restore and tracks POSIX mode-only changes", async () => {
+    const { journal, path, seed, childWrite, read } = await setup();
+    seed("a.txt", "before\n");
+    await childWrite("a.txt", "after\n");
+    await journal.revert("Child (revert)");
+    writeFileSync(path("a.txt"), "edited-after-discard\n");
+    const restore = await journal.restore("Child (restore)");
+    expect(restore.kept).toEqual(["a.txt"]);
+    expect(journal.restorable).toBe(true);
+    if (process.platform !== "win32") {
+      const modeOnly = await setup();
+      modeOnly.seed("script.sh", "#!/bin/sh\necho ok\n");
+      const { chmodSync, statSync } = await import("node:fs");
+      chmodSync(modeOnly.path("script.sh"), 0o644);
+      await modeOnly.journal.before(modeOnly.path("script.sh"));
+      chmodSync(modeOnly.path("script.sh"), 0o755);
+      await modeOnly.journal.after(modeOnly.path("script.sh"));
+      expect(modeOnly.journal.changes()).toEqual([expect.objectContaining({ path: "script.sh", change: "modified" })]);
+      await modeOnly.journal.revert("Child (revert)");
+      expect(statSync(modeOnly.path("script.sh")).mode & 0o777).toBe(0o644);
+    }
+    expect(read("a.txt").toString()).toBe("edited-after-discard\n");
   });
 
   it("prunes the oldest settled run's journal first when the session is over budget", async () => {

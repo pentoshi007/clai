@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir, mkdtemp, readlink, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { exists, git, gitToplevel, mergeIntoCheckout, patchPreview, runGit, sharedWorkspaceBase, snapshotTree, subagentWorktreeRoot } from "./workspace-git.js";
@@ -421,18 +421,54 @@ async function missingCheckout(source: string, patch: string | undefined): Promi
   return Object.freeze({ status: "failed", files: Object.freeze([]), detail });
 }
 
-export async function integrateSubagentWorkspace(workspace: SubagentWorkspace, options: IntegrateOptions): Promise<SubagentIntegration> {
-  if (workspace.isolation === "shared") return Object.freeze({ status: "direct", files: Object.freeze([]) });
-  if (!(await exists(workspace.checkout))) return missingCheckout(workspace.source, options.patch);
-  const captured = await captureChanges(workspace, options.signal);
-  const summary = changeSummary(captured);
-  if (!captured.raw.length) return Object.freeze({ status: "none", ...summary });
-  if (options.hold) return Object.freeze({ status: "held", ...summary });
+const CONFLICT_MARKER = /^<{7}(?: |$)/m;
+
+async function unresolvedRebaseConflicts(workspace: SubagentWorkspace, signal?: AbortSignal): Promise<readonly string[]> {
+  const unmerged = await runGit(["diff", "--name-only", "--diff-filter=U", "-z"], { cwd: workspace.checkout, signal }).catch(() => undefined);
+  const paths = unmerged ? unmerged.stdout.toString("utf8").split("\0").filter(Boolean) : [];
+  const remaining: string[] = [];
+  for (const path of paths) {
+    const text = await readFile(join(workspace.checkout, path), "utf8").catch(() => undefined);
+    if (text === undefined || CONFLICT_MARKER.test(text)) remaining.push(path);
+  }
+  return remaining;
+}
+
+function missingPendingPaths(raw: readonly RawChange[], pending: readonly string[] | undefined): readonly string[] {
+  if (!pending?.length) return [];
+  const present = new Set(raw.map((change) => change.path));
+  return pending.filter((path) => !present.has(path));
+}
+
+function heldConflict(summary: IntegrationSummary, conflicts: readonly string[], strays: readonly string[], detail: string): SubagentIntegration {
+  return Object.freeze({ status: "conflict", ...summary, strays: Object.freeze([...strays]), conflicts: Object.freeze([...conflicts]), detail });
+}
+
+async function applyPendingChanges(
+  workspace: SubagentWorkspace,
+  captured: CapturedChanges,
+  summary: IntegrationSummary,
+  options: IntegrateOptions,
+): Promise<SubagentIntegration> {
+  const missing = missingPendingPaths(captured.raw, options.pending);
+  if (missing.length) return heldConflict(summary, missing, options.pending!, `Held files were renamed or removed in the checkout and need manual review: ${missing.join(", ")}.`);
   const { inside, strays } = partitionByScope(pendingChanges(captured.raw, options.pending), options.force ? undefined : options.scope, workspace.source);
   const merge = await planChanges(workspace, inside, options);
   if (merge.unresolved.length || merge.skipped.length) return conflictResult(summary, merge, options);
   await applyPlans(workspace, merge.writes);
   return strays.length ? heldStrays(summary, inside.length, strays) : appliedResult(summary, merge);
+}
+
+export async function integrateSubagentWorkspace(workspace: SubagentWorkspace, options: IntegrateOptions): Promise<SubagentIntegration> {
+  if (workspace.isolation === "shared") return Object.freeze({ status: "direct", files: Object.freeze([]) });
+  if (!(await exists(workspace.checkout))) return missingCheckout(workspace.source, options.patch);
+  const unresolved = await unresolvedRebaseConflicts(workspace, options.signal);
+  const captured = await captureChanges(workspace, options.signal);
+  const summary = changeSummary(captured);
+  if (unresolved.length) return heldConflict(summary, unresolved, options.pending ?? [], `Unresolved rebase conflicts remain in the checkout: ${unresolved.join(", ")}.`);
+  if (!captured.raw.length) return Object.freeze({ status: "none", ...summary });
+  if (options.hold) return Object.freeze({ status: "held", ...summary });
+  return applyPendingChanges(workspace, captured, summary, options);
 }
 
 export async function rebaseSubagentWorkspace(workspace: SubagentWorkspace, signal?: AbortSignal): Promise<{ readonly workspace: SubagentWorkspace; readonly conflicts: readonly string[] }> {

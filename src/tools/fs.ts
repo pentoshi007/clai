@@ -35,11 +35,10 @@ export function fileKey(path: string): string {
   return foldPathCase(canonicalizeForContainment(path) ?? resolve(path));
 }
 
-export async function withFileMutation<T>(
-  path: string,
+async function withFileMutationKey<T>(
+  key: string,
   operation: () => Promise<T>,
 ): Promise<T> {
-  const key = fileKey(path);
   const previous = fileMutationLanes.get(key) ?? Promise.resolve();
   let release!: () => void;
   const current = new Promise<void>((resolve) => {
@@ -55,14 +54,20 @@ export async function withFileMutation<T>(
   }
 }
 
+export function withFileMutation<T>(
+  path: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  return withFileMutationKey(fileKey(path), operation);
+}
+
 export async function withFileMutations<T>(
   paths: readonly string[],
   operation: () => Promise<T>,
 ): Promise<T> {
-  const byKey = new Map(paths.map((path) => [fileKey(path), path]));
-  const ordered = [...byKey].sort(([left], [right]) => (left < right ? -1 : 1)).map(([, path]) => path);
-  const nested = ordered.reduceRight<() => Promise<T>>(
-    (inner, path) => () => withFileMutation(path, inner),
+  const keys = [...new Set(paths.map(fileKey))].sort((left, right) => (left < right ? -1 : 1));
+  const nested = keys.reduceRight<() => Promise<T>>(
+    (inner, key) => () => withFileMutationKey(key, inner),
     operation,
   );
   return nested();

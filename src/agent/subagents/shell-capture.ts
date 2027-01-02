@@ -1,4 +1,4 @@
-import { lstat, readFile } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import type { CapturedChange } from "./change-journal.js";
 import { parseRaw, type RawChange } from "./workspace.js";
@@ -100,19 +100,14 @@ export async function captureShellChanges<T>(input: {
 
 export const isRegularFileChange = ({ oldMode, newMode }: RawChange): boolean => !LINK_MODES.has(oldMode) && !LINK_MODES.has(newMode);
 
-async function checkedOut(root: string, { path, oldSha }: RawChange): Promise<Buffer | undefined> {
-  if (ABSENT.test(oldSha)) return undefined;
-  return (await runGit(["cat-file", "--filters", `--path=${path}`, oldSha], { cwd: root })).stdout;
-}
-
-async function leftOnDisk(absolute: string, { newSha }: RawChange): Promise<Buffer | undefined> {
-  if (ABSENT.test(newSha)) return undefined;
-  return readFile(absolute).catch(() => undefined);
+async function checkedOut(root: string, path: string, sha: string): Promise<Buffer | undefined> {
+  if (ABSENT.test(sha)) return undefined;
+  return (await runGit(["cat-file", "--filters", `--path=${path}`, sha], { cwd: root })).stdout;
 }
 
 export async function capturedChange(root: string, change: RawChange, foreign: boolean): Promise<CapturedChange> {
   const path = join(root, change.path);
-  const [before, after] = await Promise.all([checkedOut(root, change), leftOnDisk(path, change)]);
+  const [before, after] = await Promise.all([checkedOut(root, change.path, change.oldSha), checkedOut(root, change.path, change.newSha)]);
   const mode = before ? Number.parseInt(change.oldMode, 8) & 0o7777 : undefined;
   return { path, before, after, mode, foreign };
 }

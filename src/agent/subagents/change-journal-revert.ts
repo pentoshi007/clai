@@ -4,7 +4,7 @@ import { gitExecutable } from "../../os/git-executable.js";
 import { fileKey, withFileMutation, writeFileAtomic } from "../../tools/fs.js";
 import { fileVersions } from "../../tools/fs/file-versions.js";
 import {
-  currentFile, sameContent, sha256,
+  currentFile, sameContent, sameState, sha256,
   type CurrentFile, type JournalEntry, type JournalFiles, type JournalIndex, type JournalState, type RevertedCopy,
 } from "./change-journal-files.js";
 import { isText, mergeText } from "./workspace.js";
@@ -14,14 +14,15 @@ export interface JournalTarget {
   readonly root: string;
   readonly index: JournalIndex;
   readonly save: () => Promise<void>;
+  readonly limit?: number | undefined;
 }
 
 type Replacement = { readonly bytes: Buffer } | { readonly deleted: true };
 
 type Outcome = "changed" | "kept" | "unchanged";
 
-const leftState = (replacement: Replacement): RevertedCopy["left"] =>
-  "bytes" in replacement ? { exists: true, sha256: sha256(replacement.bytes) } : { exists: false };
+const leftState = (replacement: Replacement, mode: number | undefined): RevertedCopy["left"] =>
+  "bytes" in replacement ? { exists: true, mode, sha256: sha256(replacement.bytes) } : { exists: false };
 
 async function writeReplacement(path: string, replacement: Replacement, mode: number | undefined): Promise<void> {
   if (!("bytes" in replacement)) {
@@ -54,23 +55,23 @@ async function replacementFor(target: JournalTarget, entry: JournalEntry, curren
   return bytes ? { bytes } : undefined;
 }
 
-async function keepCopy(target: JournalTarget, path: string, current: CurrentFile, replacement: Replacement): Promise<void> {
+async function keepCopy(target: JournalTarget, path: string, current: CurrentFile, replacement: Replacement, mode: number | undefined): Promise<void> {
   const copies = target.index.reverted ??= {};
   if (copies[path]) return;
   const blob = current.bytes ? await target.files.putBlob(current.bytes) : undefined;
-  copies[path] = { exists: current.state.exists, mode: current.state.mode, blob, left: leftState(replacement) };
+  copies[path] = { exists: current.state.exists, mode: current.state.mode, blob, left: leftState(replacement, mode) };
   await target.save();
 }
 
 async function revertPath(target: JournalTarget, path: string, absolute: string, signal?: AbortSignal): Promise<Outcome> {
   const entry = target.index.files[path]!;
   if (entry.foreign) return "kept";
-  const current = await currentFile(absolute);
-  if (sameContent(current.state, entry.before)) return "unchanged";
+  const current = await currentFile(absolute, target.limit);
+  if (sameState(current.state, entry.before)) return "unchanged";
   const replacement = await replacementFor(target, entry, current, signal);
   if (!replacement) return "kept";
-  if ("bytes" in replacement && sameContent(current.state, { exists: true, sha256: sha256(replacement.bytes) })) return "unchanged";
-  await keepCopy(target, path, current, replacement);
+  if ("bytes" in replacement && sameState(current.state, { exists: true, mode: entry.before.mode, sha256: sha256(replacement.bytes) })) return "unchanged";
+  await keepCopy(target, path, current, replacement, entry.before.mode);
   await writeReplacement(absolute, replacement, entry.before.mode);
   return "changed";
 }
@@ -97,7 +98,7 @@ export async function revertJournal(target: JournalTarget, label: string, signal
 }
 
 async function restorePath(target: JournalTarget, copy: RevertedCopy, absolute: string): Promise<Outcome> {
-  const current = await currentFile(absolute);
+  const current = await currentFile(absolute, target.limit);
   if (!sameContent(current.state, copy.left)) return "kept";
   const bytes = await blobOf(target.files, copy);
   if (copy.exists && !bytes) return "kept";
@@ -108,16 +109,20 @@ async function restorePath(target: JournalTarget, copy: RevertedCopy, absolute: 
 export async function restoreJournal(target: JournalTarget, label: string, signal?: AbortSignal): Promise<{ restored: string[]; kept: string[] }> {
   const restored: string[] = [];
   const kept: string[] = [];
+  const remaining: Record<string, RevertedCopy> = {};
   for (const [path, copy] of Object.entries(target.index.reverted ?? {}).sort(([left], [right]) => left < right ? -1 : 1)) {
     signal?.throwIfAborted();
     const absolute = join(target.root, path);
     const outcome = await withFileMutation(absolute, () => restorePath(target, copy, absolute));
-    if (outcome === "kept") kept.push(path);
+    if (outcome === "kept") {
+      kept.push(path);
+      remaining[path] = copy;
+    }
     if (outcome !== "changed") continue;
     restored.push(path);
     fileVersions.noteWrite(fileKey(absolute), label);
   }
-  target.index.reverted = undefined;
+  target.index.reverted = Object.keys(remaining).length ? remaining : undefined;
   await target.save();
   return { restored, kept };
 }

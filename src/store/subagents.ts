@@ -58,6 +58,7 @@ function validWorkspace(value: unknown): value is SubagentWorkspace {
 const FILE_CHANGE_KINDS = ["added", "modified", "deleted"];
 const optionalCount = (value: unknown): boolean => value === undefined || Number.isSafeInteger(value);
 const optionalPaths = (value: unknown): boolean => value === undefined || pathList(value, MAX_INTEGRATION_FILES);
+const optionalRawPaths = (value: unknown): boolean => value === undefined || (Array.isArray(value) && value.every(pathText));
 const optionalText = (value: unknown, maximum: number): boolean => value === undefined || (typeof value === "string" && value.length <= maximum);
 const optionalFlag = (value: unknown): boolean => value === undefined || typeof value === "boolean";
 
@@ -73,7 +74,7 @@ function validIntegration(value: unknown): value is SubagentIntegration {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const integration = value as SubagentIntegration;
   return INTEGRATION_STATUSES.includes(integration.status) && validFiles(integration.files)
-    && [integration.conflicts, integration.markers, integration.strays].every(optionalPaths)
+    && [integration.conflicts, integration.markers].every(optionalPaths) && optionalRawPaths(integration.strays)
     && optionalText(integration.patch, MAX_PATCH_CHARS) && optionalFlag(integration.patchTruncated) && optionalText(integration.detail, 4096);
 }
 
@@ -99,7 +100,7 @@ function sanitizeIntegration(integration: SubagentIntegration | undefined): Suba
     status: integration.status, files: Object.freeze(files),
     ...(integration.conflicts ? { conflicts: list(integration.conflicts) } : {}),
     ...(integration.markers ? { markers: list(integration.markers) } : {}),
-    ...(integration.strays ? { strays: list(integration.strays) } : {}),
+    ...(integration.strays ? { strays: Object.freeze([...integration.strays]) } : {}),
     ...(patch ? { patch } : {}),
     ...(integration.patchTruncated ? { patchTruncated: true } : {}),
     ...(integration.detail ? { detail: sanitizeSubagentText(integration.detail).slice(0, 4096) } : {}),

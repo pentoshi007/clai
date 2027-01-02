@@ -402,16 +402,17 @@ class ToolExecution {
       resume = watchdog.suspend();
       deps.writeNotice("info", text);
     };
-    return withMainVerificationLane(deps.session.subagents, call, signal, waiting, () => {
+    return withMainVerificationLane(deps.session.subagents, call, signal, waiting, (laneHeld) => {
       resume?.();
-      return this.runLocal(dispatch, options, signal, onOutput);
+      return this.runLocal(dispatch, options, signal, onOutput, laneHeld);
     });
   }
 
-  private runLocal(dispatch: Dispatch, options: EngagementRunOptions, signal: AbortSignal, onOutput: (chunk: string) => void): Promise<ToolResult> {
+  private runLocal(dispatch: Dispatch, options: EngagementRunOptions, signal: AbortSignal, onOutput: (chunk: string) => void, laneHeld: boolean): Promise<ToolResult> {
     const { deps, call, toolEventId } = this;
     const { delegation, dispatchedTaskId } = dispatch;
-    return runToolCall(call, {
+    const localCall = laneHeld && call.name === "shell.exec" ? { name: call.name, args: { ...call.args, background: "never" } } : call;
+    return runToolCall(localCall, {
       signal, onOutput, confirmed: true, userPrompt: deps.prompt,
       requestSecret: request => (deps.options.requestSecret ?? stdioSecretRequester)({ ...request, operation: request.operation ?? call, signal }),
       userMessages: call.name === "terminal.send" ? deps.messages : undefined,
@@ -419,7 +420,7 @@ class ToolExecution {
       sessionId: deps.session.sessionId, taskId: delegation?.taskId, delegationId: delegation?.id, parentTaskId: dispatchedTaskId,
       ...(deps.session.subagents ? { fileGuard: deps.session.subagents.mainFileGuard } : {}),
       ...sharedTreeEnv(deps.session.subagents, call),
-      wakeOnCompletion: true, monitor: { toolName: call.name, toolEventId }, ...options,
+      wakeOnCompletion: true, ...(laneHeld ? {} : { monitor: { toolName: call.name, toolEventId } }), ...options,
     });
   }
 

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { BigIntStats } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
 import type { ToolResult } from "../../types.js";
 import { fileKey } from "../fs.js";
 
@@ -104,8 +105,26 @@ export class FileVersions {
 
 export const fileVersions = new FileVersions();
 
+async function descendantFiles(directory: string, limit = 10_000): Promise<string[]> {
+  const found: string[] = [];
+  const pending = [directory];
+  while (pending.length && found.length < limit) {
+    const dir = pending.pop()!;
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.name === ".git" || entry.name === "node_modules") continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) pending.push(path);
+      else if (entry.isFile()) found.push(path);
+      if (found.length >= limit) break;
+    }
+  }
+  return found;
+}
+
 export class FileGuard {
   private readonly stamps = new Map<string, FileStamp>();
+  private readonly pendingDeletes = new Map<string, string[]>();
 
   constructor(
     readonly agent: string,
@@ -118,7 +137,11 @@ export class FileGuard {
   }
 
   async beforeWrite(path: string, tool: MutationTool): Promise<string | undefined> {
-    const refusal = CHECKED_TOOLS.has(tool) ? await this.staleRefusal(path) : undefined;
+    const refusal = CHECKED_TOOLS.has(tool) ? await this.staleRefusal(path, tool) : undefined;
+    if (!refusal && tool === "fs.delete") {
+      const current = await currentStats(path);
+      if (current?.isDirectory()) this.pendingDeletes.set(fileKey(path), await descendantFiles(path));
+    }
     if (!refusal) await this.journal?.before(path);
     return refusal;
   }
@@ -126,6 +149,16 @@ export class FileGuard {
   async afterWrite(path: string): Promise<void> {
     const key = fileKey(path);
     this.versions.noteWrite(key, this.agent);
+    const removed = this.pendingDeletes.get(key);
+    this.pendingDeletes.delete(key);
+    if (removed) {
+      for (const child of removed) {
+        if (await currentStats(child)) continue;
+        const childKey = fileKey(child);
+        this.versions.noteWrite(childKey, this.agent);
+        this.stamps.delete(childKey);
+      }
+    }
     const stamp = await writtenStamp(path);
     if (stamp) this.remember(key, stamp);
     else this.stamps.delete(key);
@@ -141,11 +174,32 @@ export class FileGuard {
     return `It changed after your last read (by ${this.changedBy(key, stamp)}).`;
   }
 
-  private async staleRefusal(path: string): Promise<string | undefined> {
+  private async staleDirectoryRefusal(directory: string): Promise<string | undefined> {
+    for (const child of await descendantFiles(directory)) {
+      const refusal = await this.staleFileRefusal(child);
+      if (refusal) return refusal;
+    }
+    return undefined;
+  }
+
+  private async staleRefusal(path: string, tool: MutationTool): Promise<string | undefined> {
+    const current = await currentStats(path);
+    if (!current) {
+      const key = fileKey(path);
+      const stamp = this.stamps.get(key);
+      if (!this.versions.guarded(stamp?.at)) return undefined;
+      return stamp && this.deletedRefusal(key, stamp, path);
+    }
+    if (current.isDirectory()) return tool === "fs.delete" ? this.staleDirectoryRefusal(path) : undefined;
+    if (!current.isFile()) return undefined;
+    return this.staleFileRefusal(path, current);
+  }
+
+  private async staleFileRefusal(path: string, known?: BigIntStats): Promise<string | undefined> {
     const key = fileKey(path);
     const stamp = this.stamps.get(key);
     if (!this.versions.guarded(stamp?.at)) return undefined;
-    const current = await currentStats(path);
+    const current = known ?? await currentStats(path);
     if (!current) return stamp && this.deletedRefusal(key, stamp, path);
     if (!current.isFile()) return undefined;
     if (!stamp) return this.unreadRefusal(key, path);
@@ -193,9 +247,13 @@ async function checkedMutation(
   const refusal = await guard.beforeWrite(path, tool);
   if (refusal) return { ok: false, exitCode: 1, output: refusal };
   const before = await currentStats(path);
-  const result = await operation();
-  if (result.ok && await changedSince(before, path)) await guard.afterWrite(path);
-  return result;
+  let result: ToolResult | undefined;
+  try {
+    result = await operation();
+    return result;
+  } finally {
+    if (await changedSince(before, path)) await guard.afterWrite(path);
+  }
 }
 
 async function changedSince(before: BigIntStats | undefined, path: string): Promise<boolean> {

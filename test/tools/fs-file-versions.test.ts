@@ -151,6 +151,28 @@ describe("file versions and guarded fs tools", () => {
     await expect(run(main, "fs.write", { path: file, content: "recreated\n" })).resolves.toMatchObject({ ok: true });
   });
 
+  it("checks descendants before recursive delete, records removed files, and runs afterWrite on thrown mutations", async () => {
+    const folder = join(dir, "tree");
+    const nested = join(folder, "a.txt");
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(folder, { recursive: true });
+    await writeFile(nested, "one\n");
+    await run(main, "fs.read", { path: nested });
+    await writeFile(nested, "changed\n");
+    await expect(run(main, "fs.delete", { path: folder, recursive: true })).resolves.toMatchObject({ ok: false, output: expect.stringContaining(nested) });
+    expect(existsSync(nested)).toBe(true);
+    await expect(run(child, "fs.delete", { path: folder, recursive: true })).resolves.toMatchObject({ ok: true });
+    await expect(run(main, "fs.write", { path: nested, content: "stale\n" })).resolves.toMatchObject({
+      ok: false, output: expect.stringContaining("was deleted after you last read it"),
+    });
+    const { guardedMutation } = await import("../../src/tools/fs/file-versions.js");
+    await expect(guardedMutation(child, file, "fs.write", async () => {
+      await writeFile(file, "partial\n");
+      throw new Error("boom");
+    })).rejects.toThrow("boom");
+    expect(versions.writerOf(fileKey(file))).toBe(CHILD);
+  });
+
   it("keeps the read stamp when an append was already applied", async () => {
     await run(main, "fs.read", { path: file });
     await run(child, "fs.append", { path: file, content: "three\n" });

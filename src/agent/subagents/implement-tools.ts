@@ -301,8 +301,10 @@ const sharedCommand = (context: ImplementCallContext, call: ToolCall): SharedCom
 
 async function runCall(context: ImplementCallContext, call: ToolCall, execute: ReadOnlyRegistry, options: ToolRunOptions): Promise<SharedCommandOutcome<ToolResult>> {
   const confirmed = !MUTATIONS.has(call.name) && call.name !== "shell.exec" && readsInsideWorkspace(context, call);
-  const work = () => execute(call, { ...options, ...(confirmed ? { confirmed: true } : {}) });
   const commands = sharedCommand(context, call);
+  const effective = commands && call.name === "shell.exec" ? { name: call.name, args: { ...call.args, background: "never" } } : call;
+  const runOptions = commands ? { ...options, monitor: undefined } : options;
+  const work = () => execute(effective, { ...runOptions, ...(confirmed ? { confirmed: true } : {}) });
   return commands ? commands.run(String(call.args.command), "shell", work, options.signal) : { result: await work() };
 }
 

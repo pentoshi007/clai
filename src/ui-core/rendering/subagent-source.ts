@@ -25,7 +25,7 @@ function settledTags(run: SubagentRun, integration: NonNullable<SubagentRun["int
   const files = tagCount(integration.files.length, "file");
   const shared = run.workspace?.isolation === "shared";
   if (integration.status === "applied") return [integration.markers?.length ? `merged ${files} · ${tagCount(integration.markers.length, "conflict marker file")}` : `merged ${files}`];
-  if (integration.status === "direct") return ["shared", `edited ${files}`];
+  if (integration.status === "direct") return ["shared", integration.conflicts?.length ? `edited ${files} · ${integration.conflicts.length} kept` : `edited ${files}`];
   if (integration.status === "discarded") return [shared ? revertedTag(integration) : "discarded"];
   const labels: Record<string, string> = { none: "no changes", failed: "integration failed", held: "changes held", conflict: "conflict" };
   return [labels[integration.status] ?? "changes held"];

@@ -155,12 +155,13 @@ export class WorkerTools {
     const { provider, model } = this.ports.route();
     const toolEventId = activity.toolEventId(index);
     const shell = call.name === "shell.exec";
+    const sharedShell = shell && this.ports.implement?.workspace.isolation === "shared";
     return {
       signal,
       sessionId,
       wakeOnCompletion: true,
       ...(shell ? { env: SHARED_TREE_ENV } : {}),
-      ...(shell && toolEventId ? { monitor: { toolName: call.name, toolEventId } } : {}),
+      ...(shell && !sharedShell && toolEventId ? { monitor: { toolName: call.name, toolEventId } } : {}),
       ...(this.ports.implement && shell ? { requestSecret: this.ports.requestSecret } : {}),
       onOutput: (chunk: string) => { if (!signal.aborted) activity.toolOutput(index, call, chunk); },
       llmProvider: provider,

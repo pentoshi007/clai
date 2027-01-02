@@ -76,7 +76,7 @@ function harness(integration: SubagentIntegration = { status: "applied", files: 
 
 const managers: SubagentManager[] = [];
 const pending: (() => void)[] = [];
-const settle = async () => { for (let index = 0; index < 12; index += 1) await Promise.resolve(); await new Promise((done) => setTimeout(done, 0)); };
+const settle = async () => { for (let index = 0; index < 12; index += 1) await Promise.resolve(); await new Promise((done) => setTimeout(done, 120)); };
 
 afterEach(async () => {
   for (const manager of managers.splice(0)) manager.dispose();
@@ -232,13 +232,14 @@ describe("implementation subagents in the manager", () => {
     const blocker = manager.start(implement("auth", "src/auth"));
     const queued = manager.start(implement("db", "src/db"));
     await settle();
+    const byId = (id: string) => work.find((entry) => entry.input.run.id === id)!;
     let finish!: (value: SubagentIntegration) => void;
     ops.integrate.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    work[0]!.resolve(REPORT);
+    byId(blocker.id).resolve(REPORT);
     await settle();
     manager.stop(blocker.id);
     expect(manager.get(blocker.id)?.status).toBe("running");
-    work[1]!.resolve(REPORT);
+    byId(queued.id).resolve(REPORT);
     await settle();
     manager.stop(queued.id);
     expect(manager.get(queued.id)?.status).toBe("stopping");

@@ -386,6 +386,18 @@ function computeReviewPriority(run: SubagentRun): ReviewQueuePriority {
   return 2;
 }
 
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      (error: unknown) => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
+}
+
 export class SubagentManager {
   private active = false;
   private disposed = false;
@@ -484,16 +496,20 @@ export class SubagentManager {
   }
 
   private elsewhereChanged(id: string, pid: number | undefined): void {
-    if (pid === undefined) this.reloadRun(id);
-    this.notify();
+    const updated = this.reloadRun(id);
+    if (pid === undefined || updated) this.notify();
   }
 
-  private reloadRun(id: string): void {
-    if (this.disposed || this.children.get(id)?.controller) return;
+  private reloadRun(id: string): boolean {
+    if (this.disposed || this.children.get(id)?.controller) return false;
     try {
       const value = this.store?.load(this.parentSessionId).find((run) => run.id === id);
-      if (value) this.restoreAttempt(value, true);
+      const previous = this.children.get(id)?.run;
+      if (!value || (previous && previous.updatedAt === value.updatedAt && previous.status === value.status)) return false;
+      this.restoreAttempt(value, true);
+      return true;
     } catch {
+      return false;
     }
   }
 
@@ -1081,6 +1097,15 @@ export class SubagentManager {
     return false;
   }
 
+  sharedWorkspaceRoot(path: string): string | undefined {
+    for (const child of this.live) {
+      const workspace = child.run.workspace;
+      if (modeOf(child.run) !== "implement" || workspace?.isolation !== "shared") continue;
+      if (scopeWithin([path], workspace.source)) return workspace.source;
+    }
+    return undefined;
+  }
+
   get hasSharedWriters(): boolean {
     for (const child of this.live) {
       if (modeOf(child.run) === "implement" && isolationOf(child.run) === "shared") return true;
@@ -1104,7 +1129,7 @@ export class SubagentManager {
   private assertScopeAvailable(assignment: SubagentAssignment, id: string, run?: SubagentRun, held = false): Child["reservation"] {
     return claimRegistry.reserve({ session: this.parentSessionId, id, title: assignment.title }, {
       root: claimRootOf(run ?? assignment), scope: assignment.scope ?? [], sharedFiles: assignment.sharedFiles ?? [],
-      claims: run?.claims ?? [], fixed: assignment.fixedScope === true, isolation: run?.workspace?.isolation ?? "shared", held,
+      claims: run?.claims ?? [], fixed: assignment.fixedScope === true, isolation: run?.workspace?.isolation ?? assignment.isolation ?? "shared", held,
     });
   }
 
@@ -1134,17 +1159,27 @@ export class SubagentManager {
   }
 
   private watchReservation(child: Child, controller: AbortController, emit: Parameters<SubagentWorker>[0]["emit"]): void {
-    const reservation = child.reservation;
-    child.reservation = undefined;
-    void reservation?.then(({ dropped }) => this.reportDroppedClaims(dropped, emit), (error: unknown) => {
-      if (child.controller === controller) controller.abort(error);
-    });
+    void this.awaitReservation(child, controller, emit).catch(() => undefined);
   }
 
-  private reserveWorkspace(child: Child, controller: AbortController, emit: Parameters<SubagentWorker>[0]["emit"]): void {
+  private async awaitReservation(child: Child, controller: AbortController, emit: Parameters<SubagentWorker>[0]["emit"]): Promise<void> {
+    const reservation = child.reservation;
+    child.reservation = undefined;
+    if (!reservation) return;
+    const { dropped } = await raceAbort(reservation, controller.signal).catch((error: unknown) => {
+      if (child.controller === controller) controller.abort(error);
+      throw error;
+    });
+    if (dropped.length && child.controller === controller) {
+      child.run = this.snapshot({ ...child.run, claims: claimRegistry.claims(this.claimId(child.run.id)), updatedAt: Date.now() });
+      this.changed(child, true);
+      this.reportDroppedClaims(dropped, emit);
+    }
+  }
+
+  private reserveWorkspace(child: Child): void {
     const run = { ...child.run, claims: claimRegistry.claims(this.claimId(child.run.id)) };
     child.reservation = this.assertScopeAvailable(child.assignment, run.id, run);
-    this.watchReservation(child, controller, emit);
   }
 
   private reportDroppedClaims(dropped: readonly string[], emit: Parameters<SubagentWorker>[0]["emit"]): void {
@@ -1736,6 +1771,19 @@ export class SubagentManager {
     };
   }
 
+  private async prepareImplementRun(child: Child, controller: AbortController, emit: Parameters<SubagentWorker>[0]["emit"]) {
+    if (child.reservation) await this.awaitReservation(child, controller, emit);
+    const priorIsolation = isolationOf(child.run);
+    const priorClaimRoot = fileKey(claimRootOf(child.run));
+    const workspace = await this.ensureWorkspace(child, controller, emit);
+    if (workspace.isolation !== priorIsolation || fileKey(workspace.source) !== priorClaimRoot) {
+      this.reserveWorkspace(child);
+      if (child.reservation) await this.awaitReservation(child, controller, emit);
+    }
+    const journal = workspace.isolation === "shared" ? await this.openJournal(child) : undefined;
+    return { workspace, journal };
+  }
+
   private launch(child: Child, followup?: SubagentFollowup): void {
     const controller = new AbortController();
     const pauser = new AbortController();
@@ -1758,12 +1806,10 @@ export class SubagentManager {
     this.recordAgentIndex(child);
     this.changed(child, true);
     if (writer) fileVersions.begin();
-    this.watchReservation(child, controller, hooks.emit);
+    if (!implement) this.watchReservation(child, controller, hooks.emit);
     void Promise.resolve().then(async () => {
       controller.signal.throwIfAborted();
-      const workspace = implement ? await this.ensureWorkspace(child, controller, hooks.emit) : undefined;
-      if (workspace) this.reserveWorkspace(child, controller, hooks.emit);
-      const journal = workspace?.isolation === "shared" ? await this.openJournal(child) : undefined;
+      const { workspace, journal } = implement ? await this.prepareImplementRun(child, controller, hooks.emit) : { workspace: undefined, journal: undefined };
       controller.signal.throwIfAborted();
       return this.workerContext.run(true, () => this.worker({
         ...hooks, run: this.snapshot(child.run), identity: this.identity?.(), signal: controller.signal, followup, modelChain,
@@ -1971,15 +2017,20 @@ export class SubagentManager {
     if (!journal.restorable) throw new Error("Nothing to restore: the discard changed no files.");
     const { restored, kept } = await journal.restore(label);
     const { patch, truncated } = await journal.patch(PATCH_CHARS);
+    const detail = kept.length
+      ? `Restored ${restored.length} files reverted by discard; kept ${kept.length} changed files.`
+      : `Restored ${restored.length} files reverted by discard.`;
     return Object.freeze({
-      status: "direct", files: journal.changes(), ...(patch ? { patch } : {}), ...(truncated ? { patchTruncated: true } : {}),
-      detail: `Restored ${restored.length} files reverted by discard.`, ...(kept.length ? { conflicts: Object.freeze(kept) } : {}),
+      status: kept.length ? "discarded" : "direct", files: journal.changes(), ...(patch ? { patch } : {}), ...(truncated ? { patchTruncated: true } : {}),
+      detail, ...(kept.length ? { conflicts: Object.freeze(kept) } : {}),
     });
   }
 
   private async rebase(child: Child, workspace: SubagentWorkspace): Promise<SubagentRun> {
     assertRebasable(workspace, child.run.integration);
+    this.assertCapacity(1);
     child.integrating = true;
+    this.live.add(child);
     let conflicts: readonly string[];
     try {
       const rebased = await this.serialize(() => this.workspaces.rebase(workspace));
@@ -1988,6 +2039,7 @@ export class SubagentManager {
       this.changed(child, true);
     } finally {
       child.integrating = false;
+      this.live.delete(child);
     }
     return this.restart(child.run.id, { prompt: rebaseFollowup(conflicts) }, { attempt: child.run.attempt });
   }
@@ -2017,6 +2069,7 @@ export class SubagentManager {
     if (this.store?.appendActivity) child.activity.push({ sequence: (child.run.events.at(-1)?.sequence ?? 0) + 1, kind: "notice", timestamp: Date.now(), text: settlementNotice(child.run) });
     this.finishSettledResult(child);
     if (child.compactionRequested && !child.controller) this.compactIdle(child);
+    this.settleClaims(child);
     this.drainPendingInboxes();
   }
 

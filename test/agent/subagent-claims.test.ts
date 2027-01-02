@@ -229,6 +229,14 @@ describe("implementation tools with claims", () => {
       ok: false, reason: denied(join(dir, "new.ts"), "Auth", "a"),
     });
   });
+
+  it("enforces the claim limit before granting a 513th claim", async () => {
+    const batch = Array.from({ length: 512 }, (_, index) => join(root, "many", `f-${index}.ts`));
+    await expect(registry.grant(claimOwnerId(owner("a")), batch, "fs.write")).resolves.toMatchObject({ ok: true });
+    await expect(registry.grant(claimOwnerId(owner("a")), [join(root, "many", "overflow.ts")], "fs.write")).resolves.toMatchObject({
+      ok: false, reason: expect.stringContaining("Claim limit reached (512"),
+    });
+  });
 });
 
 async function sleeper(): Promise<number> {

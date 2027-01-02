@@ -303,19 +303,21 @@ function controlSubagent({ session }: AppServices, action: SubagentControl, id: 
   }
 }
 
-function resolvedCleanly(integration: SubagentRun["integration"]): boolean {
+function resolvedCleanly(integration: SubagentRun["integration"], action: SubagentIntegrateAction): boolean {
+  if (action === "rebase") return true;
   if (integration?.status === "applied") return !integration.markers?.length;
   return integration?.status === "direct" && !integration.conflicts?.length;
 }
 
 function resolvedNotice(run: SubagentRun, action: SubagentIntegrateAction): string {
+  if (action === "rebase") return `${run.title} · resumed to resolve rebase conflicts`;
   const parts = [...subagentRunTags(run).slice(1), run.integration?.detail].filter(Boolean);
   return `${run.title} · ${parts.join(" · ") || run.integration?.status || action}`;
 }
 
 function resolveSubagentChanges({ session }: AppServices, action: SubagentIntegrateAction, id: string): void {
   void session.integrateSubagent(id, action).then(
-    (run) => session.notice(resolvedCleanly(run.integration) ? "info" : "warn", resolvedNotice(run, action)),
+    (run) => session.notice(resolvedCleanly(run.integration, action) ? "info" : "warn", resolvedNotice(run, action)),
     (error: unknown) => session.notice("warn", errorText(error)),
   );
 }

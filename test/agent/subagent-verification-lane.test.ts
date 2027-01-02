@@ -122,6 +122,10 @@ describe("verification lane", () => {
     expect(notices).toEqual(['Waiting for the verification lane (held by "Child": npm test)']);
     held();
     await expect(waiting).resolves.toBe("built");
+    const heldAgain = await acquireVerificationLane(root, laneHolder("Child", "npm test"), never(), ignore);
+    const forced = withMainVerificationLane(manager, shell({ command: "npm run build", background: "never", responder: true }), never(), ignore, async (laneHeld) => laneHeld);
+    heldAgain();
+    await expect(forced).resolves.toBe(true);
     const idle = { hasSharedWriters: false } as unknown as SubagentManager;
     const blocker = await acquireVerificationLane(root, "Child", never(), ignore);
     await expect(withMainVerificationLane(idle, shell({ command: "npm run build" }), never(), ignore, async () => "no writers")).resolves.toBe("no writers");

@@ -127,6 +127,14 @@ Ordinary \path`;
     const choices = { chosenRoute: { provider: "openai" as const, model: "chosen" }, chosenThinking: { enabled: true, effort: "high" as const } };
     store.save(run(choices));
     expect(store.load("parent")[0]).toMatchObject(choices);
+    const strays = [...Array.from({ length: 513 }, (_, index) => `extra-${index}.ts`), "extra\r.ts"];
+    const withStrays = sanitizeSubagentRun(run({
+      mode: "implement",
+      scope: ["/tmp/a"],
+      integration: { status: "held", files: [], strays },
+    }));
+    expect(withStrays.integration?.strays).toEqual(strays);
+    expect(restoreSubagentRun(JSON.parse(JSON.stringify(withStrays)), "parent")?.integration?.strays).toEqual(strays);
     const malformed = restoreSubagentRun({ ...run(), chosenRoute: { provider: "openai", model: "" }, chosenThinking: { enabled: true, effort: "unknown" } }, "parent");
     expect(malformed).toMatchObject({ id: "child" });
     expect(malformed).not.toHaveProperty("chosenRoute");

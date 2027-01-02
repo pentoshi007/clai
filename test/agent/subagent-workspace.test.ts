@@ -494,4 +494,20 @@ describe.skipIf(!hasGit)("subagent git workspaces", { timeout: 30_000 }, () => {
     expect(statSync(join(repo, "run.sh")).mode & 0o777).toBe(0o755);
     expect(readdirSync(repo).filter((name) => /\.clai-.*\.tmp$/.test(name))).toEqual([]);
   });
+
+  it("keeps checkout on conflict when a pending held file is renamed or rebase markers remain", async () => {
+    const workspace = await prepare("pending-1");
+    writeFileSync(join(workspace.checkout, "renamed.ts"), "export const x = 1;\n");
+    const missing = await integrateSubagentWorkspace(workspace, { label: "subagent:test", force: true, pending: ["held.ts"] });
+    expect(missing).toMatchObject({ status: "conflict", conflicts: ["held.ts"], strays: ["held.ts"] });
+    expect(missing.detail).toContain("renamed or removed");
+    writeFileSync(join(repo, "a.txt"), "parent\n");
+    git(repo, "add", "a.txt");
+    git(repo, "commit", "-m", "parent edit");
+    writeFileSync(join(workspace.checkout, "a.txt"), "child\n");
+    await rebaseSubagentWorkspace(workspace);
+    const unresolved = await integrateSubagentWorkspace(workspace, { label: "subagent:test", force: true });
+    expect(unresolved).toMatchObject({ status: "conflict", conflicts: ["a.txt"] });
+    expect(unresolved.detail).toContain("Unresolved rebase conflicts");
+  });
 });
