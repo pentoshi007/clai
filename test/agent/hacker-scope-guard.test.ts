@@ -351,8 +351,11 @@ describe("hacker shard writes name the destination and keep the child's own work
 
   it("treats uncertain shell syntax as having an unknown final cwd", async () => {
     const { shellFilesystemEffects } = await import("../../src/safety/shell-filesystem-effects.js");
-    const effects = shellFilesystemEffects("cd /tmp && echo 'unclosed", "/work");
-    expect(effects.uncertainCwd).toBe(true);
-    expect(effects.finalCwd).toBeUndefined();
+    const posix = shellFilesystemEffects("cd /tmp && echo 'unclosed", "/work", 0, { windowsShell: false });
+    expect(posix.uncertainCwd).toBe(true);
+    expect(posix.finalCwd).toBeUndefined();
+    const win = shellFilesystemEffects('cd C:\\tmp && echo "unclosed', "C:\\work", 0, { windowsShell: true });
+    expect(win.uncertainCwd).toBe(true);
+    expect(win.finalCwd).toBeUndefined();
   });
 });

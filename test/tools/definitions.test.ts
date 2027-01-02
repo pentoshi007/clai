@@ -142,7 +142,7 @@ describe("tool definitions", () => {
     expect(start.description).toMatch(/not a fixed procedure or completion gate/i);
     expect(prompt.description).toMatch(/appropriate depth\/technicality/i);
     expect(context.description).toMatch(/never send the whole conversation or parent system\/project\/skill boilerplate/i);
-    expect(start.description).toMatch(/call subagent\.start once per assignment in the same response/i);
+    expect(start.description).toMatch(/call subagent\.start once per independent assignment in the same response/i);
   });
 
   it("distinguishes finite, unattended, and prompt-driven execution tools", () => {

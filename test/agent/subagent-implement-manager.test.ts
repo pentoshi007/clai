@@ -76,7 +76,8 @@ function harness(integration: SubagentIntegration = { status: "applied", files: 
 
 const managers: SubagentManager[] = [];
 const pending: (() => void)[] = [];
-const settle = async () => { for (let index = 0; index < 12; index += 1) await Promise.resolve(); await new Promise((done) => setTimeout(done, 120)); };
+const settle = async () => { for (let index = 0; index < 12; index += 1) await Promise.resolve(); await new Promise((done) => setTimeout(done, 25)); };
+const ready = <T>(check: () => T) => vi.waitFor(check, { timeout: 10_000, interval: 5 });
 
 afterEach(async () => {
   for (const manager of managers.splice(0)) manager.dispose();
@@ -98,21 +99,21 @@ describe("implementation subagents in the manager", () => {
     const run = manager.start(implement("auth", "src/auth"));
     expect(manager.ownerOf(join(cwd, "src/auth/login.ts"))?.id).toBe(run.id);
     expect(manager.ownerOf(join(cwd, "src/db/index.ts"))).toBeUndefined();
-    await settle();
+    await ready(() => expect(work[0]).toBeDefined());
     work[0]!.resolve(REPORT);
     await manager.wait(run.id);
-    await settle();
+    await ready(() => expect(manager.ownerOf(join(cwd, "src/auth/login.ts"))).toBeUndefined());
     expect(manager.ownerOf(join(cwd, "src/auth/login.ts"))).toBeUndefined();
     const worktree = harness();
     worktree.manager.start(implement("db", "src/db"));
-    await settle();
+    await ready(() => expect(worktree.work[0]).toBeDefined());
     expect(worktree.manager.ownerOf(join(cwd, "src/db/index.ts"))).toBeUndefined();
   });
 
   it("merges a claimed file as part of the child's scope and keeps claims across a store round trip", async () => {
     const { manager, work, ops } = harness();
     const first = manager.start(implement("auth", "src/auth"));
-    await settle();
+    await ready(() => expect(work[0]).toBeDefined());
     const claimed = join(cwd, "src/shared/util.ts");
     await expect(work[0]!.input.claims!.grant([claimed], "fs.write")).resolves.toEqual({ ok: true, note: `Claimed ${claimed}.` });
     expect(manager.get(first.id)?.claims).toEqual([claimed]);
@@ -126,7 +127,7 @@ describe("implementation subagents in the manager", () => {
   it("keeps a disposed manager's settling child's claims until its attempt ends", async () => {
     const { manager, work } = harness(undefined, "developer", "shared");
     const run = manager.start(implement("auth", "src/auth"));
-    await settle();
+    await ready(() => expect(work[0]).toBeDefined());
     const claimed = join(cwd, "lib/util.ts");
     await work[0]!.input.claims!.grant([claimed], "fs.write");
     manager.dispose();
@@ -135,7 +136,7 @@ describe("implementation subagents in the manager", () => {
     const next = harness(undefined, "developer", "shared");
     expect(() => next.manager.start(implement("util", "lib"))).toThrow(/overlaps running subagent "auth"/);
     work[0]!.reject(new Error("stopped"));
-    await settle();
+    await ready(() => expect(owned()).toBeUndefined());
     expect(owned()).toBeUndefined();
     expect(next.manager.start(implement("util", "lib")).mode).toBe("implement");
   });
@@ -144,22 +145,23 @@ describe("implementation subagents in the manager", () => {
     const { manager, work, ops } = harness();
     const first = manager.start(implement("auth", "src/auth"));
     manager.start(implement("db", "src/db"));
-    await settle();
+    await ready(() => expect(work).toHaveLength(2));
     expect(ops.prepare).toHaveBeenCalledTimes(2);
-    expect(work[0]!.input.workspace?.isolation).toBe("worktree");
-    expect(work[0]!.input.siblings?.().map((sibling) => sibling.title)).toEqual(["db"]);
-    work[0]!.resolve(REPORT);
+    const authWork = work.find((entry) => entry.input.run.id === first.id)!;
+    expect(authWork.input.workspace?.isolation).toBe("worktree");
+    expect(authWork.input.siblings?.().map((sibling) => sibling.title)).toEqual(["db"]);
+    authWork.resolve(REPORT);
     const settled = await manager.wait(first.id);
     expect(settled).toMatchObject({ status: "completed", integration: { status: "applied" } });
     expect(ops.integrate).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ hold: false }));
-    await settle();
+    await ready(() => expect(ops.remove).toHaveBeenCalledTimes(1));
     expect(ops.remove).toHaveBeenCalledTimes(1);
   });
 
   it("retains the failed integration and its ownership after report delivery until an explicit decision", async () => {
     const { manager, work, ops } = harness();
     const run = manager.start(implement("auth", "src/auth"));
-    await settle();
+    await ready(() => expect(work[0]).toBeDefined());
     ops.integrate.mockRejectedValueOnce(new Error("Integration unavailable"));
     work[0]!.resolve(REPORT);
     expect(await manager.wait(run.id)).toMatchObject({ status: "completed", integration: { status: "failed" } });
@@ -175,17 +177,17 @@ describe("implementation subagents in the manager", () => {
   it("frees the scope of purged children, keeping a running child's claim until its worker ends", async () => {
     const { manager, work } = harness();
     const held = manager.start(implement("auth", "src/auth"));
-    await settle();
+    await ready(() => expect(work[0]).toBeDefined());
     work[0]!.reject(new Error("provider failed"));
     expect(await manager.wait(held.id)).toMatchObject({ integration: { status: "held" } });
     const running = manager.start(implement("db", "src/db"));
-    await settle();
+    await ready(() => expect(work[1]).toBeDefined());
     manager.purge();
-    await settle();
+    await ready(() => expect(manager.ownerOf(join(cwd, "src/auth/session.ts"))).toBeUndefined());
     expect(() => manager.start(implement("again", "src/auth/session.ts"))).not.toThrow();
     expect(() => manager.start(implement("db-next", "src/db/pool.ts"))).toThrow(/overlaps running subagent "db"/);
     work[1]!.reject(new Error("Subagent history purged"));
-    await settle();
+    await ready(() => expect(() => manager.start(implement("db-next", "src/db/pool.ts"))).not.toThrow());
     expect(running.id).not.toBe(held.id);
     expect(() => manager.start(implement("db-next", "src/db/pool.ts"))).not.toThrow();
   });
@@ -193,7 +195,7 @@ describe("implementation subagents in the manager", () => {
   it("holds changes from failed children until the parent applies or discards them", async () => {
     const { manager, work, ops } = harness();
     const run = manager.start(implement("auth", "src/auth"));
-    await settle();
+    await ready(() => expect(work[0]).toBeDefined());
     work[0]!.reject(new Error("provider failed"));
     const failed = await manager.wait(run.id);
     expect(failed).toMatchObject({ status: "error", integration: { status: "held" } });
@@ -210,7 +212,7 @@ describe("implementation subagents in the manager", () => {
   it("prevents a restart or competing action during manual integration", async () => {
     const { manager, work, ops } = harness();
     const run = manager.start(implement("auth", "src/auth"));
-    await settle();
+    await ready(() => expect(work[0]).toBeDefined());
     work[0]!.reject(new Error("provider failed"));
     await manager.wait(run.id);
     let finish!: (value: SubagentIntegration) => void;
@@ -222,7 +224,7 @@ describe("implementation subagents in the manager", () => {
     finish({ status: "applied", files: [] });
     expect((await applying).integration?.status).toBe("applied");
     expect(manager.restart(run.id)).toMatchObject({ status: "running", recovery: "history" });
-    await settle();
+    await ready(() => expect(ops.prepare).toHaveBeenCalledTimes(2));
     expect(ops.prepare).toHaveBeenCalledTimes(2);
     expect(work[1]!.input.checkpoint).toBeUndefined();
   });
@@ -231,16 +233,16 @@ describe("implementation subagents in the manager", () => {
     const { manager, work, ops } = harness();
     const blocker = manager.start(implement("auth", "src/auth"));
     const queued = manager.start(implement("db", "src/db"));
-    await settle();
+    await ready(() => expect(work).toHaveLength(2));
     const byId = (id: string) => work.find((entry) => entry.input.run.id === id)!;
     let finish!: (value: SubagentIntegration) => void;
     ops.integrate.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     byId(blocker.id).resolve(REPORT);
-    await settle();
+    await ready(() => expect(ops.integrate).toHaveBeenCalledTimes(1));
     manager.stop(blocker.id);
     expect(manager.get(blocker.id)?.status).toBe("running");
     byId(queued.id).resolve(REPORT);
-    await settle();
+    await ready(() => expect(manager.get(queued.id)?.status).toBe("running"));
     manager.stop(queued.id);
     expect(manager.get(queued.id)?.status).toBe("stopping");
     finish({ status: "applied", files: [] });
@@ -253,7 +255,7 @@ describe("implementation subagents in the manager", () => {
   it("keeps conflicting changes for review and discards them on request", async () => {
     const { manager, work, ops } = harness({ status: "conflict", files: [{ path: "src/auth/login.ts", change: "modified" }], conflicts: ["src/auth/login.ts"] });
     const run = manager.start(implement("auth", "src/auth"));
-    await settle();
+    await ready(() => expect(work[0]).toBeDefined());
     work[0]!.resolve(REPORT);
     expect((await manager.wait(run.id)).integration).toMatchObject({ status: "conflict", conflicts: ["src/auth/login.ts"] });
     const discarded = await manager.integrate(run.id, "discard");
@@ -266,7 +268,7 @@ describe("implementation subagents in the manager", () => {
     const cleanup = "Cleanup stopped: could not remove link /data/worktrees/x/node_modules; the checkout was kept.";
     ops.remove.mockRejectedValueOnce(new Error(cleanup));
     const run = manager.start(implement("auth", "src/auth"));
-    await settle();
+    await ready(() => expect(work[0]).toBeDefined());
     work[0]!.resolve(REPORT);
     expect((await manager.wait(run.id)).integration).toMatchObject({ status: "applied", detail: `Applied. ${cleanup}` });
   });
@@ -274,7 +276,7 @@ describe("implementation subagents in the manager", () => {
   it("refreshes the lease, saves held changes at the store's patch path, and clears the patch on discard", async () => {
     const { manager, work, ops } = harness();
     const run = manager.start(implement("auth", "src/auth"));
-    await settle();
+    await ready(() => expect(work[0]).toBeDefined());
     work[0]!.reject(new Error("provider failed"));
     expect((await manager.wait(run.id)).integration?.status).toBe("held");
     const patch = join("/data/patches", "parent", `${run.id}.patch`);
@@ -290,7 +292,7 @@ describe("implementation subagents in the manager", () => {
     const { manager, work } = harness();
     const first = manager.start(implement("auth", "src/auth"));
     expect(manager.start(implement("auth", "src/auth"))).toMatchObject({ id: first.id, status: "running" });
-    await settle();
+    await ready(() => expect(work).toHaveLength(1));
     expect(work).toHaveLength(1);
     expect(manager.list()).toHaveLength(1);
     work[0]!.resolve(REPORT);
@@ -313,10 +315,10 @@ describe("implementation subagents in the manager", () => {
       files: [{ path: "src/partial/merged.ts", change: "modified" }, { path: "docs/partial-merge.md", change: "added" }],
     });
     const run = manager.start({ ...implement("partial", "src/partial"), sharedFiles: [shared] });
-    await settle();
+    await ready(() => expect(work[0]).toBeDefined());
     work[0]!.resolve(REPORT);
     await manager.wait(run.id);
-    await settle();
+    await ready(() => expect(ops.integrate).toHaveBeenCalled());
     expect(ops.integrate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ scope: expect.arrayContaining([shared]) }));
     expect(fileVersions.writerOf(fileKey(resolve(cwd, "src/partial/merged.ts")))).toBe("partial (merge)");
     expect(fileVersions.writerOf(fileKey(resolve(cwd, "docs/partial-merge.md")))).toBeUndefined();
@@ -328,7 +330,7 @@ describe("implementation subagents in the manager", () => {
     const { manager, work, store } = harness();
     store.patchPath = () => { throw new Error("Unsafe subagent history directory"); };
     const run = manager.start(implement("patchless", "src/patchless"));
-    await settle();
+    await ready(() => expect(work[0]).toBeDefined());
     work[0]!.resolve(REPORT);
     await expect(manager.wait(run.id)).resolves.toMatchObject({ status: "completed", integration: { status: "applied" } });
   });
@@ -337,7 +339,7 @@ describe("implementation subagents in the manager", () => {
     const { manager, work } = harness();
     const first = manager.start(implement("auth", "src/auth"));
     manager.start({ title: "Research", prompt: "Read", cwd, provider: "openai", model: "test" });
-    await settle();
+    await ready(() => expect(work).toHaveLength(2));
     const writer = work.find((entry) => entry.input.run.title === "auth")!;
     const researcher = work.find((entry) => entry.input.run.title === "Research")!;
     expect(writer.input.fileGuard).toBeInstanceOf(FileGuard);
@@ -347,7 +349,7 @@ describe("implementation subagents in the manager", () => {
     researcher.resolve("Status: complete\n## Findings\nNone.");
     writer.resolve(REPORT);
     await manager.wait(first.id);
-    await settle();
+    await ready(() => expect(fileVersions.writerOf(fileKey(resolve(cwd, "src/auth/login.ts")))).toBe("auth (merge)"));
     expect(fileVersions.writerOf(fileKey(resolve(cwd, "src/auth/login.ts")))).toBe("auth (merge)");
     expect(fileVersions.guarded(stampedBeforeEnd)).toBe(true);
     expect(fileVersions.guarded(process.hrtime.bigint())).toBe(false);
@@ -424,7 +426,7 @@ describe("implementation subagents in the manager", () => {
     const shell = { name: "shell.exec", args: { command: "git status" } };
     expect(sharedTreeEnv(shared.manager, shell)).toEqual({});
     const run = shared.manager.start(implement("auth", "src/auth"));
-    await settle();
+    await ready(() => expect(shared.work[0]).toBeDefined());
     expect(sharedTreeEnv(shared.manager, shell)).toEqual({ env: { GIT_OPTIONAL_LOCKS: "0" } });
     expect(sharedTreeEnv(shared.manager, { name: "fs.read", args: { path: "a" } })).toEqual({});
     shared.work[0]!.resolve(REPORT);
@@ -432,20 +434,20 @@ describe("implementation subagents in the manager", () => {
     expect(sharedTreeEnv(shared.manager, shell)).toEqual({});
     const worktree = harness();
     worktree.manager.start(implement("db", "src/db"));
-    await settle();
+    await ready(() => expect(worktree.work[0]).toBeDefined());
     expect(sharedTreeEnv(worktree.manager, shell)).toEqual({});
   });
 
   it("rebases a conflicting worktree run and resumes the child with the conflict follow-up", async () => {
     const { manager, work, ops } = harness({ status: "conflict", files: [{ path: "src/auth/login.ts", change: "modified" }], conflicts: ["src/auth/login.ts"] });
     const run = manager.start(implement("auth", "src/auth"));
-    await settle();
+    await ready(() => expect(work[0]).toBeDefined());
     work[0]!.resolve(REPORT);
     expect((await manager.wait(run.id))?.integration?.status).toBe("conflict");
     const resumed = await manager.integrate(run.id, "rebase", 1);
     expect(ops.rebase).toHaveBeenCalledOnce();
     expect(resumed).toMatchObject({ attempt: 2, status: "running", workspace: { base: "b".repeat(40) } });
-    await settle();
+    await ready(() => expect(work[1]).toBeDefined());
     expect(work[1]!.input.followup?.prompt).toBe("The project changed. Its changes were merged into your checkout with conflicts in: src/auth/login.ts. Resolve the markers, re-run your checks, then report.");
     expect(work[1]!.input.workspace?.base).toBe("b".repeat(40));
   });
@@ -453,7 +455,7 @@ describe("implementation subagents in the manager", () => {
   it("refuses to rebase a shared run and names dependency directories left unlinked", async () => {
     const shared = harness(undefined, "developer", "shared");
     const run = shared.manager.start(implement("auth", "src/auth"));
-    await settle();
+    await ready(() => expect(shared.work[0]).toBeDefined());
     shared.work[0]!.resolve(REPORT);
     await shared.manager.wait(run.id);
     await expect(shared.manager.integrate(run.id, "rebase", 1)).rejects.toThrow("Rebase applies only to worktree children.");
@@ -463,7 +465,7 @@ describe("implementation subagents in the manager", () => {
       dropped: Array.from({ length: 22 }, (_value, index) => `pkg-${index}/node_modules`),
     }));
     const linked = worktree.manager.start(implement("db", "src/db"));
-    await settle();
+    await ready(() => expect(worktree.work[0]).toBeDefined());
     const notice = worktree.manager.get(linked.id)!.events.map(({ text }) => text).find((text) => text.startsWith("Isolated worktree ready"));
     expect(notice).toMatch(/\. Not linked \(limit 256\): pkg-0\/node_modules, pkg-1\/node_modules, .*pkg-19\/node_modules and 2 more\.$/);
     expect(worktree.manager.get(linked.id)!.workspace).not.toHaveProperty("dropped");
@@ -474,7 +476,7 @@ describe("implementation subagents in the manager", () => {
     const stash = { name: "shell.exec", args: { command: "git stash" } };
     const commit = { name: "shell.exec", args: { command: 'git commit -m "wip"' } };
     const run = shared.manager.start(implement("auth", "src/auth"));
-    await settle();
+    await ready(() => expect(shared.work[0]).toBeDefined());
     expect(sharedTreeGitRefusal(shared.manager, stash)).toBe("Blocked while subagents edit the shared tree: git stash can overwrite their files. Wait for them to settle or stop them.");
     expect(sharedTreeGitRefusal(shared.manager, commit)).toContain("git commit can overwrite their files");
     shared.work[0]!.resolve(REPORT);
@@ -482,7 +484,7 @@ describe("implementation subagents in the manager", () => {
     expect([sharedTreeGitRefusal(shared.manager, stash), sharedTreeGitRefusal(shared.manager, commit)]).toEqual([undefined, undefined]);
     const worktree = harness();
     worktree.manager.start(implement("db", "src/db"));
-    await settle();
+    await ready(() => expect(worktree.work[0]).toBeDefined());
     expect(sharedTreeGitRefusal(worktree.manager, stash)).toBeUndefined();
   });
 });
@@ -491,7 +493,7 @@ it("revokes implementation on mode change without letting late completion merge"
   const { manager, work, ops } = harness();
   const assignment = implement("auth", "src/auth");
   const { id } = manager.start(assignment);
-  await settle();
+  await ready(() => expect(work[0]).toBeDefined());
   manager.setImplementationAllowed(false);
   expect(work[0]!.input.signal.aborted).toBe(true);
   expect(claimRegistry.ownerOf(join(cwd, "src/auth/login.ts"), { includeDescendants: false, sharedModeOnly: false })?.id).toBe(id);
@@ -508,7 +510,7 @@ it("revokes implementation on mode change without letting late completion merge"
 it.each(["developer", "hacker"] as const)("does not let a %s worker choose the masked prompt's identity", async identity => {
   const { manager, work, requestSecret } = harness(undefined, identity);
   manager.start(implement("Build", "src/auth"));
-  await settle();
+  await ready(() => expect(work[0]).toBeDefined());
   const child = work[0]!.input;
   if (identity === "hacker") {
     expect(child.requestSecret).toBeUndefined();
