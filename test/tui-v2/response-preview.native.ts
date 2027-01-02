@@ -54,15 +54,28 @@ async function checkNavigation(): Promise<void> {
 }
 
 async function checkFullText(): Promise<void> {
+  await settle(() => transcriptScrollPort.scrollToBottom());
   const rows = setup.captureCharFrame().split("\n");
-  const y = rows.findIndex(row => row.includes("click to open full text"));
-  assert.ok(y >= 0);
+  const y = rows.findIndex(row => row.includes("click to show full text"));
+  assert.ok(y >= 0, rows.join("\n"));
   await settle(() => setup.mockMouse.click(rows[y]!.indexOf("click") + 1, y));
-  const overlay = services.overlay.getState();
-  assert.equal(overlay.kind, "pager");
-  assert.ok(overlay.body === text, "the pager retains the entire reply");
-  await settle(() => setup.mockInput.pressEscape());
-  assert.equal(services.overlay.getState().kind, "none");
+  assert.equal(services.overlay.getState().kind, "none", "the full reply opens in the transcript, not a pager");
+  assert.equal(services.transcript.getState().itemOverrides.get("oversized"), true);
+  await act(async () => { await setup.waitForFrame(frame => frame.includes("REPLY_END") && frame.includes("click to collapse")); });
+  assert.doesNotMatch(setup.captureCharFrame(), /click to show full text/);
+  assert.ok(transcriptScrollPort.metrics.linesAbove > 30_000, "the whole reply is mounted in the transcript");
+  const chunks = setup.renderer.root.findDescendantById("oversized-full")?.getChildren() ?? [];
+  assert.ok(chunks.length > 100, `the reply renders as many bounded chunks, got ${chunks.length}`);
+  const middle = await settle(() => transcriptScrollPort.scrollBy(-Math.floor(transcriptScrollPort.metrics.linesAbove / 2)));
+  assert.match(middle, /—/);
+  assert.doesNotMatch(middle, /click to (show full text|collapse)/);
+  const end = (await settle(() => transcriptScrollPort.scrollToBottom())).split("\n");
+  const cy = end.findIndex(row => row.includes("click to collapse"));
+  await settle(() => setup.mockMouse.click(end[cy]!.indexOf("click") + 1, cy));
+  assert.equal(services.transcript.getState().itemOverrides.get("oversized"), false);
+  await act(async () => { await setup.waitForFrame(frame => frame.includes("click to show full text")); });
+  await settle(() => transcriptScrollPort.scrollToBottom());
+  assert.ok(transcriptScrollPort.metrics.linesAbove < 200, "collapsing unmounts the full reply");
   await settle(() => setup.mockInput.pressKey("r", { ctrl: true }));
   await settle(() => setup.mockInput.typeText("hidden_needle"));
   await act(async () => { await setup.waitForFrame(frame => frame.includes("HIDDEN_NEEDLE")); });
