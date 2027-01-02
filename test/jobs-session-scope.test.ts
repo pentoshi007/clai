@@ -109,7 +109,7 @@ describe("session-scoped jobs", () => {
     await manager.stopJob(idB!, { graceMs: 300 });
   });
 
-  it("suppresses Responder-only list/tail from the exact display snapshot", async () => {
+  it("lists and tails a live Responder-only job from the exact display snapshot", async () => {
     const { manager } = await fixture();
     const responder = await manager.startJob(
       `${JSON.stringify(process.execPath)} -e "setTimeout(()=>{}, 2000)"`,
@@ -123,15 +123,14 @@ describe("session-scoped jobs", () => {
     expect(responderId).toBeTruthy();
 
     const responderOnly = manager.listJobs("policy-session");
-    expect(responderOnly).toMatchObject({
-      ok: true,
-      suppressedRepeat: true,
-    });
-    expect(responderOnly.output).toContain("shell.jobs was not dispatched");
+    expect(responderOnly.suppressedRepeat).not.toBe(true);
+    expect(responderOnly.output).toContain(responderId!);
+    expect(responderOnly.output).not.toContain("was not dispatched");
 
     const tail = await manager.tailJob(responderId!);
-    expect(tail).toMatchObject({ ok: true, suppressedRepeat: true });
-    expect(tail.output).toContain("shell.tail was not dispatched");
+    expect(tail.ok).toBe(true);
+    expect(tail.suppressedRepeat).not.toBe(true);
+    expect(tail.output).toContain(`[${responderId}] `);
 
     const normal = await manager.startJob(
       `${JSON.stringify(process.execPath)} -e "process.exit(0)"`,

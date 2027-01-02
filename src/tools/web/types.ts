@@ -266,4 +266,5 @@ export interface WebFetchOutcome extends FetchText {
   ok: boolean;
   metadata: WebFetchMetadata;
   error?: WebFetchError;
+  binaryPath?: string | undefined;
 }

@@ -42,16 +42,15 @@ function decide(input: ResponderPollingPolicyInput) {
 }
 
 describe("Responder polling policy", () => {
-  it("blocks shell.tail for a Responder-owned job with actionable feedback", () => {
-    const result = decide({
-      call: { name: "shell.tail", args: { id: "responder-1" } },
-      targetJob: job("responder-1", { responder: true }),
-    });
-
-    expect(result).toMatchObject({ blocked: true });
-    expect(result.reason).toContain("shell.tail was not dispatched");
-    expect(result.reason).toContain("delivered automatically");
-    expect(result.reason).toContain("job.read");
+  it("lets a one-off shell.tail read a live Responder-owned job", () => {
+    for (const status of ["starting", "running", "stopping"] as const) {
+      expect(
+        decide({
+          call: { name: "shell.tail", args: { id: "responder-1" } },
+          targetJob: job("responder-1", { responder: true, status }),
+        }),
+      ).toEqual({ blocked: false });
+    }
   });
 
   it("allows shell.tail for a normal background job", () => {
@@ -63,52 +62,27 @@ describe("Responder polling policy", () => {
     ).toEqual({ blocked: false });
   });
 
-  it("blocks shell.jobs when every running job is Responder-owned", () => {
+  it("allows shell.jobs whoever owns the running jobs", () => {
+    expect(decide({ call: { name: "shell.jobs", args: {} } })).toEqual({ blocked: false });
+  });
+
+  it("blocks shell.wait on a live Responder job and points at a one-off shell.tail", () => {
     const result = decide({
-      call: { name: "shell.jobs", args: {} },
-      recentJobs: [
-        job("responder-1", { responder: true }),
-        job("responder-2", { responder: true }),
-      ],
+      call: { name: "shell.wait", args: { id: "responder-1" } },
+      targetJob: job("responder-1", { responder: true }),
     });
 
     expect(result).toMatchObject({ blocked: true });
-    expect(result.reason).toContain("responder-1, responder-2");
-    expect(result.reason).toContain("only running background job(s)");
+    expect(result.reason).toContain("shell.wait was not dispatched");
+    expect(result.reason).toContain("delivered automatically");
+    expect(result.reason).toContain("one shell.tail");
+    expect(result.reason).toContain("job.read");
   });
 
-  it("allows shell.jobs for normal-only and mixed visible jobs", () => {
-    const normal = job("server-1");
-    const completedNormal = job("build-1", { status: "exited" });
-    const responder = job("responder-1", { responder: true });
-
-    expect(
-      decide({
-        call: { name: "shell.jobs", args: {} },
-        recentJobs: [normal],
-      }),
-    ).toEqual({ blocked: false });
-    expect(
-      decide({
-        call: { name: "shell.jobs", args: {} },
-        recentJobs: [normal, responder],
-      }),
-    ).toEqual({ blocked: false });
-    expect(
-      decide({
-        call: { name: "shell.jobs", args: {} },
-        recentJobs: [completedNormal, responder],
-      }),
-    ).toEqual({ blocked: false });
-  });
-
-  it("allows shell.jobs when nothing is running", () => {
-    expect(
-      decide({
-        call: { name: "shell.jobs", args: {} },
-        recentJobs: [],
-      }),
-    ).toEqual({ blocked: false });
+  it("allows shell.wait on normal and finished Responder jobs", () => {
+    for (const target of [job("server-1"), job("responder-1", { responder: true, status: "exited" })]) {
+      expect(decide({ call: { name: "shell.wait", args: { id: target.id } }, targetJob: target })).toEqual({ blocked: false });
+    }
   });
 });
 

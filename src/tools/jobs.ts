@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { open, stat } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { ToolResult } from "../types.js";
@@ -10,7 +10,7 @@ import { forgetProcessIdentity, processAlive, processIdentity } from "./jobs/pro
 import type { RotatingRedactedWriter } from "./jobs/redacted-writer.js";
 import { responderPollingPolicy } from "./jobs/polling-policy.js";
 import { ARCHIVED_UNSETTLED_MAX_AGE_MS, DEFAULT_TAIL_BYTES, LIST_JOBS_MAX_LINES, LIVENESS_LOST_GRACE_MS, LIVENESS_PROBE_INTERVAL_MS, LIVENESS_WATCH_INTERVAL_MS, MAX_ARCHIVED_UNSETTLED_NOTIFICATIONS, MAX_DURABLE_TERMINAL_JOBS, MAX_SUPERSEDED_REVISIONS, REGISTRY_FILE, SETTLEMENT_DEAD_LETTER_MS, SETTLEMENT_MAX_BACKOFF_MS, TERMINAL_JOB_MAX_AGE_MS, TRANSIENT_V2_REGISTRY_FILE, WAIT_JOB_DEFAULT_TIMEOUT_MS, WAIT_JOB_INTERVAL_MS, WAIT_JOB_MAX_TIMEOUT_MS, WAIT_JOB_TAIL_BYTES } from "./jobs/limits.js";
-import { formatJobElapsed, launchFollowUp, looksLikeEphemeralToolTrack, trailingIncompleteBytes } from "./jobs/helpers.js";
+import { artifactSize, formatJobElapsed, launchFollowUp, looksLikeEphemeralToolTrack, trailingIncompleteBytes } from "./jobs/helpers.js";
 import { createShellJob, expiredAuthorization, immediateFailure, jobReceipt, launchChild, launchReceipt, validateLaunch, type PreparedLaunch } from "./jobs/launch.js";
 import { closedAtLaunch, monitorProcess, openJobWriters } from "./jobs/monitor.js";
 import type { ForegroundStreams, OfferForegroundShell } from "./shell/foreground.js";
@@ -847,20 +847,6 @@ export class JobManager {
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
     const ordered = [...live, ...done];
     const shown = ordered.slice(0, LIST_JOBS_MAX_LINES);
-    const pollingPolicy = responderPollingPolicy({
-      call: { name: "shell.jobs", args: {} },
-      recentJobs: ordered,
-    });
-    if (pollingPolicy.blocked) {
-      return {
-        ok: true,
-        output:
-          pollingPolicy.reason ??
-          "shell.jobs was not dispatched because Responder owns the running jobs.",
-        exitCode: 0,
-        suppressedRepeat: true,
-      };
-    }
     const omitted = ordered.length - shown.length;
     const format = (job: BackgroundJob): string => {
       const health = this.isLive(job)
@@ -1224,20 +1210,6 @@ export class JobManager {
       return { ok: false, output: `Job "${id}" not found. Canonical job IDs: ${known}.`, exitCode: 1 };
     }
     this.refreshJobLiveness(job);
-    const pollingPolicy = responderPollingPolicy({
-      call: { name: "shell.tail", args: { id } },
-      targetJob: job,
-    });
-    if (pollingPolicy.blocked) {
-      return {
-        ok: true,
-        output:
-          pollingPolicy.reason ??
-          `shell.tail was not dispatched because Responder owns job ${job.id}.`,
-        exitCode: 0,
-        suppressedRepeat: true,
-      };
-    }
     const cursor = typeof bytesOrCursor === "number" ? { bytes: bytesOrCursor } : (bytesOrCursor ?? {});
     const stream = cursor.stream ?? "stdout";
     if (stream === "combined" && cursor.offset !== undefined) {
@@ -1252,7 +1224,8 @@ export class JobManager {
     const readablePaths = paths.length > 0 ? paths : [stream === "stderr" ? job.stderrArtifact : job.stdoutArtifact];
     const path = readablePaths.at(-1)!;
     try {
-      const sizes = await Promise.all(readablePaths.map(async (chunkPath) => ({ path: chunkPath, size: (await stat(chunkPath)).size })));
+      const pendingCreate = this.isLive(job);
+      const sizes = await Promise.all(readablePaths.map(async (chunkPath) => ({ path: chunkPath, size: await artifactSize(chunkPath, pendingCreate) })));
       const total = sizes.reduce((sum, entry) => sum + entry.size, 0);
       const max = Math.max(1, Math.min(cursor.bytes ?? DEFAULT_TAIL_BYTES, 1024 * 1024));
       const start = cursor.offset === undefined ? Math.max(0, total - max) : Math.max(0, Math.min(cursor.offset, total));

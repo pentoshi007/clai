@@ -19,16 +19,8 @@ export const decidePlanCallDeferral = (
   const planIndex = bound.findIndex(
     (entry) => entry.call.name === "plan.create",
   );
-  if (planIndex > 0) {
+  if (isPlanMode && planIndex > 0) {
     const deferredCount = bound.length - planIndex;
-    if (!isPlanMode) {
-      return {
-        runCount: planIndex,
-        deferReason: "Deferred until earlier results are available.",
-        notice: undefined,
-        systemMessage: "Review the results before choosing tasks. Only calls preceding plan.create ran. If tracking helps, submit only the remaining tasks.",
-      };
-    }
     return {
       runCount: planIndex,
       deferReason:

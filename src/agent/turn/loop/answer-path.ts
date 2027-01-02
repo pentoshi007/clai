@@ -50,6 +50,19 @@ function recoverToolCall(deps: TurnLoopDeps, input: AnswerPathInput, visible: st
   );
 }
 
+function orchestrationEndGate(deps: TurnLoopDeps, orchestrationActive: boolean) {
+  const summary = orchestrationActive ? deps.session.subagents?.orchestrationSummary() : undefined;
+  if (!summary) return { waitingOnChildren: false, nudge: undefined };
+  const waitingOnChildren = summary.liveChildren > 0 && !summary.activeReviewKey && summary.queuedReviews === 0;
+  const gate = evaluateOrchestratorGate({
+    ...summary,
+    informationalQuery: deps.informationalQuery || deps.idleOrSocialPrompt,
+    userAborted: deps.options.signal?.aborted === true,
+    nudgesUsed: deps.counters.orchestratorNudges,
+  });
+  return { waitingOnChildren, nudge: gate.allowEnd ? undefined : gate.nudge };
+}
+
 async function checkTurnIntent(deps: TurnLoopDeps, input: AnswerPathInput, visible: string) {
   const { consecutiveModelOnlyRounds, turnEndReminders } = deps.counters;
   const orchestrationActive = isHackerOrchestrationActive({
@@ -72,16 +85,7 @@ async function checkTurnIntent(deps: TurnLoopDeps, input: AnswerPathInput, visib
     prompt: deps.prompt,
     messages: deps.messages,
   });
-  const summary = orchestrationActive ? deps.session.subagents?.orchestrationSummary() : undefined;
-  const waitingOnChildren = Boolean(summary && summary.liveChildren > 0 && !summary.activeReviewKey && summary.queuedReviews === 0);
-  const gate = summary
-    ? evaluateOrchestratorGate({
-        ...summary,
-        informationalQuery: deps.informationalQuery || deps.idleOrSocialPrompt,
-        userAborted: deps.options.signal?.aborted === true,
-        nudgesUsed: deps.counters.orchestratorNudges,
-      })
-    : undefined;
+  const endGate = orchestrationEndGate(deps, orchestrationActive);
   return handleModelOnlyRound(
     {
       messages: deps.messages,
@@ -92,17 +96,18 @@ async function checkTurnIntent(deps: TurnLoopDeps, input: AnswerPathInput, visib
       commitAssistantRetry: input.commitAssistantRetry,
       recoveryUserMessage: deps.recoveryUserMessage,
       unreadResponderIds: () => deps.responderClaims.ids(),
+      acceptDeliveredResponderResults: () => deps.responderClaims.acceptDelivered(),
     },
     {
       assistantVisible: visible,
       consecutiveModelOnlyRounds,
       plan: deps.responderClaims.size ? await loadSessionPlan(deps.session) : undefined,
-      requireTurnEnd: waitingOnChildren ? false : requireTurnEnd,
+      requireTurnEnd: endGate.waitingOnChildren ? false : requireTurnEnd,
       turnEndReminders,
       onTurnEndReminder: () => {
         deps.counters.turnEndReminders += 1;
       },
-      orchestratorNudge: gate && !gate.allowEnd ? gate.nudge : undefined,
+      orchestratorNudge: endGate.nudge,
       onOrchestratorNudge: () => {
         deps.counters.orchestratorNudges += 1;
       },

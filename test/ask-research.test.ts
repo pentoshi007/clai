@@ -183,17 +183,38 @@ describe("ask mode read-only research loop", () => {
     expect(out).toContain("shell.exec");
   });
 
-  it("stops researching after the round cap and forces a final answer", async () => {
-    // Always ask for another tool; the loop must cap and force a tool-free
-    // final answer rather than spinning forever.
+  it("stops researching when the per-question read budget is used up and says so", async () => {
     stream.mockImplementation(
       streamReply('```tool\n{"name":"web.search","args":{"query":"loop"}}\n```'),
     );
     runTool.mockResolvedValue({ ok: true, output: "more results" });
 
     const out = await runAsk("keep going");
-    // 5 research rounds + 1 forced final answer = 6 completions.
-    expect(stream).toHaveBeenCalledTimes(6);
+    expect(runTool).toHaveBeenCalledTimes(24);
+    expect(stream).toHaveBeenCalledTimes(25);
+    const finalMessages = (stream.mock.calls.at(-1)![0] as { messages: Array<{ content: string }> }).messages;
+    expect(finalMessages.at(-1)?.content).toContain("read budget of 24 read-only tool calls is used up");
+    expect(finalMessages.at(-1)?.content).toContain("Say plainly that the read budget ended the research");
     expect(typeof out).toBe("string");
+  });
+
+  it("runs every read-only call of a round that fits the remaining budget", async () => {
+    const calls = Array.from({ length: 6 }, (_, index) =>
+      index % 2 === 0
+        ? `\`\`\`tool\n{"name":"web.search","args":{"query":"topic ${index}"}}\n\`\`\``
+        : `\`\`\`tool\n{"name":"fs.read","args":{"path":"/tmp/topic-${index}.md"}}\n\`\`\``,
+    ).join("\n");
+    stream
+      .mockImplementationOnce(streamReply(calls))
+      .mockImplementationOnce(streamReply("Answer from six reads."));
+    runTool.mockResolvedValue({ ok: true, output: "results" });
+
+    const out = await runAsk("compare six topics");
+    expect(runTool).toHaveBeenCalledTimes(6);
+    expect(runTool.mock.calls.map((call) => (call[0] as { name: string }).name)).toEqual(
+      ["web.search", "fs.read", "web.search", "fs.read", "web.search", "fs.read"],
+    );
+    expect(stream).toHaveBeenCalledTimes(2);
+    expect(out).toBe("Answer from six reads.");
   });
 });

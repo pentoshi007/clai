@@ -7,7 +7,14 @@ import { resolveTurnEndReason, type TurnEndReason } from "./turn-end-reasons.js"
 
 export { resolveTurnEndReason, TURN_END_REASONS, type TurnEndReason } from "./turn-end-reasons.js";
 export const TURN_END_TOOL_NAME = "turn.end";
-export const TURN_END_MAX_REMINDERS = 8;
+export const TURN_END_MAX_REMINDERS = 2;
+
+const FOLLOWUP_REQUEST =
+  /\b(?:write|draft|edit|update|polish|rewrite|format)\s+(?:up\s+)?(?:the\s+|a\s+|an\s+|my\s+|this\s+)?(?:submission\s+)?(?:report|write-?up|summary|submission|finding)s?\b|\b(?:cvss|severity|impact|payout)\s+(?:score|assessment|rating|estimate)\b|\b(?:summari[sz]e|recap)\b|\b(?:do\s+not|don't|dont|no\s+need\s+to)\s+(?:test|scan|exploit|attack|continue|go\s+further)\b/i;
+
+const SCOPED_FINISH = /\bfollowup_on_existing_work\b|\breason\s*[:=]?\s*["']?4\b/i;
+
+export const reportsScopedFinish = (answer: string): boolean => SCOPED_FINISH.test(answer);
 
 export interface TurnEndSummary {
   readonly reason: TurnEndReason;
@@ -138,6 +145,14 @@ export function orchestrationTurnEndNote(
   return `Note: remaining orchestration state (${remaining.join(", ")}) — confirm nothing important was missed.`;
 }
 
+function latestPromptContext(messages: readonly ChatMessage[], prompt: string | undefined) {
+  const lastUserIndex = latestNonInternalUserIndex(messages);
+  const lastUserText = lastUserIndex >= 0 ? normalizePrompt(messages[lastUserIndex]!.content) : "";
+  const currentPrompt = normalizePrompt(prompt ?? lastUserText);
+  const priorBoundary = lastUserIndex >= 0 && lastUserText === currentPrompt ? lastUserIndex : messages.length;
+  return { currentPrompt, priorBoundary };
+}
+
 export function requiresHackerTurnEnd(input: {
   readonly identity: Identity;
   readonly isPlanMode: boolean;
@@ -152,10 +167,8 @@ export function requiresHackerTurnEnd(input: {
   readonly messages: readonly ChatMessage[];
 }): boolean {
   if (turnEndGateSuppressed(input)) return false;
-  const lastUserIndex = latestNonInternalUserIndex(input.messages);
-  const lastUserText = lastUserIndex >= 0 ? normalizePrompt(input.messages[lastUserIndex]!.content) : "";
-  const currentPrompt = normalizePrompt(input.prompt ?? lastUserText);
-  const priorBoundary = lastUserIndex >= 0 && lastUserText === currentPrompt ? lastUserIndex : input.messages.length;
+  const { currentPrompt, priorBoundary } = latestPromptContext(input.messages, input.prompt);
+  if (FOLLOWUP_REQUEST.test(currentPrompt)) return false;
   if (lastAcceptedTurnEndReason(input.messages, priorBoundary) && !looksLikePentestTask(currentPrompt)) return false;
   return input.pentestLikeTurn || input.pentestSession || hasLoadedSupermanSkill(input.messages);
 }

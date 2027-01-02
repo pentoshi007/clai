@@ -77,8 +77,8 @@ describe("turn.end scoping", () => {
     expect(ask.routeToolNames("openai", "test-model")).not.toContain("turn.end");
   });
 
-  it("keeps the turn.end reminder budget at 8", () => {
-    expect(TURN_END_MAX_REMINDERS).toBe(8);
+  it("allows at most two turn.end reminders", () => {
+    expect(TURN_END_MAX_REMINDERS).toBe(2);
   });
 });
 

@@ -29,6 +29,7 @@ import { imageBudgetFor } from "../attachments/image-content.js";
 import { imageRetentionLimits, releaseStaleImages } from "../attachments/image-retention.js";
 import { getToolDefinitions } from "../tools/definitions.js";
 import { isReadOnlyShellCall } from "../tools/read-only-shell.js";
+import { AskReadBudget, budgetFinalPrompt, budgetSkipReason } from "./ask-read-budget.js";
 import {
   appendAssistantWithTools,
   appendToolResult,
@@ -103,8 +104,6 @@ const ASK_RESEARCH_TOOLS = new Set([
   "image.view",
 ]);
 
-const ASK_MAX_RESEARCH_ROUNDS = 5;
-const ASK_MAX_TOOLS_PER_ROUND = 4;
 const ASK_TOOL_OUTPUT_CAP = 6000;
 
 function isResearchCall(call: ToolCall): boolean {
@@ -403,7 +402,8 @@ async function resolveAskAnswer(
     releaseStaleImages(messages, imageRetentionLimits(imageBudgetFor(activeProvider, activeModel)));
   };
 
-  for (let round = 0; round < ASK_MAX_RESEARCH_ROUNDS; round += 1) {
+  const readBudget = new AskReadBudget();
+  while (!readBudget.exhausted) {
     options.signal?.throwIfAborted();
     releaseStaleRoundImages();
     const roundResult = await streamAskRound(baseRequest, messages, onToken);
@@ -494,9 +494,7 @@ async function resolveAskAnswer(
     }
     const viewedImages: ChatImage[] = [];
     const completedNativeCallIndices = new Set<number>();
-    for (const [callIndex, { call, sourceIndex }] of researchCalls
-      .slice(0, ASK_MAX_TOOLS_PER_ROUND)
-      .entries()) {
+    for (const [callIndex, { call, sourceIndex }] of readBudget.take(researchCalls).entries()) {
       completedNativeCallIndices.add(sourceIndex);
       options.signal?.throwIfAborted();
       const id = `ask-${(toolSeq += 1)}`;
@@ -550,7 +548,7 @@ async function resolveAskAnswer(
       for (const [sourceIndex, omitted] of allCalls.entries()) {
         if (completedNativeCallIndices.has(sourceIndex)) continue;
         const reason = isResearchCall(omitted)
-          ? `Skipped ${omitted.name}: Ask mode executes at most ${ASK_MAX_TOOLS_PER_ROUND} read-only tools per research round.`
+          ? budgetSkipReason(omitted.name, readBudget.limit)
           : `Skipped ${omitted.name}: it is not a read-only research tool and cannot be combined with this research tool-call group.`;
         appendToolResult(
           messages,
@@ -576,8 +574,7 @@ async function resolveAskAnswer(
   options.signal?.throwIfAborted();
   messages.push({
     role: "user",
-    content:
-      "Stop researching now. Using only what you have already gathered above, give your final answer to the original question. Do NOT call any more tools. Prefer high-trust sources; only claim a page confirms a fact if that fact appears in the tool output; include 1–3 source URLs from the results above.",
+    content: budgetFinalPrompt(readBudget.limit),
   });
   releaseStaleRoundImages();
   const finalRound = await streamAskRound(baseRequest, messages, onToken);

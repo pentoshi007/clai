@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import type { BackgroundJob, BackgroundSpawnSpec } from "../jobs.js";
 
 export function formatJobElapsed(
@@ -40,6 +41,16 @@ export function launchFollowUp(id: string, responder: boolean): string {
         "repeated identical polls return no new information and are refused. " +
         `If it is a persistent server or watcher, run an application readiness probe and read new output with shell.tail {"id":"${id}"} using nextOffset. ` +
         "Do not launch a duplicate.";
+}
+
+export async function artifactSize(path: string, pendingCreate: boolean): Promise<number> {
+  try {
+    return (await stat(path)).size;
+  } catch (error) {
+    const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
+    if (pendingCreate && missing) return 0;
+    throw error;
+  }
 }
 
 export function trailingIncompleteBytes(buf: Buffer): number {

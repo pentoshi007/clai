@@ -105,21 +105,13 @@ const jobsHarness = vi.hoisted(() => {
     getJob: vi.fn((id: string) => visibleJobs().find((job) => job.id === id)),
     registerJob: vi.fn(),
     updateJobStatus: vi.fn(),
-    listJobs: vi.fn(() => {
-      if (responderRunning && !normalRunning) {
-        return {
-          ok: true,
-          output:
-            "shell.jobs was not dispatched because the only running background job(s) (running-responder-job) are Responder-owned.",
-          exitCode: 0,
-          suppressedRepeat: true,
-        };
-      }
-      return {
-        ok: true,
-        output: "Session background jobs (1 total):\n[normal-server-job] running npm run dev",
-      };
-    }),
+    listJobs: vi.fn(() => ({
+      ok: true,
+      output: [
+        `Session background jobs (${visibleJobs().length} total):`,
+        ...visibleJobs().map((job) => `[${job.id}] running ${job.commandDisplay}`),
+      ].join("\n"),
+    })),
     getPendingNotifications: vi.fn(() =>
       ready && !notification.analyzedAt ? [notification] : [],
     ),
@@ -155,6 +147,7 @@ const jobsHarness = vi.hoisted(() => {
       notification.analyzedAt = "2026-01-01T00:00:04.000Z";
       return true;
     }),
+    acknowledge: vi.fn((id: string) => id === notification.id),
   };
   return {
     manager,
@@ -406,7 +399,7 @@ describe("ordinary-turn responder delivery", () => {
     expect(jobsHarness.manager.markRead).toHaveBeenCalledTimes(1);
   });
 
-  it("suppresses repeated Responder-only shell.jobs polls with visible receipts", async () => {
+  it("suppresses repeated shell.wait calls on a live Responder job with visible receipts", async () => {
     jobsHarness.startRunning();
     const events: AgentEvent[] = [];
     let requestCount = 0;
@@ -423,9 +416,9 @@ describe("ordinary-turn responder delivery", () => {
             model: "gpt-test",
             toolCalls: [
               {
-                id: `call-jobs-${requestCount}`,
-                name: "shell.jobs",
-                args: {},
+                id: `call-wait-${requestCount}`,
+                name: "shell.wait",
+                args: { id: "running-responder-job" },
               },
             ],
             finishReason: "tool_calls",
@@ -454,10 +447,10 @@ describe("ordinary-turn responder delivery", () => {
     });
 
     expect(outcome.answer).toContain("Stopped an identical action cycle");
-    expect(outcome.answer).toContain("shell.jobs");
+    expect(outcome.answer).toContain("shell.wait");
     const calls = events.filter(
       (event): event is Extract<AgentEvent, { type: "tool-call" }> =>
-        event.type === "tool-call" && event.name === "shell.jobs",
+        event.type === "tool-call" && event.name === "shell.wait",
     );
     const starts = events.filter(
       (event) => event.type === "tool-start" && calls.some((call) => call.id === event.id),
@@ -712,22 +705,10 @@ describe("standalone responder report continuation", () => {
         },
       );
 
-      expect(outcome.status).toBe("aborted");
-      expect(requests).toHaveLength(3);
-      expect(
-        requests[1]?.messages.some(
-          (message) =>
-            message.role === "user" &&
-            message.content.includes("MUST call job.read"),
-        ),
-      ).toBe(true);
-      expect(
-        requests[2]?.messages.some(
-          (message) =>
-            message.role === "system" &&
-            message.content.includes("Compile final report"),
-        ),
-      ).toBe(true);
+      expect(outcome.status).toBe("partial");
+      expect(requests).toHaveLength(1);
+      expect(jobsHarness.manager.markAnalyzed).toHaveBeenCalledWith(jobsHarness.notification.id);
+      expect(outcome.remainingCriteria.join("\n")).toContain("Compile final report");
     } finally {
       await deletePlan(sessionId);
     }

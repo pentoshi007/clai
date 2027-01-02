@@ -9,13 +9,14 @@
 //     with `vi.useFakeTimers` so the test does not actually sleep.
 //   • Requirement 6.4: a 4xx HTTP error produces error.kind="http-error"
 //     with a body preview clamped to ≤ 4096 bytes.
-//   • Requirement 2.9: a binary content type produces
-//     error.kind="binary-content".
+//   • Requirement 2.9 (relaxed by BK-22): a binary content type is saved
+//     to an artifact file instead of being decoded.
 //   • Requirement 5.3: an `https://127.0.0.1` literal is blocked at the
 //     classifier with level="block".
 
 import { Buffer } from "node:buffer";
 import { EventEmitter } from "node:events";
+import { readFile, rm } from "node:fs/promises";
 import type { ClientRequest, IncomingMessage } from "node:http";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -259,7 +260,7 @@ describe("web.fetch unit tests", () => {
     expect(previewBytes).toBeLessThanOrEqual(HTTP_ERROR_BODY_PREVIEW_BYTES);
   });
 
-  it("rejects binary content types regardless of responseMode (Requirement 2.9 + 2.30)", async () => {
+  it("saves binary content types as artifacts regardless of responseMode (Requirement 2.9 + 2.30)", async () => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const { httpsRequest } = buildHttpsStub({
       status: 200,
@@ -271,9 +272,15 @@ describe("web.fetch unit tests", () => {
         { url: "https://example.com/icon.png", responseMode: mode },
         { httpsRequest, dnsLookup },
       );
-      expect(result.ok).toBe(false);
-      expect(result.error?.kind).toBe("binary-content");
-      expect(result.error?.message).toContain("image/png");
+      try {
+        expect(result.ok).toBe(true);
+        expect(result.error).toBeUndefined();
+        expect(result.body).toContain("Binary content (image/png) saved to ");
+        expect(result.binaryPath).toMatch(/\.png$/);
+        expect(await readFile(result.binaryPath!)).toEqual(png);
+      } finally {
+        if (result.binaryPath) await rm(result.binaryPath, { force: true });
+      }
     }
   });
 

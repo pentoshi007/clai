@@ -18,15 +18,8 @@ describe("tool guards", () => {
     expect(guard()).toEqual({ kind: "proceed", consumesNarrowNmapScan: false });
   });
 
-  it("rejects unrelated tools during a narrow nmap request", () => {
-    const decision = guard({
-      call: { name: "web.search", args: {} },
-      narrowNmapOperation: true,
-    });
-    expect(decision.kind).toBe("reject");
-    expect(decision).toMatchObject({
-      reason: expect.stringContaining("Narrow nmap request: web.search"),
-    });
+  it.each(["web.search", "fs.read", "findings.add"])("lets %s run during a narrow nmap request because it sends nothing to the target", (name) => {
+    expect(guard({ call: { name, args: {} }, narrowNmapOperation: true })).toEqual({ kind: "proceed", consumesNarrowNmapScan: false });
   });
 
   it("allows the single scan and marks it as consuming the budget", () => {

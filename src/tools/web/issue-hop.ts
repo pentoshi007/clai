@@ -1,6 +1,7 @@
 import { Capture } from "./capture.js";
 import { decodeContentEncoding } from "./content-encoding.js";
-import { captureBody } from "./body-stream.js";
+import { captureBody, type CapturedBody } from "./body-stream.js";
+import { binaryNotice, binarySavingProblem } from "./binary-artifact.js";
 import type { FetchText } from "./fetch-text.js";
 import { addAbortSignal, PassThrough, type Readable } from "node:stream";
 import type { ResponseMode, ResponsePart, WebFetchError } from "./types.js";
@@ -76,6 +77,7 @@ export interface TerminalResponse extends FetchText {
   bytesReceived: number;
   truncated: boolean;
   truncatedAt?: number;
+  binaryPath?: string | undefined;
 }
 
 type HopOutcome = TerminalResponse
@@ -138,11 +140,16 @@ function responseStream(res: IncomingMessage): Readable {
   return stream;
 }
 
-function binaryResponse(input: IssueHopArgs, status: number, type: string): HopOutcome {
+function binaryResponse(input: IssueHopArgs, status: number, type: string | undefined, problem?: string): HopOutcome {
+  const reason = problem ? ` (${problem})` : "";
   return {
     kind: "error",
-    error: { kind: "binary-content", message: `Refusing binary content type: ${type}`, url: input.currentUrl, status },
+    error: { kind: "binary-content", message: `Refusing binary content type: ${type || "unknown"}${reason}`, url: input.currentUrl, status },
   };
+}
+
+function headerSaysBinary(contentType: string | undefined): boolean {
+  return Boolean(contentType && BINARY_CONTENT_TYPE_PATTERNS.some((re) => re.test(contentType)));
 }
 
 async function receivePage(input: IssueHopArgs, res: IncomingMessage): Promise<HopOutcome> {
@@ -158,29 +165,50 @@ async function receivePage(input: IssueHopArgs, res: IncomingMessage): Promise<H
     res.destroy();
     return { kind: "terminal", status, contentType, body: "", bytesReceived: 0, truncated: false };
   }
-  if (contentType && BINARY_CONTENT_TYPE_PATTERNS.some((re) => re.test(contentType))) {
+  const binary = headerSaysBinary(contentType);
+  const unsavable = binary ? binarySavingProblem() : undefined;
+  if (unsavable) {
     res.destroy();
-    return binaryResponse(input, status, contentType);
+    return binaryResponse(input, status, contentType, unsavable);
   }
-  return readPage(input, res, status, contentType);
+  return readPage(input, res, { status, contentType, binary });
 }
 
-async function readPage(input: IssueHopArgs, res: IncomingMessage, status: number, contentType?: string): Promise<HopOutcome> {
+interface PageHead {
+  status: number;
+  contentType?: string | undefined;
+  binary: boolean;
+}
+
+function savedBinary(input: IssueHopArgs, head: PageHead, capture: CapturedBody): HopOutcome {
+  const path = capture.binaryArtifact?.path;
+  if (!path) return binaryResponse(input, head.status, head.contentType, capture.binaryArtifact?.problem);
+  const { bytesReceived, truncated } = capture;
+  const contentType = head.contentType || "unknown";
+  return {
+    kind: "terminal", status: head.status, contentType: head.contentType, bytesReceived, truncated, binaryPath: path,
+    body: binaryNotice({ contentType, path, bytes: bytesReceived, sha256: capture.sha256, truncated }),
+    ...(truncated ? { truncatedAt: bytesReceived } : {}),
+  };
+}
+
+async function readPage(input: IssueHopArgs, res: IncomingMessage, head: PageHead): Promise<HopOutcome> {
   const { ctx, currentUrl } = input;
   const stream = addAbortSignal(ctx.controller.signal, responseStream(res));
   const source = decodeContentEncoding(stream, headerString(res.headers["content-encoding"]));
   const capture = await captureBody(source, {
     url: currentUrl,
-    contentType: contentType ?? "",
+    contentType: head.contentType ?? "",
+    binary: head.binary,
     mode: ctx.args.responseMode,
     maxBytes: ctx.args.maxBytes,
     inlineBytes: ctx.inlineBytes,
     signal: ctx.controller.signal,
   });
-  if (capture.binary) return binaryResponse(input, status, contentType ?? "unknown");
+  if (capture.binary) return savedBinary(input, head, capture);
   const { body, overflow, bytesReceived, truncated } = capture;
   return {
-    kind: "terminal", status, contentType, body, overflow, bytesReceived, truncated,
+    kind: "terminal", status: head.status, contentType: head.contentType, body, overflow, bytesReceived, truncated,
     ...(truncated ? { truncatedAt: bytesReceived } : {}),
   };
 }

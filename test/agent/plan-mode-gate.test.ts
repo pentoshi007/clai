@@ -81,11 +81,31 @@ describe("plan mode gate", () => {
     ).toEqual({ blocked: false });
   });
 
-  it("always blocks interactive terminal control", () => {
-    expect(gate({ name: "terminal.start", args: {} }).blocked).toBe(true);
-    expect(gate({ name: "terminal.send", args: { text: "ls" } }).blocked).toBe(
-      true,
-    );
+  it("classifies terminal input with the read-only shell allowlist in both identities", () => {
+    const send = (args: Record<string, unknown>): ToolCall => ({ name: "terminal.send", args: { id: "t1", ...args } });
+    for (const identity of ["developer", "hacker"] as const) {
+      const allowed: ToolCall[] = [
+        { name: "terminal.start", args: { command: "ssh admin@10.0.0.5" } },
+        send({ kind: "text", text: "ls -la /etc" }),
+        send({ kind: "text", text: "" }),
+        send({ kind: "control", control: "interrupt" }),
+        send({ kind: "secret", credentialId: "c1" }),
+        send({ kind: "eof" }),
+      ];
+      for (const call of allowed) expect(gate(call, { identity }), JSON.stringify(call.args)).toEqual({ blocked: false });
+      const blocked: ToolCall[] = [
+        send({ kind: "text", text: "echo x > src/a.ts" }),
+        send({ kind: "text", text: "msfconsole -q" }),
+        { name: "terminal.start", args: { command: "msfconsole -q" } },
+        { name: "terminal.start", args: {} },
+      ];
+      for (const call of blocked) expect(gate(call, { identity }).blocked, JSON.stringify(call.args)).toBe(true);
+    }
+  });
+
+  it("explains blocked terminal input with the shell wording", () => {
+    const call: ToolCall = { name: "terminal.send", args: { id: "t1", kind: "text", text: "npm create vite@latest app" } };
+    expect(gate(call, { identity: "hacker" })).toEqual({ blocked: true, reason: PLAN_MODE_SHELL_BLOCK_REASON });
   });
 
   it("permits read-only shell commands and blocks mutating ones", () => {

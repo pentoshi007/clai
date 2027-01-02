@@ -130,7 +130,7 @@ describe("agent plan gate enforcement", () => {
     expect(shellCalls.length).toBe(0);
   });
 
-  it("blocks interactive terminal starts and sends before plan approval", async () => {
+  it("dispatches read-only terminal input but refuses mutating input before plan approval", async () => {
     stream
       .mockImplementationOnce(
         streamReply(
@@ -142,16 +142,24 @@ describe("agent plan gate enforcement", () => {
           '```tool\n{"name":"terminal.send","args":{"id":"its_1","kind":"text","text":"import os"}}\n```',
         ),
       )
+      .mockImplementationOnce(
+        streamReply(
+          '```tool\n{"name":"terminal.send","args":{"id":"its_1","kind":"text","text":"echo x > src/a.ts"}}\n```',
+        ),
+      )
       .mockImplementation(streamReply("Plan is ready for acceptance."));
+    runTool.mockResolvedValue({ ok: true, output: "its_1 ok" });
 
     await runAgent("prepare an interactive workflow", {
       session: session("terminal-plan-gate"),
-      maxSteps: 4,
+      maxSteps: 5,
       autoConfirm: true,
       mode: "plan",
     });
 
-    expect(runTool).not.toHaveBeenCalled();
+    const dispatched = runTool.mock.calls.map((c) => c[0] as { name?: string; args?: { text?: string } });
+    expect(dispatched.map((call) => call.name)).toEqual(["terminal.start", "terminal.send"]);
+    expect(dispatched[1]?.args?.text).toBe("import os");
   });
 
   it("allows safe read-only tool calls when no active plan exists", async () => {

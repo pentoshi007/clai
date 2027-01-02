@@ -23,6 +23,22 @@ const notification = (
   }) as ResponderNotification;
 
 describe("responder claim ledger", () => {
+  it("accepts delivered unread claims of any owner and keeps undelivered ones", () => {
+    const settled: string[] = [];
+    const delivered = { deliveredAt: "2026-01-01T00:00:02.000Z" };
+    const ledger = new ResponderClaimLedger({
+      getPendingNotifications: () => [notification("n-1", delivered), notification("n-2", delivered), notification("n-3")],
+      releaseClaim: () => undefined,
+      settleClaim: (id) => settled.push(id),
+    });
+    ledger.add("n-1");
+    ledger.add("n-2", "wake");
+    ledger.add("n-3");
+    expect(ledger.acceptDelivered()).toEqual(["n-1", "n-2"]);
+    expect(settled).toEqual(["n-1", "n-2"]);
+    expect(ledger.ids()).toEqual(["n-3"]);
+  });
+
   it("owns membership, and reports size/ids for still-unread claims", () => {
     const ledger = new ResponderClaimLedger({
       getPendingNotifications: () => [notification("n-1"), notification("n-2")],

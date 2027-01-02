@@ -69,7 +69,7 @@ async function fetchPage(ctx: RequestLoopContext): Promise<WebFetchOutcome> {
     const result = await runRequestLoop(ctx);
     finalUrl = result.lastUrl;
     if (!result.ok) return errorOutcome({ ...common, finalUrl, error: result.error });
-    path = result.response.overflow?.path;
+    path = result.response.overflow?.path ?? result.response.binaryPath;
     ctx.controller.signal.throwIfAborted();
     return buildResponseOutcome({ args, capture, now, t0, lastUrl: finalUrl, ...result.response });
   } catch (err) {

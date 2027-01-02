@@ -5,7 +5,7 @@ import type { ToolRunOptions } from "../registry.js";
 import { selectOutput } from "../output-selection.js";
 import { webFetchCore, type WebFetchCoreOptions } from "./fetch-core.js";
 import { presentFetch } from "./fetch-output.js";
-import { FETCH_INLINE_BYTES } from "./fetch-text.js";
+import { discardFetchFile, FETCH_INLINE_BYTES } from "./fetch-text.js";
 import { buildFetchAuditPayload } from "./audit.js";
 import type { WebFetchArgs, WebFetchMetadata, WebFetchOutcome } from "./types.js";
 
@@ -37,6 +37,7 @@ export async function webFetch(args: WebFetchArgs, options: WebFetchOptions = {}
       signal: core.signal,
     });
   } catch (error) {
+    await discardFetchFile(outcome.binaryPath);
     const reason = error instanceof Error ? error.message : String(error);
     return { ok: false, output: `web.fetch: ${reason}`, exitCode: core.signal?.aborted ? 130 : 1 };
   }

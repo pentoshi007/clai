@@ -19,19 +19,23 @@ export type PlanModeGateDecision =
   | { readonly blocked: false }
   | { readonly blocked: true; readonly reason: string };
 
-const commandUnderReview = (call: ToolCall): string => {
-  if (call.name === "terminal.send") {
-    return typeof call.args.text === "string" ? call.args.text : "";
-  }
-  return typeof call.args.command === "string" ? call.args.command : "";
+const stringArg = (call: ToolCall, key: string): string => {
+  const value = call.args[key];
+  return typeof value === "string" ? value : "";
 };
 
+const terminalInputIsBlocked = (call: ToolCall): boolean => {
+  if (call.args.kind !== "text") return false;
+  const text = stringArg(call, "text");
+  return text.trim() !== "" && !isPlanModeAllowedShellCommand(text);
+};
+
+const SHELL_INPUT_TOOLS = new Set(["shell.exec", "terminal.start", "terminal.send"]);
+
 const shellIsBlocked = (call: ToolCall): boolean => {
-  if (call.name === "terminal.start" || call.name === "terminal.send") {
-    return true;
-  }
-  if (call.name !== "shell.exec") return false;
-  return !isPlanModeAllowedShellCommand(commandUnderReview(call));
+  if (call.name === "terminal.send") return terminalInputIsBlocked(call);
+  if (!SHELL_INPUT_TOOLS.has(call.name)) return false;
+  return !isPlanModeAllowedShellCommand(stringArg(call, "command"));
 };
 
 export const PLAN_MODE_BLOCK_SUFFIX =
@@ -56,6 +60,14 @@ const PLAN_MODE_SHELL_BLOCK_REASON_DEVELOPER =
   "Read-only shell commands stay available (ls, cat, rg, node -v, npm view, git status, …); send scratch output to /tmp or $TMPDIR. " +
   "Put implementation steps in plan.create tasks for after accept.";
 
+const blockReason = (call: ToolCall, identity: Identity | undefined): string => {
+  const hacker = (identity ?? DEFAULT_IDENTITY) === "hacker";
+  if (SHELL_INPUT_TOOLS.has(call.name)) {
+    return hacker ? PLAN_MODE_SHELL_BLOCK_REASON : PLAN_MODE_SHELL_BLOCK_REASON_DEVELOPER;
+  }
+  return `plan mode — ${call.name} ${hacker ? PLAN_MODE_BLOCK_SUFFIX : PLAN_MODE_BLOCK_SUFFIX_DEVELOPER}`;
+};
+
 export const decidePlanModeGate = (
   input: PlanModeGateInput,
 ): PlanModeGateDecision => {
@@ -67,12 +79,5 @@ export const decidePlanModeGate = (
     (isPlanModeAllowedTool(input.call.name) || input.mcpSafe) &&
     !shellIsBlocked(input.call);
   if (allowed) return { blocked: false };
-  const hacker = (input.identity ?? DEFAULT_IDENTITY) === "hacker";
-  if (input.call.name === "shell.exec") {
-    return { blocked: true, reason: hacker ? PLAN_MODE_SHELL_BLOCK_REASON : PLAN_MODE_SHELL_BLOCK_REASON_DEVELOPER };
-  }
-  return {
-    blocked: true,
-    reason: `plan mode — ${input.call.name} ${hacker ? PLAN_MODE_BLOCK_SUFFIX : PLAN_MODE_BLOCK_SUFFIX_DEVELOPER}`,
-  };
+  return { blocked: true, reason: blockReason(input.call, input.identity) };
 };

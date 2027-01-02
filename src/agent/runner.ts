@@ -93,6 +93,7 @@ import { loadProjectContext } from "../store/project.js";
 import { withSessionAffinity } from "../llm/session-affinity.js";
 import { stepBudget } from "./turn/loop/request-assembly.js";
 import { createPlanContextTracker } from "./plan/context-delta.js";
+import { supersedeStaleDraft } from "./plan/stale-draft.js";
 import { getReliabilityPolicy } from "./reliability-policy.js";
 import {
   upsertActiveSkillsMessage,
@@ -322,7 +323,7 @@ async function prepareTurn(prompt: string, options: AgentRunOptions, output: Tur
     ? classification
     : { ...classification, pentestLikeTurn: false, narrowNmapOperation: false };
   if (!getActiveSessionWorkspace()) beginSessionWorkspace();
-  const activePlan = await loadSessionPlan(session);
+  const activePlan = await supersedeStaleDraft(session.sessionId, mode, await loadSessionPlan(session), output.writers.writeNotice);
   const toolState = createToolExecutionState(activePlan, createGovernorState());
   if (activePlan && isPlanApprovedByStatus(activePlan.status)) session.planApproved.value = true;
   output.state.diagnostics &&= session.planApproved.value;

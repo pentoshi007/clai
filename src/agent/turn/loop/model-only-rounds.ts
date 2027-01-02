@@ -3,7 +3,7 @@ import type { SessionPlan } from "../../../store/plan.js";
 import { foregroundRemaining } from "../../../store/plan.js";
 import { markDegradedToolModel } from "../../../llm/tool-protocol.js";
 import { MODEL_ONLY_REPAIR_LIMIT } from "../turn-counters.js";
-import { TURN_END_MAX_REMINDERS, TURN_END_REMINDER_TEXT } from "../../turn-end.js";
+import { reportsScopedFinish, TURN_END_MAX_REMINDERS, TURN_END_REMINDER_TEXT } from "../../turn-end.js";
 
 export interface ModelOnlyRoundPorts {
   readonly messages: ChatMessage[];
@@ -14,6 +14,7 @@ export interface ModelOnlyRoundPorts {
   readonly commitAssistantRetry: (text: string) => void;
   readonly recoveryUserMessage: (content: string) => ChatMessage;
   readonly unreadResponderIds: () => readonly string[];
+  readonly acceptDeliveredResponderResults?: (() => readonly string[]) | undefined;
 }
 
 export interface ModelOnlyRoundInput {
@@ -82,6 +83,7 @@ const requestTurnEndOrContinue = (
   input: ModelOnlyRoundInput,
 ): ModelOnlyRoundDecision => {
   const reminders = input.turnEndReminders ?? 0;
+  if (reportsScopedFinish(input.assistantVisible)) return { kind: "proceed" };
   if (reminders >= TURN_END_MAX_REMINDERS) {
     return {
       kind: "stop",
@@ -96,11 +98,19 @@ const requestTurnEndOrContinue = (
   return { kind: "continue-round" };
 };
 
+const unacceptedResponderIds = (ports: ModelOnlyRoundPorts): readonly string[] => {
+  const unread = ports.unreadResponderIds();
+  if (!unread.length || !ports.acceptDeliveredResponderResults) return unread;
+  const accepted = new Set(ports.acceptDeliveredResponderResults());
+  if (accepted.size) ports.notify("info", `marked ${accepted.size} delivered Responder result(s) read with this answer`);
+  return unread.filter((id) => !accepted.has(id));
+};
+
 export const handleModelOnlyRound = (
   ports: ModelOnlyRoundPorts,
   input: ModelOnlyRoundInput,
 ): ModelOnlyRoundDecision => {
-  const unread = ports.unreadResponderIds();
+  const unread = unacceptedResponderIds(ports);
   if (unread.length) return requestResponderReview(ports, input, unread);
   if (!input.requireTurnEnd) return { kind: "proceed" };
   if (!input.orchestratorNudge) return requestTurnEndOrContinue(ports, input);

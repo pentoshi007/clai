@@ -41,7 +41,9 @@ const gate = (call: ToolCall, identity: Identity) =>
 const PLAN_CALLS: readonly ToolCall[] = [
   { name: "fs.write", args: { path: "/app/src/a.ts", content: "x" } },
   { name: "shell.exec", args: { command: "echo x > src/a.ts" } },
-  { name: "terminal.start", args: { command: "nmap -sV 10.0.0.5" } },
+  { name: "terminal.start", args: { command: "msfconsole -q" } },
+  { name: "terminal.start", args: { command: "ssh admin@10.0.0.5" } },
+  { name: "terminal.send", args: { id: "t1", kind: "text", text: "cat /etc/hosts" } },
   { name: "shell.exec", args: { command: "ls -la" } },
   { name: "fs.read", args: { path: "/app/src/a.ts" } },
   { name: "web.search", args: { query: "example.com" } },
@@ -65,7 +67,8 @@ describe("identity does not bypass safety gates", () => {
     }
     expect(gate({ name: "fs.write", args: { path: "/app/src/a.ts", content: "x" } }, "hacker").blocked).toBe(true);
     expect(gate({ name: "shell.exec", args: { command: "echo x > src/a.ts" } }, "hacker").blocked).toBe(true);
-    expect(gate({ name: "terminal.start", args: { command: "nmap -sV 10.0.0.5" } }, "hacker").blocked).toBe(true);
+    expect(gate({ name: "terminal.start", args: { command: "msfconsole -q" } }, "hacker").blocked).toBe(true);
+    expect(gate({ name: "terminal.send", args: { id: "t1", kind: "text", text: "cat /etc/hosts" } }, "hacker").blocked).toBe(false);
     expect(gate({ name: "shell.exec", args: { command: "ls -la" } }, "hacker").blocked).toBe(false);
     expect(gate({ name: "fs.read", args: { path: "/app/src/a.ts" } }, "hacker").blocked).toBe(false);
   });

@@ -45,6 +45,7 @@ export function buildResponseOutcome(input: ResponseInput): WebFetchOutcome {
     }),
     body: input.body,
     overflow: input.overflow,
+    ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
   };
 }
 

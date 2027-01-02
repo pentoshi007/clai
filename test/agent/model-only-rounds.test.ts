@@ -75,6 +75,20 @@ describe("model-only rounds", () => {
     expect(committed).toEqual([input().assistantVisible]);
     expect(messages.at(-1)?.content).toContain("job-1");
   });
+
+  it("accepts the final answer and marks delivered Responder results read instead of refusing it", () => {
+    const notices: string[] = [];
+    const { ports, messages, committed } = makePorts({ unread: ["job-1"] });
+    const accepting: ModelOnlyRoundPorts = {
+      ...ports,
+      notify: (_level, text) => notices.push(text),
+      acceptDeliveredResponderResults: () => ["job-1"],
+    };
+    expect(handleModelOnlyRound(accepting, input())).toEqual({ kind: "proceed" });
+    expect(messages).toHaveLength(0);
+    expect(committed).toHaveLength(0);
+    expect(notices.join("\n")).toContain("marked 1 delivered Responder result(s) read");
+  });
 });
 
 describe("awaitsResponderWake", () => {

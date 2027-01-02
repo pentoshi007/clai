@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { BinarySpool, type BinaryArtifact } from "./binary-artifact.js";
 import { createBodyDecoder, looksLikeHtml, type BodyDecoder } from "./decode.js";
 import { FetchSpool, type FetchText } from "./fetch-text.js";
 import { ReadablePage } from "./readable.js";
@@ -52,6 +53,7 @@ interface CaptureOptions {
   url: string;
   mode: ResponseMode;
   contentType: string;
+  binary?: boolean | undefined;
   maxBytes: number;
   inlineBytes: number;
   signal: AbortSignal;
@@ -62,6 +64,7 @@ export interface CapturedBody extends FetchText {
   truncated: boolean;
   sha256: string;
   binary: boolean;
+  binaryArtifact?: BinaryArtifact | undefined;
   charset: string;
   charsetSource: BodyDecoder["charsetSource"];
   unsupportedCharset?: string | undefined;
@@ -103,6 +106,7 @@ class BodyReader {
   private truncated = false;
   private decoding: BodyDecoder | undefined;
   private binary = false;
+  private binarySpool: BinarySpool | undefined;
   private html: ReadablePage | undefined;
   private sample = "";
 
@@ -113,7 +117,8 @@ class BodyReader {
   private initialize(sample: Buffer): BodyDecoder {
     const { contentType, mode, url } = this.options;
     const decoding = createBodyDecoder(sample, contentType);
-    this.binary = binaryBody(sample, contentType, decoding);
+    this.binary = this.options.binary === true || binaryBody(sample, contentType, decoding);
+    if (this.binary) this.binarySpool = new BinarySpool(contentType);
     if (mode === "readable" && !this.binary && looksLikeHtml(sample, contentType)) {
       this.html = new ReadablePage(url);
     }
@@ -129,7 +134,7 @@ class BodyReader {
     this.received += bytes.length;
     this.hash.update(bytes);
     this.decoding ??= this.initialize(bytes);
-    if (this.binary) return;
+    if (this.binarySpool) return this.binarySpool.write(bytes);
     const text = this.decoding.decoder.decode(bytes, { stream: true });
     if (this.sample.length < 8_000) this.sample += text.slice(0, 8_000 - this.sample.length);
     await this.spool.write(this.html ? this.html.write(text) : text);
@@ -137,12 +142,16 @@ class BodyReader {
 
   async read(source: AsyncIterable<Uint8Array>): Promise<CapturedBody> {
     try {
-      for await (const chunk of bodyChunks(source, this.options)) await this.consume(chunk);
+      for await (const chunk of bodyChunks(source, this.options)) {
+        await this.consume(chunk);
+        if (this.binarySpool?.blocked) break;
+      }
       this.options.signal.throwIfAborted();
       const decoding = this.decoding ?? this.initialize(Buffer.alloc(0));
       const final = decoding.decoder.decode();
       await this.spool.write(this.html ? this.html.write(final) + this.html.end() : final);
       const rendered = await this.spool.finish();
+      const binaryArtifact = await this.binarySpool?.finish();
       this.options.signal.throwIfAborted();
       return {
         ...rendered,
@@ -153,10 +162,12 @@ class BodyReader {
         charsetSource: decoding.charsetSource,
         unsupportedCharset: decoding.unsupportedCharset,
         binary: this.binary,
+        binaryArtifact,
         sample: this.sample,
       };
     } catch (error) {
       await this.spool.discard();
+      await this.binarySpool?.discard();
       throw error;
     }
   }

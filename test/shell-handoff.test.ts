@@ -88,7 +88,12 @@ describe("live shell handoff", () => {
     expect(result.output).toContain(`pid=${job.pid}`);
     expect(job).toMatchObject({ kind: "durable", cwd: h.dir, parentTaskId: "t1", monitor, name: "Check output", wakeOnCompletion: true });
     expect(h.offers).toEqual([id, undefined]);
-    expect((await h.manager.tailJob(id)).output).toContain("shell.tail was not dispatched");
+    const tail = await h.manager.tailJob(id);
+    expect(tail.output).toContain(`[${id}] `);
+    expect(tail.output).not.toContain("was not dispatched");
+    const listing = h.manager.listJobs(session).output;
+    expect(listing).toContain(id);
+    expect(listing).not.toContain("was not dispatched");
     expect(responderPollingPolicy({ call: { name: "shell.wait", args: { id } }, targetJob: job }).blocked).toBe(true);
     await h.terminal;
     const pid = (await readFile(join(h.dir, "runs"), "utf8")).trim();

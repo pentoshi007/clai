@@ -1,13 +1,5 @@
 import type { ToolCall } from "../../../types.js";
 
-const NARROW_NMAP_ALLOWED: ReadonlySet<string> = new Set([
-  "shell.exec",
-  "shell.tail",
-  "shell.jobs",
-  "shell.wait",
-  "job.read",
-]);
-
 const NARROW_NMAP_COMMAND =
   /(?:^|[^A-Za-z0-9._/-])nmap(?:\.exe)?(?:\s|$)/i;
 
@@ -55,10 +47,6 @@ export const readRetryReason = (
   };
 };
 
-const narrowNmapRejection = (toolName: string): string =>
-  `Narrow nmap request: ${toolName} was not run because the user requested only one nmap operation. ` +
-  `Run the nmap command via shell.exec with the requested target/options; do not create a plan or add DNS, WHOIS, HTTP, recon, or vulnerability steps.`;
-
 const NARROW_NMAP_REPEAT =
   "Narrow nmap request: a scan has already been dispatched this turn. " +
   "Do not broaden or retry it automatically; report the existing result/job status and ask before another scan.";
@@ -68,9 +56,6 @@ const isNarrowNmapScanCall = (call: ToolCall): boolean =>
   NARROW_NMAP_COMMAND.test(String(call.args.command ?? ""));
 
 export const evaluateToolGuards = (input: ToolGuardInput): OperationDecision => {
-  if (input.narrowNmapOperation && !NARROW_NMAP_ALLOWED.has(input.call.name)) {
-    return { kind: "reject", reason: narrowNmapRejection(input.call.name) };
-  }
   const consumesNarrowNmapScan = input.narrowNmapOperation && isNarrowNmapScanCall(input.call);
   if (consumesNarrowNmapScan && input.narrowNmapDispatched >= 1) {
     return { kind: "reject", reason: NARROW_NMAP_REPEAT };

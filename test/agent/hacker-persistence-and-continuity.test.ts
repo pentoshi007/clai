@@ -117,6 +117,11 @@ describe("turn.end contract and reminder loop", () => {
       prompt: "pentest https://other.test",
       messages: [...priorClosed, { role: "user", content: "pentest https://other.test" }],
     })).toBe(true);
+    for (const prompt of ["write the report for F-01", "give me the CVSS score assessment for F-02", "summarize the findings so far"]) {
+      expect(requiresHackerTurnEnd({ ...base, prompt, messages: [{ role: "user", content: prompt }] })).toBe(false);
+    }
+    const testing = "test the login endpoints for IDOR";
+    expect(requiresHackerTurnEnd({ ...base, prompt: testing, messages: [{ role: "user", content: testing }] })).toBe(true);
 
     const rejectedPrior: ChatMessage[] = [
       { role: "user", content: "pentest https://target.test" },
@@ -252,6 +257,17 @@ describe("turn.end contract and reminder loop", () => {
       onTurnEndReminder,
     });
     expect(stop.kind).toBe("stop");
+
+    const scoped = handleModelOnlyRound(ports, {
+      assistantVisible: "The report is updated as you asked; closing with reason 4 (followup_on_existing_work).",
+      consecutiveModelOnlyRounds: 1,
+      plan: undefined,
+      requireTurnEnd: true,
+      turnEndReminders: 1,
+      onTurnEndReminder,
+    });
+    expect(scoped).toEqual({ kind: "proceed" });
+    expect(onTurnEndReminder).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -1,13 +1,12 @@
-// Feature: web-search-and-fetch, Property 9: Binary content types are always rejected
+// Feature: web-search-and-fetch, Property 9: Binary content is saved, never decoded inline
 //
-// Validates: Requirements 2.9, 2.30
+// Validates: Requirements 2.9, 2.30 as relaxed by BK-22
 //
 // For any response whose Content-Type matches `image/*`, `application/octet-stream`,
 // `application/pdf`, or `video/*`, AND for any `responseMode` (readable or raw),
-// the `web.fetch` pipeline must surface `ok=false` with `error.kind="binary-content"`
-// and an error message that names the unsupported content type. The check applies
-// before any body bytes are decoded so `responseMode="raw"` does not bypass it
-// (Requirement 2.30).
+// the `web.fetch` pipeline must keep the bytes out of the decoded body, save them
+// to an artifact file, and return a short notice naming the content type and path.
+// `responseMode="raw"` does not bypass this (Requirement 2.30).
 //
 // The pipeline runs through `webFetchCore` with stubbed `httpsRequest` and
 // `dnsLookup` so no network I/O happens. DNS resolves to a public IP
@@ -16,6 +15,7 @@
 // classifier passes.
 
 import { EventEmitter } from "node:events";
+import { readFile, rm } from "node:fs/promises";
 import type {
   ClientRequest,
   IncomingMessage,
@@ -121,6 +121,10 @@ function makeBinaryHttpsStub(contentType: string): HttpsRequestFn {
           setImmediate(() => {
             const res = makeFakeResponse(contentType);
             req.emit("response", res);
+            setImmediate(() => {
+              res.emit("data", PAYLOAD);
+              res.emit("end");
+            });
           });
         });
       });
@@ -151,11 +155,16 @@ function makeFakeTlsSocket(): EventEmitter & TLSSocket {
   return socket;
 }
 
+const PAYLOAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0xff, 0x42, 0x49, 0x4e, 0x4d, 0x41, 0x52, 0x4b]);
+const PAYLOAD_MARKER = "BINMARK";
+
 function makeFakeResponse(contentType: string): IncomingMessage {
   const res = new EventEmitter() as IncomingMessage;
   res.statusCode = 200;
   res.headers = { "content-type": contentType };
   res.destroy = () => res;
+  res.pause = () => res;
+  res.resume = () => res;
   return res;
 }
 
@@ -174,8 +183,8 @@ const publicIpDnsLookup: DnsLookupFn = async () => ({
 // Property
 // ---------------------------------------------------------------------------
 
-describe("Property 9: Binary content types are always rejected", () => {
-  it("returns ok=false / error.kind='binary-content' for every binary content type and any responseMode", async () => {
+describe("Property 9: Binary content is saved, never decoded inline", () => {
+  it("saves every binary content type to an artifact for any responseMode", async () => {
     await fc.assert(
       fc.asyncProperty(
         binaryContentTypeArb,
@@ -195,23 +204,19 @@ describe("Property 9: Binary content types are always rejected", () => {
             },
           );
 
-          // ok=false with the categorical kind defined by Requirement 2.9.
-          expect(outcome.ok).toBe(false);
-          expect(outcome.error).toBeDefined();
-          expect(outcome.error?.kind).toBe("binary-content");
-
-          // Error message names the unsupported content type so callers can
-          // surface it to the agent / audit log unmodified.
-          expect(typeof outcome.error?.message).toBe("string");
-          expect(outcome.error?.message).toContain(fullContentType);
-
-          // The pipeline reached the response phase, so the recorded status
-          // matches the synthetic response's 200.
-          expect(outcome.error?.status).toBe(200);
-
-          // Body is never decoded on the binary path — neither in
-          // readable nor raw mode (Requirement 2.30).
-          expect(outcome.body).toBe("");
+          try {
+            expect(outcome.ok).toBe(true);
+            expect(outcome.error).toBeUndefined();
+            expect(outcome.metadata.status).toBe(200);
+            expect(outcome.body).toContain(`Binary content (${fullContentType}) saved to `);
+            expect(outcome.body).toContain(`(${PAYLOAD.length} bytes, sha256 `);
+            expect(outcome.body).not.toContain(PAYLOAD_MARKER);
+            expect(outcome.binaryPath).toBeDefined();
+            expect(outcome.body).toContain(outcome.binaryPath!);
+            expect(await readFile(outcome.binaryPath!)).toEqual(PAYLOAD);
+          } finally {
+            if (outcome.binaryPath) await rm(outcome.binaryPath, { force: true });
+          }
         },
       ),
       { numRuns: 100 },

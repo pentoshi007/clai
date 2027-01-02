@@ -48,11 +48,7 @@ export class ResponderClaimLedger {
 
   private dropSettled(): void {
     if (this.claimed.size === 0) return;
-    const pending = new Map(
-      this.ports
-        .getPendingNotifications()
-        .map((notification) => [notification.id, notification]),
-    );
+    const pending = this.pendingById();
     for (const [id, owner] of this.claimed) {
       if (stillUnread(pending.get(id))) continue;
       this.claimed.delete(id);
@@ -62,16 +58,30 @@ export class ResponderClaimLedger {
 
   settleDelivered(): void {
     if (this.claimed.size === 0) return;
-    const pending = new Map(
-      this.ports
-        .getPendingNotifications()
-        .map((notification) => [notification.id, notification]),
-    );
+    const pending = this.pendingById();
     for (const [id, owner] of this.claimed) {
       const notification = pending.get(id);
       if (owner !== "foreground" || !notification?.deliveredAt || !stillUnread(notification)) continue;
       this.ports.settleClaim(id);
     }
+  }
+
+  acceptDelivered(): string[] {
+    if (this.claimed.size === 0) return [];
+    const pending = this.pendingById();
+    const accepted = [...this.claimed.keys()].filter((id) => {
+      const notification = pending.get(id);
+      return Boolean(notification?.deliveredAt) && stillUnread(notification);
+    });
+    for (const id of accepted) {
+      this.ports.settleClaim(id);
+      this.claimed.delete(id);
+    }
+    return accepted;
+  }
+
+  private pendingById(): Map<string, ResponderNotification> {
+    return new Map(this.ports.getPendingNotifications().map((notification) => [notification.id, notification]));
   }
 
   release(): void {
