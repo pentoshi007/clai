@@ -22,11 +22,11 @@ it("keeps reviewed evidence distinct without fabricating scores or promoting unv
     { ...record, id: "r5", title: "Missing proof", evidenceRefs: [] },
   ]);
   expect(pane.tasks).toHaveLength(5);
-  expect(pane.tasks[0]).toMatchObject({ title: "Sample [HIGH]", sectionId: "category-ready" });
+  expect(pane.tasks[0]).toMatchObject({ title: "Worker r1 Sample [HIGH]", sectionId: "category-ready", note: expect.stringContaining("Verdict: PASS") });
   expect(pane.rows.filter(row => row.heading).map(row => row.title)).toEqual([
     "Ready for submission (1)", "Needs more work (3)", "No verified impact (1)",
   ]);
-  expect(findingsDetail(pane)).toContain("### 5. Negative [HIGH]");
+  expect(findingsDetail(pane)).toContain("### Worker r4 Negative [HIGH]");
   expect(board.entries).toEqual([entry]);
 });
 
@@ -67,4 +67,16 @@ it("derives findings titles, work types, status chips and pager headers from ses
   expect(findingsPanelTitle(solo)).toBe("Findings");
   expect(findingsStatusChip(findingsPane({ sessionId: "s1", revision: 1, entries: [logged] }))).toEqual({ label: "LOGGED", tone: "logged" });
   expect(findingsDetail(findingsPane({ sessionId: "s1", revision: 1, entries: [] }))).toBe("No findings yet");
+});
+
+it("labels session rows once on every surface and distinguishes canonical worker records", () => {
+  const saved = [
+    parseFinding("f100", { title: "F100 — Timeout", category: "needs_work", evidence: "log" }),
+    parseFinding("f1", { title: "F5 controller", category: "needs_work", evidence: "notes" }),
+  ];
+  const pane = findingsPane({ ...board, entries: saved }, [{ ...record, id: "F-01", title: "F-01: Sample" }]);
+  expect(pane.tasks.map(row => row.title)).toEqual(["Worker F-01 Sample [HIGH]", "F100 Timeout", "F01 F5 controller"]);
+  expect(findingsDetail(pane)).toContain("### F100 Timeout");
+  expect(findingsDetail(pane)).not.toContain("2. F100");
+  expect(pane.tasks.map(row => row.id)).toEqual(["reviewed-owner-F-01", "f100", "f1"]);
 });

@@ -3,7 +3,7 @@ import { shortenPlanGoal, type PlanTask } from "../../store/plan.js";
 import { sanitizeSubagentText } from "../../store/subagents.js";
 import { sanitizeDisplayText } from "./sanitize-display.js";
 import {
-  categoryLabels, findingCategories, findingDetails, findingPriority, findingTitle,
+  categoryLabels, findingCategories, findingDetails, findingNumber, findingPriority, findingTitle, withoutNumberPrefix,
   type FindingCategory, type Findings, type RankedFinding,
 } from "../../store/finding-record.js";
 
@@ -58,18 +58,24 @@ function reviewedCategory(record: FindingRecord, impact: string, evidence: strin
   return record.proofBasis === "executed-live" || record.proofBasis === "executed-lab" ? "ready" : "needs_work";
 }
 
+function reviewedTitle(record: FindingRecord, id: string): string {
+  const title = clean(record.title, 200) || [clean(record.vulnClass, 100), clean(record.host, 100), clean(record.routeTemplate, 160)].filter(Boolean).join(" · ");
+  const canonical = /^F-(\d+)$/i.exec(id);
+  return canonical ? withoutNumberPrefix(title, Number(canonical[1])) : title;
+}
+
 function reviewedEntry(record: FindingRecord): RankedFinding | undefined {
   const id = clean(record.id, 128);
-  const title = clean(record.title, 200) || [clean(record.vulnClass, 100), clean(record.host, 100), clean(record.routeTemplate, 160)].filter(Boolean).join(" · ");
+  const title = reviewedTitle(record, id);
   if (!id || !title) return;
   const impact = clean(record.measuredImpact, 2000);
   const refs = Array.isArray(record.evidenceRefs) ? record.evidenceRefs.map(ref => clean(ref, 500)).filter(Boolean) : [];
   const evidence = refs.join(", ").slice(0, 2000);
   const verdict = clean(record.validationVerdict, 40) || "awaiting review";
   return {
-    id: `reviewed-${clean(record.sourceChildId, 128)}-${id}`, title,
+    id: `reviewed-${clean(record.sourceChildId, 128)}-${id}`, title, label: `Worker ${id}`,
     category: reviewedCategory(record, impact, evidence),
-    description: `Worker record ${id} · ${verdict}`,
+    description: `Verdict: ${verdict}`,
     reportedSeverity: clean(record.severity, 12), cvss: null,
     impact: impact || null, impactLevel: null, evidence: evidence || "No reference recorded",
     payout: null, trivial: null, easyToFind: null, duplicateRisk: record.validationVerdict === "MERGED" ? "high" : null,
@@ -102,7 +108,10 @@ export function findingsPane(board: Findings, reviewed: readonly FindingRecord[]
     rows.push({ id: sectionId, sectionId, heading: true, title: `${categoryLabels[category]} (${group.length})`, state: "pending" });
     for (const entry of group) {
       const title = entry.reportedSeverity ? `${entry.title} [${entry.reportedSeverity}]` : findingTitle(entry);
-      const row: FindingRow = { id: entry.id, title, sectionId, heading: false, state: "pending", note: findingDetails(entry) };
+      const row: FindingRow = {
+        id: entry.id, title: `${entry.label ?? findingNumber(entry.id)} ${title}`, sectionId, heading: false, state: "pending",
+        note: findingDetails(entry),
+      };
       tasks.push(row);
       rows.push(row);
     }
@@ -144,7 +153,6 @@ export function visibleFindingItems(pane: FindingsPane, collapsed?: ReadonlySet<
 
 export function findingsDetail(pane: FindingsPane, session?: SessionHeading): string {
   if (!pane.rows.length) return pane.emptyText;
-  let index = 0;
-  const rows = pane.rows.map(row => row.heading ? `## ${row.title}` : `### ${++index}. ${row.title}\n\n${row.note}`);
+  const rows = pane.rows.map(row => row.heading ? `## ${row.title}` : `### ${row.title}\n\n${row.note}`);
   return [`# ${findingsDisplayTitle(pane, session)}`, `Type: ${findingsWorkType(pane)} · Recorded: ${pane.tasks.length}`, ...rows].join("\n\n");
 }

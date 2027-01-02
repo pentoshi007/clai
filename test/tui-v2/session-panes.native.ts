@@ -119,7 +119,7 @@ try {
   assert.match(frame, /READY/);
   assert.match(frame, /bug bounty/);
   assert.match(frame, /1 recorded/);
-  assert.match(frame, /Bookings \[MEDIUM 5\.6\]/);
+  assert.match(frame, /F01 Bookings \[MEDIUM 5\.6\]/);
   assert.doesNotMatch(frame, /Recorded impact|tasks|implement/i);
   const titled = await settle(() => services.session.loadHistory([], {
     sessionId: services.session.sessionId, identity: "hacker", title: "Acme API audit",
