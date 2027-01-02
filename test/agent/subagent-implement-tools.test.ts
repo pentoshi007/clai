@@ -233,12 +233,13 @@ describe("implementation writes under the OS temp directory", () => {
   it("checks ownership on delegated literal scripts such as xargs sh -c", async () => {
     base = realpathSync(mkdtempSync(join(tmpdir(), "clai-delegated-")));
     const owned = join(base, "owned.txt");
+    const command = process.platform === "win32" ? 'printf x | xargs sh -c "printf x > owned.txt"' : "printf x | xargs sh -c 'printf x > owned.txt'";
     const ctx: ImplementCallContext = {
       workspace: { isolation: "shared", source: base, checkout: base, cwd: base, linked: [] },
       scope: normalizeScope(["src"], base),
       claimOwner: (path) => (path === owned ? { session: "s", id: "b", title: "Other" } : undefined),
     };
-    await expect(prepareImplementCall(ctx, { name: "shell.exec", args: { command: "printf x | xargs sh -c 'printf x > owned.txt'" } }))
+    await expect(prepareImplementCall(ctx, { name: "shell.exec", args: { command } }))
       .rejects.toThrow(/belongs to subagent "Other"/);
   });
 });
