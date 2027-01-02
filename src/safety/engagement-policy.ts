@@ -3,6 +3,7 @@ import { canonicalScopePath, type ScopePhase } from "../store/scope-config.js";
 import type { EngagementScope } from "../store/scope.js";
 import { isAddressScopeRule, targetMatchesScopeRules } from "../store/scope-targets.js";
 import { isReadOnlyShellCall } from "../tools/read-only-shell.js";
+import { shellActionText } from "./shell-execution.js";
 import { isBlockedAddress } from "../tools/web/ssrf-guard.js";
 import type { ToolCall } from "../types.js";
 import {
@@ -417,21 +418,19 @@ export function evaluateInteractiveEngagementInput(
   };
 }
 
-export function engagementActionForToolCall(call: ToolCall): EngagementAction | undefined {
-  return isReadOnlyShellCall(call) ? undefined : shellEngagementAction(call);
+function engagementCommand(call: ToolCall): string | undefined {
+  if (call.name !== "shell.exec" && call.name !== "terminal.start" && call.name !== "terminal.send") return;
+  if (isReadOnlyShellCall(call)) return;
+  const command = call.name === "terminal.send" ? call.args.text : call.args.command;
+  return shellActionText(String(command ?? ""));
 }
 
-function shellEngagementAction(call: ToolCall): EngagementAction | undefined {
-  if (
-    call.name !== "shell.exec" &&
-    call.name !== "terminal.start" &&
-    call.name !== "terminal.send"
-  ) {
-    return undefined;
-  }
-  const command = String(
-    call.name === "terminal.send" ? call.args.text ?? "" : call.args.command ?? "",
-  );
+export function engagementActionForToolCall(call: ToolCall): EngagementAction | undefined {
+  const command = engagementCommand(call);
+  return command ? shellEngagementAction(call, command) : undefined;
+}
+
+function shellDestinations(call: ToolCall, command: string) {
   const urlToken = command.match(/https?:\/\/[^\s'"<>]+/i)?.[0];
   const parsedUrl = urlToken ? safeParseUrl(urlToken) : undefined;
   const namesRemoteTarget =
@@ -440,71 +439,42 @@ function shellEngagementAction(call: ToolCall): EngagementAction | undefined {
     /\b(?:curl|wget|httpie|nmap|masscan|nikto|nuclei|ffuf|gobuster|sqlmap|hydra|metasploit|msfconsole|dig|nslookup|host|ping|traceroute|tracepath|nc|netcat|telnet|ssh|ftp|openssl\s+s_client|rm\s+-rf|mkfs|shutdown|reboot|crontab|launchctl|systemctl\s+enable|schtasks|reverse.shell|exploit|payload)\b/i.test(command);
 
   const candidates = namesRemoteTarget ? bareTargets(command) : [];
-  const bareTarget = candidates.at(-1);
-  const url = parsedUrl ? urlToken : undefined;
-  const host = parsedUrl ? parsedUrl.hostname : bareTarget?.target;
-  if (!host) return undefined;
-  const method =
-    /\bcurl\b[^\n]*\s-X\s+([A-Z]+)/i.exec(command)?.[1] ?? "GET";
-  if (
-    isLoopbackScopeTarget(host) &&
-    /^(?:GET|HEAD|OPTIONS)$/i.test(method) &&
-    candidates.every((candidate) => isLoopbackScopeTarget(candidate.target))
-  ) {
-    return undefined;
-  }
+  return { candidates, url: urlToken, parsedUrl };
+}
+
+function shellIntent(command: string): Pick<EngagementAction, "phase" | "capability"> {
   const destructive = /\b(?:rm\s+-rf|mkfs|dd\s+if=|shutdown|reboot|drop\s+(?:database|table)|delete\s+from)\b/i.test(command);
   const persistence = /\b(?:crontab|launchctl|systemctl\s+enable|schtasks|authorized_keys|startup|persistence)\b/i.test(command);
   const exploitation = /\b(?:sqlmap|hydra|metasploit|msfconsole|exploit|payload|reverse.shell|csrf|xss|union\s+select)\b/i.test(command);
   const authentication = /\b(?:login|auth|password|credential|jwt|session|hydra)\b/i.test(command);
-  const phase: EngagementPhase = destructive || persistence
-    ? "post-exploitation"
-    : exploitation
-      ? "exploitation"
-      : authentication
-        ? "authentication"
-        : "enumeration";
-  const capability: ActionCapability = destructive
-    ? "destructive"
-    : persistence
-      ? "persistence"
-      : exploitation
-        ? "exploitation"
-        : authentication
-          ? "authentication"
-          : "active-enumeration";
-  return {
-    target: host,
-    ...(parsedUrl
-      ? {
-          url: url,
-          port: Number(parsedUrl.port || (parsedUrl.protocol === "https:" ? 443 : 80)),
-          path: parsedUrl.pathname,
-        }
-      : bareTarget?.port !== undefined
-        ? { port: bareTarget.port }
-        : {}),
-    method,
-    phase,
-    capability,
-  };
+  if (destructive) return { phase: "post-exploitation", capability: "destructive" };
+  if (persistence) return { phase: "post-exploitation", capability: "persistence" };
+  if (exploitation) return { phase: "exploitation", capability: "exploitation" };
+  if (authentication) return { phase: "authentication", capability: "authentication" };
+  return { phase: "enumeration", capability: "active-enumeration" };
+}
+
+function shellEngagementAction(call: ToolCall, command: string): EngagementAction | undefined {
+  const { candidates, url, parsedUrl } = shellDestinations(call, command);
+  const bareTarget = candidates.at(-1);
+  const target = parsedUrl?.hostname ?? bareTarget?.target;
+  if (!target) return;
+  const method = /\bcurl\b[^\n]*\s-X\s+([A-Z]+)/i.exec(command)?.[1] ?? "GET";
+  const localRead = isLoopbackScopeTarget(target) && /^(?:GET|HEAD|OPTIONS)$/i.test(method);
+  if (localRead && candidates.every(candidate => isLoopbackScopeTarget(candidate.target))) return;
+  const action = { target, method, ...shellIntent(command) };
+  if (!parsedUrl) return { ...action, port: bareTarget?.port };
+  const port = Number(parsedUrl.port || (parsedUrl.protocol === "https:" ? 443 : 80));
+  return { ...action, url, port, path: parsedUrl.pathname };
 }
 
 export function engagementActionsForToolCall(
   call: ToolCall,
 ): EngagementAction[] {
-  const primary = engagementActionForToolCall(call);
+  const command = engagementCommand(call);
+  if (!command) return [];
+  const primary = shellEngagementAction(call, command);
   if (!primary) return [];
-  if (
-    call.name !== "shell.exec" &&
-    call.name !== "terminal.start" &&
-    call.name !== "terminal.send"
-  ) {
-    return [primary];
-  }
-  const command = String(
-    call.name === "terminal.send" ? call.args.text ?? "" : call.args.command ?? "",
-  );
   const urlTargets = [...command.matchAll(/https?:\/\/[^\s'"<>]+/gi)]
     .map((match): BareTarget | undefined => {
       const parsed = safeParseUrl(match[0]);

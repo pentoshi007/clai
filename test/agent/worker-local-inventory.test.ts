@@ -22,7 +22,7 @@ describe("worker inventory and cwd classification", () => {
     'for t in git nmap node; do "$t"; done',
     'sudo nmap -sV 10.0.0.1',
     'sh -c "ffuf -u https://target.test/FUZZ"',
-    'echo "$(nmap 10.0.0.1)"',
+    ...(process.platform === "win32" ? ['cmd /c "nmap 10.0.0.1"'] : ['echo "$(nmap 10.0.0.1)"']),
     "bash <<'EOF'\nnuclei -u https://target.test\nEOF",
   ])("gates commands that actually execute a network scanner: %s", command => {
     expect(isLocalInventory(command)).toBe(false);

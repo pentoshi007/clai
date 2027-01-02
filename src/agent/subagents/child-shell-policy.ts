@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
-import { commandIndex, commandName, delegatedCommandWords } from "../../safety/shell-command-words.js";
-import { gitSubcommandIndex, heredocSubstitutions } from "../../safety/shell-filesystem-effects.js";
-import { permissionShellSyntax, type PermissionSegment, type PermissionWord } from "../../safety/shell-permission-words.js";
+import { commandVerdict, type CommandCheck } from "../../safety/shell-execution.js";
+import { gitSubcommandIndex } from "../../safety/shell-filesystem-effects.js";
+import type { PermissionWord } from "../../safety/shell-permission-words.js";
 import { resolveToolPath } from "../project-root.js";
 import { ownedWriteRefusal, type ClaimOwner } from "./claims.js";
 import { shellWrites } from "./write-boundary.js";
@@ -12,10 +12,6 @@ export interface ChildCommandContext {
   readonly windowsShell: boolean;
   readonly ownerOf: (path: string, includeDescendants?: boolean) => ClaimOwner | undefined;
 }
-
-const MAX_DEPTH = 4;
-const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
-const POWERSHELLS = new Set(["powershell", "pwsh"]);
 
 export const SHARED_TREE_ENV: Readonly<Record<string, string>> = Object.freeze({ GIT_OPTIONAL_LOCKS: "0" });
 
@@ -123,77 +119,6 @@ function changesDependencies(name: string, args: readonly string[]): boolean {
   const action = firstAction(args);
   if (action === undefined) return name === "yarn" && !args.some((arg) => YARN_QUERIES.has(arg));
   return DEPENDENCY_ACTIONS[name]?.has(action) === true;
-}
-
-function withoutRedirects(words: readonly PermissionWord[]): PermissionWord[] {
-  const kept: PermissionWord[] = [];
-  for (let index = 0; index < words.length; index++) {
-    if (words[index]!.operator) index++;
-    else kept.push(words[index]!);
-  }
-  return kept;
-}
-
-function literalText(words: readonly PermissionWord[]): string | undefined {
-  return words.length && !words.some(({ dynamic }) => dynamic) ? words.map(({ value }) => value).join(" ") : undefined;
-}
-
-function nestedScript(name: string, args: readonly PermissionWord[], windowsShell: boolean): string | undefined {
-  if (SHELLS.has(name)) {
-    const flag = args.findIndex(({ value }) => /^-[a-z]*c[a-z]*$/.test(value));
-    return flag < 0 ? undefined : literalText(args.slice(flag + 1, flag + 2));
-  }
-  const powershell = POWERSHELLS.has(name);
-  if (!powershell && !(windowsShell && name === "cmd")) return undefined;
-  const flag = args.findIndex(({ value }) => (powershell ? /^-(?:command|c)$/i : /^\/[ck]$/i).test(value));
-  return flag < 0 ? undefined : literalText(args.slice(flag + 1));
-}
-
-type CommandCheck = (name: string, args: readonly PermissionWord[]) => string | undefined;
-
-function wordsVerdict(words: readonly PermissionWord[], check: CommandCheck, windowsShell: boolean, depth: number): string | undefined {
-  const plain = withoutRedirects(words);
-  const head = commandIndex(plain);
-  const name = commandName(plain[head]).replace(/\.cmd$/, "");
-  const args = plain.slice(head + 1);
-  const verdict = check(name, args);
-  if (verdict !== undefined || depth >= MAX_DEPTH) return verdict;
-  for (const delegated of delegatedCommandWords(name, args)) {
-    const nested = wordsVerdict(delegated, check, windowsShell, depth + 1);
-    if (nested !== undefined) return nested;
-  }
-  const script = nestedScript(name, args, windowsShell);
-  return script === undefined ? undefined : commandVerdict(script, check, name === "cmd", depth + 1);
-}
-
-function runsShell(words: readonly PermissionWord[]): boolean {
-  const plain = withoutRedirects(words);
-  return SHELLS.has(commandName(plain[commandIndex(plain)]));
-}
-
-function heredocRunsInShell(segments: readonly PermissionSegment[], index: number): boolean {
-  const next = segments[index + 1];
-  return runsShell(segments[index]!.words) || (next !== undefined && next.piped && runsShell(next.words));
-}
-
-function heredocVerdict(segments: readonly PermissionSegment[], index: number, check: CommandCheck, windowsShell: boolean, depth: number): string | undefined {
-  const { heredoc, heredocExpands } = segments[index]!;
-  if (heredoc === undefined || depth >= MAX_DEPTH) return undefined;
-  const commands = heredocRunsInShell(segments, index) ? [heredoc] : heredocExpands ? heredocSubstitutions(heredoc) : [];
-  for (const command of commands) {
-    const verdict = commandVerdict(command, check, windowsShell, depth + 1);
-    if (verdict !== undefined) return verdict;
-  }
-  return undefined;
-}
-
-function commandVerdict(command: string, check: CommandCheck, windowsShell: boolean, depth: number): string | undefined {
-  const { segments } = permissionShellSyntax(command, { windowsShell });
-  for (const [index, segment] of segments.entries()) {
-    const verdict = wordsVerdict(segment.words, check, windowsShell, depth) ?? heredocVerdict(segments, index, check, windowsShell, depth);
-    if (verdict !== undefined) return verdict;
-  }
-  return undefined;
 }
 
 const gitRewriteCheck: CommandCheck = (name, args) => name === "git" ? gitRewrite(args) : undefined;
